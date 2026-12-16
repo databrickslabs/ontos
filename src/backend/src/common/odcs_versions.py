@@ -124,3 +124,53 @@ def upgrade_targets(current: Optional[str]) -> list[str]:
     """Supported versions strictly newer than `current` (offered as upgrade targets)."""
     cur = _parse(normalize(current))
     return [v for v in SUPPORTED_ODCS_VERSIONS if _parse(v) > cur]
+
+
+# The ODCS name of each gated feature that the export leaves out (or writes as
+# an older type) for a version without it, as a document names it.
+_DROPPED_FEATURE_NAMES: Dict[str, str] = {
+    "context": "context",
+    "semantic_type": "semanticType",
+    "vector": "logicalType: vector",
+    "map": "logicalType: map",
+}
+
+
+def _property_features(properties) -> set:
+    found = set()
+    for prop in properties if isinstance(properties, list) else []:
+        if not isinstance(prop, dict):
+            continue
+        if prop.get("semanticType"):
+            found.add("semantic_type")
+        if prop.get("logicalType") in ("vector", "map"):
+            found.add(prop["logicalType"])
+        found |= _property_features(prop.get("properties"))
+        items = prop.get("items")
+        if isinstance(items, dict):
+            found |= _property_features([items])
+    return found
+
+
+def unexported_features(document: Dict) -> list[str]:
+    """The fields of a newer ODCS version in a document (``context``,
+    ``semanticType``, vector and map types) that Ontos keeps but that the
+    export of the document's own apiVersion leaves out or writes as an older
+    type, in ODCS spelling. Empty for a document of a version that has them."""
+    if not isinstance(document, dict):
+        return []
+    found = set()
+    if document.get("context"):
+        found.add("context")
+    for obj in document.get("schema") or []:
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("context"):
+            found.add("context")
+        found |= _property_features(obj.get("properties"))
+    # An import without an apiVersion stores the default (which has them all)
+    version = document.get("apiVersion") or document.get("api_version") or DEFAULT_ODCS_VERSION
+    return [
+        name for feature, name in _DROPPED_FEATURE_NAMES.items()
+        if feature in found and not supports(feature, version)
+    ]

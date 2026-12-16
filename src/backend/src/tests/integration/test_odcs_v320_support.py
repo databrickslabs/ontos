@@ -545,3 +545,58 @@ def test_the_upgrade_route_answers_coded_errors(client, db_session):
     detail = invalid.json()["detail"]
     assert detail["code"] == "odcs_upgrade_invalid"
     assert detail["params"]["targetVersion"] == "v3.2.0"
+
+
+_OLD_DOC_WITH_NEW_FIELDS = """
+apiVersion: v3.0.2
+kind: DataContract
+id: 5d6a3f0e-1b7c-4c39-9a51-1f2b3c4d5e6f
+name: legacy-feed
+version: 1.0.0
+status: draft
+context:
+  instructions: Use for churn only.
+schema:
+  - name: customers
+    logicalType: object
+    properties:
+      - name: email
+        logicalType: string
+        semanticType: dimension
+"""
+
+
+def test_an_upload_notes_the_fields_its_older_version_does_not_export(manager, db_session):
+    result = manager.create_contracts_from_files(
+        db=db_session, files=[("legacy.yaml", _OLD_DOC_WITH_NEW_FIELDS, "application/yaml")],
+        current_user="tester",
+    )
+
+    [item] = result.items
+    assert item.status == "created", item.message
+    assert item.code == "odcs_fields_not_exported"
+    assert item.params == {
+        "apiVersion": "v3.0.2", "fields": "context, semanticType", "latestVersion": "v3.2.0"}
+
+
+def test_an_upload_of_a_version_with_the_fields_has_no_note(manager, db_session):
+    doc = _OLD_DOC_WITH_NEW_FIELDS.replace("apiVersion: v3.0.2", "apiVersion: v3.2.0")
+
+    result = manager.create_contracts_from_files(
+        db=db_session, files=[("new.yaml", doc, "application/yaml")], current_user="tester",
+    )
+
+    [item] = result.items
+    assert item.status == "created", item.message
+    assert item.code is None
+
+
+def test_unexported_features_finds_nested_vector_and_map_types():
+    doc = {"apiVersion": "v3.1.0", "schema": [{"name": "t", "properties": [
+        {"name": "s", "logicalType": "object", "properties": [
+            {"name": "e", "logicalType": "vector"}]},
+        {"name": "a", "logicalType": "array", "items": {"logicalType": "map"}},
+    ]}]}
+    assert odcs_versions.unexported_features(doc) == ["logicalType: vector", "logicalType: map"]
+    assert odcs_versions.unexported_features({**doc, "apiVersion": "v3.2.0"}) == []
+    assert odcs_versions.unexported_features({k: v for k, v in doc.items() if k != "apiVersion"}) == []

@@ -1638,5 +1638,56 @@
     "currentDeliverables": "Huidige deliverables: {{total}} ({{available}} beschikbaar om te koppelen)",
     "linking": "Koppelen...",
     "linkButton": "Koppelen aan product"
+  },
+  "context": {
+    "title": "Context — AI- / semantische richtlijnen",
+    "hint": "ODCS v3.2.0-context: instructies, geverifieerde vragen en antwoorden en beperkingen voor LLM's en BI-tools.",
+    "instructions": "Instructies",
+    "instructionsPlaceholder": "Richtlijnen voor afnemers / AI-agents die dit contract gebruiken...",
+    "verifiedStatements": "Geverifieerde uitspraken (vragen en antwoorden)",
+    "addVerifiedStatement": "Geverifieerde uitspraak toevoegen",
+    "question": "Vraag",
+    "answer": "Antwoord",
+    "constraints": "Beperkingen",
+    "constraint": "Beperking",
+    "addConstraint": "Beperking toevoegen",
+    "constraintPlaceholder": "bijv. Niet koppelen aan marketing_events",
+    "add": "Toevoegen",
+    "remove": "Verwijderen"
+  },
+  "upgradeDialog": {
+    "title": "ODCS-versie upgraden",
+    "description": "Maakt een nieuwe conceptversie van <name>{{name}}</name> op een nieuwere ODCS-standaard. Het concept doorloopt het gebruikelijke reviewproces; het bestaande contract verandert niet.",
+    "current": "Huidig",
+    "target": "Doel",
+    "unknown": "onbekend",
+    "upToDateTitle": "Al bijgewerkt",
+    "upToDate": "Dit contract gebruikt al de nieuwste ondersteunde ODCS-versie.",
+    "targetLabel": "Doel-ODCS-versie",
+    "selectVersion": "Versie selecteren",
+    "latest": "{{version}} (nieuwste)",
+    "bumpLabel": "Versieverhoging",
+    "bump": {
+      "major": "Major",
+      "minor": "Minor",
+      "patch": "Patch"
+    },
+    "summaryLabel": "Samenvatting van wijzigingen (optioneel)",
+    "summaryPlaceholder": "Upgrade naar ODCS {{version}}...",
+    "errorTitle": "Fout",
+    "cancel": "Annuleren",
+    "submit": "Geüpgraded concept maken",
+    "submitting": "Bezig met upgraden...",
+    "successTitle": "Contract geüpgraded",
+    "successDescription": "Nieuw concept ({{version}}) gemaakt op ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "Het contract kon niet worden geüpgraded.",
+      "contract_not_found": "Het contract bestaat niet meer.",
+      "odcs_version_unsupported": "Ontos ondersteunt ODCS {{targetVersion}} niet (ondersteund: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} is niet nieuwer dan versie {{currentVersion}} van het contract (mogelijke doelen: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Selecteer een doel-ODCS-versie.",
+      "odcs_upgrade_invalid": "Er is niets gemaakt: het geüpgradede contract zou geen geldig ODCS {{targetVersion}}-document zijn ({{count}} fouten). Eerste: {{firstError}}",
+      "invalid_version_format": "De nieuwe versie {{version}} moet de vorm X.Y.Z hebben."
+    }
   }
 }

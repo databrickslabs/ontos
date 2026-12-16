@@ -278,6 +278,27 @@ class OdcsUpgradeInvalidError(CodedValueError):
         )
 
 
+def _note_unexported_features(item, document: Dict[str, Any], api_version: Optional[str]) -> None:
+    """Note on an imported contract's item the fields of a newer ODCS version
+    its document holds: Ontos keeps them, the export of its apiVersion doesn't."""
+    fields = odcs_versions.unexported_features({**document, 'apiVersion': api_version})
+    if not fields:
+        return
+    params = {'apiVersion': api_version, 'fields': ', '.join(fields),
+              'latestVersion': odcs_versions.LATEST_ODCS_VERSION}
+    message = (
+        f"Kept, but left out of its ODCS {api_version} export (fields of a newer version): "
+        f"{params['fields']}. Upgrade the contract to {params['latestVersion']} to export them."
+    )
+    if item.code:
+        item.notes = (item.notes or []) + [
+            {'code': 'odcs_fields_not_exported', 'params': params, 'message': message}
+        ]
+        item.message = f"{item.message} {message}" if item.message else message
+    else:
+        item.message, item.code, item.params = message, 'odcs_fields_not_exported', params
+
+
 def _is_draft_stage(db, group_id: Optional[str], key: Optional[str]) -> bool:
     """Whether ``key`` is a draft-category stage of the contract group ``group_id``."""
     from types import SimpleNamespace
@@ -4478,11 +4499,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         lifecycle_stage_group_id=group_id,
                         owner_restorer=owner_restorer,
                     )
-                    result.add(ImportItemResult(
+                    item = ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         entity_id=created.id, name=created.name, status="created",
                         **(status_note or {}),
-                    ))
+                    )
+                    _note_unexported_features(item, entity, created.api_version)
+                    result.add(item)
                 except ImportedLifecycleError as e:
                     # The app's own message, naming the lifecycle property
                     logger.warning(

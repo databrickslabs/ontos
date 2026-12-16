@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { ArrowUpCircle, AlertCircle } from 'lucide-react'
 import {
   Dialog,
@@ -26,6 +27,7 @@ import {
   LATEST_ODCS_VERSION,
   odcsUpgradeTargets,
 } from '@/lib/odcs-versions'
+import { odcsUpgradeErrorText } from '@/lib/odcs-upgrade-error'
 
 type UpgradeVersionDialogProps = {
   isOpen: boolean
@@ -47,6 +49,7 @@ export default function UpgradeVersionDialog({
   currentApiVersion,
   onSuccess,
 }: UpgradeVersionDialogProps) {
+  const { t } = useTranslation(['data-contracts'])
   const { toast } = useToast()
   const [supported, setSupported] = useState<string[]>([...SUPPORTED_ODCS_VERSIONS])
   const [targetVersion, setTargetVersion] = useState('')
@@ -93,7 +96,7 @@ export default function UpgradeVersionDialog({
 
   const handleSubmit = async () => {
     if (!targetVersion) {
-      setError('Select a target ODCS version')
+      setError(t('data-contracts:upgradeDialog.errors.odcs_upgrade_target_required'))
       return
     }
     setError('')
@@ -111,18 +114,20 @@ export default function UpgradeVersionDialog({
       if (res.ok) {
         const data = await res.json()
         toast({
-          title: 'Contract Upgraded',
-          description: `Created a new draft (${data.version}) on ODCS ${targetVersion}.`,
+          title: t('data-contracts:upgradeDialog.successTitle'),
+          description: t('data-contracts:upgradeDialog.successDescription', {
+            version: data.version, apiVersion: targetVersion,
+          }),
         })
         onOpenChange(false)
         onSuccess(data.id)
       } else {
-        const errorData = await res.json().catch(() => ({}))
-        setError(errorData.detail || 'Failed to upgrade contract')
+        const errorData = await res.json().catch(() => null)
+        setError(odcsUpgradeErrorText(errorData, t))
       }
     } catch (err) {
       console.error('Error upgrading contract:', err)
-      setError('Failed to upgrade contract')
+      setError(t('data-contracts:upgradeDialog.errors.failed'))
     } finally {
       setIsSubmitting(false)
     }
@@ -136,24 +141,32 @@ export default function UpgradeVersionDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ArrowUpCircle className="h-5 w-5" />
-            Upgrade ODCS Version
+            {t('data-contracts:upgradeDialog.title')}
           </DialogTitle>
           <DialogDescription>
-            Create a new draft version of <span className="font-medium">{contractName}</span> on a
-            newer ODCS standard. The draft goes through the usual review process; nothing is changed
-            in place.
+            <Trans
+              i18nKey="data-contracts:upgradeDialog.description"
+              values={{ name: contractName }}
+              components={{ name: <span className="font-medium" /> }}
+            />
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5 py-2">
           <div className="flex items-center justify-between rounded-lg bg-muted p-4">
             <div className="text-center">
-              <p className="text-xs text-muted-foreground">Current</p>
-              <p className="text-lg font-semibold">{currentApiVersion || 'unknown'}</p>
+              <p className="text-xs text-muted-foreground">
+                {t('data-contracts:upgradeDialog.current')}
+              </p>
+              <p className="text-lg font-semibold">
+                {currentApiVersion || t('data-contracts:upgradeDialog.unknown')}
+              </p>
             </div>
             <div className="text-2xl text-muted-foreground">→</div>
             <div className="text-center">
-              <p className="text-xs text-muted-foreground">Target</p>
+              <p className="text-xs text-muted-foreground">
+                {t('data-contracts:upgradeDialog.target')}
+              </p>
               <p className="text-lg font-semibold text-primary">{targetVersion || '—'}</p>
             </div>
           </div>
@@ -161,24 +174,25 @@ export default function UpgradeVersionDialog({
           {noTargets ? (
             <Alert>
               <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Already up to date</AlertTitle>
-              <AlertDescription>
-                This contract is already on the latest supported ODCS version.
-              </AlertDescription>
+              <AlertTitle>{t('data-contracts:upgradeDialog.upToDateTitle')}</AlertTitle>
+              <AlertDescription>{t('data-contracts:upgradeDialog.upToDate')}</AlertDescription>
             </Alert>
           ) : (
             <>
               <div className="space-y-2">
-                <Label htmlFor="targetVersion">Target ODCS version</Label>
+                <Label htmlFor="targetVersion">
+                  {t('data-contracts:upgradeDialog.targetLabel')}
+                </Label>
                 <Select value={targetVersion} onValueChange={setTargetVersion}>
                   <SelectTrigger id="targetVersion">
-                    <SelectValue placeholder="Select version" />
+                    <SelectValue placeholder={t('data-contracts:upgradeDialog.selectVersion')} />
                   </SelectTrigger>
                   <SelectContent>
                     {targets.map((v) => (
                       <SelectItem key={v} value={v}>
-                        {v}
-                        {v === LATEST_ODCS_VERSION ? ' (latest)' : ''}
+                        {v === LATEST_ODCS_VERSION
+                          ? t('data-contracts:upgradeDialog.latest', { version: v })
+                          : v}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -186,7 +200,7 @@ export default function UpgradeVersionDialog({
               </div>
 
               <div className="space-y-2">
-                <Label>Version bump</Label>
+                <Label>{t('data-contracts:upgradeDialog.bumpLabel')}</Label>
                 <RadioGroup
                   value={versionBump}
                   onValueChange={(value) => setVersionBump(value as VersionBump)}
@@ -195,8 +209,8 @@ export default function UpgradeVersionDialog({
                   {(['major', 'minor', 'patch'] as VersionBump[]).map((b) => (
                     <div key={b} className="flex items-center space-x-2">
                       <RadioGroupItem value={b} id={`bump-${b}`} />
-                      <Label htmlFor={`bump-${b}`} className="cursor-pointer capitalize">
-                        {b}
+                      <Label htmlFor={`bump-${b}`} className="cursor-pointer">
+                        {t(`data-contracts:upgradeDialog.bump.${b}`)}
                       </Label>
                     </div>
                   ))}
@@ -204,10 +218,14 @@ export default function UpgradeVersionDialog({
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="upgradeChangeSummary">Change summary (optional)</Label>
+                <Label htmlFor="upgradeChangeSummary">
+                  {t('data-contracts:upgradeDialog.summaryLabel')}
+                </Label>
                 <Textarea
                   id="upgradeChangeSummary"
-                  placeholder={`Upgrade to ODCS ${targetVersion || ''}...`}
+                  placeholder={t('data-contracts:upgradeDialog.summaryPlaceholder', {
+                    version: targetVersion || '',
+                  })}
                   value={changeSummary}
                   onChange={(e) => setChangeSummary(e.target.value)}
                   rows={3}
@@ -220,7 +238,7 @@ export default function UpgradeVersionDialog({
           {error && (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Error</AlertTitle>
+              <AlertTitle>{t('data-contracts:upgradeDialog.errorTitle')}</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
@@ -228,10 +246,12 @@ export default function UpgradeVersionDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
-            Cancel
+            {t('data-contracts:upgradeDialog.cancel')}
           </Button>
           <Button onClick={handleSubmit} disabled={isSubmitting || noTargets || !targetVersion}>
-            {isSubmitting ? 'Upgrading...' : 'Create Upgraded Draft'}
+            {isSubmitting
+              ? t('data-contracts:upgradeDialog.submitting')
+              : t('data-contracts:upgradeDialog.submit')}
           </Button>
         </DialogFooter>
       </DialogContent>

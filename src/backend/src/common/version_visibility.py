@@ -89,13 +89,22 @@ def owns_draft(row: Any, identities: Set[str]) -> bool:
     return bool(owner and identities and str(owner).strip().lower() in identities)
 
 
-def draft_owner_clause(column: Any, identities: Set[str]) -> Any:
-    """SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)."""
+def identity_clause(column: Any, identities: Set[str]) -> Any:
+    """SQL: ``column`` holds one of the caller's ``identities`` (:func:`caller_identities`),
+    trimmed and case-insensitive; false with no identity.
+
+    Used for every column stamped with the caller's username or email: a
+    ``draft_owner_id`` (:func:`draft_owner_clause`) or a product subscriber.
+    """
     from sqlalchemy import false, func
 
     if not identities:
         return false()
     return func.lower(func.trim(column)).in_(sorted(identities))
+
+
+# SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)
+draft_owner_clause = identity_clause
 
 
 def not_others_personal_draft(

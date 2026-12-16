@@ -823,7 +823,7 @@ class Resolver:
     @staticmethod
     def _party_env(req: AccessRequest) -> Dict[str, Any]:
         env = dict(req.principal_attributes)
-        env.setdefault("ontos:group", list(req.principal_groups))
+        env.setdefault("ontos:group", [strip_principal_prefix(g) for g in req.principal_groups])
         return env
 
     # -- assets

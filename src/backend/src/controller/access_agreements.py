@@ -858,11 +858,17 @@ def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any
         PolicyReleaseManager().deliver(db, release_id, user, service)
         db.commit()
     except Exception as e:
+        # The attempt's record (its pre-existing set, what the platform answered) is only in memory until the
+        # rollback drops it. Kept on the failed row, so a retry reads the original pre-existing set and never
+        # counts our own grants as pre-existing, which would leave them untracked, not revoked (#1193 review).
+        attempt = _attempt_in_memory(db, release_id)
         db.rollback()
         logger.error("Agreement release %s failed during delivery: %s", release_id, e, exc_info=True)
         try:
             failed = db.get(AccessPolicyReleaseDb, release_id)
             if failed is not None:
+                if attempt is not None:
+                    failed.delivery_results = attempt
                 failed.status = R_FAILED
                 PolicyReleaseManager()._log_timeline(
                     db, failed, "Delivery failed partway — re-deliver it, then check the live state", user)

@@ -1,7 +1,10 @@
 """DB-backed tests for policy releases: compile → review → deliver (Delivery Modes) → Grant Ledger."""
+import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import event
@@ -26,6 +29,8 @@ from src.db_models.access_policies import AccessGrantLedgerDb, AccessPolicyRelea
 from src.db_models.comments import CommentDb
 from src.db_models.notifications import NotificationDb
 from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest, CollectionCreate
+from src.tools.access_policies import ListAccessGrantsTool
+from src.tools.base import ToolContext
 
 AUTHOR = "author@example.com"
 APPROVER = "approver@example.com"
@@ -864,3 +869,21 @@ def test_dry_run_revoke_expired_neither_revokes_nor_stacks_and_a_real_run_still_
     grants = FakeGrants()
     rev = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], grants), now=later)
     assert rev.id == again.id and rev.status == "applied" and rm.ledger(db_session, "uc") == []
+
+
+# ------------------------------------------------------------ the agent tools return JSON-safe payloads
+
+def test_list_access_grants_tool_output_survives_json_dumps(policies, rm, db_session: Session):
+    sales = _active_policy(policies, db_session, SALES)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    ctx = ToolContext(db=db_session, settings=MagicMock())
+    out = asyncio.run(ListAccessGrantsTool().execute(ctx, target="uc"))
+    assert out.success and out.data["count"] == 3
+    body = json.loads(json.dumps(out.data))
+    assert all(isinstance(g["granted_at"], str) and g["revoked_at"] is None for g in body["grants"])
+    policies.change_status(db_session, KIND_POLICY, sales.id, "deprecated", AUTHOR)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    revoked = asyncio.run(ListAccessGrantsTool().execute(ctx, target="uc", status="revoked"))
+    assert revoked.success and revoked.data["count"] >= 1
+    body = json.loads(json.dumps(revoked.data))
+    assert all(isinstance(g["revoked_at"], str) for g in body["grants"])

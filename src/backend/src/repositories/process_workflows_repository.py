@@ -8,7 +8,7 @@ import json
 from datetime import timedelta
 from typing import Dict, List, Optional, Set
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select, update
 
 from src.common.timestamps import utc_now
 from src.db_models.process_workflows import (
@@ -463,6 +463,62 @@ class WorkflowExecutionRepository:
         db.commit()
         db.refresh(db_execution)
         return db_execution
+
+    def status_of(self, db: Session, execution_id: str) -> Optional[str]:
+        """The status stored for an execution, read afresh.
+
+        A column query, not ``db.get``: the session's copy of the row may be
+        stale after another session (an admin's cancel) changed it.
+        """
+        return db.execute(
+            select(WorkflowExecutionDb.status).where(WorkflowExecutionDb.id == execution_id)
+        ).scalar_one_or_none()
+
+    def update_status_if(
+        self,
+        db: Session,
+        execution_id: str,
+        *,
+        expected: str,
+        status: Optional[str] = None,
+        current_step_id: Optional[str] = None,
+        success_count: Optional[int] = None,
+        failure_count: Optional[int] = None,
+        error_message: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> bool:
+        """``update_status`` that only applies while the stored status is ``expected``.
+
+        One atomic ``UPDATE ... WHERE status = expected``, so a change another
+        session commits between the executor's check and this write (an admin's
+        cancel) is kept. Returns whether the row was updated.
+        """
+        values = {
+            'status': status,
+            'current_step_id': current_step_id,
+            'success_count': success_count,
+            'failure_count': failure_count,
+            'error_message': error_message,
+            'finished_at': finished_at,
+        }
+        values = {k: v for k, v in values.items() if v is not None}
+        if not values:
+            return False
+        result = db.execute(
+            update(WorkflowExecutionDb)
+            .where(
+                WorkflowExecutionDb.id == execution_id,
+                WorkflowExecutionDb.status == expected,
+            )
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        # Drop the session's copy of the row: it was changed outside the ORM
+        db_execution = db.get(WorkflowExecutionDb, execution_id)
+        if db_execution is not None:
+            db.refresh(db_execution)
+        return result.rowcount > 0
 
     def add_step_execution(
         self,

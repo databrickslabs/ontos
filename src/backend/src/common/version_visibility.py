@@ -69,6 +69,35 @@ def is_admin_only_status(row: Any, db: Any = None) -> bool:
     return _category(row, db) in _ADMIN_ONLY_CATEGORIES
 
 
+def caller_identities(*values: Optional[str]) -> Set[str]:
+    """The caller's username and email, trimmed and lower-cased (empty ones left out).
+
+    Shared by contracts and products: the routes stamp ``draft_owner_id`` with
+    the username and the assistant tools with the email, so neither alone
+    identifies a draft's owner once the two differ (a service principal, or
+    local mock mode).
+    """
+    return {str(v).strip().lower() for v in values if v and str(v).strip()}
+
+
+def owns_draft(row: Any, identities: Set[str]) -> bool:
+    """Whether ``row``'s ``draft_owner_id`` is one of the caller's ``identities``.
+
+    ``identities`` is :func:`caller_identities`.
+    """
+    owner = getattr(row, "draft_owner_id", None)
+    return bool(owner and identities and str(owner).strip().lower() in identities)
+
+
+def draft_owner_clause(column: Any, identities: Set[str]) -> Any:
+    """SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)."""
+    from sqlalchemy import false, func
+
+    if not identities:
+        return false()
+    return func.lower(func.trim(column)).in_(sorted(identities))
+
+
 def not_others_personal_draft(
     model: Any, user_email: Optional[str], db: Any = None,
     *, identities: Optional[Set[str]] = None,
@@ -82,19 +111,15 @@ def not_others_personal_draft(
     ``model`` is a mapped class with ``status`` and ``draft_owner_id``; ``db``
     loads the lifecycle stage groups first (their first stages).
 
-    The owner is ``user_email``, or, when ``identities`` is given (the caller's
-    trimmed, lower-cased username and email), any of those, compared
-    case-insensitively, as ``DataContractsManager._owns_draft`` does.
+    The owner is ``user_email``, or, when ``identities`` is given
+    (:func:`caller_identities`), any of those (:func:`draft_owner_clause`).
     """
-    from sqlalchemy import false, func, not_, or_
+    from sqlalchemy import not_, or_
 
     from src.controller.lifecycle_service import lifecycle_service
 
     if identities is not None:
-        owner = (
-            func.lower(func.trim(model.draft_owner_id)).in_(sorted(identities))
-            if identities else false()
-        )
+        owner = draft_owner_clause(model.draft_owner_id, identities)
     else:
         owner = model.draft_owner_id == user_email
     # Personal drafts are in their own group's first stage (``draft`` by default)

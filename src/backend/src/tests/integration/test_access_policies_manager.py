@@ -620,3 +620,104 @@ def test_mcp_what_if_ignores_another_users_personal_draft(mgr, db_session: Sessi
     assert what_if(owner)["verdict"] == "allow"
     hidden = what_if(other)
     assert hidden["verdict"] == "not_applicable" and hidden["evaluated_policies"] == []
+
+
+def test_business_role_lookup_matches_the_principal_exactly(db_session: Session):
+    # ilike() read "_" and "%" as wildcards: john_doe@ matched johnxdoe@ and got their roles.
+    from src.controller.access_policies_manager import BusinessRoleAttributeSource
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+
+    role = BusinessRoleDb(name=f"Role {uuid.uuid4()}", status="active", is_system=False, is_approver=False)
+    db_session.add(role)
+    db_session.flush()
+    db_session.add(BusinessOwnerDb(object_type="data_product", object_id=str(uuid.uuid4()),
+                                   user_email="johnxdoe@x.com", role_id=role.id, is_active=True))
+    db_session.add(BusinessOwnerDb(object_type="data_product", object_id=str(uuid.uuid4()),
+                                   user_email="John.Doe@X.com", role_id=role.id, is_active=True))
+    db_session.flush()
+    source = BusinessRoleAttributeSource()
+    assert source.attributes(db_session, "john_doe@x.com") == {"ontos:businessRole": []}
+    assert source.attributes(db_session, "%") == {"ontos:businessRole": []}
+    assert source.attributes(db_session, "johnxdoe@x.com") == {"ontos:businessRole": [role.name]}
+    assert source.attributes(db_session, "john.doe@x.com") == {"ontos:businessRole": [role.name]}
+
+
+def test_collection_refinements_are_validated_before_activation(mgr, db_session: Session):
+    bad_operand = _audience(mgr, db_session, name="Bad operand", refinement=[
+        {"leftOperand": "ontos:nope", "operator": "eq", "rightOperand": "Analyst"}])
+    _approve(mgr, db_session, KIND_AUDIENCE, bad_operand)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_AUDIENCE, bad_operand.id, "active", APPROVER)
+    assert e.value.status_code == 409 and "Unknown leftOperand 'ontos:nope'" in str(e.value)
+
+    bad_operator = _audience(mgr, db_session, name="Bad operator", refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "bogusop", "rightOperand": "Analyst"}])
+    _approve(mgr, db_session, KIND_AUDIENCE, bad_operator)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_AUDIENCE, bad_operator.id, "active", APPROVER)
+    assert "Unknown operator 'bogusop'" in str(e.value)
+
+    bad_asset = mgr.create(db_session, KIND_ASSET_COLLECTION, CollectionCreate(
+        name="Bad asset refinement", members=["uc:main"],
+        refinement=[{"leftOperand": "ontos:nope", "operator": "eq", "rightOperand": "x"}]), USER)
+    _approve(mgr, db_session, KIND_ASSET_COLLECTION, bad_asset)
+    with pytest.raises(AccessPolicyError):
+        mgr.change_status(db_session, KIND_ASSET_COLLECTION, bad_asset.id, "active", APPROVER)
+
+    good = _activate(mgr, db_session, KIND_AUDIENCE, _audience(mgr, db_session, name="Good"))
+    assert good.status == "active"
+
+
+def test_what_if_ignores_another_users_personal_draft_audience(mgr, db_session: Session):
+    # A's personal draft audience must not feed B's what-if decision (the viewer may not see it).
+    private = mgr.create(db_session, KIND_AUDIENCE, CollectionCreate(
+        name="Private", members=["ana@example.com"], personal_draft=True), USER)
+    policy = _policy(mgr, db_session, {"permission": [
+        {"target": "uc:main.sales", "action": "read", "assignee": private.uid}]}, name="Uses private")
+    req = CheckAccessRequest(principal="ana@example.com", action="read", asset="uc:main.sales", policy_ids=[policy.id])
+    other = "other@example.com"
+    assert mgr.check_access(db_session, req, viewer=other, is_admin=False)["verdict"] == "not_applicable"
+    assert mgr.check_access(db_session, req, viewer=USER, is_admin=False)["verdict"] == "allow"
+    assert mgr.check_access(db_session, req, viewer=other, is_admin=True)["verdict"] == "allow"
+
+
+def test_new_version_of_a_personal_draft_stays_private(mgr, db_session: Session):
+    p1 = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Private v1", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main", "action": "use"}]}), USER)
+    p2 = mgr.create_new_version(db_session, KIND_POLICY, p1.id, "1.1.0", None, USER)
+    assert p2.draft_owner_id == USER
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.require_visible(db_session, KIND_POLICY, p2.id, "other@example.com", False)
+    assert e.value.status_code == 404
+
+
+def test_check_access_without_a_caller_does_not_see_personal_drafts(mgr, db_session: Session):
+    # check_access fails closed: a caller that doesn't say who it is can't evaluate someone's personal draft.
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Mine", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+    req = CheckAccessRequest(principal="x@example.com", action="read", asset="uc:main.sales", policy_ids=[p.id])
+    assert mgr.check_access(db_session, req)["evaluated_policies"] == []
+
+
+def test_a_submitted_personal_draft_is_visible_to_its_reviewers(mgr, db_session: Session):
+    # Private while it is a draft; once submitted, the reviewers who have to act on it can see it.
+    other = "other@example.com"
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Submit me", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.require_visible(db_session, KIND_POLICY, p.id, other, False)
+    assert e.value.status_code == 404
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    assert mgr.require_visible(db_session, KIND_POLICY, p.id, APPROVER, False).id == p.id
+    assert p.id in [r.id for r in mgr.list(db_session, KIND_POLICY, viewer=APPROVER, is_admin=False)]
+    mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
+    assert mgr.require_visible(db_session, KIND_POLICY, p.id, APPROVER, False).id == p.id
+    # Sent back to draft, it is private to its owner again.
+    mgr.change_status(db_session, KIND_POLICY, p.id, "draft", APPROVER)
+    with pytest.raises(AccessPolicyError):
+        mgr.require_visible(db_session, KIND_POLICY, p.id, other, False)
+    assert mgr.require_visible(db_session, KIND_POLICY, p.id, USER, False).id == p.id

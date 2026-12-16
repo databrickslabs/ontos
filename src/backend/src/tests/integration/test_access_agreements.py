@@ -1063,3 +1063,147 @@ def test_a_live_agreement_provision_is_delivered_and_confirmed(product, db_sessi
     rel.status = R_DELIVERED  # the Manual / Indirect path: awaiting confirmation
     db_session.flush()
     assert rm.confirm_applied(db_session, rel.id, ADMIN).status == R_APPLIED
+
+
+def test_publishing_a_port_through_a_product_update_extends_the_agreement(db_session: Session):
+    """The update path (PUT /data-products/{id}, the tools) runs the re-source when ports are sent."""
+    from unittest.mock import MagicMock, patch
+
+    from src.controller.data_products_manager import DataProductsManager
+
+    dp = DataProductDb(id=str(uuid.uuid4()), api_version="v1.0.0", kind="DataProduct", name="Launch",
+                       version="1.0.0", status="draft", draft_owner_id=ADMIN)
+    db_session.add(dp)
+    db_session.flush()
+    port = OutputPortDb(product_id=dp.id, name="orders", version="1.0.0", asset_type="table",
+                        asset_identifier="main.launch.orders", status="draft")
+    db_session.add(port)
+    db_session.flush()
+    _, grant = _approve(db_session, dp)
+    agreement = _agreement(db_session, grant)
+    products = DataProductsManager(db=db_session, ws_client=MagicMock(), notifications_manager=MagicMock(),
+                                   tags_manager=MagicMock())
+    products._update_search_index = lambda *a, **k: None
+    with patch("src.common.workflow_triggers.get_trigger_registry", return_value=MagicMock()):
+        products.update_product(dp.id, {"output_ports": [{
+            "id": str(port.id), "name": "orders", "version": "1.0.0", "asset_type": "table",
+            "asset_identifier": "main.launch.orders", "status": "active"}]}, db=db_session, user=ADMIN)
+    db_session.refresh(agreement)
+    assert [p["target"] for p in agreement.body["permission"]] == ["uc:main.launch.orders"]
+
+
+def test_an_agreement_release_grants_a_volume_port_as_a_volume(db_session: Session):
+    """#1193 review: the agreement compile had no object-kind resolver, so a volume port shipped GRANT SELECT ON TABLE."""
+    dp = DataProductDb(id=str(uuid.uuid4()), name="Files", version="1.0.0", status="active")
+    db_session.add(dp)
+    db_session.flush()
+    db_session.add(OutputPortDb(product_id=dp.id, name="raw", version="1.0.0", asset_type="volume",
+                                asset_identifier="main.files.raw", status="active"))
+    db_session.flush()
+    _, grant = _approve(db_session, dp)
+    rel = AgreementService(AccessPoliciesManager(attribute_sources=[])).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN)
+    raw = {(g["securable_type"], g["privilege"]) for g in rel.changes["add"] if g["securable_name"] == "main.files.raw"}
+    assert raw == {("volume", "READ_VOLUME")}
+    assert any("ON VOLUME" in line for line in rel.changes["sql"])
+
+
+def test_the_expiry_batch_retires_agreements_and_ships_their_revocation(product, db_session: Session, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    from src.db_models.access_grants import AccessGrantDb
+    row = db_session.get(AccessGrantDb, grant.id)
+    row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db_session.flush()
+    shipped = []
+    monkeypatch.setattr(access_agreements, "auto_deliver",
+                        lambda db, rows, user, revoke: shipped.append(([r.id for r in rows], user, revoke)))
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+    AccessGrantsManager().check_and_process_expirations(db_session)
+    db_session.refresh(agreement)
+    assert agreement.status == "retired"
+    assert shipped == [([agreement.id], "system", True)]
+
+
+def test_auto_delivery_ships_or_notes_that_no_delivery_mode_is_enabled(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.db_models.comments import CommentDb
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    none = _delivery(FakeGrants())
+    none.get_active_modes = lambda: []
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: none)
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == agreement.id).all()]
+    assert any("No Delivery Mode is enabled" in n for n in notes)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
+    assert [r.status for r in rows] == ["applied"] and any(c[0] == "grant" for c in grants.calls)
+
+
+# ------------------------------------------------------------ provisioning ships only what the Agreement grants (#1193 review)
+
+def _ana_policy(policies, name, status, constraint=None):
+    perm = {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{REQUESTER}"}
+    if constraint:
+        perm["constraint"] = [constraint]
+    return AccessPolicyDb(name=name, status=status, policy_type="Set", conflict="prohibit", body=policies._normalize_rules(
+        "Set", "prohibit", [], {"permission": [perm]}))
+
+
+def test_provision_ships_only_the_agreements_own_expiry_not_an_unreleased_policys_no_expiry(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_ana_policy(policies, "Unreleased read", "active"))  # active, never released: no expiry
+    db_session.flush()
+    _, grant = _approve(db_session, product, duration=30)
+    agreement = _agreement(db_session, grant)
+    grants = FakeGrants()
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(grants))
+    ledger = {x["privilege"]: x for x in rm.ledger(db_session, "uc", principal="ana@example.com")}
+    assert set(ledger) == {"SELECT", "USE_CATALOG", "USE_SCHEMA"}
+    for row in ledger.values():
+        assert row["expires_at"] and row["expires_at"].startswith(grant.expires_at.date().isoformat())
+        assert [s["policy_uid"] for s in row["sources"]] == [agreement.uid]
+    assert ("grant", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+
+def test_provision_never_shortens_a_reviewed_grant_that_has_no_expiry(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    reviewed = _ana_policy(policies, "Reviewed read", "active")
+    db_session.add(reviewed)
+    db_session.flush()
+    release = rm.create_release(db_session, "uc", "steward@example.com")
+    rm.change_status(db_session, release.id, "under_review", "steward@example.com")
+    rm.change_status(db_session, release.id, "approved", "approver@example.com")
+    rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    _, grant = _approve(db_session, product, duration=30)
+    grants = FakeGrants()
+    out = AgreementService(policies).deliver(db_session, [_agreement(db_session, grant)], ADMIN, _delivery(grants))
+    assert out is None and grants.calls == []  # nothing to ship: the Agreement's 30 days would shorten the grant
+    select = [x for x in rm.ledger(db_session, "uc", principal="ana@example.com") if x["privilege"] == "SELECT"][0]
+    assert select["expires_at"] is None
+    assert [s["policy_uid"] for s in select["sources"]] == [reviewed.uid]
+
+
+def test_a_provision_that_records_no_agreement_is_refused_with_that_reason(product, db_session: Session):
+    from src.controller.access_policy_releases_manager import R_DELIVERED
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    rel = AgreementService(policies).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN,
+                                                     delivery_service=_delivery(FakeGrants()))
+    rel.source_policies = []
+    rel.status = R_DELIVERED
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, rel.id, ADMIN)
+    assert e.value.status_code == 409
+    assert "records no source Agreement" in str(e.value) and "no longer active" not in str(e.value)

@@ -57,18 +57,6 @@ def team(db_session):
     """A team of the owner and the teammate. The SAVEPOINT keeps the test's rows when a
     request that answers 404 rolls its session back."""
     db_session.connection().begin_nested()
-    return _team_of_owner_and_teammate(db_session)
-
-
-@pytest.fixture
-def team_no_savepoint(db_session):
-    """``team`` without the SAVEPOINT, for a request that commits (no 404 rollback). With
-    the connection in a SAVEPOINT each session of the request takes one of its own, and
-    the manager's commit (its session began first) releases the request session's too."""
-    return _team_of_owner_and_teammate(db_session)
-
-
-def _team_of_owner_and_teammate(db_session):
     row = TeamDb(id=str(uuid.uuid4()), name=f"team-{uuid.uuid4().hex[:8]}",
                  created_by=OWNER, updated_by=OWNER)
     db_session.add(row)
@@ -374,8 +362,8 @@ def test_a_new_version_of_an_unknown_product_answers_404(as_persona):
 
 @pytest.mark.parametrize("status,persona", [("active", "stranger"), ("under_review", "teammate")])
 def test_a_new_version_of_a_readable_product_is_created(
-        as_persona, db_session, team_no_savepoint, status, persona):
-    pid = _product(db_session, team_no_savepoint, status=status)
+        as_persona, db_session, team, status, persona):
+    pid = _product(db_session, team, status=status)
     resp = _new_product_version(as_persona(persona), pid)
     assert resp.status_code == 201, resp.text
     assert resp.json()["version"] == "2.0.0"

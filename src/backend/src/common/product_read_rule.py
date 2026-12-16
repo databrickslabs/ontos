@@ -16,6 +16,31 @@ logger = get_logger(__name__)
 DATA_PRODUCTS_FEATURE_ID = "data-products"
 
 
+def caller_identities(*values: Optional[str]) -> Set[str]:
+    """The caller's username and email, trimmed and lower-cased (empty ones left out)."""
+    return {str(v).strip().lower() for v in values if v and str(v).strip()}
+
+
+def owns_draft(product: Any, identities: Set[str]) -> bool:
+    """Whether ``product``'s ``draft_owner_id`` is one of the caller's ``identities``.
+
+    The routes stamp the username and the assistant tools the email, so neither
+    alone identifies the owner once the two differ (a service principal, or local
+    mock mode). ``identities`` is :func:`caller_identities`.
+    """
+    owner = getattr(product, "draft_owner_id", None)
+    return bool(owner and identities and str(owner).strip().lower() in identities)
+
+
+def draft_owner_clause(column: Any, identities: Set[str]) -> Any:
+    """SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)."""
+    from sqlalchemy import false, func
+
+    if not identities:
+        return false()
+    return func.lower(func.trim(column)).in_(sorted(identities))
+
+
 def _status_of(product: Any) -> str:
     raw = getattr(product, "status", None)
     return raw.value if hasattr(raw, "value") else str(raw or "")
@@ -106,8 +131,12 @@ def caller_owns_product(
     caller_groups: Iterable[str],
     caller_team_ids: Optional[Set[str]] = None,
     caller_project_ids: Any = LOOKUP,
+    caller_username: Optional[str] = None,
 ) -> bool:
     """Whether the caller owns *this* product: draft owner, owning team or project member.
+
+    The draft owner is the caller's email or ``caller_username``
+    (:func:`owns_draft`); team and project membership go by the email.
 
     Membership is resolved against the product only, never through a broad
     listing scope (ONT-NEG-011). ``caller_team_ids`` is looked up when not given;
@@ -117,13 +146,11 @@ def caller_owns_product(
     transaction for the checks after it (e.g. the reviewer check of the read
     gate, the next row of the approvals queue).
     """
+    if owns_draft(product, caller_identities(caller_email, caller_username)):
+        return True
     if not caller_email:
         return False
     groups: List[str] = list(caller_groups or [])
-
-    owner_email = getattr(product, "draft_owner_id", None)
-    if owner_email and str(owner_email).lower() == str(caller_email).lower():
-        return True
 
     product_team_id = getattr(product, "owner_team_id", None)
     if product_team_id:
@@ -175,6 +202,7 @@ def can_read_product(
     caller_groups: Iterable[str],
     caller_team_ids: Optional[Set[str]] = None,
     caller_project_ids: Any = LOOKUP,
+    caller_username: Optional[str] = None,
 ) -> bool:
     """The read rule for one product, with the caller's facts resolved by the caller."""
     if is_published_product(product) or is_admin:
@@ -182,5 +210,5 @@ def can_read_product(
     return caller_owns_product(
         db, product,
         caller_email=caller_email, caller_groups=caller_groups, caller_team_ids=caller_team_ids,
-        caller_project_ids=caller_project_ids,
+        caller_project_ids=caller_project_ids, caller_username=caller_username,
     )

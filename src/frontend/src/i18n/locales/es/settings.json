@@ -290,7 +290,9 @@
     "volumeSyncWarningTitle": "Exportación no escrita en el volumen",
     "errors": {
       "git_volume_invalid": "La configuración de volumen \"{{value}}\" no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen con el catálogo y el esquema definidos en la configuración general.",
-      "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME)."
+      "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME).",
+      "git_push_conflict": "La rama remota {{branch}} tiene cambios que entran en conflicto con los cambios locales de {{files}}. No se ha enviado nada y los cambios siguen pendientes. Resuelva el conflicto en el repositorio remoto y vuelva a enviar.",
+      "git_push_rejected": "El remoto rechazó el envío a {{branch}}. Los cambios siguen pendientes; compruebe que la rama acepta envíos de la aplicación."
     },
     "removeTokenButton": "Eliminar token guardado"
   },
@@ -959,7 +961,14 @@
     "saveSuccess": "Configuración del flujo de trabajo guardada correctamente",
     "selectOption": "Selecciona una opción",
     "noParameters": "No hay parámetros configurables para este flujo de trabajo.",
-    "saveButton": "Guardar configuración"
+    "saveButton": "Guardar configuración",
+    "errorCodes": {
+      "jobs_config_stale": "Otra persona guardó esta configuración después de que usted la abriera, por lo que sus cambios no se guardaron. Cierre y vuelva a abrir el diálogo para cargar la versión más reciente y vuelva a hacer sus cambios.",
+      "jobs_config_push_failed": "No se pudo actualizar el job instalado con esta configuración, por lo que se deshizo el guardado. Inténtelo de nuevo.",
+      "jobs_schedule_cron_invalid": "La programación no es una expresión cron de Quartz válida. Use 6 o 7 campos, por ejemplo \"0 30 2 * * ?\". No se guardó nada.",
+      "jobs_schedule_cron_too_frequent": "La programación se ejecuta más de una vez por hora. El intervalo mínimo es de 1 hora. No se guardó nada.",
+      "jobs_run_as_unavailable": "No se pudo actualizar el job instalado porque la entidad de servicio de la aplicación no está configurada (DATABRICKS_CLIENT_ID). Se deshizo el guardado."
+    }
   },
   "tags": {
     "enable": "Habilitar",
@@ -1231,6 +1240,13 @@
       "dataAssetReview": "Revisiones de activos",
       "tag": "Etiquetas",
       "dataDomain": "Dominios de datos"
+    },
+    "engine": {
+      "title": "Motor de búsqueda",
+      "backend": "Backend (solicitado / activo)",
+      "engine": "Motor (solicitado / activo)",
+      "reason": "Motivo del respaldo",
+      "lastProbe": "Última comprobación"
     }
   },
   "ontologyLibrary": {

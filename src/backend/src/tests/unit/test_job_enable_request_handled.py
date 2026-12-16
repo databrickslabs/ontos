@@ -4,10 +4,10 @@ The job-enable dedup keeps one pending request per workflow until the ``handled`
 installing the workflow writes it, so the request leaves My actions and a later ask (after
 the job is removed again) creates a new request.
 """
+from types import SimpleNamespace
 import json
 import uuid
 from datetime import datetime
-from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -44,7 +44,7 @@ def _notifications() -> NotificationsManager:
 
 def _install(db: Session, notifications: NotificationsManager, workflow_id: str) -> None:
     settings = SimpleNamespace(DATABRICKS_HOST='https://example.cloud.databricks.com',
-                               WORKSPACE_DEPLOYMENT_PATH=None)
+                               WORKSPACE_DEPLOYMENT_PATH=None, DATABRICKS_CLIENT_ID='sp-app-id')
     jobs = JobsManager(db=db, ws_client=MagicMock(), notifications_manager=notifications,
                        settings=settings)
     with patch.object(jobs, '_get_workflow_definition', return_value={'name': workflow_id}), \

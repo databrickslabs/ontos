@@ -133,6 +133,66 @@ def test_no_self_grant_template_refuses_a_self_grant_and_a_missing_grantee(db_se
                        record=False)["verdict"] == VERDICT_INDETERMINATE
 
 
+@pytest.mark.parametrize("grantee", ["Alice@X.com", " alice@x.com", "alice@x.com "])
+def test_no_self_grant_ignores_case_and_whitespace(db_session, grantee):
+    """A self-grant written in another case or with stray spaces is still a self-grant (#859 follow-up)."""
+    mgr = AuthorityResolutionManager()
+    _saved(mgr, db_session, slug="tpl-self-case", criteria=[CriterionInput(template_key="no_self_grant")])
+    rel = mgr.resolve_relation_ref(db_session, "tpl-self-case")
+    rel.status = STATUS_ACTIVE
+    db_session.commit()
+    out = mgr.resolve(db_session, "tpl-self-case", {"grantee": grantee, "actor_identity": "alice@x.com"},
+                      record=False)
+    assert out["verdict"] == VERDICT_DENIED
+
+
+def test_no_self_grant_needs_an_actor(db_session):
+    mgr = AuthorityResolutionManager()
+    _saved(mgr, db_session, slug="tpl-self-noactor", criteria=[CriterionInput(template_key="no_self_grant")])
+    rel = mgr.resolve_relation_ref(db_session, "tpl-self-noactor")
+    rel.status = STATUS_ACTIVE
+    db_session.commit()
+    assert mgr.resolve(db_session, "tpl-self-noactor", {"grantee": "b@x.com"},
+                       record=False)["verdict"] == VERDICT_DENIED
+
+
+def test_the_callers_own_names_become_their_identity():
+    """A grantee naming the caller by username (any case) is the caller's identity, so the
+    template sees a self-grant. Another person's name is only trimmed: there is no directory
+    to map it."""
+    from types import SimpleNamespace
+    from src.controller.authority_resolution_manager import canonical_identity_fields
+    alice = SimpleNamespace(email="alice@x.com", username="alice", user="alice", groups=[])
+    req = canonical_identity_fields({"actor_identity": "alice@x.com", "grantee": " Alice "}, alice)
+    assert req == {"actor_identity": "alice@x.com", "grantee": "alice@x.com"}
+    req = canonical_identity_fields({"actor_identity": "ALICE", "grantee": " bob "}, alice)
+    assert req == {"actor_identity": "alice@x.com", "grantee": "bob"}
+    assert canonical_identity_fields({"grantee": 7}, alice) == {"grantee": 7}
+
+
+def test_the_resolve_route_canonicalises_a_username_grantee(monkeypatch):
+    """The reviewer's probe end to end: a Read-only caller alice granting to 'alice'."""
+    from types import SimpleNamespace
+    from src.models.authority_resolution import ResolveRequest
+    from src.routes import authority_resolution_routes as routes
+    seen = {}
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    monkeypatch.setattr(routes.manager, "require_admin_for_app_sp", lambda *a, **k: None)
+    monkeypatch.setattr(routes, "_ws_factories", lambda request: (None, None))
+    monkeypatch.setattr(routes, "_semantic_models_manager", lambda request: None)
+
+    def spy(db, ar, req, **kwargs):
+        seen.update(req)
+        return {"verdict": "approved"}
+
+    monkeypatch.setattr(routes.manager, "resolve", spy)
+    alice = SimpleNamespace(email="alice@x.com", username="alice", user="alice", ip=None, groups=[])
+    routes.resolve("ar", db=None, request=SimpleNamespace(), user=alice, auth_manager=None,
+                   payload=ResolveRequest(params={"grantee": "alice"}), record=None)
+    assert seen["actor_identity"] == "alice@x.com"
+    assert seen["grantee"] == "alice@x.com"
+
+
 def test_unknown_template_is_refused(db_session):
     mgr = AuthorityResolutionManager()
     with pytest.raises(AuthorityInvalidError):

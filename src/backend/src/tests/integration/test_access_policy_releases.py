@@ -104,6 +104,29 @@ def test_failing_attribute_source_blocks_the_compile(db_session: Session):
                for i in plan["issues"])
 
 
+
+class LeakyRoles(BrokenRoles):
+    def all_attributes(self, db):
+        raise RuntimeError("could not connect to db.internal: SENSITIVE-DETAIL")
+
+
+def test_failing_attribute_source_names_it_without_the_exception_detail(db_session: Session):
+    """The compile result goes back to the client: name the source once, keep the exception in the log."""
+    policies = AccessPoliciesManager(attribute_sources=[LeakyRoles()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    plan = PolicyReleaseManager(policies).compile(db_session, TARGET_UC)
+    issue = next(i for i in plan["issues"] if i["code"] == "attribute_source_failed")
+    assert plan["has_errors"]
+    assert issue["message"].count("role_service") == 1
+    assert "SENSITIVE-DETAIL" not in repr(plan) and "db.internal" not in repr(plan)
+
 class RolesSource(PrincipalAttributeSource):
     name = "roles"
     roles = {"ana@example.com": ["Analyst"], "bob@example.com": ["Steward"]}

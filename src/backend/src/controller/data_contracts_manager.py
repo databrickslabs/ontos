@@ -5089,6 +5089,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 db, contract, current_status, new_status, current_user, deprecation,
             )
         
+        was_personal_draft = self._is_personal_draft(contract)
         try:
             lifecycle_changes = apply_lifecycle_fields(
                 contract, 'data_contract', current_status, new_status, deprecation
@@ -5105,6 +5106,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             )
             db.commit()
             db.refresh(updated)
+            # A personal draft promoted by the move: delivered now (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                updated, was_personal_draft, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
 
             # Keep the search index in lockstep with the status mutation so
             # list_data_contracts / search_data_contracts can't return the stale
@@ -5971,6 +5977,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if draft.draft_owner_id is None:
             raise ValueError("This contract is not a personal draft")
         
+        was_personal_draft = self._is_personal_draft(draft)
         try:
             # Update version and promote to team visibility
             draft.version = new_version
@@ -5983,6 +5990,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.refresh(draft)
             
             logger.info(f"Personal draft {draft_id} committed as version {new_version} by {current_user}")
+            # Shared now: delivered (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                draft, was_personal_draft, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
         except Exception as e:
             db.rollback()
             logger.error(f"Error committing personal draft {draft_id}: {e}", exc_info=True)

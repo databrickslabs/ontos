@@ -220,13 +220,14 @@ def test_a_record_whose_file_name_is_taken_by_another_is_not_written(service, gi
     assert git.files[('config', 'hr-domain.yaml')]['metadata']['id'] == 'd1'
 
 
-def test_a_file_of_another_kind_under_the_same_name_is_not_a_record_of_this_one(service, git):
+def test_a_file_of_another_kind_under_the_same_name_is_not_written_over(service, git):
+    """Not a record of this one, and not a file the app wrote: left as it is (#1961 review)."""
     git.files[('config', 'hr-domain.yaml')] = {'kind': 'Note', 'metadata': {'id': 'n1'}}
 
     result = _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1', entity=DataDomain(id='d1', name='HR'))
 
-    assert result.success
-    assert git.files[('config', 'hr-domain.yaml')]['kind'] == 'DataDomain'
+    assert not result.success and result.details['error_code'] == 'delivery_git_filename_taken'
+    assert git.files[('config', 'hr-domain.yaml')]['kind'] == 'Note'
 
 
 def test_a_delete_also_removes_the_files_the_record_had_under_other_names(service, git):
@@ -941,3 +942,94 @@ def test_a_personal_draft_import_is_not_put_in_the_outbox(db_session, monkeypatc
         DeliveryChangeType.CONTRACT_CREATE, user='bob@x.com')
 
     assert queued == []
+
+
+# --- Isaac review: a draft that is shared now is delivered; files the app didn't write ----
+
+def test_a_committed_personal_draft_contract_is_delivered(committing_session, delivered):
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    db = committing_session
+    db.add(DataContractDb(id='c6', name='Mine', version='0.1.0', status='draft',
+                          version_family_id='c6', draft_owner_id='bob@x.com'))
+    db.commit()
+
+    DataContractsManager(data_dir=Path('/tmp')).commit_personal_draft(
+        db, 'c6', '1.0.0', 'first version', current_user='bob@x.com')
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.CONTRACT_UPDATE, 'c6')]
+
+
+def test_a_committed_personal_draft_product_is_delivered(committing_session, delivered):
+    from src.controller.data_products_manager import DataProductsManager
+
+    db = committing_session
+    db.add(DataProductDb(id='p6', name='Mine', version='0.1.0', status='draft',
+                         version_family_id='p6', draft_owner_id='bob@x.com'))
+    db.commit()
+
+    DataProductsManager(db=db, tags_manager=MagicMock()).commit_personal_draft(
+        db, 'p6', '1.0.0', 'first version', current_user='bob@x.com')
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.PRODUCT_UPDATE, 'p6')]
+
+
+def test_a_personal_draft_product_that_leaves_its_first_stage_is_delivered(committing_session, delivered):
+    """A product keeps its creator's stamp: moved on from draft it is published."""
+    from src.controller.data_products_manager import DataProductsManager
+
+    db = committing_session
+    db.add(DataProductDb(id='p5', name='Mine', version='0.1.0', status='draft',
+                         version_family_id='p5', draft_owner_id='bob@x.com'))
+    db.commit()
+    manager = DataProductsManager(db=db, tags_manager=MagicMock())
+
+    manager.transition_status('p5', 'sandbox', current_user='bob@x.com')
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.PRODUCT_UPDATE, 'p5')]
+    delivered.clear()
+    manager.transition_status('p5', 'proposed', current_user='bob@x.com')
+    assert delivered == []  # shared already: no new delivery for a status move
+
+
+def test_a_personal_draft_contract_submitted_for_review_is_delivered(committing_session, delivered):
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    db = committing_session
+    db.add(DataContractDb(id='c5', name='Mine', version='0.1.0', status='draft',
+                          version_family_id='c5', draft_owner_id='bob@x.com'))
+    db.commit()
+
+    DataContractsManager(data_dir=Path('/tmp')).transition_status(
+        db, 'c5', 'proposed', current_user='bob@x.com', gates_checked=True)
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.CONTRACT_UPDATE, 'c5')]
+
+
+def test_an_import_of_a_personal_draft_reports_a_skipped_delivery(committing_session):
+    db = committing_session
+    outcomes = []
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = 'DataContract'
+
+    mixin._queue_delivery_after_commit(
+        db, DataContractDb(id='c4', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.CONTRACT_CREATE, user='bob@x.com', on_outcome=outcomes.append)
+    assert outcomes == []  # after the commit
+    db.commit()
+
+    assert [(o.status, o.code) for o in outcomes] == [('skipped', 'delivery_personal_draft')]
+
+
+@pytest.mark.parametrize('text', ['title: our notes\n', 'not: [valid yaml\n'])
+def test_a_delivery_does_not_write_over_a_file_it_did_not_write(service, git, text):
+    git.files[('config', 'hr-domain.yaml')] = text  # load_text gives it back as YAML text
+    git.load_text = lambda filename, subdir=None: (
+        text if (subdir, filename) == ('config', 'hr-domain.yaml')
+        else (None if (subdir, filename) not in git.files else yaml.safe_dump(git.files[(subdir, filename)])))
+
+    result = _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1',
+                      entity=DataDomain(id='d1', name='HR'))
+
+    assert not result.success and result.details['error_code'] == 'delivery_git_filename_taken'
+    assert git.files[('config', 'hr-domain.yaml')] == text

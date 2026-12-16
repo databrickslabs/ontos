@@ -560,3 +560,31 @@ def test_the_sync_route_codes_an_unexpected_failure(client, service, monkeypatch
 
     assert response.status_code == 500
     assert response.json()['detail']['code'] == 'git_sync_failed'
+
+
+def test_a_live_records_file_is_not_taken_over_by_another_with_the_same_file_name(service, cloned, db_session):
+    """Isaac: the file stays the record's that has it, whatever the read order."""
+    db_session.add(DataDomain(id='d2', name='hr', created_by='t'))
+    db_session.flush()
+    service.sync_all(db_session)
+    assert _doc(cloned.repo_dir, 'config/hr-domain.yaml')['metadata']['id'] == 'd2'
+    db_session.add(DataDomain(id='d1', name='HR', created_by='t'))  # read first (by name)
+    db_session.flush()
+
+    for _ in range(2):
+        result = service.sync_all(db_session)
+        assert _doc(cloned.repo_dir, 'config/hr-domain.yaml')['metadata']['id'] == 'd2'
+        assert ('delivery_git_filename_taken', 'd1') in [(e['code'], e['entity_id']) for e in result.errors]
+
+
+def test_an_unchanged_file_someone_else_committed_is_not_claimed(service, cloned, records, db_session):
+    """Isaac: a file equal to what the app would write isn't taken for one it wrote."""
+    service.sync_all(db_session)
+    owned = cloned.owned_files()
+    path = 'config/sales-domain.yaml'
+    cloned.record_owned(path, None)  # as if someone else committed exactly this file
+
+    service.sync_all(db_session)
+
+    assert path not in cloned.owned_files()
+    assert set(cloned.owned_files()) == set(owned) - {path}

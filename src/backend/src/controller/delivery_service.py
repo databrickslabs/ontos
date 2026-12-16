@@ -468,6 +468,9 @@ class DeliveryService:
             error("git_sync_read_failed", subdir)
             _rollback_after(db, e)
             return
+        # The ids of the records read: a file one of them holds is its file, never
+        # written over by another record whose name makes the same file name
+        live_ids = {str(getattr(record, 'id', '') or '') for record in records}
         # file name -> id of the record written to it
         expected: Dict[str, str] = {}
         # Records not written: their files stay, they aren't orphans
@@ -497,8 +500,9 @@ class DeliveryService:
                 continue
             holder = self._file_holder(filename, subdir, kind)
             if (git.has_file(filename, subdir=subdir) and holder != record_id
-                    and not git.is_owned(path, holder)):
-                # A file of that name someone else wrote: never written over
+                    and (holder in live_ids or not git.is_owned(path, holder))):
+                # A file of that name someone else wrote, or another record's: never
+                # written over
                 error("delivery_git_filename_taken", path, record_id)
                 kept_ids.add(record_id)
                 continue
@@ -506,10 +510,9 @@ class DeliveryService:
             try:
                 current = git.load_text(filename, subdir=subdir)
                 if current is not None and yaml.safe_load(current) == document:
+                    # Not claimed as the app's: it may be a file someone else wrote
                     counts["unchanged"] += 1
                     result.unchanged += 1
-                    # What this app writes there: its file
-                    git.record_owned(path, record_id)
                     continue
             except Exception:
                 pass  # not readable: written again
@@ -840,7 +843,9 @@ class DeliveryService:
         record_id = _document_id(document) or payload.entity_id
         kind = document.get('kind') or file_model.ENTITY_TYPE
         holder = self._file_holder(filename, subdir, kind)
-        if holder is not None and holder != record_id:
+        # Taken: a file of that name that holds another record, or one that isn't a
+        # record of this kind (not readable, another kind): never written over
+        if holder != record_id and (holder is not None or self._git_service.has_file(filename, subdir=subdir)):
             return result(
                 False, error="The file name is taken by another record",
                 details={"error_code": "delivery_git_filename_taken",

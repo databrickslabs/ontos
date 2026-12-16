@@ -40,6 +40,9 @@ class _Git:
         data = self.files.get(f"{subdir}/{filename}")
         return None if data is None else yaml.safe_dump(data)
 
+    def has_file(self, filename, subdir=None):
+        return f"{subdir}/{filename}" in self.files
+
     def delete_file(self, filename, subdir=None):
         return self.files.pop(f"{subdir}/{filename}", None) is not None
 

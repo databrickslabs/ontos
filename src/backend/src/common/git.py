@@ -726,6 +726,7 @@ class GitService:
     # The files Sync All deleted as orphans, kept with the working copy until a push
     ORPHANS_FILE = 'ontos-orphans.json'
 
+    @_one_at_a_time
     def record_orphans(self, paths: List[str]) -> None:
         """Add ``paths`` to the orphans Sync All deleted (kept in ``.git``, so not
         exported, and across restarts) until the next push."""
@@ -758,15 +759,33 @@ class GitService:
     # the file still holds: a file someone else wrote is never deleted (#258).
     OWNED_FILE = 'ontos-owned.json'
 
+    def _owned_path(self) -> Optional[Path]:
+        try:
+            return Path(self._repo.git_dir) / self.OWNED_FILE
+        except Exception:
+            return None
+
     def owned_files(self) -> Dict[str, str]:
-        """The record files this app wrote (path -> record id)."""
-        if not self.is_cloned:
+        """The record files this app wrote (path -> record id). Read again only when
+        the file changed: Sync All asks for each record and file."""
+        path = self._owned_path() if self.is_cloned else None
+        if path is None:
             return {}
         try:
-            owned = json.loads((Path(self._repo.git_dir) / self.OWNED_FILE).read_text())
+            stat = path.stat()
+        except OSError:
+            return {}
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        cached = self.__dict__.get('_owned_cache')
+        if cached is not None and cached[0] == key:
+            return dict(cached[1])
+        try:
+            owned = json.loads(path.read_text())
         except (OSError, ValueError):
             return {}
-        return {str(k): str(v) for k, v in owned.items()} if isinstance(owned, dict) else {}
+        owned = {str(k): str(v) for k, v in owned.items()} if isinstance(owned, dict) else {}
+        self._owned_cache = (key, owned)
+        return dict(owned)
 
     def is_owned(self, path: str, record_id: Optional[str]) -> bool:
         """Did this app write ``path`` with the record ``record_id``?"""
@@ -787,9 +806,15 @@ class GitService:
             owned[path] = record_id
         elif owned.pop(path, None) is None:
             return
+        path = self._owned_path()
+        if path is None:
+            return
         try:
-            (Path(self._repo.git_dir) / self.OWNED_FILE).write_text(json.dumps(owned, sort_keys=True))
+            path.write_text(json.dumps(owned, sort_keys=True))
+            stat = path.stat()
+            self._owned_cache = ((str(path), stat.st_mtime_ns, stat.st_size), owned)
         except OSError:
+            self.__dict__.pop('_owned_cache', None)
             logger.warning("Could not record the files the app wrote", exc_info=True)
 
     @staticmethod

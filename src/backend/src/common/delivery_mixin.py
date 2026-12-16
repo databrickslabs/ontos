@@ -145,13 +145,28 @@ class DeliveryMixin:
             logger.warning("Failed to queue delivery for %s: %s", self.DELIVERY_ENTITY_TYPE, e)
             return False
 
+    def _queue_delivery_if_published(
+        self, entity: Any, was_personal_draft: bool, change_type: 'DeliveryChangeType',
+        user: Optional[str] = None,
+    ) -> bool:
+        """Deliver ``entity`` when it was a personal draft and no longer is (it was
+        committed, or left its first stage): its creation wasn't delivered. Call
+        after the commit."""
+        if not was_personal_draft or self._is_personal_draft(entity):
+            return False
+        return self._queue_delivery(entity, change_type, user=user)
+
     def _is_personal_draft(self, entity: Any) -> bool:
         """Is ``entity`` a personal draft (``FileModel.is_shared``)? For its owner only."""
         from types import SimpleNamespace
 
         from src.file_models import FileModelRegistry
 
-        record = SimpleNamespace(**entity) if isinstance(entity, dict) else entity
+        if isinstance(entity, dict):
+            record = SimpleNamespace(**{**entity, 'draft_owner_id': entity.get('draft_owner_id')
+                                         or entity.get('draftOwnerId')})
+        else:
+            record = entity
         if not getattr(record, 'draft_owner_id', None):
             return False
         file_model = FileModelRegistry.get(self.DELIVERY_ENTITY_TYPE)
@@ -205,8 +220,14 @@ class DeliveryMixin:
 
         entity_id = self._get_entity_id(entity)
         if not is_delete_change(change_type) and self._is_personal_draft(entity):
-            # For its owner only (see _queue_delivery)
+            # For its owner only (see _queue_delivery): no outbox row, the outcome says so
             logger.info("Not delivering %s %s: a personal draft", self.DELIVERY_ENTITY_TYPE, entity_id)
+            if on_outcome is not None:
+                from src.common.after_commit import run_after_commit
+                from src.models.import_results import ImportDeliveryResult
+
+                run_after_commit(db, lambda: on_outcome(
+                    ImportDeliveryResult(status='skipped', code='delivery_personal_draft')))
             return
         row_ids = outbox.queue(
             db, entity_type=self.DELIVERY_ENTITY_TYPE, entity_id=entity_id,

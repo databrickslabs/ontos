@@ -1,0 +1,79 @@
+/**
+ * The agent contract dialog: it loads the AR's contract on open, shows the prompt
+ * fragment and the example call, copies the fragment, and says when loading fails.
+ */
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import i18n from '@/i18n/config';
+import { renderWithProviders } from '@/test/utils';
+import AgentContractDialog from './agent-contract-dialog';
+
+const mockGet = vi.fn();
+const mockToast = vi.fn();
+
+vi.mock('@/hooks/use-api', () => ({
+  useApi: () => ({ get: mockGet, post: vi.fn(), put: vi.fn(), delete: vi.fn() }),
+}));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }));
+
+const PROMPT = '## Authority check: Discount approval (discount-approval, version 1.0.0)\n\nBefore you approve a deal, call `resolve_authority`.\n';
+const contract = {
+  ar_id: 'discount-approval',
+  relation: { id: 'ar-1', slug: 'discount-approval', name: 'Discount approval', version: '1.0.0', status: 'active', ready: true },
+  tools: [{
+    name: 'resolve_authority', scope: 'authority:read', required: ['ar_id'], arguments: {},
+    example: { ar_id: 'discount-approval', action: 'approve', context: { market: 'DE' } },
+  }],
+  warnings: ['No business concept is linked to this AR: find_authority_for_concept cannot find it.'],
+  prompt: PROMPT,
+};
+
+describe('AgentContractDialog', () => {
+  let writeText: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('en');
+    mockGet.mockReset();
+    mockToast.mockReset();
+    writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('loads the contract for the AR when opened and shows the prompt and the example call', async () => {
+    mockGet.mockResolvedValue({ data: contract });
+    renderWithProviders(<AgentContractDialog relationId="ar-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+
+    expect(await screen.findByText(/Before you approve a deal/)).toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledWith('/api/authority/relations/ar-1/agent-contract');
+    expect(screen.getByText(/"market": "DE"/)).toBeInTheDocument();
+    expect(screen.getByText(/No business concept is linked/)).toBeInTheDocument();
+  });
+
+  it('copies the prompt fragment to the clipboard', async () => {
+    mockGet.mockResolvedValue({ data: contract });
+    renderWithProviders(<AgentContractDialog relationId="ar-1" />);
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+    await screen.findByText(/Before you approve a deal/);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /copy/i })[0]);
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(PROMPT));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Copied to the clipboard.' })));
+  });
+
+  it('says so when the contract cannot be loaded', async () => {
+    mockGet.mockResolvedValue({ data: {}, error: 'boom' });
+    renderWithProviders(<AgentContractDialog relationId="ar-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+
+    expect(await screen.findByText('The agent contract could not be loaded.')).toBeInTheDocument();
+    expect(screen.queryByText(/Before you approve a deal/)).not.toBeInTheDocument();
+  });
+});

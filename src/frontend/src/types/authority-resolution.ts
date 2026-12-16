@@ -766,3 +766,21 @@ export function dnaDimensionRows(dims: Record<string, DnaDimensionValue> | null 
 /** True when any dimension is a pre-slice-4 bare number (no signed position). */
 export const isLegacyDnaDimensions = (dims: Record<string, DnaDimensionValue> | null | undefined): boolean =>
   dnaDimensionRows(dims).some((r) => r.legacy);
+
+/** One MCP tool the agent contract tells a caller to use (GET .../agent-contract). */
+export interface AgentContractTool {
+  name: string;
+  scope: string;
+  required: string[];
+  arguments: Record<string, { type: string; description: string; required: boolean }>;
+  example: Record<string, unknown>;
+}
+
+/** What an agent needs to call one AR; `prompt` is the system-prompt fragment. */
+export interface AgentContract {
+  ar_id: string;
+  relation: { id: string; slug: string | null; name: string; version: string; status: string; ready: boolean };
+  tools: AgentContractTool[];
+  warnings: string[];
+  prompt: string;
+}

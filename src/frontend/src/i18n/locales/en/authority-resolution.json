@@ -924,5 +924,18 @@
     "adminOnly": "An Admin can record an exception to the policy basis.",
     "recorded": "Basis exception recorded.",
     "withdrawn": "Basis exception withdrawn."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Agent contract",
+    "title": "Agent contract",
+    "description": "What an agent needs to call this Authority Relation: copy the prompt fragment into the agent's system prompt.",
+    "loading": "Loading the agent contract...",
+    "loadFailed": "The agent contract could not be loaded.",
+    "warnings": "Check before you wire an agent",
+    "promptTitle": "Prompt fragment",
+    "exampleTitle": "Example resolve_authority call",
+    "copy": "Copy",
+    "copied": "Copied to the clipboard.",
+    "copyFailed": "Could not copy to the clipboard."
   }
 }

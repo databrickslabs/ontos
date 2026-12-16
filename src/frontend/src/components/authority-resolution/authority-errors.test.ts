@@ -18,12 +18,20 @@ describe('authorityErrorMessage', () => {
   it('maps every status conflict reason and never shows the raw text for a known reason', () => {
     for (const reason of [
       'no_enabled_checks', 'not_measured', 'dna_stale', 'ceiling_exceeded',
-      'affirmations_missing', 'affirmations_stale', 'transition_not_allowed',
+      'affirmations_missing', 'affirmations_stale', 'policy_changed', 'transition_not_allowed',
     ]) {
       const text = authorityErrorMessage(t, 'server text', 'authority_status_conflict', { reason });
       expect(text).toBe(i18n.t(`authority-resolution:errors.statusConflict.${reason}`));
       expect(text).not.toBe('server text');
     }
+  });
+
+  it('lists the missing functions of an activation refused for three functions', () => {
+    const text = authorityErrorMessage(t, 'server text', 'authority_status_conflict',
+      { reason: 'functions_missing', missing_functions: ['technical', 'governance'] });
+    expect(text).toContain('technical');
+    expect(text).toContain('governance');
+    expect(text).not.toBe('server text');
   });
 
   it('maps the cron codes of the recompute schedule to translated text', () => {
@@ -48,6 +56,12 @@ describe('authorityErrorMessage', () => {
         adm_schema_invalid: 'schemaInvalid', adm_schema_not_found: 'notFound', adm_warehouse_unavailable: 'warehouseUnavailable', evidence_slice_empty: 'evidenceSliceEmpty', evidence_slice_invalid: 'evidenceSliceInvalid',
       }[code] }`));
     }
+  });
+
+  it('maps a second affirmation by the same person to translated text', () => {
+    const text = authorityErrorMessage(t, 'raw', 'authority_duplicate_affirmer');
+    expect(text).toBe(i18n.t('authority-resolution:errors.duplicateAffirmer'));
+    expect(text).not.toBe('raw');
   });
 
   it('falls back to the server message for an unknown status reason or code', () => {

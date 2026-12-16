@@ -345,6 +345,7 @@ class AuthorityPolicyManager(SearchableAsset):
             "url": data.get("url"),
             "valid_from": data.get("valid_from"),
             "valid_to": data.get("valid_to"),
+            "definition_changed_at": utcnow(),
             "clauses": normalize_clauses(data.get("clauses")),
             "created_by": current_user,
         })
@@ -369,10 +370,37 @@ class AuthorityPolicyManager(SearchableAsset):
         update = {k: v for k, v in data.items() if k in _EDITABLE}
         if "title" in update and update["title"]:
             update["title"] = update["title"].strip()
+        window_before = (_aware(policy.valid_from), _aware(policy.valid_to))
+        window_after = (_aware(merged["valid_from"]), _aware(merged["valid_to"]))
+        if window_before != window_after:
+            # A changed window is a definition change (A5): citers must re-measure after this moment.
+            update["definition_changed_at"] = utcnow()
         policy = authority_policy_repo.update(db, db_obj=policy, obj_in=update)
         self._set_tags(db, policy.id, tags, current_user)
         self._reindex(db, policy)
+        if "definition_changed_at" in update:
+            msg = (f"Cited policy reference {policy.policy_key} v{policy.version} changed its validity window; "
+                   "re-measure the DNA-Coefficient (decision-log only).")
+            self._flag_active_citers(db, policy.id, msg)
+            # A newer version may now be in effect: the citers of the older versions re-measure too.
+            for older in authority_policy_repo.get_family_versions(db, family_id=policy.version_family_id or policy.id):
+                if older.id != policy.id and _aware(older.created_at) < _aware(policy.created_at):
+                    self._flag_active_citers(db, older.id, msg)
         return policy
+
+    def _flag_active_citers(self, db: Session, policy_id: str, message: str) -> None:
+        """Every ACTIVE AR citing this reference must re-measure before its approvals count again (A5).
+
+        Sets ``dna_stale`` (the decision then asks for ``remeasure_dna``; a new measurement clears
+        it) and leaves the status alone, so the AR keeps resolving. Each AR gets a timeline entry.
+        """
+        # Local import: the resolution manager imports this module.
+        from src.repositories.authority_resolution_repository import authority_relation_repo
+        for relation in authority_policy_repo.list_citing_relations(db, policy_ids=[policy_id]):
+            if relation.status != "active" or getattr(relation, "dna_stale", False):
+                continue
+            authority_relation_repo.update(db, db_obj=relation, obj_in={"dna_stale": True})
+            self._log_timeline(db, "authority_relation", relation.id, message)
 
     def delete_policy(self, db: Session, policy_id: str) -> bool:
         """Delete a reference that no AR version cites. Raises :class:`AuthorityPolicyError`."""
@@ -428,6 +456,7 @@ class AuthorityPolicyManager(SearchableAsset):
             "change_summary": change_summary,
             "valid_from": None,
             "valid_to": None,
+            "definition_changed_at": utcnow(),
             "created_by": current_user,
         })
         policy = authority_policy_repo.create(db, obj_in=fields)

@@ -271,6 +271,16 @@ export interface AuthorityRelation {
   adm_schema_override?: string | null;
   // The EFFECTIVE schema: the override, else the shared one. Null when neither is set.
   adm_schema?: string | null;
+  // Per-AR policy-basis gate override (Admin-only); null = the app setting.
+  authority_basis_enforcement?: 'off' | 'conditional' | 'strict' | null;
+  // Per-AR maximum age of the DNA-Coefficient measurement in days (Admin-only); null = the app setting.
+  dna_max_age_days?: number | null;
+  // What is missing for the policy basis now (uncited, expired, not_yet_valid, superseded); empty when it holds.
+  basis_problems?: string[] | null;
+  // A cited policy reference changed since the last measurement: re-measure before approval.
+  dna_stale?: boolean;
+  // The recorded exception to the basis gate, when an Admin accepted the policy-basis problems.
+  basis_exception?: { policy_id: string; problems: string[]; recorded_by?: string | null; recorded_at?: string; notes?: string | null } | null;
   dna_magnitude?: number | null;     // 0..1, share of sampled decisions that diverge; the ceiling gates on it
   dna_position?: number | null;      // -1..+1 combined signed position
   dna_direction?: string | null;
@@ -325,6 +335,23 @@ export interface AuthorityReviewTracking {
   workflows: AuthorityReviewTrackingWorkflow[];
 }
 
+export interface DnaDisclosure {
+  sampled: number;
+  // Counts by observation status over the sampled rows (every status, UNRECORDED included); null when supplied.
+  observation_status: Record<string, number> | null;
+  // Rows left out of the measurement.
+  excluded: {
+    not_contributing: number | null;   // null when the count could not be read
+    out_of_scope: number;
+  };
+  // Rows a check could not read. The unknown-actor and fact-gap rows may overlap missing_operand.
+  skipped_by_checks: {
+    missing_operand: number;
+    unknown_actor_rows: number;
+    fact_gap_rows: number;
+  };
+}
+
 export interface AuthorityDnaRun {
   id: string;
   status: string;                  // running | succeeded | failed
@@ -334,6 +361,12 @@ export interface AuthorityDnaRun {
   divergent_count?: number | null;
   magnitude?: number | null;
   direction?: string | null;
+  // What the coefficient measures: the decision log only (1.3.0 adds signed decisions).
+  instruments?: string[];
+  // How the sample breaks down and what was left out (disclosure only; sampling is unchanged).
+  disclosure?: DnaDisclosure | null;
+  // The definition's structural completeness at this run (display only; never gates).
+  structural?: { score: number; missing: string[]; items: { key: string; present: boolean }[] } | null;
   error_message?: string | null;
 }
 
@@ -491,15 +524,19 @@ export interface AuthorityRelationCreate {
   decision_logic?: Record<string, any>;
   evidence_slice?: EvidenceSlice;
   adm_schema_override?: string | null;
+  authority_basis_enforcement?: 'off' | 'conditional' | 'strict' | null;
   dna_max_threshold?: number;
+  dna_max_age_days?: number | null;
   domain_ids?: string[];
   primary_domain_id?: string | null;
   affirmations?: AffirmationInput[];
 }
 
 export interface ResolveResponse {
-  verdict: string;                // approved | conditional | denied | no_authority | conflict
+  verdict: string;                // approved | conditional | denied | indeterminate | no_authority | conflict
   reason: string;
+  // The request fields the verdict was indeterminate for (supply them and resolve again).
+  missing_fields?: string[];
   relation_id?: string | null;
   relation_slug?: string | null;
   relation_version?: string | null;
@@ -510,6 +547,10 @@ export interface ResolveResponse {
   scope_check?: ScopeCheckEntry[];
   pending_duties?: PendingDuty[];
   policy?: PolicyCitation | null;
+  // An affirmer of each function (business, technical, governance) has affirmed the current definition.
+  tri_functional?: boolean;
+  // The measurement's age against its maximum at decision time (remeasure_dna when stale).
+  dna_freshness?: { max_age_days: number; measured_at: string | null; age_days: number | null; stale: boolean; message: string | null } | null;
 }
 
 // ------------------------------------------------------- Policy reference (ARF 1.2.0)

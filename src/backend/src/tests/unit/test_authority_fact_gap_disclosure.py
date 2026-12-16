@@ -114,8 +114,9 @@ def test_resolve_withholds_the_person_details_by_default_and_records_them(db_ses
     rel = _fact_ar(mgr, db_session, "gap-default")
     result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"})
     db_session.commit()
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"   # an unknown fact: not approved, not a denial
     assert result["fact_gaps"] == []
+    assert "fact.entitlement_current" not in (result.get("missing_fields") or [])
     assert result["reason"] == FACTS_WITHHELD_REASON
     assert result["reads_facts"] is True
     decision = db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).one()
@@ -125,6 +126,24 @@ def test_resolve_withholds_the_person_details_by_default_and_records_them(db_ses
     shown = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=False, disclose_fact_gaps=True)
     assert shown["fact_gaps"] == ["identity_unverified"]
     assert shown["reason"] != FACTS_WITHHELD_REASON
+
+
+def test_a_missing_fact_is_never_a_field_to_supply(db_session, unverified):
+    """``fact.entitlement_current`` used to reach ``missing_fields`` as ``entitlement_current``:
+    past the withholding (which drops only ``fact.`` names), and a field no request can carry
+    (#1827 follow-up). It is in ``fact_gaps`` instead."""
+    mgr = AuthorityResolutionManager()
+    rel = _fact_ar(mgr, db_session, "gap-not-a-field")
+    for disclose in (False, True):
+        result = mgr.resolve(db_session, rel.id, {"actor_identity": "a@x"}, record=not disclose,
+                             disclose_fact_gaps=disclose)
+        assert result["verdict"] == "indeterminate"
+        assert not result.get("missing_fields")
+        # The reason names the fact only where the fact details may be seen.
+        assert ("fact.entitlement_current" in result["reason"]) is disclose
+    db_session.commit()
+    decision = db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).one()
+    assert "entitlement_current" not in str(decision.provenance.get("missing_fields") or [])
 
 
 def test_the_setup_codes_stay_visible_when_the_rest_is_withheld(db_session):
@@ -147,11 +166,20 @@ def test_a_prerequisite_fact_read_withholds_the_parents_reason(db_session, unver
     parent.status = STATUS_ACTIVE
     db_session.commit()
     result = mgr.resolve(db_session, parent.id, {"actor_identity": "a@x"}, record=False)
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
     assert result["reads_facts"] is False
     assert result["prerequisite_chain"][0]["reads_facts"] is True
     assert result["reason"] == FACTS_WITHHELD_REASON                  # it embeds the hop's reason
     assert result["prerequisite_chain"][0]["reason"] == FACTS_WITHHELD_REASON
+    # The parent's attribution to the blocking prerequisite is withheld the same way
+    assert result["blocked_by"]["slug"] == "gap-pre"
+    assert result["blocked_by"]["reason"] == FACTS_WITHHELD_REASON
+    assert result["fact_gaps"] == []
+    assert not [f for f in result.get("missing_fields") or [] if f.startswith("fact.")]
+
+    shown = mgr.resolve(db_session, parent.id, {"actor_identity": "a@x"}, record=False, disclose_fact_gaps=True)
+    assert shown["fact_gaps"] == ["identity_unverified"]
+    assert shown["blocked_by"]["reason"] != FACTS_WITHHELD_REASON
 
 
 def test_the_test_dialog_shows_the_details_when_the_route_says_so(db_session, unverified):

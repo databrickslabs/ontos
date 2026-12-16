@@ -25,7 +25,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     Column, String, DateTime, Text, Boolean, ForeignKey, Integer, Float, JSON,
-    CheckConstraint, UniqueConstraint,
+    CheckConstraint, UniqueConstraint, false,
 )
 from sqlalchemy.orm import relationship
 
@@ -93,6 +93,14 @@ class AuthorityRelationDb(Base):
     # ``adm_schema_override`` (Admin-only, conformance-checked) names another ADM schema.
     evidence_slice = Column(JSON, nullable=True)
     adm_schema_override = Column(String, nullable=True)  # "catalog.schema"
+    # Per-AR override of the policy-basis gate (off|conditional|strict); NULL = the app setting.
+    authority_basis_enforcement = Column(String, nullable=True)
+    # The recorded exception to the basis gate ({policy_id, problems, recorded_by, recorded_at, notes}).
+    basis_exception = Column(JSON, nullable=True)
+    # Per-AR maximum age of the DNA-Coefficient measurement in days (NULL = the app setting) (A5).
+    dna_max_age_days = Column(Integer, nullable=True)
+    # Set when a cited policy reference changed after the last measurement: re-measure before approval (A5).
+    dna_stale = Column(Boolean, nullable=False, default=False, server_default=false())
 
     # --- DNA-Coefficient (aggregate, rolled up from decisions/evidence) -----
     # dna_magnitude: share of sampled decisions that diverge on any dimension (0 = best).

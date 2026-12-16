@@ -354,8 +354,11 @@ def observed_sample_sql(
     schema_fqn: str, *, action_codes: Sequence[str], object_refs: Sequence[str],
     window_start: datetime, window_end: datetime, as_of: datetime, seed: str, sample_size: int,
 ) -> str:
-    """The DNA evidence read: the observations in the window, as of the snapshot, in a stable
-    pseudo-random order (``xxhash64`` of the observation id with the seed), then the first N.
+    """The DNA evidence read: the observations in the window, as of the snapshot, DNA-contributing
+    only, in a stable pseudo-random order (``xxhash64`` of the observation id with the seed), then the
+    first N. Each row also carries ``not_contributing_total``: how many observations of the same slice
+    are not DNA-contributing (``dna_contribution_flag`` false or NULL). The count is a window over the
+    slice in the same statement, so it costs no extra round trip, and the sample is unchanged.
 
     Same schema, codes, window, snapshot and seed give the same text, and so the same rows.
     """
@@ -366,7 +369,6 @@ def observed_sample_sql(
         raise AdmError("evidence_slice_invalid", "The sample size must be between 1 and 5000.", value=n)
     table = table_fqn(schema_fqn, "observed_decision_provenance")
     where = [
-        "dna_contribution_flag = true",
         as_of_clause("observed_decision_provenance", at=as_of),
         f"event_at >= {ts_lit(window_start)}",
         f"event_at < {ts_lit(window_end)}",
@@ -374,10 +376,14 @@ def observed_sample_sql(
     ]
     if object_refs:
         where.append(f"object_ref IN {_in_list(list(object_refs))}")
+    cols = ("observation_id, business_decision_id, action_code, object_ref, actor_entity_id, actor_role, "
+            "event_at, approval_evidence_id, context, observation_status")
     return (
-        "SELECT observation_id, business_decision_id, action_code, object_ref, actor_entity_id, actor_role, "
-        "event_at, approval_evidence_id, context, observation_status "
-        f"FROM {table} WHERE " + " AND ".join(where) + " "
+        f"WITH slice AS (SELECT {cols}, dna_contribution_flag, "
+        "SUM(CASE WHEN dna_contribution_flag IS NOT TRUE THEN 1 ELSE 0 END) OVER () AS not_contributing_total "
+        f"FROM {table} WHERE " + " AND ".join(where) + ") "
+        f"SELECT {cols}, not_contributing_total FROM slice "
+        "WHERE dna_contribution_flag = true "
         f"ORDER BY xxhash64({lit(seed)}, observation_id), observation_id "
         f"LIMIT {n}"
     )

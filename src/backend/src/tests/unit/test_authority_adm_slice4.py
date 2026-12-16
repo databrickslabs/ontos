@@ -619,7 +619,7 @@ def test_a_fact_with_no_schema_is_unknown_so_the_rule_fails_closed(db_session, m
                        failure_message="No current entitlement."),
     ])
     result = mgr.resolve(db_session, rel.id, {"actor_identity": "director@x"}, record=False, require_active=False)
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
     assert "fact.entitlement_current" in result["reason"] or "entitlement_current" in result["reason"]
 
 
@@ -662,7 +662,7 @@ def test_a_request_cannot_spoof_a_fact(db_session, monkeypatch):
     result = mgr.resolve(db_session, rel.id,
                          {"actor_identity": "director@x", "fact": {"entitlement_current": True}},
                          record=False, require_active=False)
-    assert result["verdict"] == "denied"
+    assert result["verdict"] == "indeterminate"
 
 
 def test_the_evaluation_object_drops_a_request_fact_namespace():
@@ -823,3 +823,12 @@ def test_the_ao1_migration_moves_table_evidence_to_a_slice_and_back():
         assert "evidence_slice" not in cols and "dna_position" not in cols
         run_cols = {c["name"] for c in sa.inspect(conn).get_columns("authority_dna_runs")}
         assert "position" not in run_cols and "sample_basis" not in run_cols
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

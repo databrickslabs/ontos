@@ -23,6 +23,7 @@ from src.controller.authority_resolution_manager import (
     STATUS_ACTIVE,
     VERDICT_APPROVED,
     VERDICT_DENIED,
+    VERDICT_INDETERMINATE,
 )
 from src.db_models.authority_resolution import AuthorityCriterionDb
 from src.db_models.compliance import CompliancePolicyDb
@@ -129,7 +130,7 @@ def test_no_self_grant_template_refuses_a_self_grant_and_a_missing_grantee(db_se
     assert mgr.resolve(db_session, "tpl-self", {"grantee": "a", "actor_identity": "a"},
                        record=False)["verdict"] == VERDICT_DENIED
     assert mgr.resolve(db_session, "tpl-self", {"actor_identity": "a"},
-                       record=False)["verdict"] == VERDICT_DENIED
+                       record=False)["verdict"] == VERDICT_INDETERMINATE
 
 
 @pytest.mark.parametrize("grantee", ["Alice@X.com", " alice@x.com", "alice@x.com "])
@@ -151,8 +152,9 @@ def test_no_self_grant_needs_an_actor(db_session):
     rel = mgr.resolve_relation_ref(db_session, "tpl-self-noactor")
     rel.status = STATUS_ACTIVE
     db_session.commit()
+    # Not approved: denied before strict evaluation, indeterminate (send the actor) with it.
     assert mgr.resolve(db_session, "tpl-self-noactor", {"grantee": "b@x.com"},
-                       record=False)["verdict"] == VERDICT_DENIED
+                       record=False)["verdict"] != VERDICT_APPROVED
 
 
 def test_the_callers_own_names_become_their_identity():
@@ -415,3 +417,12 @@ def test_ak6_downgrade_restores_one_linked_policy_per_check():
     name, policy_id, rule, category = rows[0]
     assert (name, rule, category) == ("Cap", "ASSERT obj.value <= 1", "Authority Decision")
     assert policy_id
+
+
+@pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()

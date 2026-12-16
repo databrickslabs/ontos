@@ -966,6 +966,15 @@ def _user(email, groups=None):
 
 
 @pytest.fixture(autouse=True)
+def _basis_gate_off(db_session):
+    """These tests check rules and the lifecycle, not the policy basis. The gate is off here; its own
+    tests (test_authority_basis_gate.py) set the mode they need."""
+    from src.db_models.app_settings import AppSettingDb as _AppSettingDb
+    db_session.add(_AppSettingDb(key="authority_basis_enforcement", value="off"))
+    db_session.commit()
+
+
+@pytest.fixture(autouse=True)
 def _allow_the_test_evidence_catalog(monkeypatch):
     """The evidence fixtures read the table c.s.t; the catalog allow-list (empty by default) is set here."""
     from src.controller.authority_resolution_manager import AuthorityResolutionManager as _M

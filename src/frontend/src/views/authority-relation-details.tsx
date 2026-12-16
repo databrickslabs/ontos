@@ -23,6 +23,7 @@ import { CommentSidebar } from '@/components/comments';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import { OwnershipPanel } from '@/components/common/ownership-panel';
 import ArConceptLinks from '@/components/authority-resolution/ar-concept-links';
+import BasisExceptionCard from '@/components/authority-resolution/basis-exception-card';
 import { DomainContextView, RuleView } from '@/components/authority-resolution/domain-context-view';
 import DnaPositionDisplay from '@/components/authority-resolution/dna-position-display';
 import PolicyCitationView from '@/components/authority-resolution/policy-citation-view';
@@ -519,12 +520,43 @@ export default function AuthorityRelationDetails() {
                 <div className="text-xs uppercase text-muted-foreground">{t('details.dnaRunsSection')}</div>
                 {dnaRuns.slice(0, 8).map((r) => (
                   <div key={r.id} className="flex items-center justify-between border-b py-2 last:border-0 text-sm">
+                    <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <Badge variant={r.status === 'succeeded' ? 'default' : r.status === 'failed' ? 'destructive' : 'secondary'}>{t(`dnaRunStatus.${r.status}`, { defaultValue: r.status })}</Badge>
                       {r.status === 'succeeded' && (
                         <span>{formatDna(r.magnitude, r.direction)} · {t('details.dnaRunResult', { divergent: r.divergent_count ?? 0, total: r.sampled_count ?? 0 })}</span>
                       )}
                       {r.error_message && <span className="text-muted-foreground">{r.error_message}</span>}
+                    </div>
+                    {r.status === 'succeeded' && r.disclosure && (
+                      <div className="space-y-0.5 text-xs text-muted-foreground">
+                        {r.disclosure.observation_status && (
+                          <div>{t('details.dnaDisclosure.sample', {
+                            statuses: Object.entries(r.disclosure.observation_status)
+                              .map(([status, count]) => `${status} ${count}`).join(', ') || t('details.dnaDisclosure.none'),
+                          })}</div>
+                        )}
+                        <div>{t('details.dnaDisclosure.excluded', {
+                          notContributing: r.disclosure.excluded.not_contributing ?? t('details.dnaDisclosure.unknown'),
+                          outOfScope: r.disclosure.excluded.out_of_scope,
+                        })}</div>
+                        <div>{t('details.dnaDisclosure.skipped', {
+                          missingOperand: r.disclosure.skipped_by_checks.missing_operand,
+                          unknownActor: r.disclosure.skipped_by_checks.unknown_actor_rows,
+                          factGaps: r.disclosure.skipped_by_checks.fact_gap_rows,
+                        })}</div>
+                      </div>
+                    )}
+                    {r.status === 'succeeded' && r.structural && (
+                      <div className="text-xs text-muted-foreground">
+                        {t('details.dnaStructural', {
+                          score: r.structural.score.toFixed(2),
+                          missing: r.structural.missing.length
+                            ? r.structural.missing.map((k) => t(`details.structuralItems.${k}`)).join(', ')
+                            : t('details.structuralNone'),
+                        })}
+                      </div>
+                    )}
                     </div>
                     {r.started_at && <span className="text-muted-foreground"><RelativeDate date={r.started_at} /></span>}
                   </div>
@@ -556,7 +588,8 @@ export default function AuthorityRelationDetails() {
       )}
 
       <div className="grid md:grid-cols-2 gap-6">
-        <Card>
+        <BasisExceptionCard relation={relation} isAdmin={isAdmin} onChanged={() => fetchRelation(false)} />
+      <Card>
           <CardHeader><CardTitle className="text-base">{t('details.cardRelation')}</CardTitle></CardHeader>
           <CardContent className="text-sm space-y-1">
             <div><span className="text-muted-foreground">{t('details.labelActorRole')}:</span> {relation.actor_role || '—'}</div>
@@ -777,6 +810,15 @@ export default function AuthorityRelationDetails() {
   );
 }
 
+// A duty of a basis or re-measure gate: its code is translated; an unknown code shows the server's text (#1827 review).
+const KNOWN_DUTIES = ['confirm_basis_exception', 'cite_or_confirm_basis', 'remeasure_dna'];
+function dutyLabel(t: (key: string, options?: any) => string, d: { duty?: string | null; message?: string | null }): string {
+  const code = d.duty || '';
+  return KNOWN_DUTIES.includes(code)
+    ? t(`authority-resolution:duties.${code}`, { defaultValue: d.message || code })
+    : (d.message || code);
+}
+
 function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
   open: boolean; onOpenChange: (o: boolean) => void; relationId: string; scopeKeys: string[];
 }) {
@@ -859,11 +901,17 @@ function TestResolveDialog({ open, onOpenChange, relationId, scopeKeys }: {
               <AlertDescription>
                 <Badge variant={verdictColor as any} className="mr-2">{t(`verdict.${result.verdict}`, { defaultValue: result.verdict })}</Badge>
                 {result.reason}
+                {(result.missing_fields || []).length > 0 && (
+                  <div className="pt-2 text-xs">
+                    <span className="text-muted-foreground">{t('details.testMissingFields')} </span>
+                    <span className="font-mono">{(result.missing_fields || []).join(', ')}</span>
+                  </div>
+                )}
                 {(result.pending_duties || []).length > 0 && (
                   <div className="pt-2 space-y-1">
                     <div className="text-xs text-muted-foreground">{t('details.testPendingDuties')}</div>
                     {(result.pending_duties || []).map((d, i) => (
-                      <div key={i} className="text-xs">• {d.message || d.duty}{d.clause ? ` (${d.clause})` : ''}</div>
+                      <div key={i} className="text-xs">• {dutyLabel(t, d)}{d.clause ? ` (${d.clause})` : ''}</div>
                     ))}
                   </div>
                 )}

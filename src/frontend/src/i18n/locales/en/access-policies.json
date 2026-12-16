@@ -231,7 +231,7 @@
     "deleteConfirm": "Delete {{name}} v{{version}}? This cannot be undone.",
     "deleted": "Deleted",
     "deleteFailed": "Could not delete",
-    "personalDraftMessage": "Only you (and admins) can see this personal draft until it is activated.",
+    "personalDraftMessage": "Only you (and admins) can see this personal draft until you submit it for review.",
     "noDescription": "No description.",
     "versionsInFamily": "{{count}} versions",
     "created": "Created",

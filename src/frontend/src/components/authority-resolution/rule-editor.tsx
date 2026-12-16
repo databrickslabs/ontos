@@ -44,6 +44,10 @@ export interface ItemDraft extends Required<Pick<DivergenceFacets, 'name' | 'mes
   parts: PartDraft[];
   weight: string;
   rawJson?: string;     // shapes the editor can't show (nested logic) round-trip as JSON
+  // Which of direction / dimension / weight the stored rule had. Unset on a new item. A facet the
+  // rule didn't have is saved only once edited, so loading and saving an unchanged rule keeps it
+  // byte-for-byte (its definition hash, and so an active AR, unchanged; #1491 follow-up).
+  facetsPresent?: { direction: boolean; dimension: boolean; weight: boolean };
 }
 
 const emptyPart = (): PartDraft => ({ operand: 'payAmount', customKey: '', operator: 'lteq', ref: LITERAL, value: '' });
@@ -82,6 +86,7 @@ function facetsFrom(f: DivergenceFacets, kind: ItemKind) {
     direction: f.direction || base.direction,
     weight: f.weight != null ? String(f.weight) : '1.0',
     dimension: f.dimension || 'policy',
+    facetsPresent: { direction: f.direction != null, dimension: f.dimension != null, weight: f.weight != null },
   };
 }
 
@@ -130,15 +135,25 @@ function constraintFrom(p: PartDraft): OdrlConstraint {
     const kind = p.operand === CUSTOM ? undefined : kindOf(p.operand);
     out.rightOperand = p.operator === 'isAnyOf' || p.operator === 'isNoneOf'
       ? p.value.split(',').map((v) => v.trim()).filter(Boolean).map((v) => literal(v, kind))
-      : literal(p.value, kind);
+      // A boolean field shows `true` while its value is blank (the select's fallback); save what it shows.
+      : literal(kind === 'boolean' && p.value === '' ? 'true' : p.value, kind);
   }
   return out;
 }
 
 function facetsOut(it: ItemDraft): DivergenceFacets {
-  const f: DivergenceFacets = { direction: it.direction, dimension: it.dimension || 'policy' };
-  const w = parseFloat(it.weight);
-  f.weight = Number.isFinite(w) ? w : 1.0;
+  const filled = emptyItem(it.kind);
+  const present = it.facetsPresent;
+  // A new item writes every facet; a loaded one writes those it had and those the author changed.
+  const keep = (key: 'direction' | 'dimension' | 'weight', value: string) =>
+    !present || present[key] || value !== filled[key];
+  const f: DivergenceFacets = {};
+  if (keep('direction', it.direction)) f.direction = it.direction;
+  if (keep('dimension', it.dimension || 'policy')) f.dimension = it.dimension || 'policy';
+  if (keep('weight', it.weight)) {
+    const w = parseFloat(it.weight);
+    f.weight = Number.isFinite(w) ? w : 1.0;
+  }
   if (it.name.trim()) f.name = it.name.trim();
   if (it.message.trim()) f.message = it.message.trim();
   if (it.clause.trim()) f.clause = it.clause.trim();

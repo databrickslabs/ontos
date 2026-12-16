@@ -55,6 +55,7 @@ from src.controller.authority_resolution_manager import (
 )
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.authority_resolution import (
+    CORRELATION_ID_MAX_LENGTH,
     AuthorityRelationCreate,
     AuthorityRelationUpdate,
     NewVersionRequest,
@@ -63,6 +64,7 @@ from src.models.authority_resolution import (
     ResolveRequest,
     FindAuthorityForConceptRequest,
     AdmSchemaUpdate,
+    check_correlation_id,
 )
 from src.models.users import UserInfo
 
@@ -521,12 +523,16 @@ def resolve(
     except AuthorityPermissionError as e:
         raise _failure("resolve", e)
     obo, app_sp = _ws_factories(request)
-    return manager.resolve(
-        db, relation_id, req, record=record, source=DECISION_SOURCE_REST,
-        semantic_models_manager=_semantic_models_manager(request),
-        obo_ws_factory=obo, app_ws_factory=app_sp,
-        disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),
-    )
+    try:
+        return manager.resolve(
+            db, relation_id, req, record=record, source=DECISION_SOURCE_REST,
+            semantic_models_manager=_semantic_models_manager(request),
+            obo_ws_factory=obo, app_ws_factory=app_sp,
+            disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),
+            correlation=payload.correlation(),
+        )
+    except CodedValueError as e:
+        raise _failure("resolve", e)
 
 
 @router.post("/authority/relations/{relation_id}/test")
@@ -576,6 +582,25 @@ def test_resolve(
         raise _failure("test_relation", e)
 
 
+def _decision_read(d, user, can_use: bool) -> dict:
+    """A decision as the read routes show it: fact details only for a caller with Use or that person."""
+    # What a fact read found about a person: only for a caller with Use or that person (#1659 review).
+    record = {"reason": d.reason, "provenance": d.provenance}
+    if not may_see_fact_gaps(d.actor_identity, user, can_use):
+        record = withhold_fact_gaps(record)
+    return {
+        "id": d.id, "source": d.source, "verdict": d.verdict, "reason": record["reason"],
+        "actor_identity": d.actor_identity, "action": d.action, "object_id": d.object_id,
+        "relation_version": d.relation_version, "divergence_magnitude": d.divergence_magnitude,
+        # The prerequisite chain, resolved refs, scope check and cited policy the verdict rested on.
+        "provenance": record["provenance"],
+        # The decision correlation: the case, the decision this one follows, and the trace and span.
+        "case_id": d.case_id, "parent_decision_id": d.parent_decision_id,
+        "trace_id": d.trace_id, "span_id": d.span_id,
+        "created_at": d.created_at,
+    }
+
+
 @router.get("/authority/relations/{relation_id}/decisions")
 async def list_decisions(
     relation_id: str,
@@ -589,24 +614,36 @@ async def list_decisions(
     from src.repositories.authority_resolution_repository import authority_decision_repo
     rows = authority_decision_repo.list_for_relation(db, relation_id=relation_id, source=source)
     can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
+    return [_decision_read(d, user, can_use) for d in rows]
 
-    def shown(d):
-        # What a fact read found about a person: only for a caller with Use or that person (#1659 review).
-        record = {"reason": d.reason, "provenance": d.provenance}
-        return record if may_see_fact_gaps(d.actor_identity, user, can_use) else withhold_fact_gaps(record)
 
-    out = []
-    for d in rows:
-        record = shown(d)
-        out.append({
-            "id": d.id, "source": d.source, "verdict": d.verdict, "reason": record["reason"],
-            "actor_identity": d.actor_identity, "action": d.action, "object_id": d.object_id,
-            "relation_version": d.relation_version, "divergence_magnitude": d.divergence_magnitude,
-            # The prerequisite chain, resolved refs, scope check and cited policy the verdict rested on.
-            "provenance": record["provenance"],
-            "created_at": d.created_at,
+@router.get("/authority/decisions")
+async def list_case_decisions(
+    db: DBSessionDep,
+    request: Request,
+    case_id: str = Query(..., max_length=CORRELATION_ID_MAX_LENGTH),
+    limit: int = Query(200, ge=1, le=500),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+    _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
+):
+    """The decisions of one case across Authority Relations, oldest first: a decision chain.
+
+    Read-only, as the per-relation decision list is: any caller who can read decisions can read
+    the chain. The parent of each row (``parent_decision_id``) gives the tree.
+    """
+    from src.repositories.authority_resolution_repository import authority_decision_repo
+    try:
+        case = check_correlation_id("case_id", case_id)
+    except CodedValueError as e:
+        raise _failure("list_case_decisions", e)
+    if case is None:
+        raise HTTPException(status_code=400, detail={
+            "code": "authority_invalid", "message": "case_id is required", "params": {"field": "case_id"},
         })
-    return out
+    rows = authority_decision_repo.list_for_case(db, case_id=case, limit=limit)
+    can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
+    return [_decision_read(d, user, can_use) for d in rows]
 
 
 @router.get("/authority/relations/{relation_id}/dna-runs")

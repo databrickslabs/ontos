@@ -4,11 +4,13 @@ Response assembly is done in the manager (``to_read_dict``) so we don't depend o
 ORM-mode across Pydantic versions; these models are primarily for request
 validation and typed response shapes.
 """
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
+from src.common.api_errors import CodedValueError
 from src.common.authority_rule import checked_weight
 
 from src.models.tags import AssignedTagCreate
@@ -237,7 +239,57 @@ class AffirmRequest(BaseModel):
     notes: Optional[str] = None
 
 
-class ResolveRequest(BaseModel):
+# Decision correlation: opaque ids an agent passes so its case, trace and the decision it follows
+# can be matched to the verdict. Letters, digits and . _ : / - only; at most 128 characters.
+CORRELATION_FIELDS = ("case_id", "parent_decision_id", "trace_id", "span_id")
+CORRELATION_ID_MAX_LENGTH = 128
+_CORRELATION_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
+
+
+class CorrelationIdError(CodedValueError):
+    """A correlation id outside the rule: the message names the field and the rule, and is safe to show."""
+
+    code = "authority_invalid"
+
+
+def check_correlation_id(field: str, value: Any) -> Optional[str]:
+    """The boundary check for one correlation id. ``None`` or blank means absent."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise CorrelationIdError(f"{field} must be a string", field=field)
+    if value == "":
+        return None
+    if len(value) > CORRELATION_ID_MAX_LENGTH or not _CORRELATION_ID_PATTERN.fullmatch(value):
+        raise CorrelationIdError(
+            f"{field} must be at most {CORRELATION_ID_MAX_LENGTH} characters of letters, digits "
+            "and . _ : / -", field=field,
+        )
+    return value
+
+
+def correlation_from_args(args: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """The four correlation ids from a tool's arguments, each checked at the boundary."""
+    return {name: check_correlation_id(name, args.get(name)) for name in CORRELATION_FIELDS}
+
+
+class DecisionCorrelation(BaseModel):
+    """The optional correlation ids of one decision (see ``CORRELATION_FIELDS``)."""
+    case_id: Optional[str] = None
+    parent_decision_id: Optional[str] = None
+    trace_id: Optional[str] = None
+    span_id: Optional[str] = None
+
+    @field_validator(*CORRELATION_FIELDS)
+    @classmethod
+    def _check_correlation_id(cls, value: Optional[str], info: ValidationInfo) -> Optional[str]:
+        return check_correlation_id(info.field_name, value)
+
+    def correlation(self) -> Dict[str, Optional[str]]:
+        return {name: getattr(self, name) for name in CORRELATION_FIELDS}
+
+
+class ResolveRequest(DecisionCorrelation):
     """Runtime decision parameters an agent supplies to the resolution gate."""
     actor_identity: Optional[str] = None
     action: Optional[str] = None

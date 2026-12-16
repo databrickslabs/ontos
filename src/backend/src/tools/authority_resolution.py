@@ -26,6 +26,8 @@ from src.controller.authority_resolution_manager import (
     may_see_fact_gaps,
     resolve_actor,
 )
+from src.common.api_errors import CodedValueError
+from src.models.authority_resolution import correlation_from_args
 
 _manager = AuthorityResolutionManager()
 
@@ -100,7 +102,10 @@ class ResolveAuthorityTool(BaseTool):
         "authority:write). A Read-only caller resolves only as itself: actor_identity "
         "must be the caller (blank means the caller), and the verdict comes back without "
         "a record. Resolving for anyone else needs Use; otherwise the call is refused "
-        "naming the required level Use."
+        "naming the required level Use. Optional case_id, parent_decision_id, trace_id and "
+        "span_id (letters, digits and . _ : / -, at most 128 characters) are recorded with a "
+        "recorded decision and let the case's decisions be listed together; decision_id is "
+        "the recorded decision's id, or null when nothing was recorded."
     )
     parameters = {
         "ar_id": {"type": "string", "description": "Authority Relation id or slug to resolve against."},
@@ -111,6 +116,10 @@ class ResolveAuthorityTool(BaseTool):
         "cosign_present": {"type": "boolean", "description": "Whether a required co-sign is present."},
         "escalated": {"type": "boolean", "description": "Whether an over-threshold value was escalated."},
         "context": {"type": "object", "description": "Decision context checked against the AR's scope, e.g. {\"market\": \"DE\", \"legal_entity\": \"NBG-CH\"}."},
+        "case_id": {"type": "string", "description": "The agent's case this decision belongs to (recorded with the decision)."},
+        "parent_decision_id": {"type": "string", "description": "The id of the decision this one follows (must exist)."},
+        "trace_id": {"type": "string", "description": "The caller's trace id, recorded with the decision."},
+        "span_id": {"type": "string", "description": "The caller's span id, recorded with the decision."},
     }
     required_params = ["ar_id"]
     required_scope = "authority:read"
@@ -123,6 +132,10 @@ class ResolveAuthorityTool(BaseTool):
         ar_id = kwargs.get("ar_id")
         if not ar_id:
             return ToolResult(success=False, error="ar_id is required")
+        try:
+            correlation = correlation_from_args(kwargs)
+        except CodedValueError as e:
+            return ToolResult(success=False, **tool_failure("resolve_authority", e))
         caller = getattr(ctx, "caller", None)
         try:
             # Without Use the actor is the caller (a blank one becomes the caller's identity).
@@ -158,6 +171,7 @@ class ResolveAuthorityTool(BaseTool):
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,
                 app_ws_factory=_app_sp_workspace_client,
+                correlation=correlation,
             )
         except Exception as e:
             return ToolResult(success=False, **tool_failure("resolve_authority", e))

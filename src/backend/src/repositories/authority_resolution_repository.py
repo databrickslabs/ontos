@@ -173,6 +173,20 @@ class AuthorityDecisionRepository(CRUDBase[AuthorityDecisionDb, Dict[str, Any], 
         stmt = stmt.order_by(AuthorityDecisionDb.created_at.desc()).limit(limit)
         return list(db.execute(stmt).scalars().all())
 
+    def list_for_case(self, db: Session, *, case_id: str, limit: int = 200) -> List[AuthorityDecisionDb]:
+        """The decisions of one case, across Authority Relations, oldest first.
+
+        A recorded decision is written before the prerequisite rows it walked, so the chain reads
+        from the top decision down.
+        """
+        stmt = (
+            select(AuthorityDecisionDb)
+            .where(AuthorityDecisionDb.case_id == case_id)
+            .order_by(AuthorityDecisionDb.created_at.asc(), AuthorityDecisionDb.id.asc())
+            .limit(limit)
+        )
+        return list(db.execute(stmt).scalars().all())
+
 
 class AuthorityResourceRefRepository(CRUDBase[AuthorityResourceRefDb, Dict[str, Any], Dict[str, Any]]):
     def __init__(self):

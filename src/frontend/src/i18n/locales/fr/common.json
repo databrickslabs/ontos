@@ -835,6 +835,7 @@
       "replacement_is_self": "Une entité ne peut pas être son propre remplacement.",
       "replacement_not_found": "Le remplacement {{replacementId}} est introuvable.",
       "replacement_retired": "Le remplacement {{replacementId}} est retiré.",
+      "replacement_not_active": "Le remplacement {{replacementId}} n'est ni approuvé ni actif.",
       "replacement_deprecated": "Le remplacement {{replacementId}} est obsolète.",
       "replacement_deprecated_replaced": "Le remplacement {{replacementId}} est obsolète ; il est remplacé par {{replacedBy}}.",
       "replacement_leads_back": "Le remplacement {{replacementId}} ramène à cette entité : {{chain}}."
@@ -847,7 +848,8 @@
       "imported_replacement_leads_back": "Le remplaçant {{replacementId}} ramène à cette entité ({{chain}}), il n'a donc pas été lié.",
       "imported_status_mapped": "'{{status}}' n'est pas un statut du cycle de vie, il a donc été importé comme '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' est un ancien nom de statut, il a donc été importé comme '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' n'est plus un statut, il a donc été importé comme '{{mappedTo}}'. La certification n'est pas importée : certifiez l'entité dans Ontos."
+      "imported_certified_as_active": "'{{status}}' n'est plus un statut, il a donc été importé comme '{{mappedTo}}'. La certification n'est pas importée : certifiez l'entité dans Ontos.",
+      "imported_lifecycle_group_unknown": "Le cycle de vie « {{group}} » n'existe pas ici, il a donc été importé dans « {{mappedTo}} »."
     },
     "notice": {
       "deprecated": "Obsolète",

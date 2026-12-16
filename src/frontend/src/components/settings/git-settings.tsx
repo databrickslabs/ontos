@@ -268,7 +268,7 @@ export default function GitSettings() {
         setShowDiffModal(false);
         await fetchStatus();
       } else {
-        throw new Error(data.detail || 'Failed to push changes');
+        throw new Error(detailText(data.detail, 'Failed to push changes'));
       }
     } catch (error: any) {
       toast({

@@ -594,6 +594,14 @@ def validate_policy(
     return issues
 
 
+def validate_refinement(refinement: Sequence[Dict[str, Any]], subject: str) -> List[Issue]:
+    """Validate an Audience (``party``) or Asset Collection (``asset``) refinement's constraints."""
+    issues: List[Issue] = []
+    for i, c in enumerate(refinement or []):
+        _validate_constraint(c, f"refinement[{i}]", issues, subject)
+    return issues
+
+
 # ------------------------------------------------------------------ evaluation
 
 @dataclass
@@ -886,7 +894,7 @@ class Resolver:
     @staticmethod
     def _party_env(req: AccessRequest) -> Dict[str, Any]:
         env = dict(req.principal_attributes)
-        env.setdefault("ontos:group", list(req.principal_groups))
+        env.setdefault("ontos:group", [strip_principal_prefix(g) for g in req.principal_groups])
         return env
 
     # -- assets

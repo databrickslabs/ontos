@@ -24,7 +24,9 @@ export function odcsUpgradeErrorText(body: unknown, t: TFunction): string {
   if (code && UPGRADE_CODES.has(code)) {
     const params = detail?.params && typeof detail.params === 'object'
       ? detail.params as Record<string, unknown> : {};
-    return t(`data-contracts:upgradeDialog.errors.${code}`, params);
+    // A count that isn't a number finds no plural form: the generic message
+    return t(`data-contracts:upgradeDialog.errors.${code}`, {
+      ...params, defaultValue: t('data-contracts:upgradeDialog.errors.failed') });
   }
   return t('data-contracts:upgradeDialog.errors.failed');
 }
@@ -48,6 +50,8 @@ export function odcsUpgradeWarningTexts(body: unknown, t: TFunction): string[] {
     if (!code || !UPGRADE_WARNING_CODES.has(code)) return [];
     const params = coded?.params && typeof coded.params === 'object'
       ? coded.params as Record<string, unknown> : {};
-    return [t(`data-contracts:upgradeDialog.warnings.${code}`, params)];
+    // A count that isn't a number finds no plural form: left out
+    const text = t(`data-contracts:upgradeDialog.warnings.${code}`, { ...params, defaultValue: '' });
+    return text ? [text] : [];
   });
 }

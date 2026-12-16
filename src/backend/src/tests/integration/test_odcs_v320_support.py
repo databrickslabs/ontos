@@ -657,6 +657,72 @@ def test_the_upgrade_route_answers_the_warning(client, db_session):
     assert clean.status_code == 201, clean.text
     assert clean.json()["upgradeWarnings"] == []
 
+
+from src.common.odcs_validation import issues_not_in  # noqa: E402
+
+
+def _doc(api_version, properties, **extra):
+    return {
+        "id": "x", "kind": "DataContract", "apiVersion": api_version, "version": "1.0.0",
+        "status": "draft", "name": "n", **extra,
+        "schema": [{"name": "t", "properties": properties}],
+    }
+
+
+def test_an_error_at_a_moved_column_is_not_new():
+    """A column is named by its name, not its index: reordered lists match."""
+    source = _doc("v3.1.0", [{"name": "price", "logicalType": "decimal"},
+                             {"name": "id", "logicalType": "string"}])
+    draft = _doc("v3.2.0", [{"name": "id", "logicalType": "string"},
+                            {"name": "price", "logicalType": "decimal"}])
+
+    new, kept = issues_not_in(get_odcs_validation_issues(draft, "v3.2.0"),
+                              get_odcs_validation_issues(source, "v3.1.0"))
+
+    assert new == []
+    assert len(kept) == 1 and "decimal" in kept[0]
+
+
+def test_a_second_copy_of_an_error_is_new():
+    """Counted: one error the source had doesn't cover two in the draft."""
+    source = _doc("v3.1.0", [{"name": "price", "logicalType": "decimal"}])
+    draft = _doc("v3.2.0", [{"name": "price", "logicalType": "decimal"},
+                            {"name": "price", "logicalType": "decimal"}])
+
+    new, kept = issues_not_in(get_odcs_validation_issues(draft, "v3.2.0"),
+                              get_odcs_validation_issues(source, "v3.1.0"))
+
+    assert len(new) == 1 and len(kept) == 1
+
+
+def test_an_unexpected_property_is_matched_by_name():
+    """The message lists every unexpected property; each is its own key, so
+    one more is new, and the same ones are not."""
+    source = _doc("v3.1.0", [{"name": "a", "logicalType": "string", "bogus": 1}])
+    same = _doc("v3.2.0", [{"name": "a", "logicalType": "string", "bogus": 1}])
+    more = _doc("v3.2.0", [{"name": "a", "logicalType": "string", "bogus": 1, "other": 2}])
+    baseline = get_odcs_validation_issues(source, "v3.1.0")
+
+    assert issues_not_in(get_odcs_validation_issues(same, "v3.2.0"), baseline)[0] == []
+    new, _ = issues_not_in(get_odcs_validation_issues(more, "v3.2.0"), baseline)
+    assert new and all("'other'" in m for m in new)
+
+
+def test_a_check_that_could_not_run_never_matches(monkeypatch):
+    from src.common.odcs_validation import ODCSValidationError, get_odcs_validator
+
+    def missing(_version):
+        raise ODCSValidationError("ODCS schema file not found")
+
+    monkeypatch.setattr(get_odcs_validator(), "_get_validator", missing)
+    unvalidated = get_odcs_validation_issues(_doc("v3.2.0", []), "v3.2.0")
+    assert [m for _, m in unvalidated] == ["ODCS schema file not found"]
+
+    new, kept = issues_not_in(get_odcs_validation_issues(_doc("v3.2.0", []), "v3.2.0"),
+                              unvalidated)
+
+    assert len(new) == 1 and kept == []
+
 _OLD_DOC_WITH_NEW_FIELDS = """
 apiVersion: v3.0.2
 kind: DataContract

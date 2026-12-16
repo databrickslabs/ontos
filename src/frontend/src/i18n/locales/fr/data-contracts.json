@@ -1356,8 +1356,7 @@
     "title": "Modifier le contexte",
     "save": "Enregistrer",
     "saving": "Enregistrement...",
-    "cancel": "Annuler",
-    "saveError": "Impossible d'enregistrer le contexte."
+    "cancel": "Annuler"
   },
   "upgradeDialog": {
     "title": "Mettre à niveau la version ODCS",

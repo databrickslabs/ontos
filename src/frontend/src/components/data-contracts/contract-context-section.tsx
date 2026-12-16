@@ -17,7 +17,10 @@ type ContractContextSectionProps = {
   apiVersion?: string
   /** Whether the caller may edit the contract here (shows Edit Context). */
   canEdit: boolean
-  /** Saves the contract's `context` with the update API: `{}` removes it. */
+  /**
+   * Saves the contract's `context` with the update API: `{}` removes it. It
+   * reports a failure itself and rejects, which keeps the dialog open.
+   */
   onSave: (context: Record<string, unknown>) => Promise<void>
 }
 

@@ -6419,11 +6419,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         summary = change_summary or f"Upgrade ODCS {source.api_version} -> {target_api_version}"
 
-        from src.common.odcs_validation import get_odcs_validation_issues
+        from src.common.odcs_validation import get_odcs_validation_issues, issues_not_in
         # The errors the source's document already has, against its own schema
-        source_keys = {key for key, _ in get_odcs_validation_issues(
+        source_issues = get_odcs_validation_issues(
             self.build_odcs_from_db(source, db, for_export=True),
-            api_version=source.api_version)}
+            api_version=source.api_version)
 
         # One transaction: the clone (all nested entities) on the new apiVersion,
         # its library rules renamed to the new version's metrics, and the check
@@ -6445,11 +6445,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.expire(new_contract)
 
             exported = self.build_odcs_from_db(new_contract, db, for_export=True)
-            issues = get_odcs_validation_issues(exported, api_version=target_api_version)
-            introduced = [msg for key, msg in issues if key not in source_keys]
+            introduced, kept = issues_not_in(
+                get_odcs_validation_issues(exported, api_version=target_api_version),
+                source_issues)
             if introduced:
                 raise OdcsUpgradeInvalidError(target_api_version, introduced)
-            kept = [msg for key, msg in issues if key in source_keys]
             if kept and warnings is not None:
                 warnings.append(_preexisting_errors_warning(
                     target_api_version, source.api_version, kept))

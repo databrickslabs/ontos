@@ -26,6 +26,10 @@ describe('odcsUpgradeErrorText', () => {
     expect(odcsUpgradeErrorText({ detail: { code: 'internal_error' } }, i18n.t))
       .toBe('Failed to upgrade the contract.');
     expect(odcsUpgradeErrorText(null, i18n.t)).toBe('Failed to upgrade the contract.');
+    // A counted refusal without a count
+    expect(odcsUpgradeErrorText({ detail: {
+      code: 'odcs_upgrade_invalid', params: { targetVersion: 'v3.2.0' } } }, i18n.t))
+      .toBe('Failed to upgrade the contract.');
   });
 });
 
@@ -56,6 +60,12 @@ describe('odcsUpgradeWarningTexts', () => {
     expect(odcsUpgradeWarningTexts(warning(21), i18n.t)).toEqual([
       'The contract already had 21 schema errors in its ODCS v3.1.0 document; the new ODCS '
       + 'v3.2.0 draft keeps them. Fix them in the draft. First: x']);
+  });
+
+  it('leaves out a counted warning without a count', () => {
+    expect(odcsUpgradeWarningTexts({ upgradeWarnings: [{
+      code: 'odcs_upgrade_preexisting_errors', params: { targetVersion: 'v3.2.0' } }] }, i18n.t))
+      .toEqual([]);
   });
 
   it('gives none for an answer without warnings', () => {

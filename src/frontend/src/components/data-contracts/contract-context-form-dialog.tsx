@@ -4,7 +4,6 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/hooks/use-toast'
 import ContractContextEditor from './contract-context-editor'
 import { contextPayloadForSave, contextStateFrom, type ContractContextState } from './contract-context'
 
@@ -13,7 +12,11 @@ type ContractContextFormDialogProps = {
   onOpenChange: (open: boolean) => void
   /** The contract's stored `context`, as the API returns it. */
   initial?: unknown
-  /** Saves the contract's `context`: `{}` removes the stored one. */
+  /**
+   * Saves the contract's `context`: `{}` removes the stored one. It reports a
+   * failure itself (the details page's update does) and rejects, which keeps
+   * the dialog open.
+   */
   onSubmit: (context: Record<string, unknown>) => Promise<void>
 }
 
@@ -37,8 +40,7 @@ export default function ContractContextFormDialog({
 function ContractContextForm({
   initial, onOpenChange, onSubmit,
 }: Omit<ContractContextFormDialogProps, 'isOpen'>) {
-  const { t } = useTranslation(['data-contracts', 'common'])
-  const { toast } = useToast()
+  const { t } = useTranslation(['data-contracts'])
   const [state, setState] = useState<ContractContextState>(() => contextStateFrom(initial))
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -53,14 +55,8 @@ function ContractContextForm({
     try {
       await onSubmit(context)
       onOpenChange(false)
-    } catch (error) {
-      toast({
-        title: t('common:toast.error'),
-        description: error instanceof Error && error.message
-          ? error.message
-          : t('data-contracts:contextDialog.saveError'),
-        variant: 'destructive',
-      })
+    } catch {
+      // Already reported by onSubmit; the dialog stays open with the edit
     } finally {
       setIsSubmitting(false)
     }

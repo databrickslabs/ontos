@@ -1356,8 +1356,7 @@
     "title": "Kontext bearbeiten",
     "save": "Speichern",
     "saving": "Wird gespeichert...",
-    "cancel": "Abbrechen",
-    "saveError": "Der Kontext konnte nicht gespeichert werden."
+    "cancel": "Abbrechen"
   },
   "upgradeDialog": {
     "title": "ODCS-Version aktualisieren",

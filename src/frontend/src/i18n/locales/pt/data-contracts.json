@@ -1356,8 +1356,7 @@
     "title": "Editar contexto",
     "save": "Salvar",
     "saving": "Salvando...",
-    "cancel": "Cancelar",
-    "saveError": "Não foi possível salvar o contexto."
+    "cancel": "Cancelar"
   },
   "upgradeDialog": {
     "title": "Atualizar a versão do ODCS",

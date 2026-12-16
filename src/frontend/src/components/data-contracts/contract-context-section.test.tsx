@@ -136,17 +136,21 @@ describe('ContractContextSection', () => {
     expect(screen.queryByDisplayValue('Do not join to marketing_events.')).not.toBeInTheDocument()
   })
 
-  it('keeps the dialog open and says why when the save fails', async () => {
+  it('keeps the dialog open with the edit when the save fails', async () => {
+    // The page's update reports the failure (one toast), the dialog adds none
     const onSave = vi.fn().mockRejectedValue(new Error('Contract is read-only'))
     renderWithProviders(
       <ContractContextSection context={stored} apiVersion="v3.2.0" canEdit onSave={onSave} />,
     )
     openDialog()
+    fireEvent.change(screen.getByDisplayValue('Use for churn only.'), { target: { value: 'Edited' } })
     save()
 
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
-      variant: 'destructive', description: 'Contract is read-only' })))
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Edited')).toBeInTheDocument()
+    expect(toast).not.toHaveBeenCalled()
   })
 })
 

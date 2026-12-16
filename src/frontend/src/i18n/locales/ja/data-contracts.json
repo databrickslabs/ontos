@@ -1356,8 +1356,7 @@
     "title": "コンテキストを編集",
     "save": "保存",
     "saving": "保存中...",
-    "cancel": "キャンセル",
-    "saveError": "コンテキストを保存できませんでした。"
+    "cancel": "キャンセル"
   },
   "upgradeDialog": {
     "title": "ODCS バージョンのアップグレード",

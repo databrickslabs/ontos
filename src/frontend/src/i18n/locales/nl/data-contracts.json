@@ -1356,8 +1356,7 @@
     "title": "Context bewerken",
     "save": "Opslaan",
     "saving": "Opslaan...",
-    "cancel": "Annuleren",
-    "saveError": "De context kon niet worden opgeslagen."
+    "cancel": "Annuleren"
   },
   "upgradeDialog": {
     "title": "ODCS-versie upgraden",

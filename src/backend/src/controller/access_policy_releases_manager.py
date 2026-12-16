@@ -21,7 +21,7 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -348,29 +348,42 @@ class PolicyReleaseManager:
 
     def compile(self, db: Session, target: str, *,
                 resolve_object_kind: Optional[uc.ObjectKindResolver] = None,
-                now: Optional[datetime] = None, include_deprecated: bool = False) -> Dict[str, Any]:
+                now: Optional[datetime] = None, include_deprecated: bool = False,
+                only_policies: Optional[Set[str]] = None) -> Dict[str, Any]:
         """Compile active policies for ``target`` and diff against the ledger (no writes).
 
         Only the target's scope is compiled; tracked grants that fell out of scope (the scope
         was narrowed) are released from tracking, never revoked — another target or nobody owns
         them now. Time-bound ones stay tracked until they expire, so the expiry sweep still revokes them.
         ``include_deprecated``: re-base / revoke on a deprecated target (no new policy releases).
+        ``only_policies`` (policy uids) keeps the entitlements of those policies only, after every prohibition
+        has been applied. The grants are then that subset's own, each with its own expiry; the diff is partial
+        and only meaningful to a caller that reads the grants (an Agreement's provisioning).
         """
         resolved = self.resolve(db, target, include_deprecated=include_deprecated)
         adapter = resolved.adapter
         abac = abac_config()
         inputs, sources, warnings = self._active_policy_inputs(db)
+        failed_sources: List[str] = []
         plan = compile_policies(
             inputs,
             audiences=self.policies._collection_defs(db, KIND_AUDIENCE),
             asset_collections=self.policies._collection_defs(db, KIND_ASSET_COLLECTION),
-            directory=lambda: self.policies.known_principals(db),
+            directory=lambda: self.policies.known_principals(db, failed_sources),
             now=now,
             abac=abac,
             owns=adapter.owns,
         )
+        if only_policies is not None:
+            plan.entitlements = [e for e in plan.entitlements if e.source and e.source.policy_uid in only_policies]
         for w in warnings:
             plan.issue("error", "inheritance", w, params={"detail": w})
+        if failed_sources:
+            # The directory is partial, so refinement-only prohibitions can't be decided for every principal.
+            plan.issue("error", "attribute_source_failed",
+                       f"principal attribute source failed: {'; '.join(failed_sources)} — "
+                       "the release is blocked until the principals it knows can be read",
+                       params={"sources": "; ".join(failed_sources)})
         self._note_untargeted(db, plan)
         pt.restrict(plan, resolved)
         # The object-kind resolver reads Unity Catalog: only meaningful for UC names.
@@ -811,6 +824,7 @@ class PolicyReleaseManager:
         row = self.require(db, release_id)
         if row.status != R_DELIVERED:
             raise AccessPolicyError("Only delivered releases can be confirmed as applied", 409, code="confirm_status")
+        self._require_recorded_agreements(row)
         # An overtaken release still applies its adds/removes (its artifact may be live in UC), but its stale
         # plan snapshot must not refresh expiry/sources/implied: that refresh is the rollback vector.
         overtaken = self._newer_applied(db, row) is not None
@@ -823,6 +837,14 @@ class PolicyReleaseManager:
         self._revoke_if_ended(db, row, user)
         return row
 
+    def _require_recorded_agreements(self, row: AccessPolicyReleaseDb) -> None:
+        """A provision must name the Agreements it ships for (#1193 review): one that records none is refused."""
+        from src.controller import access_agreements
+
+        if access_agreements.is_provisioning(row) and not row.source_policies:
+            raise AccessPolicyError("This release provisions an Agreement, but records no source Agreement — discard it",
+                                    409, code="agreement_not_recorded", params={"release": str(row.sequence)})
+
     def _require_live_agreements(self, db: Session, row: AccessPolicyReleaseDb) -> None:
         """An agreement release that grants access ships only while every Agreement it provisions is active
         (#1193 review): a retired or deprecated deal never gets (re-)delivered."""
@@ -830,8 +852,10 @@ class PolicyReleaseManager:
 
         if not access_agreements.is_provisioning(row):
             return
-        ended = [a.name for a in access_agreements.release_agreements(db, row) if a.status != STATUS_ACTIVE]
-        if ended or not row.source_policies:
+        self._require_recorded_agreements(row)
+        found = access_agreements.release_agreements(db, row)
+        ended = [a.name for a in found if a.status != STATUS_ACTIVE]
+        if ended or len(found) < len(row.source_policies):
             raise AccessPolicyError("This release provisions an Agreement that is no longer active — discard it", 409,
                                     code="agreement_not_active", params={"names": ", ".join(ended)})
 

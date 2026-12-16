@@ -4362,6 +4362,28 @@ class WorkflowExecutor:
                 require_all = False
         return require_all is True or str(require_all).strip().lower() == 'true'
 
+    def start_execution_record(
+        self,
+        workflow: ProcessWorkflow,
+        *,
+        trigger_context: Optional[TriggerContext],
+        triggered_by: Optional[str],
+    ) -> WorkflowExecution:
+        """Record a manual run before its steps run, so the caller has its id (#1716).
+
+        The steps run later through ``execute_workflow(..., execution_id=...)``,
+        which reuses the record (as a retry does).
+        """
+        db_execution = workflow_execution_repo.create(
+            self._db,
+            WorkflowExecutionCreate(
+                workflow_id=workflow.id,
+                trigger_context=trigger_context,
+                triggered_by=triggered_by,
+            ),
+        )
+        return self._db_to_model(db_execution, workflow.name)
+
     def paused_at_required_approval(self, execution_id: str) -> bool:
         """Whether the execution waits at a ``require_all`` approval step,
         which only its approvers decide (#1119)."""
@@ -5254,6 +5276,8 @@ class WorkflowExecutor:
                         logger.info("Asset %s status set to '%s' after the review", entity_id,
                                     target)
                         self._db.commit()
+                        from src.common.search_live_index import reindex_asset
+                        reindex_asset(db_asset)
                     
             # Data contract deploy request decided by an approver: record it in
             # the change log, as the legacy handle-deploy flow does. A
@@ -5398,6 +5422,7 @@ class WorkflowExecutor:
         """
         from src.common.app_state import get_app_state_manager
         from src.controller.data_products_manager import DataProductsManager
+        from src.common.search_live_index import reindex_product
         from src.db_models.data_products import DataProductDb
 
         product = self._db.get(DataProductDb, product_id)
@@ -5456,6 +5481,8 @@ class WorkflowExecutor:
                 manager.fire_status_change_trigger(
                     product_id, product.name, current_status, reached_status, responded_by,
                 )
+                # Keep the search entry in step with the status written above
+                reindex_product(product, self._db)
         if reached_status == target_status:
             logger.info(
                 "Data product %s moved to '%s' after its review",

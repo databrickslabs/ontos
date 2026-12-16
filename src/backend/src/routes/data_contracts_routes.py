@@ -137,6 +137,8 @@ async def contract_read_scope(
         "is_admin": is_admin,
         "caller_email": caller_email,
         "caller_team_ids": caller_team_ids,
+        # With the email, matched against ``created_by`` (the creator rule)
+        "caller_username": getattr(current_user, "username", None) if current_user else None,
     }
 
 

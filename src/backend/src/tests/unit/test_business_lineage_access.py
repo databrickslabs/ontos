@@ -19,11 +19,12 @@ def _user(email=ME, groups=None):
     return UserInfo(email=email, username=email, user=email, ip=None, groups=groups or [])
 
 
-def _contract(db_session, *, status="active", draft_owner=None, family=None, team=None):
+def _contract(db_session, *, status="active", draft_owner=None, family=None, team=None,
+              created_by=None):
     c = DataContractDb(
         id=str(uuid4()), name=f"c-{uuid4().hex[:6]}", version="1.0.0",
         version_family_id=family or str(uuid4()), status=status,
-        draft_owner_id=draft_owner, owner_team_id=team,
+        draft_owner_id=draft_owner, owner_team_id=team, created_by=created_by,
     )
     db_session.add(c)
     db_session.flush()
@@ -85,17 +86,29 @@ def test_lineage_agrees_with_the_contract_read_by_id(db_session, monkeypatch):
                         lambda db, email, groups: [SimpleNamespace(id="team-1")])
     manager = DataContractsManager.__new__(DataContractsManager)
     rows = [
-        _contract(db_session, status=status, draft_owner=owner, team=team)
+        _contract(db_session, status=status, draft_owner=owner, team=team, created_by=creator)
         for status in ("draft", "proposed", "approved", "active", "deprecated", "retired")
         for owner in (None, ME, "someone-else@example.com")
         for team in (None, "team-1", "team-2")
+        for creator in (None, ME, "someone-else@example.com")
     ]
     access = _access(db_session)
     for row in rows:
         expected = manager.can_read_contract(
-            db_session, row, is_admin=False, caller_email=ME, caller_team_ids={"team-1"}
+            db_session, row, is_admin=False, caller_email=ME, caller_team_ids={"team-1"},
+            caller_username=ME,
         )
-        assert access.can_read_contract(row) is expected, (row.status, row.draft_owner_id, row.owner_team_id)
+        assert access.can_read_contract(row) is expected, (
+            row.status, row.draft_owner_id, row.owner_team_id, row.created_by)
+
+
+def test_the_creator_reads_an_unpublished_contract_without_a_team(db_session, no_teams):
+    assert _access(db_session).can_read_contract(
+        _contract(db_session, status="proposed", created_by="me@example.com"))
+    assert not _access(db_session).can_read_contract(
+        _contract(db_session, status="proposed", created_by="someone-else@example.com"))
+    assert not _access(db_session).can_read_contract(
+        _contract(db_session, status="proposed", created_by=ME, team="team-9"))
 
 
 def test_own_personal_draft_matches_case_insensitively(db_session, no_teams):

@@ -55,9 +55,9 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     visibility (``DataContractsManager._query_contracts``): admins see all;
     nobody else sees another user's personal draft (a first-stage row stamped
     with their ``draft_owner_id``); otherwise a contract is
-    visible when published (active/deprecated) or when the caller is elevated
-    for its version family (draft owner or owning-team member of any version).
-    Both fail closed.
+    visible when published (active/deprecated), when the caller is elevated
+    for its version family (draft owner or owning-team member of any version),
+    or when the caller created it and no team owns it. Both fail closed.
     """
     from src.common.version_visibility import is_admin_only_status, is_visible_consumer
     from src.controller.lifecycle_service import lifecycle_service
@@ -67,9 +67,9 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     groups = list(getattr(current_user, "groups", None) or [])
     email = getattr(current_user, "email", None)
     identities = {
-        str(v).lower()
+        str(v).strip().lower()
         for v in (getattr(current_user, "username", None), email)
-        if v
+        if v and str(v).strip()
     }
     team_ids: list = []  # resolved lazily, once per request
 
@@ -102,6 +102,14 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
             # row in any other stage follows the rules below.
             return False
         if not is_admin_only_status(row) and is_visible_consumer(row):
+            return True
+        created_by = getattr(row, "created_by", None)
+        if (
+            not getattr(row, "owner_team_id", None)
+            and created_by
+            and str(created_by).strip().lower() in identities
+        ):
+            # Its creator, when no team owns it (``DataContractsManager._creator_reads``)
             return True
         family_id = row.version_family_id or row.id
         family = db.query(DataContractDb).filter(

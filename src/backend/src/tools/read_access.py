@@ -125,6 +125,7 @@ def readable_contract_rows(ctx: ToolContext, rows: Iterable[Any]) -> List[Any]:
         is_admin=False,
         caller_email=caller.email,
         caller_team_ids=caller.team_ids,
+        caller_username=caller.username,
     )
 
 
@@ -175,7 +176,8 @@ def readable_ids(ctx: ToolContext, kind: str) -> Optional[set]:
                 else:
                     from src.db_models.data_contracts import DataContractDb as M
 
-                    cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.version_family_id)
+                    cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.version_family_id,
+                            M.created_by)
                     rows = ctx.db.query(M).options(load_only(*cols), lazyload("*")).all()
                     ids = {str(r.id) for r in readable_contract_rows(ctx, rows)}
         except Exception:

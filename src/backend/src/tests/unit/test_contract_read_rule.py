@@ -16,19 +16,20 @@ def manager():
     return DataContractsManager(data_dir=Path("/tmp"))
 
 
-def _contract(db_session, *, status, draft_owner=None, family=None, team=None):
+def _contract(db_session, *, status, draft_owner=None, family=None, team=None, created_by=None):
     cid = str(uuid.uuid4())
     row = DataContractDb(id=cid, name="orders", version="1.0.0", status=status,
                          version_family_id=family or cid, draft_owner_id=draft_owner,
-                         owner_team_id=team)
+                         owner_team_id=team, created_by=created_by)
     db_session.add(row)
     db_session.flush()
     return row
 
 
-def _readable(manager, db_session, rows, *, admin=False, teams=()):
+def _readable(manager, db_session, rows, *, admin=False, teams=(), email=ME, username=None):
     return manager.readable_contracts(
-        db_session, rows, is_admin=admin, caller_email=ME, caller_team_ids=set(teams)
+        db_session, rows, is_admin=admin, caller_email=email, caller_team_ids=set(teams),
+        caller_username=username,
     )
 
 
@@ -121,3 +122,76 @@ def test_list_uses_the_same_rule(manager, db_session):
     listed_ids = {c.id for c in listed}
     expected = {c.id for c in _readable(manager, db_session, rows, teams=["team-1"])}
     assert listed_ids & {c.id for c in rows} == expected
+
+
+# --- The creator of a contract without an owning team (#1941 follow-up) -------
+
+CREATOR_NAME = "me"  # a username that isn't the email
+
+
+@pytest.mark.parametrize("status", ["draft", "proposed", "under_review", "approved", "retired"])
+def test_the_creator_reads_an_unpublished_contract_without_a_team(manager, db_session, status):
+    row = _contract(db_session, status=status, created_by=ME)
+    assert _can_read(manager, db_session, row)
+
+
+@pytest.mark.parametrize("created_by,email,username", [
+    (ME, ME, None),  # by email
+    (CREATOR_NAME, OTHER, CREATOR_NAME),  # by username
+    ("  Me@Example.COM ", ME, None),  # trimmed, case-insensitive
+])
+def test_the_creator_is_matched_by_username_and_email(
+        manager, db_session, created_by, email, username):
+    row = _contract(db_session, status="proposed", created_by=created_by)
+    assert _can_read(manager, db_session, row, email=email, username=username)
+
+
+@pytest.mark.parametrize("status", ["draft", "proposed", "under_review"])
+def test_another_producer_does_not_read_the_creators_contract(manager, db_session, status):
+    row = _contract(db_session, status=status, created_by=OTHER)
+    assert not _can_read(manager, db_session, row)
+
+
+def test_a_contract_with_a_team_keeps_the_team_rule(manager, db_session):
+    row = _contract(db_session, status="proposed", created_by=ME, team="team-1")
+    assert not _can_read(manager, db_session, row)
+    assert _can_read(manager, db_session, row, teams=["team-1"])
+
+
+def test_another_users_personal_draft_stays_hidden_from_its_creator(manager, db_session):
+    row = _contract(db_session, status="draft", created_by=ME, draft_owner=OTHER)
+    assert not _can_read(manager, db_session, row)
+
+
+def test_the_creator_rule_opens_the_row_not_its_family(manager, db_session):
+    """Creating v1 doesn't open another user's in-flight v2 of the family."""
+    mine = _contract(db_session, status="proposed", created_by=ME)
+    theirs = _contract(db_session, status="proposed", created_by=OTHER,
+                       family=mine.version_family_id)
+    assert _readable(manager, db_session, [mine, theirs]) == [mine]
+
+
+def test_the_list_shows_the_creators_contract_and_hides_it_from_others(manager, db_session):
+    row = _contract(db_session, status="under_review", created_by=ME)
+    listed, _ = manager._query_contracts(
+        db_session, is_admin=False, latest_only=True, caller_email=ME, caller_team_ids=set(),
+    )
+    assert row.id in {c.id for c in listed}
+    listed, _ = manager._query_contracts(
+        db_session, is_admin=False, latest_only=True, caller_email=OTHER,
+        caller_team_ids=set(),
+    )
+    assert row.id not in {c.id for c in listed}
+
+
+def test_latest_is_the_creators_in_flight_version(manager, db_session):
+    active = _contract(db_session, status="active", created_by=ME)
+    proposed = _contract(db_session, status="proposed", created_by=ME,
+                         family=active.version_family_id)
+    scope = dict(is_admin=False, caller_team_ids=set())
+    mine = manager.latest_readable_version(
+        db_session, active.version_family_id, caller_email=ME, **scope)
+    theirs = manager.latest_readable_version(
+        db_session, active.version_family_id, caller_email=OTHER, **scope)
+    assert mine.id == proposed.id
+    assert theirs.id == active.id

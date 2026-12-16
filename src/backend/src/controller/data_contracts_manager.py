@@ -7743,6 +7743,51 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return not is_admin_only_status(contract) and is_visible_consumer(contract)
 
     @staticmethod
+    def _caller_identities(caller_email: Optional[str], caller_username: Optional[str]) -> Set[str]:
+        """The caller's email and username, trimmed and lower-cased (as in ``review_access``)."""
+        return {
+            str(v).strip().lower() for v in (caller_email, caller_username)
+            if v and str(v).strip()
+        }
+
+    @staticmethod
+    def _creator_reads(contract, identities: Set[str]) -> bool:
+        """Whether the caller created ``contract`` and it has no owning team.
+
+        Such a contract has nobody else to elevate: its creator keeps reading it
+        in every stage, also after the draft stamp is cleared on leaving draft
+        (#1941). A contract with an owning team follows the team rule only.
+        """
+        created_by = getattr(contract, "created_by", None)
+        return bool(
+            identities
+            and not getattr(contract, "owner_team_id", None)
+            and created_by
+            and str(created_by).strip().lower() in identities
+        )
+
+    @classmethod
+    def _visible_rows(
+        cls, contracts, elevated_families: Set[str], identities: Set[str],
+    ) -> Tuple[list, Set[str]]:
+        """The rows a non-admin may see, and the families whose in-flight rows are among them.
+
+        A row is visible by :meth:`_visible_to_non_admin` or, failing that, by
+        :meth:`_creator_reads`. The returned families are ``elevated_families``
+        plus those of the rows the creator rule kept, so that
+        :func:`collapse_by_family` ranks those rows like an owner's. The creator
+        rule keeps only the row itself, never its siblings.
+        """
+        kept, creator_families = [], set()
+        for c in contracts:
+            if cls._visible_to_non_admin(c, elevated_families):
+                kept.append(c)
+            elif cls._creator_reads(c, identities):
+                kept.append(c)
+                creator_families.add(c.version_family_id or c.id)
+        return kept, elevated_families | creator_families
+
+    @staticmethod
     def _is_others_personal_draft(contract, caller_email: Optional[str]) -> bool:
         """Whether ``contract`` is another user's personal draft (tier 1, PRD #442).
 
@@ -7767,18 +7812,21 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         is_admin: bool,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ) -> list:
         """The rows of ``contracts`` the caller may read by id, in their order.
 
         Same rule as the list (:meth:`_query_contracts`): feature admins read
-        everything; for anyone else a contract is readable when it is published
-        or when the caller is elevated for its version family (draft owner or
-        owning-team member of any version). On top of the list, another user's
-        personal draft (see :meth:`_is_others_personal_draft`) is never readable.
+        everything; for anyone else a contract is readable when it is published,
+        when the caller is elevated for its version family (draft owner or
+        owning-team member of any version), or when the caller created it and it
+        has no owning team (:meth:`_creator_reads`). On top of the list, another
+        user's personal draft (see :meth:`_is_others_personal_draft`) is never
+        readable.
         """
         return self._readable_and_elevated(
             db, contracts, is_admin=is_admin, caller_email=caller_email,
-            caller_team_ids=caller_team_ids,
+            caller_team_ids=caller_team_ids, caller_username=caller_username,
         )[0]
 
     def _readable_and_elevated(
@@ -7789,11 +7837,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         is_admin: bool,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ) -> Tuple[list, Set[str]]:
-        """:meth:`readable_contracts`, and the family ids it found the caller elevated for.
+        """:meth:`readable_contracts`, and the family ids whose in-flight rows it returns.
 
-        The set is computed only when a candidate isn't published (empty for an
-        admin, or when every candidate is published: published rows need no elevation).
+        Those are the families the caller is elevated for, plus the families of
+        the unpublished rows the caller reads as their creator (so the
+        role-aware rank of :func:`collapse_by_family` keeps those rows). The set
+        is computed only when a candidate isn't published (empty for an admin,
+        or when every candidate is published: published rows need no elevation).
         """
         if is_admin:
             return list(contracts), set()
@@ -7810,7 +7862,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         elevated = self._elevated_contract_families(
             db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
         )
-        return [c for c in candidates if self._visible_to_non_admin(c, elevated)], elevated
+        return self._visible_rows(
+            candidates, elevated, self._caller_identities(caller_email, caller_username)
+        )
 
     def can_read_contract(
         self,
@@ -7820,6 +7874,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         is_admin: bool,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ) -> bool:
         """Whether the caller may read ``contract`` by id (see :meth:`readable_contracts`)."""
         return bool(self.readable_contracts(
@@ -7828,6 +7883,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             is_admin=is_admin,
             caller_email=caller_email,
             caller_team_ids=caller_team_ids,
+            caller_username=caller_username,
         ))
 
     def latest_readable_version(
@@ -7838,6 +7894,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         is_admin: bool,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ):
         """The family's "latest" version among those the caller may read by id.
 
@@ -7853,7 +7910,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # every readable row is published it isn't computed, and isn't needed: both
         # rank tables put active before deprecated.
         rows, elevated = self._readable_and_elevated(
-            db, family, is_admin=is_admin, caller_email=caller_email, caller_team_ids=caller_team_ids
+            db, family, is_admin=is_admin, caller_email=caller_email,
+            caller_team_ids=caller_team_ids, caller_username=caller_username,
         )
         if not rows:
             return None
@@ -7872,6 +7930,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         domain_ids=None,
         caller_email: Optional[str] = None,
         caller_team_ids: Optional[Set[str]] = None,
+        caller_username: Optional[str] = None,
     ):
         """Shared query logic for listing contracts. Returns (contracts, family_counts).
 
@@ -7926,9 +7985,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # families they don't own — which contradicts the PRD's
         # consumer-visibility rule. Admins bypass.
         if not is_admin:
-            contracts = [
-                c for c in contracts if self._visible_to_non_admin(c, elevated_families)
-            ]
+            # A contract without an owning team stays visible to its creator
+            # (the read rule, :meth:`_creator_reads`); its family ranks as an
+            # elevated one in the collapse below, among the rows kept here.
+            contracts, elevated_families = self._visible_rows(
+                contracts, elevated_families,
+                self._caller_identities(caller_email, caller_username),
+            )
 
         # Optional status filter (e.g. ?status=draft). Applied after the
         # visibility filter so callers can only ever narrow to statuses they
@@ -7971,6 +8034,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         domain_ids: Optional[List[str]] = None,
         caller_email: Optional[str] = None,
         caller_team_ids: Optional[Set[str]] = None,
+        caller_username: Optional[str] = None,
     ):
         """List data contracts as lightweight summaries (no schema/quality/comments).
 
@@ -7991,6 +8055,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             domain_ids=domain_ids,
             caller_email=caller_email,
             caller_team_ids=caller_team_ids,
+            caller_username=caller_username,
         )
         return self._build_contract_summaries(
             db, contracts, family_counts=family_counts if latest_only else None

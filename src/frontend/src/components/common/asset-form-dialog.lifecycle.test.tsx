@@ -8,6 +8,7 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderWithProviders } from '@/test/utils';
+import { pickLifecycleGroup } from '@/test/lifecycle-picker';
 import { AssetFormDialog } from './asset-form-dialog';
 
 const mockGet = vi.fn();
@@ -81,10 +82,8 @@ describe('AssetFormDialog lifecycle', () => {
         assetTypeId="t1" assetTypeName="Table" />,
     );
 
-    await waitFor(() => expect(selectWith('g-certified')).toBeDefined());
-    fireEvent.change(selectWith('g-certified')!, { target: { value: 'g-certified' } });
-    await waitFor(() => expect(optionValues(selectWith('intake')!)).toEqual(['intake', 'live']));
-    expect(selectWith('intake')!.value).toBe('intake');
+    await pickLifecycleGroup(selectWith, 'g-certified', 'intake');
+    expect(optionValues(selectWith('intake')!)).toEqual(['intake', 'live']);
     fireEvent.change(screen.getByRole('textbox', { name: /Name/ }), {
       target: { value: 'orders' },
     });

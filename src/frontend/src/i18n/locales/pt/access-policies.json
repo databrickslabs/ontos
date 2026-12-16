@@ -594,6 +594,7 @@
     "prohibition_matches_nothing": "{{rule}}: {{targets}} não nomeia nenhum objeto do Unity Catalog — a máscara de coluna não se aplicaria a nada",
     "prohibition_wildcard_target": "Os destinos de uma proibição não podem usar curingas — nomeie o objeto ou uma coleção de ativos",
     "release_out_of_date": "A versão da política está desatualizada: as concessões desejadas mudaram desde que foi compilada. Recompile-a",
+    "release_compile_errors": "A versão da política não pode ser enviada: as políticas agora compilam com erros ({{codes}}). Corrija-as e recompile",
     "release_stale_sources": "As políticas de origem não estão mais ativas ({{sources}}) — crie uma nova versão em vez de usar esta",
     "release_superseded": "A versão #{{sequence}} foi aplicada depois desta — esta versão está obsoleta e reverteria o Grant Ledger. Descarte-a e crie uma nova",
     "securable_missing": "{{kind}} {{name}} não existe no Unity Catalog",

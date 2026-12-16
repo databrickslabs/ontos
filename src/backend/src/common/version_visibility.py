@@ -69,7 +69,10 @@ def is_admin_only_status(row: Any, db: Any = None) -> bool:
     return _category(row, db) in _ADMIN_ONLY_CATEGORIES
 
 
-def not_others_personal_draft(model: Any, user_email: Optional[str], db: Any = None) -> Any:
+def not_others_personal_draft(
+    model: Any, user_email: Optional[str], db: Any = None,
+    *, identities: Optional[Set[str]] = None,
+) -> Any:
     """SQL filter: drop another user's personal draft, keep every other row.
 
     A personal draft (tier 1) is a row in its group's first stage (``draft``) with a
@@ -78,16 +81,27 @@ def not_others_personal_draft(model: Any, user_email: Optional[str], db: Any = N
     another user's ``draft_owner_id`` is published and visible to everyone.
     ``model`` is a mapped class with ``status`` and ``draft_owner_id``; ``db``
     loads the lifecycle stage groups first (their first stages).
+
+    The owner is ``user_email``, or, when ``identities`` is given (the caller's
+    trimmed, lower-cased username and email), any of those, compared
+    case-insensitively, as ``DataContractsManager._owns_draft`` does.
     """
-    from sqlalchemy import not_, or_
+    from sqlalchemy import false, func, not_, or_
 
     from src.controller.lifecycle_service import lifecycle_service
 
+    if identities is not None:
+        owner = (
+            func.lower(func.trim(model.draft_owner_id)).in_(sorted(identities))
+            if identities else false()
+        )
+    else:
+        owner = model.draft_owner_id == user_email
     # Personal drafts are in their own group's first stage (``draft`` by default)
     entity_type = _ENTITY_TYPES_BY_TABLE.get(getattr(model, "__tablename__", ""), "data_product")
     return or_(
         model.draft_owner_id.is_(None),
-        model.draft_owner_id == user_email,
+        owner,
         not_(lifecycle_service.first_stage_filter(model, entity_type, db)),
     )
 

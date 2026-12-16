@@ -2110,6 +2110,35 @@ async def get_concept_by_iri(
     return _get_concept_payload(manager, concept_iri)
 
 
+# A page of concept chips asks once; more IRIs than this is a client bug
+MAX_CONCEPT_KIND_IRIS = 200
+
+
+@router.get('/knowledge/concepts/kinds')
+def get_concept_kinds(
+    concept_iris: List[str] = Query(
+        ..., alias="iri", min_length=1, description="Concept IRIs (repeat the parameter)",
+    ),
+    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
+    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_ONLY))
+) -> dict:
+    """The kind of each concept IRI: ``{"kinds": {iri: concept_type | null}}``.
+
+    For views that only label links by kind (the linked-concept chips, #1625). An
+    IRI that isn't loaded answers ``null`` instead of the 404 of ``by-iri``, so a
+    link to a missing concept costs no failed request. Blank IRIs are dropped and
+    repeated ones answered once; more than MAX_CONCEPT_KIND_IRIS distinct IRIs is a 422.
+    A plain ``def``: the graph scan runs in the thread pool, not on the event loop.
+    """
+    iris = list(dict.fromkeys(i.strip() for i in concept_iris if i and i.strip()))
+    if len(iris) > MAX_CONCEPT_KIND_IRIS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"At most {MAX_CONCEPT_KIND_IRIS} distinct IRIs per request, got {len(iris)}",
+        )
+    return {"kinds": manager.get_concept_kinds(iris)}
+
+
 @router.patch('/knowledge/concepts/by-iri')
 async def update_concept_by_iri(
     request: Request,
@@ -2374,6 +2403,25 @@ async def update_concept(
     return await _update_concept_payload(manager, concept_iri, request, current_user.email)
 
 
+# Declared before DELETE ``/{concept_iri:path}``, which also matches
+# ``<iri>/owners/<email>``: the first matching route wins.
+@router.delete('/knowledge/concepts/{concept_iri:path}/owners/{user_email}', deprecated=True)
+async def remove_concept_owner(
+    concept_iri: str,
+    user_email: str,
+    current_user: CurrentUserDep,
+    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
+    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_WRITE))
+) -> dict:
+    """DEPRECATED: use ``DELETE /knowledge/concepts/by-iri/owners/{user_email}?iri=<urlencoded-iri>``."""
+    # A concept whose own IRI ends in ``/owners/<x>`` is still deleted, as
+    # DELETE ``/{concept_iri:path}`` did before this route took the URL
+    whole_iri = f"{concept_iri}/owners/{user_email}"
+    if not manager.get_concept(concept_iri) and manager.get_concept(whole_iri):
+        return _delete_concept_payload(manager, whole_iri, current_user.email)
+    return _remove_concept_owner_payload(manager, concept_iri, user_email, current_user.email)
+
+
 @router.delete('/knowledge/concepts/{concept_iri:path}', deprecated=True)
 async def delete_concept(
     concept_iri: str,
@@ -2395,18 +2443,6 @@ async def add_concept_owner(
 ) -> dict:
     """DEPRECATED: use ``POST /knowledge/concepts/by-iri/owners?iri=<urlencoded-iri>``."""
     return await _add_concept_owner_payload(manager, concept_iri, request, current_user.email)
-
-
-@router.delete('/knowledge/concepts/{concept_iri:path}/owners/{user_email}', deprecated=True)
-async def remove_concept_owner(
-    concept_iri: str,
-    user_email: str,
-    current_user: CurrentUserDep,
-    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
-    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_WRITE))
-) -> dict:
-    """DEPRECATED: use ``DELETE /knowledge/concepts/by-iri/owners/{user_email}?iri=<urlencoded-iri>``."""
-    return _remove_concept_owner_payload(manager, concept_iri, user_email, current_user.email)
 
 
 @router.post('/knowledge/concepts/{concept_iri:path}/submit-review', deprecated=True)

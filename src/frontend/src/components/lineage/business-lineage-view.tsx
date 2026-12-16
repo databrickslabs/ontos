@@ -10,6 +10,7 @@
  */
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useReportContentState, type OnContentState } from '@/hooks/use-report-content-state';
 import type { CSSProperties } from 'react';
 import ReactFlow, {
   Node,
@@ -111,6 +112,8 @@ export interface BusinessLineageViewProps {
   maxDepth?: number;
   showToolbar?: boolean;
   showMinimap?: boolean;
+  /** Reports whether the panel has data (see `SectionGate`). */
+  onContentState?: OnContentState;
 }
 
 // ─── Inner component (needs ReactFlowProvider ancestor) ─────────────────
@@ -123,6 +126,7 @@ function BusinessLineageViewInner({
   maxDepth: pinnedMaxDepth,
   showToolbar = true,
   showMinimap = true,
+  onContentState,
 }: BusinessLineageViewProps) {
   const navigate = useNavigate();
   const { t } = useTranslation(['data-catalog', 'common']);
@@ -151,6 +155,8 @@ function BusinessLineageViewInner({
   const [graph, setGraph] = useState<LineageGraph | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Only the queried node itself, with no edges, counts as no lineage.
+  useReportContentState(onContentState, loading ? 'loading' : (graph?.edges.length ?? 0) > 0 ? 'content' : 'empty');
   const [showLegend, setShowLegend] = useState(false);
   const [isDark, setIsDark] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);

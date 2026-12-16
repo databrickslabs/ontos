@@ -100,7 +100,7 @@ export default function CreateContractInlineDialog({
         status: status,
         ...(groupId ? { lifecycle_stage_group_id: groupId } : {}),
         kind: 'DataContract',
-        apiVersion: 'v3.1.0'
+        apiVersion: 'v3.2.0'
       };
 
       // Add optional fields if provided

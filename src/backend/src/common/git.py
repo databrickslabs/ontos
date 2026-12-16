@@ -855,32 +855,38 @@ class GitService:
         (``_abort_leftover_rebase``), or None.
 
         Kept while its stash entry is still there (``stash@{n}``), or, when that
-        entry is gone, while its conflict is still in the working copy (the stash
-        commit then). Resolved (pushed: the record goes) or discarded (the entry
-        dropped and the conflict reset) is not kept. A working copy that can't be
-        read but has the record counts as kept.
+        entry is gone, while the working copy still has changes (the conflict, or
+        its resolution not pushed yet: the stash commit then). Resolved and pushed
+        (the record goes) or discarded (the entry dropped and the files reset) is
+        not kept. A working copy with the record that can't be read counts as
+        kept: nothing is deleted that might hold the change.
         """
         if self._repo_dir is None or not (self._repo_dir / '.git').exists():
             return None
-        record = self._repo_dir / '.git' / _KEPT_SNAPSHOT_FILE
-        try:
-            snapshot = record.read_text().strip() if record.is_file() else ''
-        except OSError:
-            return 'refs/stash'
-        if not snapshot:
-            return None
         try:
             repo = git.Repo(self._repo_dir)
-            entries = repo.git.stash('list', '--format=%H').splitlines()
-            for index, sha in enumerate(entries):
-                if sha.strip() == snapshot:
-                    return f'stash@{{{index}}}'
-            unmerged = [line for line in repo.git.diff('--name-only', '--diff-filter=U').splitlines()
-                        if line.strip()]
         except Exception:
-            logger.warning("Could not read the working copy's kept change", exc_info=True)
-            return snapshot
-        return snapshot if unmerged else None
+            logger.warning("Could not open the working copy to look for a kept change", exc_info=True)
+            fallback = self._repo_dir / '.git' / _KEPT_SNAPSHOT_FILE
+            return 'refs/stash' if fallback.is_file() else None
+        with repo:
+            record = Path(repo.git_dir) / _KEPT_SNAPSHOT_FILE
+            try:
+                snapshot = record.read_text().strip() if record.is_file() else ''
+            except OSError:
+                return 'refs/stash'
+            if not snapshot:
+                return None
+            try:
+                entries = repo.git.stash('list', '--format=%H').splitlines()
+                for index, sha in enumerate(entries):
+                    if sha.strip() == snapshot:
+                        return f'stash@{{{index}}}'
+                changed = repo.is_dirty(index=True, working_tree=True, untracked_files=False)
+            except Exception:
+                logger.warning("Could not read the working copy's kept change", exc_info=True)
+                return snapshot
+        return snapshot if changed else None
 
     def _kept_snapshot_path(self) -> Path:
         return Path(self._repo.git_dir) / _KEPT_SNAPSHOT_FILE

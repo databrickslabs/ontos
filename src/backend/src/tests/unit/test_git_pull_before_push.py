@@ -582,3 +582,20 @@ def test_the_clone_refusal_is_translated_in_every_locale():
     for path in files:
         text = json.loads(path.read_text())['git']['errors'].get(GIT_CLONE_LEFTOVER_REBASE_KEPT, '')
         assert '{{ref}}' in text and not text.startswith('__TODO__'), path
+
+
+def test_a_clone_is_refused_while_the_resolution_is_not_pushed(tmp_path, run):
+    """Isaac: the entry dropped and the conflict resolved and staged, not pushed yet."""
+    from src.common.git import GIT_CLONE_LEFTOVER_REBASE_KEPT
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    snapshot = service.commit_and_push('Ontos change').error_params['snapshot']
+    run('stash', 'drop', 'stash@{0}', cwd=service.repo_dir)
+    (service.repo_dir / 'contracts' / 'orders.yaml').write_text('version: 3\n')
+    run('add', 'contracts/orders.yaml', cwd=service.repo_dir)
+
+    status = service.clone()
+
+    assert status.error_code == GIT_CLONE_LEFTOVER_REBASE_KEPT
+    assert status.error_params == {'ref': snapshot}
+    assert (service.repo_dir / 'contracts' / 'orders.yaml').read_text() == 'version: 3\n'

@@ -20,11 +20,17 @@ CREATOR = "creator@example.com"
 PRODUCER = "producer@example.com"
 GOVERNANCE = "governance@example.com"
 
+# A service principal: its username (the application id) isn't its email
+SP_NAME = "8f0c2a4e-sp-application-id"
+SP_EMAIL = "sp@example.com"
+
 PERSONAS = {
     "creator": (CREATOR, ["data-producers"]),
     "producer": (PRODUCER, ["data-producers"]),
     "feature_admin": (GOVERNANCE, ["data-governance-officers"]),
+    "sp": (SP_EMAIL, ["data-producers"]),
 }
+USERNAMES = {"sp": SP_NAME}
 
 
 @pytest.fixture
@@ -41,7 +47,9 @@ def as_persona(client):
         email, groups = PERSONAS[persona]
 
         async def _override():
-            return UserInfo(username=email, email=email, user=email, ip="127.0.0.1", groups=groups)
+            username = USERNAMES.get(persona, email)
+            return UserInfo(username=username, email=email, user=username, ip="127.0.0.1",
+                            groups=groups)
 
         app.dependency_overrides[get_user_details_from_sdk] = _override
         return client
@@ -131,3 +139,42 @@ def test_a_contract_with_a_team_keeps_the_team_rule(as_persona, db_session, team
     db_session.commit()
     assert _reads(as_persona("creator"), db_session, row.id) == NONE
     assert _reads(as_persona("producer"), db_session, row.id) == ALL
+
+
+def _personal_draft(db_session, team, owner):
+    """A personal draft of a team's contract (as the clone for a new version
+    makes): the owning team keeps the creator rule out, so only the draft
+    stamp makes it the caller's."""
+    row = DataContractDb(id=str(uuid.uuid4()), name="orders", version="1.1.0",
+                         status="draft", owner_team_id=team.id, draft_owner_id=owner,
+                         created_by=PRODUCER)
+    row.version_family_id = row.id
+    db_session.add(row)
+    db_session.commit()
+    return row.id
+
+
+@pytest.mark.parametrize("owner", [SP_NAME, SP_EMAIL])
+def test_a_draft_owner_whose_username_isnt_the_email(as_persona, db_session, team, owner):
+    """The routes stamp the username and the assistant tools the email: either
+    one is the caller's, for reading, committing and discarding (#2066)."""
+    cid = _personal_draft(db_session, team, owner)
+    assert _reads(as_persona("sp"), db_session, cid) == ALL
+    assert _reads(as_persona("creator"), db_session, cid) == NONE
+
+    other = as_persona("creator").post(f"/api/data-contracts/{cid}/commit", json={
+        "new_version": "1.1.0", "change_summary": "ready"})
+    assert other.status_code == 403, other.text
+    committed = as_persona("sp").post(f"/api/data-contracts/{cid}/commit", json={
+        "new_version": "1.1.0", "change_summary": "ready"})
+    assert committed.status_code == 200, committed.text
+    db_session.expire_all()
+    assert db_session.get(DataContractDb, cid).draft_owner_id is None
+
+    discarded_id = _personal_draft(db_session, team, owner)
+    assert as_persona("creator").delete(
+        f"/api/data-contracts/{discarded_id}/discard").status_code == 403
+    discarded = as_persona("sp").delete(f"/api/data-contracts/{discarded_id}/discard")
+    assert discarded.status_code == 200, discarded.text
+    db_session.expire_all()
+    assert db_session.get(DataContractDb, discarded_id) is None

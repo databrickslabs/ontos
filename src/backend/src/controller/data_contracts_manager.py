@@ -5912,7 +5912,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         draft_id: str,
         new_version: str,
         change_summary: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> DataContractDb:
         """Commit a personal draft to team/project visibility (tier 2).
         
@@ -5926,6 +5927,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             new_version: Final semantic version (e.g., "1.1.0")
             change_summary: Summary of changes in this version
             current_user: Username of the user committing (must be draft owner)
+            caller_email: The same user's email; either one may own the draft
             
         Returns:
             The updated contract database object
@@ -5945,8 +5947,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if not draft:
             raise ValueError("Draft not found")
         
-        # Verify user is the draft owner
-        if draft.draft_owner_id != current_user:
+        # Verify user is the draft owner, by username or email (_owns_draft)
+        if not self._owns_draft(draft, self._caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can commit this draft")
         
         # Verify it's actually a personal draft
@@ -6063,7 +6065,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         self,
         db,
         draft_id: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> bool:
         """Discard a personal draft (delete it and all its child entities).
         
@@ -6071,6 +6074,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db: Database session
             draft_id: ID of the personal draft to discard
             current_user: Username of the user discarding (must be draft owner)
+            caller_email: The same user's email; either one may own the draft
             
         Returns:
             True if successfully discarded
@@ -6084,8 +6088,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if not draft:
             raise ValueError("Draft not found")
         
-        # Verify user is the draft owner
-        if draft.draft_owner_id != current_user:
+        # Verify user is the draft owner, by username or email (_owns_draft)
+        if not self._owns_draft(draft, self._caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can discard this draft")
         
         # Verify it's actually a personal draft
@@ -6176,6 +6180,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         *,
         user_email: Optional[str] = None,
         is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> list:
         """Get every visible version of a contract's family, newest first.
 
@@ -6190,6 +6195,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             contract_id: Any contract ID in the family.
             user_email: Caller email (for personal-draft visibility).
             is_admin: If True, bypasses the personal-draft filter.
+            user_username: Caller username; a draft owned by it or by
+                ``user_email`` is the caller's (:meth:`_owns_draft`).
 
         Returns:
             List of DataContractDb objects ordered by created_at DESC.
@@ -6207,6 +6214,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             family_id=family_id,
             user_email=user_email,
             is_admin=is_admin,
+            user_identities=self._caller_identities(user_email, user_username),
         )
     
     def get_version_history(
@@ -7702,6 +7710,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         *,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ) -> Set[str]:
         """Family IDs the caller has elevated visibility for.
 
@@ -7709,20 +7718,22 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         scope), so elevation comes from ownership and authorship:
 
           * caller is the ``draft_owner_id`` of any row in the family
+            (by username or email, see :meth:`_owns_draft`)
           * caller is a member of the ``owner_team_id`` of any row
 
         Admins skip this check at the call site; we never need to compute
         the set for them.
         """
         elevated: Set[str] = set()
-        if not caller_email and not caller_team_ids:
+        identities = self._caller_identities(caller_email, caller_username)
+        if not identities and not caller_team_ids:
             return elevated
         team_ids = caller_team_ids or set()
         for c in contracts:
             fid = c.version_family_id or c.id
             if fid in elevated:
                 continue
-            if caller_email and c.draft_owner_id == caller_email:
+            if self._owns_draft(c, identities):
                 elevated.add(fid)
                 continue
             if c.owner_team_id and c.owner_team_id in team_ids:
@@ -7751,6 +7762,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         }
 
     @staticmethod
+    def _owns_draft(contract, identities: Set[str]) -> bool:
+        """Whether ``contract``'s ``draft_owner_id`` is the caller's username or email.
+
+        The routes stamp the username and the assistant tools the email, so
+        neither alone identifies the owner once the two differ (a service
+        principal, or local mock mode). ``identities`` is :meth:`_caller_identities`.
+        """
+        owner = getattr(contract, "draft_owner_id", None)
+        return bool(owner and identities and str(owner).strip().lower() in identities)
+
+    @staticmethod
     def _creator_reads(contract, identities: Set[str]) -> bool:
         """Whether the caller created ``contract`` and it has no owning team.
 
@@ -7768,8 +7790,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
     @classmethod
     def _visible_rows(
-        cls, contracts, elevated_families: Set[str], caller_email: Optional[str],
-        identities: Set[str],
+        cls, contracts, elevated_families: Set[str], identities: Set[str],
     ) -> Tuple[list, Set[str]]:
         """The rows a non-admin may see, and the families whose in-flight rows are among them.
 
@@ -7786,18 +7807,19 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 kept.append(c)
             elif (
                 cls._creator_reads(c, identities)
-                and not cls._is_others_personal_draft(c, caller_email)
+                and not cls._is_others_personal_draft(c, identities)
             ):
                 kept.append(c)
                 creator_families.add(c.version_family_id or c.id)
         return kept, elevated_families | creator_families
 
-    @staticmethod
-    def _is_others_personal_draft(contract, caller_email: Optional[str]) -> bool:
+    @classmethod
+    def _is_others_personal_draft(cls, contract, identities: Set[str]) -> bool:
         """Whether ``contract`` is another user's personal draft (tier 1, PRD #442).
 
         A personal draft is a row in ``draft`` status with a ``draft_owner_id``;
-        only its owner reads it, even inside an elevated family. The owner stamp
+        only its owner reads it (by username or email, :meth:`_owns_draft`),
+        even inside an elevated family. The owner stamp
         doesn't hide a row in any other status: an active or deprecated contract
         that still carries it is published, and readable by everyone.
         """
@@ -7806,7 +7828,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return (
             lifecycle_service.first_stage_of_row(contract, 'data_contract')
             and bool(contract.draft_owner_id)
-            and contract.draft_owner_id != caller_email
+            and not cls._owns_draft(contract, identities)
         )
 
     def readable_contracts(
@@ -7854,8 +7876,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         """
         if is_admin:
             return list(contracts), set()
+        identities = self._caller_identities(caller_email, caller_username)
         candidates = [
-            c for c in contracts if not self._is_others_personal_draft(c, caller_email)
+            c for c in contracts if not self._is_others_personal_draft(c, identities)
         ]
         if all(self._visible_to_non_admin(c, set()) for c in candidates):
             return candidates, set()
@@ -7865,12 +7888,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             | DataContractDb.id.in_(family_ids)
         ).all()
         elevated = self._elevated_contract_families(
-            db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
+            db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids,
+            caller_username=caller_username,
         )
-        return self._visible_rows(
-            candidates, elevated, caller_email,
-            self._caller_identities(caller_email, caller_username),
-        )
+        return self._visible_rows(candidates, elevated, identities)
 
     def can_read_contract(
         self,
@@ -7983,6 +8004,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 contracts,
                 caller_email=caller_email,
                 caller_team_ids=caller_team_ids,
+                caller_username=caller_username,
             )
         )
 
@@ -7995,7 +8017,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # (the read rule, :meth:`_creator_reads`); its family ranks as an
             # elevated one in the collapse below, among the rows kept here.
             contracts, elevated_families = self._visible_rows(
-                contracts, elevated_families, caller_email,
+                contracts, elevated_families,
                 self._caller_identities(caller_email, caller_username),
             )
 

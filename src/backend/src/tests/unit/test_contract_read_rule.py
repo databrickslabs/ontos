@@ -206,3 +206,117 @@ def test_the_list_hides_another_users_personal_draft_from_its_creator(manager, d
             caller_team_ids=set(),
         )
         assert row.id not in {c.id for c in listed}
+
+
+# --- The draft owner, by username or email (#2066 follow-up) ----------------
+#
+# The routes stamp ``draft_owner_id`` with the caller's username and the
+# assistant tools with the email. A service principal (or local mock mode) has
+# a username that isn't its email, so every draft-owner check matches both.
+# These rows have an owning team the caller isn't in, so the creator rule
+# (``created_by``) doesn't apply: only the draft stamp makes them the caller's.
+
+SP_NAME = "8f0c2a4e-sp-application-id"
+SP_EMAIL = "sp@example.com"
+
+
+def _sp_draft(db_session, owner):
+    return _contract(db_session, status="draft", draft_owner=owner, team="team-x",
+                     created_by="someone-else")
+
+
+@pytest.mark.parametrize("owner", [SP_NAME, SP_EMAIL, f"  {SP_EMAIL.upper()} "])
+def test_the_draft_owner_is_matched_by_username_and_email(manager, db_session, owner):
+    row = _sp_draft(db_session, owner)
+    assert _can_read(manager, db_session, row, email=SP_EMAIL, username=SP_NAME)
+    assert not _can_read(manager, db_session, row, email=OTHER, username="other")
+
+
+def test_owning_a_draft_by_username_elevates_its_family(manager, db_session):
+    """Elevation compares the stamp to the username too, not only the email."""
+    draft = _sp_draft(db_session, SP_NAME)
+    proposed = _contract(db_session, status="proposed", team="team-x",
+                         family=draft.version_family_id)
+    assert _readable(manager, db_session, [draft, proposed],
+                     email=SP_EMAIL, username=SP_NAME) == [draft, proposed]
+    assert manager._elevated_contract_families(
+        db_session, [draft], caller_email=SP_EMAIL, caller_team_ids=set(),
+        caller_username=SP_NAME,
+    ) == {draft.version_family_id}
+
+
+@pytest.mark.parametrize("latest_only", [True, False])
+def test_the_list_shows_a_draft_stamped_with_the_username(manager, db_session, latest_only):
+    row = _sp_draft(db_session, SP_NAME)
+    listed, _ = manager._query_contracts(
+        db_session, is_admin=False, latest_only=latest_only, caller_email=SP_EMAIL,
+        caller_team_ids=set(), caller_username=SP_NAME,
+    )
+    assert row.id in {c.id for c in listed}
+    listed, _ = manager._query_contracts(
+        db_session, is_admin=False, latest_only=latest_only, caller_email=OTHER,
+        caller_team_ids=set(), caller_username="other",
+    )
+    assert row.id not in {c.id for c in listed}
+
+
+@pytest.mark.parametrize("owner", [SP_NAME, SP_EMAIL])
+def test_versions_and_latest_show_the_callers_draft(manager, db_session, owner):
+    row = _sp_draft(db_session, owner)
+    versions = manager.get_contract_versions(
+        db_session, row.id, user_email=SP_EMAIL, user_username=SP_NAME,
+    )
+    assert [v.id for v in versions] == [row.id]
+    assert manager.get_contract_versions(
+        db_session, row.id, user_email=OTHER, user_username="other",
+    ) == []
+    latest = manager.latest_readable_version(
+        db_session, row.version_family_id, is_admin=False, caller_email=SP_EMAIL,
+        caller_team_ids=set(), caller_username=SP_NAME,
+    )
+    assert latest.id == row.id
+
+
+@pytest.mark.parametrize("owner", [SP_NAME, SP_EMAIL])
+def test_my_drafts_finds_a_draft_stamped_with_the_username_or_email(db_session, owner):
+    from src.repositories.data_contracts_repository import data_contract_repo
+
+    row = _sp_draft(db_session, owner)
+    mine = data_contract_repo.get_user_personal_drafts(
+        db_session, current_user=SP_NAME, caller_email=SP_EMAIL,
+    )
+    assert row.id in {c.id for c in mine}
+    theirs = data_contract_repo.get_user_personal_drafts(
+        db_session, current_user="other", caller_email=OTHER,
+    )
+    assert row.id not in {c.id for c in theirs}
+
+
+@pytest.mark.parametrize("owner", [SP_NAME, SP_EMAIL])
+def test_the_owner_commits_a_draft_stamped_with_the_username_or_email(
+        manager, db_session, owner, monkeypatch):
+    monkeypatch.setattr(manager, "_update_search_index", lambda *a, **k: None)
+    row = _sp_draft(db_session, owner)
+    with pytest.raises(PermissionError):
+        manager.commit_personal_draft(
+            db_session, row.id, "1.1.0", "ready", current_user="other", caller_email=OTHER,
+        )
+    committed = manager.commit_personal_draft(
+        db_session, row.id, "1.1.0", "ready", current_user=SP_NAME, caller_email=SP_EMAIL,
+    )
+    assert committed.draft_owner_id is None
+
+
+@pytest.mark.parametrize("owner", [SP_NAME, SP_EMAIL])
+def test_the_owner_discards_a_draft_stamped_with_the_username_or_email(
+        manager, db_session, owner):
+    row = _sp_draft(db_session, owner)
+    rid = row.id
+    with pytest.raises(PermissionError):
+        manager.discard_personal_draft(
+            db_session, rid, current_user="other", caller_email=OTHER,
+        )
+    assert manager.discard_personal_draft(
+        db_session, rid, current_user=SP_NAME, caller_email=SP_EMAIL,
+    ) is True
+    assert db_session.get(DataContractDb, rid) is None

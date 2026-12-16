@@ -12,11 +12,10 @@ from src.common import policy_targets as pt
 from src.common.authorization import (
     PermissionChecker,
     applied_role_for,
+    can_waive_separation_of_duties,
     enforce_feature_permission,
-    is_user_admin,
     is_user_feature_admin,
 )
-from src.common.config import get_settings
 from src.common.dependencies import AuditCurrentUserDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
@@ -82,8 +81,8 @@ def _http(e: AccessPolicyError) -> HTTPException:
 
 async def _is_sod_waiver(request: Request, user: Any) -> bool:
     """May the caller waive separation of duties (approve or activate their own version, on the record)?
-    A workspace admin, or a direct Ontos Admin, and not while acting as an applied role (the role
-    switcher: the applied role replaces the caller's own roles). Never through a team role override."""
+    The shared rule (``can_waive_separation_of_duties``): a workspace admin, or a direct Ontos Admin, never
+    through a team role override. Also refused while acting as a non-admin applied role (the role switcher)."""
     email = _email(user)
     if not email:
         return False
@@ -91,11 +90,7 @@ async def _is_sod_waiver(request: Request, user: Any) -> bool:
         applied = applied_role_for(user, request.app.state.settings_manager)
         if applied is not None and not applied.is_admin:
             return False
-        groups = list(getattr(user, "groups", None) or [])
-        if is_user_admin(groups, get_settings()):
-            return True
-        manager_auth = getattr(request.app.state, "authorization_manager", None)
-        return bool(manager_auth is not None and manager_auth.is_user_ontos_admin(groups, email))
+        return can_waive_separation_of_duties(request, user)
     except Exception as e:  # pragma: no cover - auth backends vary per env
         logger.warning("Separation-of-duties waiver check failed, refusing the waiver: %s", e)
         return False

@@ -211,7 +211,12 @@ export interface AssetUpdate {
   location?: string | null;
   domain_ids?: string[]; // Replace-all; omit to leave unchanged
   primary_domain_id?: string | null;
+  /** Applied per `properties_mode`: `replace` (default) or `merge` (#1629) */
   properties?: Record<string, any> | null;
+  /** `merge`: only the sent keys change, a key sent as null is removed */
+  properties_mode?: 'replace' | 'merge';
+  /** The `updated_at` read; 409 when the asset changed since */
+  expected_updated_at?: string | null;
   tags?: string[] | null;
   status?: AssetStatus | null;
 }

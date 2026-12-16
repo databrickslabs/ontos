@@ -195,7 +195,11 @@ class _DaemonPool(Executor):
             if not future.set_running_or_notify_cancel():
                 continue
             try:
-                result = fn(*args, **kwargs)
+                from src.common.database import manager_session_scope
+
+                # The manager singletons' session: one per run (#1152)
+                with manager_session_scope():
+                    result = fn(*args, **kwargs)
             except BaseException as e:  # noqa: BLE001 - handed to the future
                 future.set_exception(e)
             else:
@@ -445,7 +449,11 @@ class WorkflowScheduler:
             # Cleared before the pass, so a wake-up during it isn't lost.
             self._wake.clear()
             try:
-                delay = self._tick()
+                from src.common.database import manager_session_scope
+
+                # The manager singletons' session: one per pass (#1152)
+                with manager_session_scope():
+                    delay = self._tick()
             except Exception as e:
                 logger.error(f"Workflow scheduler pass failed: {e}", exc_info=True)
                 delay = ERROR_RETRY_SECONDS

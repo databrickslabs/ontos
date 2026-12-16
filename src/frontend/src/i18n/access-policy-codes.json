@@ -276,6 +276,9 @@
     "kind"
   ],
   "release_changed": [],
+  "release_compile_errors": [
+    "codes"
+  ],
   "release_empty": [],
   "release_has_errors": [],
   "release_not_approved": [],

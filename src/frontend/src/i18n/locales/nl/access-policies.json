@@ -594,6 +594,7 @@
     "prohibition_matches_nothing": "{{rule}}: {{targets}} verwijst naar geen Unity Catalog-object — het kolommasker zou op niets van toepassing zijn",
     "prohibition_wildcard_target": "Targets van een verbod kunnen geen wildcards gebruiken — noem het object of een asset-verzameling",
     "release_out_of_date": "De beleidsrelease is verouderd: de gewenste toekenningen zijn veranderd sinds de compilatie. Compileer opnieuw",
+    "release_compile_errors": "De beleidsrelease kan niet worden uitgeleverd: de beleidsregels compileren nu met fouten ({{codes}}). Los ze op en compileer opnieuw",
     "release_stale_sources": "Brontbeleid is niet meer actief ({{sources}}) — maak een nieuwe release in plaats van deze te gebruiken",
     "release_superseded": "Release #{{sequence}} is na deze toegepast — deze release is verouderd en zou het Grant Ledger terugdraaien. Verwerp hem en maak een nieuwe release",
     "securable_missing": "{{kind}} {{name}} bestaat niet in Unity Catalog",

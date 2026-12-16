@@ -1028,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Erreur de validation",
-      "columnNameRequired": "Le nom de la colonne est obligatoire"
+      "columnNameRequired": "Le nom de la colonne est obligatoire",
+      "vectorDimensionsRequired": "Une colonne vecteur a besoin de ses dimensions : un nombre entier supérieur à 0"
     },
     "empty": "Aucune colonne ajoutée pour le moment. Ajoutez au moins une colonne ci-dessus.",
     "emptyReadOnly": "Aucune colonne définie."

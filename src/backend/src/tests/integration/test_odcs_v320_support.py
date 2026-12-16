@@ -291,3 +291,76 @@ def test_an_update_without_context_keeps_the_stored_one(manager, db_session):
 
     db_session.expire_all()
     assert [x.instructions for x in _contract_contexts(db_session, c.id)] == ["Use for churn only."]
+
+
+def _contract_with_schema_context(db):
+    c = DataContractDb(name="sctx", version="1.0.0", status="draft", api_version="v3.2.0",
+                       kind="DataContract")
+    db.add(c)
+    db.flush()
+    so = SchemaObjectDb(contract_id=c.id, name="customers", logical_type="object")
+    db.add(so)
+    db.flush()
+    db.add(SchemaPropertyDb(object_id=so.id, name="id", logical_type="string"))
+    ctx = DataContractContextDb(schema_object_id=so.id, instructions="Treat as PII.")
+    db.add(ctx)
+    db.flush()
+    db.add(DataContractContextConstraintDb(context_id=ctx.id, constraint="No export.", position=0))
+    db.commit()
+    return c
+
+
+def _schema_contexts(db, contract_id):
+    return (db.query(DataContractContextDb)
+            .join(SchemaObjectDb, SchemaObjectDb.id == DataContractContextDb.schema_object_id)
+            .filter(SchemaObjectDb.contract_id == contract_id).all())
+
+
+_PROPS = [{"name": "id", "logicalType": "string"}]
+
+
+def test_a_schema_object_context_is_kept_when_the_save_does_not_send_one(manager, db_session):
+    c = _contract_with_schema_context(db_session)
+
+    manager.update_contract_with_relations(
+        db_session, c.id, {"schema": [{"name": "customers", "properties": _PROPS}]})
+
+    db_session.expire_all()
+    assert [x.instructions for x in _schema_contexts(db_session, c.id)] == ["Treat as PII."]
+
+
+def test_an_empty_schema_object_context_clears_it(manager, db_session):
+    """Isaac: ``{}`` on a schema object clears it, as at contract level."""
+    c = _contract_with_schema_context(db_session)
+
+    manager.update_contract_with_relations(
+        db_session, c.id, {"schema": [{"name": "customers", "properties": _PROPS, "context": {}}]})
+
+    db_session.expire_all()
+    assert _schema_contexts(db_session, c.id) == []
+    assert db_session.query(DataContractContextDb).count() == 0
+    assert db_session.query(DataContractContextConstraintDb).count() == 0
+
+
+def test_a_schema_object_context_sent_without_properties_is_saved(manager, db_session):
+    """Isaac: the metadata-only branch (no properties) applies a sent context."""
+    c = _contract_with_schema_context(db_session)
+
+    manager.update_contract_with_relations(
+        db_session, c.id, {"schema": [{"name": "customers", "context": {"instructions": "Mask emails."}}]})
+
+    db_session.expire_all()
+    assert [x.instructions for x in _schema_contexts(db_session, c.id)] == ["Mask emails."]
+    assert db_session.query(DataContractContextConstraintDb).count() == 0
+
+
+def test_a_removed_schema_object_leaves_no_context_rows(manager, db_session):
+    """Isaac: the schema object's context goes with it on any engine."""
+    c = _contract_with_schema_context(db_session)
+
+    manager.update_contract_with_relations(
+        db_session, c.id, {"schema": [{"name": "orders", "properties": _PROPS}]})
+
+    db_session.expire_all()
+    assert db_session.query(DataContractContextDb).count() == 0
+    assert db_session.query(DataContractContextConstraintDb).count() == 0

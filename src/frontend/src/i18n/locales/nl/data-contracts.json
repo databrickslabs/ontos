@@ -1028,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Validatiefout",
-      "columnNameRequired": "Kolomnaam is vereist"
+      "columnNameRequired": "Kolomnaam is vereist",
+      "vectorDimensionsRequired": "Een vectorkolom heeft zijn dimensies nodig: een geheel getal groter dan 0"
     },
     "empty": "Nog geen kolommen toegevoegd. Voeg hierboven minimaal één kolom toe.",
     "emptyReadOnly": "Geen kolommen gedefinieerd."

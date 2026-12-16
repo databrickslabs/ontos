@@ -98,6 +98,17 @@ export interface SchemaPropertyEditorHandle {
   isColumnEditDirty: () => boolean
 }
 
+// The vector options the form edits; a save keeps any other stored option
+const VECTOR_FORM_OPTIONS = ['dimensions', 'elementType', 'distanceMetric', 'embeddingModel', 'normalized']
+
+/** A vector's dimensions from the form: a whole number above 0, else undefined (never NaN). */
+function vectorDimensionsValue(raw: string): number | undefined {
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) return undefined
+  const value = Number(text)
+  return value > 0 ? value : undefined
+}
+
 function SchemaPropertyEditorInner(
   { properties, onChange, readOnly = false, apiVersion }: SchemaPropertyEditorProps,
   ref: React.Ref<SchemaPropertyEditorHandle>
@@ -164,6 +175,9 @@ function SchemaPropertyEditorInner(
   const [vectorNormalized, setVectorNormalized] = useState(false)
   const [mapKeyType, setMapKeyType] = useState('string')
   const [mapValueType, setMapValueType] = useState('string')
+  // The loaded column's logicalTypeOptions: a save keeps the options the form
+  // doesn't show (a vector's embeddingModelVersion, a map's nested definitions)
+  const [storedTypeOptions, setStoredTypeOptions] = useState<{ logicalType: string; options: Record<string, any> } | null>(null)
 
   // Semantics (business properties)
   const SEMANTIC_ASSIGNMENT_TYPE = 'http://databricks.com/ontology/uc/semanticAssignment'
@@ -225,6 +239,7 @@ function SchemaPropertyEditorInner(
     setVectorNormalized(false)
     setMapKeyType('string')
     setMapValueType('string')
+    setStoredTypeOptions(null)
     setAuthoritativeDefinitions([])
     setSemanticConcepts([])
     setQualityChecks([])
@@ -279,6 +294,7 @@ function SchemaPropertyEditorInner(
     setVectorNormalized(!!lto.normalized)
     setMapKeyType(lto.map?.key?.logicalType || 'string')
     setMapValueType(lto.map?.value?.logicalType || 'string')
+    setStoredTypeOptions({ logicalType: prop.logicalType, options: lto })
     setAuthoritativeDefinitions(prop.authoritativeDefinitions || [])
     // When loading, derive semanticConcepts from authoritativeDefinitions for display if needed
     const concepts = (prop as any).semanticConcepts as { iri: string; label?: string }[] | undefined
@@ -300,9 +316,15 @@ function SchemaPropertyEditorInner(
 
   // Assemble ODCS v3.2.0 logicalTypeOptions for vector/map types.
   const buildLogicalTypeOptions = (): Record<string, any> | undefined => {
+    // The stored options of the same type, so the ones the form doesn't show are kept
+    const stored = storedTypeOptions?.logicalType === logicalType ? storedTypeOptions.options : {}
     if (logicalType === 'vector') {
-      const opts: Record<string, any> = {}
-      if (vectorDimensions) opts.dimensions = parseInt(vectorDimensions)
+      // The form's fields replace their stored values (a cleared one is removed)
+      const kept: Record<string, any> = { ...stored }
+      for (const key of VECTOR_FORM_OPTIONS) delete kept[key]
+      const opts: Record<string, any> = kept
+      const dimensions = vectorDimensionsValue(vectorDimensions)
+      if (dimensions !== undefined) opts.dimensions = dimensions
       if (vectorElementType) opts.elementType = vectorElementType
       if (vectorDistanceMetric) opts.distanceMetric = vectorDistanceMetric
       if (vectorEmbeddingModel.trim()) opts.embeddingModel = vectorEmbeddingModel.trim()
@@ -310,7 +332,16 @@ function SchemaPropertyEditorInner(
       return Object.keys(opts).length > 0 ? opts : undefined
     }
     if (logicalType === 'map') {
-      return { map: { key: { logicalType: mapKeyType }, value: { logicalType: mapValueType } } }
+      // A key or value keeps its nested definition while its type is unchanged
+      const side = (storedSide: any, type: string) =>
+        storedSide && typeof storedSide === 'object' && storedSide.logicalType === type
+          ? { ...storedSide }
+          : { logicalType: type }
+      const storedMap = (stored.map && typeof stored.map === 'object') ? stored.map : {}
+      return {
+        ...stored,
+        map: { ...storedMap, key: side(storedMap.key, mapKeyType), value: side(storedMap.value, mapValueType) },
+      }
     }
     return undefined
   }
@@ -378,7 +409,7 @@ function SchemaPropertyEditorInner(
       const existing = properties[editingIndex]
       return normalizePropertyForCompare(current) !== normalizePropertyForCompare(existing)
     },
-  }), [editingIndex, properties, name, logicalType, description, physicalType, physicalName, required, unique, primaryKey, primaryKeyPosition, partitioned, partitionKeyPosition, minLength, maxLength, pattern, minimum, maximum, multipleOf, precision, dateFormat, timezone, customFormat, itemType, minItems, maxItems, classification, examples, businessName, encryptedName, criticalDataElement, transformLogic, transformSourceObjects, transformDescription, semanticType, vectorDimensions, vectorElementType, vectorDistanceMetric, vectorEmbeddingModel, vectorNormalized, mapKeyType, mapValueType, authoritativeDefinitions, semanticConcepts, qualityChecks, tags, customProps, propRelationships])
+  }), [editingIndex, properties, name, logicalType, description, physicalType, physicalName, required, unique, primaryKey, primaryKeyPosition, partitioned, partitionKeyPosition, minLength, maxLength, pattern, minimum, maximum, multipleOf, precision, dateFormat, timezone, customFormat, itemType, minItems, maxItems, classification, examples, businessName, encryptedName, criticalDataElement, transformLogic, transformSourceObjects, transformDescription, semanticType, vectorDimensions, vectorElementType, vectorDistanceMetric, vectorEmbeddingModel, vectorNormalized, mapKeyType, mapValueType, storedTypeOptions, authoritativeDefinitions, semanticConcepts, qualityChecks, tags, customProps, propRelationships])
 
   const isDirty = editingIndex !== null && (() => {
     const current = buildPropertyFromFormState()
@@ -389,6 +420,16 @@ function SchemaPropertyEditorInner(
   const handleAddOrUpdate = () => {
     if (!name.trim()) {
       toast({ title: t('data-contracts:property.toast.validationError', 'Validation Error'), description: t('data-contracts:property.toast.columnNameRequired', 'Column name is required'), variant: 'destructive' })
+      return
+    }
+
+    if (logicalType === 'vector' && vectorDimensionsValue(vectorDimensions) === undefined) {
+      // ODCS v3.2.0 requires a vector's dimensions
+      toast({
+        title: t('data-contracts:property.toast.validationError', 'Validation Error'),
+        description: t('data-contracts:property.toast.vectorDimensionsRequired', 'A vector column needs its dimensions: a whole number above 0'),
+        variant: 'destructive',
+      })
       return
     }
 

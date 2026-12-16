@@ -2421,6 +2421,18 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             ))
         return rows
 
+    @staticmethod
+    def _drop_schema_object_context(db, schema_object) -> None:
+        """Delete a schema object's ODCS v3.2.0 context through the ORM, so its
+        statements and constraints go too on any engine (a bulk delete of the
+        schema object leaves them where the FK doesn't cascade)."""
+        from src.db_models.data_contracts import DataContractContextDb
+        for stored_context in db.query(DataContractContextDb).filter(
+            DataContractContextDb.schema_object_id == schema_object.id
+        ).all():
+            db.delete(stored_context)
+        db.flush()
+
     def _create_contract_context(self, db, contract_id: str, context_payload) -> None:
         """Persist the contract-level ODCS v3.2.0 context block."""
         rows = self._build_context_rows(context_payload, 'contract', contract_id)
@@ -3446,6 +3458,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             existing.physical_type = s_dict['physicalType']
                         if s_dict.get('description'):
                             existing.description = s_dict['description']
+                        if s_dict.get('context') is not None:
+                            # A sent context replaces the stored one; {} clears it
+                            self._drop_schema_object_context(db, existing)
+                            rows = self._build_context_rows(s_dict['context'], 'schema_object', existing.id)
+                            if rows:
+                                db.add_all(rows)
+                                db.flush()
                     else:
                         # New schema or schema with updated properties → recreate.
                         # Recreation cascade-deletes the schema-object context
@@ -3458,12 +3477,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             if name in stored_objects:
                                 s_dict = keep_unsent_fields(s_dict, stored_objects[name])
                             # Recreation cascade-deletes the schema-object context;
-                            # keep it when the payload doesn't carry its own
+                            # keep it when the payload doesn't carry one (None).
+                            # An empty one ({}: the user cleared it) clears it.
                             existing = existing_schemas[name]
-                            if not s_dict.get('context') and getattr(existing, 'context', None):
+                            if s_dict.get('context') is None and getattr(existing, 'context', None):
                                 preserved_ctx = self._build_context_dict(existing.context)
                                 if preserved_ctx:
                                     s_dict['context'] = preserved_ctx
+                            self._drop_schema_object_context(db, existing)
                             db.query(SchemaObjectDb).filter(
                                 SchemaObjectDb.id == existing.id
                             ).delete()
@@ -3472,6 +3493,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 # Remove schemas no longer in the payload
                 for name, existing in existing_schemas.items():
                     if name not in incoming_names:
+                        self._drop_schema_object_context(db, existing)
                         db.query(SchemaObjectDb).filter(
                             SchemaObjectDb.id == existing.id
                         ).delete()

@@ -1028,7 +1028,8 @@
     },
     "toast": {
       "validationError": "検証エラー",
-      "columnNameRequired": "列名は必須です"
+      "columnNameRequired": "列名は必須です",
+      "vectorDimensionsRequired": "ベクトル列には次元数（0 より大きい整数）が必要です"
     },
     "empty": "列がまだ追加されていません。上で少なくとも1つの列を追加してください。",
     "emptyReadOnly": "列が定義されていません。"

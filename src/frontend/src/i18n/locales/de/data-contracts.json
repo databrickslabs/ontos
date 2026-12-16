@@ -1028,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Validierungsfehler",
-      "columnNameRequired": "Spaltenname ist erforderlich"
+      "columnNameRequired": "Spaltenname ist erforderlich",
+      "vectorDimensionsRequired": "Eine Vektorspalte braucht ihre Dimensionen: eine ganze Zahl größer als 0"
     },
     "empty": "Noch keine Spalten hinzugefügt. Fügen Sie oben mindestens eine Spalte hinzu.",
     "emptyReadOnly": "Keine Spalten definiert."

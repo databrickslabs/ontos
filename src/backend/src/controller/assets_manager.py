@@ -2,7 +2,9 @@ from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
 from databricks.sdk import WorkspaceClient
+from sqlalchemy import func
 from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError
 
 from src.controller.entity_data_cleanup import remove_entity_rows
@@ -19,7 +21,8 @@ from src.models.assets import (
     AssetRelationshipCreate, AssetRelationshipRead,
     PaginatedAssetSummary,
     DeletePreviewItem, CascadeDeleteResult,
-    PHYSICAL_TABLE_ASSET_TYPES, public_properties, with_internal_properties,
+    PHYSICAL_TABLE_ASSET_TYPES, PROPERTIES_MODE_MERGE, public_properties, same_instant, same_json_value,
+    updated_public_properties, with_internal_properties,
 )
 from src.db_models.assets import AssetTypeDb, AssetDb, AssetRelationshipDb
 from src.common.api_errors import CodedValueError
@@ -528,24 +531,42 @@ class AssetsManager(SearchableAsset):
             if not db_type:
                 raise NotFoundError(f"Asset type '{asset_in.asset_type_id}' not found.")
 
+        self.check_unchanged_since(db_asset, asset_in.expected_updated_at)
         effective_type_id = asset_in.asset_type_id or db_asset.asset_type_id
-        if asset_in.properties is not None:
+        type_changed = str(effective_type_id) != str(db_asset.asset_type_id)
+        update_data = asset_in.model_dump(
+            exclude_unset=True, exclude={'properties_mode', 'expected_updated_at'})
+        if 'properties' in update_data:
+            # Replace or merge (#1629). Clients never see the internal keys, so they
+            # can't send them back: the stored ones are always kept
+            new_public = updated_public_properties(
+                update_data['properties'], db_asset.properties, asset_in.properties_mode)
             # Only what the update changes: a stored legacy value that doesn't fit the
-            # schema doesn't block an edit of another field (the dialog sends them back).
-            # A type change checks them all: none was checked against the new type.
-            checked = asset_in.properties
-            if str(effective_type_id) == str(db_asset.asset_type_id):
-                stored = db_asset.properties or {}
-                checked = {k: v for k, v in checked.items() if stored.get(k, _UNSET) != v}
+            # schema doesn't block an edit of another field. A type change checks them
+            # all: none was checked against the new type.
+            stored = db_asset.properties or {}
+            checked = new_public if type_changed else {
+                k: v for k, v in new_public.items()
+                if not same_json_value(stored.get(k, _UNSET), v)}
             self._validate_properties(db, effective_type_id, checked)
-        elif ('properties' not in asset_in.model_fields_set
-              and str(effective_type_id) != str(db_asset.asset_type_id)):
+            if asset_in.properties_mode == PROPERTIES_MODE_MERGE and same_json_value(
+                    new_public, public_properties(db_asset.properties) or {}):
+                # A merge that changes nothing is no change
+                update_data.pop('properties')
+            else:
+                update_data['properties'] = with_internal_properties(
+                    new_public, db_asset.properties)
+                if not same_json_value(update_data['properties'], db_asset.properties or {}):
+                    # The JSON column compares with ==, which takes 30.0 for 30 and
+                    # True for 1: set it here, marked changed, so such a change is saved
+                    db_asset.properties = update_data['properties']
+                    flag_modified(db_asset, 'properties')
+        elif type_changed:
             # Omitted, the stored properties are kept: on a type change they must fit
-            # the new type (null clears them, so there is nothing to check)
+            # the new type
             self._validate_properties(
                 db, effective_type_id, public_properties(db_asset.properties))
 
-        update_data = asset_in.model_dump(exclude_unset=True)
         # A status change is a move its lifecycle stage group must allow
         # (coded invalid_status_transition otherwise); repeating it is no change
         from src.controller.lifecycle_service import lifecycle_service
@@ -557,11 +578,6 @@ class AssetsManager(SearchableAsset):
                 _from, update_data['status'] = lifecycle_service.check_transition(
                     db, 'asset', db_asset, requested,
                 )
-        if 'properties' in update_data:
-            # Clients never see the internal keys, so they can't send them back; null
-            # clears the public properties like {} and keeps the internal ones
-            update_data['properties'] = with_internal_properties(
-                update_data['properties'] or {}, db_asset.properties)
         domains_provided = 'domain_ids' in update_data
         domain_ids = update_data.pop('domain_ids', None) or []
         primary_domain_id = update_data.pop('primary_domain_id', None)
@@ -571,11 +587,17 @@ class AssetsManager(SearchableAsset):
             db.refresh(updated)
             # Replace domain assignments if the caller supplied domain_ids.
             if domains_provided:
+                before = self._domain_assignment(db, updated.id)
                 entity_domain_repo.set_domains_for_entity(
                     db, entity_type="asset", entity_id=str(updated.id),
                     domain_ids=domain_ids, primary_domain_id=primary_domain_id,
                     assigned_by=current_user_id,
                 )
+                if self._domain_assignment(db, updated.id) != before:
+                    # The assignment lives in another table: mark the asset changed,
+                    # so an expected_updated_at read before it no longer matches
+                    updated.updated_at = func.now()
+                    db.flush()
             updated = self._asset_repo.get_with_relationships(db, updated.id)
             logger.info(f"Updated asset '{updated.name}' (id: {asset_id})")
             if 'description' in update_data:
@@ -603,6 +625,24 @@ class AssetsManager(SearchableAsset):
             if "unique constraint" in str(e).lower():
                 raise ConflictError("Asset identity conflict.")
             raise
+
+    @staticmethod
+    def _domain_assignment(db: Session, asset_id) -> tuple:
+        """The asset's assigned domains and which is primary, comparable."""
+        rows = entity_domain_repo.get_associations_for_entity(
+            db, entity_type="asset", entity_id=str(asset_id))
+        return tuple(sorted((str(r.domain_id), bool(r.is_primary)) for r in rows))
+
+    @staticmethod
+    def check_unchanged_since(db_asset: AssetDb, expected_updated_at) -> None:
+        """Optimistic concurrency: ConflictError (409) when the asset was changed after
+        the client read it at ``expected_updated_at``. None: no check."""
+        if expected_updated_at is None or same_instant(db_asset.updated_at, expected_updated_at):
+            return
+        raise ConflictError(
+            f"Asset '{db_asset.id}' was changed since it was read (updated_at "
+            f"{db_asset.updated_at.isoformat() if db_asset.updated_at else None}); "
+            "read it again and retry.")
 
     @staticmethod
     def update_table_column_snapshot(db: Session, column: AssetDb) -> None:
@@ -703,7 +743,7 @@ class AssetsManager(SearchableAsset):
         return rewritten
 
     def _remove_asset_with_data(
-        self, db: Session, asset_id: UUID, ws: Optional[WorkspaceClient] = None,
+        self, db: Session, asset_id: UUID, ws: Optional[WorkspaceClient] = None, user: Optional[str] = None,
     ) -> Dict[str, int]:
         """Delete an asset and what is stored for it (#1343), in the caller's transaction.
 
@@ -723,7 +763,7 @@ class AssetsManager(SearchableAsset):
                     db, entity_type="asset", entity_id=entity_id,
                 ),
             }
-            entity_rows, paths = remove_entity_rows(db, entity_type="asset", entity_id=entity_id)
+            entity_rows, paths = remove_entity_rows(db, entity_type="asset", entity_id=entity_id, user=user)
             removed.update(entity_rows)
             self._asset_repo.remove(db=db, id=asset_id)
         self._metadata_manager.delete_document_files_after_commit(db, paths, ws)
@@ -738,7 +778,7 @@ class AssetsManager(SearchableAsset):
             raise NotFoundError(f"Asset '{asset_id}' not found.")
 
         read = self._asset_to_read(db_asset)
-        removed = self._remove_asset_with_data(db, asset_id, ws)
+        removed = self._remove_asset_with_data(db, asset_id, ws, user=current_user_id)
         self._notify_index_remove(f"asset::{asset_id}")
         logger.info(f"Deleted asset '{read.name}' (id: {asset_id})")
         try:
@@ -813,7 +853,7 @@ class AssetsManager(SearchableAsset):
                     continue
                 name = db_asset.name
                 type_name = db_asset.asset_type.name if db_asset.asset_type else None
-                removed = self._remove_asset_with_data(db, aid, ws)
+                removed = self._remove_asset_with_data(db, aid, ws, user=current_user_id)
                 self._notify_index_remove(f"asset::{aid}")
                 logger.info(f"Cascade-deleted asset '{name}' (id: {aid})")
                 try:

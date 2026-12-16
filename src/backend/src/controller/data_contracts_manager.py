@@ -3492,11 +3492,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # Handle contract-level context (ODCS v3.2.0) if provided: replace-all.
             # Only touched when the caller supplies `context`, so unrelated updates
             # never disturb previously-saved context.
+            # An empty object (``{}``: the user cleared every field) stores none.
             if 'context' in data_dict and data_dict.get('context') is not None:
                 from src.db_models.data_contracts import DataContractContextDb
-                db.query(DataContractContextDb).filter(
+                # Through the ORM, so its statements and constraints go too on any
+                # engine (a bulk delete leaves them where the FK doesn't cascade)
+                for stored_context in db.query(DataContractContextDb).filter(
                     DataContractContextDb.contract_id == contract_id
-                ).delete()
+                ).all():
+                    db.delete(stored_context)
+                db.flush()
                 self._create_contract_context(db, contract_id, data_dict.get('context'))
 
             # Handle quality rules if provided

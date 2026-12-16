@@ -4,7 +4,7 @@
  * context as a whole.
  */
 import { describe, expect, it } from 'vitest'
-import { contextPayloadFrom, contextStateFrom, EMPTY_CONTRACT_CONTEXT } from './contract-context'
+import { contextPayloadForSave, contextPayloadFrom, contextStateFrom, EMPTY_CONTRACT_CONTEXT } from './contract-context'
 
 const stored = {
   instructions: 'Use for churn only.',
@@ -44,5 +44,22 @@ describe('contract context', () => {
     })).toBeUndefined()
     expect(contextPayloadFrom({ ...EMPTY_CONTRACT_CONTEXT, constraints: [{ constraint: ' a ' }, { constraint: '' }] }))
       .toEqual({ instructions: undefined, verifiedStatements: [], constraints: [{ constraint: 'a' }] })
+  })
+
+  it('sends {} when the user cleared a stored context, so the save removes it', () => {
+    // The backend keeps the stored context when the update has no `context`
+    expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, stored)).toEqual({})
+    expect(contextPayloadForSave({ instructions: ' ', verifiedStatements: [], constraints: [] }, 'Use for churn only.'))
+      .toEqual({})
+  })
+
+  it('sends nothing for an empty form when nothing was stored', () => {
+    expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, undefined)).toBeUndefined()
+    expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, {})).toBeUndefined()
+    expect(contextPayloadForSave(EMPTY_CONTRACT_CONTEXT, { instructions: ' ', constraints: [] })).toBeUndefined()
+  })
+
+  it('sends the edited context as before', () => {
+    expect(contextPayloadForSave(contextStateFrom(stored), stored)).toEqual(stored)
   })
 })

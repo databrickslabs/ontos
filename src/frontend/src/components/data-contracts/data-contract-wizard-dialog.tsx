@@ -19,7 +19,7 @@ import {
 } from './odcs-logical-types'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
-  contextPayloadFrom, contextStateFrom,
+  contextPayloadForSave, contextStateFrom,
   type ContextConstraintState, type ContextVerifiedStatementState,
 } from './contract-context'
 
@@ -450,13 +450,14 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
-        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted entirely
-        // when empty so older-version contracts stay clean.
-        context: contextPayloadFrom({
+        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted when
+        // empty so older-version contracts stay clean; `{}` when the user
+        // cleared the contract's stored context, so the save removes it.
+        context: contextPayloadForSave({
           instructions: contextInstructions,
           verifiedStatements: contextVerifiedStatements,
           constraints: contextConstraints,
-        }),
+        }, (initial as { context?: unknown } | undefined)?.context),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,
@@ -546,13 +547,14 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
-        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted entirely
-        // when empty so older-version contracts stay clean.
-        context: contextPayloadFrom({
+        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted when
+        // empty so older-version contracts stay clean; `{}` when the user
+        // cleared the contract's stored context, so the save removes it.
+        context: contextPayloadForSave({
           instructions: contextInstructions,
           verifiedStatements: contextVerifiedStatements,
           constraints: contextConstraints,
-        }),
+        }, (initial as { context?: unknown } | undefined)?.context),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,

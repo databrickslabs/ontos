@@ -56,3 +56,14 @@ export function contextPayloadFrom(state: ContractContextState): Record<string, 
   if (!instructions && !verifiedStatements.length && !constraints.length) return undefined
   return { instructions: instructions || undefined, verifiedStatements, constraints }
 }
+
+/**
+ * The `context` of a save: {@link contextPayloadFrom}, or `{}` when the user
+ * cleared every field of the context `stored` on the contract. The backend keeps
+ * the stored context when an update has no `context`, and stores none for `{}`.
+ */
+export function contextPayloadForSave(state: ContractContextState, stored: unknown): Record<string, unknown> | undefined {
+  const payload = contextPayloadFrom(state)
+  if (payload !== undefined) return payload
+  return contextPayloadFrom(contextStateFrom(stored)) !== undefined ? {} : undefined
+}

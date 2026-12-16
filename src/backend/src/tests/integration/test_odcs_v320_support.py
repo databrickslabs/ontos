@@ -254,3 +254,40 @@ def test_an_invalid_vector_option_is_not_exported_as_odcs(manager, db_session):
     assert "distanceMetric" not in embedding["logicalTypeOptions"]
     assert {"property": "ontos.distanceMetric", "value": "jaccard"} in embedding["customProperties"]
     validate_odcs_contract(odcs, strict=True)
+
+
+def _contract_with_context(db):
+    c = DataContractDb(name="ctx", version="1.0.0", status="draft", api_version="v3.2.0",
+                       kind="DataContract")
+    db.add(c)
+    db.flush()
+    ctx = DataContractContextDb(contract_id=c.id, instructions="Use for churn only.")
+    db.add(ctx)
+    db.flush()
+    db.add(DataContractContextConstraintDb(context_id=ctx.id, constraint="No PII export.", position=0))
+    db.commit()
+    return c
+
+
+def _contract_contexts(db, contract_id):
+    return db.query(DataContractContextDb).filter(DataContractContextDb.contract_id == contract_id).all()
+
+
+def test_an_empty_context_clears_the_stored_one(manager, db_session):
+    """The wizard sends ``context: {}`` when the user cleared every field (#850 review)."""
+    c = _contract_with_context(db_session)
+
+    manager.update_contract_with_relations(db_session, c.id, {"context": {}})
+
+    db_session.expire_all()
+    assert _contract_contexts(db_session, c.id) == []
+    assert db_session.query(DataContractContextConstraintDb).count() == 0
+
+
+def test_an_update_without_context_keeps_the_stored_one(manager, db_session):
+    c = _contract_with_context(db_session)
+
+    manager.update_contract_with_relations(db_session, c.id, {"description": {"usage": "x"}})
+
+    db_session.expire_all()
+    assert [x.instructions for x in _contract_contexts(db_session, c.id)] == ["Use for churn only."]

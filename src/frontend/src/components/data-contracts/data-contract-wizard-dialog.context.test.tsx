@@ -3,7 +3,7 @@
  * another contract, or for a new one, it doesn't show (and save) the context
  * of the contract it was open for before.
  */
-import { screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { renderWithProviders } from '@/test/utils'
 import DataContractWizardDialog from './data-contract-wizard-dialog'
@@ -44,5 +44,37 @@ describe('DataContractWizardDialog context', () => {
     rerender(<DataContractWizardDialog isOpen={true} {...props} />)
     expect(screen.queryByDisplayValue('Use for LTV.')).not.toBeInTheDocument()
     expect(screen.queryByDisplayValue('No join B.')).not.toBeInTheDocument()
+  })
+
+  it('saves {} when every field of a stored context is cleared, so the save removes it', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderWithProviders(
+      <DataContractWizardDialog
+        isOpen={true} onOpenChange={vi.fn()} onSubmit={onSubmit}
+        initial={{ ...contract('a', 'Use for churn only.', 'No join A.'), status: 'draft' }}
+      />,
+    )
+    fireEvent.change(screen.getByDisplayValue('Use for churn only.'), { target: { value: '' } })
+    fireEvent.change(screen.getByDisplayValue('No join A.'), { target: { value: ' ' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0].context).toEqual({})
+  })
+
+  it('saves no context for a contract that had none', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderWithProviders(
+      <DataContractWizardDialog
+        isOpen={true} onOpenChange={vi.fn()} onSubmit={onSubmit}
+        initial={{ name: 'b', version: '1.0.0', status: 'draft' }}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0].context).toBeUndefined()
   })
 })

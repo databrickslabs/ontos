@@ -393,6 +393,7 @@ class AccessPoliciesManager:
         fields.update({
             "status": STATUS_DRAFT, "version": new_version, "change_summary": change_summary,
             "version_family_id": src.version_family_id or src.id, "parent_id": src.id,
+            "draft_owner_id": src.draft_owner_id,
             "created_by": current_user, "updated_by": current_user,
         })
         row = repo_for(kind).create(db, obj_in=fields)

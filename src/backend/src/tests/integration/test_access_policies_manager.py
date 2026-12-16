@@ -613,3 +613,14 @@ def test_what_if_ignores_another_users_personal_draft_audience(mgr, db_session: 
     assert mgr.check_access(db_session, req, viewer=other, is_admin=False)["verdict"] == "not_applicable"
     assert mgr.check_access(db_session, req, viewer=USER, is_admin=False)["verdict"] == "allow"
     assert mgr.check_access(db_session, req, viewer=other, is_admin=True)["verdict"] == "allow"
+
+
+def test_new_version_of_a_personal_draft_stays_private(mgr, db_session: Session):
+    p1 = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Private v1", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main", "action": "use"}]}), USER)
+    p2 = mgr.create_new_version(db_session, KIND_POLICY, p1.id, "1.1.0", None, USER)
+    assert p2.draft_owner_id == USER
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.require_visible(db_session, KIND_POLICY, p2.id, "other@example.com", False)
+    assert e.value.status_code == 404

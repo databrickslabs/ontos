@@ -471,16 +471,19 @@ class AgreementService:
         return rows
 
     def prepare_release(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *,
-                        revoke: bool = False) -> Optional[AccessPolicyReleaseDb]:
+                        revoke: bool = False, delivery_service: Any = None) -> Optional[AccessPolicyReleaseDb]:
         """The first of :meth:`prepare_releases` (single-target callers / tests)."""
-        rows = self.prepare_releases(db, agreements, user, revoke=revoke)
+        rows = self.prepare_releases(db, agreements, user, revoke=revoke, delivery_service=delivery_service)
         return rows[0] if rows else None
 
     def _prepare_for(self, db: Session, rm: Any, target: Any, agreements: List[AccessPolicyDb], uids: set,
                      user: Optional[str], revoke: bool, kinds: Any = None) -> Optional[AccessPolicyReleaseDb]:
         from src.controller.access_policy_releases_manager import R_APPROVED
 
-        compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds)
+        # A provision compiles only these Agreements' entitlements (after every prohibition): never another source's
+        # wider or no expiry, never a grant that only an unreleased policy gives (#1193 review).
+        compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds,
+                              only_policies=None if revoke else uids)
         changes = compiled["changes"]
 
         def mine(cat: str) -> List[uc.UCGrant]:
@@ -508,22 +511,27 @@ class AgreementService:
             resourced = [g for g in resourced if _is_shortening(g.expires_at, ledger[g.key].expires_at)]
             scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=resourced)
         else:
-            adds = mine("add")
+            scoped = self._provision_diff(db, rm, compiled)
             # Pending restrictions (masks, row filters) of other policies on the securables this Agreement grants ship
             # with it — first, and a failed create withholds the grants — never after it (#1196 review). Creating a
-            # restriction early is the safe direction; dropping one still needs a reviewed policy release.
-            granted = {g.securable_name.lower() for g in adds if g.securable_type != uc.ABAC_POLICY}
-            have = {g.key for g in adds}
+            # restriction early is the safe direction; dropping one still needs a reviewed policy release. They come
+            # from the full compile: the Agreement's own subset never carries another policy's restriction.
+            granted = {g.securable_name.lower() for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"]["grants"])
+                       if g.securable_type != uc.ABAC_POLICY}
+            have = {g.key for g in scoped.add}
 
             def restricts(g: uc.UCGrant) -> bool:
                 on = str((g.spec or {}).get("on_securable_fullname") or "").lower()
                 return g.securable_type == uc.ABAC_POLICY and bool(on) and any(
                     n == on or n.startswith(on + ".") or on.startswith(n + ".") for n in granted)
-            pending = [g for g in (uc.UCGrant.from_dict(d) for d in changes.get("add") or [])
-                       if g.key not in have and restricts(g)]
-            scoped = uc.GrantDiff(add=sorted(adds + pending, key=lambda g: g.key), update=mine("update"))
+            full = rm.compile(db, target.key, resolve_object_kind=kinds)["changes"].get("add") or []
+            pending = [g for g in (uc.UCGrant.from_dict(d) for d in full) if g.key not in have and restricts(g)]
+            scoped = uc.GrantDiff(add=sorted(scoped.add + pending, key=lambda g: g.key), update=scoped.update)
         if scoped.empty or (not revoke and not any(g.securable_type != uc.ABAC_POLICY for g in scoped.add)
                             and not scoped.update):
+            if not revoke and any(i.get("code") == "adds_withheld" for i in compiled.get("issues") or []):
+                logger.warning("Agreement grant(s) for %s withheld (target switched off): %s", target.key,
+                               ", ".join(a.name for a in agreements))
             return None
         out = scoped.to_dict()
         out["sql"] = target.adapter.render_sql(scoped, target)
@@ -531,6 +539,7 @@ class AgreementService:
         row = rm._insert(db, AccessPolicyReleaseDb(
             target=target.key, release_kind=KIND_AGREEMENT_RELEASE, status=R_APPROVED,
             notes=f"{'Revocation of' if revoke else 'Provisioning'} {names}",
+            # The direction is explicit: a renewal (update-only) is a provision, not a revocation.
             plan={"compiled_at": compiled["plan"]["compiled_at"], "purpose": PURPOSE_REVOKE if revoke else PURPOSE_PROVISION},
             changes=out, issues=[], ledger_fingerprint=compiled["ledger_fingerprint"],
             source_policies=[{"id": a.id, "uid": a.uid, "name": a.name, "version": a.version} for a in agreements],
@@ -538,6 +547,27 @@ class AgreementService:
         ))
         rm._log_timeline(db, row, f"Release #{row.sequence} created for {names}", user)
         return row
+
+    @staticmethod
+    def _provision_diff(db: Session, rm: Any, compiled: Dict[str, Any]) -> uc.GrantDiff:
+        """What an Agreement provision may ship, given the compile of the Agreement's own entitlements.
+
+        A new grant is added with the Agreement's own expiry. A grant the ledger already holds is only ever
+        extended, never shortened (mirrors the revocation's shrink-only rule, inverted): a reviewed source's longer
+        or no expiry stays. An extension keeps the ledger's reviewed sources and adds this Agreement.
+        """
+        held = {(r.principal, r.securable_type, r.securable_name, r.privilege): r
+                for r in rm.active_ledger(db, uc.TARGET_UC)}
+        out = uc.GrantDiff()
+        for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"]["grants"]):
+            row = held.get(g.key)
+            if row is None:
+                out.add.append(g)
+            elif row.expires_at != g.expires_at and not _is_shortening(g.expires_at, row.expires_at):
+                known = list(row.sources or [])
+                g.sources = known + [s for s in g.sources if s not in known]
+                out.update.append(g)
+        return out
 
     def _note_unresolved(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> None:
         """A revocation found nothing to ship, but an Agreement names targets the compile can't resolve.

@@ -152,6 +152,7 @@ def _caller_owns_product(request, db, current_user, product) -> bool:
         product,
         caller_email=current_user.email if current_user else None,
         caller_groups=(current_user.groups if current_user else None) or [],
+        caller_username=getattr(current_user, "username", None),
     )
 
 
@@ -1661,6 +1662,7 @@ async def get_data_products(
             caller_team_ids=caller_team_ids,
             caller_project_ids=caller_project_ids,
             include_history=include_history,
+            caller_username=current_user.username if current_user else None,
         )
         products = manager.list_products(**list_kwargs)
 
@@ -1792,13 +1794,13 @@ async def get_data_product_versions(
     try:
         from src.common.authorization import is_user_admin
         from src.common.config import get_settings
-        user_email = current_user.username if current_user else None
         is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
         products = manager.get_product_versions(
             db=db,
             product_id=product_id,
-            user_email=user_email,
+            user_email=current_user.email if current_user else None,
             is_admin=is_admin,
+            user_username=current_user.username if current_user else None,
         )
         products = [p for p in products if _caller_can_read_product(request, db, current_user, manager, p)]
         if not any(str(p.id) == str(product_id) for p in products):
@@ -1857,21 +1859,27 @@ async def get_product_family_latest(
     from src.repositories.data_products_repository import data_product_repo
     from src.db_models.data_products import DataProductSubscriptionDb
 
+    from src.common.product_read_rule import caller_identities, owns_draft
+
+    # Subscriptions are stamped with the username (``subscriber_email``)
     user_email = current_user.username if current_user else None
+    identities = caller_identities(
+        current_user.username if current_user else None,
+        current_user.email if current_user else None,
+    )
     is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
 
     rows = data_product_repo.get_family_versions(
-        db, family_id=family_id, user_email=user_email, is_admin=is_admin
+        db, family_id=family_id, user_email=user_email, is_admin=is_admin,
+        user_identities=identities,
     )
     if not rows:
         raise HTTPException(status_code=404, detail="Family not found or empty")
 
     # Elevation sources: admin > owner/draft > subscription. The first
-    # match short-circuits the more expensive subscription query.
-    elevated = is_admin or (
-        user_email is not None
-        and any(r.draft_owner_id == user_email for r in rows)
-    )
+    # match short-circuits the more expensive subscription query. The draft
+    # owner is the username or the email (``owns_draft``).
+    elevated = is_admin or any(owns_draft(r, identities) for r in rows)
     if not elevated and user_email:
         try:
             product_ids = [r.id for r in rows]
@@ -2155,6 +2163,7 @@ async def update_data_product(
             is_feature_admin=is_feature_admin,
             force_update=force_update,
             user_is_admin=user_is_admin,
+            user_username=current_user.username,
         )
 
         if not updated_product_response:
@@ -2706,7 +2715,8 @@ async def commit_personal_draft(
             draft_id=product_id,
             new_version=payload.new_version,
             change_summary=payload.change_summary,
-            current_user=current_user.username
+            current_user=current_user.username,
+            caller_email=current_user.email,
         )
         
         audit_manager.log_action(
@@ -2755,7 +2765,8 @@ async def discard_personal_draft(
         manager.discard_personal_draft(
             db=db,
             draft_id=product_id,
-            current_user=current_user.username
+            current_user=current_user.username,
+            caller_email=current_user.email,
         )
         
         audit_manager.log_action(

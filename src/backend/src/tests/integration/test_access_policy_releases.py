@@ -1,15 +1,21 @@
 """DB-backed tests for policy releases: compile → review → deliver (Delivery Modes) → Grant Ledger."""
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.controller.access_agreements import AgreementService
+from src.common.uc_policy_adapter import TARGET_UC
 from src.controller.access_policies_manager import (
+    KIND_AUDIENCE,
     KIND_POLICY,
     AccessPoliciesManager,
     AccessPolicyError,
+    PrincipalAttributeSource,
 )
 from src.controller.access_policy_releases_manager import (
     KIND_REVOCATION,
@@ -17,9 +23,10 @@ from src.controller.access_policy_releases_manager import (
     PolicyReleaseManager,
 )
 from src.controller.delivery_service import DeliveryMode, DeliveryService
-from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
+from src.db_models.access_policies import AccessGrantLedgerDb, AccessPolicyDb, AccessPolicyReleaseDb
 from src.db_models.comments import CommentDb
-from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest
+from src.db_models.notifications import NotificationDb
+from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest, CollectionCreate
 
 AUTHOR = "author@example.com"
 APPROVER = "approver@example.com"
@@ -77,6 +84,64 @@ def policies():
 @pytest.fixture
 def rm(policies):
     return PolicyReleaseManager(policies)
+
+
+class BrokenRoles(PrincipalAttributeSource):
+    name = "role_service"
+
+    def attributes(self, db, principal):
+        raise RuntimeError("role service unavailable")
+
+    def all_attributes(self, db):
+        raise RuntimeError("role service unavailable")
+
+
+def test_failing_attribute_source_blocks_the_compile(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[BrokenRoles()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    plan = PolicyReleaseManager(policies).compile(db_session, TARGET_UC)
+    assert plan["has_errors"]
+    assert any(i["code"] == "attribute_source_failed" and i["severity"] == "error" and "role_service" in i["message"]
+               for i in plan["issues"])
+
+
+class RolesSource(PrincipalAttributeSource):
+    name = "roles"
+    roles = {"ana@example.com": ["Analyst"], "bob@example.com": ["Steward"]}
+
+    def attributes(self, db, principal):
+        return {"ontos:businessRole": self.roles.get(principal, [])}
+
+    def all_attributes(self, db):
+        return {p: {"ontos:businessRole": r} for p, r in self.roles.items()}
+
+
+def test_direct_grant_without_role_is_denied_by_refined_prohibition_in_compile_and_check_access(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[RolesSource()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read",
+                        "assignee": {"members": ["dan@example.com", "bob@example.com"]}}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    granted = {e["principal"] for e in PolicyReleaseManager(policies).compile(db_session, TARGET_UC)["plan"]["entitlements"]}
+    assert granted == {"user:bob@example.com"}  # dan has no role: denied; bob's role doesn't match: granted
+    dan = policies.check_access(db_session, CheckAccessRequest(principal="dan@example.com", action="read",
+                                                              asset="uc:main.sales.orders"))
+    assert dan["verdict"] == "deny" and "ontos:businessRole" in dan["missing_operands"]
+    bob = policies.check_access(db_session, CheckAccessRequest(principal="bob@example.com", action="read",
+                                                              asset="uc:main.sales.orders"))
+    assert bob["verdict"] == "allow"
 
 
 def _active_policy(policies, db, rules, name="Sales read"):
@@ -682,6 +747,46 @@ def test_live_diff_reports_an_abac_policy_dropped_outside_ontos(policies, rm, db
     unread = rm.live_diff(db_session, rel.id, lambda t, n: grants, lambda t, n: {"success": False, "error": "x"})
     assert unread["abac_missing"] == [] and unread["errors"]
     assert unread["in_sync"] is False  # an unverified ABAC row is not "in sync"
+
+def test_failed_notification_insert_keeps_the_release_and_its_ledger_rows(policies, rm, db_session: Session, caplog):
+    from src.controller.notifications_manager import NotificationsManager
+    _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+
+    def fail_notification_insert(session, flush_context, instances):
+        if any(isinstance(o, NotificationDb) for o in session.new):
+            raise SQLAlchemyError("notification insert failed")  # a DB error: the repository's create rolls back
+
+    event.listen(db_session, "before_flush", fail_notification_insert)
+    try:
+        svc = Delivery([DeliveryMode.DIRECT, DeliveryMode.MANUAL], FakeGrants())
+        svc.set_notifications_manager(NotificationsManager(settings_manager=None))
+        with caplog.at_level(logging.ERROR):
+            r = rm.deliver(db_session, release.id, ADMIN, svc)
+    finally:
+        event.remove(db_session, "before_flush", fail_notification_insert)
+    assert r.status == R_APPLIED
+    assert db_session.get(AccessPolicyReleaseDb, release.id) is not None
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.target == "uc").count() > 0
+    assert db_session.query(NotificationDb).filter(NotificationDb.action_type == "delivery_manual").count() == 0
+    assert "Error creating delivery notification" in caplog.text
+
+
+def test_failed_timeline_insert_keeps_the_delivery_and_its_ledger_rows(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+
+    def fail_comment_insert(session, flush_context, instances):
+        if any(isinstance(o, CommentDb) for o in session.new):
+            raise SQLAlchemyError("comment insert failed")  # a DB error: the comments repository's create rolls back
+
+    event.listen(db_session, "before_flush", fail_comment_insert)
+    try:
+        r = rm.deliver(db_session, release.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    finally:
+        event.remove(db_session, "before_flush", fail_comment_insert)
+    assert r.status == R_APPLIED
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.target == "uc").count() > 0
 
 
 # ------------------------------------------------------------ stale sources, SoD on the last editor, ledger order

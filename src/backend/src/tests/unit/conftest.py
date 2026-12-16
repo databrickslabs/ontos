@@ -19,5 +19,4 @@ collect_ignore = [
     "test_settings_manager.py",
     "test_users_manager.py",
     "test_workflow_executor_scripts.py",
-    "test_workflow_notification_channels.py",
 ]

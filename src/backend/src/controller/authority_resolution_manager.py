@@ -11,7 +11,7 @@ Design notes:
   it is unit-testable without a DB or a warehouse. Evidence is read from the
   shared ADM schema (ARF 1.2.0 slice 4) in ``_collect_evidence``; no other table is read.
 * Runtime resolution is deterministic — it evaluates request parameters against
-  the AR's compiled ``decision_logic`` and never (re)computes the DNAco. The
+  the AR's ODRL ``rule`` and its checks and never (re)computes the DNAco. The
   DNAco is an *activation-time* gate only.
 """
 import hashlib
@@ -195,6 +195,11 @@ ENTITY_TYPE = "authority_relation"
 # A version string is MAJOR.MINOR.PATCH (N6).
 _SEMVER_RE = re.compile(r"\d+\.\d+\.\d+")
 FEATURE_ID = "authority-resolution"  # search feature filter (common/features.py)
+
+# The channel a recorded decision came through (AuthorityDecisionDb.source). The MCP tool and
+# the REST route both resolve through ``resolve``, which takes the channel as ``source``.
+DECISION_SOURCE_MCP = "mcp"
+DECISION_SOURCE_REST = "rest"
 
 # Verdicts returned by the runtime gate.
 VERDICT_APPROVED = "approved"
@@ -511,6 +516,8 @@ class _ResolveCtx:
     deadline: Optional[Deadline] = None
     # Only recorded (production) resolves refresh cached_label.
     write_cache: bool = False
+    # The channel the decision is recorded under (DECISION_SOURCE_*).
+    decision_source: str = DECISION_SOURCE_REST
     # Read once per resolve: the clock, the app settings and each cited reference's state.
     now: Optional[datetime] = None
     settings: Optional[Dict[str, Any]] = None
@@ -1366,11 +1373,12 @@ class AuthorityResolutionManager(SearchableAsset):
         relation = authority_relation_repo.get(db, relation_id)
         if not relation:
             return False
-        # Recorded decisions (resolves made with record=true) and any activation are history.
-        # A DNA measurement is not: an abandoned draft can be deleted, and its runs and
-        # evidence rows go with it (review #8).
+        # Recorded decisions (resolves made with record=true, through MCP or REST) and any activation
+        # are history. A DNA measurement's evidence rows are not: an abandoned draft can be deleted,
+        # and its runs and evidence rows go with it (review #8).
         recorded = db.query(AuthorityDecisionDb).filter(
-            AuthorityDecisionDb.relation_id == relation_id, AuthorityDecisionDb.source == "mcp",
+            AuthorityDecisionDb.relation_id == relation_id,
+            AuthorityDecisionDb.source.in_((DECISION_SOURCE_MCP, DECISION_SOURCE_REST)),
         ).count()
         # activated_at is set on the first activation; a version retired straight from draft
         # was never activated and stays deletable.
@@ -3551,7 +3559,10 @@ class AuthorityResolutionManager(SearchableAsset):
         Activating a version is open to a Read-write user who didn't author it (#1776 rule):
         the author can't activate it, unless a workspace admin or a direct Ontos Admin waives it
         on the record (``sod_waiver``). Retiring, taking an active version out of service and
-        bringing a retired one back stay Admin-only. Refusals raise ``AuthorityStatusError`` with the failed gate as ``reason``.
+        bringing a retired one back stay Admin-only (``caller_is_admin``). Refusals raise
+        ``AuthorityPermissionError`` (an Admin-only move), ``AuthorityActivationAuthorError``
+        (separation of duties) or ``AuthorityStatusError`` (an illegal transition, or an
+        activation gate that failed, with the gate as ``reason``).
         """
         relation = authority_relation_repo.get(db, relation_id)
         if not relation:
@@ -3729,9 +3740,10 @@ class AuthorityResolutionManager(SearchableAsset):
         names it (``[POL v3 §7.2]``).
 
         Rules evaluate with three-valued strict semantics (#1491-1, see
-        ``compliance_dsl.evaluate_rule_strict``). An UNKNOWN criterion fails closed:
-        a constraint, check or prohibition denies with a reason naming the absent
-        fields, a missing parameter is a conflict. An UNKNOWN duty stays unfulfilled.
+        ``compliance_dsl.evaluate_rule_strict``). An UNKNOWN gating criterion (a constraint,
+        check or prohibition) is not approved and not refused: it is ``indeterminate``, with a
+        reason naming the absent request fields. A missing ``ctx`` parameter is a conflict, since
+        it is the AR's own configuration. An UNKNOWN duty stays unfulfilled.
         Returns ``(verdict, reason, pending_duties, reason_code, missing_fields)``.
         """
         obj = self._evaluation_object(relation, req, resolved_refs, policy_ref, facts=facts)
@@ -4018,8 +4030,13 @@ class AuthorityResolutionManager(SearchableAsset):
         app_ws_factory: Optional[Callable[[], Any]] = None,
         mcp_client_factory: Optional[Callable[..., Any]] = None,
         disclose_fact_gaps: bool = False,
+        source: str = DECISION_SOURCE_REST,
     ) -> Dict[str, Any]:
         """Deterministically resolve a decision against an AR (by id or slug).
+
+        ``source`` is the channel a recorded decision names (``DECISION_SOURCE_MCP`` from the
+        MCP tool, ``DECISION_SOURCE_REST`` from the resolve route). It is stored on the row only
+        when ``record`` is true.
 
         Production/MCP use requires the AR to be ``active`` and records the
         decision (``require_active=True``, ``record=True``). The detail-view
@@ -4058,6 +4075,7 @@ class AuthorityResolutionManager(SearchableAsset):
             deadline=Deadline(RESOLVE_BUDGET_S),
             facts_deadline=Deadline(RESOLVE_FACTS_BUDGET_S),
             write_cache=record,
+            decision_source=source,
         )
         rctx.now = self._now()
         rctx.settings = asettings.effective(db)
@@ -4207,7 +4225,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 db, relation, req, VERDICT_NO_AUTHORITY, scope_reason, [], [], record,
                 scope_check=scope_results,
                 policy=citation,
-            )
+                source=rctx.decision_source)
 
         head_slug = self._family_slug_of(db, relation)
         # Edges belong to the version, so walk them by its id even when the family has no slug.
@@ -4220,7 +4238,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 VERDICT_CONFLICT,
                 f"cycle detected at {head_key}",
                 chain, [], record=False, policy=citation,
-            )
+                source=rctx.decision_source)
         visited.add(head_key)
         try:
             outer_verdict, blocker_reason, chain, blocker = self._walk_prerequisites(
@@ -4237,7 +4255,7 @@ class AuthorityResolutionManager(SearchableAsset):
             out = self._finalize_resolve(
                 db, relation, req, outer_verdict, blocker_reason,
                 chain, resolved_refs, record, scope_check=scope_results, policy=citation,
-            )
+                source=rctx.decision_source)
             if blocker is not None:
                 # Attributed to the prerequisite that blocked: the caller supplies the same request
                 # fields, and the parent says which upstream AR needs them, and why.
@@ -4265,7 +4283,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 db, relation, req, VERDICT_NO_AUTHORITY, reason, chain, resolved_refs, record,
                 scope_check=scope_results,
                 policy=citation,
-            )
+                source=rctx.decision_source)
             out["resolver_failure"] = True
             return out
         facts_read = self._facts_for(db, relation, req, rctx=rctx)
@@ -4296,8 +4314,7 @@ class AuthorityResolutionManager(SearchableAsset):
             db, relation, req, verdict, reason, chain, resolved_refs, record,
             scope_check=scope_results, pending_duties=pending, own_pending_duties=own_pending,
             policy=citation, facts=facts_read, missing_fields=missing_fields, basis=basis,
-            dna_freshness=freshness,
-        )
+            dna_freshness=freshness, source=rctx.decision_source)
         out["basis"] = basis
         out["dna_freshness"] = freshness
         if missing_fields:
@@ -4436,6 +4453,7 @@ class AuthorityResolutionManager(SearchableAsset):
         missing_fields: Optional[List[str]] = None,
         basis: Optional[Dict[str, Any]] = None,
         dna_freshness: Optional[Dict[str, Any]] = None,
+        source: str = DECISION_SOURCE_REST,
     ) -> Dict[str, Any]:
         pending_duties = pending_duties or []
         # The cited reference and its clause labels: what the decision was grounded in,
@@ -4483,7 +4501,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 "id": str(uuid.uuid4()),
                 "relation_id": relation.id,
                 "relation_version": relation.version,
-                "source": "mcp",
+                "source": source,
                 "actor_identity": req.get("actor_identity"),
                 "action": req.get("action"),
                 "object_id": req.get("object_id"),

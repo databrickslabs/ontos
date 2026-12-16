@@ -3,7 +3,7 @@
 ``ResolveAuthorityTool`` is the differentiated agentic gate: an agent passes an
 explicit Authority Relation id (or slug) plus the decision parameters and gets a
 deterministic ``approved`` / ``denied`` / ``indeterminate`` / ``no_authority`` verdict with a
-machine-readable reason — evaluated against the AR's compiled decision logic. It
+machine-readable reason — evaluated against the AR's ODRL rule and its checks. It
 never (re)computes the DNA-Coefficient; the DNAco gates *activation*, not the
 per-decision verdict.
 
@@ -13,7 +13,7 @@ evidence landed, the authored criteria changed, or a drift signal fired) — the
 same code path the ``POST /api/authority/relations/{id}/compute-dnaco`` endpoint
 and the scheduled ``authority_dna_recompute`` job run through.
 """
-from typing import Any
+from typing import Any, Optional
 
 from starlette.concurrency import run_in_threadpool
 
@@ -21,6 +21,7 @@ from src.common.features import FeatureAccessLevel
 from src.common import authority_resolution_dna as authority_dna
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import (
+    DECISION_SOURCE_MCP,
     AuthorityResolutionManager,
     may_see_fact_gaps,
     resolve_actor,
@@ -54,6 +55,11 @@ def _use_granted(ctx: Any) -> bool:
 def _may_record(ctx: Any) -> bool:
     """Whether this caller's resolve may write a decision row (S14, Use): the same as Use (#1294)."""
     return _use_granted(ctx)
+
+
+def _caller_username(ctx: Any) -> Optional[str]:
+    caller = getattr(ctx, "caller", None)
+    return caller.username if caller is not None else None
 
 
 def _app_sp_workspace_client():
@@ -148,6 +154,7 @@ class ResolveAuthorityTool(BaseTool):
                 ctx.db, ar_id, req,
                 disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), caller, _use_granted(ctx)),
                 record=_may_record(ctx),
+                source=DECISION_SOURCE_MCP,
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,
                 app_ws_factory=_app_sp_workspace_client,
@@ -262,7 +269,8 @@ class ComputeDnaCoefficientTool(BaseTool):
         if not relation:
             return ToolResult(success=False, error=f"Authority Relation not found: {ar_id}")
         try:
-            run = _manager.compute_dnaco(ctx.db, relation.id)
+            # The requester is recorded on the run, as the REST route records it.
+            run = _manager.compute_dnaco(ctx.db, relation.id, requested_by=_caller_username(ctx))
         except Exception as e:
             return ToolResult(success=False, **tool_failure("compute_dna_coefficient", e))
         if not run:

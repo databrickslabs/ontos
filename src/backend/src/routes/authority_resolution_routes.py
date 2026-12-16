@@ -8,12 +8,16 @@ Read-write / Admin):
 * Use: resolve for anyone and record the decision, and see a person's fact
   details. No authoring, no DNA runs, no reviews or affirmations.
 * Read-write: author drafts, new versions, compute the DNA-Coefficient, start
-  and submit reviews and affirmations, test an AR.
-* Admin: activate or retire an AR, delete an AR, set or change the DNA ceiling,
-  the recompute schedule or an ``app_sp`` MCP identity, recompute every AR.
+  and submit reviews and affirmations, test an AR, and activate a version. A
+  Read-write user can't activate a version they authored (separation of duties),
+  unless a workspace admin or an Ontos Admin waives it on the record.
+* Admin: retire an AR, take an active version out of service, bring a retired
+  one back, delete an AR, set or change the DNA ceiling, the recompute schedule
+  or an ``app_sp`` MCP identity, recompute every AR.
 
-The Admin-only rules for the fields of a definition live in the manager, which
-is the enforcement point; the routes only pass the caller's level down.
+The Admin-only rules for the fields of a definition and for status moves other
+than activation live in the manager, which is the enforcement point; the routes
+only pass the caller's level down.
 
 Errors are coded (``{code, message, params}``). Exception text never goes to a
 client: an unexpected failure is logged with an error id and answered with a
@@ -43,6 +47,7 @@ from src.models.authority_resolution import AuthoritySettingsUpdate, BasisExcept
 from src.controller.authority_resolution_manager import (
     AR_REVIEW_APPROVE,
     AuthorityPermissionError,
+    DECISION_SOURCE_REST,
     AuthorityResolutionManager,
     may_see_fact_gaps,
     resolve_actor,
@@ -517,7 +522,7 @@ def resolve(
         raise _failure("resolve", e)
     obo, app_sp = _ws_factories(request)
     return manager.resolve(
-        db, relation_id, req, record=record,
+        db, relation_id, req, record=record, source=DECISION_SOURCE_REST,
         semantic_models_manager=_semantic_models_manager(request),
         obo_ws_factory=obo, app_ws_factory=app_sp,
         disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),

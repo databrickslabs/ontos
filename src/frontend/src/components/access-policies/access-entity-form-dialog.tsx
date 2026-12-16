@@ -65,7 +65,8 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
   // Policy
   const [policyType, setPolicyType] = useState<OdrlPolicyType>('Set');
   const [conflict, setConflict] = useState<OdrlConflict>('prohibit');
-  const [inheritFrom, setInheritFrom] = useState('');
+  // The full parent list: the field edits the first entry, the rest are kept as they are and sent back.
+  const [inheritFrom, setInheritFrom] = useState<string[]>([]);
   const [rules, setRules] = useState<FormRule[]>([]);
   const [rulesTab, setRulesTab] = useState<'builder' | 'json'>('builder');
   const [rulesJson, setRulesJson] = useState('{}');
@@ -95,7 +96,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
       const p = entity as AccessPolicy | undefined;
       setPolicyType(p?.policy_type || 'Set');
       setConflict(p?.conflict || 'prohibit');
-      setInheritFrom((p?.inherit_from || [])[0] || '');
+      setInheritFrom(p?.inherit_from || []);
       const stored: OdrlRules = p?.rules || {};
       const form = rulesToForm(stored);
       setRules(form ?? []);
@@ -139,13 +140,15 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
     setRulesTab('builder');
   };
 
+  const parentRefs = () => inheritFrom.filter(Boolean);
+
   const validate = async () => {
     const r = currentRules();
     if (!r) return;
     const res = await post<PolicyValidation>('/api/access-policies/validate', {
       policy_type: policyType,
       conflict,
-      inherit_from: inheritFrom ? [inheritFrom] : [],
+      inherit_from: parentRefs(),
       rules: r,
     });
     if (res.data) setValidation(res.data);
@@ -187,7 +190,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
         }
         const r = currentRules();
         if (!r) return;
-        Object.assign(base, { policy_type: policyType, conflict, inherit_from: inheritFrom ? [inheritFrom] : [], rules: r });
+        Object.assign(base, { policy_type: policyType, conflict, inherit_from: parentRefs(), rules: r });
       } else {
         if (refinementUnsupported) {
           // Keep the stored (logical) refinement untouched; only members are editable in the form.
@@ -334,10 +337,10 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
                   <Label htmlFor="ap-inherit">{t('access-policies:form.inheritFrom')}</Label>
                   <Input
                     id="ap-inherit"
-                    value={inheritFrom}
+                    value={inheritFrom[0] || ''}
                     disabled={contentLocked}
                     placeholder="urn:ontos:policy:…"
-                    onChange={(e) => setInheritFrom(e.target.value)}
+                    onChange={(e) => setInheritFrom((prev) => [e.target.value, ...prev.slice(1)])}
                     list="ap-parent-policies"
                   />
                   <datalist id="ap-parent-policies">

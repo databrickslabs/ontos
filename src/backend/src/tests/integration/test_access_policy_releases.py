@@ -1,8 +1,11 @@
 """DB-backed tests for policy releases: compile → review → deliver (Delivery Modes) → Grant Ledger."""
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.common.uc_policy_adapter import TARGET_UC
@@ -19,8 +22,9 @@ from src.controller.access_policy_releases_manager import (
     PolicyReleaseManager,
 )
 from src.controller.delivery_service import DeliveryMode, DeliveryService
-from src.db_models.access_policies import AccessPolicyReleaseDb
+from src.db_models.access_policies import AccessGrantLedgerDb, AccessPolicyReleaseDb
 from src.db_models.comments import CommentDb
+from src.db_models.notifications import NotificationDb
 from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest, CollectionCreate
 
 AUTHOR = "author@example.com"
@@ -421,6 +425,47 @@ def test_manual_delivery_does_not_commit_the_request(policies, rm, db_session: S
     r = rm.deliver(db_session, release.id, ADMIN, svc)
     assert r.status == "delivered" and commits == []
     assert r.delivery_results[-1]["results"][0]["success"] is True
+
+
+def test_failed_notification_insert_keeps_the_release_and_its_ledger_rows(policies, rm, db_session: Session, caplog):
+    from src.controller.notifications_manager import NotificationsManager
+    _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+
+    def fail_notification_insert(session, flush_context, instances):
+        if any(isinstance(o, NotificationDb) for o in session.new):
+            raise SQLAlchemyError("notification insert failed")  # a DB error: the repository's create rolls back
+
+    event.listen(db_session, "before_flush", fail_notification_insert)
+    try:
+        svc = Delivery([DeliveryMode.DIRECT, DeliveryMode.MANUAL], FakeGrants())
+        svc.set_notifications_manager(NotificationsManager(settings_manager=None))
+        with caplog.at_level(logging.ERROR):
+            r = rm.deliver(db_session, release.id, ADMIN, svc)
+    finally:
+        event.remove(db_session, "before_flush", fail_notification_insert)
+    assert r.status == R_APPLIED
+    assert db_session.get(AccessPolicyReleaseDb, release.id) is not None
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.target == "uc").count() > 0
+    assert db_session.query(NotificationDb).filter(NotificationDb.action_type == "delivery_manual").count() == 0
+    assert "Error creating delivery notification" in caplog.text
+
+
+def test_failed_timeline_insert_keeps_the_delivery_and_its_ledger_rows(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+
+    def fail_comment_insert(session, flush_context, instances):
+        if any(isinstance(o, CommentDb) for o in session.new):
+            raise SQLAlchemyError("comment insert failed")  # a DB error: the comments repository's create rolls back
+
+    event.listen(db_session, "before_flush", fail_comment_insert)
+    try:
+        r = rm.deliver(db_session, release.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    finally:
+        event.remove(db_session, "before_flush", fail_comment_insert)
+    assert r.status == R_APPLIED
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.target == "uc").count() > 0
 
 
 # ------------------------------------------------------------ stale sources, SoD on the last editor, ledger order

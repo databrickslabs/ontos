@@ -180,17 +180,20 @@ DEFAULT_ATTRIBUTE_SOURCES: List[PrincipalAttributeSource] = [BusinessRoleAttribu
 def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, user: Optional[str] = None) -> None:
     """Best-effort timeline (Comments) entry that never commits the caller's transaction.
 
-    ``CommentsManager.create_comment`` commits; the repository only flushes, and the savepoint
-    keeps a failing insert from poisoning the request's session.
+    ``CommentsManager.create_comment`` commits, and ``comments_repo.create_with_audience`` calls
+    ``db.rollback()`` on a DB error, which would discard the caller's work too. So the row is added and
+    flushed here inside the savepoint: a failing insert rolls back only the timeline entry.
     """
     try:
+        from src.db_models.comments import CommentDb
+        from src.db_models.comments import CommentType as DbCommentType
         from src.models.comments import CommentCreate
-        from src.repositories.comments_repository import comments_repo
+        data = CommentCreate(entity_type=entity_type, entity_id=entity_id, comment=message).model_dump(
+            exclude={"audience", "comment_type"})
+        data.update(created_by=user or "system@ontos", audience=None, comment_type=DbCommentType.COMMENT)
         with db.begin_nested():
-            comments_repo.create_with_audience(
-                db, obj_in=CommentCreate(entity_type=entity_type, entity_id=entity_id, comment=message),
-                created_by=user or "system@ontos",
-            )
+            db.add(CommentDb(**data))
+            db.flush()
     except Exception as e:  # pragma: no cover - timeline logging is best-effort
         logger.warning(f"Could not write timeline comment for {entity_type} {entity_id}: {e}")
 

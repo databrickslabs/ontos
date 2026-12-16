@@ -5,6 +5,7 @@ Deterministic access checks against the active W3C ODRL Access Policies, plus
 read access to policies, audiences and the Ontos ODRL profile.
 """
 
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.common import odrl
@@ -222,6 +223,8 @@ class ListAccessGrantsTool(BaseTool):
         from src.controller.access_policy_releases_manager import PolicyReleaseManager
         try:
             rows = PolicyReleaseManager(_manager()).ledger(ctx.db, target or "uc", status or None, principal)
+            # The LLM tool result is serialised as JSON without a default: send datetimes as ISO strings.
+            rows = [{k: v.isoformat() if isinstance(v, datetime) else v for k, v in r.items()} for r in rows]
             return ToolResult(success=True, data={"grants": rows, "count": len(rows)})
         except Exception as e:
             return ToolResult(success=False, **tool_failure("list_access_grants", e))

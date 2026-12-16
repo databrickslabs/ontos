@@ -326,16 +326,30 @@ class PolicyReleaseManager:
     def _desired(plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
         return sorted((g.key, g.expires_at or "") for g in (uc.UCGrant.from_dict(d) for d in (plan or {}).get("grants") or []))
 
+    @staticmethod
+    def _is_revocation_only(row: AccessPolicyReleaseDb) -> bool:
+        """Removing or untracking access is always safe, so such a release may ship past compile errors."""
+        ch = row.changes or {}
+        return not (ch.get("add") or ch.get("update"))
+
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
         """A new version of a referenced Audience or Asset Collection changes the desired grants without
-        touching any source status: recompile and refuse if the reviewed plan no longer matches."""
+        touching any source status: recompile and refuse if the reviewed plan no longer matches. A fresh
+        compile with errors (e.g. a prohibition that can't be decided exactly) blocks any release that adds
+        or widens access, since the reviewed plan can't be trusted to be complete."""
         if row.release_kind != KIND_POLICY_RELEASE:
             return
         fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
         if self._desired(fresh["plan"]) != self._desired(row.plan):
             raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
                                     "compiled. Recompile it", 409)
+        errors = [i for i in fresh["issues"] if i.get("severity") == "error"]
+        if errors and not self._is_revocation_only(row):
+            codes = sorted({i.get("code") or "error" for i in errors})
+            raise AccessPolicyError("Policy release can't ship: the policies now compile with errors ("
+                                    + ", ".join(codes) + "). Fix them and recompile", 409,
+                                    [i["message"] for i in errors])
 
     # ------------------------------------------------------------ lifecycle
 
@@ -532,6 +546,11 @@ class PolicyReleaseManager:
                 row.status = R_FAILED
                 self._log_timeline(db, row, f"Direct delivery partially failed: {len(ok_add)}/{len(adds)} grants, "
                                             f"{len(ok_remove)}/{len(removes)} revokes applied", user)
+        elif direct is not None and direct.details.get("dry_run") and len(results.results) == 1:
+            # A dry run applies nothing: the attempt stays on record, the release stays approved, the ledger is untouched.
+            row.status = R_APPROVED
+            self._log_timeline(db, row, f"Direct dry run (DELIVERY_DIRECT_DRY_RUN): {len(adds)} grant(s) and "
+                                        f"{len(removes)} revoke(s) simulated, nothing applied", user)
         else:
             failed = [r for r in results.results if not r.success]
             row.status = R_FAILED if failed and len(failed) == len(results.results) else R_DELIVERED

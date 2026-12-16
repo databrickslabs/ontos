@@ -7794,21 +7794,22 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
     ) -> Tuple[list, Set[str]]:
         """The rows a non-admin may see, and the families whose in-flight rows are among them.
 
-        A row is visible by :meth:`_visible_to_non_admin` or, failing that, by
-        :meth:`_creator_reads` unless it is another user's personal draft
-        (:meth:`_is_others_personal_draft`). The returned families are
+        Another user's personal draft (:meth:`_is_others_personal_draft`) never
+        is; any other row is visible by :meth:`_visible_to_non_admin` or, failing
+        that, by :meth:`_creator_reads`. The returned families are
         ``elevated_families`` plus those of the rows the creator rule kept, so
         that :func:`collapse_by_family` ranks those rows like an owner's. The
         creator rule keeps only the row itself, never its siblings.
         """
         kept, creator_families = [], set()
         for c in contracts:
+            if cls._is_others_personal_draft(c, identities):
+                # Hidden even in an elevated family, as by id (a teammate's
+                # personal draft of a team contract, from clone-for-editing)
+                continue
             if cls._visible_to_non_admin(c, elevated_families):
                 kept.append(c)
-            elif (
-                cls._creator_reads(c, identities)
-                and not cls._is_others_personal_draft(c, identities)
-            ):
+            elif cls._creator_reads(c, identities):
                 kept.append(c)
                 creator_families.add(c.version_family_id or c.id)
         return kept, elevated_families | creator_families

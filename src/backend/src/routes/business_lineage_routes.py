@@ -66,10 +66,11 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
 
     groups = list(getattr(current_user, "groups", None) or [])
     email = getattr(current_user, "email", None)
+    # Trimmed and lower-cased, as ``DataContractsManager._caller_identities``
     identities = {
-        str(v).lower()
+        str(v).strip().lower()
         for v in (getattr(current_user, "username", None), email)
-        if v
+        if v and str(v).strip()
     }
     team_ids: list = []  # resolved lazily, once per request
 
@@ -93,7 +94,7 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
         owner = getattr(row, "draft_owner_id", None)
         if (
             owner
-            and str(owner).lower() not in identities
+            and str(owner).strip().lower() not in identities
             and lifecycle_service.first_stage_of_row(row, "data_contract", db)
         ):
             # Someone else's personal draft (#1372): the stamp hides a row in
@@ -117,7 +118,7 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
         ).all()
         teams = caller_team_ids()
         return any(
-            (c.draft_owner_id and str(c.draft_owner_id).lower() in identities)
+            (c.draft_owner_id and str(c.draft_owner_id).strip().lower() in identities)
             or (c.owner_team_id and str(c.owner_team_id) in teams)
             for c in family
         )

@@ -320,3 +320,28 @@ def test_the_owner_discards_a_draft_stamped_with_the_username_or_email(
         db_session, rid, current_user=SP_NAME, caller_email=SP_EMAIL,
     ) is True
     assert db_session.get(DataContractDb, rid) is None
+
+
+@pytest.mark.parametrize("latest_only", [True, False])
+def test_the_list_hides_a_teammates_personal_draft_in_the_teams_family(
+        manager, db_session, latest_only):
+    """A clone for editing keeps the team: the list hides it from the team, as by id."""
+    active = _contract(db_session, status="active", team="team-1")
+    clone = _contract(db_session, status="draft", draft_owner=OTHER, team="team-1",
+                      family=active.version_family_id)
+    assert not _can_read(manager, db_session, clone, teams=["team-1"])
+    listed, _ = manager._query_contracts(
+        db_session, is_admin=False, latest_only=latest_only, caller_email=ME,
+        caller_team_ids={"team-1"},
+    )
+    ids = {c.id for c in listed}
+    assert clone.id not in ids
+    assert active.id in ids
+
+
+def test_my_drafts_without_a_caller_is_empty(db_session):
+    """Not ``draft_owner_id IS NULL`` (Isaac review)."""
+    from src.repositories.data_contracts_repository import data_contract_repo
+
+    _contract(db_session, status="draft")
+    assert data_contract_repo.get_user_personal_drafts(db_session, current_user=None) == []

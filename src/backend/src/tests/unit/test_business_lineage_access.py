@@ -176,3 +176,9 @@ def test_routes_always_pass_access(db_session, route):
     fn(**kwargs)
     access = manager.get_business_lineage.call_args.kwargs["access"]
     assert isinstance(access, LineageAccess)
+
+
+def test_a_padded_draft_stamp_is_the_callers_as_in_the_manager(db_session, no_teams):
+    """Trimmed as ``DataContractsManager._owns_draft`` does (Isaac review)."""
+    row = _contract(db_session, status="draft", draft_owner=f"  {ME.upper()} ")
+    assert _access(db_session).can_read_contract(row)

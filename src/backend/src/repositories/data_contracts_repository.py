@@ -419,6 +419,8 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
         from sqlalchemy import func
 
         logger.debug(f"Fetching personal drafts for user {current_user}")
+        if not current_user and not caller_email:
+            return []  # no caller: not ``draft_owner_id IS NULL``
         if caller_email is None:
             owner = self.model.draft_owner_id == current_user
         else:

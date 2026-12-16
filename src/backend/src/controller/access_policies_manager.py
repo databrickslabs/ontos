@@ -576,8 +576,9 @@ class AccessPoliciesManager:
         entity_domain_repo.set_domains_for_entity(
             db, entity_type=self.spec(kind).entity_type, entity_id=row.id, domain_ids=[], assigned_by=current_user)
         # Notes, links, documents and tags are keyed by (entity_type, entity_id): they go with the version (#1431).
+        # Comments, subscriptions and semantic links too (#1988).
         from src.controller.entity_data_cleanup import remove_entity_data
-        remove_entity_data(db, entity_type=self.spec(kind).entity_type, entity_id=row.id)
+        remove_entity_data(db, entity_type=self.spec(kind).entity_type, entity_id=row.id, user=current_user)
         repo_for(kind).remove(db, id=row.id)
 
     def policies_referencing(self, db: Session, uid: str) -> List[AccessPolicyDb]:

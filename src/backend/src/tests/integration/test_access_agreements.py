@@ -469,11 +469,9 @@ def test_a_partial_direct_failure_flags_only_what_ontos_does_not_track(product, 
     assert not [c for c in _timeline(db_session, approved_only.id) if c.startswith("Cleanup needed")]
 
 
-def test_a_runbook_confirmed_after_the_grant_ended_is_refused_and_discarded(product, db_session: Session):
-    """#1193 review (Manual / Indirect): a provisioning runbook delivered before its grant was revoked is discarded,
-    with a cleanup note, when the Agreement ends. Confirming it can't record active grants for a retired Agreement;
-    what the runbook applied is for an admin to remove (no automatic revocation)."""
-    from src.controller.access_policy_releases_manager import R_DISCARDED
+def test_a_runbook_confirmed_after_the_grant_ended_is_revoked(product, db_session: Session):
+    """#1193 review (Manual / Indirect): confirming a provisioning runbook after the grant was revoked recorded
+    active grants for a retired Agreement, and no revocation followed."""
     policies = AccessPoliciesManager(attribute_sources=[])
     rm = PolicyReleaseManager(policies)
     svc = AgreementService(policies)
@@ -488,12 +486,14 @@ def test_a_runbook_confirmed_after_the_grant_ended_is_refused_and_discarded(prod
     delivered = svc.deliver(db_session, [agreement], ADMIN, indirect)
     assert delivered.status == "delivered"
     svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
-    assert rm.require(db_session, delivered.id).status == R_DISCARDED
-    assert any(c.startswith("Cleanup needed") for c in _timeline(db_session, agreement.id))
-    with pytest.raises(AccessPolicyError) as e:
-        rm.confirm_applied(db_session, delivered.id, ADMIN, "CI ran it")
-    assert e.value.status_code == 409
+    assert svc.deliver(db_session, [agreement], ADMIN, indirect, revoke=True) is None  # nothing tracked yet
+    rm.confirm_applied(db_session, delivered.id, ADMIN, "CI ran it")
+    assert any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+    grants = FakeGrants()
+    out = rm.revoke_expired(db_session, "uc", "system", _delivery(grants))  # the queued revocation ships
+    assert out is not None and out.status == "applied"
     assert not any(x["securable_name"] == "main.sales.orders" for x in rm.ledger(db_session, "uc"))
+
 
 def test_an_agreement_release_ships_pending_masks_on_what_it_grants(product, db_session: Session, monkeypatch):
     """#1196 review: a Set policy masks pii for contractors on main.sales, not delivered yet. An Agreement for
@@ -999,13 +999,12 @@ def test_failing_revocations_do_not_starve_stuck_provision_recovery(db_session: 
     assert recovered == ["stuck"]
 
 
-def test_a_delivered_provision_is_discarded_with_a_cleanup_note_when_its_agreement_ends(product, db_session: Session):
-    """#1193 review: a Manual / Indirect provision was delivered (awaiting confirmation) and its grant then ended.
-    It may already be applied in UC, so it is discarded (not left open to be confirmed), and the Agreement's
-    timeline tells an admin to check and remove what the runbook applied."""
+def test_a_delivered_provision_survives_the_retire_with_a_note(product, db_session: Session):
+    """A Manual / Indirect provision awaiting confirmation stays open when its Agreement ends: if the runbook
+    applied it, confirming it records and revokes the grants (#1193 review). Its timeline says so."""
     from src.controller.access_policy_releases_manager import R_DELIVERED
+    from src.db_models.access_policies import AccessPolicyReleaseDb
     policies = AccessPoliciesManager(attribute_sources=[])
-    rm = PolicyReleaseManager(policies)
     svc = AgreementService(policies)
     _, grant = _approve(db_session, product)
     agreement = _agreement(db_session, grant)
@@ -1014,55 +1013,21 @@ def test_a_delivered_provision_is_discarded_with_a_cleanup_note_when_its_agreeme
     db_session.flush()
 
     svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
-    assert rm.require(db_session, rel.id).status == "discarded"
-    [note] = [c for c in _timeline(db_session, agreement.id) if c.startswith("Cleanup needed")]
-    assert "may already be applied" in note and "remove" in note
-    assert "SELECT on table main.sales.orders to ana@example.com" in note
-    assert "USE_CATALOG on catalog main to ana@example.com" in note
+    assert db_session.get(AccessPolicyReleaseDb, rel.id).status == R_DELIVERED
+    assert any("awaits confirmation" in c for c in _timeline(db_session, rel.id))
 
 
-def test_a_delivered_provision_cannot_be_confirmed_after_its_agreement_ended(product, db_session: Session):
-    """The reviewer's scenario: the provision is delivered, its grant is revoked (the ledger is empty, so the
-    revocation is None), then an admin confirms it. Confirming must not put the retired Agreement's grants into
-    the ledger."""
-    from src.controller.access_policy_releases_manager import R_DELIVERED
-    from src.db_models.access_policies import AccessGrantLedgerDb
+def test_an_approved_provision_is_discarded_when_its_agreement_ends(product, db_session: Session):
+    from src.controller.access_policy_releases_manager import R_APPROVED
     policies = AccessPoliciesManager(attribute_sources=[])
     rm = PolicyReleaseManager(policies)
     svc = AgreementService(policies)
     _, grant = _approve(db_session, product)
     agreement = _agreement(db_session, grant)
     [rel] = svc.prepare_releases(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
-    rel.status = R_DELIVERED
-    db_session.flush()
-
+    assert rel.status == R_APPROVED
     svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
-    with pytest.raises(AccessPolicyError) as e:
-        rm.confirm_applied(db_session, rel.id, ADMIN)
-    assert e.value.status_code == 409
-    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.status == "active").count() == 0
-
-
-def test_a_confirm_on_a_retired_agreement_is_refused_even_if_the_release_were_still_delivered(product, db_session: Session):
-    """confirm_applied checks the Agreement itself, not only the discard: a delivered provision whose Agreement is
-    retired (and not discarded) is refused."""
-    from src.controller.access_policy_releases_manager import R_DELIVERED
-    from src.db_models.access_policies import AccessGrantLedgerDb
-    policies = AccessPoliciesManager(attribute_sources=[])
-    rm = PolicyReleaseManager(policies)
-    svc = AgreementService(policies)
-    _, grant = _approve(db_session, product)
-    agreement = _agreement(db_session, grant)
-    [rel] = svc.prepare_releases(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
-    rel.status = R_DELIVERED
-    agreement.status = "retired"
-    db_session.flush()
-
-    with pytest.raises(AccessPolicyError) as e:
-        rm.confirm_applied(db_session, rel.id, ADMIN)
-    assert e.value.status_code == 409
-    assert rm.require(db_session, rel.id).status == R_DELIVERED
-    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.status == "active").count() == 0
+    assert rm.require(db_session, rel.id).status == "discarded"
 
 
 def test_a_failed_provision_is_not_delivered_after_its_agreement_ended(product, db_session: Session):

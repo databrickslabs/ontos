@@ -310,9 +310,9 @@ class TestMcpUpdateTools:
 
         pid = _product(db_session, status='draft')
         result = asyncio.run(UpdateDataProductTool().execute(
-            self._ctx(db_session, product_manager=product_manager), product_id=pid, status='active',
+            self._ctx(db_session, product_manager=product_manager), product_id=pid, status='retired',
         ))
-        # draft -> active is not a lifecycle transition (draft -> proposed -> ...)
+        # draft -> retired is not a lifecycle transition (draft -> deprecated -> retired)
         assert result.success is False
         assert 'Invalid status transition' in result.error
         assert result.error_code == 'invalid_status_transition'
@@ -328,19 +328,24 @@ class TestMcpUpdateTools:
         assert db_session.get(DataProductDb, pid).status == 'proposed'
 
     def test_a_contract_status_change_outside_the_lifecycle_is_refused(
-        self, contract_manager, db_session,
+        self, contract_manager, db_session, monkeypatch,
     ):
         import asyncio
+        from src.controller import audit_manager
         from src.tools.data_contracts import UpdateDataContractTool
+
+        # The refused change is audited in its own session, whose commit would
+        # commit this test's rows on the shared in-memory connection.
+        monkeypatch.setattr(audit_manager, 'log_system_action', lambda **kw: None)
 
         cid = _contract(db_session, status='draft')
         result = asyncio.run(UpdateDataContractTool().execute(
             self._ctx(db_session, contract_manager=contract_manager), contract_id=cid,
-            status='active',
+            status='retired',
         ))
         assert result.success is False
         assert result.error_code == 'invalid_status_transition'
-        assert "from 'draft' to 'active'" in result.error
+        assert "from 'draft' to 'retired'" in result.error
         db_session.expire_all()
         assert db_session.get(DataContractDb, cid).status == 'draft'
 

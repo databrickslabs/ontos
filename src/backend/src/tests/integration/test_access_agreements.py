@@ -1001,3 +1001,226 @@ def test_a_provision_that_records_no_agreement_is_refused_with_that_reason(produ
         rm.confirm_applied(db_session, rel.id, ADMIN)
     assert e.value.status_code == 409
     assert "records no source Agreement" in str(e.value) and "no longer active" not in str(e.value)
+
+
+# ------------------------------------------------------------ round 6 (#1193): the ended Agreement's cleanup can't undo its retirement
+
+def test_a_cleanup_failure_never_undoes_the_agreements_retirement(product, db_session: Session, monkeypatch):
+    """The grant is revoked, so its Agreement is retired even when cleaning up its provisioning raises. The failure
+    is noted on the Agreement's timeline; nothing is left active for the ended deal."""
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+
+    def boom(*a, **k):
+        raise RuntimeError("cleanup down: SENSITIVE-DETAIL")
+    monkeypatch.setattr(access_agreements, "discard_provisioning", boom)
+    access_agreements.on_grant_ended(db_session, grant.id, ADMIN, "revoked")
+
+    db_session.expire_all()
+    assert agreement.status == "retired"
+    timeline = _timeline(db_session, agreement.id)
+    assert any("cleanup" in c.lower() and "failed" in c.lower() for c in timeline)
+    # The timeline is shown to users: the exception detail stays in the server log.
+    assert not any("SENSITIVE-DETAIL" in c for c in timeline)
+
+
+def _group_grant_with_role_deny(policies):
+    """A group grant on the orders table, and a prohibition on that table for a business role: the compiler can't
+    enforce the deny exactly over a group (prohibition_inexact), so the compile has an error."""
+    deny = {"target": "uc:main.sales.orders", "action": "read",
+            "assignee": {"refinement": [{"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]}}
+    grant = {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}
+    return AccessPolicyDb(name="Analysts, minus the Analyst role", status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], {"permission": [grant], "prohibition": [deny]}))
+
+
+def test_a_provision_over_a_compile_error_creates_no_release(product, db_session: Session):
+    """#1193 review: the compile can't enforce a prohibition, so it is dropped from the provisioning's compile and the
+    Agreement's grant would ship as applied. A provision with compile errors creates no release; the reason goes on
+    the Agreement's timeline, and the grant waits for a reviewed policy release."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    db_session.add(_group_grant_with_role_deny(policies))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    grants = FakeGrants()
+
+    out = AgreementService(policies).prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(grants))
+    assert out is None
+    assert not [r for r in PolicyReleaseManager(policies).list(db_session, "uc") if r.release_kind == "agreement"]
+    [note] = [c for c in _timeline(db_session, agreement.id) if c.startswith("Provisioning not shipped")]
+    assert "prohibition_inexact" in note
+
+
+def test_a_revocation_ships_even_when_the_compile_has_errors(product, db_session: Session):
+    """Removing access is always safe: a compile error elsewhere never blocks the revocation of an ended grant."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    grants = FakeGrants()
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(grants))
+    assert ("grant", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+    db_session.add(_group_grant_with_role_deny(policies))
+    db_session.flush()
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    grants.calls.clear()
+    rev = AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(grants), revoke=True)
+    assert rev.status == "applied"
+    assert grants.calls == [("revoke", "ana@example.com", "main.sales.orders", ("SELECT",))]
+
+
+def test_a_provision_release_keeps_the_compile_warnings(product, db_session: Session):
+    """A warning (not an error) doesn't block the provision, and the release keeps it on record."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    # A constraint the compiler can't enforce statically: the prohibition applies unconditionally (a warning).
+    deny = {"target": "uc:main.hr.payroll", "action": "read", "assignee": "group:hr",
+            "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "audit"}]}
+    db_session.add(AccessPolicyDb(name="HR deny", status="active", policy_type="Set", conflict="prohibit",
+                                  body=policies._normalize_rules("Set", "prohibit", [], {"prohibition": [deny]})))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    release = AgreementService(policies).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN,
+                                                         delivery_service=_delivery(FakeGrants()))
+    assert release is not None and release.status == "approved"
+    assert [i["code"] for i in release.issues] == ["prohibition_unconditional"]
+    assert release.issues[0]["severity"] == "warning"
+
+
+def _commits_as_savepoints(monkeypatch, db):
+    """A commit keeps the work since the last one, a rollback drops only that work (the test session's own commit and
+    rollback would end the test's transaction)."""
+    state = {"sp": db.begin_nested()}
+
+    def commit():
+        state["sp"].commit()
+        state["sp"] = db.begin_nested()
+
+    def rollback():
+        state["sp"].rollback()
+        state["sp"] = db.begin_nested()
+    monkeypatch.setattr(db, "commit", commit)
+    monkeypatch.setattr(db, "rollback", rollback)
+
+
+def test_a_retry_after_a_raise_mid_delivery_keeps_the_original_preexisting_set(product, db_session: Session, monkeypatch):
+    """#1193 review: the first attempt applied the grants, then raised before the ledger was written. The rollback
+    dropped the attempt's record, so the retry read our own grants as pre-existing, and when the Agreement ended they
+    were only untracked. The failed release keeps the attempt: the retry keeps the original pre-existing set, and the
+    ending Agreement revokes what Ontos applied."""
+    from src.controller.access_policy_releases_manager import R_FAILED
+    from src.common.config import get_settings
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    _commits_as_savepoints(monkeypatch, db_session)
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    real_apply = PolicyReleaseManager._apply_to_ledger
+    attempts = []
+
+    def raise_on_first_attempt(self, *a, **k):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("ledger write")
+        return real_apply(self, *a, **k)
+    monkeypatch.setattr(PolicyReleaseManager, "_apply_to_ledger", raise_on_first_attempt)
+
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    [rel] = [r for r in rm.list(db_session, "uc") if r.release_kind == "agreement"]
+    assert rel.status == R_FAILED
+    assert ("grant", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+    # The platform now shows what the first attempt applied; the retry must still count it as Ontos-made.
+    live = lambda stype, sname: {"success": True, "grants": [
+        {"principal": "ana@example.com", "privileges": ["SELECT", "USE_CATALOG", "USE_SCHEMA"]}]}
+    rm.deliver(db_session, rel.id, ADMIN, _delivery(FakeGrants()), get_grants=live)
+    select = [x for x in rm.ledger(db_session, "uc", principal="ana@example.com") if x["privilege"] == "SELECT"]
+    assert [x["preexisting"] for x in select] == [False]
+
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    revoking = FakeGrants()
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(revoking), revoke=True)
+    assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in revoking.calls
+
+
+# ------------------------------------------------------------ round 6 (#1193 #4): an Agreement's grants don't make a policy release out of date
+
+def _analysts_read(policies):
+    return AccessPolicyDb(name="Analysts read", status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], {"permission": [
+                              {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}))
+
+
+def _reviewed_policy_release(rm, db):
+    release = rm.create_release(db, "uc", "steward@example.com")
+    rm.change_status(db, release.id, "under_review", "steward@example.com")
+    rm.change_status(db, release.id, "approved", "approver@example.com")
+    return release
+
+
+def test_an_agreement_approved_after_the_policy_release_was_reviewed_does_not_make_it_out_of_date(product, db_session: Session):
+    """#1193 review (finding 4): the Agreement's grant is new to the compile, and only the Agreement justifies it. The
+    reviewed policy release is not out of date, and it ships only the grants the policies reviewed."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    release = _reviewed_policy_release(rm, db_session)
+    _approve(db_session, product)
+    grants = FakeGrants()
+
+    rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert rm.require(db_session, release.id).status == "applied"
+    assert ("grant", "analysts", "main.sales.orders", ("SELECT",)) in grants.calls
+    assert not [c for c in grants.calls if c[1] == "ana@example.com"]
+
+
+def test_a_policy_side_change_still_makes_the_policy_release_out_of_date(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    release = _reviewed_policy_release(rm, db_session)
+    db_session.add(AccessPolicyDb(name="HR read", status="active", policy_type="Set", conflict="prohibit",
+                                  body=policies._normalize_rules("Set", "prohibit", [], {"permission": [
+                                      {"target": "uc:main.hr.payroll", "action": "read", "assignee": "group:hr"}]})))
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+
+
+def test_a_grant_a_policy_also_wants_still_counts_when_the_policy_side_stops_wanting_it(product, db_session: Session):
+    """The policy and an Agreement both want the same grant. A prohibition from the policies then removes it: the grant
+    is no longer Agreement-only, so the change counts and the release is out of date."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_ana_policy(policies, "Reviewed read", "active"))
+    db_session.flush()
+    _approve(db_session, product)  # the Agreement wants the grant too, before the policy release is reviewed
+    release = _reviewed_policy_release(rm, db_session)
+    db_session.add(AccessPolicyDb(name="Ana denied", status="active", policy_type="Set", conflict="prohibit",
+                                  body=policies._normalize_rules("Set", "prohibit", [], {"prohibition": [
+                                      {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{REQUESTER}"}]})))
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+
+
+def test_a_retired_agreement_among_the_sources_still_stops_the_policy_release(product, db_session: Session):
+    """Characterization, not a change: a source Agreement that is retired fails the stale-sources check (a source
+    policy out of force), before the desired-grants comparison. That keeps a revoked deal from being re-granted."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    release = _reviewed_policy_release(rm, db_session)
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
+    assert e.value.status_code == 409 and "no longer active" in str(e.value)

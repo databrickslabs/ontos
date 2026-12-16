@@ -361,10 +361,11 @@ class NavigationPresetsManager:
     ) -> None:
         """Queue the role delivery (git sync and other modes) of each changed role, as a role
         update does."""
+        from src.controller.delivery_service import DeliveryChangeType
         for row, _ in rows:
-            self._settings_manager._queue_role_delivery(
+            self._settings_manager._queue_delivery(
                 entity=row,
-                change_type_name="ROLE_UPDATE",
+                change_type=DeliveryChangeType.ROLE_UPDATE,
                 user=user,
                 background_tasks=background_tasks,
             )

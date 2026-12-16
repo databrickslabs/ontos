@@ -22,6 +22,9 @@
   "agreement_not_active": [
     "names"
   ],
+  "agreement_not_recorded": [
+    "release"
+  ],
   "assignee_inexact": [
     "reason",
     "rule"
@@ -29,6 +32,9 @@
   "assignee_missing": [
     "everyone",
     "rule"
+  ],
+  "attribute_source_failed": [
+    "sources"
   ],
   "audience_empty": [],
   "broad_grant": [

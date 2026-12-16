@@ -212,6 +212,8 @@ class ToolCaller:
     # Acting as a non-admin applied role (role switcher): not an admin for others' drafts, even for a
     # workspace admin, as the REST routes' ``_is_admin`` resolves it.
     acts_as_lower_role: bool = False
+    # Matched with ``email`` against a contract's ``created_by`` (its read rule)
+    username: Optional[str] = None
 
     def has_level(self, feature_id: str, required_level: FeatureAccessLevel) -> bool:
         if self.full_access:

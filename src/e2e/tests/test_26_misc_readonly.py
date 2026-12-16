@@ -92,7 +92,7 @@ class TestMiscReadOnly:
     @pytest.mark.readonly
     def test_data_contracts_my_drafts(self, api, url):
         resp = api.get(url("/api/data-contracts/my-drafts"))
-        assert resp.status_code in (200, 404)  # Endpoint may not exist
+        assert resp.status_code == 200
 
     @pytest.mark.readonly
     def test_settings_git_status(self, api, url):

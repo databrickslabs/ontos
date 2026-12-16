@@ -192,6 +192,7 @@ def create_openai_client(
     settings: Settings,
     *,
     user_token: str | None = None,
+    base_url: str | None = None,
 ):
     """Create an OpenAI client authenticated against the configured LLM target.
 
@@ -210,6 +211,9 @@ def create_openai_client(
         user_token: Per-user OBO token from the ``x-forwarded-access-token``
             request header.  When supplied this takes priority over all
             other token sources.
+        base_url: Route chosen by the caller (embeddings use the workspace
+            serving endpoints). When given, ``LLM_ENDPOINT``/``LLM_BASE_URL``
+            are not consulted.
 
     Returns:
         A configured ``openai.OpenAI`` client instance.
@@ -254,20 +258,28 @@ def create_openai_client(
             "Pass a user_token, set DATABRICKS_TOKEN, or configure the Databricks SDK."
         )
 
-    target = resolve_llm_target(settings)
-    base_url = target.base_url
-    if not base_url:
-        raise RuntimeError(
-            "LLM_BASE_URL not configured and cannot be derived from DATABRICKS_HOST."
-        )
-    log_legacy_target(target)
-    _check_route_matches(target)
+    if base_url is None:
+        target = resolve_llm_target(settings)
+        base_url = target.base_url
+        if not base_url:
+            raise RuntimeError(
+                "LLM_BASE_URL not configured and cannot be derived from DATABRICKS_HOST."
+            )
+        log_legacy_target(target)
+        _check_route_matches(target)
+        target_kind = target.kind
+    else:
+        # The caller chose the route (e.g. embeddings always use the workspace
+        # serving endpoints), so the LLM_ENDPOINT/LLM_BASE_URL checks don't apply.
+        if not base_url:
+            raise RuntimeError("An explicit base_url must not be empty.")
+        target_kind = "explicit"
 
     token_source = "user_token" if user_token else "settings/env"
     logger.info(
         "Creating OpenAI client — base_url=%s, target=%s, auth=%s",
         base_url,
-        target.kind,
+        target_kind,
         token_source,
     )
 

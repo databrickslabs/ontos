@@ -22,7 +22,9 @@ Everything else is never silently widened into a grant:
   appear in prohibitions (fail closed).
 * **Refined party sets with a missing attribute**: a prohibition still denies the
   member (reported as ``prohibition_missing_operand``, naming the attributes); a
-  permission never grants it.
+  permission never grants it. A refinement-only prohibition is decided for every user
+  and SP the grants could reach, not only the directory's members; a group grant it
+  overlaps stays inexact (blocking).
 """
 from __future__ import annotations
 
@@ -164,6 +166,9 @@ class PartySet:
     inexact: Optional[str] = None
     # Principal -> refinement attributes with no usable value, for members a prohibition includes anyway (fail closed).
     missing: Dict[str, Set[str]] = field(default_factory=dict)
+    # Refinement constraints of a prohibition with no explicit members: decided per principal in compile_policies,
+    # against every principal a grant could reach (directory members and directly granted users / SPs).
+    pending: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def typed_principal(ref: str) -> str:
@@ -258,6 +263,8 @@ class _Parties:
         if groups is not None:
             return PartySet(inexact=f"{label}: combines group membership with principal attributes "
                                     "(needs directory group expansion or ABAC)")
+        if missing_matches:
+            return PartySet(pending=list(others))
         out = PartySet()
         for principal, attrs in self.directory():
             res = odrl.evaluate_constraints(others, attrs, missing_matches=missing_matches)
@@ -275,6 +282,10 @@ class _Parties:
         groups, others, unsupported = _split_party_refinement(refinement)
         if unsupported:
             return PartySet(inexact=f"{label}: group constraint can't be expanded (needs a directory, or has no usable group value)")
+        if base.pending:
+            if groups is not None:
+                return PartySet(inexact=f"{label}: group refinement can't be combined with principal attributes")
+            return PartySet(pending=base.pending + others, inexact=base.inexact)
         attrs_by_user = {principal_key(typed_principal(p)): a for p, a in self.directory()} if others else {}
         out = PartySet(inexact=base.inexact)
 
@@ -477,6 +488,8 @@ def compile_policies(
             plan.obligations.append({"source": src.to_dict(), "action": rule.get("action"),
                                      "enforcement": odrl.ENFORCEMENT_WORKFLOW})
 
+    prohibitions = _decide_pending_prohibitions(prohibitions, candidates, parties, plan)
+
     # Pass 1 — a policy under the 'invalid' strategy whose own permission and prohibition conflict
     # is void: its permissions are dropped, its prohibitions still deny (fail closed).
     for pro in prohibitions:
@@ -645,14 +658,60 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
             plan.issue(SEVERITY_WARNING, "prohibition_empty_target",
                        f"{src.label()}: the target has no members — the prohibition denies nothing until it has some", src)
         return None
-    if party.missing:
-        # Fail closed: these members are denied although their refinement attribute has no value. Say which one.
-        attrs = sorted({a for names in party.missing.values() for a in names})
-        who = sorted(party.missing)
-        plan.issue(SEVERITY_WARNING, "prohibition_missing_operand",
-                   f"{src.label()}: missing {', '.join(attrs)} for {', '.join(who)} — "
-                   "denied, because a prohibition can't be decided without it", src)
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
+
+
+def _decide_pending_prohibitions(prohibitions: List[_Prohibition], candidates: List[Entitlement],
+                                 parties: _Parties, plan: EntitlementPlan) -> List[_Prohibition]:
+    """Decide refinement-only prohibitions per principal, then report members with a missing attribute.
+
+    The principals are every user / SP the compiled permissions could grant plus the directory's members, so a
+    directly granted user with no business role is denied too (missing counts as matching), as check_access does.
+    A group grant overlapping such a prohibition can't be decided per member: it stays inexact and blocks the release."""
+    kept: List[_Prohibition] = []
+    universe: Dict[str, str] = {}
+    attrs_by_key: Dict[str, Dict[str, List[str]]] = {}
+    for pro in prohibitions:
+        if pro.parties.pending:
+            if not attrs_by_key and not universe:
+                # Only now: the directory (attribute sources) is read when a refinement needs it.
+                for e in candidates:
+                    if e.principal.split(":", 1)[0] in ("user", "sp"):
+                        universe.setdefault(principal_key(e.principal), e.principal)
+                for principal, attrs in parties.directory():
+                    typed = typed_principal(principal)
+                    attrs_by_key[principal_key(typed)] = attrs
+                    universe.setdefault(principal_key(typed), typed)
+            for key, typed in sorted(universe.items()):
+                res = odrl.evaluate_constraints(pro.parties.pending, attrs_by_key.get(key, {}), missing_matches=True)
+                if res.satisfied:
+                    pro.parties.principals.add(typed)
+                    if res.unknown:
+                        pro.parties.missing[typed] = set(res.unknown)
+            pro.parties.pending = []
+            blocked = next((e for e in candidates
+                            if e.principal.split(":", 1)[0] not in ("user", "sp") and _scope_overlaps(e, pro)), None)
+            if blocked is not None:
+                plan.issue(SEVERITY_ERROR, "prohibition_inexact",
+                           f"{pro.source.label()}: assignee — principal-attribute refinement can't be applied to "
+                           f"{blocked.principal} (its members are not known); a prohibition must be exact to be enforced",
+                           pro.source)
+                continue
+        if pro.parties.missing:
+            # Fail closed: these members are denied although their refinement attribute has no value. Say which ones.
+            attrs = sorted({a for names in pro.parties.missing.values() for a in names})
+            who = sorted(pro.parties.missing)
+            plan.issue(SEVERITY_WARNING, "prohibition_missing_operand",
+                       f"{pro.source.label()}: missing {', '.join(attrs)} for {', '.join(who)} — "
+                       "denied, because a prohibition can't be decided without it", pro.source)
+        kept.append(pro)
+    return kept
+
+
+def _scope_overlaps(e: Entitlement, pro: _Prohibition) -> bool:
+    """Action and securable overlap, ignoring the principals."""
+    action_ok = odrl.action_covers(pro.action, e.action) or odrl.action_covers(e.action, pro.action)
+    return action_ok and any(securable_covers(s, e.securable) or securable_covers(e.securable, s) for s in pro.securables)
 
 
 def _overlap(e: Entitlement, pro: _Prohibition) -> Optional[str]:

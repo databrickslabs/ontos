@@ -5,10 +5,13 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.orm import Session
 
+from src.common.uc_policy_adapter import TARGET_UC
 from src.controller.access_policies_manager import (
+    KIND_AUDIENCE,
     KIND_POLICY,
     AccessPoliciesManager,
     AccessPolicyError,
+    PrincipalAttributeSource,
 )
 from src.controller.access_policy_releases_manager import (
     KIND_REVOCATION,
@@ -18,7 +21,7 @@ from src.controller.access_policy_releases_manager import (
 from src.controller.delivery_service import DeliveryMode, DeliveryService
 from src.db_models.access_policies import AccessPolicyReleaseDb
 from src.db_models.comments import CommentDb
-from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest
+from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest, CollectionCreate
 
 AUTHOR = "author@example.com"
 APPROVER = "approver@example.com"
@@ -69,6 +72,64 @@ def policies():
 @pytest.fixture
 def rm(policies):
     return PolicyReleaseManager(policies)
+
+
+class BrokenRoles(PrincipalAttributeSource):
+    name = "role_service"
+
+    def attributes(self, db, principal):
+        raise RuntimeError("role service unavailable")
+
+    def all_attributes(self, db):
+        raise RuntimeError("role service unavailable")
+
+
+def test_failing_attribute_source_blocks_the_compile(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[BrokenRoles()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    plan = PolicyReleaseManager(policies).compile(db_session, TARGET_UC)
+    assert plan["has_errors"]
+    assert any(i["code"] == "attribute_source_failed" and i["severity"] == "error" and "role_service" in i["message"]
+               for i in plan["issues"])
+
+
+class RolesSource(PrincipalAttributeSource):
+    name = "roles"
+    roles = {"ana@example.com": ["Analyst"], "bob@example.com": ["Steward"]}
+
+    def attributes(self, db, principal):
+        return {"ontos:businessRole": self.roles.get(principal, [])}
+
+    def all_attributes(self, db):
+        return {p: {"ontos:businessRole": r} for p, r in self.roles.items()}
+
+
+def test_direct_grant_without_role_is_denied_by_refined_prohibition_in_compile_and_check_access(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[RolesSource()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read",
+                        "assignee": {"members": ["dan@example.com", "bob@example.com"]}}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    granted = {e["principal"] for e in PolicyReleaseManager(policies).compile(db_session, TARGET_UC)["plan"]["entitlements"]}
+    assert granted == {"user:bob@example.com"}  # dan has no role: denied; bob's role doesn't match: granted
+    dan = policies.check_access(db_session, CheckAccessRequest(principal="dan@example.com", action="read",
+                                                              asset="uc:main.sales.orders"))
+    assert dan["verdict"] == "deny" and "ontos:businessRole" in dan["missing_operands"]
+    bob = policies.check_access(db_session, CheckAccessRequest(principal="bob@example.com", action="read",
+                                                              asset="uc:main.sales.orders"))
+    assert bob["verdict"] == "allow"
 
 
 def _active_policy(policies, db, rules, name="Sales read"):

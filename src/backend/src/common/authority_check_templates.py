@@ -49,14 +49,14 @@ TEMPLATES: Tuple[CheckTemplate, ...] = (
         description=(
             "The request amount (request field value) must be at or below the AR's threshold "
             "parameter. The AR needs a 'threshold' parameter in its domain context (ctx.threshold); "
-            "without it the check fails closed."
+            "without it the verdict is a conflict."
         ),
         rule="ASSERT obj.value <= ctx.threshold",
         failure_message="The amount is above the threshold for this decision.",
         dimension="policy",
     ),
     CheckTemplate(
-        # A missing grantee or actor fails the check (ARF rules fail closed on a missing operand).
+        # A missing grantee or actor makes the verdict indeterminate (not approved, not refused).
         key="no_self_grant",
         name="No self-grant",
         description="The grantee must not be the requesting actor (request params grantee, actor_identity).",

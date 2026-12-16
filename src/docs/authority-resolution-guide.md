@@ -17,9 +17,10 @@ This guide covers the beta in Ontos 1.2.0: the concepts, the lifecycle of an Aut
 7. [Maturity levels](#maturity-levels)
 8. [Policy references](#policy-references)
 9. [Resolving a decision](#resolving-a-decision)
-10. [Permissions](#permissions)
-11. [Not a security boundary](#not-a-security-boundary)
-12. [Beta limits](#beta-limits)
+10. [Agent contract](#agent-contract)
+11. [Permissions](#permissions)
+12. [Not a security boundary](#not-a-security-boundary)
+13. [Beta limits](#beta-limits)
 
 ---
 
@@ -184,6 +185,10 @@ The response lists the scope checks (`scope_check`), the prerequisite relations 
 `fact_gaps` lists why a fact a rule read could not be read, as codes (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). The [ADM schema setup](/user-docs/authority-resolution-adm-setup#facts-available-to-checks) explains each code. Who sees what: the codes about the person (`no_identity`, `identity_unverified`, `no_entitlement`, `no_role`) and the reason of a check that read that person's facts go only to a caller with Use, or to the person the request names (`actor_identity` is the caller). Anyone else gets those codes left out and a generic reason, so a Read-only caller can't probe another person's identity link or entitlement; `no_schema` and `read_failed` stay visible, because they are about the AR's setup. The verdict itself is always returned, and the recorded decision keeps everything. `reads_facts` in the result (and on each prerequisite hop) says whether a person's facts were read. The decisions list on the AR applies the same rule per decision.
 
 Context adds keys to the request but never overrides a typed field the caller set (for example `value` or `action`). `ctx.*` values come only from the AR's domain-context parameters: request keys in the `ctx`, `req`, `ref_` and `policy_ref` namespaces are dropped.
+
+## Agent contract
+
+To wire an agent to one AR, take its agent contract instead of writing the integration by hand. `GET /api/authority/relations/{relation_id}/agent-contract` (MCP: `get_agent_contract`) returns the tool calls with their exact arguments and an example built from the AR's scope, the request fields its rules read, the duties a `conditional` verdict can carry, the cited policy's effect, and a prompt fragment. The prompt fragment tells the agent to call `resolve_authority` before the action and to act only on `approved`, with the same rules for each verdict as the table above. Paste the fragment into the agent's system prompt. The contract is read from the AR as it stands: regenerate it after the AR changes, and check `ready` (an AR that is not active answers `no_authority`).
 
 ## Permissions
 

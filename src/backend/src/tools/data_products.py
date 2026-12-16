@@ -355,6 +355,7 @@ def _edit_refusal(ctx: ToolContext, tool_name: str, product: Any) -> Optional[To
             db=ctx.db,
             caller_team_ids=team_ids,
             is_feature_admin=is_admin,
+            user_username=caller.username if caller is not None else None,
         )
         return None
     except PermissionError:

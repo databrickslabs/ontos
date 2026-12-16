@@ -30,9 +30,13 @@ root fixtures.
 
 Everything the app writes during the test goes through sessions bound to the
 test's connection, so it is rolled back with the test's transaction and never
-reaches other tests. A session's ``rollback()`` ends that transaction, though,
-and what is committed after it is written for real: after such a test the
-integration database and its managers are built again.
+reaches other tests. In a request, the managers and both ``get_db`` dependencies
+share one session: two sessions on the one connection released each other's
+savepoints (#2014). A session's ``rollback()`` ends that transaction, though,
+unless it began inside a SAVEPOINT (fixtures take one with
+``db_session.connection().begin_nested()``), and what is committed after it is
+written for real: after such a test the integration database and its managers
+are built again.
 """
 import copy
 import enum
@@ -52,6 +56,7 @@ from sqlalchemy.orm import sessionmaker
 from src.app import app
 from src.common import app_state as app_state_module
 from src.common import database
+from src.common import dependencies
 from src.common import workspace_client as workspace_client_module
 from src.common.authorization import get_user_details_from_sdk
 from src.common.database import Base, get_db
@@ -536,21 +541,92 @@ def db_session(request, db_session):
     db = test_sessions()
     previous_factory = database._SessionLocal
     database.set_session_factory(test_sessions)
-    # The managers' ManagerSession (#1152) opens this session, in a request's
-    # scope and outside one, in place of the root fixture's (the unit-test
-    # database); no scope ends it
-    db.info["kept_open"] = True
+    db.info["kept_open"] = True  # the test's session: no manager scope ends it
     previous_override = database._MANAGER_FACTORY_OVERRIDE
-    database.override_manager_session_factory(lambda: db)
+
+    # One session per request (per manager session scope), shared by the
+    # managers' ManagerSession (#1152) and both ``get_db`` dependencies
+    # (``database.get_db`` and ``dependencies.get_db``, behind ``DBSessionDep``).
+    # Two sessions on the one connection each took a SAVEPOINT of their own when
+    # it was in one (a fixture's ``connection().begin_nested()``), and the one that
+    # began first released the other's with its own: a manager's commit left the
+    # request's ``RELEASE`` failing with "no such savepoint" (#2014). The request's
+    # session begins in the request, after the test's fixtures: inside a
+    # fixture's SAVEPOINT it takes one of its own, so its rollback (a 404, or a
+    # route's ``rollback()``) undoes the request's work only. It joins the test's
+    # transaction like any session otherwise (no SAVEPOINT of its own: the
+    # sessions the app opens from the factory would nest theirs in it). Outside a
+    # scope (test code calling a manager) the managers use the test's session.
+    request_sessions = sessionmaker(bind=connection, autoflush=False)
+    scope_lock = threading.Lock()
+
+    def scope_session():
+        scope = database._MANAGER_SCOPE.get()
+        if scope is None or scope.closed:
+            return None
+        with scope_lock:
+            session = getattr(scope, 'test_request_session', None)
+            if session is None:
+                session = scope.test_request_session = request_sessions()
+            return session
+
+    def manager_session():
+        session = scope_session()
+        return db if session is None else session
+
+    database.override_manager_session_factory(manager_session)
+
+    def end_request_session(session, *, failed: bool) -> None:
+        """End the request's session as the real code ends its sessions: commit
+        on success, and on an error, or at the scope's end, roll back what it
+        hasn't committed. With nothing to roll back its SAVEPOINT is released
+        instead: a session the app opened from the factory (the audit log's,
+        which commits on its own) nests its SAVEPOINT inside it, and a rollback
+        would undo that commit too, which in production stays."""
+        if failed and database._has_uncommitted_work(session):
+            session.rollback()
+        else:
+            session.commit()
 
     def override_get_db():
-        yield db
+        session = scope_session()
+        if session is None:  # called outside a request
+            yield db
+            return
+        try:
+            yield session
+        except BaseException:
+            end_request_session(session, failed=True)
+            raise
+        else:
+            end_request_session(session, failed=False)
+
+    # The scope's end: what a manager left uncommitted is rolled back, as
+    # ``_end_manager_sessions`` does (with the rule above), then it is closed
+    original_end_sessions = database._end_manager_sessions
+
+    def end_manager_sessions(scope, failed):
+        session = getattr(scope, 'test_request_session', None)
+        if session is not None:
+            with scope.lock:
+                for key in [k for k, v in scope.sessions.items() if v is session]:
+                    del scope.sessions[key]
+            try:
+                end_request_session(session, failed=True)
+            finally:
+                session.close()
+        original_end_sessions(scope, failed)
+
+    database._end_manager_sessions = end_manager_sessions
 
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[dependencies.get_db] = override_get_db
     try:
         yield db
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(dependencies.get_db, None)
+        database._end_manager_sessions = original_end_sessions
         database.override_manager_session_factory(previous_override)
         database.set_session_factory(previous_factory)
         db.close()

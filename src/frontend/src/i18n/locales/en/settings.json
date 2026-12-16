@@ -295,7 +295,9 @@
     "volumeSyncWarningTitle": "Export not written to the volume",
     "errors": {
       "git_volume_invalid": "The volume setting \"{{value}}\" doesn't name a Unity Catalog volume. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume>, or a volume name with the catalog and schema set in the general settings.",
-      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME).",
+      "git_push_conflict": "The remote branch {{branch}} has changes that conflict with the local changes to {{files}}. Nothing was pushed and the changes are still pending. Resolve the conflict in the remote repository, then push again.",
+      "git_push_rejected": "The remote refused the push to {{branch}}. The changes are still pending; check that the branch accepts pushes from the app."
     },
     "removeTokenButton": "Remove saved token"
   },
@@ -975,7 +977,14 @@
     "saveSuccess": "Workflow configuration saved successfully",
     "selectOption": "Select an option",
     "noParameters": "No configurable parameters for this workflow.",
-    "saveButton": "Save Configuration"
+    "saveButton": "Save Configuration",
+    "errorCodes": {
+      "jobs_config_stale": "Someone else saved this configuration after you opened it, so your changes were not saved. Close and reopen the dialog to load the latest version, then make your changes again.",
+      "jobs_config_push_failed": "The installed job could not be updated with this configuration, so the save was undone. Try again.",
+      "jobs_schedule_cron_invalid": "The schedule is not a valid Quartz cron expression. Use 6 or 7 fields, for example \"0 30 2 * * ?\". Nothing was saved.",
+      "jobs_schedule_cron_too_frequent": "The schedule runs more often than once an hour. The minimum interval is 1 hour. Nothing was saved.",
+      "jobs_run_as_unavailable": "The installed job could not be updated because the app's service principal is not configured (DATABRICKS_CLIENT_ID). The save was undone."
+    }
   },
   "tags": {
     "enable": "Enable",
@@ -1225,6 +1234,7 @@
       "saveErrorDescription": "Failed to save search configuration. Please try again.",
       "rebuildSuccessTitle": "Index rebuilt",
       "rebuildSuccessDescription": "Search index rebuilt with {{count}} items.",
+      "rebuildStartedDescription": "Search index rebuild started in the background.",
       "rebuildErrorTitle": "Error rebuilding index",
       "rebuildErrorDescription": "Failed to rebuild search index. Please try again."
     },
@@ -1247,6 +1257,13 @@
       "dataAssetReview": "Asset Reviews",
       "tag": "Tags",
       "dataDomain": "Data Domains"
+    },
+    "engine": {
+      "title": "Search engine",
+      "backend": "Backend (requested / active)",
+      "engine": "Engine (requested / active)",
+      "reason": "Fallback reason",
+      "lastProbe": "Last probe"
     }
   },
   "ontologyLibrary": {

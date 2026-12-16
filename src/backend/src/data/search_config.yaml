@@ -218,6 +218,64 @@ asset_types:
         priority: 4
         boost: 1.0
 
+  authority-relation:
+    enabled: true
+    inherit_defaults: true
+    extra_fields:
+      status:
+        indexed: true
+        source: "status"
+        match_type: exact
+        priority: 4
+        boost: 0.8
+      slug:
+        indexed: true
+        source: "slug"
+        match_type: prefix
+        priority: 4
+        boost: 1.5
+      domain:
+        indexed: true
+        source: "domain"
+        match_type: substring
+        priority: 4
+        boost: 1.0
+      owner:
+        indexed: true
+        source: "owner"
+        match_type: substring
+        priority: 5
+        boost: 1.0
+      project:
+        indexed: true
+        source: "project"
+        match_type: substring
+        priority: 5
+        boost: 0.8
+      version:
+        indexed: true
+        source: "version"
+        match_type: prefix
+        priority: 6
+        boost: 0.5
+
+  authority-policy:
+    enabled: true
+    inherit_defaults: true
+    extra_fields:
+      version:
+        indexed: true
+        source: "version"
+        match_type: prefix
+        priority: 5
+        boost: 0.5
+      owner:
+        indexed: true
+        source: "owner"
+        match_type: substring
+        priority: 4
+        boost: 1.0
+
 # Result ranking behavior
 ranking:
   primary_sort: match_priority   # Sort by field priority first (title matches before description)

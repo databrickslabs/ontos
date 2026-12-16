@@ -311,7 +311,7 @@ export default function AuthorityRelationDetails() {
         <h1 className="text-2xl font-bold">{relation.name}</h1>
         <div className="flex items-center gap-3 mt-2">
           <Badge>{t(`status.${relation.status}`, { defaultValue: relation.status })}</Badge>
-          <MaturityInline entityType="AuthorityRelation" entityId={relationId!} compact />
+          <MaturityInline entityType="AuthorityRelation" entityId={relationId!} compact canEvaluate={canWrite} />
           {(relation.family_slug || relation.slug) && (
             <span className="text-sm text-muted-foreground" title={t('details.familySlugHint')}>
               {relation.family_slug || relation.slug}

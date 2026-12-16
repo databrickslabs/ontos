@@ -195,7 +195,7 @@ import {
       description: 'Author Authority Relations (ARF) and resolve agent decisions against them.',
       icon: ClipboardCheck,
       group: 'Govern',
-      maturity: 'alpha',
+      maturity: 'beta',
       showInLanding: true,
     },
     {

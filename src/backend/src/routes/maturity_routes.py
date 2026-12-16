@@ -438,7 +438,7 @@ def get_authority_maturity(relation_id: str, db: DBSessionDep, request: Request)
 @router.post(
     "/authority/relations/{relation_id}/maturity/evaluate",
     response_model=MaturityReport,
-    dependencies=[Depends(PermissionChecker(AR_FEATURE_ID, FeatureAccessLevel.READ_ONLY))],
+    dependencies=[Depends(PermissionChecker(AR_FEATURE_ID, FeatureAccessLevel.READ_WRITE))],
 )
 def evaluate_authority_maturity(relation_id: str, db: DBSessionDep, request: Request):
     """Force re-evaluate maturity for an Authority Relation."""

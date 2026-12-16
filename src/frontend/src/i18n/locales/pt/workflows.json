@@ -702,6 +702,7 @@
     "entityIdHelp": "O ID ou nome completo da entidade para a qual o fluxo de trabalho deve ser executado.",
     "run": "Executar",
     "failed": "Não foi possível iniciar o fluxo de trabalho.",
+    "followFailed": "A execução foi iniciada, mas não foi possível carregar seu progresso. Confira o resultado em \"Execuções recentes\".",
     "resultStatus": "Resultado",
     "viewExecution": "Ver execução",
     "resultEntity": "{{type}}: {{name}}"

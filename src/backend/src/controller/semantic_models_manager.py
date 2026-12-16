@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from rdflib import Graph, ConjunctiveGraph, Dataset
@@ -2984,6 +2984,27 @@ class SemanticModelsManager(SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to persist semantic link to database: {e}")
 
+    def forget_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Take semantic links out of the in-memory graph only: their rows and ``rdf_triples`` rows were
+        already deleted in the caller's transaction (entity delete cleanup, #1483). Best effort."""
+        self._apply_entity_links_in_memory(links, add=False)
+
+    def learn_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Put semantic links into the in-memory graph only (their rows were written by the caller)."""
+        self._apply_entity_links_in_memory(links, add=True)
+
+    def _apply_entity_links_in_memory(self, links: List[Tuple[str, str, str]], *, add: bool) -> None:
+        if not links:
+            return
+        try:
+            context = self._graph.get_context("urn:semantic-links")
+            for entity_type, entity_id, iri in links:
+                triple = (URIRef(f"urn:ontos:{entity_type}:{entity_id}"), ONTOS.semanticAssignment, URIRef(iri))
+                (context.add if add else context.remove)(triple)
+            self._invalidate_cache()
+        except Exception as e:
+            logger.warning(f"Failed to update the in-memory graph for {len(links)} semantic link(s): {e}")
+
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.
         
@@ -4214,10 +4235,10 @@ class SemanticModelsManager(SearchableAsset):
         # transaction (#1431). A subject that still has triples in another
         # collection (the same IRI loaded twice, or annotated elsewhere) keeps its.
         from src.controller.entity_data_cleanup import remove_entities_data, remove_entity_data
-        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri)
+        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri, user=deleted_by)
         remove_entities_data(
             self._db, entity_type="concept",
-            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris),
+            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris), user=deleted_by,
         )
 
         # Remove from in-memory graph
@@ -4742,6 +4763,27 @@ class SemanticModelsManager(SearchableAsset):
         for iri in concepts:
             local_names.setdefault(re.split(r'[#/:]', iri)[-1].casefold(), set()).add(iri)
         return ConceptNameIndex(concepts, labels, local_names)
+
+    def get_concept_kinds(self, concept_iris: List[str]) -> Dict[str, Optional[str]]:
+        """The kind (``concept_type``, as ``get_concept`` reports it) of each IRI.
+
+        ``None`` for an IRI that no loaded context types: a link to a concept that
+        isn't loaded is not an error here. Like ``get_concept``, the first context
+        that types the IRI decides. One pass over the contexts; no concept payload
+        is built, so a page of chips costs one cheap read.
+        """
+        kinds: Dict[str, Optional[str]] = {iri: None for iri in concept_iris}
+        pending = {iri: URIRef(iri) for iri in kinds}
+        for context in self._graph.contexts():
+            if not pending:
+                break
+            if str(context.identifier) == "urn:x-rdflib:default":
+                continue
+            for iri, uri in list(pending.items()):
+                if (uri, RDF.type, None) in context:
+                    kinds[iri], _ = self._detect_concept_type(context, uri)
+                    del pending[iri]
+        return kinds
 
     def get_concept(self, concept_iri: str) -> Optional[Dict[str, Any]]:
         """Get a concept by IRI with all its properties and governance info."""
@@ -5734,7 +5776,7 @@ class SemanticModelsManager(SearchableAsset):
         # And its notes, links, documents, cost items and tags (#1431). A concept
         # migrated to another collection has moved them to its new IRI first.
         from src.controller.entity_data_cleanup import remove_entity_data
-        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri)
+        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri, user=deleted_by)
 
         # Also remove any ownership records
         for owner in existing.get("owners", []):

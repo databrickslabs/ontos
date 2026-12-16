@@ -2359,14 +2359,24 @@ async def create_version(
     current_user: AuditCurrentUserDep,
     payload: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Create a new version of a contract (lightweight, metadata only)."""
+    """Create a new version of a contract (lightweight, metadata only).
+
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is created (#2003).
+    """
     success = False
     response_status_code = 500
     details_for_audit = {"params": {"contract_id": contract_id}}
     
     try:
+        parent = data_contract_repo.get(db, id=contract_id)
+        if parent is None or not manager.can_read_contract(db, parent, **scope):
+            response_status_code = 404
+            raise HTTPException(status_code=404, detail="Contract not found")
+
         new_version = payload.get('new_version')
         if not new_version:
             response_status_code = 400
@@ -4070,9 +4080,38 @@ async def clone_contract_for_new_version(
     current_user: AuditCurrentUserDep,
     body: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Clone a contract to create a new version with all nested entities."""
+    """Clone a contract to create a new version with all nested entities.
+
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
+    The refused attempt is audited as a failed clone.
+    """
+    def _audit_refusal(status_code: int) -> None:
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else "anonymous",
+            ip_address=request.client.host if request.client else None,
+            feature="data-contracts",
+            action="CLONE_VERSION",
+            success=False,
+            details={"source_contract_id": contract_id, "response_status_code": status_code},
+        )
+
+    try:
+        parent = data_contract_repo.get(db, id=contract_id)
+        readable = parent is not None and manager.can_read_contract(db, parent, **scope)
+    except Exception:
+        # The route's 500, audited, as a failure inside the clone below
+        logger.error("Error reading the parent of clone %s", contract_id, exc_info=True)
+        _audit_refusal(500)
+        raise HTTPException(status_code=500, detail="Failed to clone contract")
+    if not readable:
+        _audit_refusal(404)
+        raise HTTPException(status_code=404, detail="Contract not found")
+
     new_version = body.get('new_version')
     change_summary = body.get('change_summary')
 
@@ -4253,10 +4292,14 @@ async def clone_contract_for_editing(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
     """Clone a contract to create a personal draft for editing.
     
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
+    The refused attempt is audited as a failed clone.
     Creates a personal draft that is only visible to the owner.
     The draft version is set to "{parent_version}-draft" as a placeholder.
     The user can edit the draft and then commit it with a final version.
@@ -4265,9 +4308,9 @@ async def clone_contract_for_editing(
     response_status_code = 201
     
     try:
-        # Get parent contract to create placeholder version
+        # The parent, through the read gate of the contract's GET (readable_contract)
         parent = data_contract_repo.get(db, id=contract_id)
-        if not parent:
+        if parent is None or not manager.can_read_contract(db, parent, **scope):
             raise HTTPException(status_code=404, detail="Contract not found")
         
         # Create personal draft with placeholder version
@@ -4321,17 +4364,26 @@ async def get_diff_from_parent(
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    scope: dict = Depends(contract_read_scope),
     _contract: DataContractDb = Depends(readable_contract),
 ):
     """Compare a contract to its parent and get version suggestion.
     
     Returns the diff analysis and a suggested version bump based on
-    the changes detected between the contract and its parent.
+    the changes detected between the contract and its parent. A parent the
+    caller can't read answers the same 404 as an unreadable contract, as the
+    diff shows the parent's content (#2003).
     """
     try:
+        parent_id = getattr(_contract, 'parent_contract_id', None)
+        parent = data_contract_repo.get(db, id=parent_id) if parent_id else None
+        if parent is not None and not manager.can_read_contract(db, parent, **scope):
+            raise HTTPException(status_code=404, detail="Contract not found")
         result = manager.get_diff_from_parent(db=db, contract_id=contract_id)
         return result
-        
+
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

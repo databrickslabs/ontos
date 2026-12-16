@@ -172,6 +172,24 @@ def readable_product(
     return product
 
 
+_COPY_REFUSED = {
+    'clone': "Only the product's owners can clone it for editing",
+    'version': "Only the product's owners can create a new version of it",
+}
+
+
+def _require_published_or_owner(request: Request, db, current_user, product, action: str) -> None:
+    """The write rule of copying a product (``action``: clone-for-editing ``clone``,
+    new version ``version``): the read gate lets a pending reviewer read an unpublished
+    product, for deciding the review only, so a copy also needs the product published
+    or the caller among its owners. 403 otherwise."""
+    from src.common import product_read_rule as rule
+
+    if not (rule.is_published_product(product)
+            or _caller_owns_product_or_denies(request, db, current_user, product)):
+        raise HTTPException(status_code=403, detail=_COPY_REFUSED[action])
+
+
 # --- Lifecycle transitions (minimal) ---
 
 @router.post('/data-products/{product_id}/move-to-sandbox')
@@ -1758,7 +1776,8 @@ async def get_data_product_versions(
     db: DBSessionDep,
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    _product: Any = Depends(readable_product),
 ):
     """Get every visible version of a product's family, newest first.
 
@@ -1767,8 +1786,8 @@ async def get_data_product_versions(
     them. Personal drafts owned by other users are hidden.
 
     A version is listed only when a direct ``GET`` of it would answer (the
-    product read gate, #1372), and the id in the path must be one the caller
-    can read, else 404 as for a missing product.
+    product read gate, #1372). A product in the path the caller can't read
+    answers the same 404 as a missing one (``readable_product``, #2003).
     """
     try:
         from src.common.authorization import is_user_admin
@@ -1927,6 +1946,13 @@ async def create_data_product_version(
 
     try:
         logger.info(f"Received request to create version '{version_request.new_version}' from product ID: {product_id}")
+        # The read gate of the product page, then the clone route's write rule (#2003):
+        # a product the caller can't read, or that doesn't exist, is a 404 and nothing
+        # is created; a pending reviewer reads an unpublished product only to decide
+        # the review, so copying it takes the published or ownership rule (403).
+        # In the try, so a refusal is audited as a failed CREATE_VERSION.
+        source = readable_product(product_id, request, db, current_user, manager)
+        _require_published_or_owner(request, db, current_user, source, 'version')
         # The manager method handles its own DB interactions
         new_product_response = manager.create_new_version(product_id, version_request)
         
@@ -2570,13 +2596,33 @@ async def clone_product_for_editing(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
 ):
     """Clone a product to create a personal draft for editing.
     
     Creates a copy of the product as a personal draft visible only to the owner.
-    Use this when editing a product that is active or above status.
+    Use this when editing a product that is active or above status. A product the
+    caller can't read, or that doesn't exist, answers 404 and nothing is cloned (#2003).
+    A pending reviewer reads an unpublished product only to decide the review
+    (``_caller_can_read_product``), so cloning it takes the published or ownership
+    rule: a reviewer who is neither gets 403. A refusal is audited as a failed
+    CLONE_FOR_EDITING.
     """
+    try:
+        # In the handler, not a dependency, so a refusal reaches the audit
+        source = readable_product(product_id, request, db, current_user, manager)
+        _require_published_or_owner(request, db, current_user, source, 'clone')
+    except HTTPException as refused:
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else 'anonymous',
+            ip_address=request.client.host if request.client else None,
+            feature=DATA_PRODUCTS_FEATURE_ID,
+            action='CLONE_FOR_EDITING',
+            success=False,
+            details={'product_id': product_id, 'response_status_code': refused.status_code},
+        )
+        raise
     try:
         new_product = manager.clone_product_for_editing(
             db=db,
@@ -2606,19 +2652,30 @@ async def clone_product_for_editing(
 @router.get('/data-products/{product_id}/diff-from-parent', response_model=DiffFromParentResponse)
 async def get_diff_from_parent(
     product_id: str,
+    request: Request,
     db: DBSessionDep,
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    _product: Any = Depends(readable_product),
 ):
     """Compare a draft product to its parent and suggest a version bump.
     
-    Returns diff analysis with suggested semantic version bump.
+    Returns diff analysis with suggested semantic version bump. A product the caller
+    can't read, or that doesn't exist, answers 404 (#2003); so does one whose parent
+    the caller can't read, as the diff shows the parent's content.
     """
     try:
+        parent_id = getattr(_product, 'parent_product_id', None)
+        parent = manager.get_product(parent_id) if parent_id else None
+        if parent is not None and not _caller_can_read_product(
+                request, db, current_user, manager, parent):
+            raise HTTPException(status_code=404, detail="Data product not found")
         diff_data = manager.get_diff_from_parent(db=db, product_id=product_id)
         return diff_data
         
+    except HTTPException:
+        raise
     except ValueError as e:
         logger.error(f"Error getting diff for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))

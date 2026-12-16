@@ -110,6 +110,8 @@ def test_the_clone_route_answers_the_code_and_the_version(db_session, imported):
     with pytest.raises(HTTPException) as raised:
         asyncio.run(clone_contract_for_new_version(
             cid, request, db_session, MagicMock(), user, body={'new_version': '2.1'}, manager=manager,
+            # The route's read gate (#2003): an admin reads every contract
+            scope={'is_admin': True, 'caller_email': 'alice', 'caller_team_ids': set()},
         ))
 
     response = asyncio.run(coded_http_exception_handler(MagicMock(), raised.value))

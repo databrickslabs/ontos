@@ -182,6 +182,92 @@ def _key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+_TRAILING_PUNCTUATION = " .,;:!?…"
+
+
+def _prefix_key(text: str) -> str:
+    """``_key`` without trailing punctuation: the form notes are compared in for cut copies.
+
+    A note that is only punctuation keeps its ``_key``, so two such notes stay apart.
+    """
+    key = _key(text)
+    return key.rstrip(_TRAILING_PUNCTUATION) or key
+
+
+def _is_word_char(char: str) -> bool:
+    # `db-backed` and `search_backend` are one word: `db` is no cut copy of them.
+    return char.isalnum() or char in "-_"
+
+
+def _at_word_boundaries(text: str, start: int, end: int) -> bool:
+    """True when ``text[start:end]`` neither starts nor ends inside a word."""
+    return (start == 0 or not _is_word_char(text[start - 1])) and (
+        end == len(text) or not _is_word_char(text[end])
+    )
+
+
+def _is_strict_prefix(short: str, long: str) -> bool:
+    """True when ``short`` is a shorter start of ``long`` that ends at a word boundary."""
+    if not short or len(short) >= len(long) or not long.startswith(short):
+        return False
+    return _at_word_boundaries(long, 0, len(short))
+
+
+def _is_cut_copy(short: str, long: str) -> bool:
+    """True when ``short`` is a cut copy of ``long``: a strict prefix of it, or, from
+    ``_MIN_CONTAINED_KEY`` characters on, a part of it between word boundaries (the
+    full note may open with words the cut one didn't have, as #1906's does). A
+    note without a word (only punctuation) is no cut copy."""
+    if not any(_is_word_char(char) for char in short):
+        return False
+    if _is_strict_prefix(short, long):
+        return True
+    if len(short) < _MIN_CONTAINED_KEY or len(short) >= len(long):
+        return False
+    start = long.find(short)
+    while start != -1:
+        if _at_word_boundaries(long, start, start + len(short)):
+            return True
+        start = long.find(short, start + 1)
+    return False
+
+
+def _without_prefix_notes(notes: Dict[str, "_Note"]) -> Dict[str, "_Note"]:
+    """Drop each note that is a cut copy of another note of the same kind and PR.
+
+    A trailer whose wrapped lines weren't indented ends after its first line. Once
+    the author adds the full note in a later commit, the cut copy is a prefix of it
+    (or, when the full note was reworded at the start, a part of it), and a squash
+    body keeps both (nothing is force-pushed). Notes are compared without case,
+    runs of whitespace or trailing punctuation, and only within one PR (one squash
+    commit): a short note of another PR is its own note. Kinds stay apart: a
+    breaking note only drops a breaking copy, an upgrade note an upgrade copy. The
+    longer note stays as it is.
+
+    Two notes that differ only in trailing punctuation are one note, kept on the
+    oldest commit, and breaking when either is, as identical notes already are.
+    """
+    items = sorted(notes.values(), key=lambda note: note.age)  # oldest first
+    compared = [_prefix_key(note.text) for note in items]
+    kept: Dict[str, _Note] = {}
+    first_of: Dict[str, _Note] = {}  # compared text -> the oldest note with it
+    for index, note in enumerate(items):
+        text = compared[index]
+        if any(
+            i != index and other.pr == note.pr and other.breaking == note.breaking
+            and _is_cut_copy(text, compared[i])
+            for i, other in enumerate(items)
+        ):
+            continue  # a cut copy of a longer note
+        first = first_of.get(text)
+        if first is not None:
+            first.breaking = first.breaking or note.breaking
+            continue  # the same note again, differing only in trailing punctuation
+        first_of[text] = note
+        kept[_key(note.text)] = note
+    return kept
+
+
 def _written_by_hand(key: str, existing: List[str]) -> bool:
     if len(key) < _MIN_CONTAINED_KEY:
         return any(key == bullet for bullet in existing)
@@ -227,6 +313,8 @@ def collect(commits: List[Commit], existing: str = "") -> Notes:
                 target[key] = _Note(text, scope, pr, kind == BREAKING, age)
             elif kind == BREAKING:
                 note.breaking = True
+    upgrade = _without_prefix_notes(upgrade)
+    docs = _without_prefix_notes(docs)
 
     notes = Notes()
     for commit in commits:

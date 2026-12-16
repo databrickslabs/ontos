@@ -22,6 +22,7 @@ from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import (
     AuthorityResolutionManager,
     canonical_identity_fields,
+    may_see_fact_gaps,
     resolve_actor,
 )
 
@@ -74,7 +75,13 @@ class ResolveAuthorityTool(BaseTool):
         "listed pending_duties, e.g. a co-approval, are fulfilled), 'denied' (with "
         "a reason), or 'no_authority' when no active Authority Relation matches or "
         "the context is outside its scope (a missing context key included) — in "
-        "which case defer to a human. The response lists the scope checks "
+        "which case defer to a human. A denial that comes from a fact the AR's rule "
+        "reads (e.g. the entitlement) names the reason in fact_gaps: no_schema, "
+        "no_identity, identity_unverified, no_entitlement, no_role or read_failed. "
+        "The codes about the person, and the reason of a check that read their facts, "
+        "are shown only to a caller with Use or when actor_identity is the "
+        "caller; others see no_schema and read_failed only. "
+        "The response lists the scope checks "
         "(scope_check), the prerequisite ARs walked (prerequisite_chain) and where "
         "each AR field value came from (resolved_refs). The decision is recorded "
         "only for a caller with the Use level (token scope authority:use or "
@@ -130,9 +137,11 @@ class ResolveAuthorityTool(BaseTool):
             # A chain that resolves as the app SP runs only for an Admin (#859 review).
             is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
             _manager.require_admin_for_app_sp(ctx.db, ar_id, caller_is_admin=is_admin)
+            # The fact gap codes only for a caller with Use or the person resolved (#1659 review).
             result = await run_in_threadpool(
                 _manager.resolve,
                 ctx.db, ar_id, req,
+                disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), caller, _use_granted(ctx)),
                 record=_may_record(ctx),
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,
@@ -223,13 +232,15 @@ class ComputeDnaCoefficientTool(BaseTool):
     name = "compute_dna_coefficient"
     description = (
         "Recompute the DNA-Coefficient for an Authority Relation (ARF) by re-"
-        "evaluating its authored criteria against the bound evidence sources. "
-        "The DNA-Coefficient is a divergence measure (0.0 = documented authority "
-        "matches lived practice, higher = worse) that gates the AR's activation. "
-        "Use when new evidence has landed or the criteria have changed and the "
-        "cached value is suspected stale. The AR row's dna_magnitude / "
-        "dna_direction / dna_dimensions / dna_measured_at are updated in place "
-        "and a new AuthorityDnaRun record is persisted."
+        "evaluating its authored criteria against the observed decisions in its "
+        "evidence slice, read from the shared ADM schema. The magnitude is the "
+        "share of sampled decisions that diverge (0.0 = documented authority "
+        "matches lived practice, higher = worse) and gates the AR's activation; "
+        "the signed position says which way they diverge. Use when new evidence "
+        "has landed or the criteria have changed and the cached value is suspected "
+        "stale. The AR row's dna_magnitude / dna_position / dna_direction / "
+        "dna_dimensions / dna_measured_at are updated in place and a new "
+        "AuthorityDnaRun record is persisted."
     )
     parameters = {
         "ar_id": {"type": "string", "description": "Authority Relation id or slug to recompute. By slug the family's active version is used; by UUID that exact version is recomputed."},

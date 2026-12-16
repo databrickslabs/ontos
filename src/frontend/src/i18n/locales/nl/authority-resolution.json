@@ -40,10 +40,6 @@
     "tileDenied": "Geweigerd",
     "tileDnaco": "DNA-Coefficient",
     "tileDnacoHint": "0.0 is het beste",
-    "tileDnacoHintHover": "0.0 is het beste — beweeg erover voor dimensies",
-    "dnacoDimensions": "DNAco-dimensies",
-    "dnacoFormula": "Totaal = 1 − ∏(1 − dₙ) = {{value}}",
-    "dnacoFormulaDescription": "kans op divergentie op ≥1 dimensie",
     "activationRequires": "Activering vereist dat de DNA-Coefficient is gemeten en binnen de bovengrens ({{threshold}}) valt, en dat elke vereiste bevestiging is voltooid{{affirmed}}.",
     "notYetFullyAffirmed": "(nog niet volledig bevestigd)",
     "cardApprovers": "Goedkeurders (N-functionele poort)",
@@ -75,8 +71,6 @@
     "labelDecisionCriteria": "Beslissingscriteria",
     "criterion": "Criterium",
     "noCriteria": "Geen criteria — de poort is onbeperkt (keurt elk verzoek goed).",
-    "labelEvidenceSources": "Bewijsbronnen",
-    "linkCatalogCommander": "{{ref}} openen in Catalog Commander",
     "labelGovernsConceptsHint": "Stuurt bedrijfsconcepten aan",
     "labelPrerequisites": "Vereist (voorafgaande ARs)",
     "required": "vereist",
@@ -116,7 +110,25 @@
     "testScopeCheck": "Bereikcontrole",
     "testScopeMissing": "ontbreekt",
     "affirmedEarlierDraft": "Bevestigd op een eerder concept",
-    "dnaStale": "Gemeten op een eerder concept; opnieuw berekenen"
+    "dnaStale": "Gemeten op een eerder concept; opnieuw berekenen",
+    "cardDnaco": "DNA-Coefficient",
+    "dnaMeasuredAt": "Gemeten",
+    "labelEvidenceSlice": "Bewijsselectie",
+    "noEvidenceSlice": "Geen bewijsselectie ingesteld.",
+    "labelAdmSchema": "ADM-schema",
+    "admSchemaNone": "Niet geconfigureerd",
+    "admSchemaOverridden": "overschreven voor deze AR",
+    "evidenceObjects": "{{count}} specifieke objecten",
+    "evidenceAllObjects": "Alle objecten van deze acties",
+    "evidenceWindowSample": "Venster {{days}} dagen, steekproef {{sample}}",
+    "evidenceDomainScoped": "Rijen binnen het domein",
+    "evidenceUnscoped": "Rijen niet binnen het domein beperkt",
+    "missingFunctions": "Niveau 4 heeft voor elke functie een goedkeurder nodig. Ontbrekend: {{functions}}.",
+    "functionNames": {
+      "business": "business",
+      "technical": "technisch",
+      "governance": "governance"
+    }
   },
   "conceptLinks": {
     "failedLink": "Koppelen van concept mislukt",
@@ -173,11 +185,6 @@
     "evidence": "Bewijs",
     "ui": "UI"
   },
-  "sourceType": {
-    "delta_table": "Delta-tabel",
-    "data_product": "Dataproduct",
-    "asset": "Asset"
-  },
   "direction": {
     "actual-exceeds-documented": "Werkelijkheid overschrijdt gedocumenteerd",
     "documented-exceeds-actual": "Gedocumenteerd overschrijdt werkelijkheid",
@@ -201,7 +208,8 @@
       "dayOfWeek": "Dag van de week",
       "minuteOfHour": "Minuut van het uur",
       "recomputeFrequency": "Herberekeningsfrequentie",
-      "dnaMaxThreshold": "Max. DNA-Coefficient om te activeren"
+      "dnaMaxThreshold": "Max. DNA-Coefficient om te activeren",
+      "admSchemaOverride": "Schema-overschrijving (catalog.schema)"
     },
     "hints": {
       "slug": "Stabiele sleutel waarmee agents deze AR aanroepen. Gedeeld door elke versie van de familie.",
@@ -215,7 +223,6 @@
       "domainContext": "Domeincontext",
       "decisionCriteria": "Compliance Checks",
       "domains": "Domeinen",
-      "evidenceSources": "Bewijsbronnen",
       "participants": "Deelnemers",
       "requires": "Vereist",
       "resourceRefs": "Resourceverwijzingen",
@@ -224,18 +231,21 @@
       "tags": "Tags",
       "ownership": "Eigenaarschap & project",
       "rule": "Regel (ODRL)",
-      "justification": "Onderbouwing (beleidsverwijzing)"
+      "justification": "Onderbouwing (beleidsverwijzing)",
+      "evidenceSlice": "Bewijsselectie",
+      "admSchema": "ADM-schema"
     },
     "sectionDescriptions": {
-      "decisionCriteria": "Controles die de gate na de regel afdwingt (en waartegen de DNA-coëfficiënt afwijkingen meet). Elk is een herbruikbare <strong>Compliance Check</strong>.",
-      "evidenceSources": "Koppel de eerdere beslissingen waartegen de DNA-Coefficient wordt gemeten. Voeg een of meer bronnen toe — een <strong>Delta-tabel</strong>, een <strong>Dataproduct</strong> of een <strong>Asset</strong> (volumebestand, tabel of view). Elke bron wijst zijn kolommen toe aan de canonieke AR-elementen via de kolomtoewijzing.",
+      "decisionCriteria": "Controles die de poort na de regel afdwingt (en waartegen de DNA-coëfficiënt afwijkingen meet). Elk is een herbruikbare <strong>Compliance Check</strong>.",
       "participants": "De N-functionele poort en beoordeling. <strong>Goedkeurders</strong> tellen mee voor de bevestigingspoort. <strong> Beoordelaars</strong> worden tijdens het beoordelingsproces geïnterviewd om te bevestigen dat de relatie de werkelijkheid weergeeft. Een principal kan beide zijn.",
       "requires": "Voorafgaande ARs: elk moet <strong>goedgekeurd</strong> oplossen voordat deze beslist. Gekeyd op de familie-slug (niet de versie), zodat deze AR blijft werken wanneer een voorafgaande AR een nieuwe versie krijgt. Opslaan vereist dat deze AR een eigen slug heeft.",
       "resourceRefs": "Waar veldwaarden vandaan komen. In plaats van een gewone letterlijke waarde ondersteun je een canoniek veld (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) met een getypeerde verwijzing. Een <strong> Ontos-entiteit</strong>-verwijzing wordt bij evaluatie opnieuw opgelost tegen de kennisgraaf, zodat de waarde actueel blijft wanneer het onderliggende concept, product of domein verandert. <strong> MCP-tool</strong>-verwijzingen roepen op beslissingstijd een Unity Catalog MCP-service aan; criteria kunnen vergelijken met de opgeloste waarde als <code>obj.ref_{{fieldPlaceholder}}</code> (punten worden underscores, bijv. <code>obj.ref_actor_identity</code>).",
       "dnaSchedule": "Hoe vaak de DNA-Coefficient opnieuw wordt berekend tegen de bewijsbronnen.",
       "domainContext": "Het afgebakende bereik waarin deze bevoegdheid geldt, en haar parameters. Een verzoek buiten het bereik krijgt no_authority; de regel en de controles lezen de parameters als ctx.<key>.",
       "rule": "Wat de bevoegdheid toestaat, als ODRL: <strong>voorwaarden</strong> die moeten gelden, nog te vervullen <strong>verplichtingen</strong> (tot dan is de beslissing <strong>voorwaardelijk</strong>, bijv. een mede-goedkeuring) en <strong>verboden</strong>. Vergelijk met waarden of variabelen (<code>ctx.threshold</code>, <code>req.market</code>).",
-      "justification": "De beleidsverwijzing waarop deze Authority Relation rust. De geldigheid wordt getoond, niet afgedwongen. Clausulelabels zijn vrije tekst; de regel en de controles kunnen ze citeren."
+      "justification": "De beleidsverwijzing waarop deze Authority Relation rust. De geldigheid wordt getoond, niet afgedwongen. Clausulelabels zijn vrije tekst; de regel en de controles kunnen ze citeren.",
+      "evidenceSlice": "De eerdere beslissingen waartegen de DNA-Coefficient wordt gemeten: de ADM-observaties voor deze <strong>actiecodes</strong> over het venster. Elke observatie wordt gelezen uit het gedeelde ADM-schema (of de overschrijving van deze AR).",
+      "admSchema": "Het gedeelde ADM-schema is de standaard voor elke Authority Relation. Een beheerder kan het voor deze AR overschrijven. De overschrijving wordt bij opslaan op conformiteit gecontroleerd."
     },
     "fields": {
       "name": {
@@ -263,23 +273,6 @@
       "project": "Project",
       "noTeam": "Geen team",
       "noProject": "Geen project"
-    },
-    "evidenceSources": {
-      "type": {
-        "deltaTable": "Delta-tabel",
-        "dataProduct": "Dataproduct",
-        "asset": "Asset"
-      },
-      "placeholders": {
-        "deltaTable": "catalog.schema.promotion_decisions",
-        "dataProduct": "dataproduct-id",
-        "asset": "asset-FQN (tabel/view/volume)",
-        "label": "Optioneel label",
-        "columnMap": "Kolomtoewijzing (JSON)"
-      },
-      "messages": {
-        "dataProductNotYetSupported": "Dataproductbronnen worden vastgelegd maar nog niet gelezen voor DNAco (v1)."
-      }
     },
     "affirmations": {
       "selectRoleLabel": "Selecteer een rol…",
@@ -322,7 +315,6 @@
       "appServicePrincipal": "Service principal van de Ontos-app"
     },
     "buttons": {
-      "addEvidenceSource": "Bewijsbron toevoegen",
       "addParticipant": "Deelnemer toevoegen",
       "addPrerequisite": "Vereiste toevoegen",
       "addResourceRef": "Resourceverwijzing toevoegen",
@@ -338,14 +330,41 @@
       "veto": "Veto"
     },
     "validation": {
-      "nameRequired": "Naam is verplicht",
-      "invalidColumnMap": "Ongeldige kolomtoewijzing",
-      "columnMapError": "De kolomtoewijzing voor \"{{ref}}\" moet geldige JSON zijn."
+      "nameRequired": "Naam is verplicht"
     },
-    "immutableNotice": "Actieve en eerdere versies zijn onveranderlijk. Maak een nieuwe versie aan om de definitie te wijzigen."
+    "immutableNotice": "Actieve en eerdere versies zijn onveranderlijk. Maak een nieuwe versie aan om de definitie te wijzigen.",
+    "admSchema": {
+      "placeholder": "Leeg gebruikt het gedeelde schema",
+      "shared": "Gedeeld schema: {{schema}}",
+      "sharedNotConfigured": "Er is geen gedeeld schema geconfigureerd.",
+      "adminOnly": "Alleen beheerders kunnen de overschrijving wijzigen. Het effectieve schema wordt getoond.",
+      "invalidFormat": "Gebruik catalog.schema, bijvoorbeeld demo.arf_adm.",
+      "nonconformant": "De overschrijving voldoet niet aan de ADM-subset. Corrigeer of wis hem."
+    },
+    "evidenceSlice": {
+      "actionCodes": "Actiecodes",
+      "actionCodesHint": "ADM-actiecodes in kleine letters, bijvoorbeeld approve. Druk op Enter of komma om toe te voegen. Maximaal {{max}}.",
+      "actionCodePlaceholder": "Actiecode toevoegen",
+      "objectRefs": "Objectverwijzingen (optioneel)",
+      "objectRefsHint": "Beperk tot exacte object_ref-waarden. Leeg laten om alle objecten van deze acties te lezen. Maximaal {{max}}.",
+      "objectRefPlaceholder": "Objectverwijzing toevoegen",
+      "domainScope": "Pas de domeincontext-scope toe op de waargenomen rijen",
+      "windowDays": "Venster (dagen)",
+      "sampleSize": "Steekproefgrootte",
+      "removeChip": "{{value}} verwijderen",
+      "invalidToast": "Controleer de bewijsselectie.",
+      "errors": {
+        "actionCodesRequired": "Voeg minstens één actiecode toe.",
+        "actionCodesTooMany": "Gebruik maximaal 20 actiecodes.",
+        "actionCodeInvalid": "Actiecodes zijn in kleine letters, beginnen met een letter en gebruiken letters, cijfers, _ of -.",
+        "objectRefsTooMany": "Gebruik maximaal 200 objectverwijzingen.",
+        "windowDaysRange": "Voer een geheel aantal dagen in van {{min}} tot {{max}}.",
+        "sampleSizeRange": "Voer een geheel getal in van {{min}} tot {{max}}."
+      }
+    }
   },
   "criteria": {
-    "description": "Afgeleide en geaggregeerde predicaten die de regel niet uitdrukt. De gate keurt alleen goed als elke controle slaagt; een controle die faalt voor een eerdere beslissing telt als afwijking in de DNA-coëfficiënt, gewogen en met het teken van haar richting. Regels lezen het verzoek als obj.<field> / req.<key> en de parameters als ctx.<param>.",
+    "description": "Afgeleide en geaggregeerde predicaten die de regel niet uitdrukt. De poort keurt alleen goed als elke controle slaagt; een controle die faalt voor een eerdere beslissing telt als afwijking in de DNA-coëfficiënt, gewogen en met het teken van haar richting. Regels lezen het verzoek als obj.<field> / req.<key> en de parameters als ctx.<param>.",
     "mode": {
       "raw": "Ruwe ASSERT"
     },
@@ -444,6 +463,11 @@
       "off": "Geen automatische herberekening. De DNA-Coefficient wordt alleen bijgewerkt als je op Berekenen klikt of de AR bewerkt.",
       "custom": "Aangepast schema: <code>{{cron}}</code>",
       "scheduled": "De geplande herberekeningstaak voert dit uit volgens dit ritme (opgeslagen als <code>{{cron}}</code>)."
+    },
+    "errors": {
+      "invalid": "Het herberekeningsschema is geen Quartz-expressie die de scheduler kan uitvoeren. Gebruik zes of zeven velden, met seconden op 0.",
+      "tooShort": "Het herberekeningsschema draait te vaak. Gebruik een interval van minstens vijf minuten.",
+      "noUpcoming": "Het herberekeningsschema heeft geen komende run. Controleer de dagen en maanden die het noemt."
     }
   },
   "infoHint": {
@@ -469,10 +493,10 @@
       "decisionCriteria": "Beslissingscriteria",
       "criterion": "Criterium",
       "empty": "—",
-      "evidenceSources": "Bewijsbronnen",
-      "evidenceBinding": "Bewijskoppeling",
       "justificationChain": "Rechtvaardigingsketen",
-      "rule": "Regel"
+      "rule": "Regel",
+      "evidenceSlice": "Bewijsselectie",
+      "admSchema": "ADM-schema"
     },
     "questionnaire": {
       "confirmation": "Bevestiging",
@@ -757,5 +781,62 @@
       "affirmations_stale": "De bevestigingen gelden voor een eerder concept. Bevestig de huidige definitie opnieuw.",
       "transition_not_allowed": "Deze statuswijziging is vanuit de huidige status niet toegestaan."
     }
+  },
+  "adm": {
+    "errors": {
+      "notConfigured": "Er is geen ADM-schema geconfigureerd. Stel dit in via Instellingen > Volwassenheidsniveaus.",
+      "nonconformant": "Het ADM-schema komt niet overeen met de ADM-subset die deze versie leest. Corrigeer de hieronder vermelde tabellen en kolommen.",
+      "queryFailed": "Het ADM-schema kon niet worden bevraagd.",
+      "queryTimeout": "De ADM-bewijsquery is verlopen. Probeer een kleiner venster of een kleinere steekproef.",
+      "noWarehouse": "Er is geen SQL-warehouse beschikbaar om de ADM-bewijzen te lezen.",
+      "schemaInvalid": "Het ADM-schema moet catalog.schema zijn.",
+      "evidenceSliceEmpty": "De bewijsselectie heeft minstens één actiecode nodig.",
+      "evidenceSliceInvalid": "De bewijsselectie is ongeldig. Controleer de actiecodes, objectverwijzingen, het venster en de steekproefgrootte.",
+      "notFound": "Het schema is niet gevonden of bevat geen van de ADM-tabellen. Controleer de naam en of de app het kan lezen.",
+      "warehouseUnavailable": "Het SQL-warehouse is niet beschikbaar. Controleer of het bestaat en actief is, en probeer het daarna opnieuw."
+    },
+    "findings": {
+      "title": "ADM-conformiteitsbevindingen",
+      "missing_table": "Ontbrekende tabel",
+      "missing_column": "Ontbrekende kolom",
+      "type_mismatch": "Typeverschil",
+      "expected": "verwacht {{value}}",
+      "actual": "gevonden {{value}}"
+    },
+    "settings": {
+      "title": "ADM-schema",
+      "description": "Het gedeelde schema waaruit elke Authority Relation zijn beslissingsbewijs leest. Een Authority Relation kan het overschrijven. Het schema moet voldoen aan de vastgezette ADM-subset.",
+      "schemaLabel": "Schema (catalog.schema)",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "Gebruik catalog.schema, bijvoorbeeld demo.arf_adm.",
+      "clearHint": "Laat leeg en sla op om het gedeelde schema te wissen.",
+      "readOnly": "Alleen beheerders kunnen het ADM-schema wijzigen.",
+      "refusedHint": "Het schema is niet opgeslagen. Maak of corrigeer de hieronder vermelde tabellen en kolommen en sla daarna opnieuw op.",
+      "conformanceLabel": "Conformiteit",
+      "notConfigured": "Er is geen schema geconfigureerd. Authority Relations hebben geen bewijs totdat er een is ingesteld.",
+      "notChecked": "Nog niet gecontroleerd.",
+      "conformant": "Conform {{version}}",
+      "nonconformant": "Niet conform {{version}}",
+      "unavailable": "Conformiteit kon niet worden gecontroleerd",
+      "saved": "ADM-schema opgeslagen",
+      "copyDdl": "DDL kopiëren",
+      "downloadDdl": "DDL downloaden",
+      "ddlCopied": "DDL gekopieerd naar het klembord",
+      "checkNow": "Nu controleren",
+      "checking": "Controleren...",
+      "checkedAt": "Gecontroleerd {{time}}",
+      "checkDone": "Conformiteitscontrole voltooid"
+    }
+  },
+  "dna": {
+    "empty": "Nog niet gemeten. Bereken de DNA-Coefficient om de positie en de omvang te zien.",
+    "loading": "DNA-Coefficient wordt berekend",
+    "magnitudeOfCeiling": "Omvang {{magnitude}} van plafond {{ceiling}}",
+    "overCeiling": "Boven het plafond",
+    "withinCeiling": "Binnen het plafond",
+    "combinedPosition": "Gecombineerde positie {{position}}",
+    "dimensionMagnitude": "omvang {{value}}",
+    "definitionNote": "Volledigheid van de definitie. Ter informatie getoond; bepaalt niet of activering mogelijk is.",
+    "legacyNote": "Gemeten vóór ADM-bewijs (legacy-run). Alleen de omvang per dimensie is bekend; geen positie met teken."
   }
 }

@@ -212,11 +212,10 @@ def build_authority_relation_dict(db: Session, relation_id: str) -> Optional[Dic
     # Object resolution
     base["has_object"] = bool(relation.object_id)
 
-    # Evidence binding (either a legacy single binding or the multi-source list)
-    sources = relation.evidence_sources or []
-    legacy = relation.evidence_binding or {}
-    base["evidence_source_count"] = len(sources)
-    base["has_evidence"] = bool(sources) or bool(legacy.get("source_table_fqn"))
+    # Evidence (ARF 1.2.0 slice 4): the AR declares a slice of the shared ADM schema.
+    slice_codes = (relation.evidence_slice or {}).get("action_codes") or []
+    base["evidence_source_count"] = 1 if slice_codes else 0
+    base["has_evidence"] = bool(slice_codes)
 
     # DNA-Coefficient (divergence; 0.0 = best). Measured = a run has landed.
     base["dna_measured"] = relation.dna_magnitude is not None
@@ -234,7 +233,15 @@ def build_authority_relation_dict(db: Session, relation_id: str) -> Optional[Dic
     base["reviewer_count"] = sum(1 for a in affs if getattr(a, "is_reviewer", False))
     # The manager's check: an affirmation of an earlier definition does not count (review #5).
     from src.controller.authority_resolution_manager import AuthorityResolutionManager
-    base["fully_affirmed"] = AuthorityResolutionManager().is_fully_affirmed(db, relation_id)
+    from src.common.authority_resolution_dna import AFFIRMATION_FUNCTIONS
+    manager = AuthorityResolutionManager()
+    current_hash = manager.definition_hash(db, relation)
+    fully, functions = manager.approval_state(db, relation_id, current_hash=current_hash)
+    base["fully_affirmed"] = fully
+    # Level four's own input: an affirmer of each function. Kept apart from fully_affirmed, which
+    # is the approval gate (the L2 policy reads it).
+    base["affirmation_functions"] = functions
+    base["functions_covered"] = set(AFFIRMATION_FUNCTIONS) <= set(functions)
     base["is_active"] = relation.status == "active"
 
     # ARF 1.2.0: the cited policy reference's validity, for Compliance and Maturity

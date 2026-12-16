@@ -175,3 +175,30 @@ def test_arf_pack_recovers_all_ar_rows():
     assert len(by_table["authority_policies"].pk_values) == 7
     assert len(by_table["authority_resource_refs"].pk_values) == 2
     assert len(by_table["entity_semantic_links"].pk_values) == 1
+
+
+def test_demo_packs_have_no_trailing_comma_before_on_conflict():
+    """Regression: a trailing ',' before 'ON CONFLICT' made demo_data_arf.sql fail on Postgres
+    (the custom parser accepted it; the server did not)."""
+    import re
+    from pathlib import Path
+    import src.utils.demo_data_sql as mod
+
+    data_dir = Path(mod.__file__).parent.parent / "data"
+    for pack in sorted(data_dir.glob("demo_data*.sql")):
+        text = pack.read_text(encoding="utf-8")
+        assert not re.search(r",\s*\n\s*ON CONFLICT", text), f"trailing comma before ON CONFLICT in {pack.name}"
+
+
+def test_demo_packs_use_quartz_schedules():
+    """Regression: 5-field Unix cron in schedule_cron ('0 6 * * 1') is silently skipped by the
+    AR recompute (invalid_schedule). Ontos schedules are Quartz (6 or 7 fields, #941)."""
+    import re
+    from pathlib import Path
+    import src.utils.demo_data_sql as mod
+
+    data_dir = Path(mod.__file__).parent.parent / "data"
+    five_field = re.compile(r"^\s*'[\d*/,-]+ [\d*/,-]+ [\d*/,-]+ [\d*/,-]+ [\d*/,-]+',?\s*$", re.M)
+    for pack in sorted(data_dir.glob("demo_data*.sql")):
+        text = pack.read_text(encoding="utf-8")
+        assert not five_field.search(text), f"5-field cron literal in {pack.name}; use Quartz (e.g. '0 0 6 ? * MON')"

@@ -40,10 +40,6 @@
     "tileDenied": "拒否",
     "tileDnaco": "DNA-Coefficient",
     "tileDnacoHint": "0.0 が最良",
-    "tileDnacoHintHover": "0.0 が最良 — ホバーでディメンションを表示",
-    "dnacoDimensions": "DNAco ディメンション",
-    "dnacoFormula": "全体 = 1 − ∏(1 − dₙ) = {{value}}",
-    "dnacoFormulaDescription": "1 つ以上のディメンションで乖離が発生する確率",
     "activationRequires": "有効化するには、DNA-Coefficient が測定済みで上限（{{threshold}}）以内であり、必要なすべての承認が完了している必要があります{{affirmed}}。",
     "notYetFullyAffirmed": "（まだ完全には承認されていません）",
     "cardApprovers": "承認者（N 機能ゲート）",
@@ -75,8 +71,6 @@
     "labelDecisionCriteria": "判定基準",
     "criterion": "基準",
     "noCriteria": "基準なし — ゲートに制約はありません（すべてのリクエストを承認します）。",
-    "labelEvidenceSources": "エビデンスソース",
-    "linkCatalogCommander": "Catalog Commander で {{ref}} を開く",
     "labelGovernsConceptsHint": "ビジネスコンセプトを統制",
     "labelPrerequisites": "前提条件（前提となる AR）",
     "required": "必須",
@@ -116,7 +110,25 @@
     "testScopeCheck": "スコープチェック",
     "testScopeMissing": "なし",
     "affirmedEarlierDraft": "以前のドラフトで承認済み",
-    "dnaStale": "以前のドラフトで測定済み。再計算してください"
+    "dnaStale": "以前のドラフトで測定済み。再計算してください",
+    "cardDnaco": "DNA-Coefficient",
+    "dnaMeasuredAt": "測定",
+    "labelEvidenceSlice": "エビデンスの対象範囲",
+    "noEvidenceSlice": "エビデンスの対象範囲が設定されていません。",
+    "labelAdmSchema": "ADM スキーマ",
+    "admSchemaNone": "未設定",
+    "admSchemaOverridden": "この AR では上書き済み",
+    "evidenceObjects": "特定のオブジェクト {{count}} 件",
+    "evidenceAllObjects": "これらのアクションのすべてのオブジェクト",
+    "evidenceWindowSample": "期間 {{days}} 日、サンプル {{sample}}",
+    "evidenceDomainScoped": "ドメインに限定された行",
+    "evidenceUnscoped": "ドメインに限定されていない行",
+    "missingFunctions": "レベル 4 では機能ごとに承認者が必要です。不足している機能: {{functions}}。",
+    "functionNames": {
+      "business": "ビジネス",
+      "technical": "テクニカル",
+      "governance": "ガバナンス"
+    }
   },
   "conceptLinks": {
     "failedLink": "コンセプトのリンクに失敗しました",
@@ -173,11 +185,6 @@
     "evidence": "エビデンス",
     "ui": "UI"
   },
-  "sourceType": {
-    "delta_table": "Delta テーブル",
-    "data_product": "データプロダクト",
-    "asset": "アセット"
-  },
   "direction": {
     "actual-exceeds-documented": "実態が文書化内容を上回る",
     "documented-exceeds-actual": "文書化内容が実態を上回る",
@@ -201,7 +208,8 @@
       "dayOfWeek": "曜日",
       "minuteOfHour": "分",
       "recomputeFrequency": "再計算の頻度",
-      "dnaMaxThreshold": "有効化に必要な DNA-Coefficient の上限"
+      "dnaMaxThreshold": "有効化に必要な DNA-Coefficient の上限",
+      "admSchemaOverride": "スキーマの上書き（catalog.schema）"
     },
     "hints": {
       "slug": "エージェントがこの AR を呼び出すための固定キー。ファミリー内のすべてのバージョンで共通です。",
@@ -215,7 +223,6 @@
       "domainContext": "ドメインコンテキスト",
       "decisionCriteria": "Compliance Checks",
       "domains": "ドメイン",
-      "evidenceSources": "エビデンスソース",
       "participants": "参加者",
       "requires": "前提条件",
       "resourceRefs": "リソース参照",
@@ -224,18 +231,21 @@
       "tags": "タグ",
       "ownership": "所有者とプロジェクト",
       "rule": "ルール (ODRL)",
-      "justification": "根拠（ポリシー参照）"
+      "justification": "根拠（ポリシー参照）",
+      "evidenceSlice": "エビデンスの対象範囲",
+      "admSchema": "ADM スキーマ"
     },
     "sectionDescriptions": {
       "decisionCriteria": "ルールの後にゲートが適用するチェックです(DNA 係数はこれに対する乖離を測定します)。それぞれ再利用可能な <strong>Compliance Check</strong> です。",
-      "evidenceSources": "DNA-Coefficient の測定対象となる過去の決定を紐付けます。<strong>Delta テーブル</strong>、<strong>データプロダクト</strong>、<strong>アセット</strong>（ボリュームファイル、テーブル、ビュー）を 1 つ以上追加します。各ソースは、カラムマップを使ってそのカラムを標準の AR 要素にマッピングします。",
       "participants": "N 機能ゲートとレビュー。<strong>承認者</strong>は承認ゲートの集計対象になります。<strong> レビュアー</strong>は、リレーションが実態を反映していることを確認するため、レビュープロセス中にヒアリングされます。1 人のプリンシパルが両方を兼ねることもできます。",
       "requires": "前提となる AR: この AR が判定する前に、それぞれが<strong>承認</strong>に解決される必要があります。バージョンではなくファミリーのスラッグで指定するため、前提条件のバージョンが更新されてもこの AR は引き続き機能します。保存するには、この AR 自身のスラッグが必要です。",
       "resourceRefs": "フィールド値の取得元。単純なリテラルの代わりに、標準フィールド（<code>actor_identity</code>、<code>object_id</code>、<code>domain_context.{{keyPlaceholder}}</code>）を型付きポインタで裏付けます。<strong> Ontos エンティティ</strong>参照は評価時にナレッジグラフに対して再解決されるため、基になるコンセプト、プロダクト、ドメインが変更されても値は最新に保たれます。<strong> MCP ツール</strong>参照は決定時に Unity Catalog の MCP サービスを呼び出します。基準では解決された値を <code>obj.ref_{{fieldPlaceholder}}</code>（ドットはアンダースコアになります。例: <code>obj.ref_actor_identity</code>）として比較できます。",
       "dnaSchedule": "エビデンスソースに対して DNA-Coefficient を再計算する頻度。",
       "domainContext": "この権限が有効な限定されたスコープとそのパラメーターです。スコープ外のリクエストには no_authority が返り、ルールとチェックはパラメーターを ctx.<key> として読みます。",
       "rule": "権限が許可する内容を ODRL で表します: 満たすべき<strong>制約</strong>、まだ履行が必要な<strong>義務</strong>(それまで決定は<strong>条件付き</strong>、例: 共同承認)、そして<strong>禁止</strong>です。値または変数 (<code>ctx.threshold</code>, <code>req.market</code>) と比較します。",
-      "justification": "この Authority Relation が根拠とするポリシー参照です。有効期間は表示されるだけで、強制はされません。条項ラベルはフリーテキストで、ルールとチェックから引用できます。"
+      "justification": "この Authority Relation が根拠とするポリシー参照です。有効期間は表示されるだけで、強制はされません。条項ラベルはフリーテキストで、ルールとチェックから引用できます。",
+      "evidenceSlice": "DNA-Coefficient の測定基準となる過去の決定です。対象期間内にこの<strong>アクションコード</strong>に該当する ADM の観測値を使用します。各観測値は共有の ADM スキーマ（またはこの AR の上書き設定）から読み取られます。",
+      "admSchema": "共有の ADM スキーマは、すべての Authority Relation の既定値です。管理者はこの AR に限って上書きできます。上書きは保存時に適合性を確認されます。"
     },
     "fields": {
       "name": {
@@ -263,23 +273,6 @@
       "project": "プロジェクト",
       "noTeam": "チームなし",
       "noProject": "プロジェクトなし"
-    },
-    "evidenceSources": {
-      "type": {
-        "deltaTable": "Delta テーブル",
-        "dataProduct": "データプロダクト",
-        "asset": "アセット"
-      },
-      "placeholders": {
-        "deltaTable": "catalog.schema.promotion_decisions",
-        "dataProduct": "データプロダクト ID",
-        "asset": "アセットの FQN（テーブル/ビュー/ボリューム）",
-        "label": "ラベル（任意）",
-        "columnMap": "カラムマップ（JSON）"
-      },
-      "messages": {
-        "dataProductNotYetSupported": "データプロダクトのソースは記録されますが、DNAco ではまだ読み取られません（v1）。"
-      }
     },
     "affirmations": {
       "selectRoleLabel": "ロールを選択…",
@@ -322,7 +315,6 @@
       "appServicePrincipal": "Ontos アプリのサービスプリンシパル"
     },
     "buttons": {
-      "addEvidenceSource": "エビデンスソースを追加",
       "addParticipant": "参加者を追加",
       "addPrerequisite": "前提条件を追加",
       "addResourceRef": "リソース参照を追加",
@@ -338,11 +330,38 @@
       "veto": "拒否権"
     },
     "validation": {
-      "nameRequired": "名前は必須です",
-      "invalidColumnMap": "カラムマップが無効です",
-      "columnMapError": "「{{ref}}」のカラムマップは有効な JSON である必要があります。"
+      "nameRequired": "名前は必須です"
     },
-    "immutableNotice": "有効な版と以前の版は変更できません。定義を変更するには新しいバージョンを作成してください。"
+    "immutableNotice": "有効な版と以前の版は変更できません。定義を変更するには新しいバージョンを作成してください。",
+    "admSchema": {
+      "placeholder": "空欄の場合は共有スキーマを使用",
+      "shared": "共有スキーマ: {{schema}}",
+      "sharedNotConfigured": "共有スキーマが設定されていません。",
+      "adminOnly": "上書きを変更できるのは管理者のみです。有効なスキーマが表示されます。",
+      "invalidFormat": "catalog.schema の形式で入力してください（例: demo.arf_adm）。",
+      "nonconformant": "上書きは ADM サブセットに適合していません。修正するか、クリアしてください。"
+    },
+    "evidenceSlice": {
+      "actionCodes": "アクションコード",
+      "actionCodesHint": "小文字の ADM アクションコード（例: approve）。Enter またはカンマで追加します。最大 {{max}} 件。",
+      "actionCodePlaceholder": "アクションコードを追加",
+      "objectRefs": "オブジェクト参照（任意）",
+      "objectRefsHint": "正確な object_ref の値で絞り込みます。空欄の場合は、これらのアクションのすべてのオブジェクトを読み取ります。最大 {{max}} 件。",
+      "objectRefPlaceholder": "オブジェクト参照を追加",
+      "domainScope": "観測された行にドメインコンテキストのスコープを適用",
+      "windowDays": "期間（日数）",
+      "sampleSize": "サンプルサイズ",
+      "removeChip": "{{value}} を削除",
+      "invalidToast": "エビデンスの対象範囲を確認してください。",
+      "errors": {
+        "actionCodesRequired": "アクションコードを 1 つ以上追加してください。",
+        "actionCodesTooMany": "アクションコードは最大 20 件までです。",
+        "actionCodeInvalid": "アクションコードは小文字で、英字で始まり、英字・数字・_・- のみ使用できます。",
+        "objectRefsTooMany": "オブジェクト参照は最大 200 件までです。",
+        "windowDaysRange": "{{min}} から {{max}} までの整数（日数）を入力してください。",
+        "sampleSizeRange": "{{min}} から {{max}} までの整数を入力してください。"
+      }
+    }
   },
   "criteria": {
     "description": "ルールでは表現しない派生・集計の述語です。すべてのチェックに合格した場合にのみゲートは承認します。過去の決定で失敗したチェックは DNA 係数の乖離として、方向に応じた符号と重みで計上されます。ルールはリクエストを obj.<field> / req.<key>、パラメーターを ctx.<param> として読みます。",
@@ -444,6 +463,11 @@
       "off": "自動再計算は行われません。DNA-Coefficient は、計算をクリックするか AR を編集した場合にのみ更新されます。",
       "custom": "カスタムスケジュール: <code>{{cron}}</code>",
       "scheduled": "スケジュールされた再計算ジョブがこの間隔で実行されます（<code>{{cron}}</code> として保存）。"
+    },
+    "errors": {
+      "invalid": "再計算スケジュールは、スケジューラーが実行できる Quartz 式ではありません。6 または 7 フィールドを使用し、秒は 0 に設定してください。",
+      "tooShort": "再計算スケジュールの実行頻度が高すぎます。少なくとも 5 分間隔を指定してください。",
+      "noUpcoming": "再計算スケジュールには今後の実行予定がありません。指定されている日と月を確認してください。"
     }
   },
   "infoHint": {
@@ -469,10 +493,10 @@
       "decisionCriteria": "判定基準",
       "criterion": "基準",
       "empty": "—",
-      "evidenceSources": "エビデンスソース",
-      "evidenceBinding": "エビデンスの紐付け",
       "justificationChain": "正当化チェーン",
-      "rule": "ルール"
+      "rule": "ルール",
+      "evidenceSlice": "エビデンスの対象範囲",
+      "admSchema": "ADM スキーマ"
     },
     "questionnaire": {
       "confirmation": "確認",
@@ -649,7 +673,7 @@
     "prohibitedWhen": "禁止条件:"
   },
   "nav": {
-    "relations": "権限リレーション",
+    "relations": "Authority Relations",
     "policies": "ポリシー参照"
   },
   "policy": {
@@ -757,5 +781,62 @@
       "affirmations_stale": "承認は以前のドラフトに対するものです。現在の定義を再度承認してください。",
       "transition_not_allowed": "現在のステータスからこのステータス変更は許可されていません。"
     }
+  },
+  "adm": {
+    "errors": {
+      "notConfigured": "ADM スキーマが設定されていません。設定 > 成熟度レベル で設定してください。",
+      "nonconformant": "ADM スキーマが、このバージョンが読み取る ADM サブセットと一致しません。下に一覧表示されたテーブルと列を修正してください。",
+      "queryFailed": "ADM スキーマに対してクエリを実行できませんでした。",
+      "queryTimeout": "ADM エビデンスのクエリがタイムアウトしました。期間またはサンプルを小さくしてお試しください。",
+      "noWarehouse": "ADM エビデンスを読み取るための SQL ウェアハウスが利用できません。",
+      "schemaInvalid": "ADM スキーマは catalog.schema の形式で指定してください。",
+      "evidenceSliceEmpty": "エビデンスの対象範囲には、アクションコードが 1 つ以上必要です。",
+      "evidenceSliceInvalid": "エビデンスの対象範囲が無効です。アクションコード、オブジェクト参照、期間、サンプルサイズを確認してください。",
+      "notFound": "スキーマが見つからないか、ADM テーブルが 1 つも含まれていません。名前と、アプリがそのスキーマを読み取れるかを確認してください。",
+      "warehouseUnavailable": "SQL ウェアハウスが利用できません。存在していて実行中であることを確認してから、もう一度お試しください。"
+    },
+    "findings": {
+      "title": "ADM 適合性の検出結果",
+      "missing_table": "テーブルが不足",
+      "missing_column": "列が不足",
+      "type_mismatch": "型の不一致",
+      "expected": "期待値 {{value}}",
+      "actual": "検出値 {{value}}"
+    },
+    "settings": {
+      "title": "ADM スキーマ",
+      "description": "すべての Authority Relation が意思決定のエビデンスを読み取る共有スキーマです。各 Authority Relation で上書きできます。スキーマは固定された ADM サブセットに適合している必要があります。",
+      "schemaLabel": "スキーマ（catalog.schema）",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "catalog.schema の形式で入力してください（例: demo.arf_adm）。",
+      "clearHint": "空欄のまま保存すると、共有スキーマが消去されます。",
+      "readOnly": "ADM スキーマを変更できるのは管理者のみです。",
+      "refusedHint": "スキーマは保存されませんでした。下のテーブルと列を作成または修正してから、もう一度保存してください。",
+      "conformanceLabel": "適合性",
+      "notConfigured": "スキーマが設定されていません。設定するまで、Authority Relation にはエビデンスがありません。",
+      "notChecked": "まだ確認されていません。",
+      "conformant": "{{version}} に適合",
+      "nonconformant": "{{version}} に適合していません",
+      "unavailable": "適合性を確認できませんでした",
+      "saved": "ADM スキーマを保存しました",
+      "copyDdl": "DDL をコピー",
+      "downloadDdl": "DDL をダウンロード",
+      "ddlCopied": "DDL をクリップボードにコピーしました",
+      "checkNow": "今すぐ確認",
+      "checking": "確認中...",
+      "checkedAt": "{{time}} に確認",
+      "checkDone": "適合性チェックが完了しました"
+    }
+  },
+  "dna": {
+    "empty": "まだ測定されていません。DNA-Coefficient を計算すると、位置と大きさが表示されます。",
+    "loading": "DNA-Coefficient を計算中",
+    "magnitudeOfCeiling": "上限 {{ceiling}} に対する大きさ {{magnitude}}",
+    "overCeiling": "上限を超過",
+    "withinCeiling": "上限以内",
+    "combinedPosition": "総合位置 {{position}}",
+    "dimensionMagnitude": "大きさ {{value}}",
+    "definitionNote": "定義の完全性。参考情報として表示され、有効化の条件にはなりません。",
+    "legacyNote": "ADM エビデンス導入前に測定された結果（レガシー実行）です。次元ごとの大きさのみが分かっており、符号付きの位置はありません。"
   }
 }

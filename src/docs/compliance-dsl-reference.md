@@ -151,6 +151,21 @@ UC tag `pii`, so a rule that covers both app entities and tables names the tag
 the way each one stores it. A tag without a value has the value `True`. See [Table and View Tags and
 Lineage](#table-and-view-tags-and-lineage) for where the tags come from.
 
+### Column Tag Functions
+- `COLUMNS_WITHOUT_TAG_COUNT(key)` - Number of the table's columns without the governed tag `key`
+- `TAGGED_COLUMN_COUNT(key)` - Number of the table's columns with the governed tag `key`
+
+```
+MATCH (t:table) ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
+MATCH (t:table) WHERE TAGGED_COLUMN_COUNT('pii') > 0 ASSERT HAS_TAG('contains_pii')
+```
+
+For Unity Catalog tables and views, in compliance runs. `key` is the column tag's key as Unity
+Catalog stores it, as for `HAS_TAG`; a tag without a value counts. See [Table and View Tags
+and Lineage](#table-and-view-tags-and-lineage) for where the column tags come from. Where they
+aren't read (other entity types, an asset's maturity gates), both functions give an evaluation
+error, so the rule fails (also under `!=` or `NOT`) instead of passing on tags nobody read.
+
 `TAG(key)` is `null` on an entity without that tag, and `null != ''` is true: `ASSERT
 TAG('data_classification') != ''` passes every untagged entity, and an entity with the tag
 but no value (`True`) as well. To require a tag, use `HAS_TAG('data_classification')`; to
@@ -390,6 +405,8 @@ Send an in-app notification:
 ON_FAIL NOTIFY 'security-team@example.com'
 ON_FAIL NOTIFY 'compliance-alerts@example.com,data-governance@example.com'
 ON_FAIL NOTIFY 'entity_owner'
+ON_FAIL NOTIFY 'self'
+ON_FAIL NOTIFY recipient:'Data Stewards'
 ```
 
 - **Recipients** resolve as in workflow notification steps:
@@ -397,11 +414,21 @@ ON_FAIL NOTIFY 'entity_owner'
   - app role names or ids;
   - `entity_owner` (or `owner`), `domain_owners`, `business:<role id>`, resolved for each entity; on Unity Catalog objects `owner` is the object's UC owner;
     `domain_owners` (or `DomainOwner`) and `ContractApprover` and `AssetOwner` are the owners of the entity's domain / of the entity, the user who started the run included; unlike workflow approvals, nobody else is notified when there are none;
+  - `self`: the policy's author (see below), not the user who runs it;
+  - `recipient:'<name>'`: a Notification Recipient defined in Settings (see below);
   - a comma-separated list of these.
 
-  Keywords such as `owner`, `entity_owner` or `requester` match without case, spaces and underscores (`Owner`, `Entity Owner`). Any other name that is not an app role fails the action (*not a known recipient*); it doesn't become a recipient that no user matches.
+  Keywords such as `owner`, `entity_owner`, `self` or `requester` match without case, spaces and underscores (`Owner`, `Entity Owner`, `SELF`). Any other name that is not an email, a group or an app role fails the action (*not a known recipient*); it doesn't become a recipient that no user matches.
 
   `requester` / `trigger_user` is the user who started the run, so scheduled runs of the compliance-checks job have none. A recipient list that resolves to nobody for an entity fails the action for that entity.
+- **Who may notify whom.** The policy's author decides. An admin (compliance ADMIN, the feature level the app resolves for the user; a role's `is_admin` flag doesn't count) may notify any target. Anyone else may notify:
+  - `self`, which is the author, by their own email too;
+  - `entity_owner` / `owner`;
+  - a Notification Recipient whose allowed roles include one of the author's roles.
+
+  Any other target is refused. A save with such a target fails with a message per target (code `notify_target_not_allowed`, or `notify_recipient_not_allowed` / `notify_recipient_not_found` for a recipient). The check runs again at each run, against the author and the author's groups as they were when they last changed the policy. A scheduled run has no user, so it uses the author too. A target that is refused at run time fails its NOTIFY action with a reason (the other actions still run). The rule is kept, so an admin can fix the target or the recipient's allowed roles. Only the entity's owners are allowed by default for non-admins; `domain_owners` and `business:` targets need an admin or a recipient.
+- **Notification Recipients.** Admins define them in **Settings > Notification Recipients**: a name, the users, groups and app roles to notify (groups as `group:<name>`), the app roles allowed to use the recipient, and an active flag. Rules refer to a recipient by name, as `recipient:'Name'` (or `recipient:Name` when the name is one word of letters, digits and underscores; quote any other name, e.g. `recipient:'privacy-team'`). The name must be unique (case-insensitive), and must not contain commas or quotes.
+- **Authors.** A policy records who last saved a change to it, and that user's groups. Saving any change to a policy with `NOTIFY` (its name included, since the name titles the notifications) checks its NOTIFY targets against the editor, who becomes the author; a refused target fails the save. A policy saved before authors were recorded has none, so only the entity's owners are allowed for it until an admin saves it again.
 - **One notification per recipient per run.** A run can match many entities, so NOTIFY doesn't send one notification each. When the run ends, each recipient gets one notification:
   - it gives the run's totals of failed and passed entities;
   - it names up to 10 of the entities its NOTIFY actions ran for (each once), and counts the rest. It only names entities the recipient can read: a user is told the names of the data products and contracts they could open (the same checks as the product page and the contract list), a role or group only those every reader sees (published ones), and the names of Unity Catalog objects go only to their owner. The others are only counted;
@@ -409,7 +436,7 @@ ON_FAIL NOTIFY 'entity_owner'
 
   The notification is created even if the run is a scheduled job, and also for the entities evaluated before a run that stops with an error.
 - **Done** on a NOTIFY action means the recipient was queued for the run's notification. If the notifications can't be created when the run ends, the run reports the warning *notifications could not be sent*.
-- **Permission.** NOTIFY can reach any user, group or role, so saving, renaming (the name is the notifications' title) or running a policy that uses it needs **admin** access to compliance (Data Governance Officers and Admins by default). Scheduled runs use the rules as saved.
+
 - Notifications use the in-app channel.
 
 ### Action outcomes in run results
@@ -570,7 +597,10 @@ past that, the fields are not read (reason `budget_exceeded`). A policy run spen
 and the one running are not waited for (reason `timed_out`):
 
 - `tags` - The table's governed tags as `{key: value}`, read with `HAS_TAG` / `TAG`. Source:
-  `system.information_schema.table_tags`. Column tags are not read
+  `system.information_schema.table_tags`
+- `column_tags` - Each column's governed tags as `{column: {key: value}}`, also on each entry of
+  `columns` as `tags`; counted with `COLUMNS_WITHOUT_TAG_COUNT(key)` / `TAGGED_COLUMN_COUNT(key)`
+  (rules can't iterate `columns`). Source: `system.information_schema.column_tags`
 - `upstream_count` - Distinct tables this table was written from in the last 90 days, in
   `system.access.table_lineage`
 - `downstream_count` - Distinct tables written from this table in the last 90 days
@@ -589,6 +619,7 @@ MATCH (t:table) ASSERT HAS_TAG('data_classification')
 MATCH (t:table) ASSERT TAG('data_classification') IN ['public', 'internal', 'confidential']
 MATCH (t:table) WHERE t.catalog = 'production' ASSERT t.upstream_count > 0
 MATCH (v:view) ASSERT v.downstream_count > 0 OR HAS_TAG('deprecated')
+MATCH (t:table) WHERE t.schema = 'crm' ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
 ```
 
 A statement that is still running after 50 seconds keeps running and is polled; one still
@@ -596,7 +627,7 @@ running after 5 minutes, or at the run's 15 minutes, is cancelled (reason `timed
 one whose polling fails, before it is retried.
 
 Only tables and views have tags in rules. On catalogs, schemas, functions and volumes, `tags`
-is not loaded: a rule that reads it (`MATCH (s:schema) ASSERT NOT HAS_TAG('x')`) reports
+and the column tags are not loaded: a rule that reads it (`MATCH (s:schema) ASSERT NOT HAS_TAG('x')`) reports
 each of them as not evaluated (reason `not_loaded`) instead of passing it.
 
 A transient error (the warehouse busy or starting, a rate limit, a network timeout) is

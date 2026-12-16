@@ -1359,22 +1359,26 @@ class DataProductSubscriptionRepository:
         product_id: str,
         subscriber_email: Optional[str],
         subscriber_identities: Optional[Iterable[str]] = None,
-    ) -> bool:
+    ) -> List[str]:
         """Delete the caller's subscription to a product: every row stamped with
-        either identity (a username row and a wizard's email row can both exist)."""
+        either identity (a username row and a wizard's email row can both exist).
+        Returns the removed rows' stamps (empty when there was none)."""
         logger.debug(f"Deleting subscription for {subscriber_email} from product {product_id}")
         try:
             objs = db.query(self.model).filter(
                 self.model.product_id == product_id,
                 self._subscriber_clause(subscriber_email, subscriber_identities),
             ).all()
+            removed = sorted(obj.subscriber_email for obj in objs)
             for obj in objs:
                 db.delete(obj)
             if objs:
                 db.flush()
-                logger.info(f"Deleted subscription for {subscriber_email} from product {product_id}")
-                return True
-            return False
+                logger.info(
+                    f"Deleted {len(objs)} subscription(s) for {subscriber_email} "
+                    f"from product {product_id}"
+                )
+            return removed
         except Exception as e:
             logger.error(f"Error deleting subscription: {e}", exc_info=True)
             db.rollback()

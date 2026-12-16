@@ -143,9 +143,10 @@ def test_unsubscribe_removes_every_row_of_the_caller_only(db_session):
     _subscribe(db_session, published.id, SP_NAME)
     _subscribe(db_session, published.id, "  SP@Example.COM ")
     _subscribe(db_session, published.id, OTHER)
-    assert subscription_repo.delete_by_product_and_user(
+    removed = subscription_repo.delete_by_product_and_user(
         db_session, product_id=published.id, subscriber_email=SP_NAME,
         subscriber_identities=[SP_EMAIL])
+    assert removed == sorted([SP_NAME, "  SP@Example.COM "])
     assert _rows(db_session, published.id) == [OTHER]
     assert not subscription_repo.delete_by_product_and_user(
         db_session, product_id=published.id, subscriber_email=SP_NAME,
@@ -187,6 +188,15 @@ def test_subscribing_again_under_the_other_identity_adds_no_row(manager, db_sess
     assert _rows(db_session, published.id) == [stamp]
 
 
+@pytest.mark.parametrize("stamp", STAMPS)
+def test_the_wizards_email_subscribe_sees_a_username_row(manager, db_session, stamp):
+    """The wizard subscribes with the email and the caller's username alongside."""
+    published, _ = _family(db_session)
+    _subscribe(db_session, published.id, stamp)
+    manager.subscribe(published.id, SP_EMAIL, db=db_session, subscriber_identities=[SP_NAME])
+    assert _rows(db_session, published.id) == [stamp]
+
+
 def test_another_users_subscription_doesnt_stop_the_caller_subscribing(manager, db_session):
     published, _ = _family(db_session)
     _subscribe(db_session, published.id, OTHER)
@@ -203,6 +213,53 @@ def test_unsubscribe_takes_either_stamp_and_leaves_others(manager, db_session, s
                                  subscriber_identities=[SP_EMAIL])
     assert not result.subscribed
     assert _rows(db_session, published.id) == [OTHER]
+
+
+def test_unsubscribe_logs_the_stamps_it_removed(manager, db_session, monkeypatch):
+    published, _ = _family(db_session)
+    _subscribe(db_session, published.id, SP_NAME)
+    _subscribe(db_session, published.id, SP_EMAIL)
+    logged = []
+    monkeypatch.setattr(manager, "_log_subscription_change",
+                        lambda *a, **kw: logged.append(kw))
+    manager.unsubscribe(published.id, SP_NAME, db=db_session, subscriber_identities=[SP_EMAIL])
+    assert [(kw["action"], kw["subscriber_email"], kw["removed_subscriptions"])
+            for kw in logged] == [("UNSUBSCRIBE", SP_NAME, sorted([SP_EMAIL, SP_NAME]))]
+    logged.clear()
+    manager.unsubscribe(published.id, SP_NAME, db=db_session, subscriber_identities=[SP_EMAIL])
+    assert logged == []
+
+
+@pytest.mark.parametrize("caller_username, created_by, expected", [
+    (SP_NAME, SP_EMAIL, [SP_NAME]),
+    (None, SP_EMAIL, None),
+    # No caller: the session's creator subscribes, the username isn't theirs
+    (SP_NAME, None, None),
+])
+def test_the_wizard_auto_subscribe_passes_the_callers_username(caller_username, created_by,
+                                                               expected):
+    from unittest.mock import patch
+    from src.controller.agreement_wizard_manager import AgreementWizardManager
+
+    session = SimpleNamespace(
+        id="sess-1", workflow_id="wf", workflow_name="Subscribe", workflow_snapshot=None,
+        entity_type="data_product", entity_id="prod-1", created_by=SP_EMAIL,
+        created_at="2026-12-16T00:00:00Z", completion_action="subscribe",
+        on_behalf_of_type=None, on_behalf_of_value=None)
+    wizard = AgreementWizardManager(db=MagicMock(), storage_base_path=None)
+    dp_cls = MagicMock()
+    with patch("src.controller.data_products_manager.DataProductsManager", dp_cls), \
+            patch("src.controller.agreement_wizard_manager.agreements_repo") as agreements, \
+            patch("src.controller.agreement_wizard_manager.agreement_wizard_sessions_repo") as sessions, \
+            patch("src.controller.agreement_wizard_manager.ChangeLogManager"), \
+            patch.object(wizard._workflows_manager, "get_workflow", return_value=None), \
+            patch.object(wizard, "_send_delivery_notifications", return_value=None):
+        sessions.get_step_results.return_value = []
+        agreements.create.return_value = SimpleNamespace(id="agr-1", pdf_storage_path=None)
+        wizard._complete_session(session, created_by=created_by, caller_username=caller_username)
+    kwargs = dp_cls.return_value.subscribe.call_args.kwargs
+    assert kwargs["subscriber_email"] == SP_EMAIL
+    assert kwargs["subscriber_identities"] == expected
 
 
 @pytest.mark.parametrize("stamp", STAMPS)

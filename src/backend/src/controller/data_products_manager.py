@@ -5397,11 +5397,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             
             if deleted:
                 # Log to change log for audit
+                # The stamps removed: the caller's username and/or email rows
                 self._log_subscription_change(
                     db_session,
                     product_id=product_id,
                     subscriber_email=subscriber_email,
-                    action="UNSUBSCRIBE"
+                    action="UNSUBSCRIBE",
+                    removed_subscriptions=list(deleted) if isinstance(deleted, list) else None,
                 )
                 db_session.commit()
                 logger.info(f"User {subscriber_email} unsubscribed from product {product_id}")
@@ -5777,7 +5779,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         product_id: str,
         subscriber_email: str,
         action: str,
-        reason: Optional[str] = None
+        reason: Optional[str] = None,
+        removed_subscriptions: Optional[List[str]] = None,
     ) -> None:
         """
         Log subscription changes to the change log for audit purposes.
@@ -5788,6 +5791,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             subscriber_email: Email of the subscriber
             action: Action type (SUBSCRIBE or UNSUBSCRIBE)
             reason: Optional reason for the action
+            removed_subscriptions: On unsubscribe, the stamps of the rows removed
         """
         try:
             from src.controller.change_log_manager import change_log_manager
@@ -5800,6 +5804,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             }
             if reason:
                 details["reason"] = reason
+            if removed_subscriptions:
+                details["removed_subscriptions"] = removed_subscriptions
             
             change_log_manager.log_change(
                 db,

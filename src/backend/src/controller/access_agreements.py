@@ -488,7 +488,7 @@ class AgreementService:
         or no expiry stays. An extension keeps the ledger's reviewed sources and adds this Agreement.
         """
         held = {(r.principal, r.securable_type, r.securable_name, r.privilege): r
-                for r in rm.active_ledger(db, uc.TARGET_UC)}
+                for r in rm.active_ledger(db, compiled["target"])}
         out = uc.GrantDiff()
         for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"]["grants"]):
             row = held.get(g.key)

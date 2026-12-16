@@ -258,6 +258,39 @@ def test_agreement_spanning_targets_ships_one_release_per_target(policies, produ
     assert sorted(r.target for r in rows) == ["uc-hr", "uc-sales"]
 
 
+def _uc_ledger_grant(db, target, expires_at):
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    db.add(AccessGrantLedgerDb(target=target, principal="ana@example.com", securable_type="table",
+                               securable_name="main.sales.orders", privilege="SELECT", implied=False,
+                               expires_at=expires_at, sources=[{"policy_uid": "other-source"}], status="active",
+                               preexisting=False))
+    db.flush()
+
+
+def _select_adds(release):
+    return [g for g in release.changes["add"] if g["privilege"] == "SELECT" and g["securable_name"] == "main.sales.orders"]
+
+
+def test_provision_diffs_the_ledger_of_the_target_it_compiles(policies, rm, product, db_session: Session):  # noqa: F811
+    _target(policies, db_session, "uc-sales", scope=["main.sales"])
+    _, grant = _approve(db_session, product, duration=30)
+    # The built-in UC ledger holds the same grant with a longer expiry; that is not uc-sales' ledger.
+    _uc_ledger_grant(db_session, "uc", "2999-01-01T00:00:00Z")
+    rows = AgreementService(policies).prepare_releases(db_session, [_agreement(db_session, grant)], ADMIN)
+    assert [r.target for r in rows] == ["uc-sales"]
+    assert len(_select_adds(rows[0])) == 1  # the Agreement's own 30-day grant still ships for uc-sales
+    ledger = rm.ledger(db_session, "uc", principal="ana@example.com")
+    assert [(x["privilege"], x["expires_at"][:10], [s["policy_uid"] for s in x["sources"]]) for x in ledger] == [
+        ("SELECT", "2999-01-01", ["other-source"])]  # the built-in ledger row is untouched
+
+
+def test_built_in_uc_provision_still_skips_a_grant_its_ledger_holds_longer(policies, product, db_session: Session):  # noqa: F811
+    _, grant = _approve(db_session, product, duration=30)
+    _uc_ledger_grant(db_session, "uc", "2999-01-01T00:00:00Z")
+    rows = AgreementService(policies).prepare_releases(db_session, [_agreement(db_session, grant)], ADMIN)
+    assert [r.target for r in rows] == ["uc"] and _select_adds(rows[0]) == []
+
+
 def test_agreement_revocation_goes_through_a_deprecated_target(policies, rm, product, db_session: Session):  # noqa: F811
     target = _target(policies, db_session, "uc")
     _, grant = _approve(db_session, product)

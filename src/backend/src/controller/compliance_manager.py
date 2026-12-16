@@ -626,7 +626,7 @@ class ComplianceManager:
         except Exception as log_err:
             logger.warning(f"Failed to log change for policy deletion: {log_err}")
         
-        remove_entity_data(db, entity_type='compliance_policy', entity_id=policy_id)
+        remove_entity_data(db, entity_type='compliance_policy', entity_id=policy_id, user=current_user)
         db.delete(existing)
         db.commit()
         return True

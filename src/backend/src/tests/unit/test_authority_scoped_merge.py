@@ -129,3 +129,18 @@ def test_rule_constraints_are_not_written_as_check_rows(db_session):
     out = mgr.resolve(db_session, rel.id, {"market": "DE", "value": 1000, "payAmount": 1000},
                       record=False, require_active=False)
     assert out["verdict"] == VERDICT_DENIED
+
+
+def test_a_rule_alone_is_a_gate_for_activation_too(db_session):
+    """``_decide`` accepts an ODRL rule with no checks as the gate, so activation does (#1491 follow-up)."""
+    from src.controller.authority_resolution_manager import AuthorityStatusError
+    mgr = AuthorityResolutionManager()
+    rule_only = _complete(mgr, db_session, "m-activate-rule-only", criteria=[])
+    with pytest.raises(AuthorityStatusError) as exc:
+        mgr._check_activation(db_session, rule_only)
+    assert exc.value.params["reason"] == "not_measured"  # past the gate check
+
+    neither = _complete(mgr, db_session, "m-activate-nothing", rule=None, criteria=[])
+    with pytest.raises(AuthorityStatusError) as exc:
+        mgr._check_activation(db_session, neither)
+    assert exc.value.params["reason"] == "no_enabled_checks"

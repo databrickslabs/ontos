@@ -1064,6 +1064,63 @@ async def update_workflow(
     return result
 
 
+# Declared before DELETE ``/{workflow_id}``, which also matches ``/executions``:
+# the first matching route wins.
+@router.delete("/executions")
+async def delete_executions_bulk(
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    older_than_days: Optional[int] = Query(None, description="Delete executions older than X days"),
+    status: Optional[str] = Query(None, description="Filter by status (failed, succeeded, cancelled)"),
+    workflow_id: Optional[str] = Query(None, description="Filter by workflow ID"),
+    _: bool = Depends(PermissionChecker('process-workflows', FeatureAccessLevel.ADMIN)),
+) -> Dict[str, Any]:
+    """Bulk delete workflow executions matching criteria.
+    
+    Requires ADMIN permission. Running and paused executions are never deleted.
+    At least one filter parameter is required.
+    """
+    if older_than_days is None and status is None and workflow_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one filter parameter is required (older_than_days, status, or workflow_id)"
+        )
+    
+    # Validate status if provided
+    valid_statuses = ['failed', 'succeeded', 'cancelled']
+    if status and status not in valid_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status. Must be one of: {', '.join(valid_statuses)}"
+        )
+    
+    count = workflow_execution_repo.delete_bulk(
+        db,
+        older_than_days=older_than_days,
+        status=status,
+        workflow_id=workflow_id,
+    )
+    
+    audit_manager.log_action(
+        db=db,
+        username=current_user.username if current_user else 'unknown',
+        ip_address=request.client.host if request.client else None,
+        feature='process-workflows',
+        action='DELETE_EXECUTIONS_BULK',
+        success=True,
+        details={'count': count, 'older_than_days': older_than_days, 'status': status, 'workflow_id': workflow_id}
+    )
+    
+    logger.info(f"Bulk delete: {count} executions deleted (older_than_days={older_than_days}, status={status}, workflow_id={workflow_id})")
+    
+    return {
+        'message': f'{count} executions deleted',
+        'count': count,
+    }
+
+
 @router.delete("/{workflow_id}")
 async def delete_workflow(
     request: Request,
@@ -2775,61 +2832,6 @@ async def delete_execution(
     return {
         'message': 'Execution deleted successfully',
         'execution_id': execution_id,
-    }
-
-
-@router.delete("/executions")
-async def delete_executions_bulk(
-    request: Request,
-    db: DBSessionDep,
-    audit_manager: AuditManagerDep,
-    current_user: AuditCurrentUserDep,
-    older_than_days: Optional[int] = Query(None, description="Delete executions older than X days"),
-    status: Optional[str] = Query(None, description="Filter by status (failed, succeeded, cancelled)"),
-    workflow_id: Optional[str] = Query(None, description="Filter by workflow ID"),
-    _: bool = Depends(PermissionChecker('process-workflows', FeatureAccessLevel.ADMIN)),
-) -> Dict[str, Any]:
-    """Bulk delete workflow executions matching criteria.
-    
-    Requires ADMIN permission. Running and paused executions are never deleted.
-    At least one filter parameter is required.
-    """
-    if older_than_days is None and status is None and workflow_id is None:
-        raise HTTPException(
-            status_code=400,
-            detail="At least one filter parameter is required (older_than_days, status, or workflow_id)"
-        )
-    
-    # Validate status if provided
-    valid_statuses = ['failed', 'succeeded', 'cancelled']
-    if status and status not in valid_statuses:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid status. Must be one of: {', '.join(valid_statuses)}"
-        )
-    
-    count = workflow_execution_repo.delete_bulk(
-        db,
-        older_than_days=older_than_days,
-        status=status,
-        workflow_id=workflow_id,
-    )
-    
-    audit_manager.log_action(
-        db=db,
-        username=current_user.username if current_user else 'unknown',
-        ip_address=request.client.host if request.client else None,
-        feature='process-workflows',
-        action='DELETE_EXECUTIONS_BULK',
-        success=True,
-        details={'count': count, 'older_than_days': older_than_days, 'status': status, 'workflow_id': workflow_id}
-    )
-    
-    logger.info(f"Bulk delete: {count} executions deleted (older_than_days={older_than_days}, status={status}, workflow_id={workflow_id})")
-    
-    return {
-        'message': f'{count} executions deleted',
-        'count': count,
     }
 
 

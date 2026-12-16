@@ -277,16 +277,30 @@ class PolicyReleaseManager:
     def _desired(plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
         return sorted((g.key, g.expires_at or "") for g in (uc.UCGrant.from_dict(d) for d in (plan or {}).get("grants") or []))
 
+    @staticmethod
+    def _is_revocation_only(row: AccessPolicyReleaseDb) -> bool:
+        """Removing or untracking access is always safe, so such a release may ship past compile errors."""
+        ch = row.changes or {}
+        return not (ch.get("add") or ch.get("update"))
+
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
         """A new version of a referenced Audience or Asset Collection changes the desired grants without
-        touching any source status: recompile and refuse if the reviewed plan no longer matches."""
+        touching any source status: recompile and refuse if the reviewed plan no longer matches. A fresh
+        compile with errors (e.g. a prohibition that can't be decided exactly) blocks any release that adds
+        or widens access, since the reviewed plan can't be trusted to be complete."""
         if row.release_kind != KIND_POLICY_RELEASE:
             return
         fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
         if self._desired(fresh["plan"]) != self._desired(row.plan):
             raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
                                     "compiled. Recompile it", 409)
+        errors = [i for i in fresh["issues"] if i.get("severity") == "error"]
+        if errors and not self._is_revocation_only(row):
+            codes = sorted({i.get("code") or "error" for i in errors})
+            raise AccessPolicyError("Policy release can't ship: the policies now compile with errors ("
+                                    + ", ".join(codes) + "). Fix them and recompile", 409,
+                                    [i["message"] for i in errors])
 
     # ------------------------------------------------------------ lifecycle
 

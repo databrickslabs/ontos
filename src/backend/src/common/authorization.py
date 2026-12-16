@@ -427,6 +427,20 @@ def is_ontos_admin(request: Request, user: Optional[UserInfo]) -> bool:
         return False
 
 
+def can_waive_separation_of_duties(request: Request, user: Optional[UserInfo]) -> bool:
+    """Whether ``user`` may approve an item they submitted themselves (separation of duties).
+
+    Only a workspace admin (a group in ``APP_ADMIN_DEFAULT_GROUPS``, ``is_user_admin``)
+    or a direct Ontos admin (an ``is_admin`` role by workspace group or email,
+    ``is_ontos_admin``) may. A team's role override and an applied role ("act as
+    role") never count: neither check reads them. The caller records the waiver
+    (e.g. ``override: true`` in the audit entry).
+    """
+    if user is None:
+        return False
+    return is_user_admin(user.groups or [], get_settings()) or is_ontos_admin(request, user)
+
+
 _TEAM_ROLES_CACHE_ATTR = "_ontos_team_roles"
 
 

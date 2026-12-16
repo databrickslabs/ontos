@@ -194,7 +194,7 @@ from src.models.data_products import (
 )
 from src.models.assets import public_properties
 from src.models.import_results import (
-    BatchImportResult, ImportDeliveryResult, ImportItemResult,
+    BatchImportResult, ImportDeliveryResult, ImportItemResult, UnparseableImportFile,
 )
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
@@ -880,12 +880,23 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 if port_contract_ids else {}
             )
 
+            # Only names are needed here; loading TeamDb also loads its members.
+            owner_team_names = {}
+            owner_team_ids = {p.owner_team_id for p in products_db if p.owner_team_id}
+            if owner_team_ids:
+                try:
+                    with self._db.begin_nested():
+                        owner_team_names = team_repo.get_names_by_ids(self._db, ids=owner_team_ids)
+                except SQLAlchemyError:
+                    logger.debug("Could not batch-resolve owner team names", exc_info=True)
+
             products_with_tags = []
             for product_db in products_db:
                 product_with_tags = self._load_product_with_tags(
                     product_db,
                     preloaded_domains=domains_map.get(str(product_db.id), []),
                     preloaded_contracts=contracts_map,
+                    preloaded_owner_team_names=owner_team_names,
                 )
                 fid = getattr(product_db, "version_family_id", None) or product_db.id
                 # Only emit a count on the collapsed view; on the expanded
@@ -1299,7 +1310,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             )
 
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
-            remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client)
+            removed = remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client,
+                                         user=user)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)
 
             if deleted_obj:
@@ -1315,6 +1327,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         details={
                             "name": product_name,
                             "summary": f"Product '{product_name}' deleted" + (f" by {user}" if user else ""),
+                            "removed": removed,
                         },
                     )
                 except Exception as log_err:
@@ -2531,9 +2544,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             else:
                 raise ValueError(f"Unsupported file type: {filename}. Must be .yaml, .yml, or .json")
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML format: {e}")
+            raise UnparseableImportFile(f"Invalid YAML format: {e}")
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON format: {e}")
+            raise UnparseableImportFile(f"Invalid JSON format: {e}")
+        except UnicodeDecodeError as e:  # json.loads of bytes that aren't UTF-8
+            raise UnparseableImportFile(f"Invalid text encoding: {e}")
 
         if isinstance(data, dict):
             return [data]
@@ -2602,7 +2617,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self._ensure_default_tag_namespace(parsed_files, user)
         index = 0
         for filename, data_list, parse_error in parsed_files:
+            if isinstance(parse_error, UnparseableImportFile):
+                # The parser's text stays in the log: it can't be translated
+                logger.warning(
+                    "Could not parse uploaded product file %s: %s", filename, parse_error,
+                )
+                result.add(ImportItemResult(
+                    index=index, source_file=filename, status="failed",
+                    message="Could not parse file.", code="file_unparseable",
+                ))
+                index += 1
+                continue
             if parse_error is not None:
+                # The app's own refusal (file type, top-level shape)
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message=str(parse_error),
@@ -2616,6 +2643,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="File contained no data product entities",
+                    code="file_empty", params={"expectedKind": "DataProduct"},
                 ))
                 index += 1
                 continue
@@ -2625,7 +2653,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 if not isinstance(product_data, dict):
                     result.add(ImportItemResult(
                         index=index, source_file=filename, status="failed",
-                        message="Entity is not an object/mapping",
+                        message="Entity is not an object/mapping", code="entity_not_mapping",
                     ))
                     index += 1
                     continue
@@ -2641,14 +2669,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                             "(kind: DataContract), not a Data Product. "
                             "Import it from the Data Contracts page."
                         )
+                        skip_code = {"code": "wrong_entity_kind", "params": {"kind": "DataContract"}}
                     else:
                         skip_msg = (
                             "Skipped: not a recognizable ODPS Data Product "
                             "(expected kind: DataProduct or product ports)."
                         )
+                        skip_code = {"code": "not_recognized", "params": {"expectedKind": "DataProduct"}}
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         name=product_data.get('name'), status="skipped", message=skip_msg,
+                        **skip_code,
                     ))
                     index += 1
                     continue
@@ -2666,13 +2697,14 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             entity_id=canon_source, name=product_data.get('name'), status="skipped",
-                            message="already present (same id)",
+                            message="already present (same id)", code="duplicate_id",
                         ))
                     else:
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             status="skipped",
                             message="Supplied id cannot be adopted (import toggles or an existing entity prevent it).",
+                            code="id_not_adoptable",
                         ))
                     index += 1
                     continue
@@ -2750,6 +2782,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         index=index, source_file=filename, source_id=source_id,
                         name=product_data.get('name'), status="failed",
                         message="Could not import this data product. See server logs for details.",
+                        code="import_failed", params={"expectedKind": "DataProduct"},
                     ))
                 index += 1
 
@@ -3330,7 +3363,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         
         try:
             entity_domain_repo.remove_all_for_entity(db, entity_type="data_product", entity_id=draft_id)
-            remove_entity_data(db, entity_type="data_product", entity_id=draft_id, ws=self._ws_client)
+            remove_entity_data(db, entity_type="data_product", entity_id=draft_id, ws=self._ws_client,
+                               user=current_user)
             data_product_repo.remove(db, id=draft_id)
             db.commit()
             logger.info(f"Discarded personal draft {draft_id}")
@@ -3973,7 +4007,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         except Exception as e:
             logger.error(f"Failed to assign tags to ODPS product {product_id}: {e}", exc_info=True)
 
-    def _load_product_with_tags(self, db_obj, db: Optional[Session] = None, preloaded_domains=None, preloaded_contracts: Optional[Dict[str, Any]] = None) -> DataProductApi:
+    def _load_product_with_tags(
+        self, db_obj, db: Optional[Session] = None, preloaded_domains=None,
+        preloaded_contracts: Optional[Dict[str, Any]] = None,
+        preloaded_owner_team_names: Optional[Dict[str, str]] = None,
+    ) -> DataProductApi:
         """Helper to load an ODPS data product with its associated tags.
 
         ``db`` must be the caller's request session on write paths (create/update) so the
@@ -3982,6 +4020,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
         ``preloaded_domains`` is forwarded to ``_attach_domains`` so batch list callers
         can supply pre-fetched domains and avoid a per-row lookup (N+1).
+
+        ``preloaded_owner_team_names`` suppresses per-row team/member loads, including
+        for missing teams when the supplied map is empty. None retains single reads.
         """
         try:
             product_api = self._attach_domains(
@@ -4007,8 +4048,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if product_api.owner_team_id:
                 try:
                     from uuid import UUID
-                    owner_team = team_repo.get(self._db, id=UUID(product_api.owner_team_id))
-                    product_api.owner_team_name = owner_team.name if owner_team else None
+                    owner_team_id = UUID(product_api.owner_team_id)
+                    if preloaded_owner_team_names is not None:
+                        product_api.owner_team_name = preloaded_owner_team_names.get(str(owner_team_id))
+                    else:
+                        owner_team = team_repo.get(self._db, id=owner_team_id)
+                        product_api.owner_team_name = owner_team.name if owner_team else None
                 except Exception as e:
                     logger.debug(f"Could not resolve owner_team: {e}")
 
@@ -4294,6 +4339,15 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             logger.error(f"Error fetching ODPS products by contract {contract_id}: {e}")
             raise
 
+    @staticmethod
+    def contract_ids_of(product) -> List[str]:
+        """The distinct contract IDs on ``product``'s output ports, in port order."""
+        contract_ids: List[str] = []
+        for port in product.outputPorts or []:
+            if port.contractId and port.contractId not in contract_ids:
+                contract_ids.append(port.contractId)
+        return contract_ids
+
     def get_contracts_for_product(self, product_id: str) -> List[str]:
         """
         Get all Data Contract IDs associated with an ODPS Data Product's output ports.
@@ -4311,11 +4365,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if not product:
                 raise ValueError(f"Product with ID {product_id} not found")
 
-            contract_ids = []
-            if product.outputPorts:
-                for port in product.outputPorts:
-                    if port.contractId and port.contractId not in contract_ids:
-                        contract_ids.append(port.contractId)
+            contract_ids = self.contract_ids_of(product)
 
             logger.info(f"Found {len(contract_ids)} contracts for ODPS product {product_id}")
             return contract_ids

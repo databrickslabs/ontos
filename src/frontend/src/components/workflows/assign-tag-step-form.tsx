@@ -69,7 +69,7 @@ export default function AssignTagStepForm({ config, onChange }: AssignTagStepFor
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const response = await get<TagInfo[]>('/api/tags?limit=1000');
+      const response = await get<TagInfo[]>('/api/tags');
       if (!cancelled) setTags(!response.error && Array.isArray(response.data) ? response.data : null);
     })();
     return () => { cancelled = true; };

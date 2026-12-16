@@ -161,19 +161,27 @@ def readable_ids(ctx: ToolContext, kind: str) -> Optional[set]:
     if key not in ctx.cache:
         from sqlalchemy.orm import lazyload, load_only
 
-        # Only the columns the rule reads, and none of the eager relationships.
-        if kind == PRODUCT_TYPE:
-            from src.db_models.data_products import DataProductDb as M
+        # The lookup runs in a savepoint: a failed query fails closed (no rows
+        # readable) without aborting the caller's transaction (Postgres).
+        try:
+            with ctx.db.begin_nested():
+                # Only the columns the rule reads, and none of the eager relationships.
+                if kind == PRODUCT_TYPE:
+                    from src.db_models.data_products import DataProductDb as M
 
-            cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.project_id)
-            rows = ctx.db.query(M).options(load_only(*cols), lazyload("*")).all()
-            ctx.cache[key] = {str(r.id) for r in rows if can_read_product(ctx, r)}
-        else:
-            from src.db_models.data_contracts import DataContractDb as M
+                    cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.project_id)
+                    rows = ctx.db.query(M).options(load_only(*cols), lazyload("*")).all()
+                    ids = {str(r.id) for r in rows if can_read_product(ctx, r)}
+                else:
+                    from src.db_models.data_contracts import DataContractDb as M
 
-            cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.version_family_id)
-            rows = ctx.db.query(M).options(load_only(*cols), lazyload("*")).all()
-            ctx.cache[key] = {str(r.id) for r in readable_contract_rows(ctx, rows)}
+                    cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.version_family_id)
+                    rows = ctx.db.query(M).options(load_only(*cols), lazyload("*")).all()
+                    ids = {str(r.id) for r in readable_contract_rows(ctx, rows)}
+        except Exception:
+            logger.exception("Readable %s lookup failed; leaving them out", kind)
+            ids = set()
+        ctx.cache[key] = ids
     return ctx.cache[key]
 
 
@@ -263,11 +271,24 @@ def allowed_project_ids_by_type(
         return {}
     if not has_feature_read_level(ctx, PROJECTS_FEATURE):
         return {PROJECT_TYPE: set()}
+    key = "visible_project_ids:all"
+    if key not in ctx.cache:
+        ctx.cache[key] = _visible_project_list(ctx)
+    return {PROJECT_TYPE: {f"{PROJECT_ITEM_PREFIX}{i}" for i in ctx.cache[key]}}
+
+
+def _visible_project_list(ctx: ToolContext) -> set:
+    """Ids of every project the caller sees on the list. Empty on a failed lookup
+    (fail closed), which the savepoint keeps from aborting the caller's transaction."""
     from src.db_models.projects import ProjectDb
 
-    all_ids = [r[0] for r in ctx.db.query(ProjectDb.id).all()]
-    visible = visible_project_ids(ctx, all_ids)
-    return {PROJECT_TYPE: {f"{PROJECT_ITEM_PREFIX}{i}" for i in visible}}
+    try:
+        with ctx.db.begin_nested():
+            all_ids = [r[0] for r in ctx.db.query(ProjectDb.id).all()]
+    except Exception:
+        logger.exception("Project lookup for the search read rule failed; leaving projects out")
+        return set()
+    return visible_project_ids(ctx, all_ids)
 
 
 # --- Assets: the rule of GET /api/assets/{id} ---------------------------------------
@@ -298,9 +319,18 @@ def readable_asset_ids(ctx: ToolContext) -> Optional[set]:
     key = "readable_ids:asset"
     if key not in ctx.cache:
         manager = ctx.search_manager
-        ctx.cache[key] = set() if manager is None or ctx.db is None else set(
-            manager.readable_asset_ids(ctx.db, data_products_manager=ctx.data_products_manager)
-        )
+        ids: set = set()
+        if manager is not None and ctx.db is not None:
+            # In a savepoint, and empty on a failed lookup (fail closed), as the
+            # product and contract lookups above.
+            try:
+                with ctx.db.begin_nested():
+                    ids = set(manager.readable_asset_ids(
+                        ctx.db, data_products_manager=ctx.data_products_manager,
+                    ))
+            except Exception:
+                logger.exception("Readable asset lookup failed; leaving them out")
+        ctx.cache[key] = ids
     return ctx.cache[key]
 
 

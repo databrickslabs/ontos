@@ -87,7 +87,10 @@ def _document_id(document: Dict[str, Any]) -> Optional[str]:
     """The record id of a written file: ``metadata.id``, or ``id`` (an ODPS document)."""
     metadata = document.get('metadata')
     value = (metadata.get('id') if isinstance(metadata, dict) else None) or document.get('id')
-    return str(value) if value else None
+    # ``str(None)`` is what a file model writes for an entity without an id: no
+    # record id, else every id-less file would be "this record's earlier file"
+    text = str(value).strip() if value is not None else ''
+    return text if text and text != 'None' else None
 
 
 @contextmanager
@@ -150,8 +153,6 @@ def is_raw_change_file_of(filename: str, entity_id: str) -> bool:
         if filename.startswith(prefix) and _RAW_CHANGE_TIMESTAMP.fullmatch(filename[len(prefix):]):
             return True
     return False
-
-
 @dataclass
 class DeliveryPayload:
     """Payload for a delivery change."""

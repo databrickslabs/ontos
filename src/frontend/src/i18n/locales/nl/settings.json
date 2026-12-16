@@ -113,7 +113,8 @@
     "schemaImporter": "Schema-importer",
     "dataProductTypes": "Dataproducttypen",
     "certificationLevels": "Certificeringsniveaus",
-    "maturityLevels": "Volwassenheidsniveaus"
+    "maturityLevels": "Volwassenheidsniveaus",
+    "notificationRecipients": "Meldingsontvangers"
   },
   "accessDenied": {
     "title": "Toegang Geweigerd",
@@ -306,7 +307,10 @@
       "git_volume_invalid": "De volume-instelling \"{{value}}\" verwijst niet naar een Unity Catalog-volume. Gebruik /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> of een volumenaam met de catalogus en het schema uit de algemene instellingen.",
       "git_volume_sync_failed": "{{path}} kon niet naar het volume worden geschreven. De wijziging staat in de repository en wordt zoals gewoonlijk gepusht; controleer of de app naar het volume mag schrijven (WRITE VOLUME).",
       "git_sync_in_progress": "Er loopt al een synchronisatie. Wacht tot die klaar is en probeer het opnieuw.",
-      "git_sync_unavailable": "Kloon de Git-repository voordat u synchroniseert."
+      "git_sync_unavailable": "Kloon de Git-repository voordat u synchroniseert.",
+      "git_push_conflict": "De externe branch {{branch}} bevat wijzigingen die conflicteren met de lokale wijzigingen in {{files}}. Er is niets gepusht en de wijzigingen staan nog open. Los het conflict op in de externe repository en push daarna opnieuw.",
+      "git_push_rejected": "De externe repository heeft de push naar {{branch}} geweigerd. De wijzigingen staan nog open; controleer of de branch pushes van de app accepteert.",
+      "git_leftover_rebase_conflict": "Wijzigingen die tijdens een onderbroken rebase in de werkkopie zijn geschreven, conflicteren met {{branch}} in {{files}}. Er is niets gepusht; de wijzigingen blijven bewaard in de werkkopie en in de stash-commit {{snapshot}}. Los het conflict op in de werkkopie en push daarna opnieuw."
     },
     "removeTokenButton": "Opgeslagen token verwijderen"
   },
@@ -986,7 +990,14 @@
     "saveSuccess": "Workflowconfiguratie succesvol opgeslagen",
     "selectOption": "Selecteer een optie",
     "noParameters": "Geen configureerbare parameters voor deze workflow.",
-    "saveButton": "Configuratie Opslaan"
+    "saveButton": "Configuratie Opslaan",
+    "errorCodes": {
+      "jobs_config_stale": "Iemand anders heeft deze configuratie opgeslagen nadat u die opende, dus uw wijzigingen zijn niet opgeslagen. Sluit het dialoogvenster en open het opnieuw om de nieuwste versie te laden, en breng uw wijzigingen daarna opnieuw aan.",
+      "jobs_config_push_failed": "De geïnstalleerde job kon niet worden bijgewerkt met deze configuratie, dus het opslaan is ongedaan gemaakt. Probeer het opnieuw.",
+      "jobs_schedule_cron_invalid": "Het schema is geen geldige Quartz-cron-expressie. Gebruik 6 of 7 velden, bijvoorbeeld \"0 30 2 * * ?\". Er is niets opgeslagen.",
+      "jobs_schedule_cron_too_frequent": "Het schema wordt vaker dan eens per uur uitgevoerd. Het minimale interval is 1 uur. Er is niets opgeslagen.",
+      "jobs_run_as_unavailable": "De geïnstalleerde job kon niet worden bijgewerkt omdat de service principal van de app niet is geconfigureerd (DATABRICKS_CLIENT_ID). Het opslaan is ongedaan gemaakt."
+    }
   },
   "tags": {
     "enable": "Inschakelen",
@@ -1258,6 +1269,13 @@
       "dataAssetReview": "Asset-beoordelingen",
       "tag": "Tags",
       "dataDomain": "Datadomeinen"
+    },
+    "engine": {
+      "title": "Zoekengine",
+      "backend": "Backend (gevraagd / actief)",
+      "engine": "Engine (gevraagd / actief)",
+      "reason": "Reden voor terugval",
+      "lastProbe": "Laatste controle"
     }
   },
   "ontologyLibrary": {
@@ -1697,6 +1715,51 @@
       "saveError": "Kon niet opslaan",
       "clearTitleError": "Kon titel niet wissen",
       "clearError": "Kon niet wissen"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (groep)",
+    "description": "Benoemde ontvangers voor de NOTIFY-actie van compliancebeleid. Een beleid verwijst ernaar als recipient:'Naam'. Alleen leden van de toegestane rollen kunnen een ontvanger in hun beleid gebruiken; beheerders kunnen dat altijd.",
+    "add": "Ontvanger toevoegen",
+    "edit": "Ontvanger bewerken",
+    "delete": "Verwijderen",
+    "deleteConfirm": "Ontvanger '{{name}}' verwijderen? Beleid dat hem noemt, faalt bij de NOTIFY-actie.",
+    "dialogDescription": "Gebruikers, groepen en rollen die de melding ontvangen, en de rollen die deze ontvanger in hun beleid mogen noemen.",
+    "empty": "Nog geen ontvangers.",
+    "noAllowedRoles": "Alleen beheerders",
+    "saved": "Ontvanger opgeslagen",
+    "deleted": "Ontvanger verwijderd",
+    "saveFailed": "Ontvanger kon niet worden opgeslagen",
+    "columns": {
+      "name": "Naam",
+      "targets": "Meldt aan",
+      "allowedRoles": "Te gebruiken door",
+      "status": "Status"
+    },
+    "status": {
+      "active": "Actief",
+      "disabled": "Uitgeschakeld"
+    },
+    "fields": {
+      "name": "Naam",
+      "nameHint": "Gebruikt in regels als recipient:'Naam'. Geen komma's of aanhalingstekens.",
+      "namePlaceholder": "bijv. Data Stewards",
+      "description": "Beschrijving",
+      "principals": "Gebruikers en groepen",
+      "principalsPlaceholder": "Gebruikers of groepen toevoegen",
+      "roleTargets": "App-rollen om te informeren",
+      "allowedRoles": "Rollen die het mogen gebruiken",
+      "allowedRolesHint": "Leden van deze rollen kunnen deze ontvanger in hun compliancebeleid noemen. Beheerders kunnen dat altijd.",
+      "active": "Actief",
+      "activeHint": "Een uitgeschakelde ontvanger laat de NOTIFY-acties die hem noemen mislukken, met een reden."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Er bestaat al een ontvanger met deze naam",
+      "notification_recipient_name_invalid": "De naam mag niet leeg zijn en geen komma's, aanhalingstekens of besturingstekens bevatten",
+      "notification_recipient_target_invalid": "'{{target}}' kan geen doel zijn: doelen zijn e-mailadressen, groepen, rollen of de eigenaren van de entiteit",
+      "notification_recipient_role_unknown": "App-rol '{{role}}' bestaat niet",
+      "notification_recipient_in_use": "'{{recipient}}' wordt genoemd door compliancebeleidsregels ({{policyNames}}), dus hij kan niet worden verwijderd. Wijzig eerst die beleidsregels.",
+      "notification_recipient_rename_failed": "Het beleid '{{policy}}' noemt deze ontvanger, maar kan niet naar de nieuwe naam worden omgezet. Herstel of wijzig eerst dat beleid."
     }
   }
 }

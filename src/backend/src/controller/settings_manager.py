@@ -121,6 +121,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'semantic-models': FeatureAccessLevel.ADMIN,
         'term-mapping': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.ADMIN,
+        'access-policies': FeatureAccessLevel.ADMIN,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'estate-manager': FeatureAccessLevel.ADMIN,
         'master-data': FeatureAccessLevel.ADMIN,
@@ -146,6 +147,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'semantic-models': FeatureAccessLevel.READ_WRITE,
         'term-mapping': FeatureAccessLevel.READ_WRITE,
         'compliance': FeatureAccessLevel.READ_ONLY,
+        'access-policies': FeatureAccessLevel.READ_WRITE,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_WRITE,
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
@@ -184,6 +186,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'entitlements': FeatureAccessLevel.ADMIN,
         'entitlements-sync': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.READ_WRITE,
+        'access-policies': FeatureAccessLevel.ADMIN,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
@@ -2672,9 +2675,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._db.rollback()
             raise
 
-    def delete_app_role(self, role_id: str, user: Optional[str] = None) -> bool:
+    def delete_app_role(
+        self, role_id: str, user: Optional[str] = None, background_tasks: Optional[Any] = None,
+    ) -> bool:
         """Deletes an application role by ID; its Git file goes once the delete is
-        committed (``user``: who deletes it, for the delivery)."""
+        committed (``user``: who deletes it, for the delivery), in ``background_tasks``
+        when given."""
         try:
             role_db = self.app_role_repo.get(db=self._db, id=role_id)
             if not role_db:
@@ -2693,7 +2699,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             from src.controller.delivery_service import DeliveryChangeType
             self._queue_delivery(
                 entity=delivery_snapshot, change_type=DeliveryChangeType.ROLE_DELETE,
-                user=user, db=self._db,
+                user=user, db=self._db, background_tasks=background_tasks,
             )
             self._db.commit()
             logger.info(f"Successfully deleted role with ID: {role_id}")

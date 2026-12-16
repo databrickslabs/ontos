@@ -56,7 +56,9 @@ class DeliveryMixin:
         pass the ``_delivery_snapshot`` taken before the entity was removed, once
         the remove went through. With ``db`` it is delivered once ``db``'s
         transaction commits (dropped on a rollback), so nothing is removed from
-        Git for a delete that doesn't happen.
+        Git for a delete that doesn't happen; with ``background_tasks`` as well,
+        the commit hands it to them, so an ``async`` route doesn't run the Git
+        write on the event loop.
 
         Args:
             entity: The entity that was changed (DB model or dict)
@@ -113,6 +115,10 @@ class DeliveryMixin:
                 from src.common.after_commit import run_after_commit
 
                 def deliver_committed() -> None:
+                    if background_tasks is not None:
+                        # After the response (the route commits in the request)
+                        background_tasks.add_task(delivery_service.deliver, payload)
+                        return
                     result = delivery_service.deliver(payload)
                     logger.info("Delivered %s %s: %s", self.DELIVERY_ENTITY_TYPE, entity_id, result.all_success)
 

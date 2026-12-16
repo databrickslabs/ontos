@@ -113,7 +113,8 @@
     "schemaImporter": "Importateur de schémas",
     "dataProductTypes": "Types de produit de données",
     "certificationLevels": "Niveaux de certification",
-    "maturityLevels": "Niveaux de maturité"
+    "maturityLevels": "Niveaux de maturité",
+    "notificationRecipients": "Destinataires de notification"
   },
   "accessDenied": {
     "title": "Accès refusé",
@@ -299,7 +300,10 @@
       "git_volume_invalid": "Le paramètre de volume « {{value}} » ne désigne pas un volume Unity Catalog. Utilisez /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou un nom de volume avec le catalogue et le schéma définis dans les paramètres généraux.",
       "git_volume_sync_failed": "Impossible d'écrire {{path}} dans le volume. La modification est dans le dépôt et est poussée comme d'habitude ; vérifiez que l'app peut écrire dans le volume (WRITE VOLUME).",
       "git_sync_in_progress": "Une synchronisation est déjà en cours. Attendez qu'elle se termine, puis réessayez.",
-      "git_sync_unavailable": "Clonez le dépôt Git avant de synchroniser."
+      "git_sync_unavailable": "Clonez le dépôt Git avant de synchroniser.",
+      "git_push_conflict": "La branche distante {{branch}} contient des modifications en conflit avec les modifications locales de {{files}}. Rien n'a été poussé et les modifications sont toujours en attente. Résolvez le conflit dans le dépôt distant, puis poussez à nouveau.",
+      "git_push_rejected": "Le dépôt distant a refusé le push vers {{branch}}. Les modifications sont toujours en attente ; vérifiez que la branche accepte les pushs de l'application.",
+      "git_leftover_rebase_conflict": "Des modifications écrites dans la copie de travail pendant un rebase interrompu sont en conflit avec {{branch}} dans {{files}}. Rien n'a été poussé ; les modifications sont conservées dans la copie de travail et dans le commit de stash {{snapshot}}. Résolvez le conflit dans la copie de travail, puis poussez à nouveau."
     },
     "removeTokenButton": "Supprimer le jeton enregistré"
   },
@@ -968,7 +972,14 @@
     "saveSuccess": "Configuration du workflow enregistrée avec succès",
     "selectOption": "Sélectionner une option",
     "noParameters": "Aucun paramètre configurable pour ce workflow.",
-    "saveButton": "Enregistrer la configuration"
+    "saveButton": "Enregistrer la configuration",
+    "errorCodes": {
+      "jobs_config_stale": "Quelqu'un d'autre a enregistré cette configuration après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. Fermez puis rouvrez la boîte de dialogue pour charger la dernière version, puis refaites vos modifications.",
+      "jobs_config_push_failed": "Le job installé n'a pas pu être mis à jour avec cette configuration, l'enregistrement a donc été annulé. Réessayez.",
+      "jobs_schedule_cron_invalid": "La planification n'est pas une expression cron Quartz valide. Utilisez 6 ou 7 champs, par exemple \"0 30 2 * * ?\". Rien n'a été enregistré.",
+      "jobs_schedule_cron_too_frequent": "La planification s'exécute plus d'une fois par heure. L'intervalle minimal est de 1 heure. Rien n'a été enregistré.",
+      "jobs_run_as_unavailable": "Le job installé n'a pas pu être mis à jour, car le principal de service de l'application n'est pas configuré (DATABRICKS_CLIENT_ID). L'enregistrement a été annulé."
+    }
   },
   "tags": {
     "enable": "Activer",
@@ -1240,6 +1251,13 @@
       "dataAssetReview": "Révisions d'actifs",
       "tag": "Étiquettes",
       "dataDomain": "Domaines de données"
+    },
+    "engine": {
+      "title": "Moteur de recherche",
+      "backend": "Backend (demandé / actif)",
+      "engine": "Moteur (demandé / actif)",
+      "reason": "Raison du repli",
+      "lastProbe": "Dernière vérification"
     }
   },
   "ontologyLibrary": {
@@ -1679,6 +1697,51 @@
       "saveError": "Échec de l'enregistrement",
       "clearTitleError": "Échec de l'effacement du titre",
       "clearError": "Échec de l'effacement"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (groupe)",
+    "description": "Destinataires nommés pour l'action NOTIFY des politiques de conformité. Une politique le désigne par recipient:'Nom'. Seuls les membres des rôles autorisés peuvent utiliser un destinataire dans leurs politiques ; les administrateurs le peuvent toujours.",
+    "add": "Ajouter un destinataire",
+    "edit": "Modifier le destinataire",
+    "delete": "Supprimer",
+    "deleteConfirm": "Supprimer le destinataire '{{name}}' ? Les politiques qui le désignent échoueront à leur action NOTIFY.",
+    "dialogDescription": "Utilisateurs, groupes et rôles qui reçoivent la notification, et rôles autorisés à désigner ce destinataire dans leurs politiques.",
+    "empty": "Aucun destinataire pour l'instant.",
+    "noAllowedRoles": "Administrateurs uniquement",
+    "saved": "Destinataire enregistré",
+    "deleted": "Destinataire supprimé",
+    "saveFailed": "Impossible d'enregistrer le destinataire",
+    "columns": {
+      "name": "Nom",
+      "targets": "Notifie",
+      "allowedRoles": "Utilisable par",
+      "status": "Statut"
+    },
+    "status": {
+      "active": "Actif",
+      "disabled": "Désactivé"
+    },
+    "fields": {
+      "name": "Nom",
+      "nameHint": "Utilisé dans les règles comme recipient:'Nom'. Pas de virgules ni de guillemets.",
+      "namePlaceholder": "p. ex. Data Stewards",
+      "description": "Description",
+      "principals": "Utilisateurs et groupes",
+      "principalsPlaceholder": "Ajouter des utilisateurs ou des groupes",
+      "roleTargets": "Rôles de l'application à notifier",
+      "allowedRoles": "Rôles autorisés à l'utiliser",
+      "allowedRolesHint": "Les membres de ces rôles peuvent désigner ce destinataire dans leurs politiques de conformité. Les administrateurs le peuvent toujours.",
+      "active": "Actif",
+      "activeHint": "Un destinataire désactivé fait échouer, avec un motif, les actions NOTIFY qui le désignent."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Un destinataire portant ce nom existe déjà",
+      "notification_recipient_name_invalid": "Le nom ne doit pas être vide ni contenir de virgules, de guillemets ou de caractères de contrôle",
+      "notification_recipient_target_invalid": "'{{target}}' ne peut pas être une cible : les cibles sont des e-mails, groupes, rôles ou les propriétaires de l'entité",
+      "notification_recipient_role_unknown": "Le rôle d'application '{{role}}' n'existe pas",
+      "notification_recipient_in_use": "'{{recipient}}' est nommé par des politiques de conformité ({{policyNames}}), il ne peut donc pas être supprimé. Modifiez d'abord ces politiques.",
+      "notification_recipient_rename_failed": "La politique '{{policy}}' nomme ce destinataire, mais ne peut pas être modifiée pour utiliser le nouveau nom. Corrigez ou modifiez d'abord cette politique."
     }
   }
 }

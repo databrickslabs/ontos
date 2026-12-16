@@ -88,6 +88,7 @@ def readable_product_ids(db, ids: List[str], user, notifications_manager=None) -
         if rule.caller_owns_product(
             db, row, caller_email=user.email, caller_groups=user.groups or [],
             caller_team_ids=team_ids, caller_project_ids=project_ids,
+            caller_username=getattr(user, "username", None),
         ):
             readable.add(str(row.id))
         else:
@@ -107,6 +108,7 @@ def readable_contract_ids(db, ids: List[str], user, contracts_manager) -> Set[st
     kept = contracts_manager.readable_contracts(
         db, rows, is_admin=False, caller_email=user.email,
         caller_team_ids=_team_ids(db, user),
+        caller_username=getattr(user, "username", None),
     )
     return {str(c.id) for c in kept}
 

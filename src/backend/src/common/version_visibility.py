@@ -69,7 +69,48 @@ def is_admin_only_status(row: Any, db: Any = None) -> bool:
     return _category(row, db) in _ADMIN_ONLY_CATEGORIES
 
 
-def not_others_personal_draft(model: Any, user_email: Optional[str], db: Any = None) -> Any:
+def caller_identities(*values: Optional[str]) -> Set[str]:
+    """The caller's username and email, trimmed and lower-cased (empty ones left out).
+
+    Shared by contracts and products: the routes stamp ``draft_owner_id`` with
+    the username and the assistant tools with the email, so neither alone
+    identifies a draft's owner once the two differ (a service principal, or
+    local mock mode).
+    """
+    return {str(v).strip().lower() for v in values if v and str(v).strip()}
+
+
+def owns_draft(row: Any, identities: Set[str]) -> bool:
+    """Whether ``row``'s ``draft_owner_id`` is one of the caller's ``identities``.
+
+    ``identities`` is :func:`caller_identities`.
+    """
+    owner = getattr(row, "draft_owner_id", None)
+    return bool(owner and identities and str(owner).strip().lower() in identities)
+
+
+def identity_clause(column: Any, identities: Set[str]) -> Any:
+    """SQL: ``column`` holds one of the caller's ``identities`` (:func:`caller_identities`),
+    trimmed and case-insensitive; false with no identity.
+
+    Used for every column stamped with the caller's username or email: a
+    ``draft_owner_id`` (:func:`draft_owner_clause`) or a product subscriber.
+    """
+    from sqlalchemy import false, func
+
+    if not identities:
+        return false()
+    return func.lower(func.trim(column)).in_(sorted(identities))
+
+
+# SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)
+draft_owner_clause = identity_clause
+
+
+def not_others_personal_draft(
+    model: Any, user_email: Optional[str], db: Any = None,
+    *, identities: Optional[Set[str]] = None,
+) -> Any:
     """SQL filter: drop another user's personal draft, keep every other row.
 
     A personal draft (tier 1) is a row in its group's first stage (``draft``) with a
@@ -78,16 +119,23 @@ def not_others_personal_draft(model: Any, user_email: Optional[str], db: Any = N
     another user's ``draft_owner_id`` is published and visible to everyone.
     ``model`` is a mapped class with ``status`` and ``draft_owner_id``; ``db``
     loads the lifecycle stage groups first (their first stages).
+
+    The owner is ``user_email``, or, when ``identities`` is given
+    (:func:`caller_identities`), any of those (:func:`draft_owner_clause`).
     """
     from sqlalchemy import not_, or_
 
     from src.controller.lifecycle_service import lifecycle_service
 
+    if identities is not None:
+        owner = draft_owner_clause(model.draft_owner_id, identities)
+    else:
+        owner = model.draft_owner_id == user_email
     # Personal drafts are in their own group's first stage (``draft`` by default)
     entity_type = _ENTITY_TYPES_BY_TABLE.get(getattr(model, "__tablename__", ""), "data_product")
     return or_(
         model.draft_owner_id.is_(None),
-        model.draft_owner_id == user_email,
+        owner,
         not_(lifecycle_service.first_stage_filter(model, entity_type, db)),
     )
 

@@ -18,6 +18,7 @@ from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.api_errors import CodedValueError, VersioningRequiredError
 from src.common.notification_i18n import notification_i18n_data
+from src.common.product_read_rule import caller_identities, owns_draft
 
 SOURCE_ID_PROPERTY = "sourceId"
 # Reserved id round-trip keys (#853). ontosOriginalId folds in the legacy sourceId
@@ -194,7 +195,7 @@ from src.models.data_products import (
 )
 from src.models.assets import public_properties
 from src.models.import_results import (
-    BatchImportResult, ImportDeliveryResult, ImportItemResult,
+    BatchImportResult, ImportDeliveryResult, ImportItemResult, UnparseableImportFile,
 )
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
@@ -737,6 +738,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         caller_team_ids: Optional[List[str]] = None,
         caller_project_ids: Optional[List[str]] = None,
         include_history: bool = False,
+        caller_username: Optional[str] = None,
     ) -> List[DataProductApi]:
         """List ODPS v1.0.0 data products.
 
@@ -758,6 +760,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             project_id: Optional project ID to filter by (ignored if is_admin=True)
             is_admin: If True, return all products regardless of scope
             caller_email: Caller email — matched against ``draft_owner_id``
+            caller_username: Caller username — matched with the email against
+                ``draft_owner_id``, trimmed and case-insensitive
             caller_team_ids: Caller team memberships — matched against ``owner_team_id``
             caller_project_ids: Caller's accessible projects — matched against ``project_id``
 
@@ -772,6 +776,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 caller_email=caller_email,
                 caller_team_ids=caller_team_ids,
                 caller_project_ids=caller_project_ids,
+                caller_username=caller_username,
             )
 
             # Role-aware visibility collapse (PRD #442). Elevation for
@@ -784,20 +789,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 is_admin_only_status,
                 is_visible_consumer,
             )
-            # Import here to avoid widening the module-level import graph;
-            # this branch only fires during list_products which is also
-            # the only place we need the subscription join.
-            from src.db_models.data_products import DataProductSubscriptionDb
-
             elevated_families: Set[str] = set()
             if not is_admin:
                 team_set = set(caller_team_ids or [])
                 project_set = set(caller_project_ids or [])
+                identities = caller_identities(caller_email, caller_username)
                 for p in products_db:
                     fid = getattr(p, "version_family_id", None) or p.id
                     if fid in elevated_families:
                         continue
-                    if caller_email and p.draft_owner_id == caller_email:
+                    if owns_draft(p, identities):
                         elevated_families.add(fid)
                         continue
                     if p.owner_team_id and p.owner_team_id in team_set:
@@ -809,19 +810,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 # subscribed product ids, then map back to families. The
                 # query is bounded by the set we already loaded so this
                 # stays O(rows_loaded) regardless of total subscriptions.
-                if caller_email:
+                # The caller is the username or the email (#2084).
+                if identities:
                     try:
                         product_ids = [p.id for p in products_db]
                         if product_ids:
-                            subs = (
-                                self._db.query(DataProductSubscriptionDb.product_id)
-                                .filter(
-                                    DataProductSubscriptionDb.subscriber_email == caller_email,
-                                    DataProductSubscriptionDb.product_id.in_(product_ids),
-                                )
-                                .all()
+                            subbed_pids = subscription_repo.subscribed_product_ids(
+                                self._db,
+                                product_ids=product_ids,
+                                subscriber_identities=identities,
                             )
-                            subbed_pids = {row.product_id for row in subs}
                             for p in products_db:
                                 if p.id in subbed_pids:
                                     fid = getattr(p, "version_family_id", None) or p.id
@@ -880,12 +878,23 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 if port_contract_ids else {}
             )
 
+            # Only names are needed here; loading TeamDb also loads its members.
+            owner_team_names = {}
+            owner_team_ids = {p.owner_team_id for p in products_db if p.owner_team_id}
+            if owner_team_ids:
+                try:
+                    with self._db.begin_nested():
+                        owner_team_names = team_repo.get_names_by_ids(self._db, ids=owner_team_ids)
+                except SQLAlchemyError:
+                    logger.debug("Could not batch-resolve owner team names", exc_info=True)
+
             products_with_tags = []
             for product_db in products_db:
                 product_with_tags = self._load_product_with_tags(
                     product_db,
                     preloaded_domains=domains_map.get(str(product_db.id), []),
                     preloaded_contracts=contracts_map,
+                    preloaded_owner_team_names=owner_team_names,
                 )
                 fid = getattr(product_db, "version_family_id", None) or product_db.id
                 # Only emit a count on the collapsed view; on the expanded
@@ -1105,6 +1114,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         db: Optional[Session] = None,
         caller_team_ids: Optional[List[str]] = None,
         is_feature_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> None:
         """Raise ``PermissionError`` unless the caller may edit ``product_db``.
 
@@ -1150,11 +1160,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if product_db.owner_team_id in caller_team_ids:
                 authorized = True
 
-        # 3. Creator / single-user ownership (drafts AND non-drafts).
-        #    Case-insensitive email match — emails are not case-sensitive.
-        if not authorized and product_db.draft_owner_id and user_email:
-            if product_db.draft_owner_id.lower() == user_email.lower():
-                authorized = True
+        # 3. Creator / single-user ownership (drafts AND non-drafts): the
+        #    email or the username, trimmed and case-insensitive (the routes
+        #    stamp the username, the assistant tools the email).
+        if not authorized and owns_draft(product_db, caller_identities(user_email, user_username)):
+            authorized = True
 
         if not authorized:
             logger.warning(
@@ -1180,6 +1190,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         is_feature_admin: bool = False,
         force_update: bool = False,
         user_is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> Optional[DataProductApi]:
         """
         Update a data product with ownership-scope authorization.
@@ -1193,7 +1204,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
           2. Team ownership — ``existing_product_db.owner_team_id`` is in the
              caller's ``caller_team_ids``.
           3. Creator / single-user ownership — ``existing_product_db.draft_owner_id``
-             matches ``user_email``. This serves drafts AND non-drafts: a user
+             matches ``user_email`` or ``user_username``. This serves drafts AND non-drafts: a user
              who created a product and never assigned it to a team still owns
              it.
 
@@ -1241,6 +1252,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 db=db_session,
                 caller_team_ids=caller_team_ids,
                 is_feature_admin=is_feature_admin,
+                user_username=user_username,
             )
 
             # Perform update (validation happens inside update_product)
@@ -1268,6 +1280,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         user: Optional[str] = None,
         db: Optional[Session] = None,
         workflow_user: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
     ) -> bool:
         """Delete an ODPS v1.0.0 data product.
 
@@ -1298,7 +1311,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             delivery_snapshot = self._delivery_snapshot(product_db)
 
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
-            remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client)
+            removed = remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client,
+                                         user=user)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)
 
             if deleted_obj:
@@ -1306,7 +1320,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 from src.controller.delivery_service import DeliveryChangeType
                 self._queue_delivery(
                     entity=delivery_snapshot, change_type=DeliveryChangeType.PRODUCT_DELETE,
-                    user=user, db=self._db,
+                    user=user, db=self._db, background_tasks=background_tasks,
                 )
 
                 # Log to change log for timeline
@@ -1321,6 +1335,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         details={
                             "name": product_name,
                             "summary": f"Product '{product_name}' deleted" + (f" by {user}" if user else ""),
+                            "removed": removed,
                         },
                     )
                 except Exception as log_err:
@@ -2537,9 +2552,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             else:
                 raise ValueError(f"Unsupported file type: {filename}. Must be .yaml, .yml, or .json")
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML format: {e}")
+            raise UnparseableImportFile(f"Invalid YAML format: {e}")
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON format: {e}")
+            raise UnparseableImportFile(f"Invalid JSON format: {e}")
+        except UnicodeDecodeError as e:  # json.loads of bytes that aren't UTF-8
+            raise UnparseableImportFile(f"Invalid text encoding: {e}")
 
         if isinstance(data, dict):
             return [data]
@@ -2608,7 +2625,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self._ensure_default_tag_namespace(parsed_files, user)
         index = 0
         for filename, data_list, parse_error in parsed_files:
+            if isinstance(parse_error, UnparseableImportFile):
+                # The parser's text stays in the log: it can't be translated
+                logger.warning(
+                    "Could not parse uploaded product file %s: %s", filename, parse_error,
+                )
+                result.add(ImportItemResult(
+                    index=index, source_file=filename, status="failed",
+                    message="Could not parse file.", code="file_unparseable",
+                ))
+                index += 1
+                continue
             if parse_error is not None:
+                # The app's own refusal (file type, top-level shape)
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message=str(parse_error),
@@ -2622,6 +2651,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="File contained no data product entities",
+                    code="file_empty", params={"expectedKind": "DataProduct"},
                 ))
                 index += 1
                 continue
@@ -2631,7 +2661,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 if not isinstance(product_data, dict):
                     result.add(ImportItemResult(
                         index=index, source_file=filename, status="failed",
-                        message="Entity is not an object/mapping",
+                        message="Entity is not an object/mapping", code="entity_not_mapping",
                     ))
                     index += 1
                     continue
@@ -2647,14 +2677,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                             "(kind: DataContract), not a Data Product. "
                             "Import it from the Data Contracts page."
                         )
+                        skip_code = {"code": "wrong_entity_kind", "params": {"kind": "DataContract"}}
                     else:
                         skip_msg = (
                             "Skipped: not a recognizable ODPS Data Product "
                             "(expected kind: DataProduct or product ports)."
                         )
+                        skip_code = {"code": "not_recognized", "params": {"expectedKind": "DataProduct"}}
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         name=product_data.get('name'), status="skipped", message=skip_msg,
+                        **skip_code,
                     ))
                     index += 1
                     continue
@@ -2672,13 +2705,14 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             entity_id=canon_source, name=product_data.get('name'), status="skipped",
-                            message="already present (same id)",
+                            message="already present (same id)", code="duplicate_id",
                         ))
                     else:
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             status="skipped",
                             message="Supplied id cannot be adopted (import toggles or an existing entity prevent it).",
+                            code="id_not_adoptable",
                         ))
                     index += 1
                     continue
@@ -2756,6 +2790,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         index=index, source_file=filename, source_id=source_id,
                         name=product_data.get('name'), status="failed",
                         message="Could not import this data product. See server logs for details.",
+                        code="import_failed", params={"expectedKind": "DataProduct"},
                     ))
                 index += 1
 
@@ -2858,6 +2893,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         *,
         user_email: Optional[str] = None,
         is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> List["DataProductDb"]:
         """Get every visible version of a product's family, newest first.
 
@@ -2869,6 +2905,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             product_id: Any product ID in the family.
             user_email: Caller email (personal-draft owner check).
             is_admin: If True, bypasses the personal-draft filter.
+            user_username: Caller username; with the email, a draft owned by
+                either (trimmed, case-insensitive) is the caller's.
 
         Returns:
             List of DataProductDb rows ordered by created_at DESC.
@@ -2885,6 +2923,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             family_id=family_id,
             user_email=user_email,
             is_admin=is_admin,
+            user_identities=caller_identities(user_email, user_username),
         )
 
     # ==================== Versioned Editing Methods ====================
@@ -3254,7 +3293,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         draft_id: str,
         new_version: str,
         change_summary: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> DataProductApi:
         """Commit a personal draft to team/project visibility (tier 2).
         
@@ -3268,6 +3308,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             new_version: Final version string (e.g., "1.1.0")
             change_summary: Summary of changes made
             current_user: Username committing the draft
+            caller_email: The same user's email; a draft stamped with either
+                (trimmed, case-insensitive) is theirs
             
         Returns:
             The committed product
@@ -3285,7 +3327,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         draft = data_product_repo.get(db, id=draft_id)
         if not draft:
             raise ValueError("Draft product not found")
-        if draft.draft_owner_id != current_user:
+        if not owns_draft(draft, caller_identities(current_user, caller_email)):
             raise PermissionError("Not owner of this draft")
         
         try:
@@ -3312,7 +3354,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         db: Session,
         draft_id: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> bool:
         """Discard (delete) a personal draft.
         
@@ -3320,6 +3363,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             db: Database session
             draft_id: ID of the personal draft to discard
             current_user: Username discarding the draft
+            caller_email: The same user's email; a draft stamped with either
+                (trimmed, case-insensitive) is theirs
             
         Returns:
             True if successfully discarded
@@ -3331,12 +3376,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         draft = data_product_repo.get(db, id=draft_id)
         if not draft:
             raise ValueError("Draft product not found")
-        if draft.draft_owner_id != current_user:
+        if not owns_draft(draft, caller_identities(current_user, caller_email)):
             raise PermissionError("Not owner of this draft")
         
         try:
             entity_domain_repo.remove_all_for_entity(db, entity_type="data_product", entity_id=draft_id)
-            remove_entity_data(db, entity_type="data_product", entity_id=draft_id, ws=self._ws_client)
+            remove_entity_data(db, entity_type="data_product", entity_id=draft_id, ws=self._ws_client,
+                               user=current_user)
             data_product_repo.remove(db, id=draft_id)
             db.commit()
             logger.info(f"Discarded personal draft {draft_id}")
@@ -3979,7 +4025,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         except Exception as e:
             logger.error(f"Failed to assign tags to ODPS product {product_id}: {e}", exc_info=True)
 
-    def _load_product_with_tags(self, db_obj, db: Optional[Session] = None, preloaded_domains=None, preloaded_contracts: Optional[Dict[str, Any]] = None) -> DataProductApi:
+    def _load_product_with_tags(
+        self, db_obj, db: Optional[Session] = None, preloaded_domains=None,
+        preloaded_contracts: Optional[Dict[str, Any]] = None,
+        preloaded_owner_team_names: Optional[Dict[str, str]] = None,
+    ) -> DataProductApi:
         """Helper to load an ODPS data product with its associated tags.
 
         ``db`` must be the caller's request session on write paths (create/update) so the
@@ -3988,6 +4038,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
         ``preloaded_domains`` is forwarded to ``_attach_domains`` so batch list callers
         can supply pre-fetched domains and avoid a per-row lookup (N+1).
+
+        ``preloaded_owner_team_names`` suppresses per-row team/member loads, including
+        for missing teams when the supplied map is empty. None retains single reads.
         """
         try:
             product_api = self._attach_domains(
@@ -4013,8 +4066,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if product_api.owner_team_id:
                 try:
                     from uuid import UUID
-                    owner_team = team_repo.get(self._db, id=UUID(product_api.owner_team_id))
-                    product_api.owner_team_name = owner_team.name if owner_team else None
+                    owner_team_id = UUID(product_api.owner_team_id)
+                    if preloaded_owner_team_names is not None:
+                        product_api.owner_team_name = preloaded_owner_team_names.get(str(owner_team_id))
+                    else:
+                        owner_team = team_repo.get(self._db, id=owner_team_id)
+                        product_api.owner_team_name = owner_team.name if owner_team else None
                 except Exception as e:
                     logger.debug(f"Could not resolve owner_team: {e}")
 
@@ -4096,7 +4153,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             return False
 
         try:
-            return self._entity_tag_repo.remove_tag_from_entity(
+            removed = self._entity_tag_repo.remove_tag_from_entity(
                 db=self._db,
                 tag_id=tag_id,
                 entity_id=product_id,
@@ -4105,6 +4162,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         except Exception as e:
             logger.error(f"Failed to remove tag {tag_id} from ODPS product {product_id}: {e}")
             return False
+        if removed:
+            # Tags are indexed, so drop the removed one from search too.
+            try:
+                product = self.get_product(product_id)
+                if product:
+                    self._update_search_index(product)
+            except Exception as e:  # the tag is gone either way; the next reconcile catches up
+                logger.warning(
+                    f"Search reindex after removing tag {tag_id} from {product_id} failed: {e}"
+                )
+        return removed
 
     def get_product_tags(self, product_id: str) -> List[Dict[str, Any]]:
         """Public method to get all tags assigned to an ODPS data product."""
@@ -4300,6 +4368,15 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             logger.error(f"Error fetching ODPS products by contract {contract_id}: {e}")
             raise
 
+    @staticmethod
+    def contract_ids_of(product) -> List[str]:
+        """The distinct contract IDs on ``product``'s output ports, in port order."""
+        contract_ids: List[str] = []
+        for port in product.outputPorts or []:
+            if port.contractId and port.contractId not in contract_ids:
+                contract_ids.append(port.contractId)
+        return contract_ids
+
     def get_contracts_for_product(self, product_id: str) -> List[str]:
         """
         Get all Data Contract IDs associated with an ODPS Data Product's output ports.
@@ -4317,11 +4394,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if not product:
                 raise ValueError(f"Product with ID {product_id} not found")
 
-            contract_ids = []
-            if product.outputPorts:
-                for port in product.outputPorts:
-                    if port.contractId and port.contractId not in contract_ids:
-                        contract_ids.append(port.contractId)
+            contract_ids = self.contract_ids_of(product)
 
             logger.info(f"Found {len(contract_ids)} contracts for ODPS product {product_id}")
             return contract_ids
@@ -5007,14 +5080,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscriber_email: str,
         reason: Optional[str] = None,
         on_behalf_of: Optional[OnBehalfOf] = None,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Subscribe a user to a data product.
 
         Args:
             product_id: ID of the product to subscribe to
-            subscriber_email: Email of the subscriber
+            subscriber_email: The identity stamped on a new subscription (the
+                routes pass the username, the agreement wizard the email)
             reason: Optional reason for subscribing
             on_behalf_of: Optional principal that the subscription is for
                 (). When set, ``type`` ∈ {user, group,
@@ -5022,6 +5097,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 workspace SCIM directory for non-user types. ``user`` accepts
                 arbitrary strings to cover new hires not yet indexed.
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email);
+                an existing subscription stamped with any of them, trimmed and
+                case-insensitive, is the caller's (#2084)
 
         Returns:
             SubscriptionResponse with subscription details
@@ -5081,7 +5159,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             existing = subscription_repo.get_by_product_and_user(
                 db_session,
                 product_id=product_id,
-                subscriber_email=subscriber_email
+                subscriber_email=subscriber_email,
+                subscriber_identities=subscriber_identities,
             )
 
             if existing:
@@ -5311,15 +5390,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         subscriber_email: str,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Unsubscribe a user from a data product.
         
         Args:
             product_id: ID of the product to unsubscribe from
-            subscriber_email: Email of the subscriber
+            subscriber_email: The caller's identity (the routes pass the username)
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email);
+                every subscription row stamped with any of them is removed
             
         Returns:
             SubscriptionResponse indicating unsubscribed
@@ -5331,16 +5413,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             deleted = subscription_repo.delete_by_product_and_user(
                 db_session,
                 product_id=product_id,
-                subscriber_email=subscriber_email
+                subscriber_email=subscriber_email,
+                subscriber_identities=subscriber_identities,
             )
             
             if deleted:
                 # Log to change log for audit
+                # The stamps removed: the caller's username and/or email rows
                 self._log_subscription_change(
                     db_session,
                     product_id=product_id,
                     subscriber_email=subscriber_email,
-                    action="UNSUBSCRIBE"
+                    action="UNSUBSCRIBE",
+                    removed_subscriptions=list(deleted) if isinstance(deleted, list) else None,
                 )
                 db_session.commit()
                 logger.info(f"User {subscriber_email} unsubscribed from product {product_id}")
@@ -5369,15 +5454,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         subscriber_email: str,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Check if a user is subscribed to a product.
         
         Args:
             product_id: ID of the product
-            subscriber_email: Email of the user
+            subscriber_email: The caller's identity (the routes pass the username)
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email)
             
         Returns:
             SubscriptionResponse with subscription status
@@ -5387,7 +5474,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscription = subscription_repo.get_by_product_and_user(
             db_session,
             product_id=product_id,
-            subscriber_email=subscriber_email
+            subscriber_email=subscriber_email,
+            subscriber_identities=subscriber_identities,
         )
         
         if subscription:
@@ -5451,16 +5539,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscriber_email: str,
         skip: int = 0,
         limit: Optional[int] = None,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> List[DataProductApi]:
         """
         Get all products a user is subscribed to.
         
         Args:
-            subscriber_email: Email of the subscriber
+            subscriber_email: The caller's identity (the routes pass the username)
             skip: Number of records to skip
             limit: Maximum number of records to return
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email)
             
         Returns:
             List of DataProduct API models the user is subscribed to
@@ -5471,7 +5561,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Get product IDs the user is subscribed to
         product_ids = subscription_repo.get_product_ids_for_user(
             db_session,
-            subscriber_email=subscriber_email
+            subscriber_email=subscriber_email,
+            subscriber_identities=subscriber_identities,
         )
         
         if not product_ids:
@@ -5710,7 +5801,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         product_id: str,
         subscriber_email: str,
         action: str,
-        reason: Optional[str] = None
+        reason: Optional[str] = None,
+        removed_subscriptions: Optional[List[str]] = None,
     ) -> None:
         """
         Log subscription changes to the change log for audit purposes.
@@ -5721,6 +5813,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             subscriber_email: Email of the subscriber
             action: Action type (SUBSCRIBE or UNSUBSCRIBE)
             reason: Optional reason for the action
+            removed_subscriptions: On unsubscribe, the stamps of the rows removed
         """
         try:
             from src.controller.change_log_manager import change_log_manager
@@ -5733,6 +5826,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             }
             if reason:
                 details["reason"] = reason
+            if removed_subscriptions:
+                details["removed_subscriptions"] = removed_subscriptions
             
             change_log_manager.log_change(
                 db,

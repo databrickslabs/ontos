@@ -403,7 +403,10 @@
     "rolePlaceholder": "Selecione um papel...",
     "assignedSuccess": "Proprietário atribuído com sucesso.",
     "errorAssigning": "Erro ao atribuir proprietário",
-    "ownerUserAria": "Usuário proprietário"
+    "ownerUserAria": "Usuário proprietário",
+    "errors": {
+      "business_role_inactive": "A função de negócio '{{role}}' está obsoleta. Escolha uma função ativa."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Nenhum papel de negócio configurado. Peça a um administrador para criar um.",
@@ -832,6 +835,7 @@
       "replacement_is_self": "Uma entidade não pode ser o seu próprio substituto.",
       "replacement_not_found": "O substituto {{replacementId}} não foi encontrado.",
       "replacement_retired": "O substituto {{replacementId}} está aposentado.",
+      "replacement_not_active": "O substituto {{replacementId}} não está aprovado nem ativo.",
       "replacement_deprecated": "O substituto {{replacementId}} está obsoleto.",
       "replacement_deprecated_replaced": "O substituto {{replacementId}} está obsoleto; ele é substituído por {{replacedBy}}.",
       "replacement_leads_back": "O substituto {{replacementId}} leva de volta a esta entidade: {{chain}}."
@@ -844,12 +848,41 @@
       "imported_replacement_leads_back": "O substituto {{replacementId}} leva de volta a esta entidade ({{chain}}), então não foi vinculado.",
       "imported_status_mapped": "'{{status}}' não é um status do ciclo de vida, então foi importado como '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' é um nome de status antigo, então foi importado como '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' não é mais um status, então foi importado como '{{mappedTo}}'. A certificação não é importada: certifique a entidade no Ontos."
+      "imported_certified_as_active": "'{{status}}' não é mais um status, então foi importado como '{{mappedTo}}'. A certificação não é importada: certifique a entidade no Ontos.",
+      "imported_lifecycle_group_unknown": "O ciclo de vida “{{group}}” não existe aqui, então foi importado em “{{mappedTo}}”."
     },
     "notice": {
       "deprecated": "Obsoleto",
       "retired": "Aposentado",
       "noReason": "Nenhum motivo registrado"
+    }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Não foi possível importar este produto de dados. Os logs do servidor têm os detalhes.",
+      "DataContract": "Não foi possível importar este contrato. Os logs do servidor têm os detalhes."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Ignorado: este é um contrato de dados ODCS, não um produto de dados. Importe-o na página Contratos de dados.",
+      "DataProduct": "Ignorado: este é um produto de dados ODPS, não um contrato de dados. Importe-o na página Produtos de dados."
+    },
+    "not_recognized": {
+      "DataProduct": "Ignorado: não é um produto de dados ODPS reconhecível (esperado: kind DataProduct ou portas de produto).",
+      "DataContract": "Ignorado: não é um contrato de dados ODCS reconhecível (esperado: kind DataContract ou um esquema de contrato)."
+    },
+    "file_empty": {
+      "DataProduct": "O arquivo não contém produtos de dados.",
+      "DataContract": "O arquivo não contém contratos."
+    },
+    "duplicate_id": "Ignorado: já existe (mesmo id).",
+    "id_not_adoptable": "Ignorado: o id do arquivo não pode ser usado (as opções de importação ou uma entidade existente impedem isso).",
+    "entity_not_mapping": "Não importado: a entrada não é um objeto.",
+    "file_unparseable": "Não foi possível analisar o arquivo. Os logs do servidor têm os detalhes.",
+    "file_not_utf8": "O arquivo não é texto UTF-8 válido (esperado um arquivo ODCS .yaml, .yml ou .json).",
+    "status": {
+      "created": "Criado",
+      "skipped": "Ignorado",
+      "failed": "Falhou"
     }
   }
 }

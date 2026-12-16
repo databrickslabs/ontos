@@ -9,7 +9,7 @@ from src.common import odrl
 from src.controller import access_agreements
 from src.controller.access_agreements import AgreementService, entity_targets
 from src.controller.access_grants_manager import AccessGrantsManager
-from src.controller.access_policies_manager import AccessPoliciesManager
+from src.controller.access_policies_manager import AccessPoliciesManager, AccessPolicyError
 from src.controller.access_policy_releases_manager import PolicyReleaseManager
 from src.controller.delivery_service import DeliveryMode, DeliveryService
 from src.db_models.access_grants import AccessGrantRequestDb
@@ -756,6 +756,107 @@ def test_a_partial_direct_failure_flags_only_what_ontos_does_not_track(product, 
     svc.retire_for_grant(db_session, other.id, ADMIN, "revoked")
     assert rm.require(db_session, rel.id).status == "discarded"
     assert not [c for c in _timeline(db_session, approved_only.id) if c.startswith("Cleanup needed")]
+
+
+def test_a_delivered_provision_is_discarded_with_a_cleanup_note_when_its_agreement_ends(product, db_session: Session):
+    """#1193 review: a Manual / Indirect provision was delivered (awaiting confirmation) and its grant then ended.
+    It may already be applied in UC, so it is discarded (not left open to be confirmed), and the Agreement's
+    timeline tells an admin to check and remove what the runbook applied."""
+    from src.controller.access_policy_releases_manager import R_DELIVERED
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    rel = svc.prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
+    rel.status = R_DELIVERED  # what deliver records for a Manual / Indirect release awaiting confirmation
+    db_session.flush()
+
+    svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    assert rm.require(db_session, rel.id).status == "discarded"
+    [note] = [c for c in _timeline(db_session, agreement.id) if c.startswith("Cleanup needed")]
+    assert "may already be applied" in note and "remove" in note
+    assert "SELECT on table main.sales.orders to ana@example.com" in note
+    assert "USE_CATALOG on catalog main to ana@example.com" in note
+
+
+def test_a_delivered_provision_cannot_be_confirmed_after_its_agreement_ended(product, db_session: Session):
+    """The reviewer's scenario: the provision is delivered, its grant is revoked (the ledger is empty, so the
+    revocation is None), then an admin confirms it. Confirming must not put the retired Agreement's grants into
+    the ledger."""
+    from src.controller.access_policy_releases_manager import R_DELIVERED
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    rel = svc.prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
+    rel.status = R_DELIVERED
+    db_session.flush()
+
+    svc.retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, rel.id, ADMIN)
+    assert e.value.status_code == 409
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.status == "active").count() == 0
+
+
+def test_a_confirm_on_a_retired_agreement_is_refused_even_if_the_release_were_still_delivered(product, db_session: Session):
+    """confirm_applied checks the Agreement itself, not only the discard: a delivered provision whose Agreement is
+    retired (and not discarded) is refused."""
+    from src.controller.access_policy_releases_manager import R_DELIVERED
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    rel = svc.prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
+    rel.status = R_DELIVERED
+    agreement.status = "retired"
+    db_session.flush()
+
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, rel.id, ADMIN)
+    assert e.value.status_code == 409
+    assert rm.require(db_session, rel.id).status == R_DELIVERED
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.status == "active").count() == 0
+
+
+def test_a_failed_provision_is_not_delivered_after_its_agreement_ended(product, db_session: Session):
+    from src.controller.access_policy_releases_manager import R_FAILED
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    rel = svc.prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
+    rel.status = R_FAILED
+    agreement.status = "retired"
+    db_session.flush()
+
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, rel.id, ADMIN, _delivery(grants))
+    assert e.value.status_code == 409
+    assert grants.calls == []
+
+
+def test_a_live_agreement_provision_is_delivered_and_confirmed(product, db_session: Session):
+    from src.controller.access_policy_releases_manager import R_APPLIED, R_DELIVERED
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    svc = AgreementService(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    rel = svc.prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
+    grants = FakeGrants()
+    rm.deliver(db_session, rel.id, ADMIN, _delivery(grants))
+    assert grants.calls  # the live Agreement's grants went out
+    rel.status = R_DELIVERED  # the Manual / Indirect path: awaiting confirmation
+    db_session.flush()
+    assert rm.confirm_applied(db_session, rel.id, ADMIN).status == R_APPLIED
 
 
 def test_publishing_a_port_through_a_product_update_extends_the_agreement(db_session: Session):

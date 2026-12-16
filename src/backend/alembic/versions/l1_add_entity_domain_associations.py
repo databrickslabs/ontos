@@ -34,7 +34,7 @@ TABLE = "entity_domain_associations"
 
 def _table_exists(conn, name: str) -> bool:
     return conn.execute(
-        sa.text("SELECT 1 FROM information_schema.tables WHERE table_name = :n"),
+        sa.text("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = :n"),
         {"n": name},
     ).scalar() is not None
 
@@ -43,7 +43,7 @@ def _column_exists(conn, table: str, column: str) -> bool:
     return conn.execute(
         sa.text(
             "SELECT 1 FROM information_schema.columns "
-            "WHERE table_name = :t AND column_name = :c"
+            "WHERE table_schema = current_schema() AND table_name = :t AND column_name = :c"
         ),
         {"t": table, "c": column},
     ).scalar() is not None

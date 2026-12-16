@@ -89,6 +89,8 @@ interface WorkflowApprovalResponseDialogProps {
 const SKIP_KEYS = new Set([
   'can_clarify', 'entity_id', 'entity_type', 'underlying_entity_id', 'underlying_entity_type',
   'request_id', 'workspace_id', 'execution_id', 'workflow_id',
+  // The name the requester gave a proxied entity: only for texts to the requester
+  'requester_entity_name',
   // Shown as the raw JSON block under "Details", not as a row
   'full_payload',
 ]);
@@ -107,30 +109,47 @@ export function withReplacementName(fullPayload: Record<string, unknown>): Recor
 }
 
 /**
- * Request fields that only identify what the summary already names (an entity's
- * id, a repeat of the resource's name): behind "Details". A replacement is
- * decision-relevant, also when only its id came along.
+ * Request fields that only identify what the summary already names: behind
+ * "Details". An id goes there when its name came along (``project_id`` next to
+ * ``project_name``), or it names the resource or the workflow; a bare ``name``
+ * when it repeats the resource's. A replacement is decision-relevant, also by id.
  */
 const LOW_VALUE_PAYLOAD_KEYS = new Set([
-  'product_name', 'contract_name', 'name', 'requester',
-  // The workflow step's own settings
-  'timeout_days',
+  'product_name', 'contract_name', 'requester',
+  // The workflow step's own settings and bookkeeping
+  'timeout_days', 'overdue_since',
 ]);
+const RESOURCE_AND_WORKFLOW_IDS = new Set(['product_id', 'contract_id', 'step_id']);
+
+export function isLowValuePayloadKey(
+  key: string,
+  fields: Record<string, unknown> = {},
+  resourceName?: string,
+): boolean {
+  if (key === 'replacement_id') return false;
+  if (LOW_VALUE_PAYLOAD_KEYS.has(key) || RESOURCE_AND_WORKFLOW_IDS.has(key)) return true;
+  if (key === 'name') return !!resourceName && fields.name === resourceName;
+  const id = /^(.*)_(id|ids)$/.exec(key);
+  if (id) {
+    const names = id[2] === 'ids' ? `${id[1]}_names` : `${id[1]}_name`;
+    return !isEmptyApprovalValue(fields[names]);
+  }
+  return false;
+}
 
 /**
- * The request's fields: a workflow approval's notification payload nests the
- * trigger's payload (the output ports, catalogs and principals of an access
- * request) under `full_payload`; its fields are read too, the outer ones first.
+ * The request's fields: a workflow approval's notification payload (with its
+ * ``step_id`` or ``workflow_id``) nests the trigger's payload (the output ports,
+ * catalogs and principals of an access request) under ``full_payload``; its
+ * fields are read too, the outer ones first. Any other payload as it is.
  */
 export function requestFields(fullPayload: Record<string, unknown>): Record<string, unknown> {
   const nested = fullPayload.full_payload;
-  if (!nested || typeof nested !== 'object' || Array.isArray(nested)) return fullPayload;
+  const isWorkflowNotification = 'step_id' in fullPayload || 'workflow_id' in fullPayload;
+  if (!isWorkflowNotification || !nested || typeof nested !== 'object' || Array.isArray(nested)) {
+    return fullPayload;
+  }
   return { ...(nested as Record<string, unknown>), ...fullPayload };
-}
-
-export function isLowValuePayloadKey(key: string): boolean {
-  if (key === 'replacement_id') return false;
-  return LOW_VALUE_PAYLOAD_KEYS.has(key) || key.endsWith('_id') || key.endsWith('_ids');
 }
 
 interface DetailRow {
@@ -221,29 +240,30 @@ function buildDetailRows(
   // Concept approvals carry a definition (+ type / scheme) in full_payload.
   // Surface them explicitly with clean labels near the top rather than letting
   // the generic loop dump them as raw keys further down.
-  const conceptType = payload.full_payload?.concept_type;
+  const fields = payload.full_payload ? requestFields(payload.full_payload) : undefined;
+  const conceptType = fields?.concept_type;
   if (typeof conceptType === 'string' && conceptType) {
     rows.push({ label: 'Type', value: conceptType, summary: true });
   }
   // Prefer the scheme's label captured at submit time over the raw key.
-  const sourceContext = payload.full_payload?.source_context;
-  const sourceLabel = payload.full_payload?.source_label;
+  const sourceContext = fields?.source_context;
+  const sourceLabel = fields?.source_label;
   const schemeValue =
     typeof sourceLabel === 'string' && sourceLabel ? sourceLabel : sourceContext;
   if (typeof schemeValue === 'string' && schemeValue) {
     rows.push({ label: 'Scheme', value: schemeValue, summary: true });
   }
-  const definition = payload.full_payload?.definition;
+  const definition = fields?.definition;
   if (typeof definition === 'string' && definition) {
     rows.push({ label: 'Definition', value: definition, summary: true });
   }
 
-  if (payload.full_payload) {
+  if (fields) {
     const alreadySurfaced = new Set([
       'requester_email', 'on_behalf_of', 'entity_type', 'entity_id', 'entity_name',
       'underlying_entity_type', 'underlying_entity_id', 'underlying_entity_name',
       'permission_level', 'requested_duration_days', 'reason',
-      'message', 'workflow_name', 'workflow_id', 'execution_id', 'request_id',
+      'message', 'workflow_message', 'workflow_name', 'workflow_id', 'execution_id', 'request_id',
       'workspace_id', 'step_results', 'required_fields_answers', 'data_product_name',
       'definition', 'concept_type', 'source_context', 'source_label',
       // The wizard answers are also splatted at the top level; the first
@@ -251,7 +271,7 @@ function buildDetailRows(
       // #1687 sent the level as requested_permission_level too
       'wizard_data', 'consumer_principals_value', 'requested_permission_level',
     ]);
-    for (const [key, val] of Object.entries(withReplacementName(requestFields(payload.full_payload)))) {
+    for (const [key, val] of Object.entries(withReplacementName(fields))) {
       if (key.startsWith('_')) continue;
       if (SKIP_KEYS.has(key)) continue;
       if (alreadySurfaced.has(key)) continue;
@@ -261,7 +281,7 @@ function buildDetailRows(
         value: approvalFieldValue(key, val, resourceType, t),
         // What the request asks for (a status, a sunset date, a replacement,
         // output ports, catalogs, principals) is what the approver decides on
-        summary: !isLowValuePayloadKey(key),
+        summary: !isLowValuePayloadKey(key, fields, resourceName ?? undefined),
       });
     }
   }
@@ -520,8 +540,8 @@ export default function WorkflowApprovalResponseDialog({
                   {t('workflows:approvalResponse.requestDetails')}
                 </div>
                 <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
-                  {summaryRows.map((row) => (
-                    <div key={row.label} className="contents">
+                  {summaryRows.map((row, index) => (
+                    <div key={`${row.label}-${index}`} className="contents">
                       <dt className="text-muted-foreground">{row.label}</dt>
                       <dd className="break-words min-w-0">{row.value}</dd>
                     </div>
@@ -539,8 +559,8 @@ export default function WorkflowApprovalResponseDialog({
                 <CollapsibleContent className="mt-2 space-y-3">
                   {extraRows.length > 0 && (
                     <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">
-                      {extraRows.map((row) => (
-                        <div key={row.label} className="contents">
+                      {extraRows.map((row, index) => (
+                        <div key={`${row.label}-${index}`} className="contents">
                           <dt className="text-muted-foreground">{row.label}</dt>
                           <dd className="break-words min-w-0">{row.value}</dd>
                         </div>

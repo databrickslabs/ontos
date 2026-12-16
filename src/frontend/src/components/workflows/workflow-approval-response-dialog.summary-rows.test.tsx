@@ -10,7 +10,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 import i18n from '@/i18n/config';
-import WorkflowApprovalResponseDialog from './workflow-approval-response-dialog';
+import WorkflowApprovalResponseDialog, { requestFields } from './workflow-approval-response-dialog';
 
 // Stable references: the dialog's load effect depends on them
 const api = vi.hoisted(() => ({
@@ -98,5 +98,73 @@ describe('WorkflowApprovalResponseDialog summary rows', () => {
     expect(screen.queryByText(/Timeout Days/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Details$/ }));
     expect(await screen.findByText(/Timeout Days/)).toBeInTheDocument();
+  });
+
+  it('shows the workflow message once and leaves out requester-only and step fields', async () => {
+    renderDialog({
+      entity_type: 'access_grant', entity_name: 'POS', workflow_message: 'Check the DPA first.',
+      full_payload: {
+        workflow_message: 'Check the DPA first.', requester_entity_name: 'my own label',
+        overdue_since: '2026-12-10', step_id: 's-1', workflow_id: 'w-1',
+      },
+    });
+
+    expect(await screen.findAllByText('Check the DPA first.')).toHaveLength(1);
+    expect(screen.queryByText('my own label')).toBeNull();
+    expect(screen.queryByText('2026-12-10')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Details$/ }));
+    expect(screen.queryByText('my own label')).toBeNull();
+  });
+
+  it('keeps an id without a name, and a name that is not the resource, in the summary', async () => {
+    renderDialog({
+      entity_type: 'data_domain', entity_name: 'Finance',
+      full_payload: { domain_id: 'dom-7', name: 'Finance EU', project_id: 'pr-1', project_name: 'Ledger' },
+    });
+
+    expect(await screen.findByText('dom-7')).toBeInTheDocument();
+    expect(screen.getByText('Finance EU')).toBeInTheDocument();
+    expect(screen.getByText('Ledger')).toBeInTheDocument();
+    // An id with its name next to it is only under Details
+    expect(screen.queryByText('pr-1')).toBeNull();
+  });
+
+  it('hides a name that repeats the resource', async () => {
+    renderDialog({ entity_type: 'data_domain', entity_name: 'Finance', full_payload: { name: 'Finance' } });
+
+    await screen.findByText(/Data Domain · Finance|Finance/);
+    expect(screen.queryByText('Name')).toBeNull();
+  });
+
+  it('shows the definition of a concept approval nested in a workflow notification', async () => {
+    renderDialog({
+      entity_type: 'concept', entity_name: 'Churn',
+      full_payload: { step_id: 's-1', full_payload: { definition: 'A customer who left.', concept_type: 'term' } },
+    });
+
+    expect(await screen.findByText('A customer who left.')).toBeInTheDocument();
+    expect(screen.getByText('term')).toBeInTheDocument();
+  });
+
+  it('renders rows with the same label without a duplicate key warning', async () => {
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderDialog({
+      entity_type: 'concept', entity_name: 'Churn',
+      full_payload: { concept_type: 'term', type: 'other type' },
+    });
+    await screen.findByText('other type');
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+    warn.mockRestore();
+  });
+});
+
+describe('requestFields', () => {
+  it('unwraps the trigger payload of a workflow notification only', () => {
+    expect(requestFields({ step_id: 's', full_payload: { catalogs: ['a'] } })).toEqual({
+      catalogs: ['a'], step_id: 's', full_payload: { catalogs: ['a'] },
+    });
+    // A trigger entity that carries its own full_payload is read as it is
+    const entity = { catalogs: ['b'], full_payload: { catalogs: ['c'] } };
+    expect(requestFields(entity)).toBe(entity);
   });
 });

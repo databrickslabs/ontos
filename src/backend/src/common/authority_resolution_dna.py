@@ -156,6 +156,8 @@ def _truthy(v: Any) -> bool:
 # (evidence columns arrive as strings; the DSL compares strictly).
 _NUMERIC_FIELDS = ("value",)
 _BOOL_FIELDS = ("escalated", "cosign_present")
+# Fields that name a person: trimmed, so " alice@x.com" and "alice@x.com" compare equal.
+_IDENTITY_FIELDS = ("actor_identity", "grantee")
 
 
 def normalize_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -171,6 +173,9 @@ def normalize_row(row: Dict[str, Any]) -> Dict[str, Any]:
     for f in _BOOL_FIELDS:
         if f in out and out[f] is not None:
             out[f] = _truthy(out[f])
+    for f in _IDENTITY_FIELDS:
+        if isinstance(out.get(f), str):
+            out[f] = out[f].strip()
     return out
 
 
@@ -217,26 +222,23 @@ def evaluate_row(criteria: List[Criterion], row: Dict[str, Any]) -> RowDivergenc
     rule against it: a criterion that **fails** is a divergence on its dimension.
 
     Every evaluated check contributes ``(dimension, weight, sign, failed)``; the sign is
-    the check's direction, zeroed when the check passes.
+    the check's direction, zeroed when the check passes. A check the row can't decide
+    (an operand is absent) contributes nothing. Every criterion is still read: one that
+    definitely fails makes the row diverge, as it denies at the gate (#1491 follow-up).
+    Only a row with no definite failure and an undecided check is skipped.
     """
     norm = normalize_row(row)
     reasons: List[str] = []
     contributions: List[Tuple[str, float, int, bool]] = []
+    undecided = False
     for c in criteria:
         if rule_parse_error(c.rule):
             # A malformed rule must not fabricate divergence.
             continue
         outcome = evaluate_rule_strict(c.rule, norm)
         if outcome.passed is None:
-            # The row lacks an operand the criterion reads: it can't be measured, so it
-            # is skipped (and counted in the run's notes), never a divergence.
-            return RowDivergence(
-                diverged=False, signed=0, skipped=True,
-                actor_identity=str(norm["actor_identity"]) if norm.get("actor_identity") is not None else None,
-                action=str(norm["action"]) if norm.get("action") is not None else None,
-                object_id=str(norm["object_id"]) if norm.get("object_id") is not None else None,
-                value=_to_float(norm.get("value")),
-            )
+            undecided = True
+            continue
         w = float(c.weight if c.weight is not None else 1.0)
         # Only a check with weight above zero can diverge. A weight-0 check is informational:
         # it is evaluated and shown, but never makes a row diverge or moves the magnitude.
@@ -245,6 +247,15 @@ def evaluate_row(criteria: List[Criterion], row: Dict[str, Any]) -> RowDivergenc
             reasons.append(c.code)
         contributions.append((c.dimension or "people", w, _direction_sign(c.direction), gating))
 
+    if undecided and not reasons:
+        # The row can't be measured: it is skipped (and counted in the run's notes), never a divergence.
+        return RowDivergence(
+            diverged=False, signed=0, skipped=True,
+            actor_identity=str(norm["actor_identity"]) if norm.get("actor_identity") is not None else None,
+            action=str(norm["action"]) if norm.get("action") is not None else None,
+            object_id=str(norm["object_id"]) if norm.get("object_id") is not None else None,
+            value=_to_float(norm.get("value")),
+        )
     weight_total = sum(w for _, w, _, _ in contributions)
     signed_total = sum(w * sign for _, w, sign, failed in contributions if failed)
     position = signed_total / weight_total if weight_total > 0 else 0.0

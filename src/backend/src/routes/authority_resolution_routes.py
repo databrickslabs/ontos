@@ -44,6 +44,7 @@ from src.controller.authority_resolution_manager import (
     AR_REVIEW_APPROVE,
     AuthorityPermissionError,
     AuthorityResolutionManager,
+    canonical_identity_fields,
     may_see_fact_gaps,
     resolve_actor,
     withhold_fact_gaps,
@@ -465,6 +466,7 @@ def resolve_by_concept(
     dry_run = dict(payload.request or {})
     dry_run["actor_identity"] = _actor_for(
         user, dry_run.get("actor_identity"), _may(request, user, auth_manager, FEATURE_ID, USE), "resolve_by_concept")
+    canonical_identity_fields(dry_run, user)
     return manager.find_authority_for_concept(
         db, payload.concept_iri, payload.context, payload.domains, dry_run,
         semantic_models_manager=_semantic_models_manager(request),
@@ -500,6 +502,7 @@ def resolve(
     can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
     req = _resolve_req_dict(payload)
     req["actor_identity"] = _actor_for(user, req.get("actor_identity"), can_use, "resolve")
+    canonical_identity_fields(req, user)
     if record is None:
         record = can_use
     elif record and not can_use:
@@ -535,7 +538,7 @@ def test_resolve(
     Needs Read-write, and an ``app_sp`` AR is dry-run only by an Admin (B2).
     """
     obo, app_sp = _ws_factories(request)
-    req = _resolve_req_dict(payload)
+    req = canonical_identity_fields(_resolve_req_dict(payload), user)
     can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
     can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
     try:

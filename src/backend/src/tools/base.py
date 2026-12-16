@@ -209,6 +209,8 @@ class ToolCaller:
     team_ids: set[str] = field(default_factory=set)
     # Projects the caller is a member of; None = every project (admin groups).
     project_ids: Optional[set[str]] = field(default_factory=set)
+    # Matched with ``email`` against a contract's ``created_by`` (its read rule)
+    username: Optional[str] = None
 
     def has_level(self, feature_id: str, required_level: FeatureAccessLevel) -> bool:
         if self.full_access:

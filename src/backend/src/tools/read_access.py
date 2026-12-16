@@ -98,6 +98,7 @@ def can_read_product(ctx: ToolContext, product: Any) -> bool:
             caller_groups=caller.groups,
             caller_team_ids=caller.team_ids,
             caller_project_ids=caller.project_ids,
+            caller_username=caller.username,
         )
     except Exception:
         logger.exception("Product read rule failed for %s; denying", getattr(product, "id", None))

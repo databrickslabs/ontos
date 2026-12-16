@@ -120,10 +120,17 @@ def release_agreements(db: Session, release: Any) -> List[AccessPolicyDb]:
 
 
 def discard_provisioning(db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> List[Any]:
-    """The Agreements ended: their provisioning releases that never went out (approved, failed) are discarded, so
-    nothing grants access for an ended deal (#1193 review). A failed one may have left grants behind: those are
-    flagged for cleanup, never revoked here (#1193 decision)."""
-    from src.controller.access_policy_releases_manager import R_APPROVED, R_DISCARDED, R_FAILED, PolicyReleaseManager
+    """The Agreements ended: their provisioning releases that never went out (approved, failed, delivered and not
+    yet confirmed) are discarded, so nothing grants access for an ended deal (#1193 review). A failed or delivered
+    one may have left grants behind (a delivered Manual / Indirect one may already be applied): those are flagged
+    for cleanup, never revoked here (#1193 decision)."""
+    from src.controller.access_policy_releases_manager import (
+        R_APPROVED,
+        R_DELIVERED,
+        R_DISCARDED,
+        R_FAILED,
+        PolicyReleaseManager,
+    )
 
     ids = {a.id for a in agreements}
     if not ids:
@@ -132,17 +139,20 @@ def discard_provisioning(db: Session, agreements: List[AccessPolicyDb], user: Op
     out = []
     for rel in (db.query(AccessPolicyReleaseDb)
                 .filter(AccessPolicyReleaseDb.release_kind == KIND_AGREEMENT_RELEASE,
-                        AccessPolicyReleaseDb.status.in_((R_APPROVED, R_FAILED))).all()):
+                        AccessPolicyReleaseDb.status.in_((R_APPROVED, R_FAILED, R_DELIVERED))).all()):
         ended = [a for a in release_agreements(db, rel) if a.id in ids]
         if not (is_provisioning(rel) and ended):
             continue
-        # A failed delivery may have reached the platform part-way. Ontos doesn't revoke what it doesn't track
-        # (a grant might have existed before), so the cleanup is left to an admin, on the record (#1193).
-        untracked = _untracked_grants(db, rm, rel) if rel.status == R_FAILED else []
+        # A failed delivery may have reached the platform part-way, and a delivered (Manual / Indirect) one may
+        # already be applied by the runbook. Ontos doesn't revoke what it doesn't track (a grant might have existed
+        # before), so the cleanup is left to an admin, on the record (#1193).
+        delivered = rel.status == R_DELIVERED
+        untracked = _untracked_grants(db, rm, rel) if rel.status in (R_FAILED, R_DELIVERED) else []
         rel.status = R_DISCARDED
-        rm._log_timeline(db, rel, "Discarded: the Agreement ended before it was delivered", user)
+        rm._log_timeline(db, rel, "Discarded: the Agreement ended before it was "
+                                  + ("confirmed" if delivered else "delivered"), user)
         if untracked:
-            _flag_cleanup(db, rel, ended, untracked, user)
+            _flag_cleanup(db, rel, ended, untracked, user, delivered=delivered)
         out.append(rel)
     db.flush()
     return out
@@ -161,28 +171,37 @@ def _grant_line(g: uc.UCGrant) -> str:
 
 
 def _flag_cleanup(db: Session, rel: AccessPolicyReleaseDb, agreements: List[AccessPolicyDb],
-                  grants: List[uc.UCGrant], user: Optional[str]) -> None:
-    """Put the grants a failed provisioning may have applied on each ended Agreement's timeline, and tell the
-    admins: they check the platform and revoke what's there (#1193 decision: no automatic revoke)."""
+                  grants: List[uc.UCGrant], user: Optional[str], *, delivered: bool = False) -> None:
+    """Put the grants a failed or delivered provisioning may have applied on each ended Agreement's timeline, and
+    tell the admins: they check the platform and revoke what's there (#1193 decision: no automatic revoke)."""
     from src.models.notifications import Notification, NotificationType
     from src.repositories.notification_repository import notification_repo
 
     lines = sorted({_grant_line(g) for g in grants})
     detail = "; ".join(lines)
+    if delivered:
+        # Delivered but not confirmed: the runbook may have applied it already, so the admin removes what's there.
+        note = (f"Cleanup needed: release #{rel.sequence} ({rel.target}) was delivered but not confirmed when the "
+                f"Agreement ended. It may already be applied, and Ontos doesn't track these grants, so they were not "
+                f"revoked — check {rel.target} and remove what the runbook applied: {detail}")
+        description = (f"A delivery that was not confirmed for this ended Agreement may already be applied "
+                       f"({len(lines)} grant(s) on {rel.target}). Ontos didn't revoke them; see the Agreement's "
+                       f"timeline for the list.")
+    else:
+        note = (f"Cleanup needed: release #{rel.sequence} ({rel.target}) failed part-way and was discarded when the "
+                f"Agreement ended. These grants may have been applied and are not tracked by Ontos, so they were not "
+                f"revoked — check {rel.target} and revoke any that are there: {detail}")
+        description = (f"A failed delivery for this ended Agreement may have left {len(lines)} grant(s) on "
+                       f"{rel.target}. Ontos didn't revoke them; see the Agreement's timeline for the list.")
     policies = AccessPoliciesManager(attribute_sources=[])
     for a in agreements:
-        policies._log_timeline(
-            db, KIND_POLICY, a.id,
-            f"Cleanup needed: release #{rel.sequence} ({rel.target}) failed part-way and was discarded when the "
-            f"Agreement ended. These grants may have been applied and are not tracked by Ontos, so they were not "
-            f"revoked — check {rel.target} and revoke any that are there: {detail}", user)
+        policies._log_timeline(db, KIND_POLICY, a.id, note, user)
         try:
             with db.begin_nested():
                 notification_repo.create(db, obj_in=Notification(
                     id=str(uuid.uuid4()), type=NotificationType.ACTION_REQUIRED,
                     title=f"Access cleanup needed: {a.name}",
-                    description=(f"A failed delivery for this ended Agreement may have left {len(lines)} grant(s) on "
-                                 f"{rel.target}. Ontos didn't revoke them; see the Agreement's timeline for the list."),
+                    description=description,
                     link=f"/access-policies/policies/{a.id}", recipient="Admin",
                     created_at=datetime.now(timezone.utc).replace(tzinfo=None), read=False, can_delete=True,
                 ))

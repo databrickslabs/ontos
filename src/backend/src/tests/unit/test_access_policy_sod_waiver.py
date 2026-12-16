@@ -41,12 +41,12 @@ def _auth(is_ontos_admin: bool):
 
 @pytest.fixture
 def workspace_admin(monkeypatch):
-    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: True)
+    monkeypatch.setattr('src.common.authorization.is_user_admin', lambda groups, settings: True)
 
 
 @pytest.fixture
 def not_workspace_admin(monkeypatch):
-    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: False)
+    monkeypatch.setattr('src.common.authorization.is_user_admin', lambda groups, settings: False)
 
 
 def _waiver(request, user):
@@ -192,7 +192,7 @@ def test_feature_admin_author_cannot_approve_own_version(db_session: Session, mo
     async def feature_admin(*args):
         return True
     monkeypatch.setattr(routes, 'is_user_feature_admin', feature_admin)
-    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: False)
+    monkeypatch.setattr('src.common.authorization.is_user_admin', lambda groups, settings: False)
     mgr = routes.manager
     p = _under_review_policy(db_session, mgr)
     user = _user(email=AUTHOR)
@@ -203,7 +203,7 @@ def test_feature_admin_author_cannot_approve_own_version(db_session: Session, mo
 
 
 def test_workspace_admin_author_approves_and_the_waiver_is_on_the_timeline(db_session: Session, monkeypatch):
-    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: True)
+    monkeypatch.setattr('src.common.authorization.is_user_admin', lambda groups, settings: True)
     mgr = routes.manager
     p = _under_review_policy(db_session, mgr)
     user = _user(['admins'], email=AUTHOR)
@@ -213,7 +213,7 @@ def test_workspace_admin_author_approves_and_the_waiver_is_on_the_timeline(db_se
 
 
 def test_author_acting_as_a_lower_role_cannot_approve_even_as_workspace_admin(db_session: Session, monkeypatch):
-    monkeypatch.setattr(routes, 'is_user_admin', lambda groups, settings: True)
+    monkeypatch.setattr('src.common.authorization.is_user_admin', lambda groups, settings: True)
     mgr = routes.manager
     p = _under_review_policy(db_session, mgr)
     user = _user(['admins'], email=AUTHOR)

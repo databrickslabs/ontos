@@ -967,10 +967,11 @@ def _decide_pending_prohibitions(prohibitions: List[_Prohibition], candidates: L
             blocked = next((e for e in candidates
                             if e.principal.split(":", 1)[0] not in ("user", "sp") and _scope_overlaps(e, pro)), None)
             if blocked is not None:
+                reason = (f"principal-attribute refinement can't be applied to {blocked.principal} "
+                          "(its members are not known)")
                 plan.issue(SEVERITY_ERROR, "prohibition_inexact",
-                           f"{pro.source.label()}: assignee — principal-attribute refinement can't be applied to "
-                           f"{blocked.principal} (its members are not known); a prohibition must be exact to be enforced",
-                           pro.source)
+                           f"{pro.source.label()}: {reason}; a prohibition or column mask must name exact principals and securables",
+                           pro.source, params={"rule": pro.source.label(), "reason": reason})
                 continue
         if pro.parties.missing:
             # Fail closed: these members are denied although their refinement attribute has no value. Say which ones.

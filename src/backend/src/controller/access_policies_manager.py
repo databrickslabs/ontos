@@ -937,8 +937,8 @@ class AccessPoliciesManager:
     def known_principals(self, db: Session, failed: Optional[List[str]] = None) -> List[Tuple[str, Dict[str, List[str]]]]:
         """Every principal any attribute source knows, with its resolved attributes.
 
-        A source that fails is named in ``failed`` (when given): its principals are unknown, so a compile must
-        block on it rather than decide prohibitions without them."""
+        A source that fails is named in ``failed`` (when given, once, without the error detail): its principals are
+        unknown, so a compile must block on it rather than decide prohibitions without them."""
         merged: Dict[str, Dict[str, List[str]]] = {}
         for source in self.attribute_sources:
             try:
@@ -947,10 +947,11 @@ class AccessPoliciesManager:
                     for k, v in attrs.items():
                         target.setdefault(k, [])
                         target[k].extend(x for x in v if x not in target[k])
-            except Exception as e:  # pragma: no cover - a failing source never breaks compilation
+            except Exception as e:
+                # The detail (it can hold a DSN or credentials) stays in the log; callers only get the source name.
                 logger.warning("Principal attribute source %s failed to enumerate: %s", source.name, e)
-                if failed is not None:
-                    failed.append(f"{source.name} ({e})")
+                if failed is not None and source.name not in failed:
+                    failed.append(source.name)
         return sorted(merged.items())
 
     def check_access(self, db: Session, request: Any, *, viewer: Optional[str] = None, is_admin: bool = False) -> Dict[str, Any]:

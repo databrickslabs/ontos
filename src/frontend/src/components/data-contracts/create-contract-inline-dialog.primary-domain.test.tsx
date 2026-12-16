@@ -38,7 +38,12 @@ describe('CreateContractInlineDialog primary domain', () => {
 
   beforeEach(() => {
     fetchMock.mockClear()
-    vi.stubGlobal('fetch', fetchMock)
+    // The lifecycle group reads of the status picker answer no groups; fetchMock sees the rest
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (
+      String(url).startsWith('/api/lifecycle')
+        ? Promise.resolve(new Response('[]', { status: 200 }))
+        : (fetchMock as unknown as typeof fetch)(url, init)
+    ))
   })
 
   afterEach(() => {

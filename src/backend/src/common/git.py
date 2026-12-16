@@ -66,10 +66,25 @@ GIT_VOLUME_SYNC_FAILED = 'git_volume_sync_failed'
 GIT_PUSH_CONFLICT = 'git_push_conflict'
 # The remote refused the push (e.g. a protected branch)
 GIT_PUSH_REJECTED = 'git_push_rejected'
+# Changes made during a leftover rebase don't apply after its abort: kept, not pushed
+GIT_LEFTOVER_REBASE_CONFLICT = 'git_leftover_rebase_conflict'
+# The message of the stash entry those changes are kept in
+_KEPT_SNAPSHOT_MESSAGE = 'ontos: changes made during a leftover rebase'
 
 
 class GitPushRejectedError(Exception):
     """The remote refused the update of the branch (a hook, a protected branch)."""
+
+
+class GitLeftoverRebaseConflictError(Exception):
+    """The changes made during a leftover rebase conflict with the branch after its
+    abort. They are kept (``snapshot``, a stash commit under ``refs/stash``, and the
+    conflicted ``files`` in the working copy); nothing is committed or pushed."""
+
+    def __init__(self, files: List[str], snapshot: Optional[str]):
+        super().__init__(', '.join(files))
+        self.files = files
+        self.snapshot = snapshot
 
 
 class GitPushConflictError(Exception):
@@ -611,6 +626,9 @@ class GitService:
         try:
             # Before the commit: aborting a rebase resets HEAD and the working copy
             self._abort_leftover_rebase()
+            # Changes kept from such a rebase that conflict: not committed (the
+            # markers would be), until someone resolves them in the working copy
+            self._refuse_unresolved_leftover()
 
             # Stage all changes
             self._repo.git.add(A=True)
@@ -646,6 +664,24 @@ class GitService:
             logger.info(f"Successfully committed and pushed changes: {commit_message}")
             return self.get_status()
 
+        except GitLeftoverRebaseConflictError as e:
+            # Nothing was committed: the changes stay as they are
+            message = (
+                "Changes written to the working copy during an interrupted rebase conflict "
+                f"with branch '{branch}' in {', '.join(e.files) or 'the exported files'}. "
+                "Nothing was pushed; the changes are kept in the working copy and in the "
+                f"stash commit {e.snapshot or '(none)'}. Resolve the conflict in the working "
+                "copy, then push again."
+            )
+            params = {"branch": branch, "files": ', '.join(e.files), "count": len(e.files),
+                      "snapshot": e.snapshot or ''}
+            self._set_error(message, GIT_LEFTOVER_REBASE_CONFLICT, params)
+            logger.error("Push refused: changes of a leftover rebase conflict in %s (kept in %s)",
+                         ', '.join(e.files), e.snapshot)
+            return GitStatus(
+                clone_status=self._clone_status, error_message=message,
+                error_code=GIT_LEFTOVER_REBASE_CONFLICT, error_params=params,
+            )
         except GitPushConflictError as e:
             self._undo_commit(ours)
             message = (
@@ -751,6 +787,12 @@ class GitService:
         stopped) are taken as a stash commit first and applied again after the
         abort; new files aren't touched by the abort. A rebase stopped on a
         conflict has no such changes to keep: its files hold the conflict.
+
+        The stash commit was taken on the rebase's HEAD, which has the remote's
+        commits; after the abort the branch doesn't. When the changes rewrote lines
+        the remote also changed, they don't apply: they are kept (the snapshot under
+        ``refs/stash``, the conflict in the working copy, never reset) and
+        GitLeftoverRebaseConflictError fails the push.
         """
         if not self._rebase_in_progress():
             return
@@ -767,9 +809,35 @@ class GitService:
         try:
             self._repo.git.stash('apply', snapshot)
         except git.GitCommandError:
-            self._repo.git.reset('--hard')
-            logger.error("The changes made during a leftover rebase don't apply to the branch; "
-                         "they are kept in the stash commit %s", snapshot)
+            # Reachable under refs/stash, not only as a dangling commit
+            self._repo.git.stash('store', '-m', _KEPT_SNAPSHOT_MESSAGE, snapshot)
+            files = self._unmerged_files()
+            logger.error("The changes made during a leftover rebase don't apply to the branch "
+                         "(%s); they are kept in the stash commit %s", ', '.join(files), snapshot)
+            raise GitLeftoverRebaseConflictError(files, snapshot)
+
+    def _unmerged_files(self) -> List[str]:
+        return [line for line in self._repo.git.diff('--name-only', '--diff-filter=U').splitlines()
+                if line.strip()]
+
+    def _kept_snapshot(self) -> Optional[str]:
+        """The newest stash commit kept from a leftover rebase, if any."""
+        try:
+            entries = self._repo.git.stash('list', '--format=%H %gs').splitlines()
+        except git.GitCommandError:
+            return None
+        for entry in entries:
+            sha, _, subject = entry.partition(' ')
+            if _KEPT_SNAPSHOT_MESSAGE in subject:
+                return sha
+        return None
+
+    def _refuse_unresolved_leftover(self) -> None:
+        """Fail the push while the working copy has unmerged files: ``add -A`` would
+        commit their conflict markers."""
+        files = self._unmerged_files()
+        if files:
+            raise GitLeftoverRebaseConflictError(files, self._kept_snapshot())
 
     def _rebase_in_progress(self) -> bool:
         git_dir = Path(self._repo.git_dir)

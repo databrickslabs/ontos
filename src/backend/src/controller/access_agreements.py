@@ -314,7 +314,18 @@ class AgreementService:
             self.policies._log_timeline(db, KIND_POLICY, row.id, f"Agreement retired: {reason}", user)
             retired.append(row)
         db.flush()
-        discard_provisioning(db, retired, user)
+        # The retirement stands even if the cleanup fails (the grant is gone, so the deal ends): the cleanup runs in
+        # its own savepoint, and a failure is logged and noted on the timeline (#1193 review).
+        try:
+            with db.begin_nested():
+                discard_provisioning(db, retired, user)
+        except Exception as e:
+            logger.error("Could not discard the provisioning of the ended Agreements: %s", e, exc_info=True)
+            for row in retired:
+                self.policies._log_timeline(
+                    db, KIND_POLICY, row.id, f"Cleanup failed when the Agreement ended ({e}): its unsent releases "
+                    "can't be delivered while it is retired — check its releases", user)
+            db.flush()
         return retired
 
     def resource_product_agreements(self, db: Session, product_id: str, user: Optional[str]) -> List[AccessPolicyDb]:

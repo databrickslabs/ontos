@@ -957,3 +957,21 @@ def test_a_provision_that_records_no_agreement_is_refused_with_that_reason(produ
         rm.confirm_applied(db_session, rel.id, ADMIN)
     assert e.value.status_code == 409
     assert "records no source Agreement" in str(e.value) and "no longer active" not in str(e.value)
+
+
+# ------------------------------------------------------------ round 6 (#1193): the ended Agreement's cleanup can't undo its retirement
+
+def test_a_cleanup_failure_never_undoes_the_agreements_retirement(product, db_session: Session, monkeypatch):
+    """The grant is revoked, so its Agreement is retired even when cleaning up its provisioning raises. The failure
+    is noted on the Agreement's timeline; nothing is left active for the ended deal."""
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+
+    def boom(*a, **k):
+        raise RuntimeError("cleanup down")
+    monkeypatch.setattr(access_agreements, "discard_provisioning", boom)
+    access_agreements.on_grant_ended(db_session, grant.id, ADMIN, "revoked")
+
+    db_session.expire_all()
+    assert agreement.status == "retired"
+    assert any("cleanup" in c.lower() and "failed" in c.lower() for c in _timeline(db_session, agreement.id))

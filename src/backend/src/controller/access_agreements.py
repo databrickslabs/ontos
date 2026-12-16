@@ -439,7 +439,10 @@ class AgreementService:
                      user: Optional[str], revoke: bool, kinds: Any = None) -> Optional[AccessPolicyReleaseDb]:
         from src.controller.access_policy_releases_manager import R_APPROVED
 
-        compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds)
+        # A provision compiles only these Agreements' entitlements (after every prohibition): never another source's
+        # wider or no expiry, never a grant that only an unreleased policy gives (#1193 review).
+        compiled = rm.compile(db, target.key, include_deprecated=revoke, resolve_object_kind=kinds,
+                              only_policies=None if revoke else uids)
         changes = compiled["changes"]
 
         def mine(cat: str) -> List[uc.UCGrant]:
@@ -458,7 +461,7 @@ class AgreementService:
                       if g.key in held and _is_shortening(g.expires_at, held[g.key])]
             scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=shrink)
         else:
-            scoped = uc.GrantDiff(add=mine("add"), update=mine("update"))
+            scoped = self._provision_diff(db, rm, compiled)
         if scoped.empty:
             return None
         out = scoped.to_dict()
@@ -475,6 +478,27 @@ class AgreementService:
         ))
         rm._log_timeline(db, row, f"Release #{row.sequence} created for {names}", user)
         return row
+
+    @staticmethod
+    def _provision_diff(db: Session, rm: Any, compiled: Dict[str, Any]) -> uc.GrantDiff:
+        """What an Agreement provision may ship, given the compile of the Agreement's own entitlements.
+
+        A new grant is added with the Agreement's own expiry. A grant the ledger already holds is only ever
+        extended, never shortened (mirrors the revocation's shrink-only rule, inverted): a reviewed source's longer
+        or no expiry stays. An extension keeps the ledger's reviewed sources and adds this Agreement.
+        """
+        held = {(r.principal, r.securable_type, r.securable_name, r.privilege): r
+                for r in rm.active_ledger(db, uc.TARGET_UC)}
+        out = uc.GrantDiff()
+        for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"]["grants"]):
+            row = held.get(g.key)
+            if row is None:
+                out.add.append(g)
+            elif row.expires_at != g.expires_at and not _is_shortening(g.expires_at, row.expires_at):
+                known = list(row.sources or [])
+                g.sources = known + [s for s in g.sources if s not in known]
+                out.update.append(g)
+        return out
 
     def _note_unresolved(self, db: Session, agreements: List[AccessPolicyDb], user: Optional[str]) -> None:
         """A revocation found nothing to ship, but an Agreement names targets the compile can't resolve.

@@ -58,6 +58,13 @@ class FakeGit:
         self.saved.append((subdir, filename, data))
         return True
 
+    # What the per-record Git delivery (#255) reads before it writes: nothing is in the fake repository
+    def load_text(self, filename, subdir=None):
+        return None
+
+    def list_files(self, pattern="*.yaml", subdir=None):
+        return []
+
 
 class Delivery(DeliveryService):
     def __init__(self, modes, grants=None, git=None):

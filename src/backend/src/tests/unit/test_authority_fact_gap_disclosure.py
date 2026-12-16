@@ -139,11 +139,11 @@ def test_a_missing_fact_is_never_a_field_to_supply(db_session, unverified):
                              disclose_fact_gaps=disclose)
         assert result["verdict"] == "indeterminate"
         assert not result.get("missing_fields")
-        assert "entitlement_current" not in result["reason"]
+        # The reason names the fact only where the fact details may be seen.
+        assert ("fact.entitlement_current" in result["reason"]) is disclose
     db_session.commit()
     decision = db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).one()
     assert "entitlement_current" not in str(decision.provenance.get("missing_fields") or [])
-    assert "entitlement_current" not in (decision.reason or "")
 
 
 def test_the_setup_codes_stay_visible_when_the_rest_is_withheld(db_session):

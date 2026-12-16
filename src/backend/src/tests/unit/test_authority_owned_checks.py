@@ -152,8 +152,9 @@ def test_no_self_grant_needs_an_actor(db_session):
     rel = mgr.resolve_relation_ref(db_session, "tpl-self-noactor")
     rel.status = STATUS_ACTIVE
     db_session.commit()
+    # Not approved: denied before strict evaluation, indeterminate (send the actor) with it.
     assert mgr.resolve(db_session, "tpl-self-noactor", {"grantee": "b@x.com"},
-                       record=False)["verdict"] == VERDICT_DENIED
+                       record=False)["verdict"] != VERDICT_APPROVED
 
 
 def test_the_callers_own_names_become_their_identity():

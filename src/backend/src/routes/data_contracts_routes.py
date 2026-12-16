@@ -12,6 +12,7 @@ from src.controller.data_contracts_manager import (
     DataContractsManager,
     DeployRequestAlreadyDecidedError,
     DeployRequestOwnRequestError,
+    ContractNotFoundError,
     InvalidVersionFormatError,
     OVERRIDE_SELF_APPROVAL,
 )
@@ -4241,7 +4242,10 @@ async def upgrade_contract_version(
     """
     target_api_version = body.get('targetApiVersion') or body.get('target_api_version')
     if not target_api_version:
-        raise HTTPException(status_code=400, detail="targetApiVersion is required")
+        raise HTTPException(status_code=400, detail={
+            'code': 'odcs_upgrade_target_required',
+            'message': "targetApiVersion is required", 'params': {},
+        })
     change_summary = body.get('changeSummary') or body.get('change_summary')
     version_bump = body.get('versionBump') or body.get('version_bump') or 'minor'
     new_version = body.get('newVersion') or body.get('new_version')
@@ -4275,9 +4279,17 @@ async def upgrade_contract_version(
         from src.models.data_contracts_api import DataContractRead
         return DataContractRead.model_validate(new_contract, from_attributes=True).model_dump()
 
-    except ValueError as e:
-        logger.error("Validation error upgrading contract %s: %s", contract_id, e)
-        raise HTTPException(status_code=400, detail=str(e))
+    except CodedValueError as e:
+        # Its code and parameters, so the dialog says it in the user's language
+        logger.info("Refused upgrade of contract %s: %s", contract_id, e)
+        status = 404 if isinstance(e, ContractNotFoundError) else 400
+        raise HTTPException(status_code=status, detail={
+            'code': e.code, 'message': str(e), 'params': e.params,
+        }) from e
+    except ValueError:
+        # Any other refusal: logged, never sent (its text may hold stored data)
+        logger.warning("Validation error upgrading contract %s", contract_id, exc_info=True)
+        raise HTTPException(status_code=400, detail="Failed to upgrade contract")
     except HTTPException:
         raise
     except Exception:

@@ -142,7 +142,36 @@ def odcs_operators(check: Any) -> Dict[str, Any]:
     return out
 
 
-def _uses_metric(api_version: Optional[str]) -> bool:
+# The metrics of a library check from ODCS v3.1.0 on (an enum in the schema).
+ODCS_LIBRARY_METRICS = (
+    'nullValues', 'missingValues', 'invalidValues', 'duplicateValues', 'rowCount',
+)
+# A v3.0.x library check names its `rule` freely. These are the names of the
+# v3.0.x examples (`nullCheck`, `duplicateCount`, `validValues`, `rowCount`)
+# and of Ontos's own demo contracts (`nullCount`), with their v3.1.0 metric.
+LEGACY_LIBRARY_RULES = {
+    'nullCheck': 'nullValues',
+    'nullCount': 'nullValues',
+    'duplicateCount': 'duplicateValues',
+    'validValues': 'invalidValues',
+    'rowCount': 'rowCount',
+}
+_METRICS_BY_LOWER = {
+    **{name.lower(): metric for name, metric in LEGACY_LIBRARY_RULES.items()},
+    **{metric.lower(): metric for metric in ODCS_LIBRARY_METRICS},
+}
+
+
+def library_metric(rule: Optional[str]) -> Optional[str]:
+    """A library check's rule as a v3.1.0+ metric: a legacy v3.0.x name mapped
+    (`nullCheck` -> `nullValues` ...), a metric in any letter case spelled as
+    ODCS does; any other name as it is (the export then fails the schema)."""
+    if not rule:
+        return rule
+    return _METRICS_BY_LOWER.get(rule.strip().lower(), rule)
+
+
+def uses_metric(api_version: Optional[str]) -> bool:
     """ODCS v3.1.0 renamed a library check's `rule` to `metric` (and requires
     it); v3.0.x only has `rule`."""
     parts = (api_version or 'v3.1.0').lstrip('vV').split('.')
@@ -163,12 +192,16 @@ _CHECK_FIELDS = (
 
 def odcs_quality_check(check: Any, api_version: Optional[str]) -> Dict[str, Any]:
     """A stored quality check in ODCS form. Its name goes out as `name`, and
-    the library metric as `metric` (v3.1.0) or `rule` (v3.0.x)."""
+    the library metric as `metric` (v3.1.0 on, a legacy rule name mapped) or
+    `rule` (v3.0.x, as stored)."""
     out: Dict[str, Any] = {'type': check.type}
     if check.name:
         out['name'] = check.name
     if check.rule:
-        out['metric' if _uses_metric(api_version) else 'rule'] = check.rule
+        if uses_metric(api_version):
+            out['metric'] = library_metric(check.rule)
+        else:
+            out['rule'] = check.rule
     for column, key in _CHECK_FIELDS:
         value = getattr(check, column, None)
         if value:

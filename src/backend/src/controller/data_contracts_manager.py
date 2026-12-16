@@ -229,6 +229,55 @@ class InvalidVersionFormatError(CodedValueError):
         super().__init__(message, version=version)
 
 
+class ContractNotFoundError(CodedValueError):
+    """A contract id that doesn't exist (a 404 on the routes)."""
+
+    code = 'contract_not_found'
+
+    def __init__(self, contract_id: str):
+        super().__init__("Contract not found", contractId=contract_id)
+
+
+class OdcsVersionUnsupportedError(CodedValueError):
+    """An ODCS apiVersion Ontos doesn't read or write."""
+
+    code = 'odcs_version_unsupported'
+
+    def __init__(self, target_version: str, supported: List[str]):
+        super().__init__(
+            f"Unsupported ODCS apiVersion: {target_version}",
+            targetVersion=target_version, supported=', '.join(supported),
+        )
+
+
+class OdcsUpgradeNotNewerError(CodedValueError):
+    """An upgrade target that isn't newer than the contract's apiVersion."""
+
+    code = 'odcs_upgrade_not_newer'
+
+    def __init__(self, target_version: str, current_version: Optional[str], targets: List[str]):
+        valid = ', '.join(targets)
+        super().__init__(
+            f"{target_version} is not an upgrade from {current_version} "
+            f"(valid targets: {valid or 'none'})",
+            targetVersion=target_version, currentVersion=current_version or '',
+            validTargets=valid,
+        )
+
+
+class OdcsUpgradeInvalidError(CodedValueError):
+    """An upgrade whose new draft wouldn't validate against the target's schema."""
+
+    code = 'odcs_upgrade_invalid'
+
+    def __init__(self, target_version: str, errors: List[str]):
+        super().__init__(
+            f"The contract upgraded to ODCS {target_version} doesn't validate against "
+            f"its schema ({len(errors)} errors). First: {errors[0]}",
+            targetVersion=target_version, count=len(errors), firstError=errors[0],
+        )
+
+
 def _is_draft_stage(db, group_id: Optional[str], key: Optional[str]) -> bool:
     """Whether ``key`` is a draft-category stage of the contract group ``group_id``."""
     from types import SimpleNamespace
@@ -5949,7 +5998,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         new_version: str,
         change_summary: Optional[str] = None,
         current_user: Optional[str] = None,
-        as_personal_draft: bool = False
+        as_personal_draft: bool = False,
+        *,
+        api_version: Optional[str] = None,
+        commit: bool = True,
     ) -> DataContractDb:
         """Clone a contract to create a new version.
         
@@ -5965,6 +6017,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             change_summary: Optional summary of changes in this version
             current_user: Username creating the clone
             as_personal_draft: If True, creates a personal draft visible only to owner
+            api_version: The new version's ODCS apiVersion (default: the source's).
+            commit: False flushes the clone without committing (nor indexing it): the
+                caller finishes the transaction (an upgrade checks the copy first).
             
         Returns:
             The newly created contract database object
@@ -6021,6 +6076,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             )
             cloned_data['lifecycle_stage_group_id'] = group_id
             cloned_data['status'] = initial_key
+            if api_version:
+                cloned_data['api_version'] = api_version
 
             # Set personal draft owner if cloning for editing
             if as_personal_draft:
@@ -6173,7 +6230,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         db.add(DataQualityCheckDb(object_id=schema_id, **check_data))
                     for rel_data in schema_relationships:
                         db.add(SchemaObjectRelationshipDb(schema_object_id=schema_id, **rel_data))
-            
+
+            if not commit:
+                db.flush()
+                return new_contract
+
             db.commit()
             db.refresh(new_contract)
 
@@ -6215,10 +6276,12 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         """Upgrade a contract to a newer ODCS apiVersion as a NEW draft version.
 
         Reuses the existing versioning machinery: clones the source (same
-        version_family_id, parent_contract_id = source, status = draft), then sets
-        the new apiVersion. The transform is purely additive — no data is dropped —
-        so the new draft enters the usual draft -> proposed -> under_review ->
-        approved review lifecycle unchanged.
+        version_family_id, parent_contract_id = source, first stage) on the new
+        apiVersion. Library rules with a v3.0.x name are stored as the new
+        version's metrics (``nullCheck`` -> ``nullValues`` ...); nothing else
+        changes. The upgrade is refused, with nothing stored, when the new draft
+        doesn't export as a valid document of the target version. It is one
+        commit, and the new draft follows the usual review lifecycle.
 
         Args:
             target_api_version: apiVersion to upgrade to (must be supported and
@@ -6227,21 +6290,23 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             new_version: explicit new semantic version (overrides ``version_bump``).
 
         Raises:
-            ValueError: contract not found, target unsupported, or not an upgrade.
+            ContractNotFoundError: no contract has ``contract_id``.
+            OdcsVersionUnsupportedError / OdcsUpgradeNotNewerError: a target
+                Ontos doesn't support, or one that isn't newer.
+            OdcsUpgradeInvalidError: the new draft fails the target's schema.
+            InvalidVersionFormatError: ``new_version`` isn't X.Y.Z.
         """
         source = data_contract_repo.get(db, id=contract_id)
         if not source:
-            raise ValueError("Contract not found")
+            raise ContractNotFoundError(contract_id)
 
         if not odcs_versions.is_supported(target_api_version):
-            raise ValueError(f"Unsupported ODCS apiVersion: {target_api_version}")
+            raise OdcsVersionUnsupportedError(
+                target_api_version, list(odcs_versions.SUPPORTED_ODCS_VERSIONS))
 
         valid_targets = odcs_versions.upgrade_targets(source.api_version)
         if target_api_version not in valid_targets:
-            raise ValueError(
-                f"{target_api_version} is not an upgrade from {source.api_version} "
-                f"(valid targets: {', '.join(valid_targets) or 'none'})"
-            )
+            raise OdcsUpgradeNotNewerError(target_api_version, source.api_version, valid_targets)
 
         resolved_version = new_version or self._bump_semver(source.version, version_bump)
 
@@ -6258,23 +6323,59 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         summary = change_summary or f"Upgrade ODCS {source.api_version} -> {target_api_version}"
 
-        # Clone into a new draft version (copies all nested entities). This
-        # commits the clone; we then set the apiVersion and commit again.
-        new_contract = self.clone_contract_for_new_version(
-            db=db,
-            contract_id=contract_id,
-            new_version=resolved_version,
-            change_summary=summary,
-            current_user=current_user,
-        )
+        # One transaction: the clone (all nested entities) on the new apiVersion,
+        # its library rules renamed to the new version's metrics, and the check
+        # that it exports as a valid document of that version. Nothing is stored
+        # when the check fails.
+        try:
+            new_contract = self.clone_contract_for_new_version(
+                db=db,
+                contract_id=contract_id,
+                new_version=resolved_version,
+                change_summary=summary,
+                current_user=current_user,
+                api_version=target_api_version,
+                commit=False,
+            )
+            new_contract.updated_by = current_user
+            self._rename_legacy_library_rules(db, new_contract.id, target_api_version)
+            db.flush()
+            db.expire(new_contract)
 
-        new_contract.api_version = target_api_version
-        new_contract.updated_by = current_user
-        db.add(new_contract)
-        db.commit()
+            from src.common.odcs_validation import get_odcs_validation_errors
+            exported = self.build_odcs_from_db(new_contract, db, for_export=True)
+            errors = get_odcs_validation_errors(exported, api_version=target_api_version)
+            if errors:
+                raise OdcsUpgradeInvalidError(target_api_version, errors)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
         db.refresh(new_contract)
         self._update_search_index(new_contract, db)
         return new_contract
+
+    @staticmethod
+    def _rename_legacy_library_rules(db, contract_id: str, api_version: str) -> None:
+        """Store a contract's v3.0.x library rule names (``nullCheck`` ...) as
+        the metrics of ``api_version`` when it has them (v3.1.0 on)."""
+        from src.db_models.data_contracts import DataQualityCheckDb, SchemaObjectDb
+        from src.utils.odcs_quality_operators import uses_metric, library_metric
+
+        if not uses_metric(api_version):
+            return
+        checks = (
+            db.query(DataQualityCheckDb)
+            .join(SchemaObjectDb, DataQualityCheckDb.object_id == SchemaObjectDb.id)
+            .filter(SchemaObjectDb.contract_id == contract_id)
+            .filter(DataQualityCheckDb.rule.isnot(None))
+            .all()
+        )
+        for check in checks:
+            metric = library_metric(check.rule)
+            if metric != check.rule:
+                check.rule = metric
 
     def commit_personal_draft(
         self,

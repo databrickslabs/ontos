@@ -364,3 +364,184 @@ def test_a_removed_schema_object_leaves_no_context_rows(manager, db_session):
     db_session.expire_all()
     assert db_session.query(DataContractContextDb).count() == 0
     assert db_session.query(DataContractContextConstraintDb).count() == 0
+
+
+# --- Upgrades of v3.0.x library rules (wagnercsantos's review, 2026-12-16) ---
+
+from src.common.odcs_validation import get_odcs_validation_errors  # noqa: E402
+from src.controller.data_contracts_manager import (  # noqa: E402
+    ContractNotFoundError, OdcsUpgradeInvalidError, OdcsUpgradeNotNewerError,
+    OdcsVersionUnsupportedError,
+)
+from src.db_models.data_contracts import DataQualityCheckDb  # noqa: E402
+from src.utils.odcs_quality_operators import (  # noqa: E402
+    LEGACY_LIBRARY_RULES, ODCS_LIBRARY_METRICS, library_metric,
+)
+
+
+def _contract_with_rules(db, rules, api_version="v3.0.2"):
+    """A contract whose one table has a library check per rule (`mustBe: 0`)."""
+    c = DataContractDb(
+        name="orders", version="1.0.0", status="draft", api_version=api_version,
+        kind="DataContract",
+    )
+    db.add(c)
+    db.flush()
+    so = SchemaObjectDb(contract_id=c.id, name="orders", logical_type="object")
+    db.add(so)
+    db.flush()
+    for rule in rules:
+        db.add(DataQualityCheckDb(object_id=so.id, type="library", rule=rule, must_be="0"))
+    db.commit()
+    db.refresh(c)
+    return c
+
+
+def _family(db, contract):
+    family = contract.version_family_id or contract.id
+    return db.query(DataContractDb).filter(DataContractDb.version_family_id == family).all()
+
+
+def test_the_v32_schema_refuses_a_legacy_rule_name_as_metric():
+    """The probe: `metric: nullCheck` fails v3.2.0, `metric: nullValues` passes."""
+    def doc(metric):
+        return {
+            "id": "x", "kind": "DataContract", "apiVersion": "v3.2.0", "version": "1.0.0",
+            "status": "draft", "name": "n",
+            "schema": [{"name": "t", "quality": [
+                {"type": "library", "metric": metric, "mustBe": 0},
+            ]}],
+        }
+
+    assert get_odcs_validation_errors(doc("nullCheck"), api_version="v3.2.0")
+    assert get_odcs_validation_errors(doc("nullValues"), api_version="v3.2.0") == []
+
+
+def test_every_legacy_rule_name_maps_to_a_v32_metric():
+    assert set(LEGACY_LIBRARY_RULES) == {
+        "nullCheck", "nullCount", "duplicateCount", "validValues", "rowCount",
+    }
+    assert set(LEGACY_LIBRARY_RULES.values()) <= set(ODCS_LIBRARY_METRICS)
+    assert library_metric("nullCheck") == "nullValues"
+    assert library_metric("NULLVALUES") == "nullValues"
+    assert library_metric("myOwnRule") == "myOwnRule"
+
+
+def test_an_upgraded_v30_contract_exports_its_rules_as_v32_metrics(manager, db_session):
+    source = _contract_with_rules(db_session, list(LEGACY_LIBRARY_RULES))
+    source_doc = manager.build_odcs_from_db(source, db_session, for_export=True)
+    assert get_odcs_validation_errors(source_doc) == []
+
+    upgraded = manager.upgrade_contract_version(
+        db_session, contract_id=source.id, target_api_version="v3.2.0", current_user="tester",
+    )
+
+    odcs = manager.build_odcs_from_db(upgraded, db_session, for_export=True)
+    assert [q["metric"] for q in odcs["schema"][0]["quality"]] == [
+        "nullValues", "nullValues", "duplicateValues", "invalidValues", "rowCount",
+    ]
+    assert get_odcs_validation_errors(odcs, api_version="v3.2.0") == []
+    # Stored as the metrics too; the source keeps its v3.0.x names
+    stored = {q.rule for q in db_session.query(DataQualityCheckDb).filter(
+        DataQualityCheckDb.object_id == upgraded.schema_objects[0].id)}
+    assert stored == {"nullValues", "duplicateValues", "invalidValues", "rowCount"}
+    db_session.refresh(source)
+    assert sorted(q.rule for q in source.schema_objects[0].quality_checks) == sorted(
+        LEGACY_LIBRARY_RULES)
+
+
+def test_a_v31_export_writes_a_legacy_rule_name_as_its_metric(manager, db_session):
+    """The demo contracts are v3.1.0 with `rule: nullCount` / `duplicateCount`."""
+    c = _contract_with_rules(db_session, ["nullCount", "duplicateCount"], api_version="v3.1.0")
+
+    odcs = manager.build_odcs_from_db(c, db_session, for_export=True)
+
+    assert [q["metric"] for q in odcs["schema"][0]["quality"]] == [
+        "nullValues", "duplicateValues"]
+    assert get_odcs_validation_errors(odcs) == []
+
+
+def test_an_upgrade_that_would_not_validate_is_refused_and_stores_nothing(
+        manager, db_session, monkeypatch):
+    source = _contract_with_rules(db_session, ["nullCheck", "freshnessCheck"])
+    # The test session's rollback ends the test's own transaction, so the
+    # refusal is checked before it: the copy was flushed, never committed
+    seen = {}
+    commits = []
+    monkeypatch.setattr(db_session, "commit", lambda: commits.append(1))
+
+    def rollback():
+        seen["family"] = sorted(c.version for c in _family(db_session, source))
+
+    monkeypatch.setattr(db_session, "rollback", rollback)
+
+    with pytest.raises(OdcsUpgradeInvalidError) as refused:
+        manager.upgrade_contract_version(
+            db_session, contract_id=source.id, target_api_version="v3.2.0",
+            current_user="tester",
+        )
+
+    assert refused.value.code == "odcs_upgrade_invalid"
+    assert refused.value.params["targetVersion"] == "v3.2.0"
+    assert refused.value.params["count"] >= 1
+    assert "freshnessCheck" in refused.value.params["firstError"]
+    assert commits == []
+    assert seen["family"] == ["1.0.0", "1.1.0"]  # rolled back with the copy in it
+
+
+def test_an_upgrade_commits_once(manager, db_session, monkeypatch):
+    source = _contract_with_rules(db_session, ["nullCheck"])
+    commits = []
+    real_commit = db_session.commit
+    monkeypatch.setattr(db_session, "commit", lambda: (commits.append(1), real_commit())[1])
+
+    manager.upgrade_contract_version(
+        db_session, contract_id=source.id, target_api_version="v3.2.0", current_user="tester",
+    )
+
+    assert len(commits) == 1
+
+
+def test_the_upgrade_refusals_are_coded(manager, db_session):
+    with pytest.raises(ContractNotFoundError) as missing:
+        manager.upgrade_contract_version(
+            db_session, contract_id="nope", target_api_version="v3.2.0")
+    assert (missing.value.code, missing.value.params) == (
+        "contract_not_found", {"contractId": "nope"})
+
+    source = _contract_with_rules(db_session, [], api_version="v3.1.0")
+    with pytest.raises(OdcsVersionUnsupportedError) as unsupported:
+        manager.upgrade_contract_version(
+            db_session, contract_id=source.id, target_api_version="v9.0.0")
+    assert unsupported.value.params["targetVersion"] == "v9.0.0"
+
+    with pytest.raises(OdcsUpgradeNotNewerError) as older:
+        manager.upgrade_contract_version(
+            db_session, contract_id=source.id, target_api_version="v3.0.2")
+    assert older.value.params == {
+        "targetVersion": "v3.0.2", "currentVersion": "v3.1.0", "validTargets": "v3.2.0"}
+
+
+def test_the_upgrade_route_answers_coded_errors(client, db_session):
+    missing = client.post("/api/data-contracts/nope/upgrade", json={"targetApiVersion": "v3.2.0"})
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "contract_not_found"
+
+    source = _contract_with_rules(db_session, ["freshnessCheck"])
+    no_target = client.post(f"/api/data-contracts/{source.id}/upgrade", json={})
+    assert no_target.status_code == 400
+    assert no_target.json()["detail"]["code"] == "odcs_upgrade_target_required"
+
+    ok_source = _contract_with_rules(db_session, ["nullCheck"])
+    ok = client.post(
+        f"/api/data-contracts/{ok_source.id}/upgrade", json={"targetApiVersion": "v3.2.0"})
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["apiVersion"] == "v3.2.0"
+
+    # Last: its rollback ends the test's transaction
+    invalid = client.post(
+        f"/api/data-contracts/{source.id}/upgrade", json={"targetApiVersion": "v3.2.0"})
+    assert invalid.status_code == 400
+    detail = invalid.json()["detail"]
+    assert detail["code"] == "odcs_upgrade_invalid"
+    assert detail["params"]["targetVersion"] == "v3.2.0"

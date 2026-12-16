@@ -1725,7 +1725,8 @@
       "notification_recipient_name_invalid": "名前は空にできず、カンマ、引用符、制御文字を含めることはできません",
       "notification_recipient_target_invalid": "'{{target}}' は指定できません。対象はメール、グループ、ロール、またはエンティティのオーナーです",
       "notification_recipient_role_unknown": "アプリロール '{{role}}' は存在しません",
-      "notification_recipient_in_use": "'{{recipient}}' はコンプライアンスポリシー（{{policyNames}}）で指定されているため、削除できません。先にこれらのポリシーを変更してください。"
+      "notification_recipient_in_use": "'{{recipient}}' はコンプライアンスポリシー（{{policyNames}}）で指定されているため、削除できません。先にこれらのポリシーを変更してください。",
+      "notification_recipient_rename_failed": "ポリシー '{{policy}}' はこの通知先を指定していますが、新しい名前に更新できません。先にこのポリシーを修正または変更してください。"
     }
   }
 }

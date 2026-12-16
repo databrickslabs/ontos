@@ -44,7 +44,10 @@ def _to_api(recipient: NotificationRecipientDb) -> Dict[str, Any]:
     ).model_dump()
 
 
-def _audit(audit_manager, request: Request, db, current_user, action: str, recipient_id: str, name: str) -> None:
+def _audit(
+    audit_manager, request: Request, db, current_user, action: str, recipient_id: str, name: str,
+    **extra: Any,
+) -> None:
     audit_manager.log_action(
         db=db,
         username=current_user.username if current_user else 'unknown',
@@ -52,7 +55,7 @@ def _audit(audit_manager, request: Request, db, current_user, action: str, recip
         feature=AUDIT_FEATURE_ID,
         action=action,
         success=True,
-        details={'recipient_id': recipient_id, 'name': name},
+        details={'recipient_id': recipient_id, 'name': name, **extra},
     )
 
 
@@ -93,15 +96,26 @@ async def update_notification_recipient(
     recipient: NotificationRecipientUpdate = Body(...),
     _: bool = Depends(PermissionChecker(SETTINGS_FEATURE_ID, FeatureAccessLevel.ADMIN)),
 ) -> Dict[str, Any]:
+    existing = notification_recipients_manager.get(db, recipient_id)
+    previous_name = existing.name if existing is not None else None
+    rewritten: List[Dict[str, Any]] = []
     try:
         updated = notification_recipients_manager.update(
             db, recipient_id, recipient, username=current_user.email if current_user else None,
+            rewritten_policies=rewritten,
         )
     except NotificationRecipientError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     if updated is None:
         raise HTTPException(status_code=404, detail="Notification recipient not found")
-    _audit(audit_manager, request, db, current_user, 'UPDATE_NOTIFICATION_RECIPIENT', recipient_id, updated.name)
+    # A rename lists the policies it re-pointed (#1538)
+    extra: Dict[str, Any] = {}
+    if previous_name != updated.name:
+        extra = {'previous_name': previous_name, 'rewritten_policies': rewritten}
+    _audit(
+        audit_manager, request, db, current_user, 'UPDATE_NOTIFICATION_RECIPIENT', recipient_id, updated.name,
+        **extra,
+    )
     return _to_api(updated)
 
 

@@ -4,33 +4,104 @@ A policy names a recipient in one of two ways, both resolved at run time:
 ``NOTIFY recipient:'<name>'`` (or ``recipient:<name>``), and a quoted NOTIFY list
 where a comma-separated part is ``recipient:<name>``, e.g. ``NOTIFY 'self, recipient:<name>'``.
 The reference is text in the rule, so deleting or renaming a recipient has to find
-and rewrite it. Names can't contain quotes or commas (``notification_recipients_manager``),
-so the quoted form is exact. Every rewritten rule is parsed again before it is saved.
+and rewrite it.
+
+The rule is read as the DSL lexer (``compliance_dsl.Lexer``) reads it: a ``#``
+comment and the text inside any other string are no references, a string may span
+lines, and its ``\\`` escapes are decoded (a name may hold a backslash). Names can't
+contain quotes or commas (``notification_recipients_manager``), so a list part is
+exact. Every rewritten rule is parsed again before it is saved.
 """
-import re
+from dataclasses import dataclass
+from typing import Iterator, List, Optional, Tuple
 
 from src.common.compliance_dsl import parse_rule
 
 _RECIPIENT_PREFIX = 'recipient:'
-
-# NOTIFY recipient:'name' / NOTIFY recipient:name
-_NOTIFY_REFERENCE = re.compile(
-    r"""(?P<head>\bNOTIFY\s+recipient\s*:\s*)"""
-    r"""(?:'(?P<single>[^'\\\n]*)'|"(?P<double>[^"\\\n]*)"|(?P<ident>[A-Za-z_]\w*))""",
-    re.IGNORECASE,
-)
-# NOTIFY 'a, recipient:name, b' (a comma-separated list; each part is a target)
-_NOTIFY_LIST = re.compile(r"""(?P<head>\bNOTIFY\s+)(?P<quote>['"])(?P<body>[^'"\\\n]*)(?P=quote)""", re.IGNORECASE)
+_ESCAPES = {'n': '\n', 't': '\t', '\\': '\\'}
 
 
-def _reference_name(match: "re.Match[str]") -> str:
-    for group in ('single', 'double', 'ident'):
-        if match.group(group) is not None:
-            return match.group(group).strip()
-    return ''
+@dataclass(frozen=True)
+class _Token:
+    kind: str  # 'word', 'string' or 'punct'
+    value: str  # a string's decoded value
+    start: int
+    end: int
+    quote: str = ''
 
 
-def _list_names(body: str) -> list[str]:
+def _tokens(rule: str) -> List[_Token]:
+    """The rule's words, strings and punctuation, as ``compliance_dsl.Lexer`` splits them.
+
+    An unterminated string ends the scan (the parser refuses such a rule anyway).
+    """
+    tokens: List[_Token] = []
+    i, n = 0, len(rule)
+    while i < n:
+        char = rule[i]
+        if char in ' \t\r\n':
+            i += 1
+        elif char == '#':
+            newline = rule.find('\n', i)
+            i = n if newline < 0 else newline
+        elif char in '\'"':
+            start, i, value = i, i + 1, []
+            while True:
+                if i >= n:
+                    return tokens
+                c = rule[i]
+                if c == char:
+                    i += 1
+                    break
+                if c == '\\':
+                    escaped = rule[i + 1] if i + 1 < n else ''
+                    value.append(char if escaped == char else _ESCAPES.get(escaped, escaped))
+                    i += 2
+                else:
+                    value.append(c)
+                    i += 1
+            tokens.append(_Token('string', ''.join(value), start, i, char))
+        elif char.isalnum() or char == '_':
+            start = i
+            while i < n and (rule[i].isalnum() or rule[i] == '_'):
+                i += 1
+            tokens.append(_Token('word', rule[start:i], start, i))
+        else:
+            tokens.append(_Token('punct', char, i, i + 1))
+            i += 1
+    return tokens
+
+
+def _quoted(value: str, quote: str = "'") -> str:
+    """``value`` as a DSL string literal (its backslashes and quotes escaped)."""
+    return quote + value.replace('\\', '\\\\').replace(quote, '\\' + quote) + quote
+
+
+@dataclass(frozen=True)
+class _Notify:
+    """A NOTIFY action's recipients token: a reference's name, or a quoted list."""
+    token: _Token
+    is_reference: bool
+
+
+def _notify_targets(rule: str) -> Iterator[_Notify]:
+    tokens = _tokens(rule or '')
+    for index, token in enumerate(tokens):
+        if token.kind != 'word' or token.value.upper() != 'NOTIFY':
+            continue
+        following = tokens[index + 1:index + 4]
+        if (
+            len(following) == 3
+            and following[0].kind == 'word' and following[0].value.lower() == 'recipient'
+            and following[1].kind == 'punct' and following[1].value == ':'
+            and following[2].kind in ('word', 'string')
+        ):
+            yield _Notify(following[2], True)
+        elif following and following[0].kind == 'string':
+            yield _Notify(following[0], False)
+
+
+def _list_names(body: str) -> List[str]:
     names = []
     for part in body.split(','):
         part = part.strip()
@@ -39,11 +110,14 @@ def _list_names(body: str) -> list[str]:
     return names
 
 
-def referenced_names(rule: str) -> list[str]:
+def referenced_names(rule: str) -> List[str]:
     """The recipient names the rule's NOTIFY actions reference, in order."""
-    names = [_reference_name(m) for m in _NOTIFY_REFERENCE.finditer(rule or '')]
-    for m in _NOTIFY_LIST.finditer(rule or ''):
-        names.extend(_list_names(m.group('body')))
+    names: List[str] = []
+    for target in _notify_targets(rule):
+        if target.is_reference:
+            names.append(target.token.value.strip())
+        else:
+            names.extend(_list_names(target.token.value))
     return names
 
 
@@ -53,40 +127,43 @@ def references(rule: str, name: str) -> bool:
     return any(found.lower() == wanted for found in referenced_names(rule))
 
 
-def rename_references(rule: str, old: str, new: str) -> tuple[str, int]:
+def _renamed_list(body: str, wanted: str, new: str) -> Tuple[Optional[str], int]:
+    parts = body.split(',')
+    count = 0
+    for index, part in enumerate(parts):
+        stripped = part.strip()
+        if stripped.lower().startswith(_RECIPIENT_PREFIX) and stripped[len(_RECIPIENT_PREFIX):].strip().lower() == wanted:
+            lead = part[:len(part) - len(part.lstrip())]
+            trail = part[len(part.rstrip()):]
+            parts[index] = f"{lead}{_RECIPIENT_PREFIX}{new}{trail}"
+            count += 1
+    return (','.join(parts) if count else None), count
+
+
+def rename_references(rule: str, old: str, new: str) -> Tuple[str, int]:
     """The rule with its references to ``old`` rewritten to ``new``, and how many changed.
 
     The rewritten rule must still parse, and name the same number of references
     (the caller saves nothing when it doesn't).
     """
+    rule = rule or ''
     wanted = old.strip().lower()
+    edits: List[Tuple[int, int, str]] = []
     count = 0
-
-    def _replace_reference(match: "re.Match[str]") -> str:
-        nonlocal count
-        if _reference_name(match).lower() != wanted:
-            return match.group(0)
-        count += 1
-        return f"{match.group('head')}'{new}'"
-
-    def _replace_list(match: "re.Match[str]") -> str:
-        nonlocal count
-        parts = match.group('body').split(',')
-        changed = False
-        for index, part in enumerate(parts):
-            stripped = part.strip()
-            if stripped.lower().startswith(_RECIPIENT_PREFIX) and stripped[len(_RECIPIENT_PREFIX):].strip().lower() == wanted:
-                lead = part[:len(part) - len(part.lstrip())]
-                parts[index] = f"{lead}{_RECIPIENT_PREFIX}{new}"
+    for target in _notify_targets(rule):
+        token = target.token
+        if target.is_reference:
+            if token.value.strip().lower() == wanted:
+                edits.append((token.start, token.end, _quoted(new)))
                 count += 1
-                changed = True
-        if not changed:
-            return match.group(0)
-        quote = match.group('quote')
-        return f"{match.group('head')}{quote}{','.join(parts)}{quote}"
-
-    rewritten = _NOTIFY_REFERENCE.sub(_replace_reference, rule or '')
-    rewritten = _NOTIFY_LIST.sub(_replace_list, rewritten)
+        else:
+            body, changed = _renamed_list(token.value, wanted, new)
+            if changed:
+                edits.append((token.start, token.end, _quoted(body, token.quote)))
+                count += changed
+    rewritten = rule
+    for start, end, text in sorted(edits, reverse=True):
+        rewritten = rewritten[:start] + text + rewritten[end:]
     if count:
         parse_rule(rewritten)
         if len(referenced_names(rewritten)) != len(referenced_names(rule)):

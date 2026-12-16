@@ -59,6 +59,14 @@ class NotificationRecipientInUseError(NotificationRecipientError):
     code = 'notification_recipient_in_use'
 
 
+class NotificationRecipientRenameError(NotificationRecipientError):
+    """A policy that names the recipient can't be re-pointed to its new name.
+
+    ``policy``/``policy_id``: that policy. The rename saves nothing.
+    """
+    code = 'notification_recipient_rename_failed'
+
+
 def _clean_name(name: str) -> str:
     cleaned = name.strip()
     if not cleaned or _NAME_FORBIDDEN.search(cleaned):
@@ -154,7 +162,13 @@ class NotificationRecipientsManager:
 
     def update(
         self, db: Session, recipient_id: str, data: NotificationRecipientUpdate, *, username: Optional[str],
+        rewritten_policies: Optional[List[dict]] = None,
     ) -> Optional[NotificationRecipientDb]:
+        """Save the recipient; a rename re-points the policies that name it, in the same commit.
+
+        ``rewritten_policies``, when given, receives ``{id, name}`` of each policy the
+        rename rewrote (for the audit entry).
+        """
         existing = self.get(db, recipient_id)
         if existing is None:
             return None
@@ -172,13 +186,22 @@ class NotificationRecipientsManager:
                 try:
                     rule, _count = rename_references(policy.rule or '', old_name, name)
                 except ValueError as e:
-                    raise NotificationRecipientError(
-                        f"Policy '{policy.name}' can't be re-pointed to the new recipient name: {e}",
+                    # The parser's text stays in the log: the UI shows the coded message
+                    logger.warning(
+                        "Renaming recipient %r: policy %s can't be rewritten: %s", old_name, policy.id, e,
+                    )
+                    raise NotificationRecipientRenameError(
+                        f"Policy '{policy.name}' can't be re-pointed to the new recipient name; "
+                        "fix or change that policy first",
+                        policy=policy.name,
+                        policy_id=str(policy.id),
                     ) from e
                 rewritten.append((policy, rule))
         for policy, rule in rewritten:
             policy.rule = rule
             policy.updated_at = utc_now()
+        if rewritten_policies is not None:
+            rewritten_policies.extend({'id': str(p.id), 'name': p.name} for p, _rule in rewritten)
         existing.name = name
         existing.description = data.description
         existing.targets = targets

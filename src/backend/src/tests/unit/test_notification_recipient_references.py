@@ -174,3 +174,114 @@ class TestRename:
 
         db_session.expire_all()
         assert db_session.get(NotificationRecipientDb, recipient.id).name == 'Renamed'
+
+
+class TestScanFollowsTheDsl:
+    """wagnercsantos's review of 2026-12-16: the scan reads the rule as the DSL lexer does."""
+
+    def test_a_list_spanning_lines_is_a_reference(self):
+        rule = "MATCH (p:data_product)\nASSERT p.name != ''\nON_FAIL NOTIFY 'self,\n recipient:Priv'"
+        parse_rule(rule)  # the DSL accepts it, and the runtime trims each part
+        assert references(rule, 'Priv')
+
+        rewritten, count = rename_references(rule, 'Priv', 'Privacy EU')
+
+        assert count == 1
+        assert "NOTIFY 'self,\n recipient:Privacy EU'" in rewritten
+        parse_rule(rewritten)
+
+    def test_a_commented_out_notify_is_no_reference(self):
+        rule = f"{OTHER_RULE}\n# ON_PASS NOTIFY recipient:'Data Stewards'\n# ON_PASS NOTIFY 'recipient:Data Stewards'"
+        assert not references(rule, 'Data Stewards')
+        rewritten, count = rename_references(rule, 'Data Stewards', 'Stewards EU')
+        assert (rewritten, count) == (rule, 0)
+
+    def test_notify_text_inside_another_string_is_no_reference(self):
+        rule = (
+            "MATCH (p:data_product)\nASSERT p.name != 'NOTIFY recipient:privacy'\n"
+            "ON_FAIL FAIL \"then NOTIFY 'recipient:privacy'\""
+        )
+        parse_rule(rule)
+        assert not references(rule, 'privacy')
+        assert rename_references(rule, 'privacy', 'other') == (rule, 0)
+
+    def test_a_backslash_in_a_name_is_matched_and_written_back_escaped(self):
+        rule = "MATCH (p:data_product)\nASSERT p.name != ''\nON_FAIL NOTIFY recipient:'EMEA\\\\Stewards'"
+        assert parse_rule(rule)['on_fail_actions'][0]['recipients'] == 'recipient:EMEA\\Stewards'
+        assert references(rule, 'EMEA\\Stewards')
+
+        rewritten, count = rename_references(rule, 'EMEA\\Stewards', 'APAC\\Stewards')
+
+        assert count == 1
+        assert parse_rule(rewritten)['on_fail_actions'][0]['recipients'] == 'recipient:APAC\\Stewards'
+
+    def test_a_backslash_in_a_listed_name_is_matched(self):
+        rule = "MATCH (p:data_product)\nASSERT p.name != ''\nON_FAIL NOTIFY 'self, recipient:EMEA\\\\Stewards'"
+        assert references(rule, 'EMEA\\Stewards')
+        rewritten, _ = rename_references(rule, 'EMEA\\Stewards', 'Stewards')
+        assert parse_rule(rewritten)['on_fail_actions'][0]['recipients'] == 'self, recipient:Stewards'
+
+
+class TestRenameErrors:
+    def test_an_unrewritable_policy_is_a_coded_error_without_the_parser_text(self, db_session):
+        recipient = _recipient(db_session, 'Data Stewards')
+        policy = _policy(db_session, RULE, name='Stewardship')
+
+        with (
+            patch('src.controller.notification_recipients_manager.rename_references',
+                  side_effect=ValueError('Failed to parse rule: Lexer error at line 3')),
+            pytest.raises(NotificationRecipientError) as refused,
+        ):
+            NotificationRecipientsManager().update(
+                db_session, recipient.id, _update('Stewards EU'), username='admin@example.com',
+            )
+
+        assert refused.value.code == 'notification_recipient_rename_failed'
+        assert refused.value.params['policy'] == 'Stewardship'
+        assert refused.value.params['policy_id'] == str(policy.id)
+        assert 'Lexer' not in str(refused.value) and 'parse' not in str(refused.value)
+
+    def test_the_rename_error_is_translated_in_every_locale(self):
+        from pathlib import Path
+
+        locales = Path(__file__).resolve().parents[4] / 'frontend' / 'src' / 'i18n' / 'locales'
+        found = sorted(p.parent.name for p in locales.glob('*/settings.json'))
+        assert len(found) == 8, found
+        for path in locales.glob('*/settings.json'):
+            errors = json.loads(path.read_text())['notificationRecipients']['errors']
+            text = errors.get('notification_recipient_rename_failed', '')
+            assert '{{policy}}' in text and not text.startswith('__TODO__'), path
+
+    def test_the_update_route_audits_the_rewritten_policies(self, db_session):
+        from src.routes.notification_recipients_routes import update_notification_recipient
+
+        recipient = _recipient(db_session, 'Data Stewards')
+        policy = _policy(db_session, RULE, name='Stewardship')
+        _policy(db_session, OTHER_RULE, name='Privacy')
+        audit = MagicMock()
+
+        asyncio.run(update_notification_recipient(
+            recipient.id, request=MagicMock(), db=db_session, audit_manager=audit,
+            current_user=SimpleNamespace(email='admin@example.com', username='admin'),
+            recipient=_update('Stewards EU'), _=True,
+        ))
+
+        details = audit.log_action.call_args.kwargs['details']
+        assert details['previous_name'] == 'Data Stewards'
+        assert details['rewritten_policies'] == [{'id': str(policy.id), 'name': 'Stewardship'}]
+
+    def test_an_update_without_a_rename_audits_no_rewritten_policies(self, db_session):
+        from src.routes.notification_recipients_routes import update_notification_recipient
+
+        recipient = _recipient(db_session, 'Data Stewards')
+        _policy(db_session, RULE, name='Stewardship')
+        audit = MagicMock()
+
+        asyncio.run(update_notification_recipient(
+            recipient.id, request=MagicMock(), db=db_session, audit_manager=audit,
+            current_user=SimpleNamespace(email='admin@example.com', username='admin'),
+            recipient=_update('Data Stewards', targets=('other@example.com',)), _=True,
+        ))
+
+        details = audit.log_action.call_args.kwargs['details']
+        assert 'rewritten_policies' not in details

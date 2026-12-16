@@ -615,7 +615,7 @@ class AccessPoliciesManager:
                 logger.warning("Principal attribute source %s failed: %s", source.name, e)
         return attrs
 
-    def check_access(self, db: Session, request: Any, *, viewer: Optional[str] = None, is_admin: bool = True) -> Dict[str, Any]:
+    def check_access(self, db: Session, request: Any, *, viewer: Optional[str] = None, is_admin: bool = False) -> Dict[str, Any]:
         what_if = bool(request.policy_ids)
         if what_if:
             policies = [p for p in (repo_for(KIND_POLICY).get(db, pid) for pid in request.policy_ids)

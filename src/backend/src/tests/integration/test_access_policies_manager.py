@@ -624,3 +624,12 @@ def test_new_version_of_a_personal_draft_stays_private(mgr, db_session: Session)
     with pytest.raises(AccessPolicyError) as e:
         mgr.require_visible(db_session, KIND_POLICY, p2.id, "other@example.com", False)
     assert e.value.status_code == 404
+
+
+def test_check_access_without_a_caller_does_not_see_personal_drafts(mgr, db_session: Session):
+    # check_access fails closed: a caller that doesn't say who it is can't evaluate someone's personal draft.
+    p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
+        name="Mine", personal_draft=True,
+        rules={"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]}), USER)
+    req = CheckAccessRequest(principal="x@example.com", action="read", asset="uc:main.sales", policy_ids=[p.id])
+    assert mgr.check_access(db_session, req)["evaluated_policies"] == []

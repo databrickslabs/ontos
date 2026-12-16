@@ -7,7 +7,7 @@ flask-cors>=6.0.5
 # image instead of replacing those shared packages during deployment.
 flask>=3.0.0,<3.1
 python-dotenv>=1.2.4
-databricks-sdk>=0.167.0
+databricks-sdk>=0.173.0
 databricks-sql-connector>=4.10.0
 # Gradio 4.44.0 in the Databricks Apps image requires pandas below 3.
 # Ontos does not import pandas directly; keep the transitive dependency on the
@@ -34,10 +34,10 @@ pyyaml>=6.0.4
 requests>=2.34.2
 httpx>=0.25.0
 GitPython>=3.2.1
-pyarrow>=25.0.1
+pyarrow>=26.0.1
 databricks-sqlalchemy>=2.0.10
-pydantic>=2.14.3,<2.15
-pydantic[email]>=2.14.3,<2.15
+pydantic>=2.14.4,<2.15
+pydantic[email]>=2.14.4,<2.15
 pydantic-settings>=2.15.0
 sqlalchemy>=2.1.9,<2.2
 alembic>=1.20.1

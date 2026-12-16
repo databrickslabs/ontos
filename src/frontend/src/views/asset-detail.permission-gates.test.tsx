@@ -85,6 +85,7 @@ beforeEach(() => {
     }
     if (url === `${ASSET}/description/drift`) return { data: null };
     if (url.startsWith('/api/semantic-links')) return { data: [LINK] };
+    if (url.startsWith('/api/lifecycle')) return { data: null };
     return { data: {} };
   });
 });

@@ -386,6 +386,16 @@ class AgreementService:
         compiled = rm.compile(db, uc.TARGET_UC, resolve_object_kind=object_kind_resolver(db, delivery_service),
                               only_policies=None if revoke else uids)
         changes = compiled["changes"]
+        if compiled["has_errors"] and not revoke:
+            # A prohibition the compile can't enforce exactly is dropped from it, so a provision could ship a grant the
+            # policies deny: nothing ships, and the reason is on record (#1193 review). A revocation always ships.
+            codes = sorted({i["code"] for i in compiled["issues"] if i.get("severity") == "error"})
+            for a in agreements:
+                self.policies._log_timeline(
+                    db, KIND_POLICY, a.id, f"Provisioning not shipped: the policies have compile errors "
+                    f"({', '.join(codes)}) — the grant waits for a reviewed policy release", user)
+            db.flush()
+            return None
 
         def mine(cat: str) -> List[uc.UCGrant]:
             return [g for g in (uc.UCGrant.from_dict(d) for d in changes.get(cat) or [])
@@ -417,7 +427,7 @@ class AgreementService:
             notes=f"{'Revocation of' if revoke else 'Provisioning'} {names}",
             # The direction is explicit: a renewal (update-only) is a provision, not a revocation.
             plan={"compiled_at": compiled["plan"]["compiled_at"], "direction": "revoke" if revoke else "provision"},
-            changes=out, issues=[], ledger_fingerprint=compiled["ledger_fingerprint"],
+            changes=out, issues=compiled["issues"], ledger_fingerprint=compiled["ledger_fingerprint"],
             source_policies=[{"id": a.id, "uid": a.uid, "name": a.name, "version": a.version} for a in agreements],
             created_by=user, submitted_by=agreements[0].submitted_by, approved_by=agreements[0].approved_by,
         ))

@@ -975,3 +975,66 @@ def test_a_cleanup_failure_never_undoes_the_agreements_retirement(product, db_se
     db_session.expire_all()
     assert agreement.status == "retired"
     assert any("cleanup" in c.lower() and "failed" in c.lower() for c in _timeline(db_session, agreement.id))
+
+
+def _group_grant_with_role_deny(policies):
+    """A group grant on the orders table, and a prohibition on that table for a business role: the compiler can't
+    enforce the deny exactly over a group (prohibition_inexact), so the compile has an error."""
+    deny = {"target": "uc:main.sales.orders", "action": "read",
+            "assignee": {"refinement": [{"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]}}
+    grant = {"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}
+    return AccessPolicyDb(name="Analysts, minus the Analyst role", status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], {"permission": [grant], "prohibition": [deny]}))
+
+
+def test_a_provision_over_a_compile_error_creates_no_release(product, db_session: Session):
+    """#1193 review: the compile can't enforce a prohibition, so it is dropped from the provisioning's compile and the
+    Agreement's grant would ship as applied. A provision with compile errors creates no release; the reason goes on
+    the Agreement's timeline, and the grant waits for a reviewed policy release."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    db_session.add(_group_grant_with_role_deny(policies))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    grants = FakeGrants()
+
+    out = AgreementService(policies).prepare_release(db_session, [agreement], ADMIN, delivery_service=_delivery(grants))
+    assert out is None
+    assert not [r for r in PolicyReleaseManager(policies).list(db_session, "uc") if r.release_kind == "agreement"]
+    [note] = [c for c in _timeline(db_session, agreement.id) if c.startswith("Provisioning not shipped")]
+    assert "prohibition_inexact" in note
+
+
+def test_a_revocation_ships_even_when_the_compile_has_errors(product, db_session: Session):
+    """Removing access is always safe: a compile error elsewhere never blocks the revocation of an ended grant."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    grants = FakeGrants()
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(grants))
+    assert ("grant", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+    db_session.add(_group_grant_with_role_deny(policies))
+    db_session.flush()
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    grants.calls.clear()
+    rev = AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(grants), revoke=True)
+    assert rev.status == "applied"
+    assert grants.calls == [("revoke", "ana@example.com", "main.sales.orders", ("SELECT",))]
+
+
+def test_a_provision_release_keeps_the_compile_warnings(product, db_session: Session):
+    """A warning (not an error) doesn't block the provision, and the release keeps it on record."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    # A constraint the compiler can't enforce statically: the prohibition applies unconditionally (a warning).
+    deny = {"target": "uc:main.hr.payroll", "action": "read", "assignee": "group:hr",
+            "constraint": [{"leftOperand": "purpose", "operator": "eq", "rightOperand": "audit"}]}
+    db_session.add(AccessPolicyDb(name="HR deny", status="active", policy_type="Set", conflict="prohibit",
+                                  body=policies._normalize_rules("Set", "prohibit", [], {"prohibition": [deny]})))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    release = AgreementService(policies).prepare_release(db_session, [_agreement(db_session, grant)], ADMIN,
+                                                         delivery_service=_delivery(FakeGrants()))
+    assert release is not None and release.status == "approved"
+    assert [i["code"] for i in release.issues] == ["prohibition_unconditional"]
+    assert release.issues[0]["severity"] == "warning"

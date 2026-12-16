@@ -835,6 +835,7 @@
       "replacement_is_self": "Un'entità non può essere il proprio sostituto.",
       "replacement_not_found": "Il sostituto {{replacementId}} non è stato trovato.",
       "replacement_retired": "Il sostituto {{replacementId}} è ritirato.",
+      "replacement_not_active": "Il sostituto {{replacementId}} non è approvato né attivo.",
       "replacement_deprecated": "Il sostituto {{replacementId}} è obsoleto.",
       "replacement_deprecated_replaced": "Il sostituto {{replacementId}} è obsoleto; è sostituito da {{replacedBy}}.",
       "replacement_leads_back": "Il sostituto {{replacementId}} riporta a questa entità: {{chain}}."
@@ -847,7 +848,8 @@
       "imported_replacement_leads_back": "Il sostituto {{replacementId}} riporta a questa entità ({{chain}}), quindi non è stato collegato.",
       "imported_status_mapped": "'{{status}}' non è uno stato del ciclo di vita, quindi è stato importato come '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' è un vecchio nome di stato, quindi è stato importato come '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' non è più uno stato, quindi è stato importato come '{{mappedTo}}'. La certificazione non viene importata: certifica l'entità in Ontos."
+      "imported_certified_as_active": "'{{status}}' non è più uno stato, quindi è stato importato come '{{mappedTo}}'. La certificazione non viene importata: certifica l'entità in Ontos.",
+      "imported_lifecycle_group_unknown": "Il ciclo di vita «{{group}}» non esiste qui, quindi è stato importato in «{{mappedTo}}»."
     },
     "notice": {
       "deprecated": "Obsoleto",

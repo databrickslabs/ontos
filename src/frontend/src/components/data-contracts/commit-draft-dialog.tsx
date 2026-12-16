@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
 import type { DiffFromParentResponse } from '@/types/data-contract'
+import { commitErrorText } from './commit-error-text'
 
 type CommitDraftDialogProps = {
   isOpen: boolean
@@ -72,7 +73,7 @@ export default function CommitDraftDialog({
         }
       } else {
         const errorData = await response.json().catch(() => ({}))
-        setError(errorData.detail || t('data-contracts:commit.loadDiffError', 'Failed to load diff data'))
+        setError(commitErrorText(errorData.detail, t('data-contracts:commit.loadDiffError', 'Failed to load diff data'), t))
       }
     } catch (err) {
       console.error('Error fetching diff:', err)
@@ -147,7 +148,7 @@ export default function CommitDraftDialog({
         onOpenChange(false)
       } else {
         const errorData = await response.json().catch(() => ({}))
-        setError(errorData.detail || t('data-contracts:commit.commitError', 'Failed to commit draft'))
+        setError(commitErrorText(errorData.detail, t('data-contracts:commit.commitError', 'Failed to commit draft'), t))
       }
     } catch (err) {
       console.error('Error committing draft:', err)

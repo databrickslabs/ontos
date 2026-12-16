@@ -173,6 +173,22 @@ def test_path_form_owner_removal_reaches_its_handler(client, concept):
     assert email not in _owner_emails(after.json())
 
 
+def test_path_form_delete_of_a_concept_named_like_an_owner_path_still_deletes_it(
+        client, semantic_models_manager, monkeypatch):
+    """The owner route now takes ``<iri>/owners/<x>``; a concept with that IRI is still deleted."""
+    whole = "http://example.org/teams/owners/alice"
+    deleted = []
+    monkeypatch.setattr(semantic_models_manager, "get_concept",
+                        lambda iri: {"iri": iri} if iri == whole else None)
+    monkeypatch.setattr(semantic_models_manager, "delete_concept",
+                        lambda iri, *_a, **_k: deleted.append(iri) or True)
+
+    response = client.delete(f"/api/knowledge/concepts/{whole}")
+
+    assert response.status_code == 200, response.text
+    assert deleted == [whole]
+
+
 def test_path_form_concept_delete_is_unchanged(client, concept):
     deleted = client.delete(f"/api/knowledge/concepts/{concept['iri']}")
 
@@ -239,8 +255,13 @@ def _app_routes():
     return [r for r in iter_route_contexts(app.router.routes) if r.methods]
 
 
+# A value each convertor accepts, so a typed parameter gets a URL it matches
+_SAMPLES = {"int": "1", "float": "1.5", "uuid": "00000000-0000-0000-0000-000000000001"}
+
+
 def _sample(path):
-    return re.sub(r"\{[^}]+\}", "x1", path)
+    """A URL the route itself matches: one segment per parameter."""
+    return re.sub(r"\{[^}:]+(?::(\w+))?\}", lambda m: _SAMPLES.get(m.group(1), "x1"), path)
 
 
 def test_the_guard_sees_the_whole_app():
@@ -263,10 +284,28 @@ def test_the_guard_reports_a_shadowed_route():
     assert _shadowed(router.routes) == ["GET /t/{fqn:path}/lineage (by /t/{fqn:path})"]
 
 
+def test_the_guard_reports_a_route_shadowed_by_a_typed_parameter():
+    from fastapi import APIRouter
+
+    router = APIRouter()
+    router.add_api_route("/n/{a:int}", lambda: None, methods=["DELETE"])
+    router.add_api_route("/n/{b:int}", lambda: None, methods=["DELETE"])
+    router.add_api_route("/n/latest", lambda: None, methods=["DELETE"])
+
+    assert _shadowed(router.routes) == ["DELETE /n/{b:int} (by /n/{a:int})"]
+
+
 def _shadowed(routes):
+    """Routes that an earlier route of the same method takes a URL from.
+
+    One sample URL per route is tried, so a route that an earlier one
+    shadows only for some values (say a multi-segment ``:path`` value) is
+    not reported.
+    """
     found = []
     for i, route in enumerate(routes):
         sample = _sample(route.path)
+        assert route.path_regex.match(sample), f"no sample URL for {route.path}"
         for method in sorted(route.methods):
             # An identical path matches too: a second registration never runs
             earlier = next((e for e in routes[:i]

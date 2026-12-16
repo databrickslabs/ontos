@@ -2414,6 +2414,11 @@ async def remove_concept_owner(
     _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_WRITE))
 ) -> dict:
     """DEPRECATED: use ``DELETE /knowledge/concepts/by-iri/owners/{user_email}?iri=<urlencoded-iri>``."""
+    # A concept whose own IRI ends in ``/owners/<x>`` is still deleted, as
+    # DELETE ``/{concept_iri:path}`` did before this route took the URL
+    whole_iri = f"{concept_iri}/owners/{user_email}"
+    if not manager.get_concept(concept_iri) and manager.get_concept(whole_iri):
+        return _delete_concept_payload(manager, whole_iri, current_user.email)
     return _remove_concept_owner_payload(manager, concept_iri, user_email, current_user.email)
 
 

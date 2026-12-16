@@ -826,3 +826,41 @@ def test_revocation_only_release_still_ships_when_the_fresh_compile_has_errors(d
     r = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
     assert r.status == "applied" and grants.calls and {c[0] for c in grants.calls} == {"revoke"}
     assert rm.ledger(db_session, "uc") == []
+
+
+# ------------------------------------------------------------ a Direct dry run applies nothing
+
+class DryRunDelivery(Delivery):
+    def __init__(self, grants):
+        super().__init__([DeliveryMode.DIRECT], grants)
+        self._settings = SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=True)
+
+
+def test_direct_dry_run_keeps_the_release_approved_and_the_ledger_untouched(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    grants = FakeGrants()
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, DryRunDelivery(grants))
+    assert grants.calls and r.status == "approved" and r.applied_at is None
+    assert rm.ledger(db_session, "uc") == []
+    assert r.delivery_results[-1]["results"][0]["details"]["dry_run"] is True
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == r.id)]
+    assert any("dry run" in n.lower() for n in notes)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, r.id, ADMIN)
+    assert e.value.status_code == 409 and rm.ledger(db_session, "uc") == []
+
+
+def test_dry_run_revoke_expired_neither_revokes_nor_stacks_and_a_real_run_still_revokes(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "user:temp@example.com",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    before = rm.ledger(db_session, "uc")
+    rev = rm.revoke_expired(db_session, "uc", "system", DryRunDelivery(FakeGrants()), now=later)
+    assert rev.status == "approved" and rm.ledger(db_session, "uc") == before
+    again = rm.revoke_expired(db_session, "uc", "system", DryRunDelivery(FakeGrants()), now=later)
+    assert again.id == rev.id and rm.ledger(db_session, "uc") == before
+    grants = FakeGrants()
+    rev = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], grants), now=later)
+    assert rev.id == again.id and rev.status == "applied" and rm.ledger(db_session, "uc") == []

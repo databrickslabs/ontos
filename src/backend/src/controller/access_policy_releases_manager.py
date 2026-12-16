@@ -494,6 +494,11 @@ class PolicyReleaseManager:
                 row.status = R_FAILED
                 self._log_timeline(db, row, f"Direct delivery partially failed: {len(ok_add)}/{len(adds)} grants, "
                                             f"{len(ok_remove)}/{len(removes)} revokes applied", user)
+        elif direct is not None and direct.details.get("dry_run") and len(results.results) == 1:
+            # A dry run applies nothing: the attempt stays on record, the release stays approved, the ledger is untouched.
+            row.status = R_APPROVED
+            self._log_timeline(db, row, f"Direct dry run (DELIVERY_DIRECT_DRY_RUN): {len(adds)} grant(s) and "
+                                        f"{len(removes)} revoke(s) simulated, nothing applied", user)
         else:
             failed = [r for r in results.results if not r.success]
             row.status = R_FAILED if failed and len(failed) == len(results.results) else R_DELIVERED

@@ -630,6 +630,15 @@ def auto_deliver(db: Session, agreements: List[AccessPolicyDb], user: Optional[s
             db.rollback()
 
 
+def _attempt_in_memory(db: Session, release_id: str) -> Optional[List[Dict[str, Any]]]:
+    """The release's delivery record as this session holds it, unflushed changes included (None if unreadable)."""
+    with contextlib.suppress(Exception):
+        row = db.get(AccessPolicyReleaseDb, release_id)
+        if row is not None and row.delivery_results:
+            return list(row.delivery_results)
+    return None
+
+
 def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *, revoke: bool) -> None:
     from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
 
@@ -660,11 +669,17 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
             PolicyReleaseManager().deliver(db, release_id, user, service)
             db.commit()
         except Exception as e:
+            # The attempt's record (its pre-existing set, what the platform answered) is only in memory until the
+            # rollback drops it. Kept on the failed row, so a retry reads the original pre-existing set and never
+            # counts our own grants as pre-existing, which would leave them untracked, not revoked (#1193 review).
+            attempt = _attempt_in_memory(db, release_id)
             db.rollback()
             logger.error("Agreement release %s failed during delivery: %s", release_id, e, exc_info=True)
             try:
                 failed = db.get(AccessPolicyReleaseDb, release_id)
                 if failed is not None:
+                    if attempt is not None:
+                        failed.delivery_results = attempt
                     failed.status = R_FAILED
                     PolicyReleaseManager()._log_timeline(
                         db, failed, "Delivery failed partway — re-deliver it, then check the live state", user)

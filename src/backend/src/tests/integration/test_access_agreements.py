@@ -1038,3 +1038,62 @@ def test_a_provision_release_keeps_the_compile_warnings(product, db_session: Ses
     assert release is not None and release.status == "approved"
     assert [i["code"] for i in release.issues] == ["prohibition_unconditional"]
     assert release.issues[0]["severity"] == "warning"
+
+
+def _commits_as_savepoints(monkeypatch, db):
+    """A commit keeps the work since the last one, a rollback drops only that work (the test session's own commit and
+    rollback would end the test's transaction)."""
+    state = {"sp": db.begin_nested()}
+
+    def commit():
+        state["sp"].commit()
+        state["sp"] = db.begin_nested()
+
+    def rollback():
+        state["sp"].rollback()
+        state["sp"] = db.begin_nested()
+    monkeypatch.setattr(db, "commit", commit)
+    monkeypatch.setattr(db, "rollback", rollback)
+
+
+def test_a_retry_after_a_raise_mid_delivery_keeps_the_original_preexisting_set(product, db_session: Session, monkeypatch):
+    """#1193 review: the first attempt applied the grants, then raised before the ledger was written. The rollback
+    dropped the attempt's record, so the retry read our own grants as pre-existing, and when the Agreement ended they
+    were only untracked. The failed release keeps the attempt: the retry keeps the original pre-existing set, and the
+    ending Agreement revokes what Ontos applied."""
+    from src.controller.access_policy_releases_manager import R_FAILED
+    from src.common.config import get_settings
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    _commits_as_savepoints(monkeypatch, db_session)
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    real_apply = PolicyReleaseManager._apply_to_ledger
+    attempts = []
+
+    def raise_on_first_attempt(self, *a, **k):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("ledger write")
+        return real_apply(self, *a, **k)
+    monkeypatch.setattr(PolicyReleaseManager, "_apply_to_ledger", raise_on_first_attempt)
+
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    [rel] = [r for r in rm.list(db_session, "uc") if r.release_kind == "agreement"]
+    assert rel.status == R_FAILED
+    assert ("grant", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+    # The platform now shows what the first attempt applied; the retry must still count it as Ontos-made.
+    live = lambda stype, sname: {"success": True, "grants": [
+        {"principal": "ana@example.com", "privileges": ["SELECT", "USE_CATALOG", "USE_SCHEMA"]}]}
+    rm.deliver(db_session, rel.id, ADMIN, _delivery(FakeGrants()), get_grants=live)
+    select = [x for x in rm.ledger(db_session, "uc", principal="ana@example.com") if x["privilege"] == "SELECT"]
+    assert [x["preexisting"] for x in select] == [False]
+
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    revoking = FakeGrants()
+    AgreementService(policies).deliver(db_session, [agreement], ADMIN, _delivery(revoking), revoke=True)
+    assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in revoking.calls

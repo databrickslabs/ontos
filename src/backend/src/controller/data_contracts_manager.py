@@ -70,6 +70,7 @@ from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
 from src.common.lifecycle_status import check_status_unchanged
+from src.common.version_visibility import caller_identities, owns_draft
 from src.controller.lifecycle_service import lifecycle_service
 from src.models.data_contracts import (
     ColumnDefinition,
@@ -5948,7 +5949,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             raise ValueError("Draft not found")
         
         # Verify user is the draft owner, by username or email (_owns_draft)
-        if not self._owns_draft(draft, self._caller_identities(caller_email, current_user)):
+        if not owns_draft(draft, caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can commit this draft")
         
         # Verify it's actually a personal draft
@@ -6089,7 +6090,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             raise ValueError("Draft not found")
         
         # Verify user is the draft owner, by username or email (_owns_draft)
-        if not self._owns_draft(draft, self._caller_identities(caller_email, current_user)):
+        if not owns_draft(draft, caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can discard this draft")
         
         # Verify it's actually a personal draft
@@ -6214,7 +6215,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             family_id=family_id,
             user_email=user_email,
             is_admin=is_admin,
-            user_identities=self._caller_identities(user_email, user_username),
+            user_identities=caller_identities(user_email, user_username),
         )
     
     def get_version_history(
@@ -7725,7 +7726,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         the set for them.
         """
         elevated: Set[str] = set()
-        identities = self._caller_identities(caller_email, caller_username)
+        identities = caller_identities(caller_email, caller_username)
         if not identities and not caller_team_ids:
             return elevated
         team_ids = caller_team_ids or set()
@@ -7733,7 +7734,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             fid = c.version_family_id or c.id
             if fid in elevated:
                 continue
-            if self._owns_draft(c, identities):
+            if owns_draft(c, identities):
                 elevated.add(fid)
                 continue
             if c.owner_team_id and c.owner_team_id in team_ids:
@@ -7752,25 +7753,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if (contract.version_family_id or contract.id) in elevated_families:
             return True
         return not is_admin_only_status(contract) and is_visible_consumer(contract)
-
-    @staticmethod
-    def _caller_identities(caller_email: Optional[str], caller_username: Optional[str]) -> Set[str]:
-        """The caller's email and username, trimmed and lower-cased (as in ``review_access``)."""
-        return {
-            str(v).strip().lower() for v in (caller_email, caller_username)
-            if v and str(v).strip()
-        }
-
-    @staticmethod
-    def _owns_draft(contract, identities: Set[str]) -> bool:
-        """Whether ``contract``'s ``draft_owner_id`` is the caller's username or email.
-
-        The routes stamp the username and the assistant tools the email, so
-        neither alone identifies the owner once the two differ (a service
-        principal, or local mock mode). ``identities`` is :meth:`_caller_identities`.
-        """
-        owner = getattr(contract, "draft_owner_id", None)
-        return bool(owner and identities and str(owner).strip().lower() in identities)
 
     @staticmethod
     def _creator_reads(contract, identities: Set[str]) -> bool:
@@ -7829,7 +7811,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return (
             lifecycle_service.first_stage_of_row(contract, 'data_contract')
             and bool(contract.draft_owner_id)
-            and not cls._owns_draft(contract, identities)
+            and not owns_draft(contract, identities)
         )
 
     def readable_contracts(
@@ -7877,7 +7859,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         """
         if is_admin:
             return list(contracts), set()
-        identities = self._caller_identities(caller_email, caller_username)
+        identities = caller_identities(caller_email, caller_username)
         candidates = [
             c for c in contracts if not self._is_others_personal_draft(c, identities)
         ]
@@ -8019,7 +8001,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # elevated one in the collapse below, among the rows kept here.
             contracts, elevated_families = self._visible_rows(
                 contracts, elevated_families,
-                self._caller_identities(caller_email, caller_username),
+                caller_identities(caller_email, caller_username),
             )
 
         # Optional status filter (e.g. ?status=draft). Applied after the

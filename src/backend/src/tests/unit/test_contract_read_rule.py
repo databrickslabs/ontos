@@ -345,3 +345,21 @@ def test_my_drafts_without_a_caller_is_empty(db_session):
 
     _contract(db_session, status="draft")
     assert data_contract_repo.get_user_personal_drafts(db_session, current_user=None) == []
+
+
+# --- One draft-owner helper for contracts and products (#2066 × #2083) ---------
+
+def test_contracts_and_products_share_one_draft_owner_helper():
+    """Contracts and products match a draft owner with the same functions."""
+    from src.common import product_read_rule, version_visibility
+    from src.controller import data_contracts_manager
+    from src.repositories import data_products_repository
+
+    for name in ("caller_identities", "owns_draft"):
+        shared = getattr(version_visibility, name)
+        assert getattr(product_read_rule, name) is shared
+        assert getattr(data_contracts_manager, name) is shared
+    assert product_read_rule.draft_owner_clause is version_visibility.draft_owner_clause
+    assert data_products_repository.draft_owner_clause is version_visibility.draft_owner_clause
+    assert not hasattr(data_contracts_manager.DataContractsManager, "_owns_draft")
+    assert not hasattr(data_contracts_manager.DataContractsManager, "_caller_identities")

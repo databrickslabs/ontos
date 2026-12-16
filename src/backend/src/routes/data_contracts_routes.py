@@ -222,6 +222,39 @@ async def get_contracts_count(
     return {"count": count}
 
 
+@router.get('/data-contracts/my-drafts', response_model=List[dict])
+async def get_my_personal_drafts(
+    request: Request,
+    db: DBSessionDep,
+    current_user: AuditCurrentUserDep,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=1000),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+):
+    """Get all personal drafts owned by the current user.
+
+    Registered before ``GET /data-contracts/{contract_id}``: FastAPI matches
+    routes in registration order, and that route would take ``my-drafts`` as
+    a contract id and answer 404 (#2065).
+    """
+    try:
+        from src.models.data_contracts_api import DataContractRead
+        
+        drafts = data_contract_repo.get_user_personal_drafts(
+            db=db,
+            current_user=current_user.username if current_user else None,
+            skip=skip,
+            limit=limit,
+            caller_email=current_user.email if current_user else None,
+        )
+        
+        return [DataContractRead.model_validate(d, from_attributes=True).model_dump() for d in drafts]
+        
+    except Exception as e:
+        logger.error("Error fetching personal drafts", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to fetch personal drafts")
+
+
 @router.get('/data-contracts/{contract_id}', response_model=DataContractRead)
 async def get_contract(
     contract_id: str,
@@ -4515,34 +4548,6 @@ async def discard_personal_draft(
             success=success,
             details={"contract_id": contract_id}
         )
-
-
-@router.get('/data-contracts/my-drafts', response_model=List[dict])
-async def get_my_personal_drafts(
-    request: Request,
-    db: DBSessionDep,
-    current_user: AuditCurrentUserDep,
-    skip: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=1000),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
-):
-    """Get all personal drafts owned by the current user."""
-    try:
-        from src.models.data_contracts_api import DataContractRead
-        
-        drafts = data_contract_repo.get_user_personal_drafts(
-            db=db,
-            current_user=current_user.username if current_user else None,
-            skip=skip,
-            limit=limit,
-            caller_email=current_user.email if current_user else None,
-        )
-        
-        return [DataContractRead.model_validate(d, from_attributes=True).model_dump() for d in drafts]
-        
-    except Exception as e:
-        logger.error("Error fetching personal drafts", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch personal drafts")
 
 
 # ===== ODCS v3.1.0: Schema-Level Relationship CRUD =====

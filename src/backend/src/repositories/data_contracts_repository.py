@@ -416,7 +416,7 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
         Returns:
             List of DataContractDb objects that are personal drafts for this user
         """
-        from sqlalchemy import func
+        from src.common.version_visibility import caller_identities, draft_owner_clause
 
         logger.debug(f"Fetching personal drafts for user {current_user}")
         if not current_user and not caller_email:
@@ -424,13 +424,10 @@ class DataContractRepository(CRUDBase[DataContractDb, Dict[str, Any], Union[Dict
         if caller_email is None:
             owner = self.model.draft_owner_id == current_user
         else:
-            identities = sorted({
-                str(v).strip().lower() for v in (current_user, caller_email)
-                if v and str(v).strip()
-            })
+            identities = caller_identities(current_user, caller_email)
             if not identities:
                 return []
-            owner = func.lower(func.trim(self.model.draft_owner_id)).in_(identities)
+            owner = draft_owner_clause(self.model.draft_owner_id, identities)
         try:
             return (
                 db.query(self.model)

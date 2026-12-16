@@ -857,7 +857,8 @@ async def get_concept_details_by_iri(
             # Only enables an optional action: a failure here must not cost the page.
             try:
                 concept['viewer_is_author'] = manager.is_concept_author(
-                    concept_iri, current_user.email, concept=concept
+                    concept_iri, current_user.email, concept=concept,
+                    username=current_user.username,
                 )
             except Exception:
                 logger.warning("Could not tell whether the caller authored %s", concept_iri, exc_info=True)
@@ -2259,15 +2260,18 @@ async def submit_concept_for_review_by_iri(
         'semantic-models', FeatureAccessLevel.READ_WRITE, user_details, request
     ):
         concept = manager.get_concept(concept_iri)
-        if not manager.is_concept_author(concept_iri, current_user.email, concept=concept):
+        if not manager.is_concept_author(
+            concept_iri, current_user.email, concept=concept, username=current_user.username,
+        ):
             raise HTTPException(
                 status_code=403,
                 detail="Only the concept's author or a writer can submit it for review",
             )
-        # The page offers the request only in an editable collection; so does the API.
+        # The page offers the request only in an editable collection; so does the
+        # API, and a collection it can't find isn't one.
         collection_iri = (concept or {}).get('source_context')
         collection = manager.get_collection(collection_iri) if collection_iri else None
-        if collection and not collection.get('is_editable'):
+        if not collection or not collection.get('is_editable'):
             raise HTTPException(
                 status_code=403,
                 detail="This concept's collection is not editable",

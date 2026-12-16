@@ -167,16 +167,39 @@ def test_the_requester_cannot_decide_a_reviewer_step_nobody_was_picked_for(db_se
     assert e.value.detail['code'] == 'own_owner_approval'
 
 
-def test_the_requester_can_decide_a_reviewer_step_with_a_picked_reviewer(db_session):
-    """A reviewer picked by the requester is not an owner approval (unchanged)."""
+def test_the_picked_reviewer_decides_a_reviewer_step(db_session):
+    """The reviewer the requester picked (someone else) may decide it."""
     execution = _reviewed_execution(db_session, reviewer_email='steward@example.com')
 
-    try:
-        _authorize(db_session, execution, 'Rita@example.com')
-    except HTTPException as e:
-        # other refusals may apply to a non-approver; this one must not
-        assert not (isinstance(e.detail, dict) and e.detail.get('code') == 'own_owner_approval')
+    assert _authorize(db_session, execution, 'steward@example.com')
 
+
+@pytest.mark.parametrize("picked", [
+    'steward@example.com',      # someone else
+    'group:reviewers',          # a group the requester may belong to (#1895 Isaac review)
+    'Admin',                    # a role the requester may hold
+])
+def test_the_requester_never_decides_a_reviewer_step_with_a_pick(db_session, picked):
+    """#1895 review: whoever was picked, the requester doesn't decide their own review."""
+    execution = _reviewed_execution(db_session, reviewer_email=picked)
+
+    with pytest.raises(HTTPException) as e:
+        _authorize(db_session, execution, 'Rita@example.com')
+
+    assert e.value.status_code == 403
+    assert e.value.detail['code'] == 'own_review_approval'
+
+
+def test_a_reviewer_token_the_executor_reads_as_a_role_is_not_a_reviewer_step(db_session):
+    """#1895 Isaac review: the executor takes exactly 'reviewer'; 'Reviewer' is a
+    role name there, so neither guard treats it as the reviewer step."""
+    execution = _paused_execution(db_session, 'Reviewer')
+    execution.trigger_context = json.dumps({
+        'user_email': 'rita@example.com', 'entity_type': 'ontology_concept', 'entity_data': {},
+    })
+    db_session.flush()
+
+    assert _authorize(db_session, execution, 'Rita@example.com')
 
 @pytest.mark.parametrize("picked", [
     "rita@example.com", " RITA@example.com ", "rita", "user:Rita", "urn:user:rita@example.com",

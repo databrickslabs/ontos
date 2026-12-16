@@ -436,7 +436,7 @@
       "own_access_request_approval": "Vous ne pouvez pas décider de votre propre demande d'accès.",
       "own_owner_approval": "Cette approbation revient aux propriétaires ; vous ne pouvez pas approuver votre propre demande.",
       "own_change_request_approval": "Vous ne pouvez pas approuver votre propre demande de modification.",
-      "own_review_approval": "Vous ne pouvez pas approuver une revue que vous vous êtes demandée à vous-même.",
+      "own_review_approval": "Vous ne pouvez pas approuver votre propre demande de revue.",
       "approval_already_decided": "Vous avez déjà pris une décision sur cette approbation.",
       "approval_not_an_approver": "Seuls les approbateurs de cette étape peuvent en décider.",
       "approval_no_longer_pending": "Cette approbation a déjà été décidée."

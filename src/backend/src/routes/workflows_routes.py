@@ -1897,7 +1897,7 @@ def _is_own_owner_approval(
     admins, roles the requester may hold. Their own decision is refused there.
     """
     from src.common.workflow_executor import _OWNER_APPROVER_TOKENS
-    from src.db_models.process_workflows import WorkflowExecutionDb, WorkflowStepDb
+    from src.db_models.process_workflows import WorkflowExecutionDb
 
     execution = db.get(WorkflowExecutionDb, execution_id)
     if execution is None or not step_id or not execution.trigger_context:
@@ -1915,36 +1915,29 @@ def _is_own_owner_approval(
     # can't decide it
     entity_data = trigger.get('entity_data') if isinstance(trigger.get('entity_data'), dict) else {}
     reviewer_picked = bool((entity_data or {}).get('reviewer_email'))
-    step = db.query(WorkflowStepDb).filter(
-        WorkflowStepDb.workflow_id == execution.workflow_id,
-        WorkflowStepDb.step_id == step_id,
-    ).first()
-    try:
-        config = json.loads(step.config) if step and step.config else {}
-    except (TypeError, ValueError):
-        config = {}
-    approvers = config.get('approvers') if isinstance(config, dict) else None
-    tokens = str(approvers or '').split(',')
     return any(
-        (norm := t.strip().lower().replace(' ', '').replace('_', '')) in _OWNER_APPROVER_TOKENS
-        or (norm == 'reviewer' and not reviewer_picked)
-        for t in tokens
+        t.lower().replace(' ', '').replace('_', '') in _OWNER_APPROVER_TOKENS
+        # exactly 'reviewer', as the executor reads the token
+        or (t == 'reviewer' and not reviewer_picked)
+        for t in _step_approver_tokens(db, execution.workflow_id, step_id)
     )
 
 
-def _is_own_picked_review(
+def _is_own_review_request(
     db: Session, execution_id: str, step_id: Optional[str], user_info: UserInfo,
 ) -> bool:
-    """Whether ``user_info`` requested the execution and is the reviewer picked for it.
+    """Whether ``user_info`` requested the execution paused at a picked-reviewer step.
 
     A 'reviewer' step goes to the reviewer picked at submit
-    (``entity_data.reviewer_email``). The submit refuses the requester as their
-    own reviewer (#1895 review); this refuses the decision of a review that names
-    them anyway (submitted earlier, or through another path). Both compare the
-    username and email, trimmed and case-insensitive, without a ``user:`` prefix.
+    (``entity_data.reviewer_email``): a user, a group or a role. Its requester
+    never decides it (#1895 review), whether they picked themselves (the submit
+    refuses that now, not reviews made before), a group or role they belong to,
+    or someone else. Without a pick it's an owner approval
+    (:func:`_is_own_owner_approval`). The requester is matched by username or
+    email, trimmed and case-insensitive.
     """
     from src.common.principal_match import identity_keys, names_one_of
-    from src.db_models.process_workflows import WorkflowExecutionDb, WorkflowStepDb
+    from src.db_models.process_workflows import WorkflowExecutionDb
 
     execution = db.get(WorkflowExecutionDb, execution_id)
     if execution is None or not step_id or not execution.trigger_context:
@@ -1955,15 +1948,20 @@ def _is_own_picked_review(
         return False
     if not isinstance(trigger, dict):
         return False
-    caller = identity_keys(user_info.email, user_info.username)
-    if not names_one_of(trigger.get('user_email'), caller):
+    if not names_one_of(trigger.get('user_email'), identity_keys(user_info.email, user_info.username)):
         return False
     entity_data = trigger.get('entity_data')
-    picked = entity_data.get('reviewer_email') if isinstance(entity_data, dict) else None
-    if not names_one_of(picked, caller):
+    if not (entity_data.get('reviewer_email') if isinstance(entity_data, dict) else None):
         return False
+    return 'reviewer' in _step_approver_tokens(db, execution.workflow_id, step_id)
+
+
+def _step_approver_tokens(db: Session, workflow_id: str, step_id: str) -> List[str]:
+    """The comma-separated ``approvers`` of a step, stripped (as the executor reads them)."""
+    from src.db_models.process_workflows import WorkflowStepDb
+
     step = db.query(WorkflowStepDb).filter(
-        WorkflowStepDb.workflow_id == execution.workflow_id,
+        WorkflowStepDb.workflow_id == workflow_id,
         WorkflowStepDb.step_id == step_id,
     ).first()
     try:
@@ -1971,9 +1969,7 @@ def _is_own_picked_review(
     except (TypeError, ValueError):
         config = {}
     approvers = config.get('approvers') if isinstance(config, dict) else None
-    return any(
-        t.strip().lower() == 'reviewer' for t in str(approvers or '').split(',')
-    )
+    return [t.strip() for t in str(approvers or '').split(',')]
 
 def _is_own_definition_change_request(
     db: Session, execution_id: str, user_info: UserInfo,
@@ -2269,13 +2265,13 @@ def _assert_caller_authorized_for_execution(
                 'message': "You can't decide your own access request.",
             },
         )
-    if _is_own_picked_review(db, execution_id, pending_step, user_info):
+    if _is_own_review_request(db, execution_id, pending_step, user_info):
         raise HTTPException(
             status_code=403,
             # code: translated by the UI (workflows:approvalResponse.errors.*)
             detail={
                 'code': 'own_review_approval',
-                'message': "You can't approve a review you requested from yourself.",
+                'message': "You can't approve your own review request.",
             },
         )
     if _is_own_owner_approval(db, execution_id, pending_step, user_info):

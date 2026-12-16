@@ -462,13 +462,14 @@ def test_a_read_only_author_cannot_pick_themselves_as_the_reviewer(
     assert smm.get_concept(iri)["status"] == "draft"
     assert _approval_notifications(db_session, iri) == []
 
-    # Nothing to decide either: the author can't move the concept on.
+    # Picking someone else still works, and only they are asked.
     r = client.post(
         "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
         json={"reviewer_email": "reviewer@example.com"},
     )
     assert r.status_code == 200, r.text
     assert smm.get_concept(iri)["status"] == "under_review"
+    assert [n.recipient for n in _approval_notifications(db_session, iri)] == ["reviewer@example.com"]
 
 
 def test_the_requester_cannot_decide_a_review_they_picked_themselves_for(
@@ -505,3 +506,55 @@ def test_a_writer_cannot_pick_themselves_as_the_reviewer_either(client, smm, db_
     )
     assert r.status_code == 400, r.text
     assert smm.get_concept(iri)["status"] == "draft"
+
+
+def test_the_requester_cannot_decide_a_review_sent_to_their_group(client, smm, db_session, monkeypatch):
+    """#1895 Isaac review: a group the author belongs to as the reviewer. Its other
+    members may decide; the author may not, and the concept stays under review."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Group Self {uuid.uuid4().hex[:6]}")
+    _read_only(monkeypatch)
+    _act_as("test@example.com", ["test_admins", "concept-authors"])
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": "group:concept-authors"},
+    )
+    assert r.status_code == 200, r.text
+    notes = _approval_notifications(db_session, iri)
+    assert [n.recipient for n in notes] == ["group:concept-authors"]
+
+    r = client.post("/api/workflows/handle-approval", json={
+        "execution_id": _payload(notes[0])["execution_id"], "approved": True, "message": "OK",
+    })
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "own_review_approval"
+    assert smm.get_concept(iri)["status"] == "under_review"
+
+
+def test_a_read_only_author_cannot_submit_outside_a_known_collection(
+    client, smm, db_session, monkeypatch,
+):
+    """#1895 Isaac review: a collection the API can't find counts as not editable,
+    as on the page (fails closed)."""
+    iri = _make_draft_concept(client, f"No Collection {uuid.uuid4().hex[:6]}")
+    monkeypatch.setattr(smm, "get_collection", lambda *_a, **_k: None)
+    _read_only(monkeypatch)
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri}, json={},
+    )
+    assert r.status_code == 403, r.text
+    assert smm.get_concept(iri)["status"] == "draft"
+
+
+def test_the_author_matches_by_username_and_user_prefix(client, smm, db_session):
+    """#1895 Isaac review: owners stored as ``user:<name>`` or the username are
+    the author's, like the email."""
+    iri = _make_draft_concept(client, "Username Owner")
+    _business_owner(db_session, iri, "user:Rita")
+
+    assert smm.is_concept_author(iri, "rita@example.com", username="rita") is True
+    assert smm.is_concept_author(iri, "rita@example.com") is False
+    assert smm.is_concept_author(iri, None, username=" RITA ") is True
+    assert smm.is_concept_author(iri, "other@example.com", username="other") is False

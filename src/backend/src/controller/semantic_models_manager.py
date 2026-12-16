@@ -6246,6 +6246,7 @@ class SemanticModelsManager(SearchableAsset):
         concept_iri: str,
         user_email: Optional[str],
         concept: Optional[Dict[str, Any]] = None,
+        username: Optional[str] = None,
     ) -> bool:
         """Whether ``user_email`` authored this concept, so may request its review without write access (#1783).
 
@@ -6253,37 +6254,33 @@ class SemanticModelsManager(SearchableAsset):
         its authors; a concept without any is authored by its creator.
         ``concept`` is the concept already loaded by the caller (only its
         ``created_by`` is read); without it the concept is loaded here.
-        Owner and creator identifiers compare without a ``urn:user:`` prefix.
+        Owner and creator identifiers match the caller's email or ``username``,
+        trimmed, any case, without a ``user:`` / ``urn:user:`` prefix.
         Read-only: changes nothing.
         """
         from src.db_models.business_owners import BusinessOwnerDb
 
-        if not user_email:
+        from src.common.principal_match import identity_keys, principal_key
+
+        me = identity_keys(user_email, username)
+        if not me:
             return False
         existing = concept if concept is not None else self.get_concept(concept_iri)
         if not existing:
             return False
-
-        def _email(value: Any) -> str:
-            text = str(value or "").strip()
-            return text[len("urn:user:"):].strip() if text.lower().startswith("urn:user:") else text
-
-        me = _email(user_email).lower()
-        if not me:
-            return False
-        owners = [
+        owners = {
             owner
             for (email,) in self._db.query(BusinessOwnerDb.user_email).filter(
                 BusinessOwnerDb.object_type == "business_term",
                 BusinessOwnerDb.object_id == concept_iri,
                 BusinessOwnerDb.is_active.is_(True),
             ).all()
-            if (owner := _email(email).lower())
-        ]
+            if (owner := principal_key(email))
+        }
         if owners:
-            return me in owners
-        creator = _email(existing.get("created_by")).lower()
-        return bool(creator) and creator == me
+            return bool(owners & me)
+        creator = principal_key(existing.get("created_by"))
+        return bool(creator) and creator in me
 
     def submit_concept_for_review(
         self,

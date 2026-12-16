@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..common.workspace_client import get_workspace_client
 from ..controller.settings_manager import SettingsManager
+from ..controller.search_backend import PostgresBackend
 from ..models.settings import AppRole, AppRoleCreate, JobCluster
 from ..models.search_config import SearchConfig, SearchConfigResponse, SearchConfigUpdate
 from ..common.database import get_db
@@ -30,8 +31,10 @@ from ..models.settings import HandleRoleRequest
 from ..models.notifications import Notification, NotificationType
 from ..controller.notifications_manager import NotificationsManager
 from ..common.config import get_settings
+from ..common.git import GIT_PUSH_CONFLICT
 from ..common.sanitization import coerce_hex_color, sanitize_markdown_input
 from ..common.search_config_loader import get_search_config_loader
+from ..common.app_state import get_app_state_manager
 from ..common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
@@ -379,7 +382,7 @@ async def create_role(
     success = False
     details = {"role_name": role_data.name}
     try:
-        # Delivery handled via _queue_role_delivery in manager
+        # Delivery handled via DeliveryMixin in manager
         created_role = manager.create_app_role(
             role=role_data,
             user=current_user.email if current_user else None,
@@ -445,7 +448,7 @@ async def update_role(
     success = False
     details = {"role_id": role_id, "role_name": role_data.name}
     try:
-        # Delivery handled via _queue_role_delivery in manager
+        # Delivery handled via DeliveryMixin in manager
         updated_role = manager.update_app_role(
             role_id,
             role_data,
@@ -497,7 +500,10 @@ async def delete_role(
     success = False
     details = {"deleted_role_id": role_id}
     try:
-        deleted = manager.delete_app_role(role_id)
+        deleted = manager.delete_app_role(
+            role_id, user=current_user.email if current_user else None,
+            background_tasks=background_tasks,
+        )
         if not deleted:
             details["exception"] = ROLE_NOT_FOUND
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROLE_NOT_FOUND)
@@ -1068,7 +1074,11 @@ async def get_search_config(
     try:
         loader = get_search_config_loader()
         config = loader.load()
-        return SearchConfigResponse.from_config(config)
+        response = SearchConfigResponse.from_config(config)
+        manager = get_app_state_manager('search_manager')
+        if manager is not None:
+            response.search_status = manager.search_status()
+        return response
     except Exception as e:
         logger.error("Error getting search config", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get search configuration")
@@ -1198,6 +1208,15 @@ async def rebuild_search_index(
         search_manager.build_index()
         
         success = True
+        if isinstance(search_manager.backend, PostgresBackend):
+            # Postgres reconciles in a background thread; the row count is only
+            # known when it ends, and the in-memory list is always empty here.
+            details["background"] = True
+            return {
+                "status": "started",
+                "message": "Search index rebuild started in the background",
+                "index_size": None
+            }
         details["index_size"] = len(search_manager.index)
         
         return {
@@ -1241,6 +1260,16 @@ def _field_config_to_dict(field) -> dict:
 
 
 # --- Git Repository Management ---
+
+def _with_legacy_migration(git_service: Any, db: Session, status_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """A cloned or pulled repository may still have the shared domain, role and tag
+    files of before #255: they are split into per-record files (see
+    ``legacy_migration``); the status then counts those changes."""
+    from ..file_models.legacy_migration import run_legacy_migration
+    migration = run_legacy_migration(git_service, db)
+    if migration is None or not (migration.migrated or migration.errors):
+        return status_dict
+    return {**git_service.get_status().to_dict(), "legacy_migration": migration.to_dict()}
 
 @router.get('/settings/git/status')
 async def get_git_status(
@@ -1299,7 +1328,7 @@ async def clone_git_repository(
         if result.clone_status.value == "cloned":
             success = True
             details["volume_path"] = result.volume_path
-            return result.to_dict()
+            return _with_legacy_migration(git_service, db, result.to_dict())
         else:
             details["error"] = result.error_message
             message = result.error_message or "Failed to clone repository"
@@ -1356,7 +1385,7 @@ async def pull_git_repository(
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True
-        return result.to_dict()
+        return _with_legacy_migration(git_service, db, result.to_dict())
     except RuntimeError as e:
         details["exception"] = str(e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -1428,10 +1457,21 @@ async def push_git_repository(
     try:
         from ..common.git import get_git_service
         git_service = get_git_service()
-        result = git_service.commit_and_push(commit_message)
+        from starlette.concurrency import run_in_threadpool
+        # Network round trips (ls-remote, pull, push): off the event loop
+        result = await run_in_threadpool(git_service.commit_and_push, commit_message)
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message
+            if result.error_code:
+                # A conflict with the remote branch is 409; the UI shows the coded text
+                details["error_code"] = result.error_code
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT if result.error_code == GIT_PUSH_CONFLICT
+                    else status.HTTP_400_BAD_REQUEST,
+                    detail={"code": result.error_code, "message": result.error_message,
+                            "params": result.error_params or {}},
+                )
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True

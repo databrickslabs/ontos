@@ -10,41 +10,17 @@ from typing import Any, Iterable, List, Optional, Set
 
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
+# The caller-identity helpers are shared with contracts; re-exported here
+from src.common.version_visibility import (  # noqa: F401
+    caller_identities,
+    draft_owner_clause,
+    identity_clause,
+    owns_draft,
+)
 
 logger = get_logger(__name__)
 
 DATA_PRODUCTS_FEATURE_ID = "data-products"
-
-
-def caller_identities(*values: Optional[str]) -> Set[str]:
-    """The caller's username and email, trimmed and lower-cased (empty ones left out)."""
-    return {str(v).strip().lower() for v in values if v and str(v).strip()}
-
-
-def owns_draft(product: Any, identities: Set[str]) -> bool:
-    """Whether ``product``'s ``draft_owner_id`` is one of the caller's ``identities``.
-
-    The routes stamp the username and the assistant tools the email, so neither
-    alone identifies the owner once the two differ (a service principal, or local
-    mock mode). ``identities`` is :func:`caller_identities`.
-    """
-    owner = getattr(product, "draft_owner_id", None)
-    return bool(owner and identities and str(owner).strip().lower() in identities)
-
-
-def identity_clause(column: Any, identities: Set[str]) -> Any:
-    """SQL: ``column`` holds one of the caller's ``identities`` (:func:`caller_identities`),
-    trimmed and case-insensitive; false with no identity."""
-    from sqlalchemy import false, func
-
-    if not identities:
-        return false()
-    return func.lower(func.trim(column)).in_(sorted(identities))
-
-
-def draft_owner_clause(column: Any, identities: Set[str]) -> Any:
-    """SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)."""
-    return identity_clause(column, identities)
 
 
 def _status_of(product: Any) -> str:

@@ -390,6 +390,7 @@
     "titleFallback": "Genehmigen oder ablehnen",
     "descriptionFallback": "Geben Sie einen Grund für Ihre Genehmigungs- oder Ablehnungsentscheidung an.",
     "requestDetails": "Anfragedetails",
+    "details": "Details",
     "adjustTerms": "Genehmigungsbedingungen anpassen",
     "durationDays": "Dauer (Tage)",
     "permissionLevel": "Berechtigungsstufe",

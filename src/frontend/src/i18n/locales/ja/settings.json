@@ -290,7 +290,9 @@
     "volumeSyncWarningTitle": "ボリュームに書き込まれなかったエクスポート",
     "errors": {
       "git_volume_invalid": "ボリューム設定「{{value}}」は Unity Catalog のボリュームを指していません。/Volumes/<catalog>/<schema>/<volume>、<catalog>.<schema>.<volume>、または一般設定でカタログとスキーマを指定したうえでボリューム名を使用してください。",
-      "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。"
+      "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。",
+      "git_push_conflict": "リモートブランチ {{branch}} に、{{files}} へのローカルの変更と競合する変更があります。何もプッシュされておらず、変更は保留中のままです。リモートリポジトリで競合を解決してから、もう一度プッシュしてください。",
+      "git_push_rejected": "リモートが {{branch}} へのプッシュを拒否しました。変更は保留中のままです。ブランチがアプリからのプッシュを受け付けるか確認してください。"
     },
     "removeTokenButton": "保存済みのトークンを削除"
   },
@@ -959,7 +961,14 @@
     "saveSuccess": "ワークフロー設定を正常に保存しました",
     "selectOption": "オプションを選択",
     "noParameters": "このワークフローには設定可能なパラメータがありません。",
-    "saveButton": "設定を保存"
+    "saveButton": "設定を保存",
+    "errorCodes": {
+      "jobs_config_stale": "このダイアログを開いた後に他のユーザーがこの構成を保存したため、変更は保存されませんでした。ダイアログを閉じて開き直し、最新のバージョンを読み込んでから、もう一度変更してください。",
+      "jobs_config_push_failed": "インストール済みのジョブをこの構成で更新できなかったため、保存を取り消しました。もう一度お試しください。",
+      "jobs_schedule_cron_invalid": "スケジュールが有効な Quartz cron 式ではありません。6 または 7 個のフィールドを使用してください (例: \"0 30 2 * * ?\")。何も保存されていません。",
+      "jobs_schedule_cron_too_frequent": "スケジュールの実行頻度が 1 時間に 1 回を超えています。最小間隔は 1 時間です。何も保存されていません。",
+      "jobs_run_as_unavailable": "アプリのサービスプリンシパルが構成されていない (DATABRICKS_CLIENT_ID) ため、インストール済みのジョブを更新できませんでした。保存を取り消しました。"
+    }
   },
   "tags": {
     "enable": "有効化",
@@ -1231,6 +1240,13 @@
       "dataAssetReview": "アセットレビュー",
       "tag": "タグ",
       "dataDomain": "データドメイン"
+    },
+    "engine": {
+      "title": "検索エンジン",
+      "backend": "バックエンド（指定 / 使用中）",
+      "engine": "エンジン（指定 / 使用中）",
+      "reason": "フォールバックの理由",
+      "lastProbe": "最終確認"
     }
   },
   "ontologyLibrary": {

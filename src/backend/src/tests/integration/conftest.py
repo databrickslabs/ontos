@@ -31,12 +31,12 @@ root fixtures.
 Everything the app writes during the test goes through sessions bound to the
 test's connection, so it is rolled back with the test's transaction and never
 reaches other tests. In a request, the managers and both ``get_db`` dependencies
-share one session, which takes a SAVEPOINT of its own: two sessions on the one
-connection released each other's savepoints (#2014), and the request's rollback
-undoes its own work only. Another session's ``rollback()`` (the test's, or one
-the app opens from the session factory) ends that transaction, though, and what
-is committed after it is written for real: after such a test the integration
-database and its managers are built again.
+share one session: two sessions on the one connection released each other's
+savepoints (#2014). A session's ``rollback()`` ends that transaction, though,
+unless it began inside a SAVEPOINT (fixtures take one with
+``db_session.connection().begin_nested()``), and what is committed after it is
+written for real: after such a test the integration database and its managers
+are built again.
 """
 import copy
 import enum
@@ -569,12 +569,13 @@ def db_session(request, db_session):
     # it was in one (a fixture's ``connection().begin_nested()``), and the one that
     # began first released the other's with its own: a manager's commit left the
     # request's ``RELEASE`` failing with "no such savepoint" (#2014). The request's
-    # session joins the test's transaction in a SAVEPOINT of its own
-    # (``create_savepoint``), so its rollback (a 404, or a route's ``rollback()``)
-    # undoes the request's work only, never the test's rows. Outside a scope
-    # (test code calling a manager) the managers use the test's session, as before.
-    request_sessions = sessionmaker(bind=connection, autoflush=False,
-                                    join_transaction_mode='create_savepoint')
+    # session begins in the request, after the test's fixtures: inside a
+    # fixture's SAVEPOINT it takes one of its own, so its rollback (a 404, or a
+    # route's ``rollback()``) undoes the request's work only. It joins the test's
+    # transaction like any session otherwise (no SAVEPOINT of its own: the
+    # sessions the app opens from the factory would nest theirs in it). Outside a
+    # scope (test code calling a manager) the managers use the test's session.
+    request_sessions = sessionmaker(bind=connection, autoflush=False)
     scope_lock = threading.Lock()
 
     def scope_session():

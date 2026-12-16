@@ -197,10 +197,12 @@ def test_a_failed_request_undoes_only_its_uncommitted_work(
 
 
 def test_a_routes_own_rollback_keeps_the_tests_rows(client, db_session, manager_first_route):
-    """The request's session takes a SAVEPOINT of its own, so a route's
-    ``rollback()`` undoes the request's work, not the test's transaction."""
+    """Inside a fixture's SAVEPOINT the request's session (managers included)
+    takes one of its own, so a route's ``rollback()`` undoes the request's work,
+    not the test's rows."""
     from src.db_models.teams import TeamDb
 
+    db_session.connection().begin_nested()  # as the tests' ``team`` fixtures do
     db_session.add(TeamDb(id='team-of-test', name='team-of-test',
                           created_by='t', updated_by='t'))
     db_session.flush()

@@ -251,7 +251,8 @@
       "actions": "Acties"
     },
     "approveDenyRequest": "Verzoek goedkeuren/afwijzen",
-    "approveDenyWorkflow": "Workflowverzoek goedkeuren/afwijzen"
+    "approveDenyWorkflow": "Workflowverzoek goedkeuren/afwijzen",
+    "reviewButton": "Beoordelen"
   },
   "marketplace": {
     "welcome": "Hallo",

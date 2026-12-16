@@ -10,6 +10,8 @@ import {
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useAppSettingsStore } from '@/stores/app-settings-store';
+import { useHasFeature } from '@/hooks/use-has-feature';
+import { FeatureAccessLevel } from '@/types/settings';
 
 // Type for rich tag object (matches backend AssignedTag)
 export interface AssignedTag {
@@ -86,11 +88,14 @@ const TagChip: React.FC<TagChipProps> = ({
   const navigate = useNavigate();
   const { t } = useTranslation('common');
   const { tagDisplayFormat: globalFormat, fetchSettings } = useAppSettingsStore();
-  
-  // Fetch global settings on first render
+  // GET /api/settings (where the tag display format is) needs settings-general Read-only.
+  // Without it nothing is requested and the default format is used.
+  const canReadSettings = useHasFeature('settings-general', FeatureAccessLevel.READ_ONLY);
+
+  // Fetch global settings on first render (once the caller may read them)
   useEffect(() => {
-    fetchSettings();
-  }, [fetchSettings]);
+    if (canReadSettings) fetchSettings();
+  }, [canReadSettings, fetchSettings]);
   
   // Use explicit prop if provided, otherwise use global setting
   const effectiveDisplayFormat = displayFormat ?? globalFormat;

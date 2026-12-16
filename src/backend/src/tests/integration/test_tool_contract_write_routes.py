@@ -179,7 +179,7 @@ def test_a_failing_before_update_gate_refuses_both_ways(
     resp = client.put(f'/api/data-contracts/{chat_id}',
                       json={'description': {'purpose': 'edited with PUT'}})
     assert resp.status_code == 400, resp.text
-    assert resp.json()['detail']['message'] == 'Pre-update validation failed'
+    assert resp.json()['detail']['code'] == 'update_blocked'
 
 
 def test_a_fail_closed_before_update_gate_that_raises_refuses_the_put(

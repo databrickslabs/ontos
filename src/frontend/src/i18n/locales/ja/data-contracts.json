@@ -1285,7 +1285,8 @@
     "contractSuffix": "、コントラクト {{id}}",
     "working": "処理中…",
     "errors": {
-      "createFailed": "作成に失敗しました"
+      "createFailed": "作成に失敗しました",
+      "bootstrapFailed": "既定のカタログとスキーマを読み込めませんでした"
     }
   },
   "versioning": {
@@ -1409,7 +1410,11 @@
     "summaryPlaceholder": "このバージョンで変更された内容を記述してください...",
     "summaryHint": "この概要は、チームが何が変更されたかを理解するのに役立ちます。",
     "committing": "コミット中...",
-    "commitVersionButton": "バージョン {{version}} をコミット"
+    "commitVersionButton": "バージョン {{version}} をコミット",
+    "errors": {
+      "newVersionRequired": "下書きをコミットするにはバージョンが必要です。",
+      "changeSummaryRequired": "下書きをコミットするには変更の概要が必要です。"
+    }
   },
   "diff": {
     "analyzeError": "コントラクトの変更の分析に失敗しました",

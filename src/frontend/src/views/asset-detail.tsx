@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, AlertCircle, Pencil, Trash2,
@@ -45,6 +45,7 @@ import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import AssetMetricViewCard, { mayBeMetricView } from '@/components/assets/asset-metric-view-card';
 import type { EntitySemanticLink } from '@/types/semantic-link';
+import { useEntitySemanticLinks } from '@/hooks/use-entity-semantic-links';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
@@ -120,7 +121,12 @@ export default function AssetDetailView() {
   const [ontologyIri, setOntologyIri] = useState<string | null>(null);
   const [isLineageEditorOpen, setIsLineageEditorOpen] = useState(false);
   const [relViewMode, setRelViewMode] = useState<'table' | 'graph'>('table');
-  const [semanticLinks, setSemanticLinks] = useState<EntitySemanticLink[]>([]);
+  // Linked concepts: read only with semantic-models Read-only, edited with Read/Write
+  const {
+    links: semanticLinks, canWrite: canEditSemanticLinks, reload: reloadSemanticLinks,
+  } = useEntitySemanticLinks('asset', assetId);
+  // The asset last read, so fetchAsset knows a refresh from the first read
+  const assetReadFor = useRef<string | null>(null);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
   const [isDescriptionResetOpen, setIsDescriptionResetOpen] = useState(false);
 
@@ -134,7 +140,8 @@ export default function AssetDetailView() {
   const featureId = 'assets';
   const canWrite = !permissionsLoading && hasPermission(featureId, FeatureAccessLevel.READ_WRITE);
   const canAdmin = !permissionsLoading && hasPermission(featureId, FeatureAccessLevel.ADMIN);
-  const canEditSemanticLinks = !permissionsLoading && hasPermission('semantic-models', FeatureAccessLevel.READ_WRITE);
+  // The description history needs assets Read-only (GET .../description/history)
+  const canReadAssets = !permissionsLoading && hasPermission(featureId, FeatureAccessLevel.READ_ONLY);
 
   const entityType = asset?.asset_type_name || 'Asset';
 
@@ -173,13 +180,15 @@ export default function AssetDetailView() {
       setError(null);
     }
     try {
-      const [assetRes, linksRes] = await Promise.all([
+      // The hook reads the links when the asset opens; a refresh reads them again
+      const refresh = assetReadFor.current === assetId;
+      const [assetRes] = await Promise.all([
         apiGet<AssetRead>(`/api/assets/${assetId}`),
-        apiGet<EntitySemanticLink[]>(`/api/semantic-links/entity/asset/${assetId}`),
+        refresh ? reloadSemanticLinks() : Promise.resolve(),
       ]);
       if (assetRes.error) throw new Error(assetRes.error);
+      assetReadFor.current = assetId;
       setAsset(assetRes.data ?? null);
-      setSemanticLinks(Array.isArray(linksRes.data) ? linksRes.data : []);
     } catch (err: any) {
       if (background) {
         console.error('Could not refresh the asset', assetId, err);
@@ -189,7 +198,7 @@ export default function AssetDetailView() {
     } finally {
       if (!background) setLoading(false);
     }
-  }, [assetId, apiGet]);
+  }, [assetId, apiGet, reloadSemanticLinks]);
 
   useEffect(() => {
     fetchAsset();
@@ -204,28 +213,26 @@ export default function AssetDetailView() {
         iri,
       });
       if (res.error) throw new Error(res.error);
-      // Optimistically refresh just the links rather than re-loading the whole asset
-      const refreshed = await apiGet<EntitySemanticLink[]>(`/api/semantic-links/entity/asset/${assetId}`);
-      setSemanticLinks(Array.isArray(refreshed.data) ? refreshed.data : []);
+      // Refresh just the links rather than re-loading the whole asset
+      await reloadSemanticLinks();
       setIriDialogOpen(false);
       toast({ title: t('common:toast.linked'), description: t('assets:detail.conceptLinked') });
     } catch (e: any) {
       toast({ title: t('common:states.error'), description: e?.message || t('assets:detail.linkConceptError'), variant: 'destructive' });
     }
-  }, [assetId, apiPost, apiGet, toast]);
+  }, [assetId, apiPost, reloadSemanticLinks, toast]);
 
   const removeSemanticLink = useCallback(async (linkId: string) => {
     if (!assetId) return;
     try {
       const res = await apiDelete(`/api/semantic-links/${linkId}`);
       if (res.error) throw new Error(res.error);
-      const refreshed = await apiGet<EntitySemanticLink[]>(`/api/semantic-links/entity/asset/${assetId}`);
-      setSemanticLinks(Array.isArray(refreshed.data) ? refreshed.data : []);
+      await reloadSemanticLinks();
       toast({ title: t('assets:detail.removed'), description: t('assets:detail.conceptLinkRemoved') });
     } catch (e: any) {
       toast({ title: t('common:states.error'), description: e?.message || t('assets:detail.removeLinkError'), variant: 'destructive' });
     }
-  }, [assetId, apiDelete, apiGet, toast]);
+  }, [assetId, apiDelete, reloadSemanticLinks, toast]);
 
   useEffect(() => {
     if (asset) {
@@ -458,7 +465,7 @@ export default function AssetDetailView() {
               {(semanticLinks.length > 0 || canEditSemanticLinks) && (
                 <>
                   <Separator className="my-4" />
-                  <div>
+                  <div data-testid="asset-linked-concepts">
                     <Label className="text-xs text-muted-foreground mb-2 block">{t('assets:detail.linkedConcepts')}</Label>
                     <LinkedConceptChips
                       links={semanticLinks}
@@ -481,7 +488,7 @@ export default function AssetDetailView() {
           )}
 
           {/* Who changed the description of a table, view or column, and restore a version */}
-          {hasDescriptionHistory(entityType) && (
+          {hasDescriptionHistory(entityType) && canReadAssets && (
             <DescriptionHistoryPanel
               assetId={asset.id}
               currentDescription={asset.description}

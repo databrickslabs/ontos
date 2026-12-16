@@ -22,7 +22,7 @@ upgrade to 1.2 runs it, and the 1.2 revision chain stays as planned. Downgrade l
 the grant: it is indistinguishable from an admin's later one.
 
 Revision ID: v1_access_policies
-Revises: v111_merge_t2_outbox
+Revises: s3_notification_recipients
 Create Date: 2026-10-17
 """
 import json
@@ -33,7 +33,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = 'v1_access_policies'
-down_revision = 'v111_merge_t2_outbox'
+down_revision = 's3_notification_recipients'
 branch_labels = None
 depends_on = None
 

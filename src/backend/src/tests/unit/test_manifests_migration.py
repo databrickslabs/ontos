@@ -8,7 +8,8 @@ from alembic.operations import Operations
 
 from src.db_models import manifests as models
 
-MIGRATION = Path(__file__).resolve().parents[3] / 'alembic' / 'versions' / 'ad1_signed_manifests.py'
+VERSIONS = Path(__file__).resolve().parents[3] / 'alembic' / 'versions'
+MIGRATION = VERSIONS / 'ad1_signed_manifests.py'
 TABLES = ('data_product_manifests', 'data_product_manifest_attestations',
           'manifest_signing_keys', 'data_product_seal_failures')
 
@@ -22,7 +23,8 @@ def _migration():
 
 def _shape(inspector, table):
     return (
-        {c['name']: (type(c['type']).__name__, c['nullable']) for c in inspector.get_columns(table)},
+        {c['name']: (type(c['type']).__name__, c['nullable'])
+         for c in inspector.get_columns(table)},
         sorted(tuple(u['column_names']) for u in inspector.get_unique_constraints(table)),
     )
 

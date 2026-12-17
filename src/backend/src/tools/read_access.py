@@ -402,6 +402,21 @@ def entity_is_unreadable(ctx: ToolContext, entity_type: str, entity_id: Any) -> 
     return ids is not None and row_id not in ids
 
 
+# Semantic links name an asset ``asset`` (or the older ``dataset``); both are asset ids.
+ASSET_LINK_TYPES = frozenset({"asset", "dataset"})
+
+
+def link_is_unreadable(ctx: ToolContext, entity_type: str, entity_id: Any) -> bool:
+    """``entity_is_unreadable``, plus the asset read rule (``readable_asset_ids``) for a
+    link to an asset, so a list of linked entities hides what GET /api/assets/{id} refuses."""
+    if entity_is_unreadable(ctx, entity_type, entity_id):
+        return True
+    if str(entity_type or "").strip().lower() not in ASSET_LINK_TYPES:
+        return False
+    asset_ids = readable_asset_ids(ctx)
+    return asset_ids is not None and str(entity_id) not in asset_ids
+
+
 def graph_entity(iri: Any) -> Optional[Tuple[str, str]]:
     """``(entity_type, entity_id)`` of an app-entity graph node (``urn:ontos:<type>:<id>``)."""
     text = str(iri or "")

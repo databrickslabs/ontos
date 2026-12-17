@@ -276,7 +276,7 @@ class GetGlossaryTermTool(BaseTool):
                 db=ctx.db, semantic_models_manager=manager
             ).list_for_iri(iri=iri)
             dropped = [link.entity_id for link in links
-                       if read_access.entity_is_unreadable(ctx, link.entity_type, link.entity_id)]
+                       if read_access.link_is_unreadable(ctx, link.entity_type, link.entity_id)]
             entities = [
                 {
                     "entity_type": link.entity_type,
@@ -285,8 +285,9 @@ class GetGlossaryTermTool(BaseTool):
                     "is_inferred": link.id.startswith("inferred:") if link.id else False,
                 }
                 for link in links
-                if not vis.entity_is_hidden(ctx, link.entity_type, link.entity_id,
-                                            visibility=applied)
+                if link.entity_id not in dropped
+                and not vis.entity_is_hidden(ctx, link.entity_type, link.entity_id,
+                                             visibility=applied)
             ]
             vis.annotate(ctx, entities, type_key="entity_type", id_key="entity_id")
 
@@ -642,15 +643,15 @@ class FindEntitiesByConceptTool(BaseTool):
             if applied is None:
                 return vis.invalid_visibility(visibility, entities=[])
             links = manager.list_for_iri(iri=concept_iri)
-            # Products and contracts (and their schemas and properties) the
+            # Products and contracts (and their schemas and properties) and assets the
             # caller can't read, or outside the visibility, are left out.
             dropped = [link.entity_id for link in links
-                       if read_access.entity_is_unreadable(ctx, link.entity_type, link.entity_id)]
-            
+                       if read_access.link_is_unreadable(ctx, link.entity_type, link.entity_id)]
+
             entities = []
             for link in links:
-                if vis.entity_is_hidden(ctx, link.entity_type, link.entity_id,
-                                        visibility=applied):
+                if link.entity_id in dropped or vis.entity_is_hidden(
+                        ctx, link.entity_type, link.entity_id, visibility=applied):
                     continue
                 entities.append({
                     "entity_type": link.entity_type,

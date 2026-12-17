@@ -107,6 +107,12 @@ class TestDeleteBusinessRoleManager:
 
         assert exc_info.value.params["workflows"] == [{"id": str(wf.id), "name": "Spaced"}]
 
+    def test_usage_takes_the_role_id_as_a_string_too(self, db_session, manager):
+        role = _role(db_session)
+        wf = _workflow_referencing(db_session, role, name="By string id")
+
+        assert manager.get_workflow_usage(db_session, role_id=str(role.id)) == [{"id": str(wf.id), "name": "By string id"}]
+
     def test_the_id_inside_a_longer_token_is_no_usage(self, db_session, manager):
         role = _role(db_session)
         _workflow_referencing(db_session, role, name="Suffixed", token=f"business:{role.id}xyz")

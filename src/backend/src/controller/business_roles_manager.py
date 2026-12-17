@@ -102,16 +102,18 @@ class BusinessRolesManager:
         from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
         from src.repositories.process_workflows_repository import business_role_refs
 
+        # The references parse to UUIDs: a caller's string id must compare as one too
+        role_uuid = role_id if isinstance(role_id, UUID) else UUID(str(role_id))
         rows = (
             db.query(ProcessWorkflowDb.id, ProcessWorkflowDb.name, WorkflowStepDb.config)
             .join(WorkflowStepDb, WorkflowStepDb.workflow_id == ProcessWorkflowDb.id)
-            .filter(func.lower(WorkflowStepDb.config).contains(str(role_id).lower(), autoescape=True))
+            .filter(func.lower(WorkflowStepDb.config).contains(str(role_uuid), autoescape=True))
             .order_by(ProcessWorkflowDb.name, ProcessWorkflowDb.id)
             .all()
         )
         usage: Dict[str, str] = {}
         for row in rows:
-            if role_id in business_role_refs([row.config]):
+            if role_uuid in business_role_refs([row.config]):
                 usage.setdefault(str(row.id), row.name)
         return [{"id": wf_id, "name": name} for wf_id, name in usage.items()]
 

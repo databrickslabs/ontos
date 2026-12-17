@@ -22,6 +22,8 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import { assetTypeErrorText } from '@/lib/asset-type-error';
 import type { AssetCodedWarning } from '@/types/asset';
 import { descriptionSyncText } from '@/components/assets/description-sync-notice';
 import {
@@ -37,6 +39,23 @@ import {
   FileDown,
 } from 'lucide-react';
 
+/**
+ * The message of an import row, in the user's language when it is coded
+ * (a row refused because its asset type is retired, #970), else the API's
+ * text; a saved row without one shows its asset id.
+ */
+export function importRowMessage(
+  item: { message?: string; code?: string | null; params?: Record<string, unknown>; asset_id?: string },
+  t: TFunction,
+): string {
+  if (item.message) {
+    return assetTypeErrorText(
+      { error: item.message, errorCode: item.code ?? null, errorParams: item.params ?? null }, t,
+    );
+  }
+  return item.asset_id ? `ID: ${item.asset_id}` : '';
+}
+
 // -- Types --
 
 interface ImportPreviewItem {
@@ -45,6 +64,9 @@ interface ImportPreviewItem {
   asset_type: string;
   action: 'create' | 'update' | 'skip' | 'error';
   message?: string;
+  /** A coded error the UI translates (asset_type_retired); message is its English text */
+  code?: string | null;
+  params?: Record<string, unknown>;
   existing_asset_id?: string;
   /** What the row will do beyond its action, e.g. write its description to Unity Catalog */
   warnings?: AssetCodedWarning[];
@@ -67,6 +89,9 @@ interface ImportResultItem {
   action: 'create' | 'update' | 'skip' | 'error';
   asset_id?: string;
   message?: string;
+  /** A coded error the UI translates (asset_type_retired); message is its English text */
+  code?: string | null;
+  params?: Record<string, unknown>;
   /** What the row's save could not do, e.g. write its description to Unity Catalog */
   warnings?: AssetCodedWarning[];
 }
@@ -496,7 +521,7 @@ export default function AssetImportExportDialog({
                             <Badge variant={badge.variant} className="text-xs">{t(`assets:importExport.actionLabels.${item.action}`, badge.label)}</Badge>
                           </td>
                           <td className="px-3 py-1.5 text-xs text-muted-foreground truncate max-w-[250px]">
-                            {item.message || ('asset_id' in item && item.asset_id ? `ID: ${item.asset_id}` : '')}
+                            {importRowMessage(item, t)}
                             {'warnings' in item && <ImportRowWarnings warnings={item.warnings} />}
                           </td>
                         </tr>

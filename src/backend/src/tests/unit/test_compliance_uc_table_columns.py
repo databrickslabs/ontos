@@ -18,7 +18,7 @@ from src.common.compliance_dsl import Evaluator, parse_rule
 from src.common.compliance_entities import UnityCatalogLoader
 from src.common.uc_table_columns import KEY_FIELDS, table_column_fields
 from src.common.uc_table_enrichment import (
-    SourceUnavailable, enrich_tables, unavailable_fields_read,
+    SourceUnavailable, enrich_tables, key_columns_statement, unavailable_fields_read,
 )
 from src.controller.compliance_manager import ComplianceManager
 from src.db_models.compliance import CompliancePolicyDb, ComplianceResultDb
@@ -299,12 +299,22 @@ def _key(table, column, kind='PRIMARY KEY', constraint='c1', position=1, schema=
     }
 
 
+def _listed_no_keys(table, schema='sales'):
+    """The row the statement gives a table the information schema lists with no key."""
+    return {
+        'schema_name': schema, 'table_name': table, 'constraint_type': None,
+        'constraint_name': None, 'column_name': None, 'ordinal_position': None,
+    }
+
+
 def test_key_fields_come_from_the_information_schema():
     entities = _entities(
         _table('undocumented', [_col('id')]), _table('documented', [_col('id', 'Id')]),
         _table('keyless', [_col('id')]),
     )
-    runner = KeyRunner([_key('undocumented', 'id'), _key('documented', 'ID')])
+    runner = KeyRunner([
+        _key('undocumented', 'id'), _key('documented', 'ID'), _listed_no_keys('keyless'),
+    ])
 
     enrich_tables(entities, {'keys'}, runner)
 
@@ -320,17 +330,61 @@ def test_key_fields_come_from_the_information_schema():
     assert 'ORDER BY' in statement and params['catalog'] == 'main'
 
 
-def test_a_table_with_no_rows_has_no_keys_not_unavailable():
-    """The statement lists every key column the caller can see, so no row means no keys."""
+def test_a_listed_table_with_no_keys_has_empty_lists_and_zero():
+    """The statement left-joins the keys to the tables the information schema lists,
+    so a listed table with no key has a row with null key columns: no keys, not unavailable."""
     [entity] = _entities(_table('keyless', [_col('id')]))
 
-    enrich_tables([entity], {'keys'}, KeyRunner([]))
+    enrich_tables([entity], {'keys'}, KeyRunner([_listed_no_keys('keyless')]))
 
     assert entity['primary_key_columns'] == [] and entity['foreign_key_columns'] == []
     assert entity['primary_key_columns_without_comment_count'] == 0
     assert entity['foreign_key_columns_without_comment_count'] == 0
     assert not unavailable_fields_read(entity, KEY_FIELDS)
     assert _assert(PK_RULE, entity) is True
+
+
+def test_a_table_in_scope_missing_from_the_information_schema_is_not_evaluated():
+    """No row at all means the caller can't see the table there (no privilege, or a
+    foreign or shared table tables.list returns): it is not a table with no keys."""
+    entities = _entities(
+        _table('listed', [_col('id')]), _table('hidden', [_col('id')]),
+    )
+
+    enrich_tables(entities, {'keys'}, KeyRunner([_listed_no_keys('listed')]))
+
+    by_name = {e['name']: e for e in entities}
+    assert by_name['listed']['primary_key_columns'] == []
+    assert not unavailable_fields_read(by_name['listed'], KEY_FIELDS)
+    hidden = by_name['hidden']
+    assert not set(KEY_FIELDS) & set(hidden)
+    missing = unavailable_fields_read(hidden, KEY_FIELDS)
+    assert set(missing) == set(KEY_FIELDS)
+    assert {m['reason'] for m in missing.values()} == {'table_not_in_information_schema'}
+
+
+def test_a_catalog_with_no_listed_tables_marks_every_table_not_evaluated():
+    """An empty statement result is the same as a table not listed, not a catalog of
+    tables with no keys."""
+    entities = _entities(_table('orders', [_col('id')]), _table('items', [_col('id')]))
+
+    enrich_tables(entities, {'keys'}, KeyRunner([]))
+
+    for entity in entities:
+        missing = unavailable_fields_read(entity, ['primary_key_columns_without_comment_count'])
+        assert missing['primary_key_columns_without_comment_count']['reason'] == (
+            'table_not_in_information_schema')
+
+
+def test_the_key_statement_reads_the_listed_tables_with_a_left_join():
+    statement, params = key_columns_statement('main', ['sales'])
+
+    assert 'FROM system.information_schema.tables t LEFT JOIN (' in statement
+    # the key filter is in the subquery, so it can't drop the listed tables with no key
+    outer_where = statement.split(') k ON', 1)[1]
+    assert 'constraint_type' not in outer_where
+    assert "'PRIMARY KEY', 'FOREIGN KEY'" in statement.split(') k ON', 1)[0]
+    assert params == {'catalog': 'main', 's0': 'sales'}
 
 
 def test_primary_and_foreign_keys_are_told_apart_and_ordered():
@@ -413,6 +467,23 @@ def test_policy_run_does_not_pass_tables_whose_keys_could_not_be_read(db_session
     assert [r.passed for r in results] == [False]
     assert 'Not evaluated' in (results[0].message or '')
     assert 'no_access' in (results[0].message or '')
+
+
+def test_policy_run_does_not_pass_a_table_the_information_schema_does_not_list(db_session):
+    """A table in scope that the information schema doesn't list (tables.list returns it,
+    the caller only has BROWSE on it) is not evaluated, even though no key row exists."""
+    ws = _ws([
+        _listed(_table('keyless', [_col('id')])), _listed(_table('hidden', [_col('id')])),
+    ])
+    runner = KeyRunner([_listed_no_keys('keyless')])
+
+    results = _run_policy(db_session, ws, runner)
+
+    by_name = {r.object_name: r for r in results}
+    assert by_name['keyless'].passed is True
+    assert by_name['hidden'].passed is False
+    assert 'Not evaluated' in (by_name['hidden'].message or '')
+    assert 'table_not_in_information_schema' in (by_name['hidden'].message or '')
 
 
 def test_policy_run_without_a_warehouse_does_not_evaluate_key_rules(db_session):

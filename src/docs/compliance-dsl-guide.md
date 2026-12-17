@@ -222,7 +222,8 @@ ON_FAIL FAIL 'Comment at least 80% of the columns and every partition column'
 - `primary_key_columns_without_comment_count` and `foreign_key_columns_without_comment_count`
   count the key columns of the table's constraints that have no comment; they are read from the
   information schema with one statement per catalog on the SQL warehouse, and tables whose
-  constraints can't be read (no warehouse, no grant) are reported as not evaluated, not passed
+  constraints can't be read (no warehouse, no grant, or a table the information schema doesn't
+  list for the caller) are reported as not evaluated, not passed
 - See the DSL reference for every column field
 
 ---

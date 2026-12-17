@@ -16,9 +16,11 @@ lineage. This module adds, for the tables of one catalog at a time:
 
 - the key column fields (``primary_key_columns`` ...), from
   ``system.information_schema.key_column_usage`` joined to ``table_constraints``,
-  in one statement per catalog. ``tables.list`` does not return
-  ``table_constraints``, but the information schema lists every key column of the
-  tables the caller can see, so a listed table with no row has no keys.
+  in one statement per catalog, left-joined from ``system.information_schema.tables``
+  so every table the information schema lists has a row. ``tables.list`` does not
+  return ``table_constraints``. A table the information schema lists with no key
+  row has no keys; a table in scope that it doesn't list (no privilege on it, or a
+  foreign or shared table) is not evaluated (reason ``table_not_in_information_schema``).
 
 The four statements run on the SQL warehouse and are filtered by the catalog and
 the schemas in scope, so a run reads only what its rule can see. A source that
@@ -45,6 +47,9 @@ COLUMN_TAGS_SOURCE = 'system.information_schema.column_tags'
 LINEAGE_SOURCE = 'system.access.table_lineage'
 KEY_COLUMNS_SOURCE = 'system.information_schema.key_column_usage'
 TABLE_CONSTRAINTS_SOURCE = 'system.information_schema.table_constraints'
+# The tables the caller can see (rows are limited to the relations the user is
+# privileged to interact with): a table in scope that this doesn't list is not read
+TABLES_SOURCE = 'system.information_schema.tables'
 
 # Lineage events older than this are not counted. system.access.table_lineage
 # keeps a year of events; 90 days bounds the scan and still sees every table a
@@ -100,6 +105,9 @@ REASON_BUDGET_EXCEEDED = 'budget_exceeded'
 # Not read for this object type (catalogs, schemas, functions, volumes have no tags yet)
 REASON_NOT_LOADED = 'not_loaded'
 NOT_LOADED_SOURCE = 'unity_catalog'
+# A table in scope that the information schema doesn't list: whether it has keys is
+# unknown (no privilege on it, or a foreign or shared table that it doesn't list)
+REASON_NOT_IN_INFORMATION_SCHEMA = 'table_not_in_information_schema'
 
 # Statements one policy run may send. The policies of a compliance-checks job
 # run share the cached rows, but each policy run has its own count, so results
@@ -233,18 +241,34 @@ def key_columns_statement(catalog: str, schemas: Iterable[str]) -> Tuple[str, Di
     One row per key column, in constraint and column position order. For a
     foreign key, ``column_name`` is the column of the child table (the one that
     holds the reference), as in ``table_constraints``.
+
+    Every table ``system.information_schema.tables`` lists in those schemas has at
+    least one row: a table with no key has one row with null key columns. The key
+    filter sits in the subquery, not in the outer ``WHERE``, so it does not drop
+    those tables. A table with no row at all is one the caller can't see there.
     """
     placeholders, params = _scope(catalog, schemas)
+    keys = (
+        f"SELECT kc.table_catalog, kc.table_schema, kc.table_name, c.constraint_type, "
+        f"kc.constraint_name, kc.column_name, kc.ordinal_position "
+        f"FROM {KEY_COLUMNS_SOURCE} kc JOIN {TABLE_CONSTRAINTS_SOURCE} c "
+        f"ON kc.constraint_catalog = c.constraint_catalog "
+        f"AND kc.constraint_schema = c.constraint_schema "
+        f"AND kc.constraint_name = c.constraint_name "
+        f"WHERE lower(kc.table_catalog) = :catalog "
+        f"AND lower(kc.table_schema) IN ({placeholders}) "
+        f"AND c.constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')"
+    )
     statement = (
-        f"SELECT k.table_schema AS schema_name, k.table_name, c.constraint_type, "
+        f"SELECT t.table_schema AS schema_name, t.table_name, k.constraint_type, "
         f"k.constraint_name, k.column_name, k.ordinal_position "
-        f"FROM {KEY_COLUMNS_SOURCE} k JOIN {TABLE_CONSTRAINTS_SOURCE} c "
-        f"ON k.constraint_catalog = c.constraint_catalog "
-        f"AND k.constraint_schema = c.constraint_schema "
-        f"AND k.constraint_name = c.constraint_name "
-        f"WHERE lower(k.table_catalog) = :catalog AND lower(k.table_schema) IN ({placeholders}) "
-        f"AND c.constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY') "
-        f"ORDER BY k.table_schema, k.table_name, k.constraint_name, k.ordinal_position"
+        f"FROM {TABLES_SOURCE} t LEFT JOIN ({keys}) k "
+        f"ON lower(k.table_catalog) = lower(t.table_catalog) "
+        f"AND lower(k.table_schema) = lower(t.table_schema) "
+        f"AND lower(k.table_name) = lower(t.table_name) "
+        f"WHERE lower(t.table_catalog) = :catalog "
+        f"AND lower(t.table_schema) IN ({placeholders}) "
+        f"ORDER BY t.table_schema, t.table_name, k.constraint_name, k.ordinal_position"
     )
     return statement, params
 
@@ -337,26 +361,41 @@ def apply_lineage_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, 
 
 
 def apply_key_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, Any]]) -> None:
-    """Set the ``KEY_FIELDS`` of each entity (empty lists and 0 for a table with no row:
-    the statement lists every key column the caller can see)."""
+    """Set the ``KEY_FIELDS`` of each entity the information schema lists.
+
+    A listed table with no key row gets empty lists and 0. A table in scope with no
+    row at all is not listed for the caller (no privilege on it, or a foreign or
+    shared table): its keys are unknown, so it is marked unavailable
+    (``table_not_in_information_schema``), not given empty lists.
+    """
     keys: Dict[Tuple[str, str], Dict[str, List[str]]] = {}
+    listed: Set[Tuple[str, str]] = set()
     for row in rows:
+        if not row.get('table_name'):
+            continue
+        key = (str(row.get('schema_name') or '').lower(),
+               str(row.get('table_name') or '').lower())
+        listed.add(key)
         kind = {'PRIMARY KEY': 'primary', 'FOREIGN KEY': 'foreign'}.get(
             str(row.get('constraint_type')),
         )
         if kind is None:
             continue
-        key = (str(row.get('schema_name') or '').lower(),
-               str(row.get('table_name') or '').lower())
         names = keys.setdefault(key, {'primary': [], 'foreign': []})[kind]
         column = row.get('column_name')
         if column and column not in names:
             names.append(column)
+    unlisted: List[Dict[str, Any]] = []
     for entity in entities:
-        found = keys.get(_table_key(entity), {})
+        key = _table_key(entity)
+        if key not in listed:
+            unlisted.append(entity)
+            continue
+        found = keys.get(key, {})
         entity.update(key_fields_from_names(
             found.get('primary', []), found.get('foreign', []), entity.get('columns') or [],
         ))
+    mark_unavailable(unlisted, KEYS, REASON_NOT_IN_INFORMATION_SCHEMA)
 
 
 def mark_unavailable(entities: List[Dict[str, Any]], group: str, reason: str) -> None:

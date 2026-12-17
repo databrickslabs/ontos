@@ -562,7 +562,9 @@ return. Ontos reads them from the information schema (`key_column_usage` joined 
 `table_constraints`) through the SQL warehouse the app is configured with
 (`DATABRICKS_WAREHOUSE_ID`), with one statement per chunk of a catalog's tables (never one per
 table), only for the tables the rule selects (the `AND`-ed parts of its `WHERE` that don't read
-these fields), and only for rules that read them. A table with no key rows has no keys:
+these fields), and only for rules that read them. A table the information schema lists
+(`system.information_schema.tables`, the tables the caller can see) with no key rows has no
+keys:
 
 - `primary_key_columns`, `foreign_key_columns` - Names of the columns in the table's primary and
   foreign key constraints, in constraint order, without repeats (empty lists when the table has
@@ -580,6 +582,11 @@ evaluated, like the fields of the next section, with source
 `system.information_schema.key_column_usage` and a reason (`no_warehouse` when no SQL warehouse
 is configured, `no_access`, `query_failed`, ...; see the next section). The statements count
 against the run's limits of the next section.
+
+A table in scope that the information schema does not list (the caller has no privilege on it,
+or it is a foreign or shared table that `tables.list` returns but the information schema does
+not) is also not evaluated, with the reason `table_not_in_information_schema`: no row is not the
+same as no keys.
 
 #### Table and View Tags and Lineage
 These fields come from system tables, read through the SQL warehouse the app is configured

@@ -113,7 +113,8 @@
     "schemaImporter": "Importador de esquemas",
     "dataProductTypes": "Tipos de produto de dados",
     "certificationLevels": "Níveis de certificação",
-    "maturityLevels": "Níveis de maturidade"
+    "maturityLevels": "Níveis de maturidade",
+    "notificationRecipients": "Destinatários de notificações"
   },
   "accessDenied": {
     "title": "Acesso negado",
@@ -296,7 +297,10 @@
     "volumeSyncWarningTitle": "Exportação não gravada no volume",
     "errors": {
       "git_volume_invalid": "A configuração de volume \"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume com o catálogo e o schema definidos nas configurações gerais.",
-      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
+      "git_push_conflict": "O branch remoto {{branch}} tem alterações que entram em conflito com as alterações locais em {{files}}. Nada foi enviado e as alterações continuam pendentes. Resolva o conflito no repositório remoto e envie novamente.",
+      "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo.",
+      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente."
     },
     "removeTokenButton": "Remover token salvo"
   },
@@ -985,6 +989,13 @@
     },
     "warnings": {
       "jobArgumentsNotUpdated": "Salvo, mas o job instalado não pôde ser atualizado e ainda não passa {{arguments}}. Reinstale o job."
+    },
+    "errorCodes": {
+      "jobs_config_stale": "Outra pessoa salvou esta configuração depois que você a abriu, então suas alterações não foram salvas. Feche e reabra a caixa de diálogo para carregar a versão mais recente e faça suas alterações novamente.",
+      "jobs_config_push_failed": "Não foi possível atualizar o job instalado com esta configuração, então o salvamento foi desfeito. Tente novamente.",
+      "jobs_schedule_cron_invalid": "O agendamento não é uma expressão cron do Quartz válida. Use 6 ou 7 campos, por exemplo \"0 30 2 * * ?\". Nada foi salvo.",
+      "jobs_schedule_cron_too_frequent": "O agendamento é executado mais de uma vez por hora. O intervalo mínimo é de 1 hora. Nada foi salvo.",
+      "jobs_run_as_unavailable": "Não foi possível atualizar o job instalado porque a entidade de serviço do app não está configurada (DATABRICKS_CLIENT_ID). O salvamento foi desfeito."
     }
   },
   "tags": {
@@ -1257,6 +1268,13 @@
       "dataAssetReview": "Revisões de ativos",
       "tag": "Tags",
       "dataDomain": "Domínios de dados"
+    },
+    "engine": {
+      "title": "Motor de pesquisa",
+      "backend": "Backend (solicitado / ativo)",
+      "engine": "Motor (solicitado / ativo)",
+      "reason": "Motivo do fallback",
+      "lastProbe": "Última verificação"
     }
   },
   "ontologyLibrary": {
@@ -1696,6 +1714,51 @@
       "saveError": "Falha ao salvar",
       "clearTitleError": "Falha ao limpar o título",
       "clearError": "Falha ao limpar"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (grupo)",
+    "description": "Destinatários nomeados para a ação NOTIFY das políticas de conformidade. Uma política referencia-o como recipient:'Nome'. Só os membros das funções permitidas podem usar um destinatário nas suas políticas; os administradores podem sempre.",
+    "add": "Adicionar destinatário",
+    "edit": "Editar destinatário",
+    "delete": "Eliminar",
+    "deleteConfirm": "Eliminar o destinatário '{{name}}'? As políticas que o referenciam falharão as suas ações NOTIFY.",
+    "dialogDescription": "Utilizadores, grupos e funções que recebem a notificação, e as funções autorizadas a referenciar este destinatário nas suas políticas.",
+    "empty": "Ainda não há destinatários.",
+    "noAllowedRoles": "Apenas administradores",
+    "saved": "Destinatário guardado",
+    "deleted": "Destinatário eliminado",
+    "saveFailed": "Não foi possível guardar o destinatário",
+    "columns": {
+      "name": "Nome",
+      "targets": "Notifica",
+      "allowedRoles": "Pode ser usado por",
+      "status": "Estado"
+    },
+    "status": {
+      "active": "Ativo",
+      "disabled": "Desativado"
+    },
+    "fields": {
+      "name": "Nome",
+      "nameHint": "Usado nas regras como recipient:'Nome'. Sem vírgulas nem aspas.",
+      "namePlaceholder": "p. ex. Data Stewards",
+      "description": "Descrição",
+      "principals": "Utilizadores e grupos",
+      "principalsPlaceholder": "Adicionar utilizadores ou grupos",
+      "roleTargets": "Funções da aplicação a notificar",
+      "allowedRoles": "Funções autorizadas a usá-lo",
+      "allowedRolesHint": "Os membros destas funções podem referenciar este destinatário nas suas políticas de conformidade. Os administradores podem sempre.",
+      "active": "Ativo",
+      "activeHint": "Um destinatário desativado faz falhar, com um motivo, as ações NOTIFY que o referenciam."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Já existe um destinatário com este nome",
+      "notification_recipient_name_invalid": "O nome não pode estar vazio nem conter vírgulas, aspas ou caracteres de controlo",
+      "notification_recipient_target_invalid": "'{{target}}' não pode ser um destino: os destinos são e-mails, grupos, funções ou os proprietários da entidade",
+      "notification_recipient_role_unknown": "A função da aplicação '{{role}}' não existe",
+      "notification_recipient_in_use": "'{{recipient}}' é referenciado por políticas de conformidade ({{policyNames}}), por isso não pode ser excluído. Altere primeiro essas políticas.",
+      "notification_recipient_rename_failed": "A política '{{policy}}' referencia este destinatário, mas não pode ser atualizada para o novo nome. Corrija ou altere primeiro essa política."
     }
   }
 }

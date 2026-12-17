@@ -68,7 +68,10 @@ def test_a_refused_update_leaves_the_contract_unpublished(client, db_session, mo
     )
 
     assert refused.status_code == 400, refused.text
-    assert refused.json()['detail']['message'] == 'Pre-update validation failed'
+    assert refused.json()['detail']['code'] == 'update_blocked'
+    # the failing step's reason travels with the code (#1158)
+    reasons = refused.json()['detail']['params']['reasons']
+    assert reasons and reasons[0]['workflow'].startswith('gate-')
     assert published == []
 
 

@@ -159,6 +159,21 @@ class WorkflowConfigurationUpdate(BaseModel):
         }
 
 
+class WorkflowConfigurationSave(BaseModel):
+    """Save request. ``version`` is the version the client read (GET); a stale one is
+    refused with 409 ``jobs_config_stale``. 0 means nothing is saved yet. It is optional
+    so API clients written before it existed keep working: when absent, the save is not
+    version-checked (last write wins). The Settings dialog always sends it."""
+    configuration: Dict[str, Any] = Field(..., description="Parameter name to value mapping")
+    version: Optional[int] = Field(
+        default=None, ge=0,
+        description=(
+            "Version read with GET (0 if never saved). A stale one gets 409 jobs_config_stale. "
+            "Optional: without it the save is not checked and the last write wins."
+        ),
+    )
+
+
 class WorkflowConfigurationResponse(BaseModel):
     """Response model for workflow configuration"""
     id: str

@@ -14,7 +14,10 @@ from src.common.manager_dependencies import (
     get_settings_manager,
 )
 from src.common.database import get_db
-from src.controller.jobs_manager import JobsManager, WorkflowConfigurationError
+from src.controller.jobs_manager import (
+    JobRunAsError, JobsManager, ScheduleCronError, WorkflowConfigPushError,
+    WorkflowConfigStaleError, WorkflowConfigurationError,
+)
 from src.controller.notifications_manager import NotificationsManager
 from src.controller.settings_manager import SettingsManager
 from src.models.notifications import Notification, NotificationType
@@ -24,8 +27,8 @@ from src.repositories.workflow_installations_repository import workflow_installa
 from src.models.workflow_configurations import (
     WorkflowParameterDefinition,
     WorkflowConfiguration,
+    WorkflowConfigurationSave,
     WorkflowConfigurationSaved,
-    WorkflowConfigurationUpdate,
     WorkflowConfigurationResponse
 )
 
@@ -610,8 +613,11 @@ async def get_workflow_configuration(
 
     try:
         configuration = jobs_manager.get_workflow_configuration(workflow_id)
+        version = jobs_manager.get_workflow_configuration_version(workflow_id)
         success = True
-        return {"workflow_id": workflow_id, "configuration": configuration or {}}
+        return {
+            "workflow_id": workflow_id, "configuration": configuration or {}, "version": version,
+        }
     except HTTPException as e:
         details["exception"] = {
             "type": "HTTPException",
@@ -644,7 +650,7 @@ async def get_workflow_configuration(
 @router.put('/jobs/workflows/{workflow_id}/configuration')
 async def update_workflow_configuration(
     workflow_id: str,
-    config_update: WorkflowConfigurationUpdate,
+    config_update: WorkflowConfigurationSave,
     request: Request,
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
@@ -655,9 +661,17 @@ async def update_workflow_configuration(
     """Update workflow configuration.
 
     Saves parameter values for a workflow. These will be merged with runtime parameters
-    when the workflow is executed.
+    when the workflow is executed. ``version`` is the version read with GET; a stale one
+    is refused with 409 ``jobs_config_stale`` and nothing is saved. ``version`` is
+    optional for older API clients: without it the save is not checked (last write
+    wins). See src/docs/jobs/job-configuration-system.md.
     """
     success = False
+    # A coded server error, raised after the except block: raised inside it, the
+    # HTTPException would carry the error as its context, and the app's handler
+    # answers a 5xx that repeats its cause's text with a generic internal_error
+    # (api_errors._leaked_cause). These messages are fixed and carry no data.
+    server_error = None
     details = {
         "params": {
             "workflow_id": workflow_id,
@@ -668,7 +682,8 @@ async def update_workflow_configuration(
     try:
         updated_config = jobs_manager.update_workflow_configuration(
             workflow_id=workflow_id,
-            configuration=config_update.configuration
+            configuration=config_update.configuration,
+            expected_version=config_update.version,
         )
         success = True
         return updated_config
@@ -678,6 +693,29 @@ async def update_workflow_configuration(
             status_code=400,
             detail={'code': e.code, 'message': str(e), 'params': e.params},
         )
+    except ScheduleCronError as e:
+        details["exception"] = {"type": "ScheduleCronError", "code": e.code}
+        raise HTTPException(
+            status_code=400,
+            detail={"code": e.code, "message": str(e), "params": {}},
+        )
+    except WorkflowConfigStaleError as e:
+        details["exception"] = {"type": "WorkflowConfigStaleError", "code": e.code}
+        raise HTTPException(
+            status_code=409,
+            detail={"code": e.code, "message": str(e), "params": {}},
+        )
+    except WorkflowConfigPushError as e:
+        details["exception"] = {"type": "WorkflowConfigPushError", "code": e.code}
+        server_error = (502, e)
+    except JobRunAsError as e:
+        # The installed job needed an update, but the app's service principal isn't
+        # configured; the save was rolled back.
+        details["exception"] = {"type": "JobRunAsError", "code": e.code}
+        server_error = (503, e)
+    except ValueError as e:
+        details["exception"] = {"type": "ValueError", "message": str(e)}
+        raise HTTPException(status_code=400, detail="Invalid workflow configuration")
     except HTTPException as e:
         details["exception"] = {
             "type": "HTTPException",
@@ -704,6 +742,12 @@ async def update_workflow_configuration(
             action="UPDATE",
             success=success,
             details=details
+        )
+    if server_error is not None:
+        status, e = server_error
+        raise HTTPException(
+            status_code=status,
+            detail={"code": e.code, "message": str(e), "params": {}},
         )
 
 

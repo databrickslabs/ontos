@@ -41,11 +41,27 @@ export default function WorkflowConfigurationDialog({
 
   const [parameterDefs, setParameterDefs] = useState<WorkflowParameterDefinition[]>([]);
   const [configuration, setConfiguration] = useState<Record<string, any>>({});
+  // Version of the saved configuration as read; the save sends it back (409 if stale).
+  const [configVersion, setConfigVersion] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   // Teams for `team` parameters: null until loaded, 'failed' when the list is denied
   const [teams, setTeams] = useState<TeamOption[] | 'failed' | null>(null);
   const hasTeamParameter = parameterDefs.some(def => def.type === 'team');
+  // The saved configuration couldn't be read: saving would overwrite it with defaults.
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  // useApi doesn't throw on an error answer: it returns {error, errorCode}. A coded
+  // error gets its translated message; otherwise the server's text, then the fallback.
+  const errorText = (result: { error?: string | null; errorCode?: string | null }, fallbackKey: string) =>
+    result.errorCode
+      ? t(`settings:workflowConfig.errorCodes.${result.errorCode}`, {
+          defaultValue: result.error || t(fallbackKey),
+        })
+      : result.error || t(fallbackKey);
+
+  const showError = (description: string) =>
+    toast({ title: t('common:status.error'), description, variant: 'destructive' });
 
   useEffect(() => {
     if (open && workflowId) {
@@ -67,12 +83,20 @@ export default function WorkflowConfigurationDialog({
     setLoading(true);
     // Each open loads the teams again: an earlier list or failure isn't shown
     setTeams(null);
+    setLoadFailed(false);
+    // Never carry another workflow's (or an earlier load's) version into a save.
+    setConfigVersion(0);
     try {
       // Load parameter definitions
       const defsResponse = await get<WorkflowParameterDefinition[]>(
         `/api/jobs/workflows/${encodeURIComponent(workflowId)}/parameter-definitions`
       );
-      
+      if (defsResponse.error) {
+        setLoadFailed(true);
+        showError(errorText(defsResponse, 'settings:workflowConfig.loadError'));
+        return;
+      }
+
       if (defsResponse.data) {
         setParameterDefs(defsResponse.data);
         
@@ -85,10 +109,16 @@ export default function WorkflowConfigurationDialog({
         });
         
         // Load saved configuration
-        const configResponse = await get<{ workflow_id: string; configuration: Record<string, any> }>(
+        const configResponse = await get<{ workflow_id: string; configuration: Record<string, any>; version: number }>(
           `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`
         );
-        
+        if (configResponse.error) {
+          setLoadFailed(true);
+          showError(errorText(configResponse, 'settings:workflowConfig.loadError'));
+          return;
+        }
+        setConfigVersion(configResponse.data?.version ?? 0);
+
         if (configResponse.data?.configuration) {
           // Merge saved configuration with defaults
           setConfiguration({ ...defaults, ...configResponse.data.configuration });
@@ -97,11 +127,8 @@ export default function WorkflowConfigurationDialog({
         }
       }
     } catch (error: any) {
-      toast({
-        title: t('common:status.error'),
-        description: error.message || t('settings:workflowConfig.loadError'),
-        variant: 'destructive'
-      });
+      setLoadFailed(true);
+      showError(error.message || t('settings:workflowConfig.loadError'));
     } finally {
       setLoading(false);
     }
@@ -110,19 +137,16 @@ export default function WorkflowConfigurationDialog({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const response = await put<{ warnings?: { code: string; params?: Record<string, unknown>; message?: string }[] }>(
+      const result = await put<{ warnings?: { code: string; params?: Record<string, unknown>; message?: string }[] }>(
         `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`,
-        { configuration }
+        { configuration, version: configVersion }
       );
-      if (response.error) {
-        // Stay open: the user fixes the value and saves again
-        toast({
-          title: t('common:status.error'),
-          description: response.errorCode === 'team_not_found'
-            ? t('settings:workflowConfig.errors.teamNotFound', { teamId: response.errorParams?.team_id ?? '' })
-            : response.error || t('settings:workflowConfig.saveError'),
-          variant: 'destructive'
-        });
+      if (result.error) {
+        // Nothing was kept (stale version, rolled-back job update, invalid schedule,
+        // unknown team): stay open with the edits so the admin can act on the message.
+        showError(result.errorCode === 'team_not_found'
+          ? t('settings:workflowConfig.errors.teamNotFound', { teamId: result.errorParams?.team_id ?? '' })
+          : errorText(result, 'settings:workflowConfig.saveError'));
         return;
       }
 
@@ -131,7 +155,7 @@ export default function WorkflowConfigurationDialog({
         description: t('settings:workflowConfig.saveSuccess')
       });
       // Saved, but the installed job couldn't be given new arguments
-      for (const warning of response.data?.warnings ?? []) {
+      for (const warning of result.data?.warnings ?? []) {
         toast({
           title: t('common:status.warning'),
           description: warning.code === 'job_arguments_not_updated'
@@ -141,14 +165,10 @@ export default function WorkflowConfigurationDialog({
             : warning.message ?? warning.code,
         });
       }
-      
+
       onOpenChange(false);
     } catch (error: any) {
-      toast({
-        title: t('common:status.error'),
-        description: error.message || t('settings:workflowConfig.saveError'),
-        variant: 'destructive'
-      });
+      showError(error.message || t('settings:workflowConfig.saveError'));
     } finally {
       setSaving(false);
     }
@@ -356,7 +376,7 @@ export default function WorkflowConfigurationDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             {t('common:actions.cancel')}
           </Button>
-          <Button onClick={handleSave} disabled={loading || saving}>
+          <Button onClick={handleSave} disabled={loading || saving || loadFailed}>
             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {t('settings:workflowConfig.saveButton')}
           </Button>

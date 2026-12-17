@@ -223,13 +223,14 @@ def test_saving_gives_an_installed_job_the_owner_team_argument(db_session):
     manager.refresh_installed_job_parameters.assert_not_called()
 
 
-def test_other_workflows_only_refresh_their_parameters(db_session):
+def test_other_workflows_get_no_task_arguments(db_session):
+    # Their parameters reach the job through the save's own push (_push_job_settings)
     manager = _manager(db_session)
 
-    manager.update_workflow_configuration('uc_tag_sync', {'tag_sync_configs': []})
+    saved = manager.update_workflow_configuration('uc_tag_sync', {'tag_sync_configs': []})
 
-    manager.refresh_installed_job_parameters.assert_called_once_with('uc_tag_sync')
     manager.sync_installed_workflow.assert_not_called()
+    assert saved.warnings == []
 
 
 def test_the_saved_team_is_passed_to_the_job(db_session):

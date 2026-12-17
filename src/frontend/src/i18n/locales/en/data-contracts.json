@@ -396,7 +396,8 @@
     },
     "panels": {
       "importedContacts": "Imported Contacts",
-      "relatedEntities": "Related Entities"
+      "relatedEntities": "Related Entities",
+      "ratings": "Ratings & Reviews"
     },
     "common": {
       "yes": "Yes",
@@ -1027,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Validation Error",
-      "columnNameRequired": "Column name is required"
+      "columnNameRequired": "Column name is required",
+      "vectorDimensionsRequired": "A vector column needs its dimensions: a whole number above 0"
     },
     "empty": "No columns added yet. Add at least one column above.",
     "emptyReadOnly": "No columns defined."
@@ -1284,7 +1286,8 @@
     "contractSuffix": ", contract {{id}}",
     "working": "Working…",
     "errors": {
-      "createFailed": "Failed to create"
+      "createFailed": "Failed to create",
+      "bootstrapFailed": "Failed to load default catalog and schema"
     }
   },
   "versioning": {
@@ -1408,7 +1411,11 @@
     "summaryPlaceholder": "Describe what changed in this version...",
     "summaryHint": "This summary will help your team understand what changed.",
     "committing": "Committing...",
-    "commitVersionButton": "Commit Version {{version}}"
+    "commitVersionButton": "Commit Version {{version}}",
+    "errors": {
+      "newVersionRequired": "A version is required to commit the draft.",
+      "changeSummaryRequired": "A change summary is required to commit the draft."
+    }
   },
   "diff": {
     "analyzeError": "Failed to analyze contract changes",
@@ -1631,5 +1638,57 @@
     "currentDeliverables": "Current deliverables: {{total}} ({{available}} available for linking)",
     "linking": "Linking...",
     "linkButton": "Link to Product"
+  },
+  "context": {
+    "title": "Context — AI / Semantic Guidance",
+    "hint": "ODCS v3.2.0 context: instructions, verified Q&A, and constraints for LLMs and BI tools.",
+    "instructions": "Instructions",
+    "instructionsPlaceholder": "Guidance for consumers / AI agents using this contract...",
+    "verifiedStatements": "Verified Statements (Q&A)",
+    "addVerifiedStatement": "Add a verified statement",
+    "question": "Question",
+    "answer": "Answer",
+    "constraints": "Constraints",
+    "constraint": "Constraint",
+    "addConstraint": "Add a constraint",
+    "constraintPlaceholder": "e.g. Do not join to marketing_events",
+    "add": "Add",
+    "remove": "Remove"
+  },
+  "upgradeDialog": {
+    "title": "Upgrade ODCS Version",
+    "description": "Create a new draft version of <name>{{name}}</name> on a newer ODCS standard. The draft goes through the usual review process; nothing is changed in place.",
+    "current": "Current",
+    "target": "Target",
+    "unknown": "unknown",
+    "upToDateTitle": "Already up to date",
+    "upToDate": "This contract is already on the latest supported ODCS version.",
+    "targetLabel": "Target ODCS version",
+    "selectVersion": "Select version",
+    "latest": "{{version}} (latest)",
+    "bumpLabel": "Version bump",
+    "bump": {
+      "major": "Major",
+      "minor": "Minor",
+      "patch": "Patch"
+    },
+    "summaryLabel": "Change summary (optional)",
+    "summaryPlaceholder": "Upgrade to ODCS {{version}}...",
+    "errorTitle": "Error",
+    "cancel": "Cancel",
+    "submit": "Create Upgraded Draft",
+    "submitting": "Upgrading...",
+    "successTitle": "Contract Upgraded",
+    "successDescription": "Created a new draft ({{version}}) on ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "Failed to upgrade the contract.",
+      "contract_not_found": "The contract no longer exists.",
+      "odcs_version_unsupported": "Ontos doesn't support ODCS {{targetVersion}} (supported: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} isn't newer than the contract's {{currentVersion}} (upgrade targets: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Select a target ODCS version.",
+      "odcs_upgrade_invalid": "Nothing was created: the upgraded contract wouldn't be a valid ODCS {{targetVersion}} document ({{count}} errors). First: {{firstError}}",
+      "invalid_version_format": "The new version {{version}} must have the form X.Y.Z.",
+      "odcs_upgrade_version_taken": "Version {{version}} already exists for this contract."
+    }
   }
 }

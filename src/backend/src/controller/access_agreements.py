@@ -713,15 +713,24 @@ def retire_ended_agreements(db: Session, user: Optional[str]) -> List[AccessPoli
     """The sweep's catch-up for a retirement that failed (#1193 review): an active Agreement whose Access Grant has ended
     (revoked or expired) is retired now, with a timeline note. The grant's own revoke is never aborted for this (that
     would keep the access): the grant stays ended, and the sweep revokes the grants its Agreement left behind."""
+    import uuid
+
     from src.db_models.access_grants import AccessGrantDb, AccessGrantStatus
 
-    ended = [str(g.id) for g in db.query(AccessGrantDb.id).filter(AccessGrantDb.status.in_(
-        (AccessGrantStatus.REVOKED.value, AccessGrantStatus.EXPIRED.value))).all()]
-    if not ended:
+    # Bounded by the live Agreements, not by the grant history: the IN list holds only their grants (#1193 note).
+    live = {a.access_grant_id for a in db.query(AccessPolicyDb).filter(
+        AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_ACTIVE).all() if a.access_grant_id}
+    live_ids = []
+    for gid in live:
+        try:
+            live_ids.append(uuid.UUID(gid))
+        except ValueError:
+            logger.warning("Agreement names an unreadable Access Grant id %s: not retired by the sweep", gid)
+    if not live_ids:
         return []
-    grant_ids = sorted({a.access_grant_id for a in db.query(AccessPolicyDb).filter(
-        AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_ACTIVE,
-        AccessPolicyDb.access_grant_id.in_(ended)).all()})
+    grant_ids = sorted(str(g) for (g,) in db.query(AccessGrantDb.id).filter(
+        AccessGrantDb.id.in_(live_ids), AccessGrantDb.status.in_(
+            (AccessGrantStatus.REVOKED.value, AccessGrantStatus.EXPIRED.value))).all())
     out: List[AccessPolicyDb] = []
     for grant_id in grant_ids:
         try:

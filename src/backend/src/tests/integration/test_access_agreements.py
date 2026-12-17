@@ -1574,3 +1574,20 @@ def test_an_out_of_date_stuck_provision_is_discarded_so_it_frees_its_retry_slot(
     _refuse_every_delivery(monkeypatch, ProvisionOutOfDateError("This provision is out of date", 409))
     rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
     assert row.status == R_DISCARDED
+
+
+def test_the_sweep_retires_only_the_agreements_of_ended_grants(product, db_session: Session):
+    """#1193 note: retire_ended_agreements joins the active Agreements to their ended grants in SQL, instead of loading
+    every ended grant id into an IN clause on each sweep. Behaviour: only an active Agreement of an ended grant retires."""
+    from src.controller.access_agreements import retire_ended_agreements
+    from src.db_models.access_grants import AccessGrantDb, AccessGrantStatus
+    _, ended = _approve(db_session, product)
+    _, live = _approve(db_session, product)
+    agreement_ended = _agreement(db_session, ended)
+    agreement_live = _agreement(db_session, live)
+    db_session.query(AccessGrantDb).filter(AccessGrantDb.id == ended.id).update(
+        {AccessGrantDb.status: AccessGrantStatus.REVOKED.value}, synchronize_session=False)
+    db_session.flush()
+    out = retire_ended_agreements(db_session, ADMIN)
+    assert [a.id for a in out] == [agreement_ended.id]
+    assert agreement_ended.status == "retired" and agreement_live.status == "active"

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { EntitySemanticLink } from '@/types/semantic-link'
 import { BookOpen, Shapes } from 'lucide-react'
+import ConceptLink from './concept-link'
 
 type Props = {
   links: EntitySemanticLink[]
@@ -116,13 +117,11 @@ export default function LinkedConceptChips({ links, onRemove, trailing }: Props)
           >
             <KindIcon className="h-3 w-3" aria-hidden="true" />
           </span>
-          <a
-            href={`/concepts/search?tab=kg&path=${encodeURIComponent(l.iri)}`}
-            className="hover:underline truncate"
-            title={l.iri}
-          >
-            {resolved[l.iri] || displayLabel(l.iri, l.label)}
-          </a>
+          <ConceptLink
+            iri={l.iri}
+            label={resolved[l.iri] || displayLabel(l.iri, l.label)}
+            className="truncate"
+          />
           {onRemove && (
             <button
               aria-label={t('semantic-models:linkedConcepts.removeAria')}

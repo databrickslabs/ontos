@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Terug naar Concepten",
+    "breadcrumbTitle": "Concept: {{label}}",
     "edit": "Bewerken",
     "delete": "Verwijderen",
     "notFound": "Concept niet gevonden",

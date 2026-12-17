@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "コンセプト一覧に戻る",
+    "breadcrumbTitle": "コンセプト: {{label}}",
     "edit": "編集",
     "delete": "削除",
     "notFound": "コンセプトが見つかりません",

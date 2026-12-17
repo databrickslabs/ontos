@@ -93,10 +93,14 @@ UC_DATA_CODES = {
     REASON_NO_WAREHOUSE: 'maturity_uc_data_no_warehouse',
 }
 UC_DATA_UNAVAILABLE_CODE = 'maturity_uc_data_unavailable'
+# Codes of a configuration state (the setting is off, no warehouse is configured): they stay
+# until an admin changes it, so a gate with one is a certain "not met", not an uncertain read
+UC_DATA_SETTLED_CODES = frozenset((UC_DATA_CODES[REASON_DISABLED],
+                                   UC_DATA_CODES[REASON_NO_WAREHOUSE]))
 _UC_DATA_MESSAGES = {
     'maturity_uc_data_disabled': "Tags, column tags and lineage of table {tableName} aren't "
                                  "read for maturity gates on this deployment, so the gate isn't "
-                                 "evaluated.",
+                                 "met.",
     'maturity_uc_data_no_warehouse': "No SQL warehouse is configured, so the tags and lineage of "
                                      "table {tableName} can't be read for the gate.",
     'maturity_uc_data_unavailable': "The tags and lineage of table {tableName} could not be read "
@@ -407,12 +411,14 @@ class MaturityEvaluator:
                     policy.rule, entity_dict, policy_name=policy.name,
                 )
                 notice = _gate_notice(policy.rule, entity_dict, uc_notice, uc_data_on)
-                uses_uc_fields = notice is not None
-                if uses_uc_fields:
-                    # Its result was computed on missing fields: not evaluated, not passed
+                # A settled state is a certain "not met"; a failed read is uncertain (not
+                # evaluated) and keeps the stored level, as an unreadable table does
+                settled = notice is not None and notice.code in UC_DATA_SETTLED_CODES
+                uses_uc_fields = notice is not None and not settled
+                if notice is not None:
                     passed, errored = False, False
-                    if all(n.code != notice.code for n in entity_notices):
-                        entity_notices.append(notice)
+                if uses_uc_fields and all(n.code != notice.code for n in entity_notices):
+                    entity_notices.append(notice)
                 if uses_uc_fields and gate.required:
                     uncertain_notice = uncertain_notice or notice
                 uc_gate_ran = uc_gate_ran or (uses_uc_fields and gate.required)

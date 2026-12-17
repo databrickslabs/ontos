@@ -271,7 +271,7 @@ ON_FAIL FAIL 'Tag every column with data_classification'
   evaluated*, not failed or passed
 - In an asset's maturity gates the functions read the column tags too, when
   `MATURITY_UC_DATA_ENABLED` is on (see the User Guide, *Maturity Levels for Tables and Views*);
-  with the setting off the gate is not evaluated
+  with the setting off the gate is not met
 
 ---
 

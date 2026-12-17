@@ -1032,7 +1032,7 @@
     "maturity_uc_table_read_failed": "Die Tabelle {{tableName}} konnte nicht aus Unity Catalog gelesen werden, daher fehlen ihre Felder.",
     "maturity_gate_error": "Das Gate {{gateName}} konnte nicht ausgewertet werden. Die Details stehen im Serverprotokoll.",
     "maturity_level_partial": "Die Stufe zählt nur die Prüfungen, die Tabelle {{tableName}} nicht benötigen; das Asset kann eine höhere Stufe erreichen.",
-    "maturity_uc_data_disabled": "Tags, Spaltentags und Lineage der Tabelle {{tableName}} werden auf dieser Installation nicht für Reifegrad-Gates gelesen, daher wird das Gate nicht ausgewertet.",
+    "maturity_uc_data_disabled": "Tags, Spaltentags und Lineage der Tabelle {{tableName}} werden auf dieser Installation nicht für Reifegrad-Gates gelesen, daher ist das Gate nicht erfüllt.",
     "maturity_uc_data_no_warehouse": "Es ist kein SQL-Warehouse konfiguriert, daher können die Tags und die Lineage der Tabelle {{tableName}} für das Gate nicht gelesen werden.",
     "maturity_uc_data_unavailable": "Die Tags und die Lineage der Tabelle {{tableName}} konnten nicht aus Unity Catalog gelesen werden, daher wird das Gate nicht ausgewertet."
   },

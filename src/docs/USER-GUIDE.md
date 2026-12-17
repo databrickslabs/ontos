@@ -2275,11 +2275,11 @@ ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
 
 These come from Unity Catalog's system tables, read through the app's SQL warehouse, so an
 administrator turns them on with the `MATURITY_UC_DATA_ENABLED` deployment setting (off by
-default; see `CONFIGURING.md`). With it off, a gate on column tags or lineage is not evaluated,
+default; see `CONFIGURING.md`). With it off, a gate on column tags or lineage is not met,
 and `HAS_TAG` / `TAG` on an asset check only the asset's own tags. With it on, `HAS_TAG` /
-`TAG` also check the table's tags. A gate whose tags or lineage can't be read is not evaluated,
-and the page says why: no SQL warehouse is configured, or the system tables couldn't be read
-(the server log has the reason). Column tags are not read for a product or contract.
+`TAG` also check the table's tags. Without a SQL warehouse such a gate is not met, and the page says why. A gate whose tags or
+lineage can't be read because a system table query failed is not evaluated, and the page says
+so; a level that depends on it keeps its stored result until the read passes. Column tags are not read for a product or contract.
 
 **Publishing the level to Unity Catalog.** The *Unity Catalog Tag Sync* job (Settings →
 Background Jobs) can write the level as a tag on each table, so tools that read Unity

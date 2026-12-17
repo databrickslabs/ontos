@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from fastapi import Request
+from databricks.sdk.errors import NotFound
 from sqlalchemy.exc import IntegrityError
 
 from src.app import app
@@ -51,9 +52,36 @@ def provider():
     return _Provider()
 
 
+class _Catalog:
+    """A Unity Catalog whose one table a test can commit to, alter or drop."""
+
+    def __init__(self):
+        self.table_id = 'table-1'
+        self.version = '3'
+        self.columns = [('id', 'bigint', False), ('total', 'decimal(10,2)', True)]
+        self.missing = False
+        self.tables = self
+
+    def get(self, full_name, **_):
+        if self.missing:
+            raise NotFound('gone')
+        return SimpleNamespace(
+            table_id=self.table_id, table_type=SimpleNamespace(value='MANAGED'),
+            properties={'delta.lastUpdateVersion': self.version,
+                        'delta.lastCommitTimestamp': '1765800000000'},
+            delta_runtime_properties_kvpairs=None, view_definition=None,
+            columns=[SimpleNamespace(name=n, type_text=t, nullable=nl, position=i)
+                     for i, (n, t, nl) in enumerate(self.columns)])
+
+
 @pytest.fixture
-def enabled(provider):
-    """Signing on, with ``provider`` as the key provider."""
+def catalog():
+    return _Catalog()
+
+
+@pytest.fixture
+def enabled(provider, catalog):
+    """Signing on, with ``provider`` as the key provider and ``catalog`` as Unity Catalog."""
     settings = SimpleNamespace(
         MANIFEST_SIGNING_ENABLED=True, DATABRICKS_APP_NAME='ontos-test',
         DATABRICKS_WORKSPACE_ID='ws-1', MANIFEST_KEY_PROVIDER=None, ENV='TEST')
@@ -61,7 +89,8 @@ def enabled(provider):
     def _manager(request: Request, db: DBSessionDep):
         return ManifestsManager(
             db, settings, get_data_products_manager(request),
-            get_data_contracts_manager(request), key_provider=provider)
+            get_data_contracts_manager(request), key_provider=provider,
+            workspace_client_factory=lambda: catalog)
 
     app.dependency_overrides[get_manifests_manager] = _manager
     yield settings
@@ -415,6 +444,8 @@ def test_a_fresh_manifest_verifies(client, enabled):
     assert verdict['content_hash_valid'] and verdict['chain_valid'] and verdict['is_head']
     assert verdict['trust_anchor'] == 'instance'
     assert verdict['content_drift']['modified'] is False
+    assert verdict['data_drift']['changed'] is False
+    assert verdict['schema_drift']['changed'] is False
 
 
 def test_a_definition_edited_after_the_seal_is_reported_as_modified(client, enabled):
@@ -426,9 +457,8 @@ def test_a_definition_edited_after_the_seal_is_reported_as_modified(client, enab
 
     assert verdict['content_drift']['modified'] is True
     assert 'odps' in verdict['content_drift']['sections']
-    assert verdict['verified'] is False
-    # Without live the stored evidence is still sound
-    assert client.get(f"/api/manifests/{manifest['manifest_hash']}/verify").json()['verified']
+    # The stored evidence is still sound: drift is reported beside it
+    assert verdict['verified'] is True
 
 
 def test_a_tampered_stored_envelope_fails_verification(client, enabled, db_session):
@@ -521,3 +551,92 @@ def test_a_producer_does_not_revoke_keys(client, enabled, as_group):
     response = client.post('/api/manifests/keys/ed25519:abc/revoke', json={'reason': 'x'})
 
     assert response.status_code == 403
+
+
+# ----------------------------------------------------- Unity Catalog digests
+
+def _assets(manifest):
+    return manifest['envelope']['content']['evidence']['assets']
+
+
+def test_the_seal_pins_the_output_port_table(client, enabled, catalog):
+    manifest = _seal(client, _product(client)).json()['manifest']
+
+    [asset] = _assets(manifest)
+
+    assert asset['asset_identifier'] == 'main.sales.orders' and asset['port'] == 'orders'
+    assert asset['table_id'] == 'table-1' and asset['delta_last_update_version'] == 3
+    assert asset['verifiable'] is True and asset['schema_digest'].startswith('f1220')
+
+
+def test_a_table_that_cannot_be_read_is_sealed_as_unavailable(client, enabled, catalog):
+    catalog.missing = True
+
+    manifest = _seal(client, _product(client)).json()['manifest']
+
+    [asset] = _assets(manifest)
+    assert (asset['status'], asset['reason'], asset['verifiable']) == (
+        'unavailable', 'not_found', False)
+
+
+def test_a_new_delta_commit_is_data_drift_and_the_seal_still_verifies(
+        client, enabled, catalog):
+    manifest = _seal(client, _product(client)).json()['manifest']
+    catalog.version = '4'
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+
+    assert verdict['verified'] is True
+    assert verdict['data_drift'] == {'changed': True, 'assets': [{
+        'port': 'orders', 'asset_identifier': 'main.sales.orders', 'reason': 'data_changed'}]}
+    assert verdict['schema_drift']['changed'] is False
+
+
+def test_an_altered_column_is_schema_drift(client, enabled, catalog):
+    manifest = _seal(client, _product(client)).json()['manifest']
+    catalog.version = '5'
+    catalog.columns = [('id', 'bigint', False), ('total', 'double', True)]
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+
+    assert verdict['schema_drift']['assets'][0]['reason'] == 'schema_changed'
+
+
+def test_a_dropped_and_recreated_table_is_reported(client, enabled, catalog):
+    manifest = _seal(client, _product(client)).json()['manifest']
+    catalog.table_id = 'table-2'
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+
+    assert verdict['data_drift']['assets'][0]['reason'] == 'table_recreated'
+
+
+def test_a_table_gone_after_the_seal_is_unavailable_not_drift(client, enabled, catalog):
+    manifest = _seal(client, _product(client)).json()['manifest']
+    catalog.missing = True
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+
+    assert verdict['unavailable_assets'] == [{
+        'port': 'orders', 'asset_identifier': 'main.sales.orders', 'reason': 'not_found'}]
+    assert verdict['data_drift']['changed'] is False
+
+
+def test_the_drift_checks_only_run_when_live(client, enabled, catalog):
+    manifest = _seal(client, _product(client)).json()['manifest']
+    catalog.version = '9'
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify").json()
+
+    assert verdict['data_drift'] is None and verdict['schema_drift'] is None
+
+
+def test_a_new_commit_changes_the_next_seal(client, enabled, catalog):
+    product_id = _product(client)
+    first = _seal(client, product_id).json()['manifest']
+    catalog.version = '4'
+
+    second = _seal(client, product_id)
+
+    assert second.status_code == 201
+    assert second.json()['manifest']['content_hash'] != first['content_hash']

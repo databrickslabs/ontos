@@ -242,6 +242,30 @@ def test_a_domain_gate_applies_to_the_products_of_its_domains_only(db_session, p
     assert len(_runs(db_session, gate.id)) == 1
 
 
+def test_a_domain_gate_applies_to_the_products_of_its_child_domains(db_session, products):
+    # A domain scope covers its subtree, as for every other workflow (#1118)
+    from src.db_models.data_domains import DataDomain
+    from src.db_models.domain_associations import EntityDomainAssociationDb
+
+    parent = DataDomain(id=str(uuid.uuid4()), name=f"parent-{uuid.uuid4().hex[:6]}", created_by="u")
+    child = DataDomain(
+        id=str(uuid.uuid4()), name=f"child-{uuid.uuid4().hex[:6]}", parent_id=parent.id, created_by="u",
+    )
+    db_session.add_all([parent, child])
+    db_session.flush()
+    gate = _gate(db_session, scope=WorkflowScope(type=ScopeType.DOMAIN, ids=[parent.id]))
+
+    inside = _product(db_session)
+    db_session.add(EntityDomainAssociationDb(
+        id=uuid.uuid4(), entity_type="data_product", entity_id=inside.id,
+        domain_id=child.id, is_primary=True,
+    ))
+    db_session.commit()
+    with pytest.raises(PublishBlockedError):
+        _publish(products, db_session, inside)
+    assert len(_runs(db_session, gate.id)) == 1
+
+
 def test_a_project_gate_applies_to_the_products_of_its_projects_only(db_session, products):
     gate = _gate(db_session, scope=WorkflowScope(type=ScopeType.PROJECT, ids=["proj-1"]))
     assert _publish(products, db_session, _product(db_session, project_id="proj-2"))

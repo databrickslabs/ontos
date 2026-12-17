@@ -1744,9 +1744,11 @@ def _fail_closed_gate_names(
         if event.trigger_type == TriggerType.BEFORE_PUBLISH:
             try:
                 scope = json.loads(row.scope_config) if row.scope_config else {}
-                covered = _publish_scope_covers(
-                    db, (scope or {}).get('type'), (scope or {}).get('ids'), event, project_id,
-                )
+                # In a savepoint: a failed lookup must not abort the caller's transaction
+                with db.begin_nested():
+                    covered = _publish_scope_covers(
+                        db, (scope or {}).get('type'), (scope or {}).get('ids'), event, project_id,
+                    )
             except Exception:  # Can't tell: the gate counts
                 covered = True
             if covered:
@@ -2175,7 +2177,12 @@ def _publish_scope_covers(
         return True
     wanted = {str(i) for i in (ids or [])}
     if scope_type == 'domain':
-        return bool(wanted & {str(d) for d in _entity_domain_ids(db, event)})
+        from src.common.workflow_scope import SCOPE_DOMAIN, with_ancestor_domains
+
+        domains = {str(d) for d in _entity_domain_ids(db, event)}
+        # A domain scope covers its subtree (#1118): the entity's domains and their ancestors
+        expanded = with_ancestor_domains(db, {SCOPE_DOMAIN: domains}) or {}
+        return bool(wanted & set(expanded.get(SCOPE_DOMAIN) or domains))
     if scope_type == 'project':
         return project_id is not None and str(project_id) in wanted
     return True

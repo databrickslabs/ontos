@@ -41,6 +41,7 @@ from src.controller.access_policies_manager import (
     STATUS_ACTIVE,
     STATUS_RETIRED,
     AccessPoliciesManager,
+    AccessPolicyError,
 )
 from src.controller.access_policy_releases_manager import mark_in_flight, unmark_in_flight
 from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
@@ -838,6 +839,29 @@ def on_grant_ended(db: Session, grant_id: Any, user: Optional[str], reason: str)
         return []
 
 
+def retire_ended_agreements(db: Session, user: Optional[str]) -> List[AccessPolicyDb]:
+    """The sweep's catch-up for a retirement that failed (#1193 review): an active Agreement whose Access Grant has ended
+    (revoked or expired) is retired now, with a timeline note. The grant's own revoke is never aborted for this (that
+    would keep the access): the grant stays ended, and the sweep revokes the grants its Agreement left behind."""
+    from src.db_models.access_grants import AccessGrantDb, AccessGrantStatus
+
+    ended = [str(g.id) for g in db.query(AccessGrantDb.id).filter(AccessGrantDb.status.in_(
+        (AccessGrantStatus.REVOKED.value, AccessGrantStatus.EXPIRED.value))).all()]
+    if not ended:
+        return []
+    grant_ids = sorted({a.access_grant_id for a in db.query(AccessPolicyDb).filter(
+        AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_ACTIVE,
+        AccessPolicyDb.access_grant_id.in_(ended)).all()})
+    out: List[AccessPolicyDb] = []
+    for grant_id in grant_ids:
+        try:
+            with db.begin_nested():
+                out += AgreementService().retire_for_grant(db, grant_id, user, "Access Grant ended (retired by the sweep)")
+        except Exception as e:
+            logger.error("Could not retire the Agreement of Access Grant %s: %s", grant_id, e, exc_info=True)
+    return out
+
+
 def on_product_ports_changed(db: Session, product_id: Any, user: Optional[str]) -> List[AccessPolicyDb]:
     """Called inside a product update. Never raises: a failure leaves the Agreements as they were (fail closed)."""
     try:
@@ -999,11 +1023,22 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
 
 
 def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any) -> None:
-    from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
+    from src.controller.access_policy_releases_manager import R_DISCARDED, R_FAILED, PolicyReleaseManager
 
     try:
         PolicyReleaseManager().deliver(db, release_id, user, service)
         db.commit()
+    except AccessPolicyError as e:
+        # Refused before anything reached the platform (e.g. a prohibition arrived after it was prepared). It is
+        # discarded on the record: marking it failed would invite a retry that is refused the same way.
+        db.rollback()
+        logger.warning("Agreement release %s refused at delivery: %s", release_id, e)
+        with contextlib.suppress(Exception):
+            refused = db.get(AccessPolicyReleaseDb, release_id)
+            if refused is not None:
+                refused.status = R_DISCARDED
+                PolicyReleaseManager()._log_timeline(db, refused, f"Not shipped: {e}", user)
+                db.commit()
     except Exception as e:
         # The attempt's record (its pre-existing set, what the platform answered) is only in memory until the
         # rollback drops it. Kept on the failed row, so a retry reads the original pre-existing set and never

@@ -531,6 +531,8 @@
     "prohibition_scheduled": "{{rule}} entra em vigor em {{at}} — as concessões sobrepostas expiram nesse momento",
     "prohibition_unconditional": "{{rule}}: suas restrições não podem ser aplicadas estaticamente — aplicada incondicionalmente",
     "prohibition_unenforceable": "{{rule}} se sobrepõe apenas em parte à concessão {{principal}} {{action}} {{securable}} ({{overlap}}); a plataforma não tem DENY — restrinja a permissão ou a proibição",
+    "provision_compile_error": "Este provisionamento não pode ser entregue: as suas políticas agora compilam com erros. Descarte-o e crie uma nova liberação",
+    "provision_out_of_date": "Este provisionamento está desatualizado: uma concessão que ele contém mudou desde a preparação (uma proibição, um dateTime expirado ou uma nova validade). Descarte-o e crie uma nova liberação",
     "recompile_draft_only": "Somente liberações de política em rascunho podem ser recompiladas",
     "shacl_validation_failed": "A política não pôde ser validada com as formas SHACL",
     "ref_not_active": "{{ref}} não tem versão ativa",

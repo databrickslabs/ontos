@@ -1154,6 +1154,12 @@
         "valueNeedsVariable": "Utilisez {ASSET.MATURITY} ou {ASSET.MATURITY_ORDER} dans la clé ou la valeur.",
         "tablesOnlyHint": "Seules les tables et vues ayant un nom Unity Catalog reçoivent le tag, pas les schémas ni les catalogues. La sortie de l'exécution compte les actifs ignorés et la raison.",
         "prefixHint": "Commencez la clé par le même préfixe que les autres clés actives (ontos_ par défaut), pour que le job puisse retirer le tag quand une table perd son niveau."
+      },
+      "ucDomain": {
+        "title": "Tags de domaine Unity Catalog",
+        "description": "Marque chaque table avec le tag de chaque domaine Unity Catalog auquel elle appartient (domaines principal et additionnels liés à Unity Catalog). La clé est le nom du domaine et le tag n'a pas de valeur, comme l'exigent les domaines Unity Catalog. Les formats de clé et de valeur ne s'appliquent pas.",
+        "invalidNameHint": "Un domaine dont le nom ne peut pas être une clé de tag (par exemple, il contient un tiret ou un point) ne reçoit aucun tag, et la sortie de l'exécution le nomme. Renommez le domaine pour corriger.",
+        "tablesOnlyHint": "Tables uniquement : les schémas et les catalogues ne reçoivent pas de tag de domaine de ce job."
       }
     },
     "entityPatterns": {

@@ -60,6 +60,9 @@ NOT_PRODUCT_WRITES = {
     ('POST', '/data-products/compare'): 'compares two payloads',
     ('POST', '/data-products/{product_id}/maturity/evaluate'):
         'stores a maturity snapshot (the evaluator fires on_maturity_change)',
+    ('POST', '/data-products/{product_id}/manifests'):
+        'seals a copy of the product into the append-only manifest store; the product '
+        'row is not written',
 }
 
 

@@ -18,6 +18,14 @@ from src.common.uc_domains_client import UcDomain
 from src.controller.domain_sync_manager import DomainSyncManager
 from src.db_models.data_domains import DataDomain
 from src.models.domain_sync import SyncAction
+from src.tests.helpers import start_from_empty_tables
+
+
+@pytest.fixture(autouse=True)
+def _no_other_domains(db_session):
+    """Import matches by name and export walks the top-level domains, both over
+    the whole table: start each test from an empty one."""
+    start_from_empty_tables(db_session, DataDomain)
 
 
 class FakeUcClient:

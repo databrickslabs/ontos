@@ -256,6 +256,8 @@
       "newFile": "新規ファイル",
       "noChanges": "保留中の変更はありません",
       "noDiff": "差分がありません",
+      "orphaned": "孤立",
+      "orphanedHint": "このファイルに対応するレコードはもうありません。「すべて同期」で削除されました",
       "title": "保留中の変更"
     },
     "errorTitle": "エラー",
@@ -265,6 +267,10 @@
       "cloneSuccess": "リポジトリを正常にクローンしました",
       "pullError": "変更のプルに失敗しました",
       "pullSuccess": "リポジトリを更新しました",
+      "syncSuccess": "同期が完了しました",
+      "syncPartial": "同期はエラーありで終了しました",
+      "syncSummary": "書き込み {{written}} 件、変更なし {{unchanged}} 件、孤立ファイル削除 {{deleted}} 件、失敗 {{errors}} 件",
+      "syncError": "同期に失敗しました",
       "pushError": "変更のプッシュに失敗しました",
       "pushSuccess": "変更を正常にプッシュしました",
       "saveError": "Git 設定の保存に失敗しました",
@@ -273,6 +279,18 @@
     },
     "pendingChanges": "保留中の変更",
     "pullButton": "プル",
+    "syncAllButton": "すべて同期",
+    "syncAllHint": "すべてのガバナンスレコードを作業コピーに書き込み、孤立したファイルを削除します",
+    "syncItems": {
+      "git_sync_read_failed": "{{entity_type}} のレコードを読み取れませんでした。{{file}}/ のファイルはそのまま残されています。",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} を YAML に変換できませんでした。{{file}}/ のファイルはそのまま残されています。",
+      "delivery_git_filename_taken": "{{file}} は別のレコード、またはアプリが書き込んでいないファイルで使われています。{{entity_type}} {{entity_id}} は書き込まれませんでした。",
+      "delivery_git_write_failed": "{{file}} を書き込めませんでした ({{entity_type}} {{entity_id}})。",
+      "delivery_git_delete_failed": "孤立したファイル {{file}} を削除できませんでした。",
+      "git_sync_unknown_files_left": "レコードのない {{count}} 件のファイルはアプリが書き込んだものではないため、そのまま残されています: {{files}}",
+      "git_sync_no_records_files_kept": "{{entity_type}} のレコードが見つかりませんでした。そのファイルはそのまま残されています。",
+      "more": "…ほか {{count}} 件"
+    },
     "pushButton": "プッシュ",
     "repoStatus": "リポジトリのステータス",
     "saveButton": "設定を保存",
@@ -291,9 +309,12 @@
     "errors": {
       "git_volume_invalid": "ボリューム設定「{{value}}」は Unity Catalog のボリュームを指していません。/Volumes/<catalog>/<schema>/<volume>、<catalog>.<schema>.<volume>、または一般設定でカタログとスキーマを指定したうえでボリューム名を使用してください。",
       "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。",
+      "git_sync_in_progress": "同期はすでに実行中です。完了してから、もう一度お試しください。",
+      "git_sync_unavailable": "同期する前に Git リポジトリをクローンしてください。",
       "git_push_conflict": "リモートブランチ {{branch}} に、{{files}} へのローカルの変更と競合する変更があります。何もプッシュされておらず、変更は保留中のままです。リモートリポジトリで競合を解決してから、もう一度プッシュしてください。",
       "git_push_rejected": "リモートが {{branch}} へのプッシュを拒否しました。変更は保留中のままです。ブランチがアプリからのプッシュを受け付けるか確認してください。",
-      "git_leftover_rebase_conflict": "中断されたリベースの間に作業コピーへ書き込まれた変更が、{{files}} で {{branch}} と競合しています。何もプッシュされていません。変更は作業コピーとスタッシュコミット {{snapshot}} に保持されています。作業コピーで競合を解決してから、もう一度プッシュしてください。"
+      "git_leftover_rebase_conflict": "中断されたリベースの間に作業コピーへ書き込まれた変更が、{{files}} で {{branch}} と競合しています。何もプッシュされていません。変更は作業コピーとスタッシュコミット {{snapshot}} に保持されています。作業コピーで競合を解決してから、もう一度プッシュしてください。",
+      "git_sync_failed": "すべて同期に失敗しました。何もコミットされていません。アプリのログを確認してから再試行してください。"
     },
     "removeTokenButton": "保存済みのトークンを削除"
   },
@@ -963,6 +984,15 @@
     "selectOption": "オプションを選択",
     "noParameters": "このワークフローには設定可能なパラメータがありません。",
     "saveButton": "設定を保存",
+    "noTeam": "チームなし",
+    "teamsUnavailable": "チームを読み込めませんでした",
+    "unknownTeam": "不明なチーム ({{teamId}})",
+    "errors": {
+      "teamNotFound": "チーム {{teamId}} は存在しません。既存のチームを選択するか、チームなしにしてください。"
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "保存しましたが、インストール済みのジョブを更新できなかったため、{{arguments}} はまだ渡されません。ジョブを再インストールしてください。"
+    },
     "errorCodes": {
       "jobs_config_stale": "このダイアログを開いた後に他のユーザーがこの構成を保存したため、変更は保存されませんでした。ダイアログを閉じて開き直し、最新のバージョンを読み込んでから、もう一度変更してください。",
       "jobs_config_push_failed": "インストール済みのジョブをこの構成で更新できなかったため、保存を取り消しました。もう一度お試しください。",
@@ -1685,6 +1715,13 @@
       "saveError": "保存に失敗しました",
       "clearTitleError": "タイトルのクリアに失敗しました",
       "clearError": "クリアに失敗しました"
+    },
+    "system": {
+      "title": "システムオントロジー",
+      "description": "Ontos に同梱されているオントロジーです。オフにすると、その概念はコンセプトブラウザー、検索、用語マッピングから除外されます。",
+      "required": "必須",
+      "requiredTooltip": "Ontos はこのオントロジーを必要とするため（アセットタイプがここで定義されています）、オフにできません。",
+      "toggleLabel": "{{name}} を有効にする"
     }
   },
   "notificationRecipients": {

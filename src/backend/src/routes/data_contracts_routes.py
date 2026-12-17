@@ -57,7 +57,7 @@ from src.models.data_contracts_api import (
     DataContractCommentCreate,
     DataContractCommentRead,
 )
-from src.common.api_errors import CodedValueError, InvalidStatusTransitionError
+from src.common.api_errors import CodedValueError, InvalidStatusTransitionError, PersonalDraftNotInDraftError
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import has_feature_permission, can_waive_separation_of_duties
@@ -4067,7 +4067,7 @@ async def get_contract_versions(
                 "parentContractId": c.parent_contract_id,
                 "baseName": c.base_name,
                 "changeSummary": c.change_summary,
-                "draftOwnerId": c.draft_owner_id,
+                "draftOwnerId": DataContractsManager.personal_draft_owner(c),
                 "publicationScope": getattr(c, "publication_scope", None) or "none",
                 "createdAt": c.created_at.isoformat() if c.created_at else None,
                 "updatedAt": c.updated_at.isoformat() if c.updated_at else None,
@@ -4111,7 +4111,7 @@ async def get_contract_family_latest(
         "versionFamilyId": c.version_family_id,
         "parentContractId": c.parent_contract_id,
         "changeSummary": c.change_summary,
-        "draftOwnerId": c.draft_owner_id,
+        "draftOwnerId": DataContractsManager.personal_draft_owner(c),
         "publicationScope": getattr(c, "publication_scope", None) or "none",
         "createdAt": c.created_at.isoformat() if c.created_at else None,
         "updatedAt": c.updated_at.isoformat() if c.updated_at else None,
@@ -4589,6 +4589,9 @@ async def commit_personal_draft(
         
     except HTTPException:
         raise
+    except PersonalDraftNotInDraftError as e:
+        # A stamped contract that left draft (#2002): coded, nothing changed
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
@@ -4635,6 +4638,9 @@ async def discard_personal_draft(
         success = True
         return {"message": "Personal draft discarded successfully"}
         
+    except PersonalDraftNotInDraftError as e:
+        # A stamped contract that left draft (#2002): coded, nothing changed
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:

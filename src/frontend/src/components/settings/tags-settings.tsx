@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { ColumnDef } from '@tanstack/react-table';
 import { MoreHorizontal, Plus, Trash2, Edit, Settings, Tag, Hash, Users, Loader2, AlertCircle, Eye } from 'lucide-react';
@@ -46,6 +46,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { PrincipalPicker } from '@/components/common/principal-picker';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { RelativeDate } from '@/components/common/relative-date';
 import { useAppSettingsStore } from '@/stores/app-settings-store';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
@@ -117,10 +118,15 @@ export default function TagsSettings() {
   const [selectedNamespace, setSelectedNamespace] = useState<string>('');
   const [tags, setTags] = useState<Tag[]>([]);
   const [permissions, setPermissions] = useState<TagNamespacePermission[]>([]);
+  // Start loading so the tables never show their empty state before the first fetch
+  const [namespacesLoaded, setNamespacesLoaded] = useState(false);
+  const [isLoadingTags, setIsLoadingTags] = useState(true);
+  const [isLoadingPermissions, setIsLoadingPermissions] = useState(true);
   
   // Tag display format setting
   const [tagDisplayFormat, setTagDisplayFormat] = useState<'short' | 'long'>('short');
-  const [isLoadingDisplayFormat, setIsLoadingDisplayFormat] = useState(false);
+  // Starts loading: no "short" placeholder before the setting arrives
+  const [isLoadingDisplayFormat, setIsLoadingDisplayFormat] = useState(true);
   const [isSavingDisplayFormat, setIsSavingDisplayFormat] = useState(false);
 
   // Dialog states
@@ -161,32 +167,57 @@ export default function TagsSettings() {
     } catch (err: any) {
       setError(err.message);
       toast({ variant: 'destructive', title: t('settings:tags.toasts.fetchNamespacesError'), description: err.message });
+    } finally {
+      setNamespacesLoaded(true);
     }
   }, [get, toast, selectedNamespace]);
 
+  // The latest tags / permissions request and the namespace of the rows shown:
+  // a response or a finally of an earlier namespace's request is ignored, and
+  // another namespace's rows make way for the skeleton
+  const tagsRequest = useRef(0);
+  const permissionsRequest = useRef(0);
+  const shownNamespace = useRef<{ tags?: string; permissions?: string }>({});
+
   const fetchTags = useCallback(async () => {
     if (!selectedNamespace) return;
+    const request = ++tagsRequest.current;
+    if (shownNamespace.current.tags !== selectedNamespace) setTags([]);
+    setIsLoadingTags(true);
     try {
       const response = await get<Tag[]>(`/api/tags?namespace_id=${selectedNamespace}`);
+      if (request !== tagsRequest.current) return;
       if (response.data) {
         setTags(response.data);
+        shownNamespace.current.tags = selectedNamespace;
       }
     } catch (err: any) {
+      if (request !== tagsRequest.current) return;
       setError(err.message);
       toast({ variant: 'destructive', title: t('settings:tags.toasts.fetchTagsError'), description: err.message });
+    } finally {
+      if (request === tagsRequest.current) setIsLoadingTags(false);
     }
   }, [get, toast, selectedNamespace]);
 
   const fetchPermissions = useCallback(async () => {
     if (!selectedNamespace) return;
+    const request = ++permissionsRequest.current;
+    if (shownNamespace.current.permissions !== selectedNamespace) setPermissions([]);
+    setIsLoadingPermissions(true);
     try {
       const response = await get<TagNamespacePermission[]>(`/api/tags/namespaces/${selectedNamespace}/permissions`);
+      if (request !== permissionsRequest.current) return;
       if (response.data) {
         setPermissions(response.data);
+        shownNamespace.current.permissions = selectedNamespace;
       }
     } catch (err: any) {
+      if (request !== permissionsRequest.current) return;
       setError(err.message);
       toast({ variant: 'destructive', title: t('settings:tags.toasts.fetchPermissionsError'), description: err.message });
+    } finally {
+      if (request === permissionsRequest.current) setIsLoadingPermissions(false);
     }
   }, [get, toast, selectedNamespace]);
 
@@ -514,20 +545,33 @@ export default function TagsSettings() {
         <CardContent>
           <div className="flex items-center gap-4">
             <Label htmlFor="display-format-select">{t('settings:tags.display.formatLabel')}</Label>
-            <Select 
-              value={tagDisplayFormat} 
+            {/* The select stays mounted (its label points at it), disabled with
+                a bone in the trigger while the format loads */}
+            <Select
+              value={tagDisplayFormat}
               onValueChange={(value: 'short' | 'long') => saveDisplayFormat(value)}
               disabled={isLoadingDisplayFormat || isSavingDisplayFormat}
             >
-              <SelectTrigger id="display-format-select" className="w-[240px]">
-                <SelectValue placeholder={t('settings:tags.display.formatPlaceholder')} />
+              <SelectTrigger
+                id="display-format-select"
+                className="w-[240px]"
+                aria-busy={isLoadingDisplayFormat || undefined}
+              >
+                {isLoadingDisplayFormat ? (
+                  <>
+                    <span className="sr-only">{t('common:states.loading')}</span>
+                    <span aria-hidden="true" className="flex-1"><SkeletonLine height="h-4" width="w-32" /></span>
+                  </>
+                ) : (
+                  <SelectValue placeholder={t('settings:tags.display.formatPlaceholder')} />
+                )}
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="short" className="whitespace-nowrap">{t('settings:tags.display.short')}</SelectItem>
                 <SelectItem value="long" className="whitespace-nowrap">{t('settings:tags.display.long')}</SelectItem>
               </SelectContent>
             </Select>
-            {(isLoadingDisplayFormat || isSavingDisplayFormat) && (
+            {isSavingDisplayFormat && (
               <Loader2 className="h-4 w-4 animate-spin" />
             )}
           </div>
@@ -601,7 +645,8 @@ export default function TagsSettings() {
         </CardContent>
       </Card>
 
-      {selectedNamespace && (
+      {/* Shown (loading) while the namespaces load, so the cards don't pop in */}
+      {(selectedNamespace || !namespacesLoaded) && (
         <>
           {/* Tags Management */}
           <Card>
@@ -616,14 +661,14 @@ export default function TagsSettings() {
                     {t('settings:tags.list.description')}
                   </CardDescription>
                 </div>
-                <Button onClick={() => openTagDialog()}>
+                <Button onClick={() => openTagDialog()} disabled={!selectedNamespace}>
                   <Plus className="mr-2 h-4 w-4" />
                   {t('settings:tags.list.add')}
                 </Button>
               </div>
             </CardHeader>
             <CardContent>
-              <DataTable columns={tagColumns} data={tags} storageKey="tags-settings-sort" />
+              <DataTable columns={tagColumns} data={tags} storageKey="tags-settings-sort" isLoading={isLoadingTags && tags.length === 0} />
             </CardContent>
           </Card>
 
@@ -640,14 +685,14 @@ export default function TagsSettings() {
                     {t('settings:tags.permissions.description')}
                   </CardDescription>
                 </div>
-                <Button onClick={() => openPermissionDialog()}>
+                <Button onClick={() => openPermissionDialog()} disabled={!selectedNamespace}>
                   <Plus className="mr-2 h-4 w-4" />
                   {t('settings:tags.permissions.add')}
                 </Button>
               </div>
             </CardHeader>
             <CardContent>
-              <DataTable columns={permissionColumns} data={permissions} storageKey="permissions-settings-sort" />
+              <DataTable columns={permissionColumns} data={permissions} storageKey="permissions-settings-sort" isLoading={isLoadingPermissions && permissions.length === 0} />
             </CardContent>
           </Card>
         </>

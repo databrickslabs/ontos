@@ -1,7 +1,7 @@
+import { SkeletonBlock } from '@/components/common/list-view-skeleton';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Loader2 } from 'lucide-react';
 
 type FilePreviewSource = {
   title?: string;
@@ -51,10 +51,14 @@ export const FilePreviewDialog: React.FC<FilePreviewDialogProps> = ({ open, onOp
               setErrorMsg(null);
             } else {
               setErrorMsg(t('data-catalog:preview.notAvailable'));
+              setLoading(false);
             }
           }
         } catch {
-          if (!cancelled) setErrorMsg(t('data-catalog:preview.fetchFailed'));
+          if (!cancelled) {
+            setErrorMsg(t('data-catalog:preview.fetchFailed'));
+            setLoading(false);
+          }
         } finally {
           if (!cancelled) setFetching(false);
         }
@@ -62,6 +66,12 @@ export const FilePreviewDialog: React.FC<FilePreviewDialogProps> = ({ open, onOp
     })();
     return () => { cancelled = true };
   }, [url, fetchUrl]);
+
+  // Only an image or a text frame reports its load (onLoad / onError), so only
+  // those wait behind the skeleton; a PDF object may never fire onLoad, and a
+  // type without an inline preview renders its download link right away
+  const waitsForLoad = !!url && (isImage(ct) || isText(ct));
+  const showSkeleton = fetching || (loading && waitsForLoad);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -99,17 +109,17 @@ export const FilePreviewDialog: React.FC<FilePreviewDialogProps> = ({ open, onOp
               <div className="text-sm text-muted-foreground">{t('data-catalog:preview.noInlinePreview')} {url && (<a className="underline ml-1" href={url} target="_blank" rel="noreferrer">{t('common:actions.download')}</a>)}
               </div>
             )
-          ) : (!fetching && !loading && !fetchUrl) ? (
+          ) : (!fetching && !fetchUrl) ? (
             <div className="text-sm text-muted-foreground">
               {t('data-catalog:preview.noPreviewUrl', { filename: source?.originalFilename, path: source?.storagePath })}
             </div>
           ) : null}
-          {(fetching || loading) && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <Loader2 className="h-12 w-12 animate-spin text-primary" />
+          {showSkeleton && (
+            <div className="absolute inset-0 p-4">
+              <SkeletonBlock height="h-full" />
             </div>
           )}
-          {!fetching && !loading && errorMsg && (
+          {!showSkeleton && errorMsg && (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-sm text-destructive bg-background/80 p-2 rounded">{errorMsg}</div>
             </div>

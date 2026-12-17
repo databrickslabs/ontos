@@ -673,6 +673,20 @@ codes, and `run_failed` for any other error (a Databricks SDK or database error,
 error text is not sent, as it can name objects or hosts the reader can't see; it stays in the
 app log.
 
+#### Asset Business Owner Fields
+
+An asset's owners are its active Business Owners (not its UC owner). A group owner is a workspace
+group (#1795): it is stored by the group's workspace id, and it is not an email.
+
+- `owners` - Email addresses of the asset's user owners, in assignment order (groups are left out)
+- `owner` - The first of `owners`, or an empty string when there is no user owner
+- `owner_count` - Active owners, users and groups together
+- `has_owner` - True when there is at least one active owner, user or group
+- `owner_group_count` - Number of distinct groups among the active owners
+- `has_group_owner` - True when a group is an active owner: use it to require a group owner
+- `owner_groups` - Display names of those groups, for display. Match a group by `has_group_owner`
+  or `owner_group_count`, never by name: two groups can share a name
+
 ### Application Entities
 
 Data products, data contracts, domains and reviews are read from the app database. A data

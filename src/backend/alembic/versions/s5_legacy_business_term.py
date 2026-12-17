@@ -19,7 +19,7 @@ re-adds BusinessTerm, its links and its domains before the asset-type sync runs.
 type's category, icon and description also come back from that sync, not from this file.
 
 Revision ID: s5_legacy_business_term
-Revises: t3_odcs_v320_context
+Revises: ab4_consumer_semantic_read
 Create Date: 2026-11-12
 """
 import uuid
@@ -30,7 +30,7 @@ from alembic import op
 
 
 revision: str = "s5_legacy_business_term"
-down_revision: Union[str, Sequence[str], None] = "t3_odcs_v320_context"
+down_revision: Union[str, Sequence[str], None] = "ab4_consumer_semantic_read"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

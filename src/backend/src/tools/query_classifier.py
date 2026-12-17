@@ -30,7 +30,7 @@ CATEGORY_KEYWORDS = {
     "assets": [
         "asset", "assets", "table", "tables", "view", "views",
         "unity catalog", "uc", "catalog", "schema", "delta table",
-        "publish", "govern", "expose",
+        "publish", "govern", "expose", "metric view", "metric views", "kpi",
     ],
     "data_products": [
         "data product", "product", "products", "output port", "output table",

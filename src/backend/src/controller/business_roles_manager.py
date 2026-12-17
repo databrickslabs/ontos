@@ -101,14 +101,16 @@ class BusinessRolesManager:
     def get_workflow_usage(self, db: Session, *, role_id: UUID) -> List[dict]:
         """Workflows with a step that references this business role (by its ``business:<id>`` token).
 
-        Case-insensitive: a workflow save accepts the id in upper or lower case hex
-        (``_BUSINESS_ROLE_REF``), so the token is matched either way."""
+        Case-insensitive: a save accepts the id in upper-case hex too (it parses the token
+        with ``UUID()``), and Postgres LIKE is case-sensitive.
+        """
         from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
 
+        token = f"business:{role_id}".lower()
         rows = (
             db.query(ProcessWorkflowDb.id, ProcessWorkflowDb.name)
             .join(WorkflowStepDb, WorkflowStepDb.workflow_id == ProcessWorkflowDb.id)
-            .filter(func.lower(WorkflowStepDb.config).contains(f"business:{str(role_id).lower()}"))
+            .filter(func.lower(WorkflowStepDb.config).contains(token, autoescape=True))
             .distinct()
             .order_by(ProcessWorkflowDb.name, ProcessWorkflowDb.id)
             .all()

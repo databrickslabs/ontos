@@ -392,8 +392,6 @@ export const useApi = () => {
           }
           console.error("[useApi] DELETE error response from", url, "(", response.status, "):", errorBody);
           errorMsg = errorTextOf(errorBody, errorMsg ?? '');
-          errorCode = errorCodeOf(errorBody);
-          errorParams = errorParamsOf(errorBody);
           errorStatus = response.status;
           errorCode = errorCodeOf(errorBody);
           errorParams = errorParamsOf(errorBody);

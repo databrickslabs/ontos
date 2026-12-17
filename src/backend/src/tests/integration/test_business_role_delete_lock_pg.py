@@ -245,3 +245,105 @@ class TestDeleteAgainstWorkflowSave:
             ]
             with pytest.raises(BusinessRoleInUseError):
                 BusinessRolesManager().delete_role(s, role_id=role_id)
+
+class TestReferenceForms:
+    """The delete finds every form of reference a workflow save accepts (#1847 review)."""
+
+    def test_an_uppercase_reference_keeps_the_role(self, db):
+        # The save parses the token with UUID(), so it accepts upper-case hex; Postgres
+        # LIKE is case-sensitive (SQLite's isn't, which hid this).
+        role_id = _committed_role(db.sessions)
+        with db.sessions() as s:
+            wf = process_workflow_repo.create(s, ProcessWorkflowCreate(
+                name='Notify upper',
+                trigger=WorkflowTrigger(type=TriggerType.ON_CREATE),
+                steps=[WorkflowStepCreate(
+                    step_id='notify', name='Notify', step_type=StepType.NOTIFICATION,
+                    config={'recipients': [f'business:{str(role_id).upper()}']}, order=0,
+                )],
+            ))
+            wf_id, wf_name = wf.id, wf.name
+
+        with db.sessions() as s:
+            with pytest.raises(BusinessRoleInUseError) as exc_info:
+                BusinessRolesManager().delete_role(s, role_id=role_id)
+
+        assert exc_info.value.params['workflows'] == [{'id': str(wf_id), 'name': wf_name}]
+        with db.sessions() as s:
+            assert s.get(BusinessRoleDb, role_id) is not None
+
+
+class TestStaleUpdateAfterDelete:
+    """An update that read the steps before another update dropped the role, and the role's
+    delete, must not write the reference back (#1847 review)."""
+
+    def _steps(self, role_id: uuid.UUID, timeout_days: int) -> list:
+        return [WorkflowStepCreate(
+            step_id='approve', name='Approve', step_type=StepType.APPROVAL,
+            config={'approvers': f'business:{role_id}', 'timeout_days': timeout_days}, order=0,
+        )]
+
+    def test_stale_update_is_refused_after_the_role_is_gone(self, db):
+        from src.models.process_workflows import ProcessWorkflowUpdate
+
+        role_id = _committed_role(db.sessions)
+        with db.sessions() as s:
+            wf_id = process_workflow_repo.create(s, ProcessWorkflowCreate(
+                name='Approve stale', trigger=WorkflowTrigger(type=TriggerType.ON_CREATE),
+                steps=self._steps(role_id, 3),
+            )).id
+
+        # A reads the workflow: its steps still reference the role
+        session_a = db.sessions()
+        try:
+            loaded = process_workflow_repo.get(session_a, wf_id)
+            assert 'business:' in loaded.steps[0].config
+
+            # B drops the role from the step and commits; then the role is deleted
+            with db.sessions() as s:
+                process_workflow_repo.update(s, wf_id, ProcessWorkflowUpdate(steps=[WorkflowStepCreate(
+                    step_id='approve', name='Approve', step_type=StepType.APPROVAL,
+                    config={'approvers': 'requester', 'timeout_days': 3}, order=0,
+                )]))
+            with db.sessions() as s:
+                BusinessRolesManager().delete_role(s, role_id=role_id)
+                s.commit()
+
+            # A saves its changed step, still with the role
+            with pytest.raises(WorkflowBusinessRoleMissingError):
+                process_workflow_repo.update(session_a, wf_id, ProcessWorkflowUpdate(steps=self._steps(role_id, 5)))
+            session_a.rollback()
+        finally:
+            session_a.close()
+
+        with db.sessions() as s:
+            config = process_workflow_repo.get(s, wf_id).steps[0].config
+        assert 'business:' not in config
+
+    def test_a_second_update_waits_for_the_first(self, db):
+        from src.models.process_workflows import ProcessWorkflowUpdate
+
+        role_id = _committed_role(db.sessions)
+        with db.sessions() as s:
+            wf_id = process_workflow_repo.create(s, ProcessWorkflowCreate(
+                name='Approve serial', trigger=WorkflowTrigger(type=TriggerType.ON_CREATE),
+                steps=self._steps(role_id, 3),
+            )).id
+
+        first = db.sessions()
+        process_workflow_repo._lock_for_update(first, wf_id)  # an update in flight, not committed
+
+        def second_update():
+            with db.sessions() as s:
+                return process_workflow_repo.update(s, wf_id, ProcessWorkflowUpdate(description='second')).version
+
+        thread, outcome = _run_in_thread(second_update)
+        try:
+            _assert_blocked(thread)
+            first.commit()
+        finally:
+            first.close()
+        thread.join(JOIN_SECONDS)
+
+        assert not thread.is_alive()
+        assert outcome.get('value') == 2

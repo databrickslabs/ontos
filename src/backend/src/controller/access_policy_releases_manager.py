@@ -984,7 +984,11 @@ class PolicyReleaseManager:
         resolved = self.resolve(db, target, include_deprecated=True)
         due = self.expired_grants(db, target, now)
         seen = {_settled(resolved, _ledger_grant(r)).key for r in due}
-        orphans = self._orphaned_grants(db, target, delivery_service)
+        try:
+            orphans = self._orphaned_grants(db, target, delivery_service)
+        except Exception:  # #1193 review: a failing orphan check must never skip the expiry revocations
+            logger.exception("Orphan check failed for target %s: skipping its orphans, expired grants still ship", target)
+            orphans = []
         return due + [r for r in orphans if _settled(resolved, _ledger_grant(r)).key not in seen]
 
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,

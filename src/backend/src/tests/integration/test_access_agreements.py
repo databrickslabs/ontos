@@ -1502,3 +1502,16 @@ def test_orphan_sweep_keeps_a_volume_grant_a_live_policy_still_wants(product, db
     assert not [c for c in grants.calls if c[0] == "revoke" and c[2] == "main.files.raw"]
     assert ("main.files.raw", "READ_VOLUME") in {(x["securable_name"], x["privilege"]) for x in rm.ledger(db_session, "uc")}
 
+
+def test_a_failing_orphan_step_still_revokes_the_expired_grants(db_session: Session, monkeypatch):
+    """#1193 note: an orphan compile that raises must skip only the orphans, never the expiry revocations."""
+    from src.controller.access_policy_releases_manager import PolicyReleaseManager
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    _expired_ledger_grant(db_session)
+
+    def boom(self, db, target):
+        raise RuntimeError("orphan compile failed")
+    monkeypatch.setattr(PolicyReleaseManager, "_orphaned_grants", boom)
+    grants = FakeGrants()
+    out = rm.revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    assert out is not None and grants.calls == [("revoke", "ana@example.com", "main.sales.orders", ("SELECT",))]

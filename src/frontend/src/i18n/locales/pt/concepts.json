@@ -88,7 +88,28 @@
       "drift": "Desvio de schema a resolver",
       "openFull": "Abrir o Review Board completo",
       "applying": "Aplicando…",
-      "acceptApplyAll": "Aceitar e aplicar todas as {{count}}"
+      "acceptApplyAll": "Aceitar e aplicar todas as {{count}}",
+      "acceptApplySelected_one": "Aceitar e aplicar {{count}}",
+      "acceptApplySelected_other": "Aceitar e aplicar {{count}}",
+      "include": "Incluir {{concept}} → {{target}}",
+      "lowLeftOut_one": "{{count}} correspondência de baixa confiança ficou de fora. Marque-a para incluí-la.",
+      "lowLeftOut_other": "{{count}} correspondências de baixa confiança ficaram de fora. Marque uma para incluí-la.",
+      "bucket": {
+        "high": "Alta",
+        "medium": "Média",
+        "low": "Baixa"
+      },
+      "confirm": {
+        "title_one": "Aceitar {{count}} correspondência?",
+        "title_other": "Aceitar {{count}} correspondências?",
+        "summary": "Alta: {{high}} · Média: {{medium}} · Baixa: {{low}}",
+        "lowIncluded_one": "{{count}} correspondência de baixa confiança está incluída. Verifique-a antes de aceitar.",
+        "lowIncluded_other": "{{count}} correspondências de baixa confiança estão incluídas. Verifique-as antes de aceitar.",
+        "lowLeftOut_one": "{{count}} correspondência de baixa confiança ficou de fora e continua pendente.",
+        "lowLeftOut_other": "{{count}} correspondências de baixa confiança ficaram de fora e continuam pendentes.",
+        "accept_one": "Aceitar {{count}}",
+        "accept_other": "Aceitar {{count}}"
+      }
     },
     "modes": {
       "direct": "Direto",

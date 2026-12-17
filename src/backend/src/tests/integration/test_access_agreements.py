@@ -1224,3 +1224,237 @@ def test_a_retired_agreement_among_the_sources_still_stops_the_policy_release(pr
     with pytest.raises(AccessPolicyError) as e:
         rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
     assert e.value.status_code == 409 and "no longer active" in str(e.value)
+
+
+# ------------------------------------------------------------ round 7: the reviewed plan vs a fresh compile (#1193)
+
+ANA_DENIED = {"prohibition": [{"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{REQUESTER}"}]}
+
+
+def _set_policy(policies, name, rules):
+    return AccessPolicyDb(name=name, status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], rules))
+
+
+def test_a_prohibition_after_review_makes_a_policy_release_out_of_date_when_it_removes_an_agreement_grant(
+        product, db_session: Session):
+    """Finding 1: the reviewed release holds an Agreement-only grant. A prohibition that arrives after review removes it
+    from the fresh compile, so the release is out of date and ships nothing for that user."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _approve(db_session, product)  # no group policy here: its overlap would be a different (compile-error) refusal
+    release = _reviewed_policy_release(rm, db_session)
+    assert any(g["principal"] == "ana@example.com" for g in release.changes["add"])
+    db_session.add(_set_policy(policies, "Ana denied", ANA_DENIED))
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+    assert not [c for c in grants.calls if c[1] == "ana@example.com"]
+
+
+def _prepared_provision(policies, db, product):
+    _, grant = _approve(db, product)
+    agreement = _agreement(db, grant)
+    release = AgreementService(policies).prepare_release(db, [agreement], ADMIN, delivery_service=_delivery(FakeGrants()))
+    assert release.status == "approved" and release.changes["add"]
+    return agreement, release
+
+
+def test_an_approved_provision_is_refused_after_a_prohibition_on_its_grantee(product, db_session: Session):
+    """Finding 2: the provision was prepared before a prohibition on the grantee. Delivering it later must not GRANT."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, release = _prepared_provision(policies, db_session, product)
+    db_session.add(_set_policy(policies, "Ana denied", ANA_DENIED))
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+    assert grants.calls == []
+    assert rm.require(db_session, release.id).status == "approved"
+
+
+def test_an_approved_provision_is_refused_once_its_expiry_has_passed(product, db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    agreement, release = _prepared_provision(policies, db_session, product)
+    agreement.body = {**agreement.body, "permission": [
+        {**p, "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2000-01-01T00:00:00Z"}]}
+        for p in agreement.body["permission"]]}
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert e.value.status_code == 409 and grants.calls == []
+
+
+def test_an_unchanged_approved_provision_still_delivers(product, db_session: Session):
+    """Guard: the re-check at delivery must not refuse a provision the policies still justify."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, release = _prepared_provision(policies, db_session, product)
+    grants = FakeGrants()
+    out = rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert out.status == "applied"
+    assert ("grant", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+
+
+def test_an_auto_delivered_provision_refused_at_delivery_is_discarded_not_failed(product, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    from src.controller.access_policy_releases_manager import R_DISCARDED
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    policies = AccessPoliciesManager(attribute_sources=[])
+    monkeypatch.setattr(get_settings(), "ACCESS_AGREEMENTS_AUTO_DELIVER", True, raising=False)
+    monkeypatch.setattr(db_session, "commit", db_session.flush)
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    grants = FakeGrants()
+    monkeypatch.setattr(access_agreements, "_delivery_service", lambda: _delivery(grants))
+    real_deliver = PolicyReleaseManager.deliver
+
+    def prohibition_arrives_before_delivery(self, db, release_id, *a, **k):
+        db.add(_set_policy(policies, "Ana denied", ANA_DENIED))
+        db.flush()
+        return real_deliver(self, db, release_id, *a, **k)
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", prohibition_arrives_before_delivery)
+    access_agreements.auto_deliver(db_session, [agreement], ADMIN, revoke=False)
+    rows = db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.release_kind == "agreement").all()
+    assert [r.status for r in rows] == [R_DISCARDED]
+    assert any("out of date" in m for m in _timeline(db_session, rows[0].id))
+    assert grants.calls == []
+
+
+def _manual_agreement(policies, db, name, user):
+    row = AccessPolicyDb(name=name, status="active", policy_type="Agreement", conflict="prohibit", inherit_from=[],
+                         body=policies._normalize_rules("Agreement", "prohibit", [], {"permission": [
+                             {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{user}"}]}))
+    db.add(row)
+    db.flush()
+    return row
+
+
+def test_a_failed_policy_release_is_rebased_before_redelivery_and_never_revokes_an_agreements_grant(
+        product, db_session: Session):
+    """Finding 5: a failed policy release is re-based like an approved one. Its stale remove (the grant's only source
+    retired) must not revoke the grant a new Agreement wants, once the ledger has moved on."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    old = _manual_agreement(policies, db_session, "Ana read", "ana@example.com")
+    AgreementService(policies).deliver(db_session, [old], ADMIN, _delivery(FakeGrants()))
+    old.status = "retired"
+    db_session.flush()
+    release = _reviewed_policy_release(rm, db_session)
+    assert any(g["principal"] == "ana@example.com" for g in release.changes["remove"])
+    _manual_agreement(policies, db_session, "Ana wants it again", "ana@example.com")
+    bob = _manual_agreement(policies, db_session, "Bob read", "bob@example.com")
+    AgreementService(policies).deliver(db_session, [bob], ADMIN, _delivery(FakeGrants()))  # the ledger moves on
+    release.status = "failed"
+    db_session.flush()
+    grants = FakeGrants()
+    rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert not [c for c in grants.calls if c[0] == "revoke" and c[1] == "ana@example.com"]
+    assert any("Re-based" in m for m in _timeline(db_session, release.id))
+
+
+def _ana_ledger(db):
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    return db.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.principal == "ana@example.com",
+                                                AccessGrantLedgerDb.securable_name == "main.sales.orders",
+                                                AccessGrantLedgerDb.privilege == "SELECT").one()
+
+
+def _provisioned_grant(product, db, policies):
+    _, grant = _approve(db, product)
+    agreement = _agreement(db, grant)
+    AgreementService(policies).deliver(db, [agreement], ADMIN, _delivery(FakeGrants()))
+    assert _ana_ledger(db).status == "active"
+    return grant, agreement
+
+
+def test_a_lost_revocation_task_is_closed_by_the_next_sweep(product, db_session: Session, monkeypatch):
+    """Finding 3: the revocation was only queued in memory and the task was lost. The retired Agreement's grant stays in
+    UC; the next sweep finds it (its only source is retired, no live policy wants it) and revokes it."""
+    from src.db_models.access_grants import AccessGrantDb
+    monkeypatch.setattr(AccessGrantDb, "days_until_expiry", property(lambda self: None))
+    policies = AccessPoliciesManager(attribute_sources=[])
+    grant, agreement = _provisioned_grant(product, db_session, policies)
+    monkeypatch.setattr(access_agreements, "deliver_after_commit", lambda *a, **k: None)  # the queued task is dropped
+    AccessGrantsManager().revoke_grant(db_session, grant.id, ADMIN, "no longer needed")
+    assert agreement.status == "retired" and _ana_ledger(db_session).status == "active"
+
+    grants = FakeGrants()
+    out = PolicyReleaseManager(policies).revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    assert out is not None and out.release_kind == "revocation"
+    assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+    assert _ana_ledger(db_session).status == "revoked"
+
+
+def test_the_sweep_does_not_revoke_a_grant_a_live_policy_also_wants(product, db_session: Session, monkeypatch):
+    """Guard for finding 3: a retired Agreement's grant that a live policy still wants is not an orphan."""
+    from src.db_models.access_grants import AccessGrantDb
+    monkeypatch.setattr(AccessGrantDb, "days_until_expiry", property(lambda self: None))
+    policies = AccessPoliciesManager(attribute_sources=[])
+    db_session.add(_ana_policy(policies, "Ana read", "active"))
+    db_session.flush()
+    grant, agreement = _provisioned_grant(product, db_session, policies)
+    monkeypatch.setattr(access_agreements, "deliver_after_commit", lambda *a, **k: None)
+    AccessGrantsManager().revoke_grant(db_session, grant.id, ADMIN, "no longer needed")
+    assert agreement.status == "retired"
+
+    grants = FakeGrants()
+    assert PolicyReleaseManager(policies).revoke_expired(db_session, "uc", ADMIN, _delivery(grants)) is None
+    assert grants.calls == [] and _ana_ledger(db_session).status == "active"
+
+
+def test_an_agreement_whose_retirement_raised_is_retired_by_the_sweep_and_its_grant_revoked(
+        product, db_session: Session, monkeypatch):
+    """Finding 4: the retirement raised inside the grant's revoke. The grant is revoked, the Agreement stayed active. The
+    sweep retires it (with a timeline note) and then revokes its grant."""
+    from src.db_models.access_grants import AccessGrantDb
+    monkeypatch.setattr(AccessGrantDb, "days_until_expiry", property(lambda self: None))
+    policies = AccessPoliciesManager(attribute_sources=[])
+    grant, agreement = _provisioned_grant(product, db_session, policies)
+    real_retire = AgreementService.retire_for_grant
+    failures = []
+
+    def retire_fails_once(self, db, grant_id, user, reason):
+        if not failures:
+            failures.append(grant_id)
+            raise RuntimeError("retire failed")
+        return real_retire(self, db, grant_id, user, reason)
+    monkeypatch.setattr(AgreementService, "retire_for_grant", retire_fails_once)
+    AccessGrantsManager().revoke_grant(db_session, grant.id, ADMIN, "no longer needed")
+    assert failures and agreement.status == "active"
+
+    grants = FakeGrants()
+    out = PolicyReleaseManager(policies).revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    db_session.refresh(agreement)
+    assert agreement.status == "retired"
+    assert any("retired by the sweep" in m for m in _timeline(db_session, agreement.id))
+    assert out is not None and ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+    assert _ana_ledger(db_session).status == "revoked"
+
+
+def test_an_expired_agreement_grant_makes_the_reviewed_policy_release_out_of_date(product, db_session: Session):
+    """Finding 1, second probe: the Agreement's dateTime passes after review. Its grant leaves the fresh compile."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    release = _reviewed_policy_release(rm, db_session)
+    assert any(g["principal"] == "ana@example.com" for g in release.changes["add"])
+    agreement.body = {**agreement.body, "permission": [
+        {**p, "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2000-01-01T00:00:00Z"}]}
+        for p in agreement.body["permission"]]}
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+    assert not [c for c in grants.calls if c[1] == "ana@example.com"]

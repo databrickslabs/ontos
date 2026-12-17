@@ -784,6 +784,37 @@ class MetricViewChangeRequestsManager:
             logger.warning("Could not record the baseline of %s after Direct delivery",
                            row.metric_view_fqn, exc_info=True)
 
+    def _check_base_unchanged(self, service: Any, row: MetricViewChangeRequestDb) -> None:
+        """Refuse to replace a definition other than the one the reviewers approved against.
+
+        Read as the app, which applies the statement, right before it. Fails closed:
+        a definition that can't be read is no reason to apply. A dry run applies
+        nothing, so it reads nothing.
+        """
+        from src.common.config import get_settings
+        if get_settings().DELIVERY_DIRECT_DRY_RUN:
+            return
+        grant_manager = service.grant_manager
+        ws = grant_manager.workspace_client if grant_manager else None
+        current = None
+        if ws is not None:
+            try:
+                table = ws.tables.get(full_name=row.metric_view_fqn)
+                definition = getattr(table, 'view_definition', None) or ''
+                current = parse_metric_view_definition(definition)
+            except Exception:
+                logger.warning("Could not read %s before Direct delivery", row.metric_view_fqn,
+                               exc_info=True)
+        if current is None:
+            raise _DeliveryError(
+                'metric_view_delivery_base_unreadable',
+                'The current definition could not be read, so nothing was applied.')
+        if _digest(current) != row.base_digest:
+            raise _DeliveryError(
+                'metric_view_base_stale',
+                'The metric view changed in Unity Catalog since this change was written, '
+                'so nothing was applied. Write a new draft.')
+
     def _deliver_direct(self, row: MetricViewChangeRequestDb, ddl: str) -> Dict[str, Any]:
         """The ``ALTER VIEW`` run on a SQL warehouse (``DeliveryService`` Direct mode)."""
         from src.controller.delivery_service import (
@@ -794,6 +825,7 @@ class MetricViewChangeRequestsManager:
         except RuntimeError:
             raise _DeliveryError('metric_view_delivery_direct_unavailable',
                                  'Direct delivery is not available.')
+        self._check_base_unchanged(service, row)
         results = service.deliver(DeliveryPayload(
             change_type=DeliveryChangeType.METRIC_VIEW_UPDATE, entity_type='MetricView',
             entity_id=row.metric_view_fqn, user=row.requested_by,

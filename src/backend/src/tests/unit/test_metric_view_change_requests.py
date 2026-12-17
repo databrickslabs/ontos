@@ -406,7 +406,7 @@ def delivery(monkeypatch):
 def app_ws(delivery):
     """The app's workspace client for Direct delivery: statements succeed, UC applies them."""
     client = MagicMock()
-    client.tables_by_name = {}
+    client.tables_by_name = {VIEW: _table(BASE)}
     client.applied = PROPOSED
 
     def apply(warehouse_id, statement, wait_timeout, on_wait_timeout=None):
@@ -679,16 +679,59 @@ class TestDecisionAndDelivery:
         row = db_session.get(MetricViewChangeRequestDb, request.id)
         assert row.status == 'failed' and 'applied_directly' not in row.error_params
 
+    def test_direct_refuses_a_view_changed_after_the_submit(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_INDIRECT = True
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        request = _in_review(db_session, manager, asset, ws)
+        app_ws.tables_by_name[VIEW] = _table(BASE.replace('region', 'country'))
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        app_ws.statement_execution.execute_statement.assert_not_called()
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'failed' and row.error_code == 'metric_view_base_stale'
+        assert delivery.git.files == {}
+
+    def test_direct_refuses_when_the_current_definition_cannot_be_read(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        request = _in_review(db_session, manager, asset, ws)
+        app_ws.tables_by_name[VIEW] = _table('not: [valid')
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        app_ws.statement_execution.execute_statement.assert_not_called()
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.error_code == 'metric_view_delivery_base_unreadable'
+
+    def test_direct_dry_run_does_not_read_the_view(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        delivery.settings.DELIVERY_DIRECT_DRY_RUN = True
+        request = _in_review(db_session, manager, asset, ws)
+        app_ws.tables.get.side_effect = RuntimeError('no')
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        assert db_session.get(MetricViewChangeRequestDb, request.id).status == 'approved'
+
     def test_a_cancel_that_lost_the_race_to_completion_counts_as_applied(
         self, db_session, manager, asset, ws, review, delivery, app_ws
     ):
         delivery.settings.DELIVERY_MODE_MANUAL = False
         delivery.settings.DELIVERY_MODE_DIRECT = True
         execute = app_ws.statement_execution.execute_statement
-        execute.side_effect = None
-        execute.return_value = SimpleNamespace(status=SimpleNamespace(
-            state=SimpleNamespace(value='CANCELED'), error=None))
-        app_ws.tables_by_name[VIEW] = _table(PROPOSED)
+        applies = execute.side_effect
+        # The statement completes, but the answer says it was cancelled
+        execute.side_effect = lambda **kw: (applies(**kw), SimpleNamespace(
+            status=SimpleNamespace(state=SimpleNamespace(value='CANCELED'), error=None)))[1]
         request = _in_review(db_session, manager, asset, ws)
 
         manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)

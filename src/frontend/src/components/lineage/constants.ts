@@ -72,6 +72,10 @@ export const TYPE_ROUTE_MAP: Record<string, string> = {
   DataProduct: '/data-products',
   DataContract: '/data-contracts',
   DataDomain: '/data-domains',
+  // Compliance results (#1582): the backend's object_type values
+  data_product: '/data-products',
+  data_contract: '/data-contracts',
+  review: '/data-asset-reviews',
 };
 
 export function getEntityRoute(entityType: string, entityId: string, contextId?: string | null): string {

@@ -395,6 +395,8 @@ export const useApi = () => {
           errorCode = errorCodeOf(errorBody);
           errorParams = errorParamsOf(errorBody);
           errorStatus = response.status;
+          errorCode = errorCodeOf(errorBody);
+          errorParams = errorParamsOf(errorBody);
       } else {
           // Success - check if there's response data (some DELETE endpoints return data)
           const contentType = response.headers.get('Content-Type');

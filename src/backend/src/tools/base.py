@@ -52,19 +52,23 @@ def tool_failure(tag: str, exc: BaseException) -> Dict[str, str]:
 INVALID_TRANSITION_CODE = "invalid_status_transition"
 
 
-def invalid_transition(current: str, new: str, allowed: List[str]) -> Dict[str, str]:
+def invalid_transition(
+    current: str, new: str, allowed: List[str], hint: str = ""
+) -> Dict[str, str]:
     """The client-facing part of a status change the lifecycle doesn't allow.
 
     Checked by the contract update tool before the manager, whose plain
     ValueError would only reach the client as the generic failure (the product
-    manager raises a coded ``InvalidStatusTransitionError`` itself). Spread
+    manager raises a coded ``InvalidStatusTransitionError`` itself). ``hint``
+    names the move that starts a legal path (``next_step_hint``). Spread
     like ``tool_failure``.
     """
+    message = (
+        f"Invalid status transition from '{current}' to '{new}'. "
+        f"Allowed transitions: {', '.join(allowed) if allowed else 'none'}"
+    )
     return {
-        "error": (
-            f"Invalid status transition from '{current}' to '{new}'. "
-            f"Allowed transitions: {', '.join(allowed) if allowed else 'none'}"
-        ),
+        "error": f"{message}. {hint}" if hint else message,
         "error_code": INVALID_TRANSITION_CODE,
     }
 
@@ -205,6 +209,11 @@ class ToolCaller:
     team_ids: set[str] = field(default_factory=set)
     # Projects the caller is a member of; None = every project (admin groups).
     project_ids: Optional[set[str]] = field(default_factory=set)
+    # Acting as a non-admin applied role (role switcher): not an admin for others' drafts, even for a
+    # workspace admin, as the REST routes' ``_is_admin`` resolves it.
+    acts_as_lower_role: bool = False
+    # Matched with ``email`` against a contract's ``created_by`` (its read rule)
+    username: Optional[str] = None
 
     def has_level(self, feature_id: str, required_level: FeatureAccessLevel) -> bool:
         if self.full_access:

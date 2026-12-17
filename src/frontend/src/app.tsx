@@ -37,6 +37,9 @@ import EstateDetailsView from './views/estate-details';
 import MasterDataManagement from './views/master-data-management';
 import SecurityFeatures from './views/security-features';
 import Entitlements from './views/entitlements';
+import AccessPolicies from './views/access-policies';
+import AccessPolicyDetails from './views/access-policy-details';
+import AccessPolicyReleaseDetails from './views/access-policy-release-details';
 import EntitlementsSync from './views/entitlements-sync';
 import DataAssetReviews from './views/data-asset-reviews';
 import DataAssetReviewDetails from './views/data-asset-review-details';
@@ -96,6 +99,7 @@ import SettingsGitView from './views/settings-git';
 import SettingsDeliveryView from './views/settings-delivery';
 import SettingsJobsView from './views/settings-jobs';
 import SettingsRolesView from './views/settings-roles';
+import SettingsNotificationRecipientsView from './views/settings-notification-recipients';
 import SettingsTagsView from './views/settings-tags';
 import SettingsSearchView from './views/settings-search';
 import SettingsMcpView from './views/settings-mcp';
@@ -106,6 +110,7 @@ import SettingsSemanticModelsView from './views/settings-semantic-models';
 import SettingsDataProductTypesView from './views/settings-data-product-types';
 import SettingsCertificationLevelsView from './views/settings-certification-levels';
 import SettingsMaturityLevelsView from './views/settings-maturity-levels';
+import SettingsLifecycleStageGroupsView from './views/settings-lifecycle-stage-groups';
 
 export default function App() {
   const fetchUserInfo = useUserStore((state: any) => state.fetchUserInfo);
@@ -252,6 +257,9 @@ export default function App() {
 
               {/* Security */}
               <Route path="/security-features" element={<SecurityFeatures />} />
+              <Route path="/access-policies" element={<AccessPolicies />} />
+              <Route path="/access-policies/releases/:releaseId" element={<AccessPolicyReleaseDetails />} />
+              <Route path="/access-policies/:segment/:entityId" element={<AccessPolicyDetails />} />
               <Route path="/entitlements" element={<Entitlements />} />
               <Route path="/entitlements-sync" element={<EntitlementsSync />} />
 
@@ -263,6 +271,7 @@ export default function App() {
                 <Route path="delivery" element={<SettingsDeliveryView />} />
                 <Route path="jobs" element={<SettingsJobsView />} />
                 <Route path="roles" element={<SettingsRolesView />} />
+                <Route path="notification-recipients" element={<SettingsNotificationRecipientsView />} />
                 <Route path="tags" element={<SettingsTagsView />} />
                 <Route path="search" element={<SettingsSearchView />} />
                 <Route path="mcp" element={<SettingsMcpView />} />
@@ -273,6 +282,10 @@ export default function App() {
                 <Route path="data-product-types" element={<SettingsDataProductTypesView />} />
                 <Route path="certification-levels" element={<SettingsCertificationLevelsView />} />
                 <Route path="maturity-levels" element={<SettingsMaturityLevelsView />} />
+                <Route
+                  path="lifecycle-stage-groups"
+                  element={<SettingsLifecycleStageGroupsView />}
+                />
                 <Route path="workflows" element={<Workflows />} />
                 <Route path="workflows/new" element={<WorkflowDesignerView />} />
                 <Route path="workflows/:workflowId" element={<WorkflowDesignerView />} />

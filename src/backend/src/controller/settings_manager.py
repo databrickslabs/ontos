@@ -45,6 +45,7 @@ from src.common.features import (
 from src.common.logging import get_logger
 from src.common.llm_client import is_model_service_name, log_legacy_target, resolve_llm_target
 from src.common.thread_session import ThreadBoundDb, thread_session
+from src.common.delivery_mixin import DeliveryMixin
 from src.common.api_errors import CodedValueError
 from src.repositories.settings_repository import app_role_repo, role_hierarchy_repo
 from src.repositories.workflow_installations_repository import workflow_installation_repo
@@ -120,6 +121,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'semantic-models': FeatureAccessLevel.ADMIN,
         'term-mapping': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.ADMIN,
+        'access-policies': FeatureAccessLevel.ADMIN,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'estate-manager': FeatureAccessLevel.ADMIN,
         'master-data': FeatureAccessLevel.ADMIN,
@@ -144,7 +146,9 @@ DEFAULT_ROLE_PERMISSIONS = {
         # review gate — that's the DGO/Admin's job.
         'semantic-models': FeatureAccessLevel.READ_WRITE,
         'term-mapping': FeatureAccessLevel.READ_WRITE,
-        'compliance': FeatureAccessLevel.READ_ONLY,
+        # #1537: Read/Write also lets stewards run and delete policies, and test LLM checks
+        'compliance': FeatureAccessLevel.READ_WRITE,
+        'access-policies': FeatureAccessLevel.READ_WRITE,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_WRITE,
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
@@ -158,7 +162,8 @@ DEFAULT_ROLE_PERMISSIONS = {
         'teams': FeatureAccessLevel.READ_ONLY,
         'projects': FeatureAccessLevel.READ_ONLY,
         'business-glossary': FeatureAccessLevel.READ_ONLY,
-        # Consumers browse concepts read-only.
+        # Consumers browse concepts read-only, incl. those linked to products and
+        # contracts (#1957; data/settings.yaml seeds the same).
         'semantic-models': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
@@ -183,13 +188,17 @@ DEFAULT_ROLE_PERMISSIONS = {
         'entitlements': FeatureAccessLevel.ADMIN,
         'entitlements-sync': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.READ_WRITE,
+        'access-policies': FeatureAccessLevel.ADMIN,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
     },
 }
 
-class SettingsManager(ThreadBoundDb):
+class SettingsManager(DeliveryMixin, ThreadBoundDb):
+    # DeliveryMixin configuration: app roles are delivered as AppRole files
+    DELIVERY_ENTITY_TYPE = "AppRole"
+
     def __init__(self, db: Session, settings: Settings, workspace_client: Optional[WorkspaceClient] = None):
         """Inject database session, settings, and optional workspace client."""
         self._db = db
@@ -2533,9 +2542,10 @@ class SettingsManager(ThreadBoundDb):
             result = self._map_db_to_api(role_db)
             
             # Queue delivery for active modes
-            self._queue_role_delivery(
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery(
                 entity=role_db,
-                change_type_name="ROLE_CREATE",
+                change_type=DeliveryChangeType.ROLE_CREATE,
                 user=user,
                 background_tasks=background_tasks,
             )
@@ -2605,71 +2615,6 @@ class SettingsManager(ThreadBoundDb):
                 feature_ids=unknown,
             )
 
-    def _queue_role_delivery(
-        self,
-        entity: Any,
-        change_type_name: str,
-        user: Optional[str] = None,
-        background_tasks: Optional[Any] = None,
-    ) -> bool:
-        """Queue delivery for role changes.
-        
-        Args:
-            entity: The role DB object
-            change_type_name: Name of change type (ROLE_CREATE, ROLE_UPDATE, ROLE_DELETE)
-            user: User who made the change
-            background_tasks: FastAPI BackgroundTasks for async execution
-            
-        Returns:
-            True if delivery was queued, False otherwise
-        """
-        try:
-            from src.controller.delivery_service import (
-                get_delivery_service,
-                DeliveryPayload,
-                DeliveryChangeType,
-            )
-            
-            delivery_service = get_delivery_service()
-            
-            if not delivery_service or not delivery_service.get_active_modes():
-                logger.debug("No active delivery modes, skipping delivery for AppRole")
-                return False
-            
-            # Map change type name to enum
-            change_type_map = {
-                "ROLE_CREATE": DeliveryChangeType.ROLE_CREATE,
-                "ROLE_UPDATE": DeliveryChangeType.ROLE_UPDATE,
-                "ROLE_DELETE": DeliveryChangeType.ROLE_DELETE,
-            }
-            change_type = change_type_map.get(change_type_name)
-            if not change_type:
-                logger.warning(f"Unknown change type: {change_type_name}")
-                return False
-            
-            entity_id = str(entity.id) if hasattr(entity, 'id') else str(hash(entity))
-            
-            payload = DeliveryPayload(
-                change_type=change_type,
-                entity_type="AppRole",
-                entity_id=entity_id,
-                data={"entity": entity},
-                user=user,
-            )
-            
-            if background_tasks:
-                background_tasks.add_task(delivery_service.deliver, payload)
-                logger.info(f"Queued delivery for AppRole {entity_id}")
-            else:
-                result = delivery_service.deliver(payload)
-                logger.info(f"Delivered AppRole {entity_id}: {result.all_success}")
-                
-            return True
-            
-        except Exception as e:
-            logger.warning(f"Failed to queue delivery for AppRole: {e}")
-            return False
-
     def count_team_role_overrides(self, role_id: str) -> int:
         """How many team member overrides use the role. They store its id (#1453), so a
         rename rewrites none of them: they keep the role and show its new name."""
@@ -2729,9 +2674,10 @@ class SettingsManager(ThreadBoundDb):
             result = self._map_db_to_api(updated_role_db)
             
             # Queue delivery for active modes
-            self._queue_role_delivery(
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery(
                 entity=updated_role_db,
-                change_type_name="ROLE_UPDATE",
+                change_type=DeliveryChangeType.ROLE_UPDATE,
                 user=user,
                 background_tasks=background_tasks,
             )
@@ -2750,8 +2696,12 @@ class SettingsManager(ThreadBoundDb):
             self._db.rollback()
             raise
 
-    def delete_app_role(self, role_id: str) -> bool:
-        """Deletes an application role by ID."""
+    def delete_app_role(
+        self, role_id: str, user: Optional[str] = None, background_tasks: Optional[Any] = None,
+    ) -> bool:
+        """Deletes an application role by ID; its Git file goes once the delete is
+        committed (``user``: who deletes it, for the delivery), in ``background_tasks``
+        when given."""
         try:
             role_db = self.app_role_repo.get(db=self._db, id=role_id)
             if not role_db:
@@ -2763,6 +2713,8 @@ class SettingsManager(ThreadBoundDb):
             #    logger.warning("Attempted to delete the default Admin role.")
             #    raise ValueError("Cannot delete the default Admin role.")
 
+            # Its Git file name, read while the role is there
+            delivery_snapshot = self._delivery_snapshot(role_db)
             # Remove request/approval rules involving this role first. Rows where the
             # role is the requester have no FK, and SQLite does not enforce the
             # CASCADE; expire so the role's rule collections reload empty (#1787).
@@ -2770,6 +2722,12 @@ class SettingsManager(ThreadBoundDb):
             self._db.expire(role_db)
 
             self.app_role_repo.remove(db=self._db, id=role_id)
+            # The file goes once the delete is committed
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery(
+                entity=delivery_snapshot, change_type=DeliveryChangeType.ROLE_DELETE,
+                user=user, db=self._db, background_tasks=background_tasks,
+            )
             self._db.commit()
             logger.info(f"Successfully deleted role with ID: {role_id}")
             return True

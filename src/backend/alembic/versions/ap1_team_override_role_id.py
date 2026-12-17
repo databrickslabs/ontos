@@ -1,7 +1,7 @@
 """Store team member role overrides by role id
 
 Revision ID: ap1_team_override_role_id
-Revises: v111_merge_t2_outbox
+Revises: ab4_consumer_semantic_read
 Create Date: 2026-11-12
 
 Team entries stored the role name, so renaming or deleting a role dropped its
@@ -25,7 +25,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'ap1_team_override_role_id'
-down_revision: Union[str, None] = 'v111_merge_t2_outbox'
+down_revision: Union[str, None] = 'ab4_consumer_semantic_read'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

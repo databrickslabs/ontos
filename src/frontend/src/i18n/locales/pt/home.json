@@ -251,7 +251,8 @@
       "actions": "Ações"
     },
     "approveDenyRequest": "Aprovar/Negar solicitação",
-    "approveDenyWorkflow": "Aprovar/Negar solicitação de fluxo de trabalho"
+    "approveDenyWorkflow": "Aprovar/Negar solicitação de fluxo de trabalho",
+    "reviewButton": "Revisar"
   },
   "marketplace": {
     "welcome": "Olá",
@@ -351,7 +352,17 @@
     "domainInfo": {
       "parentDomain": "Pai",
       "childDomains": "{{count}} domínio filho",
-      "childDomains_other": "{{count}} domínios filhos"
+      "childDomains_other": "{{count}} domínios filhos",
+      "open": "Informações do domínio: {{name}}",
+      "loading": "Carregando domínio…",
+      "unavailable": "Domínio indisponível",
+      "title": "Domínio de dados",
+      "subDomains": "Subdomínios",
+      "ownerTeam": "Equipe responsável",
+      "teams": "Equipes",
+      "publishedProducts": "Produtos publicados",
+      "activeContracts": "Contratos ativos",
+      "assets": "Ativos"
     },
     "tilesPerRow": {
       "placeholder": "Cartões",

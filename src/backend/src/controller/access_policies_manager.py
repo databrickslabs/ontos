@@ -68,6 +68,8 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
 # activated. Under review → send back to draft to change it; approved and later → new version.
 EDITABLE_STATUSES = (STATUS_DRAFT,)
 DELETABLE_STATUSES = (STATUS_DRAFT, STATUS_RETIRED)
+# A policy that is live: its prohibitions apply. Only ``active`` ones also grant (see ``_own_doc``).
+LIVE_POLICY_STATUSES = (STATUS_ACTIVE, STATUS_NEEDS_REVIEW)
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,14 @@ class PrincipalAttributeSource:
     def attributes(self, db: Session, principal: str) -> Dict[str, List[str]]:  # pragma: no cover - interface
         raise NotImplementedError
 
+    def principals(self, db: Session) -> List[str]:
+        """Principals this source knows (compile-time expansion of attribute-refined Audiences)."""
+        return []
+
+    def all_attributes(self, db: Session) -> Dict[str, Dict[str, List[str]]]:
+        """Attributes of every known principal; override with a single query to avoid N+1."""
+        return {p: self.attributes(db, p) for p in self.principals(db)}
+
 
 class BusinessRoleAttributeSource(PrincipalAttributeSource):
     """v1 source: the Ontos Business Roles a principal actively holds (via business owners)."""
@@ -130,6 +140,26 @@ class BusinessRoleAttributeSource(PrincipalAttributeSource):
         )
         return {"ontos:businessRole": sorted({r[0] for r in rows if r[0]})}
 
+    def principals(self, db: Session) -> List[str]:
+        return sorted(self.all_attributes(db))
+
+    def all_attributes(self, db: Session) -> Dict[str, Dict[str, List[str]]]:
+        from src.db_models.business_owners import BusinessOwnerDb
+        from src.db_models.business_roles import BusinessRoleDb
+
+        rows = (
+            db.query(BusinessOwnerDb.user_email, BusinessRoleDb.name)
+            .join(BusinessRoleDb, BusinessOwnerDb.role_id == BusinessRoleDb.id)
+            .filter(BusinessOwnerDb.is_active.is_(True))
+            .distinct()
+            .all()
+        )
+        out: Dict[str, set] = {}
+        for email, role in rows:
+            if email:
+                out.setdefault(email.lower(), set()).update([role] if role else [])
+        return {p: {"ontos:businessRole": sorted(r)} for p, r in out.items()}
+
 
 class DirectoryAttributeSource(PrincipalAttributeSource):
     """Stub: principal attributes from an external directory (Entra ID / IdP via REST
@@ -148,6 +178,27 @@ class DirectoryAttributeSource(PrincipalAttributeSource):
 DEFAULT_ATTRIBUTE_SOURCES: List[PrincipalAttributeSource] = [BusinessRoleAttributeSource()]
 
 
+def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, user: Optional[str] = None) -> None:
+    """Best-effort timeline (Comments) entry that never commits the caller's transaction.
+
+    ``CommentsManager.create_comment`` commits, and ``comments_repo.create_with_audience`` calls
+    ``db.rollback()`` on a DB error, which would discard the caller's work too. So the row is added and
+    flushed here inside the savepoint: a failing insert rolls back only the timeline entry.
+    """
+    try:
+        from src.db_models.comments import CommentDb
+        from src.db_models.comments import CommentType as DbCommentType
+        from src.models.comments import CommentCreate
+        data = CommentCreate(entity_type=entity_type, entity_id=entity_id, comment=message).model_dump(
+            exclude={"audience", "comment_type"})
+        data.update(created_by=user or "system@ontos", audience=None, comment_type=DbCommentType.COMMENT)
+        with db.begin_nested():
+            db.add(CommentDb(**data))
+            db.flush()
+    except Exception as e:  # pragma: no cover - timeline logging is best-effort
+        logger.warning(f"Could not write timeline comment for {entity_type} {entity_id}: {e}")
+
+
 # ------------------------------------------------------------------- the manager
 
 class AccessPoliciesManager:
@@ -164,17 +215,7 @@ class AccessPoliciesManager:
 
     def _log_timeline(self, db: Session, kind: str, entity_id: str, message: str, user: Optional[str] = None) -> None:
         """Best-effort: append a system comment to the entity's Comments timeline."""
-        try:
-            from src.controller.comments_manager import CommentsManager
-            from src.models.comments import CommentCreate
-            CommentsManager().create_comment(
-                db,
-                data=CommentCreate(entity_type=self.spec(kind).entity_type, entity_id=entity_id, comment=message),
-                user_email=user or "system@ontos",
-                is_admin=True,
-            )
-        except Exception as e:  # pragma: no cover - timeline logging is best-effort
-            logger.warning("Could not write timeline comment for %s %s: %s", kind, entity_id, e)
+        log_timeline(db, self.spec(kind).entity_type, entity_id, message, user)
 
     def _set_tags(self, db: Session, kind: str, entity_id: str, tags: Optional[List[Any]], user: Optional[str]) -> None:
         if tags is None:
@@ -601,11 +642,24 @@ class AccessPoliciesManager:
             if not parent:
                 return None
             body = dict(parent.body or {})
-            if parent.status != STATUS_ACTIVE and not what_if:
+            # An Offer's terms entitle nobody, also once a child inherits them (#1085 review): the merged child
+            # keeps its own type, so the compiler's Offer check can't see it. Its prohibitions still pass on.
+            if (parent.status != STATUS_ACTIVE and not what_if) or parent.policy_type == "Offer":
                 body.pop("permission", None)
             return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
                     "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **body}
         return odrl.resolve_inheritance(doc, lookup)
+
+    def _own_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False,
+                 viewer: Optional[str] = None, is_admin: bool = True) -> Tuple[Dict[str, Any], List[str]]:
+        """A live policy as evaluated: a needs_review one keeps its prohibitions but grants nothing.
+
+        Live evaluation (compile and check_access) is system-wide, so visibility defaults to admin; it only
+        gates personal drafts, which live parents never are."""
+        doc, errs = self._policy_doc(db, policy, what_if=what_if, viewer=viewer, is_admin=is_admin)
+        if not what_if and policy.status != STATUS_ACTIVE:
+            doc.pop("permission", None)
+        return doc, errs
 
     def principal_attributes(self, db: Session, principal: str) -> Dict[str, List[str]]:
         attrs: Dict[str, List[str]] = {}
@@ -618,25 +672,41 @@ class AccessPoliciesManager:
                 logger.warning("Principal attribute source %s failed: %s", source.name, e)
         return attrs
 
+    def known_principals(self, db: Session, failed: Optional[List[str]] = None) -> List[Tuple[str, Dict[str, List[str]]]]:
+        """Every principal any attribute source knows, with its resolved attributes.
+
+        A source that fails is named in ``failed`` (when given, once, without the error detail): its principals are
+        unknown, so a compile must block on it rather than decide prohibitions without them."""
+        merged: Dict[str, Dict[str, List[str]]] = {}
+        for source in self.attribute_sources:
+            try:
+                for p, attrs in (source.all_attributes(db) or {}).items():
+                    target = merged.setdefault(p.lower(), {})
+                    for k, v in attrs.items():
+                        target.setdefault(k, [])
+                        target[k].extend(x for x in v if x not in target[k])
+            except Exception as e:
+                # The detail (it can hold a DSN or credentials) stays in the log; callers only get the source name.
+                logger.warning("Principal attribute source %s failed to enumerate: %s", source.name, e)
+                if failed is not None and source.name not in failed:
+                    failed.append(source.name)
+        return sorted(merged.items())
+
     def check_access(self, db: Session, request: Any, *, viewer: Optional[str] = None, is_admin: bool = False) -> Dict[str, Any]:
         what_if = bool(request.policy_ids)
         if what_if:
             policies = [p for p in (repo_for(KIND_POLICY).get(db, pid) for pid in request.policy_ids)
                         if p and self._visible(p, viewer, is_admin)]
         else:
-            # A policy under review still denies (rule 3); it grants only once active (see below).
-            policies = [p for p in repo_for(KIND_POLICY).list_all(db)
-                        if p.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW)]
+            policies = [p for p in repo_for(KIND_POLICY).list_all(db) if p.status in LIVE_POLICY_STATUSES]
         docs: List[Dict[str, Any]] = []
         warnings: List[str] = []
         unresolved: List[str] = []
         for p in policies:
-            doc, errs = self._policy_doc(db, p, what_if=what_if, viewer=viewer, is_admin=is_admin)
+            doc, errs = self._own_doc(db, p, what_if=what_if, viewer=viewer, is_admin=is_admin)
             warnings.extend(f"{p.name}: {e}" for e in errs)
             # An inherited parent that can't be resolved at all fails closed: the child denies.
             unresolved.extend(f"{p.name}: {e}" for e in errs)
-            if not what_if and p.status != STATUS_ACTIVE:
-                doc["permission"] = []
             docs.append(doc)
         attrs = {k: list(v) if isinstance(v, list) else [v] for k, v in (request.principal_attributes or {}).items()}
         resolved: Dict[str, List[str]] = {}

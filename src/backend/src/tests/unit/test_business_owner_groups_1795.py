@@ -298,3 +298,76 @@ def test_group_owners_give_no_principal_attributes(db_session):
 
     assert None not in attributes
     assert all('group' not in principal for principal in attributes)
+
+
+class TestOwnerGroupsAllOrNothing:
+    """The owner team's groups (read by name) and the business owners' groups (by id) are
+    one expansion: if either can't be read, neither adds members, so the steward and admin
+    fallback applies when nobody else is an owner (#1784, #1795 review)."""
+
+    TEAM = 'src.repositories.entity_owners_repository.resolve_owner_group_names'
+
+    def _team_and_business_groups(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-business', name='Business')
+
+    def _named_ws(self, members, *, fails=False):
+        """A workspace whose team group (by name) has ``members`` (or fails)."""
+        ws = MagicMock()
+        if fails:
+            ws.groups.list.side_effect = RuntimeError('workspace unreachable')
+        else:
+            ws.groups.list.return_value = [
+                SimpleNamespace(members=[SimpleNamespace(value=uid) for uid in members]),
+            ]
+        return ws
+
+    def test_both_readable_gives_both_groups_members(self, db_session):
+        self._team_and_business_groups(db_session)
+        ws = _workspace({'g-business': {'2': 'bo@example.com'}})
+        ws.groups.list.return_value = [
+            SimpleNamespace(members=[SimpleNamespace(value='1')]),
+        ]
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(
+            user_name={'1': 'ana@example.com', '2': 'bo@example.com'}[uid])
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert [email for email, _ in resolved] == ['ana@example.com', 'bo@example.com']
+
+    def test_team_group_unreadable_adds_no_member_of_the_business_group(self, db_session):
+        self._team_and_business_groups(db_session)
+        ws = self._named_ws([], fails=True)
+        ws.groups.get.side_effect = lambda gid: SimpleNamespace(
+            members=[SimpleNamespace(value='2')])
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='bo@example.com')
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        # Nobody from either group: the steward and admin fallback, not a partial list
+        assert [email for email, _ in resolved] == ['DataSteward', 'Admin']
+
+    def test_business_group_unreadable_adds_no_member_of_the_team_group(self, db_session):
+        self._team_and_business_groups(db_session)
+        ws = self._named_ws(['1'])
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='ana@example.com')
+        ws.groups.get.side_effect = RuntimeError('workspace unreachable')
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert [email for email, _ in resolved] == ['DataSteward', 'Admin']
+
+    def test_a_failed_read_keeps_the_user_owners_and_adds_no_group_member(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               email='solo@example.com')
+        self._team_and_business_groups(db_session)
+        ws = self._named_ws(['1'], fails=True)
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='ana@example.com')
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert resolved == [('solo@example.com', None)]

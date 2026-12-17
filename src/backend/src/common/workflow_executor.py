@@ -1263,68 +1263,121 @@ def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
     return []
 
 
+class _GroupLookupFailed(Exception):
+    """A group of an owner expansion can't be read: the expansion adds nobody."""
+
+
 def _group_member_user_names(group_names: List[str]) -> List[str]:
-    """User names of the direct members of the groups, looked up in the workspace.
+    """User names of the direct members of the owner team's groups, read by name (#1784).
 
-    The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
-    When the groups can't be read, they add nobody, not part of their members: the
-    caller then falls back to the stewards and admins (a part would leave the other
-    members without the approval, and skip the fallback).
+    All or nothing, as ``_owner_group_user_names``.
+    """
+    return _owner_group_user_names(group_names, [])
 
-    This runs while recipients resolve, holding the step's DB session, so it must
-    not wait for long: the client gives up after a few seconds
+
+def _group_member_user_names_by_id(group_ids: List[str]) -> List[str]:
+    """User names of the direct members of the groups with these workspace ids (#1795).
+
+    All or nothing, as ``_owner_group_user_names``.
+    """
+    return _owner_group_user_names([], group_ids)
+
+
+def _owner_group_user_names(group_names: List[str], group_ids: List[str]) -> List[str]:
+    """User names of the direct members of owner groups (#1784, #1795).
+
+    The owner team's groups are read by name and the entity's business-owner groups by
+    their workspace id, in the workspace (``ws.groups`` then ``ws.users``: the same lookup as
+    a role's reviewer). It is one all-or-nothing expansion: when any group can't be read,
+    it adds nobody, from either kind. A part would leave the other members without the
+    approval, and it would skip the steward and admin fallback.
+
+    This runs while recipients resolve, holding the step's DB session, so it must not
+    wait for long: the client gives up after a few seconds
     (``get_directory_lookup_client``), the whole expansion after
     ``_GROUP_LOOKUP_DEADLINE_SECONDS``, and after a failure the lookup is skipped for
-    ``_GROUP_LOOKUP_BACKOFF_SECONDS`` instead of waiting for the workspace again on
-    every step. A member the workspace doesn't have (``NotFound``) is only skipped.
+    ``_GROUP_LOOKUP_BACKOFF_SECONDS``. A member the workspace doesn't have (``NotFound``)
+    is only skipped, and so is a group not found by name or deleted (by id).
     """
-    from databricks.sdk.errors import NotFound
-
     from src.common.workspace_client import get_directory_lookup_client
 
+    labels = [*group_names, *group_ids]
+    if not labels:
+        return []
     started = time.monotonic()
     if started < _group_lookup_down_until:
-        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_names)
+        logger.info("Owner groups %s not expanded: an earlier lookup failed", labels)
         return []
     try:
         ws = get_directory_lookup_client()
     except Exception:
-        return _group_lookup_failed('no workspace client', group_names)
-    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
+        return _group_lookup_failed('no workspace client', labels)
+    try:
+        return _read_owner_group_members(
+            ws, group_names, group_ids, started + _GROUP_LOOKUP_DEADLINE_SECONDS,
+        )
+    except _GroupLookupFailed as failure:
+        return _group_lookup_failed(str(failure), labels)
+
+
+def _read_owner_group_members(
+    ws: Any, group_names: List[str], group_ids: List[str], deadline: float,
+) -> List[str]:
+    """The members' user names of each group; raises ``_GroupLookupFailed`` on a failed read."""
+    from databricks.sdk.errors import NotFound
+
     user_names: List[str] = []
     for group_name in group_names:
         try:
             groups = list(ws.groups.list(
                 filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
             ))
-        except Exception:
-            return _group_lookup_failed('the group lookup failed', group_names)
+        except Exception as exc:
+            raise _GroupLookupFailed('the group lookup failed') from exc
         if not groups:
             logger.info("Owner group %s not found in the workspace: it adds nobody", group_name)
         for group in groups[:1]:
-            for member in getattr(group, 'members', None) or []:
-                member_id = getattr(member, 'value', None)
-                if not member_id:
-                    continue
-                if time.monotonic() > deadline:
-                    return _group_lookup_failed('the lookup ran out of time', group_names)
-                try:
-                    user = ws.users.get(member_id)
-                except NotFound:
-                    logger.warning("A member of owner group %s was not found", group_name)
-                    continue
-                except Exception:
-                    return _group_lookup_failed('a member lookup failed', group_names)
-                if user and user.user_name:
-                    user_names.append(user.user_name)
+            user_names += _group_user_names(ws, group, group_name, deadline)
+    for group_id in group_ids:
+        try:
+            group = ws.groups.get(group_id)
+        except NotFound:
+            logger.warning("Owner group %s was deleted in the workspace: it adds nobody", group_id)
+            continue
+        except Exception as exc:
+            raise _GroupLookupFailed('the group lookup failed') from exc
+        user_names += _group_user_names(ws, group, group_id, deadline)
     return user_names
+
+
+def _group_user_names(ws: Any, group: Any, label: str, deadline: float) -> List[str]:
+    """The user names of a group's direct members; raises ``_GroupLookupFailed``."""
+    from databricks.sdk.errors import NotFound
+
+    names: List[str] = []
+    for member in getattr(group, 'members', None) or []:
+        member_id = getattr(member, 'value', None)
+        if not member_id:
+            continue
+        if time.monotonic() > deadline:
+            raise _GroupLookupFailed('the lookup ran out of time')
+        try:
+            user = ws.users.get(member_id)
+        except NotFound:
+            logger.warning("A member of owner group %s was not found", label)
+            continue
+        except Exception as exc:
+            raise _GroupLookupFailed('a member lookup failed') from exc
+        if user and user.user_name:
+            names.append(user.user_name)
+    return names
 
 
 def _with_group_owner_members(
     db: Session, entity_type: str, entity_id: str, emails: List[str],
 ) -> List[str]:
     """``emails`` plus the direct members of the owner team's groups (#1784) and of the
-    groups that are the entity's Business Owners (#1795).
+    groups that are the entity's Business Owners (#1795), all or nothing.
 
     A group is not a user: the approval addressed to it would reach nobody, and
     ``resolve_owner_emails`` skips it. Its members are the owners instead.
@@ -1338,10 +1391,7 @@ def _with_group_owner_members(
     group_ids = resolve_owner_group_ids(db, entity_type, entity_id)
     if not group_names and not group_ids:
         return list(emails)
-    names = _group_member_user_names(group_names) if group_names else []
-    if group_ids:
-        names = names + _group_member_user_names_by_id(group_ids)
-    return _with_members(emails, names)
+    return _with_members(emails, _owner_group_user_names(group_names, group_ids))
 
 
 def _with_members(emails: List[str], user_names: List[str]) -> List[str]:
@@ -1353,54 +1403,6 @@ def _with_members(emails: List[str], user_names: List[str]) -> List[str]:
             seen.add(user_name.lower())
             merged.append(user_name)
     return merged
-
-
-def _group_member_user_names_by_id(group_ids: List[str]) -> List[str]:
-    """User names of the direct members of the groups with these workspace ids (#1795).
-
-    A group owner is stored by its id (``owner_groups``), so it is read by that id,
-    whatever its name now. The failure rules of ``_group_member_user_names`` apply:
-    a group that can't be read adds nobody, and the lookup is skipped for the back-off
-    period after a failure. A group the workspace no longer has (deleted) adds nobody.
-    """
-    from databricks.sdk.errors import NotFound
-
-    from src.common.workspace_client import get_directory_lookup_client
-
-    started = time.monotonic()
-    if started < _group_lookup_down_until:
-        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_ids)
-        return []
-    try:
-        ws = get_directory_lookup_client()
-    except Exception:
-        return _group_lookup_failed('no workspace client', group_ids)
-    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
-    user_names: List[str] = []
-    for group_id in group_ids:
-        try:
-            group = ws.groups.get(group_id)
-        except NotFound:
-            logger.warning("Owner group %s was deleted in the workspace: it adds nobody", group_id)
-            continue
-        except Exception:
-            return _group_lookup_failed('the group lookup failed', group_ids)
-        for member in getattr(group, 'members', None) or []:
-            member_id = getattr(member, 'value', None)
-            if not member_id:
-                continue
-            if time.monotonic() > deadline:
-                return _group_lookup_failed('the lookup ran out of time', group_ids)
-            try:
-                user = ws.users.get(member_id)
-            except NotFound:
-                logger.warning("A member of an owner group was not found")
-                continue
-            except Exception:
-                return _group_lookup_failed('a member lookup failed', group_ids)
-            if user and user.user_name:
-                user_names.append(user.user_name)
-    return user_names
 
 
 def _with_domain_group_owner_members(

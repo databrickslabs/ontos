@@ -17,8 +17,9 @@ type ContractContextEditorProps = {
 }
 
 /**
- * The ODCS v3.2.0 context of a contract (RFC-0038): instructions, verified
- * questions and answers, and constraints for LLMs and BI tools.
+ * The fields of the ODCS v3.2.0 context of a contract (RFC-0038): instructions,
+ * verified questions and answers, and constraints for LLMs and BI tools. The
+ * dialog around it gives the title and hint.
  */
 export default function ContractContextEditor({
   instructions, onInstructionsChange,
@@ -28,11 +29,7 @@ export default function ContractContextEditor({
   const { t } = useTranslation(['data-contracts'])
 
   return (
-    <div className="border-t pt-6 space-y-3">
-      <div>
-        <Label className="text-sm font-medium">{t('data-contracts:context.title')}</Label>
-        <p className="text-xs text-muted-foreground mt-0.5">{t('data-contracts:context.hint')}</p>
-      </div>
+    <div className="space-y-3">
       <div>
         <Label htmlFor="contract-context-instructions" className="text-xs">
           {t('data-contracts:context.instructions')}

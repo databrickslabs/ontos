@@ -16,8 +16,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from src.common.errors import ConflictError
-from src.controller.metadata_generation_manager import ActiveRunLimitError
+from src.controller.metadata_generation_manager import (
+    ActiveRunLimitError,
+    InvalidSelectionError,
+    JobNotEnabledError,
+    ObjectNotAccessibleError,
+    RunFinishedError,
+    RunInReviewError,
+)
 from src.models.metadata_generation import SelectionItem, StartRunRequest
 from src.routes import metadata_generation_routes as routes
 
@@ -28,7 +34,8 @@ OTHER = SimpleNamespace(email="other@x.com", username="other", groups=[])
 def _run(user_id="owner@x.com", status="completed"):
     now = datetime.now(timezone.utc)
     return SimpleNamespace(
-        id="run-1", user_id=user_id, status=status, progress_message=None, error=None,
+        id="run-1", user_id=user_id, status=status, progress_message=None, progress_code=None,
+        error=None, error_code=None, error_params=None,
         selection=[{"type": "schema", "fqn": "main.sales"}], options={}, job_run_id="1",
         suggestion_count=0, created_at=now, updated_at=now, started_at=now, completed_at=now,
     )
@@ -48,6 +55,15 @@ def _manager(run=None):
     manager.list_suggestions.return_value = []
     manager.count_suggestions.return_value = 0
     return manager
+
+
+USER_WS = object()  # the caller's OBO client
+
+
+@pytest.fixture(autouse=True)
+def obo_client():
+    with patch.object(routes, "get_obo_workspace_client", MagicMock(return_value=USER_WS)) as factory:
+        yield factory
 
 
 def _admin(is_admin: bool):
@@ -75,7 +91,7 @@ async def test_non_owner_non_admin_gets_404(call):
         elif call == "cancel":
             await routes.cancel_run("run-1", request, db=db, audit_manager=MagicMock(), current_user=OTHER)
         else:
-            await routes.delete_run("run-1", request, db=db, audit_manager=MagicMock(), current_user=OTHER)
+            await routes.delete_run("run-1", request, MagicMock(), db=db, audit_manager=MagicMock(), current_user=OTHER)
     assert exc.value.status_code == 404
     manager.cancel_run.assert_not_called()
     manager.delete_run.assert_not_called()
@@ -112,8 +128,9 @@ async def test_list_runs_scopes_to_caller_unless_admin(is_admin, expected):
 
 @pytest.mark.parametrize("error,status", [
     (ActiveRunLimitError("busy"), 429),
-    (ValueError("bad name"), 400),
-    (ConflictError("job not enabled"), 409),
+    (InvalidSelectionError("bad name", fqn="main", type="table"), 400),
+    (JobNotEnabledError("job not enabled"), 409),
+    (ObjectNotAccessibleError("can't read", fqn="secret.hr.salaries", type="table"), 403),
     (RuntimeError("boom"), 500),
 ])
 def test_start_run_error_mapping_and_audit(error, status):
@@ -127,6 +144,9 @@ def test_start_run_error_mapping_and_audit(error, status):
     assert audit.log_action.call_args.kwargs["success"] is False
     if status == 500:
         assert "boom" not in exc.value.detail  # internals stay in the log
+    else:
+        # coded_http_exception_handler sends the cause's code and params to the UI
+        assert exc.value.__cause__ is error
 
 
 def test_start_run_success_is_audited():
@@ -144,15 +164,16 @@ def test_start_run_success_is_audited():
 @pytest.mark.parametrize("call", ["cancel", "delete"])
 async def test_cancel_and_delete_conflicts_map_to_409(call):
     manager = _manager(_run(status="running"))
-    manager.cancel_run.side_effect = ValueError("already completed")
-    manager.delete_run.side_effect = ValueError("open review")
+    manager.cancel_run.side_effect = RunFinishedError("already completed", status="completed")
+    manager.delete_run.side_effect = RunInReviewError("open review")
     audit = MagicMock()
     with _admin(False), pytest.raises(HTTPException) as exc:
         if call == "cancel":
             await routes.cancel_run("run-1", _request(manager), db=MagicMock(), audit_manager=audit, current_user=OWNER)
         else:
-            await routes.delete_run("run-1", _request(manager), db=MagicMock(), audit_manager=audit, current_user=OWNER)
+            await routes.delete_run("run-1", _request(manager), MagicMock(), db=MagicMock(), audit_manager=audit, current_user=OWNER)
     assert exc.value.status_code == 409
+    assert exc.value.__cause__ is not None and exc.value.__cause__.code.startswith("metadata_generation_run_")
     assert audit.log_action.call_args.kwargs["success"] is False
 
 
@@ -176,7 +197,7 @@ async def test_get_run_defers_ingest_to_a_background_task():
 def test_start_run_defers_ingest_of_finished_runs_to_background():
     manager = _manager()
 
-    def start(db, *, user_id, request, defer_ingest):
+    def start(db, *, user_id, request, user_workspace_client, defer_ingest):
         defer_ingest("finished-run")
         return _run(status="running")
 
@@ -186,3 +207,30 @@ def test_start_run_defers_ingest_of_finished_runs_to_background():
     routes.start_run(_request(manager), body, background_tasks, db=MagicMock(), audit_manager=MagicMock(), current_user=OWNER)
     manager.make_deferrer.assert_called_once_with(background_tasks.add_task)
     manager.make_deferrer.return_value.assert_called_once_with("finished-run")
+
+
+def test_start_run_checks_the_selection_with_the_callers_client(obo_client):
+    manager = _manager()
+    manager.start_run.return_value = _run(status="running")
+    request = _request(manager)
+    body = StartRunRequest(selection=[SelectionItem(type="table", fqn="secret.hr.salaries")])
+    routes.start_run(request, body, MagicMock(), db=MagicMock(), audit_manager=MagicMock(), current_user=OWNER)
+    obo_client.assert_called_once_with(request)
+    assert manager.start_run.call_args.kwargs["user_workspace_client"] is USER_WS
+
+
+@pytest.mark.asyncio
+async def test_delete_purges_the_results_after_the_response():
+    manager = _manager()
+    background_tasks = MagicMock()
+    with _admin(False):
+        await routes.delete_run("run-1", _request(manager), background_tasks, db=MagicMock(),
+                                audit_manager=MagicMock(), current_user=OWNER)
+    background_tasks.add_task.assert_called_once_with(manager.purge_results, "run-1")
+
+
+def test_the_generation_job_gates_the_new_run_button():
+    # Non-admins can't read the jobs list; the capabilities endpoint reports this job's install state
+    from src.routes.jobs_routes import FEATURE_GATING_WORKFLOW_IDS
+
+    assert "metagen_generate" in FEATURE_GATING_WORKFLOW_IDS

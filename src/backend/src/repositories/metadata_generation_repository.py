@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
 from src.db_models.metadata_generation import DescriptionSuggestionDb, MetadataGenerationRunDb
+from src.models.metadata_generation import SuggestionStatus
 
 logger = get_logger(__name__)
 
@@ -53,6 +54,18 @@ class MetadataGenerationRunsRepository:
             .all()
         )
 
+    def list_active_for_user(self, db: Session, user_id: str) -> List[MetadataGenerationRunDb]:
+        """The user's active runs, oldest first (id breaks a tie in creation time)."""
+        return (
+            db.query(MetadataGenerationRunDb)
+            .filter(
+                MetadataGenerationRunDb.user_id == user_id,
+                MetadataGenerationRunDb.status.in_(ACTIVE_RUN_STATUSES),
+            )
+            .order_by(MetadataGenerationRunDb.created_at, MetadataGenerationRunDb.id)
+            .all()
+        )
+
     def create(self, db: Session, *, user_id: str, **kwargs) -> MetadataGenerationRunDb:
         run = MetadataGenerationRunDb(user_id=user_id, status='pending', **kwargs)
         db.add(run)
@@ -89,6 +102,21 @@ class DescriptionSuggestionsRepository:
             .offset(skip)
             .limit(limit)
             .all()
+        )
+
+    def has_open_review(self, db: Session, run_id: str) -> bool:
+        """Whether some of the run's suggestions are in a review that can still decide them."""
+        return (
+            db.query(DescriptionSuggestionDb.id)
+            .filter(
+                DescriptionSuggestionDb.run_id == run_id,
+                DescriptionSuggestionDb.review_request_id.isnot(None),
+                DescriptionSuggestionDb.status.in_(
+                    (SuggestionStatus.PENDING.value, SuggestionStatus.ACCEPTED.value)
+                ),
+            )
+            .first()
+            is not None
         )
 
     def count_for_run(self, db: Session, run_id: str, *, status: Optional[str] = None) -> int:

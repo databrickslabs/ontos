@@ -313,7 +313,7 @@ class JobsManager(ThreadBoundDb):
             try:
                 handler(db)
             except Exception as e:
-                logger.error(f"Poll-cycle handler {handler!r} failed: {e}", exc_info=True)
+                logger.error("Poll-cycle handler %r failed: %s", handler, e, exc_info=True)
                 db.rollback()
 
     def _notify_run_terminated(self, workflow_id: str, run_id: int, result_state: Optional[str], db: Session) -> None:
@@ -323,7 +323,9 @@ class JobsManager(ThreadBoundDb):
         try:
             handler(db, run_id, result_state)
         except Exception as e:
-            logger.error(f"Run-terminated handler for workflow '{workflow_id}' failed on run {run_id}: {e}", exc_info=True)
+            logger.error(
+                "Run-terminated handler for workflow '%s' failed on run %s: %s", workflow_id, run_id, e, exc_info=True,
+            )
             db.rollback()
 
     def list_available_workflows(self) -> List[Dict[str, str]]:
@@ -2008,7 +2010,7 @@ class JobsManager(ThreadBoundDb):
                         handler_db.close()
                 except Exception as e:
                     # Never let a handler (or opening its session) end the polling thread
-                    logger.error(f"Error running job handlers: {e}", exc_info=True)
+                    logger.error("Error running job handlers: %s", e, exc_info=True)
 
             # Adaptive interval: reset to base when there's live activity to
             # track, otherwise ease off toward the cap so a quiet system stops

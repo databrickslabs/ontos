@@ -120,7 +120,8 @@ def update_role(
     details = {"params": {"role_id": str(role_id)}}
     renamed_from = None
     try:
-        before = manager.get_role(db=db, role_id=role_id)
+        # Locked until the update commits: the rename check sees the name the update replaces
+        before = manager.get_role_for_update(db=db, role_id=role_id)
         if before is not None and check_role_rename(
             request, current_user, current_name=before.name,
             new_name=role_in.name, allow_rename=role_in.allow_rename,

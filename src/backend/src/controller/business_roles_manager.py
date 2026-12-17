@@ -122,6 +122,15 @@ class BusinessRolesManager:
                 usage.setdefault(str(row.id), row.name)
         return [{"id": wf_id, "name": name} for wf_id, name in usage.items()]
 
+    def get_role_for_update(self, db: Session, *, role_id: UUID) -> Optional[BusinessRoleRead]:
+        """The role, its row locked until ``db``'s transaction ends (the update's).
+
+        The update route checks the rename lock against this name; read unlocked, a
+        concurrent rename could commit in between and the update write the old name back.
+        """
+        db_role = self._lock_role(db, role_id)
+        return self._to_read(db_role) if db_role else None
+
     def _lock_role(self, db: Session, role_id: UUID) -> Optional[BusinessRoleDb]:
         """The role row, locked (SELECT ... FOR UPDATE) until the transaction ends.
 

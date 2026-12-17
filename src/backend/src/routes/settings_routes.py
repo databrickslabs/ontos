@@ -463,7 +463,8 @@ async def update_role(
     details = {"role_id": role_id, "role_name": role_data.name}
     renamed_from = None
     try:
-        current = manager.get_app_role(role_id)
+        # Locked until the update commits: the rename check sees the name the update replaces
+        current = manager.get_app_role_for_update(role_id)
         if current is not None and check_role_rename(
             request, current_user, current_name=current.name,
             new_name=role_data.name, allow_rename=role_data.allow_rename,

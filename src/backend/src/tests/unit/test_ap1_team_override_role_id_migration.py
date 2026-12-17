@@ -183,3 +183,17 @@ def _override_role_ids(conn, user):
         .order_by(members.c.id)
     ).all()
     return team_role_overrides(rows, user, [])
+
+
+def test_a_kept_twin_padded_with_tabs_still_grants_its_role(tmp_path, migration):
+    # SQL trim() drops spaces only; Python's strip() (the caller's name) any whitespace
+    engine = create_engine(f"sqlite:///{tmp_path / 'ap1-tab.db'}")
+    with engine.begin() as conn:
+        _create_tables(conn)
+        conn.execute(text("INSERT INTO team_members VALUES ('m-tab', 't1', 'user', '\tA@example.com\n', 'Admin')"))
+
+        _apply(conn, migration.upgrade)
+
+        identifiers = dict(conn.execute(text("SELECT id, member_identifier FROM team_members")).all())
+        assert identifiers['m-tab'] == ' A@example.com '  # still distinct from m-padded's entry
+        assert _override_role_ids(conn, '\tA@Example.com ') == ['role-steward', 'role-admin']

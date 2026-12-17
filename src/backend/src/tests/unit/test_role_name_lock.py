@@ -221,6 +221,64 @@ class TestBusinessRoleUsage:
         }
 
 
+class TestRenameCheckReadsTheLockedRow:
+    """The rename check compares against the row the update replaces, locked in its
+    transaction: read unlocked, a rename committed meanwhile would be written back."""
+
+    @staticmethod
+    def _locks(db_session, call):
+        from sqlalchemy import event
+
+        locks = []
+
+        def capture(state):
+            for_update = getattr(state.statement, "_for_update_arg", None)
+            if for_update is not None:
+                locks.append(for_update)
+
+        event.listen(db_session, "do_orm_execute", capture)
+        try:
+            call()
+        finally:
+            event.remove(db_session, "do_orm_execute", capture)
+        return locks
+
+    def test_business_role_update_reads_the_role_for_update(self, db_session, ontos_admin_check):
+        role = _role(db_session)
+        locks = self._locks(db_session, lambda: _call_business_update(
+            db_session, role.id, BusinessRoleUpdate(description="new"), USER, MagicMock(),
+        ))
+        assert locks and locks[0].read is False and locks[0].key_share is False
+
+    def test_app_role_update_reads_the_role_for_update(self, db_session, tmp_path):
+        from src.db_models.settings import AppRoleDb as _AppRoleDb
+
+        manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
+        role = _AppRoleDb(id=str(uuid.uuid4()), name="Locked Read", assigned_groups="[]", feature_permissions="{}")
+        db_session.add(role)
+        db_session.flush()
+
+        locks = self._locks(db_session, lambda: manager.get_app_role_for_update(role.id))
+
+        assert locks and locks[0].read is False
+        assert manager.get_app_role_for_update(str(uuid.uuid4())) is None
+
+    def test_the_route_checks_the_name_read_for_update(self, ontos_admin_check):
+        current = AppRole(id=uuid.uuid4(), name="Renamed meanwhile", assigned_groups=["g"])
+        manager = MagicMock()
+        manager.get_app_role_for_update.return_value = current
+        manager.get_app_role.return_value = AppRole(id=current.id, name="Stale", assigned_groups=["g"])
+        body = AppRole(id=current.id, name="Stale", assigned_groups=["g"])
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(settings_routes.update_role(
+                role_id=str(body.id), request=MagicMock(), background_tasks=MagicMock(), db=MagicMock(),
+                audit_manager=MagicMock(), current_user=USER, role_data=body, manager=manager,
+            ))
+        # "Stale" is a rename of the locked row's name, refused for a non-admin
+        assert exc_info.value.status_code == 403
+        manager.update_app_role.assert_not_called()
+
+
 class TestAppRoleNameLock:
 
     def _role(self, name="Steward"):
@@ -237,7 +295,7 @@ class TestAppRoleNameLock:
 
     def _manager(self, current: AppRole):
         manager = MagicMock()
-        manager.get_app_role.return_value = current
+        manager.get_app_role_for_update.return_value = current
         manager.update_app_role.side_effect = lambda role_id, data, **_: data
         return manager
 

@@ -12,7 +12,8 @@ role is deleted) and drops the name column.
 Names are matched to roles exactly, after trimming, as the resolver read them. A name
 that matches no role leaves the override empty and is logged; the resolver already
 ignored such names. Member identifiers are trimmed too. One whose trimmed form is
-already another entry of the same team stays as is and is logged; the resolver finds
+already another entry of the same team stays padded (tabs and newlines in the padding
+become spaces) and is logged; the resolver finds
 override entries through ``lower(trim(member_identifier))`` (indexed), so such an entry
 still grants its role, as when the resolver read whole teams and trimmed them.
 Downgrade writes the current role names back; it doesn't restore the padding.
@@ -93,6 +94,14 @@ def _trim_member_identifiers(conn) -> None:
                 "Team %s member %s: identifier '%s' kept as is; trimmed, it would duplicate another "
                 "entry of the team. Review the team's entries.", team_id, member_id, identifier,
             )
+            spaced = _spaces_for_padding(identifier, clean)
+            if spaced != identifier:
+                # The lookup trims spaces only (SQL trim()), the caller's name any
+                # whitespace (str.strip()): padding of tabs or newlines becomes spaces
+                conn.execute(
+                    sa.text("UPDATE team_members SET member_identifier = :identifier WHERE id = :id"),
+                    {'identifier': spaced, 'id': member_id},
+                )
             continue
         conn.execute(
             sa.text("UPDATE team_members SET member_identifier = :identifier WHERE id = :id"),
@@ -101,6 +110,13 @@ def _trim_member_identifiers(conn) -> None:
         trimmed += 1
     if trimmed:
         logger.info("Trimmed surrounding whitespace from %s team member identifier(s)", trimmed)
+
+
+def _spaces_for_padding(identifier: str, clean: str) -> str:
+    """``identifier`` with its leading and trailing whitespace turned into as many spaces."""
+    lead = len(identifier) - len(identifier.lstrip())
+    trail = len(identifier) - len(identifier.rstrip())
+    return " " * lead + clean + " " * trail
 
 
 def downgrade() -> None:

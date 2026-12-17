@@ -2488,6 +2488,24 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._db.rollback()
             return None
 
+    def get_app_role_for_update(self, role_id: str) -> Optional[AppRole]:
+        """The role, its row locked (SELECT ... FOR UPDATE) until ``update_app_role`` commits.
+
+        The update route checks the rename lock against this name: read unlocked, a
+        concurrent rename could commit in between, and the check would compare
+        against a stale name and let the update write the old one back.
+        """
+        from src.db_models.settings import AppRoleDb
+
+        role_db = (
+            self._db.query(AppRoleDb)
+            .filter(AppRoleDb.id == role_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+        return self._map_db_to_api(role_db) if role_db else None
+
     def get_app_role_by_name(self, role_name: str) -> Optional[AppRole]:
         """Retrieves a specific application role by name."""
         try:

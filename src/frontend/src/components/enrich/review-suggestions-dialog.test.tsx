@@ -58,7 +58,7 @@ describe('ReviewSuggestionsDialog', () => {
         liveSuggestions={[
           { id: 'l1', runId: 'r1', concept: 'Customer', target: 'main.crm.customers', reason: 'semantic', confidence: 0.9 },
         ]}
-        onAcceptAndApplyAll={vi.fn()}
+        onAcceptAndApply={vi.fn()}
       />,
     )
     expect(screen.getByText('Customer')).toBeInTheDocument()

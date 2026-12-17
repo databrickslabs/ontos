@@ -275,16 +275,37 @@ class OdcsUpgradeVersionTakenError(CodedValueError):
 
 
 class OdcsUpgradeInvalidError(CodedValueError):
-    """An upgrade whose new draft wouldn't validate against the target's schema."""
+    """An upgrade whose new draft has schema errors of the target version that
+    the source's own document doesn't have: the upgrade would introduce them."""
 
     code = 'odcs_upgrade_invalid'
 
     def __init__(self, target_version: str, errors: List[str]):
         super().__init__(
-            f"The contract upgraded to ODCS {target_version} doesn't validate against "
-            f"its schema ({len(errors)} errors). First: {errors[0]}",
+            f"The contract upgraded to ODCS {target_version} has {len(errors)} schema "
+            f"errors its current document doesn't have. First: {errors[0]}",
             targetVersion=target_version, count=len(errors), firstError=errors[0],
         )
+
+
+#: The warning of an upgrade whose source document already had schema errors
+#: that its new draft keeps (they don't refuse the upgrade).
+ODCS_UPGRADE_PREEXISTING_ERRORS = 'odcs_upgrade_preexisting_errors'
+
+
+def _preexisting_errors_warning(
+        target_version: str, current_version: Optional[str], errors: List[str]) -> Dict[str, Any]:
+    params = {
+        'targetVersion': target_version, 'currentVersion': current_version or '',
+        'count': len(errors), 'firstError': errors[0],
+    }
+    return {
+        'code': ODCS_UPGRADE_PREEXISTING_ERRORS,
+        'message': (
+            f"The contract already had {len(errors)} schema errors, which the "
+            f"ODCS {target_version} draft keeps. First: {errors[0]}"),
+        'params': params,
+    }
 
 
 def _note_unexported_features(item, document: Dict[str, Any], api_version: Optional[str]) -> None:
@@ -5431,6 +5452,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 db, contract, current_status, new_status, current_user, deprecation,
             )
         
+        was_personal_draft = self._is_personal_draft(contract)
         try:
             lifecycle_changes = apply_lifecycle_fields(
                 contract, 'data_contract', current_status, new_status, deprecation
@@ -5447,6 +5469,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             )
             db.commit()
             db.refresh(updated)
+            # A personal draft promoted by the move: delivered now (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                updated, was_personal_draft, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
 
             # Keep the search index in lockstep with the status mutation so
             # list_data_contracts / search_data_contracts can't return the stale
@@ -6329,6 +6356,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         current_user: Optional[str] = None,
         version_bump: str = 'minor',
         new_version: Optional[str] = None,
+        warnings: Optional[List[Dict[str, Any]]] = None,
     ) -> DataContractDb:
         """Upgrade a contract to a newer ODCS apiVersion as a NEW draft version.
 
@@ -6336,21 +6364,27 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         version_family_id, parent_contract_id = source, first stage) on the new
         apiVersion. Library rules with a v3.0.x name are stored as the new
         version's metrics (``nullCheck`` -> ``nullValues`` ...); nothing else
-        changes. The upgrade is refused, with nothing stored, when the new draft
-        doesn't export as a valid document of the target version. It is one
-        commit, and the new draft follows the usual review lifecycle.
+        changes. The new draft's export is checked against the target's schema
+        and compared with the source's export checked against its own: the
+        upgrade is refused, with nothing stored, only when the draft has errors
+        the source didn't have. Errors the source already had are kept and
+        reported as a warning. It is one commit, and the new draft follows the
+        usual review lifecycle.
 
         Args:
             target_api_version: apiVersion to upgrade to (must be supported and
                 strictly newer than the source's current apiVersion).
             version_bump: semver bump when ``new_version`` is not supplied.
             new_version: explicit new semantic version (overrides ``version_bump``).
+            warnings: when given, gets the upgrade's coded warnings
+                (``{code, message, params}``), e.g. ``odcs_upgrade_preexisting_errors``.
 
         Raises:
             ContractNotFoundError: no contract has ``contract_id``.
             OdcsVersionUnsupportedError / OdcsUpgradeNotNewerError: a target
                 Ontos doesn't support, or one that isn't newer.
-            OdcsUpgradeInvalidError: the new draft fails the target's schema.
+            OdcsUpgradeInvalidError: the new draft has schema errors the
+                source's document doesn't have.
             OdcsUpgradeVersionTakenError: ``new_version`` exists in the family.
             InvalidVersionFormatError: ``new_version`` isn't X.Y.Z.
         """
@@ -6391,10 +6425,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         summary = change_summary or f"Upgrade ODCS {source.api_version} -> {target_api_version}"
 
+        from src.common.odcs_validation import get_odcs_validation_issues, issues_not_in
+        # The errors the source's document already has, against its own schema
+        source_issues = get_odcs_validation_issues(
+            self.build_odcs_from_db(source, db, for_export=True),
+            api_version=source.api_version)
+
         # One transaction: the clone (all nested entities) on the new apiVersion,
         # its library rules renamed to the new version's metrics, and the check
-        # that it exports as a valid document of that version. Nothing is stored
-        # when the check fails.
+        # that its export has no errors of that version the source didn't have.
+        # Nothing is stored when the check fails.
         try:
             new_contract = self.clone_contract_for_new_version(
                 db=db,
@@ -6410,11 +6450,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.flush()
             db.expire(new_contract)
 
-            from src.common.odcs_validation import get_odcs_validation_errors
             exported = self.build_odcs_from_db(new_contract, db, for_export=True)
-            errors = get_odcs_validation_errors(exported, api_version=target_api_version)
-            if errors:
-                raise OdcsUpgradeInvalidError(target_api_version, errors)
+            introduced, kept = issues_not_in(
+                get_odcs_validation_issues(exported, api_version=target_api_version),
+                source_issues)
+            if introduced:
+                raise OdcsUpgradeInvalidError(target_api_version, introduced)
+            if kept and warnings is not None:
+                warnings.append(_preexisting_errors_warning(
+                    target_api_version, source.api_version, kept))
             db.commit()
         except Exception:
             db.rollback()
@@ -6494,7 +6538,12 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # Verify it's actually a personal draft
         if draft.draft_owner_id is None:
             raise ValueError("This contract is not a personal draft")
+
+        # Only in the first stage of its lifecycle: a stamp left on a contract that
+        # moved on (proposed, active, ...) is no personal draft (#2002)
+        self._require_personal_draft_stage(db, draft, 'commit')
         
+        was_personal_draft = self._is_personal_draft(draft)
         try:
             # Update version and promote to team visibility
             draft.version = new_version
@@ -6507,6 +6556,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.refresh(draft)
             
             logger.info(f"Personal draft {draft_id} committed as version {new_version} by {current_user}")
+            # Shared now: delivered (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                draft, was_personal_draft, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
         except Exception as e:
             db.rollback()
             logger.error(f"Error committing personal draft {draft_id}: {e}", exc_info=True)
@@ -6635,6 +6689,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # Verify it's actually a personal draft
         if draft.draft_owner_id is None:
             raise ValueError("This contract is not a personal draft")
+
+        # Only in the first stage of its lifecycle: a stamp left on a contract that
+        # moved on (proposed, active, ...) is no personal draft (#2002)
+        self._require_personal_draft_stage(db, draft, 'discard')
         
         try:
             # What the draft stores in the polymorphic tables (comments, tags,
@@ -8294,6 +8352,28 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return not is_admin_only_status(contract) and is_visible_consumer(contract)
 
     @staticmethod
+    def personal_draft_owner(contract, db=None) -> Optional[str]:
+        """The owner of ``contract`` as a personal draft: its ``draft_owner_id`` in the
+        first stage of its lifecycle, else None. A stamp left on a contract that moved
+        on is not shown, so a reader doesn't get its owner's email and the UI doesn't
+        offer Commit / Discard (#2002)."""
+        owner = getattr(contract, 'draft_owner_id', None)
+        if owner and lifecycle_service.first_stage_of_row(contract, 'data_contract', db=db):
+            return owner
+        return None
+
+    @staticmethod
+    def _require_personal_draft_stage(db, contract, action: str) -> None:
+        from src.common.api_errors import PersonalDraftNotInDraftError
+
+        if not lifecycle_service.first_stage_of_row(contract, 'data_contract', db=db):
+            raise PersonalDraftNotInDraftError(
+                f"Only a personal draft in the draft stage can be "
+                f"{'committed' if action == 'commit' else 'discarded'}; this contract "
+                f"is '{contract.status}'.",
+                action=action, status=contract.status,
+            )
+
     def _creator_reads(contract, identities: Set[str]) -> bool:
         """Whether the caller created ``contract`` and it has no owning team.
 
@@ -8736,7 +8816,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 version_family_id=family_id,
                 base_name=getattr(c, "base_name", None),
                 change_summary=getattr(c, "change_summary", None),
-                draft_owner_id=getattr(c, "draft_owner_id", None),
+                draft_owner_id=self.personal_draft_owner(c, db=db),
                 version_count=version_count,
                 schemaObjectCount=schema_counts.get(c.id, 0),
                 publication_scope=getattr(c, "publication_scope", None) or "none",
@@ -9120,6 +9200,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             qualityRules=quality_rules,
             created=db_contract.created_at.isoformat() if db_contract.created_at else None,
             updated=db_contract.updated_at.isoformat() if db_contract.updated_at else None,
+            # Version lineage and the personal draft's owner (#2002): the details
+            # page shows Commit / Discard and the parent link from these
+            parentContractId=getattr(db_contract, "parent_contract_id", None),
+            versionFamilyId=getattr(db_contract, "version_family_id", None),
+            baseName=getattr(db_contract, "base_name", None),
+            changeSummary=getattr(db_contract, "change_summary", None),
+            draftOwnerId=self.personal_draft_owner(db_contract),
             publication_scope=getattr(db_contract, "publication_scope", None) or "none",
             published_at=db_contract.published_at.isoformat() if getattr(db_contract, "published_at", None) else None,
             published_by=db_contract.published_by,

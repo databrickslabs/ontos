@@ -11,6 +11,8 @@ from .data_products import DataProductFileModel
 from .data_domains import DataDomainFileModel
 from .roles import RoleFileModel
 from .tags import TagFileModel
+from .access_policies import AccessPolicyReleaseFileModel
+from . import fetchers  # noqa: F401  (registers the record fetchers)
 
 __all__ = [
     'FileModel',
@@ -20,5 +22,6 @@ __all__ = [
     'DataDomainFileModel',
     'RoleFileModel',
     'TagFileModel',
+    'AccessPolicyReleaseFileModel',
 ]
 

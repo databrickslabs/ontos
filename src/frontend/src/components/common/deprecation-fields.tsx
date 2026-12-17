@@ -1,8 +1,8 @@
 /**
  * Deprecation details asked for when a data product or data contract is
  * moved to `deprecated`: a required reason, an optional sunset date and an
- * optional replacement of the same type (not deprecated or retired, not the
- * entity itself).
+ * optional replacement of the same type (approved or active, not the entity
+ * itself).
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -19,6 +19,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useApi } from '@/hooks/use-api';
 import { SkeletonLine } from '@/components/common/list-view-skeleton';
+import { replacementCandidates } from '@/lib/replacement-candidates';
 
 export interface DeprecationValues {
   deprecationReason: string;
@@ -64,6 +65,7 @@ interface Candidate {
   name?: string;
   version?: string;
   status?: string;
+  status_category?: string | null;
 }
 
 interface DeprecationFieldsProps {
@@ -106,15 +108,13 @@ export default function DeprecationFields({
       const byId = new Map<string, Candidate>();
       for (const res of responses) {
         for (const c of Array.isArray(res.data) ? res.data : []) {
-          if (
-            c.id !== entityId
-            && !['deprecated', 'retired'].includes((c.status || '').toLowerCase())
-          ) {
-            byId.set(c.id, c);
-          }
+          // The same entity from both endpoints: keep the row that has its
+          // Stage Category, so a custom active stage isn't dropped
+          const seen = byId.get(c.id);
+          if (!seen || (seen.status_category == null && c.status_category != null)) byId.set(c.id, c);
         }
       }
-      setCandidates([...byId.values()]);
+      setCandidates(replacementCandidates([...byId.values()], entityId));
     }).catch(() => {
       // A failed list still lets the user pick "No replacement"
       if (!cancelled) setCandidates([]);

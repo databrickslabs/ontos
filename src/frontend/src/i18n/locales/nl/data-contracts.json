@@ -379,6 +379,12 @@
       "addServer": "Server toevoegen",
       "noServers": "Geen serverconfiguraties gedefinieerd."
     },
+    "context": {
+      "edit": "Context bewerken",
+      "none": "Geen context gedefinieerd.",
+      "noAnswer": "Geen antwoord vastgelegd.",
+      "notExported": "Wordt bij het contract bewaard, maar de ODCS {{apiVersion}}-export laat het weg. Upgrade het contract naar {{version}} om het te exporteren."
+    },
     "accessControl": {
       "classification": "Classificatie",
       "containsPii": "Bevat PII"
@@ -575,315 +581,6 @@
     "continueEditing": "Doorgaan met bewerken",
     "discardChanges": "Wijzigingen verwerpen"
   },
-  "wizard": {
-    "title": "Datacontract-wizard",
-    "titleWithName": "Datacontract-wizard: {{name}}",
-    "description": "Bouw een contract stapsgewijs op volgens ODCS v3.1.0",
-    "progress": {
-      "step": "Stap {{step}} van {{total}}",
-      "percentComplete": "{{percent}}% voltooid"
-    },
-    "steps": {
-      "fundamentals": {
-        "tab": "Basisgegevens",
-        "title": "Contractbasisgegevens",
-        "descriptionSection": "Contractbeschrijving"
-      },
-      "schema": {
-        "tab": "Schema",
-        "title": "Dataschemadefinitie",
-        "subtitle": "Definieer uw datastructuur",
-        "subtitleHint": "Voeg schema-objecten toe die tabellen, views of data-assets vertegenwoordigen",
-        "emptyTitle": "Nog geen schema-objecten gedefinieerd",
-        "emptyHint": "Begin met het toevoegen van een schema-object of leid af uit een bestaande asset",
-        "objectLabel": "Schema-object {{index}}",
-        "noColumns": "Geen kolommen gedefinieerd"
-      },
-      "quality": {
-        "tab": "Kwaliteit",
-        "title": "Datakwaliteit en validatie",
-        "frameworkTitle": "ODCS-kwaliteitsframework",
-        "frameworkHint": "Definieer kwaliteitsregels met behulp van ODCS v3.1.0-dimensies en -types",
-        "emptyTitle": "Nog geen kwaliteitsregels gedefinieerd",
-        "emptyHint": "Begin met het toevoegen van kwaliteitsregels om de data-integriteit te waarborgen",
-        "ruleLabel": "Kwaliteitsregel {{index}}"
-      },
-      "team": {
-        "tab": "Team en rollen",
-        "title": "Team en toegangscontrole",
-        "teamMembers": "Teamleden",
-        "dataStewards": "Data stewards",
-        "ownerBadge": "Eigenaar",
-        "dataConsumers": "Dataconsumenten",
-        "consumersPlaceholder": "consumer-team@company.com",
-        "consumersHint": "Belanghebbenden die deze data zullen consumeren.",
-        "subjectMatterExperts": "Materiedeskundigen",
-        "smePlaceholder": "expert@company.com",
-        "smeHint": "Domeindeskundigen voor businesscontext en validatie.",
-        "accessControl": "Toegangscontrole en machtigingen",
-        "readAccess": "Leestoegang",
-        "readGroupsPlaceholder": "data-consumers-group",
-        "readGroupsAria": "Groepen met leestoegang",
-        "writeAccess": "Schrijftoegang",
-        "writeGroupsPlaceholder": "data-engineers-group",
-        "writeGroupsAria": "Groepen met schrijftoegang",
-        "adminAccess": "Beheerderstoegang",
-        "securityClassifications": "Beveiligingsclassificaties",
-        "containsPii": "Bevat PII (persoonlijk identificeerbare informatie)",
-        "requiresEncryption": "Vereist versleuteling in rust",
-        "regulatoryCompliance": "Onderworpen aan wettelijke naleving (GDPR, HIPAA, enz.)",
-        "supportChannels": "Ondersteunings- en communicatiekanalen"
-      },
-      "sla": {
-        "tab": "SLA en infrastructuur",
-        "title": "Service level agreement en infrastructuur",
-        "slaSection": "Service level agreement",
-        "availabilityRequirements": "Beschikbaarheidsvereisten",
-        "performanceRequirements": "Prestatievereisten",
-        "supportResponseTimes": "Responstijden ondersteuning",
-        "serverConfig": "ODCS-serverconfiguratie",
-        "emptyServersTitle": "Nog geen servers geconfigureerd",
-        "emptyServersHint": "Voeg serverconfiguraties toe om databronnen te definiëren",
-        "serverLabel": "Server {{index}}",
-        "infrastructureManagement": "Infrastructuurbeheer",
-        "backupRecovery": "Back-up en herstel",
-        "costPricing": "Kosten en prijzen"
-      }
-    },
-    "actions": {
-      "inferFromAsset": "Afleiden uit asset",
-      "addSchemaObject": "Schema-object toevoegen",
-      "removeObject": "Object verwijderen",
-      "addColumn": "Kolom toevoegen",
-      "addQualityRule": "Kwaliteitsregel toevoegen",
-      "removeRule": "Regel verwijderen",
-      "add": "+ Toevoegen",
-      "addServer": "Server toevoegen",
-      "saveDraft": "Concept opslaan",
-      "saveContract": "Contract opslaan"
-    },
-    "validation": {
-      "title": "Validatiefout",
-      "nameRequired": "Contractnaam is vereist",
-      "versionRequired": "Versie is vereist",
-      "statusRequired": "Status is vereist",
-      "nameRequiredDraft": "Contractnaam is vereist om een concept op te slaan",
-      "versionRequiredDraft": "Versie is vereist om een concept op te slaan",
-      "statusRequiredDraft": "Status is vereist om een concept op te slaan"
-    },
-    "toast": {
-      "domainError": {
-        "title": "Domeinfout",
-        "description": "Het geselecteerde domein is niet langer beschikbaar. Selecteer een ander domein."
-      },
-      "domainsUpdated": {
-        "title": "Domeinen bijgewerkt",
-        "description": "Beschikbare domeinen zijn vernieuwd. Selecteer opnieuw een domein."
-      },
-      "schemaInferred": {
-        "title": "Schema succesvol afgeleid",
-        "description_one": "{{count}} schema toegevoegd met {{columnCount}} kolommen",
-        "description_other": "{{count}} schema's toegevoegd met {{columnCount}} kolommen"
-      },
-      "submissionError": {
-        "title": "Indieningsfout",
-        "description": "Opslaan van contract mislukt. Probeer het opnieuw."
-      },
-      "saveError": {
-        "title": "Fout bij opslaan",
-        "description": "Opslaan van concept mislukt. Probeer het opnieuw."
-      }
-    },
-    "fields": {
-      "contractName": "Contractnaam *",
-      "contractNamePlaceholder": "bijv. Customer Data Contract",
-      "version": "Versie *",
-      "versionPlaceholder": "bijv. v1.0",
-      "status": "Status *",
-      "contractOwner": "Contracteigenaar",
-      "contractOwnerPlaceholder": "bijv. data-team@company.com",
-      "domains": "Domeinen",
-      "domainsPlaceholder": "Selecteer datadomeinen",
-      "tenant": "Tenant",
-      "tenantPlaceholder": "bijv. production, staging",
-      "dataProduct": "Dataproduct",
-      "dataProductPlaceholder": "Naam van gekoppeld dataproduct",
-      "usage": "Gebruik",
-      "usagePlaceholder": "Beschrijf hoe deze data moet worden gebruikt...",
-      "purpose": "Doel",
-      "purposePlaceholder": "Beschrijf het zakelijke doel en de doelstellingen...",
-      "limitations": "Beperkingen",
-      "limitationsPlaceholder": "Beschrijf eventuele beperkingen of restricties...",
-      "businessConceptsHint": "Koppel businessconcepten aan dit datacontract voor betere vindbaarheid en context",
-      "logicalName": "Logische naam *",
-      "logicalNamePlaceholder": "bijv. customers, orders",
-      "physicalName": "Fysieke naam (optioneel)",
-      "physicalNamePlaceholder": "bijv. catalog.schema.table_name",
-      "businessNameOdcs": "Businessnaam (ODCS)",
-      "businessNamePlaceholder": "Businessvriendelijke naam",
-      "physicalTypeOdcs": "Fysiek type (ODCS)",
-      "selectPhysicalType": "Selecteer fysiek type",
-      "schemaDescriptionOdcs": "Schemabeschrijving (ODCS)",
-      "schemaDescriptionPlaceholder": "Beschrijf dit schema-object...",
-      "dataGranularityOdcs": "Beschrijving datagranulariteit (ODCS)",
-      "dataGranularityPlaceholder": "bijv. Eén rij per klant per dag",
-      "columnsCount": "Kolommen ({{count}})",
-      "columnName": "Kolomnaam *",
-      "columnNamePlaceholder": "column_name",
-      "physicalTypeShort": "Fysiek type",
-      "columnPhysicalTypePlaceholder": "bijv. VARCHAR(255), BIGINT",
-      "logicalType": "Logisch type *",
-      "columnDescription": "Beschrijving",
-      "columnDescriptionPlaceholder": "Kolombeschrijving...",
-      "required": "Vereist",
-      "unique": "Uniek",
-      "primaryKey": "Primary key",
-      "advanced": "Geavanceerd",
-      "classification": "Classificatie",
-      "classificationPlaceholder": "confidential, pii, internal",
-      "partition": "Partitie",
-      "partitionKey": "Partitiesleutel",
-      "examples": "Voorbeelden (door komma's gescheiden)",
-      "examplesPlaceholder": "123, 456, 789",
-      "encryptedNameOdcs": "Versleutelde naam (ODCS)",
-      "encryptedNamePlaceholder": "Versleutelde veldnaam",
-      "criticalDataElement": "Critical data element",
-      "isCriticalDataElement": "Is critical data element",
-      "transformLogicOdcs": "Transformatielogica (ODCS)",
-      "transformLogicPlaceholder": "Transformatie-SQL of -logica",
-      "transformSourceObjectsOdcs": "Transformatiebronobjecten (ODCS)",
-      "transformSourceObjectsPlaceholder": "Verwijzingen naar brontabellen/-kolommen",
-      "ruleName": "Regelnaam *",
-      "ruleNamePlaceholder": "bijv. E-mailformaatvalidatie",
-      "qualityDimension": "Kwaliteitsdimensie *",
-      "selectDimension": "Selecteer dimensie",
-      "ruleType": "Regeltype *",
-      "severity": "Ernst *",
-      "businessImpact": "Business impact *",
-      "selectImpact": "Selecteer impact",
-      "description": "Beschrijving",
-      "ruleDescriptionPlaceholder": "Beschrijf de kwaliteitsregel...",
-      "libraryRule": "Bibliotheekregel *",
-      "libraryRulePlaceholder": "bijv. not_null, unique, range_check",
-      "libraryRuleHint": "Naam of identifier van een in de bibliotheek gedefinieerde regel",
-      "sqlQuery": "SQL-query *",
-      "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE condition...",
-      "sqlQueryHint": "SQL-query moet een numeriek resultaat teruggeven voor validatie",
-      "engine": "Engine *",
-      "enginePlaceholder": "bijv. great_expectations, deequ, pydantic",
-      "engineHint": "Naam van aangepaste kwaliteitsengine of -framework",
-      "implementation": "Implementatie",
-      "implementationPlaceholder": "Implementatiedetails (JSON-config, code, enz.)",
-      "implementationHint": "Engine-specifieke implementatieconfiguratie of -code",
-      "validationCriteria": "Validatiecriteria (optioneel)",
-      "mustBe": "Moet zijn",
-      "mustBePlaceholder": "Verwachte waarde",
-      "mustNotBe": "Mag niet zijn",
-      "mustNotBePlaceholder": "Verboden waarde",
-      "mustBeGt": "Moet groter zijn dan",
-      "mustBeGtPlaceholder": "Minimumwaarde",
-      "mustBeLt": "Moet kleiner zijn dan",
-      "mustBeLtPlaceholder": "Maximumwaarde",
-      "rangeMin": "Bereik min.",
-      "rangeMinPlaceholder": "Bereikminimum",
-      "rangeMax": "Bereik max.",
-      "rangeMaxPlaceholder": "Bereikmaximum",
-      "dataClassification": "Dataclassificatie",
-      "selectClassification": "Selecteer classificatie",
-      "primarySupportEmail": "Primair ondersteuningse-mailadres",
-      "primarySupportEmailPlaceholder": "data-support@company.com",
-      "slackChannel": "Slack-kanaal",
-      "slackChannelPlaceholder": "#data-contracts-support",
-      "documentationUrl": "Documentatie-URL",
-      "documentationUrlPlaceholder": "https://company.com/data-docs",
-      "uptimeTarget": "Uptime-doel",
-      "maxDowntime": "Maximale downtime per maand",
-      "queryResponseTime": "Queryresponstijd (P95)",
-      "dataFreshness": "Data-actualiteit",
-      "criticalIssues": "Kritieke problemen",
-      "standardIssues": "Standaardproblemen",
-      "serverIdentifier": "Server-identifier *",
-      "serverIdentifierPlaceholder": "bijv. production-db, analytics-warehouse",
-      "serverType": "Servertype *",
-      "selectServerType": "Selecteer servertype",
-      "environment": "Omgeving *",
-      "selectEnvironment": "Selecteer omgeving",
-      "serverDescriptionPlaceholder": "Beschrijf deze server...",
-      "host": "Host",
-      "hostPlaceholder": "server.example.com",
-      "database": "Database",
-      "databasePlaceholder": "database_name",
-      "apiLocation": "API-locatie",
-      "apiLocationPlaceholder": "https://api.example.com/v1",
-      "s3Location": "S3-locatie",
-      "s3LocationPlaceholder": "s3://bucket-name/path/*.json",
-      "backupFrequency": "Back-upfrequentie",
-      "selectFrequency": "Selecteer frequentie",
-      "retentionPeriod": "Bewaartermijn",
-      "pricingModel": "Prijsmodel",
-      "selectPricingModel": "Selecteer prijsmodel",
-      "costCenter": "Kostenplaats / budgetcode",
-      "costCenterPlaceholder": "DEPT-DATA-001"
-    },
-    "constraints": {
-      "string": "Stringbeperkingen",
-      "minLength": "Min. lengte",
-      "maxLength": "Max. lengte",
-      "pattern": "Patroon (Regex)",
-      "number": "Getalbeperkingen",
-      "minimum": "Minimum",
-      "maximum": "Maximum",
-      "multipleOf": "Veelvoud van",
-      "precision": "Precisie",
-      "integer": "Integer-beperkingen",
-      "date": "Datumbeperkingen",
-      "format": "Formaat",
-      "dateFormats": {
-        "dateYmd": "JJJJ-MM-DD",
-        "iso8601": "ISO 8601",
-        "timeHms": "UU:MM:SS",
-        "unixTimestamp": "Unix-timestamp"
-      },
-      "timezone": "Tijdzone",
-      "timezonePlaceholder": "UTC, America/New_York",
-      "customFormat": "Aangepast formaat",
-      "customFormatPlaceholder": "%Y-%m-%d %H:%M:%S",
-      "array": "Arraybeperkingen",
-      "itemType": "Itemtype",
-      "selectItemType": "Selecteer itemtype",
-      "minItems": "Min. items",
-      "maxItems": "Max. items"
-    },
-    "classifications": {
-      "public": "Openbaar",
-      "internal": "Intern",
-      "confidential": "Vertrouwelijk",
-      "restricted": "Beperkt"
-    },
-    "units": {
-      "percentAvailability": "% beschikbaarheid",
-      "minutes": "minuten",
-      "ms": "ms",
-      "seconds": "seconden",
-      "hours": "uren",
-      "days": "dagen",
-      "months": "maanden",
-      "years": "jaren"
-    },
-    "frequencies": {
-      "realtime": "Real-time",
-      "hourly": "Elk uur",
-      "daily": "Dagelijks",
-      "weekly": "Wekelijks"
-    },
-    "pricingModels": {
-      "free": "Gratis",
-      "perQuery": "Per query",
-      "perUser": "Per gebruiker",
-      "perGb": "Per GB",
-      "monthly": "Maandelijks abonnement"
-    }
-  },
   "schema": {
     "addTitle": "Nieuw schema toevoegen",
     "editTitle": "Schema bewerken",
@@ -1028,7 +725,8 @@
     },
     "toast": {
       "validationError": "Validatiefout",
-      "columnNameRequired": "Kolomnaam is vereist"
+      "columnNameRequired": "Kolomnaam is vereist",
+      "vectorDimensionsRequired": "Een vectorkolom heeft zijn dimensies nodig: een geheel getal groter dan 0"
     },
     "empty": "Nog geen kolommen toegevoegd. Voeg hierboven minimaal één kolom toe.",
     "emptyReadOnly": "Geen kolommen gedefinieerd."
@@ -1285,7 +983,8 @@
     "contractSuffix": ", contract {{id}}",
     "working": "Bezig…",
     "errors": {
-      "createFailed": "Aanmaken mislukt"
+      "createFailed": "Aanmaken mislukt",
+      "bootstrapFailed": "Standaardcatalogus en -schema konden niet worden geladen"
     }
   },
   "versioning": {
@@ -1409,7 +1108,11 @@
     "summaryPlaceholder": "Beschrijf wat er in deze versie is veranderd...",
     "summaryHint": "Deze samenvatting helpt uw team te begrijpen wat er is veranderd.",
     "committing": "Vastleggen...",
-    "commitVersionButton": "Versie {{version}} vastleggen"
+    "commitVersionButton": "Versie {{version}} vastleggen",
+    "errors": {
+      "newVersionRequired": "Er is een versie vereist om het concept te committen.",
+      "changeSummaryRequired": "Er is een samenvatting van de wijzigingen vereist om het concept te committen."
+    }
   },
   "diff": {
     "analyzeError": "Analyseren van contractwijzigingen mislukt",
@@ -1632,5 +1335,70 @@
     "currentDeliverables": "Huidige deliverables: {{total}} ({{available}} beschikbaar om te koppelen)",
     "linking": "Koppelen...",
     "linkButton": "Koppelen aan product"
+  },
+  "context": {
+    "title": "Context — AI- / semantische richtlijnen",
+    "hint": "ODCS v3.2.0-context: instructies, geverifieerde vragen en antwoorden en beperkingen voor LLM's en BI-tools.",
+    "instructions": "Instructies",
+    "instructionsPlaceholder": "Richtlijnen voor afnemers / AI-agents die dit contract gebruiken...",
+    "verifiedStatements": "Geverifieerde uitspraken (vragen en antwoorden)",
+    "addVerifiedStatement": "Geverifieerde uitspraak toevoegen",
+    "question": "Vraag",
+    "answer": "Antwoord",
+    "constraints": "Beperkingen",
+    "constraint": "Beperking",
+    "addConstraint": "Beperking toevoegen",
+    "constraintPlaceholder": "bijv. Niet koppelen aan marketing_events",
+    "add": "Toevoegen",
+    "remove": "Verwijderen"
+  },
+  "contextDialog": {
+    "title": "Context bewerken",
+    "save": "Opslaan",
+    "saving": "Opslaan...",
+    "cancel": "Annuleren"
+  },
+  "upgradeDialog": {
+    "title": "ODCS-versie upgraden",
+    "description": "Maakt een nieuwe conceptversie van <name>{{name}}</name> op een nieuwere ODCS-standaard. Het concept doorloopt het gebruikelijke reviewproces; het bestaande contract verandert niet.",
+    "current": "Huidig",
+    "target": "Doel",
+    "unknown": "onbekend",
+    "upToDateTitle": "Al bijgewerkt",
+    "upToDate": "Dit contract gebruikt al de nieuwste ondersteunde ODCS-versie.",
+    "targetLabel": "Doel-ODCS-versie",
+    "selectVersion": "Versie selecteren",
+    "latest": "{{version}} (nieuwste)",
+    "bumpLabel": "Versieverhoging",
+    "bump": {
+      "major": "Major",
+      "minor": "Minor",
+      "patch": "Patch"
+    },
+    "summaryLabel": "Samenvatting van wijzigingen (optioneel)",
+    "summaryPlaceholder": "Upgrade naar ODCS {{version}}...",
+    "errorTitle": "Fout",
+    "cancel": "Annuleren",
+    "submit": "Geüpgraded concept maken",
+    "submitting": "Bezig met upgraden...",
+    "successTitle": "Contract geüpgraded",
+    "successDescription": "Nieuw concept ({{version}}) gemaakt op ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "Het contract kon niet worden geüpgraded.",
+      "contract_not_found": "Het contract bestaat niet meer.",
+      "odcs_version_unsupported": "Ontos ondersteunt ODCS {{targetVersion}} niet (ondersteund: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} is niet nieuwer dan versie {{currentVersion}} van het contract (mogelijke doelen: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Selecteer een doel-ODCS-versie.",
+      "odcs_upgrade_invalid_one": "Er is niets gemaakt: de upgrade naar ODCS {{targetVersion}} zou {{count}} schemafout toevoegen die het huidige document van het contract niet heeft. De fout: {{firstError}}",
+      "odcs_upgrade_invalid_other": "Er is niets gemaakt: de upgrade naar ODCS {{targetVersion}} zou {{count}} schemafouten toevoegen die het huidige document van het contract niet heeft. Eerste: {{firstError}}",
+      "invalid_version_format": "De nieuwe versie {{version}} moet de vorm X.Y.Z hebben.",
+      "odcs_upgrade_version_taken": "Versie {{version}} bestaat al voor dit contract."
+    },
+    "warningTitle": "Concept gemaakt met een waarschuwing",
+    "openDraft": "Nieuw concept openen",
+    "warnings": {
+      "odcs_upgrade_preexisting_errors_one": "Het contract had al {{count}} schemafout in zijn ODCS {{currentVersion}}-document; het nieuwe ODCS {{targetVersion}}-concept behoudt die. Los die op in het concept. De fout: {{firstError}}",
+      "odcs_upgrade_preexisting_errors_other": "Het contract had al {{count}} schemafouten in zijn ODCS {{currentVersion}}-document; het nieuwe ODCS {{targetVersion}}-concept behoudt ze. Los ze op in het concept. Eerste: {{firstError}}"
+    }
   }
 }

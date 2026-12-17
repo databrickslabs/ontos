@@ -27,6 +27,7 @@ import {
   ChevronDown,
   ChevronRight,
   Upload,
+  AlertTriangle,
 } from 'lucide-react';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
@@ -34,6 +35,8 @@ interface GitFileChange {
   path: string;
   change_type: 'added' | 'modified' | 'deleted';
   diff?: string;
+  // Deleted by Sync All: no record has this file (#258)
+  orphaned?: boolean;
 }
 
 interface GitDiffData {
@@ -202,6 +205,19 @@ export function GitDiffModal({
                         )}
                         {getChangeIcon(file.change_type)}
                         <code className="text-sm flex-1 truncate">{file.path}</code>
+                        {file.orphaned && (
+                          <Badge
+                            variant="outline"
+                            className="text-xs border-amber-500 text-amber-600 dark:text-amber-400"
+                            title={t(
+                              'settings:git.diff.orphanedHint',
+                              'No record has this file any more: Sync All deleted it',
+                            )}
+                          >
+                            <AlertTriangle className="mr-1 h-3 w-3" />
+                            {t('settings:git.diff.orphaned', 'Orphaned')}
+                          </Badge>
+                        )}
                         {getChangeBadge(file.change_type)}
                       </div>
                     </CollapsibleTrigger>

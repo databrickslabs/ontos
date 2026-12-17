@@ -27,7 +27,8 @@ rendered as Ontos knows them (lower-case) unless the target's connection says ot
 names the ``SHOW USERS`` check for every user it grants to.
 
 No Direct delivery: there's no Snowflake connection in Ontos yet, so releases ship
-Indirect (Git, for the customer's CI) or Manual (runbook).
+Indirect (Git, for the customer's CI) or Manual (runbook). The runbook needs a warehouse:
+whoever runs it needs USAGE on that warehouse, besides the grant privileges on the scopes.
 """
 from __future__ import annotations
 

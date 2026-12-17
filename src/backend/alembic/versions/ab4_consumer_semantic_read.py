@@ -38,7 +38,7 @@ and a row with nothing left to grant is not reported.
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
 
 Revision ID: ab4_consumer_semantic_read
-Revises: ab2_compliance_policy_kind
+Revises: v2_access_policy_releases
 Create Date: 2026-12-12
 """
 import json
@@ -50,7 +50,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'ab4_consumer_semantic_read'
-down_revision: Union[str, None] = 'ab2_compliance_policy_kind'
+down_revision: Union[str, None] = 'v2_access_policy_releases'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

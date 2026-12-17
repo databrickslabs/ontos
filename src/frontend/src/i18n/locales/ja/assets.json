@@ -329,6 +329,7 @@
           "cancelled": "取り消し済み"
         },
         "deliveryModes": {
+          "direct": "SQL ウェアハウスで実行",
           "indirect": "Git のファイル",
           "manual": "所有者への通知"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "定義の変更を提案",
-          "description": "メトリックビューの YAML 定義を編集します。変更は配信前にレビューと承認を受けます。Ontos は Unity Catalog に適用しません。",
+          "description": "メトリクスビューの YAML 定義を編集します。変更は配信前にレビューと承認を受けます。Ontos が Unity Catalog に適用するのは、ダイレクト配信が有効な場合のみです。",
           "definition": "YAML 定義",
           "justification": "理由",
           "justificationPlaceholder": "この変更が必要な理由は?",
@@ -377,7 +378,11 @@
           "metric_view_delivery_no_recipient": "ステートメントの実行を依頼できる人がいませんでした。",
           "metric_view_delivery_failed": "変更を配信できませんでした。",
           "metric_view_linked_field_removed": "フィールド {{field}} にはコンセプトのリンク ({{links}}) があり、削除されます。",
-          "metric_view_source_not_checked": "source {{source}} の行フィルター、列マスク、ABAC ポリシーを確認できませんでした。"
+          "metric_view_source_not_checked": "source {{source}} の行フィルター、列マスク、ABAC ポリシーを確認できませんでした。",
+          "metric_view_delivery_direct_unavailable": "ダイレクト配信は利用できません。",
+          "metric_view_delivery_no_warehouse": "ダイレクト配信用の SQL ウェアハウスが設定されていません。",
+          "metric_view_delivery_statement_failed": "SQL ウェアハウスでステートメントを実行できませんでした。",
+          "metric_view_direct_not_owner": "ダイレクト配信はアプリとして実行されますが、アプリはこのメトリクスビュー ({{owner}}) の所有者でも所有グループのメンバーでもないため、ステートメントが拒否される可能性があります。"
         }
       }
     }

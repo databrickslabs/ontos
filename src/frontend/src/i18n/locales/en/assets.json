@@ -329,6 +329,7 @@
           "cancelled": "Cancelled"
         },
         "deliveryModes": {
+          "direct": "run on the SQL warehouse",
           "indirect": "files in Git",
           "manual": "notification to the owners"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "Propose a definition change",
-          "description": "Edit the YAML definition of the metric view. The change is reviewed and approved before it is delivered; Ontos does not apply it to Unity Catalog.",
+          "description": "Edit the YAML definition of the metric view. The change is reviewed and approved before it is delivered; Ontos applies it to Unity Catalog only when Direct delivery is on.",
           "definition": "YAML definition",
           "justification": "Justification",
           "justificationPlaceholder": "Why is this change needed?",
@@ -377,7 +378,11 @@
           "metric_view_delivery_no_recipient": "Nobody could be notified to run the statement.",
           "metric_view_delivery_failed": "The change could not be delivered.",
           "metric_view_linked_field_removed": "The field {{field}} has concept links ({{links}}) and is removed.",
-          "metric_view_source_not_checked": "The source {{source}} could not be checked for row filters, column masks and ABAC policies."
+          "metric_view_source_not_checked": "The source {{source}} could not be checked for row filters, column masks and ABAC policies.",
+          "metric_view_delivery_direct_unavailable": "Direct delivery is not available.",
+          "metric_view_delivery_no_warehouse": "No SQL warehouse is configured for Direct delivery.",
+          "metric_view_delivery_statement_failed": "The statement could not be run on the SQL warehouse.",
+          "metric_view_direct_not_owner": "Direct delivery runs as the app, which does not own this metric view ({{owner}}) and is not in its owning group, so the statement may be refused."
         }
       }
     }

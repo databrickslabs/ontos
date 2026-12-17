@@ -329,6 +329,7 @@
           "cancelled": "Abgebrochen"
         },
         "deliveryModes": {
+          "direct": "auf dem SQL Warehouse ausgeführt",
           "indirect": "Dateien in Git",
           "manual": "Benachrichtigung der Eigentümer"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "Änderung der Definition vorschlagen",
-          "description": "Bearbeiten Sie die YAML-Definition der Metric View. Die Änderung wird geprüft und genehmigt, bevor sie ausgeliefert wird; Ontos wendet sie nicht in Unity Catalog an.",
+          "description": "Bearbeiten Sie die YAML-Definition der Metric View. Die Änderung wird vor der Bereitstellung geprüft und genehmigt; Ontos wendet sie nur dann auf Unity Catalog an, wenn die direkte Bereitstellung aktiviert ist.",
           "definition": "YAML-Definition",
           "justification": "Begründung",
           "justificationPlaceholder": "Warum ist diese Änderung nötig?",
@@ -377,7 +378,11 @@
           "metric_view_delivery_no_recipient": "Niemand konnte benachrichtigt werden, die Anweisung auszuführen.",
           "metric_view_delivery_failed": "Die Änderung konnte nicht ausgeliefert werden.",
           "metric_view_linked_field_removed": "Das Feld {{field}} hat Konzeptverknüpfungen ({{links}}) und wird entfernt.",
-          "metric_view_source_not_checked": "Die Source {{source}} konnte nicht auf Zeilenfilter, Spaltenmasken und ABAC-Richtlinien geprüft werden."
+          "metric_view_source_not_checked": "Die Source {{source}} konnte nicht auf Zeilenfilter, Spaltenmasken und ABAC-Richtlinien geprüft werden.",
+          "metric_view_delivery_direct_unavailable": "Die direkte Bereitstellung ist nicht verfügbar.",
+          "metric_view_delivery_no_warehouse": "Für die direkte Bereitstellung ist kein SQL Warehouse konfiguriert.",
+          "metric_view_delivery_statement_failed": "Die Anweisung konnte nicht auf dem SQL Warehouse ausgeführt werden.",
+          "metric_view_direct_not_owner": "Die direkte Bereitstellung läuft als App, die diese Metric View ({{owner}}) nicht besitzt und nicht zur besitzenden Gruppe gehört; die Anweisung kann daher abgelehnt werden."
         }
       }
     }

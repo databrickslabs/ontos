@@ -329,6 +329,7 @@
           "cancelled": "Geannuleerd"
         },
         "deliveryModes": {
+          "direct": "uitgevoerd op de SQL warehouse",
           "indirect": "bestanden in Git",
           "manual": "melding aan de eigenaren"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "Een wijziging van de definitie voorstellen",
-          "description": "Bewerk de YAML-definitie van de metric view. De wijziging wordt beoordeeld en goedgekeurd voordat ze wordt geleverd; Ontos past ze niet toe in Unity Catalog.",
+          "description": "Bewerk de YAML-definitie van de metric view. De wijziging wordt beoordeeld en goedgekeurd voordat ze wordt geleverd; Ontos past ze alleen toe op Unity Catalog als directe levering aan staat.",
           "definition": "YAML-definitie",
           "justification": "Motivering",
           "justificationPlaceholder": "Waarom is deze wijziging nodig?",
@@ -377,7 +378,11 @@
           "metric_view_delivery_no_recipient": "Niemand kon worden gevraagd het statement uit te voeren.",
           "metric_view_delivery_failed": "De wijziging kon niet worden geleverd.",
           "metric_view_linked_field_removed": "Het veld {{field}} heeft conceptkoppelingen ({{links}}) en wordt verwijderd.",
-          "metric_view_source_not_checked": "De source {{source}} kon niet worden gecontroleerd op rijfilters, kolommaskers en ABAC-beleid."
+          "metric_view_source_not_checked": "De source {{source}} kon niet worden gecontroleerd op rijfilters, kolommaskers en ABAC-beleid.",
+          "metric_view_delivery_direct_unavailable": "Directe levering is niet beschikbaar.",
+          "metric_view_delivery_no_warehouse": "Er is geen SQL warehouse geconfigureerd voor directe levering.",
+          "metric_view_delivery_statement_failed": "De instructie kon niet op de SQL warehouse worden uitgevoerd.",
+          "metric_view_direct_not_owner": "Directe levering draait als de app, die deze metric view ({{owner}}) niet bezit en niet in de eigenaarsgroep zit, dus de instructie kan worden geweigerd."
         }
       }
     }

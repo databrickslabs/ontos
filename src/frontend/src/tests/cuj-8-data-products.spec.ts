@@ -72,14 +72,16 @@ test.describe('CUJ-8 — Data Products', () => {
       const rows = page.locator('table >> tbody >> tr')
       await rows.first().click()
 
-      // At least one lifecycle button should be present
+      // At least one lifecycle button should be present. Several can show at once
+      // (e.g. Certify and Publish), so assert on the first match: a bare or()
+      // locator matching two visible buttons is a strict-mode violation.
       const submitCert = page.getByRole('button', { name: /submit for certification/i })
       const certify = page.getByRole('button', { name: /^certify$/i })
       const approve = page.getByRole('button', { name: /^approve$/i })
       const publish = page.getByRole('button', { name: /^publish$/i })
 
       await expect(
-        submitCert.or(certify).or(approve).or(publish)
+        submitCert.or(certify).or(approve).or(publish).first()
       ).toBeVisible()
     })
 

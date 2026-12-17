@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Ban, ClipboardCheck, Columns3, ExternalLink, Layout, MessageSquare, Table as TableIcon, Trash2 } from 'lucide-react';
@@ -14,6 +14,7 @@ import RunStatusBadge from '@/components/metadata-generation/run-status-badge';
 import SubmitReviewDialog from '@/components/metadata-generation/submit-review-dialog';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { metagenApiErrorText, metagenProgressText, metagenRunErrorText } from '@/lib/metadata-generation-errors';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
@@ -80,8 +81,14 @@ export default function MetadataGenerationRunDetails() {
     setRun(res.data);
   }, [get, runId]);
 
+  // Only the latest suggestions request may set the list: an older one (another
+  // status filter) can finish after it
+  const suggestionsRequest = useRef(0);
+
   const fetchSuggestions = useCallback(async () => {
     if (!runId) return;
+    const request = ++suggestionsRequest.current;
+    const isLatest = () => request === suggestionsRequest.current;
     const status = statusFilter === 'all' ? '' : `&status=${statusFilter}`;
     // Page through: a large run has more suggestions than one page holds
     const all: DescriptionSuggestion[] = [];
@@ -89,6 +96,7 @@ export default function MetadataGenerationRunDetails() {
       const res = await get<SuggestionListResponse>(
         `/api/metadata-generation/runs/${runId}/suggestions?limit=${SUGGESTIONS_PAGE_SIZE}&skip=${all.length}${status}`,
       );
+      if (!isLatest()) return;
       if (res.error) {
         // Don't present a partial list as the whole run
         setSuggestions([]);
@@ -144,7 +152,11 @@ export default function MetadataGenerationRunDetails() {
     const res = await post(`/api/metadata-generation/runs/${run.run_id}/cancel`, {});
     setActionPending(false);
     if (res.error) {
-      toast({ title: t('toast.cancelFailed'), description: res.error, variant: 'destructive' });
+      toast({
+        title: t('toast.cancelFailed'),
+        description: metagenApiErrorText(t, res, t('toast.cancelFailed')),
+        variant: 'destructive',
+      });
       return;
     }
     void fetchRun();
@@ -156,7 +168,11 @@ export default function MetadataGenerationRunDetails() {
     const res = await del(`/api/metadata-generation/runs/${run.run_id}`);
     setActionPending(false);
     if (res.error) {
-      toast({ title: t('toast.deleteFailed'), description: res.error, variant: 'destructive' });
+      toast({
+        title: t('toast.deleteFailed'),
+        description: metagenApiErrorText(t, res, t('toast.deleteFailed')),
+        variant: 'destructive',
+      });
       return;
     }
     toast({ title: t('toast.deleted') });
@@ -183,6 +199,8 @@ export default function MetadataGenerationRunDetails() {
   if (!run) {
     return <DetailViewSkeleton cards={2} actionButtons={2} />;
   }
+  const progressText = metagenProgressText(t, run);
+  const runErrorText = metagenRunErrorText(t, run);
 
   return (
     <div className="space-y-4">
@@ -197,7 +215,7 @@ export default function MetadataGenerationRunDetails() {
               <p className="text-xs text-muted-foreground">
                 {t('detail.startedBy', { user: run.user_id })} · <RelativeDate date={run.created_at} />
               </p>
-              {run.progress_message && <p className="text-sm">{run.progress_message}</p>}
+              {progressText && <p className="text-sm">{progressText}</p>}
             </div>
             {canWrite && (
               <div className="flex items-center gap-2">
@@ -220,10 +238,10 @@ export default function MetadataGenerationRunDetails() {
           </div>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
-          {run.error && (
+          {runErrorText && (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertDescription>{run.error}</AlertDescription>
+              <AlertDescription>{runErrorText}</AlertDescription>
             </Alert>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

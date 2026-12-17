@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
 import { subscribeResponseErrorText } from '@/lib/subscribe-error';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -39,6 +39,7 @@ import CreateVersionDialog from '@/components/data-products/create-version-dialo
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import type { EntitySemanticLink } from '@/types/semantic-link';
+import { useEntitySemanticLinks } from '@/hooks/use-entity-semantic-links';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import { OwnershipPanel } from '@/components/common/ownership-panel';
 import { CommentSidebar } from '@/components/comments';
@@ -64,11 +65,15 @@ import type { QualitySummary } from '@/types/quality';
 import CertificationBadge from '@/components/common/certification-badge';
 import PublicationScopeBadge from '@/components/common/publication-scope-badge';
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs';
+import EntityLifecycleStatus from '@/components/lifecycle/entity-lifecycle-status';
+import { isActiveStage } from '@/lib/lifecycle-stages';
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle';
 import { userHasApprovalPrivilege } from '@/lib/permissions';
 import { productActionVisibility } from '@/lib/action-visibility';
 import { omitTags } from '@/lib/tag-payload';
 import { ApprovalEntity } from '@/types/settings';
+import { DATA_PRODUCT_SECTIONS, VIEW_MODES, getSectionRender, type ViewMode } from '@/lib/detail-sections';
+import { SectionGate } from '@/components/common/section-gate';
 
 /**
  * ODPS v1.0.0 Data Product Details View
@@ -77,10 +82,7 @@ import { ApprovalEntity } from '@/types/settings';
  * Complex nested entities are edited via form dialogs (to be created).
  */
 
-type ViewMode = 'minimal' | 'medium' | 'large'
 const VIEW_MODE_STORAGE_KEY = 'data-product-view-mode'
-
-const VIEW_MODES: ReadonlyArray<ViewMode> = ['minimal', 'medium', 'large'];
 
 /**
  * Parse a value retrieved from `localStorage[VIEW_MODE_STORAGE_KEY]`. Returns
@@ -117,23 +119,6 @@ export function computeDefaultViewMode(args: {
 }
 
 /**
- * Pure ViewMode → section visibility predicate. The component-level wrapper
- * just closes over the current `viewMode`.
- */
-export function shouldShowSectionForViewMode(viewMode: ViewMode, section: string): boolean {
-  switch (viewMode) {
-    case 'minimal':
-      return ['deliverables', 'description', 'hierarchy'].includes(section);
-    case 'medium':
-      return !['management-ports', 'support-channels', 'metadata-panel', 'ratings', 'costs', 'quality', 'authoritative-definitions', 'custom-properties'].includes(section);
-    case 'large':
-      return true;
-    default:
-      return false;
-  }
-}
-
-/**
  * Format an ISO date string for display. Falls back to `fallback` when input
  * is empty / undefined, and to a literal `Invalid Date` when `Date` rejects it.
  */
@@ -149,23 +134,10 @@ export function formatDateString(dateString: string | undefined | null, fallback
 }
 
 /**
- * Map a Data Product status string to a Shadcn Badge variant.
- * Lower-cased internally so `Active`, `ACTIVE`, `active` all map identically.
- */
-export function getStatusBadgeVariant(
-  status: string | undefined | null,
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  const lowerStatus = status?.toLowerCase() || '';
-  if (lowerStatus === 'active') return 'default';
-  if (lowerStatus === 'draft' || lowerStatus === 'proposed') return 'secondary';
-  if (lowerStatus === 'retired' || lowerStatus === 'deprecated') return 'outline';
-  return 'default';
-}
-
-/**
- * Statuses where a Data Product can still be edited in-place. Anything with a
- * higher lifecycle status (`active`, `retired`, `deprecated`) must be cloned
- * for editing instead.
+ * Statuses where a Data Product can still be edited in-place (the seeded
+ * draft and review stages). Anything with a higher lifecycle status
+ * (`active`, `retired`, `deprecated`) must be cloned for editing instead; the
+ * update route asks to confirm a breaking change from `under_review` on.
  */
 export const IN_PLACE_EDITABLE_STATUSES: ReadonlyArray<string> = [
   'draft',
@@ -175,8 +147,17 @@ export const IN_PLACE_EDITABLE_STATUSES: ReadonlyArray<string> = [
   'approved',
 ];
 
-export function isStatusEditableInPlace(status: string | undefined | null): boolean {
+/**
+ * Whether a Data Product is edited in place: a draft- or review-category
+ * stage (`category` is the product's `statusCategory`); without it, the
+ * seeded statuses above.
+ */
+export function isStatusEditableInPlace(
+  status: string | undefined | null,
+  category?: string | null,
+): boolean {
   if (!status) return false;
+  if (category) return category === 'draft' || category === 'review';
   return IN_PLACE_EDITABLE_STATUSES.includes(status.toLowerCase());
 }
 
@@ -232,12 +213,15 @@ export function productOwnersPath(productId: string): string {
 }
 
 /**
- * Whether the product is in the "active" lifecycle state. Centralised so the
- * "active" magic string lives in one place — used by the lifecycle approve /
+ * Whether the product is in an active-category stage (its Stage Category from
+ * the API, else the seeded `active`) — used by the lifecycle approve /
  * deprecate gates.
  */
-export function isProductActive(status: string | undefined | null): boolean {
-  return (status?.toLowerCase() || '') === 'active';
+export function isProductActive(
+  status: string | undefined | null,
+  statusCategory?: string | null,
+): boolean {
+  return isActiveStage({ status, statusCategory });
 }
 
 /**
@@ -490,6 +474,10 @@ export default function DataProductDetails() {
   const { toast } = useToast();
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
+  // Bumped on every fetch and on unmount, so a fetch that finishes after the
+  // user has left (e.g. via a concept chip) cannot overwrite the next page's
+  // breadcrumb title.
+  const fetchSeqRef = useRef(0);
   const {
     hasPermission,
     isLoading: permissionsLoading,
@@ -506,7 +494,12 @@ export default function DataProductDetails() {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isVersionDialogOpen, setIsVersionDialogOpen] = useState(false);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
-  const [links, setLinks] = useState<EntitySemanticLink[]>([]);
+  // Linked concepts: read only with semantic-models Read-only, edited with Read/Write
+  const {
+    links, canRead: canReadConcepts, canWrite: canWriteConcepts, reload: reloadLinks,
+  } = useEntitySemanticLinks('data_product', productId);
+  // The product last read, so fetchProductDetails knows a refresh from the first read
+  const productReadFor = useRef<string | null>(null);
   const [isCommentSidebarOpen, setIsCommentSidebarOpen] = useState(false);
   const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
   const [isVersioningDialogOpen, setIsVersioningDialogOpen] = useState(false);
@@ -574,7 +567,7 @@ export default function DataProductDetails() {
   // Versioned editing: determine if product can be edited in place based on status
   // Products with status 'draft', 'sandbox', 'proposed' can be edited directly
   // Products with status 'active' and above must be cloned for editing
-  const canEditInPlace = isStatusEditableInPlace(product?.status);
+  const canEditInPlace = isStatusEditableInPlace(product?.status, product?.statusCategory);
   const isPersonalDraft = isPersonalDraftProduct(product);
   const isReadOnly = isProductReadOnly({ canAdmin, canEditInPlace, isPersonalDraft });
 
@@ -636,8 +629,6 @@ export default function DataProductDetails() {
   const formatDate = (dateString: string | undefined, fallback: string = 'N/A'): string =>
     formatDateString(dateString, fallback);
 
-  const getStatusColor = getStatusBadgeVariant;
-
   const fetchProductDetails = async () => {
     if (!productId) {
       setError(t('data-products:navigation.missingId'));
@@ -651,21 +642,24 @@ export default function DataProductDetails() {
       setLoading(false);
       return;
     }
+    const seq = ++fetchSeqRef.current;
+    const isCurrent = () => seq === fetchSeqRef.current;
     setLoading(true);
     setError(null);
     setStaticSegments([{ label: t('data-products:title'), path: listPath }]);
     setDynamicTitle(t('data-products:details.loading'));
 
     try {
-      const [productResp, linksResp, qualityResp] = await Promise.all([
+      const [productResp, qualityResp] = await Promise.all([
         get<DataProduct>(`/api/data-products/${productId}`),
-        get<EntitySemanticLink[]>(`/api/semantic-links/entity/data_product/${productId}`),
         get<QualitySummary>(`/api/data-products/${productId}/quality-summary`).catch(() => ({ data: null, error: null })),
       ]);
 
       const productData = checkApiResponse(productResp, 'Product Details');
       setProduct(productData);
-      setLinks(Array.isArray(linksResp.data) ? linksResp.data : []);
+      // The hook reads the links when the product opens; a refresh reads them again
+      if (productReadFor.current === productId) await reloadLinks();
+      productReadFor.current = productId ?? null;
       setQualitySummary(qualityResp.data ?? null);
 
       // Fetch subscription status for current user
@@ -691,12 +685,12 @@ export default function DataProductDetails() {
       }
 
       // ODPS v1.0.0: name is at root level
-      setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
+      if (isCurrent()) setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to fetch data';
       setError(errorMessage);
       setProduct(null);
-      setDynamicTitle(t('common:toast.error'));
+      if (isCurrent()) setDynamicTitle(t('common:toast.error'));
       toast({ title: t('common:toast.error'), description: t('data-products:details.toasts.loadError', { error: errorMessage }), variant: 'destructive' });
     } finally {
       setLoading(false);
@@ -748,6 +742,7 @@ export default function DataProductDetails() {
   useEffect(() => {
     fetchProductDetails();
     return () => {
+      fetchSeqRef.current += 1;
       setStaticSegments([]);
       setDynamicTitle(null);
     };
@@ -941,8 +936,8 @@ export default function DataProductDetails() {
     }
   };
 
-  // Check if product is subscribable (active or certified)
-  const isSubscribable = product?.status && product.status.toLowerCase() === 'active';
+  // Subscribable in an active-category stage (the backend's rule)
+  const isSubscribable = Boolean(product?.status) && isActiveStage(product);
 
   // Helper function to update product with 409 handling. Resolves true when the
   // update was applied, false when the versioning dialog took over.
@@ -972,6 +967,7 @@ export default function DataProductDetails() {
     try {
       await updateProduct(pendingUpdate, true); // Force update
       setIsVersioningDialogOpen(false);
+      setIsEditDialogOpen(false);
       setPendingUpdate(null);
       setVersioningAnalysis(null);
       toast({ title: t('data-products:details.toasts.updatedTitle'), description: t('data-products:details.toasts.updatedMessage') });
@@ -983,6 +979,8 @@ export default function DataProductDetails() {
   const handleVersioningCreateNewVersion = async () => {
     if (!productId) return;
     setIsVersioningDialogOpen(false);
+    setPendingUpdate(null);
+    setVersioningAnalysis(null);
     // Open the version creation dialog instead
     setIsVersionDialogOpen(true);
     // The pending update will be discarded - user needs to apply it to the new version
@@ -1302,7 +1300,7 @@ export default function DataProductDetails() {
         iri,
       });
       if (res.error) throw new Error(res.error);
-      await fetchProductDetails();
+      await reloadLinks();
       setIriDialogOpen(false);
       toast({ title: t('data-products:details.toasts.iriLinkedTitle'), description: t('data-products:details.toasts.iriLinkedMessage') });
     } catch (e: any) {
@@ -1314,7 +1312,7 @@ export default function DataProductDetails() {
     try {
       const res = await fetch(`/api/semantic-links/${linkId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Failed to remove link');
-      await fetchProductDetails();
+      await reloadLinks();
       toast({ title: t('data-products:details.toasts.iriRemovedTitle'), description: t('data-products:details.toasts.iriRemovedMessage') });
     } catch (e: any) {
       toast({ title: t('common:toast.error'), description: e.message || 'Failed to remove link', variant: 'destructive' });
@@ -1358,8 +1356,9 @@ export default function DataProductDetails() {
     }
   };
 
-  const shouldShowSection = (section: string): boolean =>
-    shouldShowSectionForViewMode(viewMode, section);
+  // Order and S|M|L visibility come from DATA_PRODUCT_SECTIONS (#1828).
+  const sectionRender = (key: string, hasData?: boolean) =>
+    getSectionRender(DATA_PRODUCT_SECTIONS, key, viewMode, { canRead, canWrite }, hasData);
 
   if (loading || permissionsLoading) {
     return (
@@ -1456,7 +1455,8 @@ export default function DataProductDetails() {
           <Button variant="outline" onClick={() => setIsRequestDialogOpen(true)} size="sm">
             <KeyRound className="mr-2 h-4 w-4" /> {t('data-products:details.actions.requestAccess')}
           </Button>
-          {isProductActive(product.status) && canApproveProductLifecycle && (
+          {isProductActive(product.status, product.statusCategory)
+            && canApproveProductLifecycle && (
             <Button
               variant="outline"
               size="sm"
@@ -1469,7 +1469,7 @@ export default function DataProductDetails() {
               <ShieldCheck className="mr-2 h-4 w-4" /> {t('data-products:details.actions.certify')}
             </Button>
           )}
-          {isProductActive(product.status) && canWrite && (
+          {isProductActive(product.status, product.statusCategory) && canWrite && (
             <Button
               variant="outline"
               size="sm"
@@ -1626,9 +1626,15 @@ export default function DataProductDetails() {
               </div>
               <div className="flex items-end gap-5 shrink-0">
                 <div className="flex flex-col items-center gap-1">
-                  <Badge variant={getStatusColor(product.status)}>
-                    {product.status || '—'}
-                  </Badge>
+                  {/* Status from the stage data, its lifecycle group and "Change lifecycle" */}
+                  <EntityLifecycleStatus
+                    entityType="data_product"
+                    entityId={product.id}
+                    status={product.status}
+                    refreshKey={`${product.status}|${product.lifecycleStageGroupId ?? ''}`}
+                    onChanged={() => { fetchProductDetails(); }}
+                    layout="badge"
+                  />
                   <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('data-products:details.coreMetadata.status')}</span>
                 </div>
                 {qualitySummary && qualitySummary.items_count > 0 && (
@@ -1780,14 +1786,16 @@ export default function DataProductDetails() {
                     )}
                   </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-products:details.coreMetadata.linkedConcepts')}:</Label>
-                  <LinkedConceptChips
-                    links={links}
-                    onRemove={canModify ? removeLink : undefined}
-                    trailing={canModify ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add')}</Button> : undefined}
-                  />
-                </div>
+                {canReadConcepts && (
+                  <div className="flex-1 min-w-0" data-testid="product-linked-concepts">
+                    <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-products:details.coreMetadata.linkedConcepts')}:</Label>
+                    <LinkedConceptChips
+                      links={links}
+                      onRemove={canModify && canWriteConcepts ? removeLink : undefined}
+                      trailing={canModify && canWriteConcepts ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add')}</Button> : undefined}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </CardContent>
@@ -1880,537 +1888,608 @@ export default function DataProductDetails() {
         </div>
       </div>
 
+      {/* ODPS Structured Description */}
+      <SectionGate section="description" resetKey={productId} render={sectionRender('description')}>
+        {() => (
+          product.description && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between">
+                  <span className="flex items-center">
+                    <FileText className="mr-2 h-5 w-5" />
+                    {t('data-products:details.sections.description')}
+                  </span>
+                  {canModify && <Button size="sm" variant="outline" onClick={handleEdit}><Pencil className="h-4 w-4" /></Button>}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {product.description.purpose && (
+                  <div>
+                    <Label>{t('data-products:details.description.purposeLabel')}:</Label>
+                    <p className="text-sm mt-1">{product.description.purpose}</p>
+                  </div>
+                )}
+                {product.description.limitations && (
+                  <div>
+                    <Label>{t('data-products:details.description.limitationsLabel')}:</Label>
+                    <p className="text-sm mt-1">{product.description.limitations}</p>
+                  </div>
+                )}
+                {product.description.usage && (
+                  <div>
+                    <Label>{t('data-products:details.description.usageLabel')}:</Label>
+                    <p className="text-sm mt-1">{product.description.usage}</p>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Ownership Panel (with imported ODPS contacts) */}
+      <SectionGate section="ownership" resetKey={productId} render={sectionRender('ownership')}>
+        {() => (
+          (
+            <OwnershipPanel
+              objectType="data_product"
+              objectId={productId!}
+              canAssign={canModify}
+              className="mb-6"
+              importedContacts={product.team?.members?.map((m) => ({
+                username: m.username,
+                name: m.name,
+                role: m.role,
+                description: m.description,
+              }))}
+              importedContactsLabel={t('data-products:details.contacts.importedContactsLabel')}
+              ownerTeamId={product.owner_team_id}
+              ownerTeamName={product.owner_team_name}
+            />
+          )
+        )}
+      </SectionGate>
+
       {/* Deliverables (Output Ports) – primary composition surface */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.deliverables.titleWithCount', { count: product.outputPorts?.length || 0 })}</span>
-            {canModify && <Button size="sm" onClick={() => setIsOutputPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.deliverables.addDeliverable')}</Button>}
-          </CardTitle>
-          <CardDescription>
-            {t('data-products:details.deliverables.subtitle')}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {product.outputPorts && product.outputPorts.length > 0 ? (
-            <div className="space-y-3">
-              {product.outputPorts.map((port, idx) => (
-                <div key={port.id || idx} className="border rounded-lg p-4">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1 space-y-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-medium">{port.name}</span>
-                        <Badge variant="outline" className="text-xs">v{port.version}</Badge>
-                        {port.deliveryMethodName && (
-                          <Badge variant="secondary" className="text-xs">{port.deliveryMethodName}</Badge>
-                        )}
-                        {port.status && (
-                          <Badge variant="outline" className="text-xs">{port.status}</Badge>
-                        )}
-                        {port.containsPii && (
-                          <Badge variant="destructive" className="text-xs">PII</Badge>
-                        )}
-                      </div>
-                      {port.description && <p className="text-sm text-muted-foreground">{port.description}</p>}
-                      {port.contractId ? (
-                        <div className="flex items-center gap-2">
-                          {/* Only render as a navigable link when the backend resolved
-                              the id to a contract (contractName is set); otherwise the
-                              id is dangling and the link would 404 (#854 review). */}
-                          {port.contractName ? (
-                            <Badge
-                              variant="secondary"
-                              className="cursor-pointer hover:bg-secondary/80"
-                              onClick={() => navigate(`/data-contracts/${port.contractId}`)}
+      <SectionGate section="deliverables" resetKey={productId} render={sectionRender('deliverables')}>
+        {() => (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span>{t('data-products:details.deliverables.titleWithCount', { count: product.outputPorts?.length || 0 })}</span>
+                {canModify && <Button size="sm" onClick={() => setIsOutputPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.deliverables.addDeliverable')}</Button>}
+              </CardTitle>
+              <CardDescription>
+                {t('data-products:details.deliverables.subtitle')}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {product.outputPorts && product.outputPorts.length > 0 ? (
+                <div className="space-y-3">
+                  {product.outputPorts.map((port, idx) => (
+                    <div key={port.id || idx} className="border rounded-lg p-4">
+                      <div className="flex items-start justify-between">
+                        <div className="flex-1 space-y-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-medium">{port.name}</span>
+                            <Badge variant="outline" className="text-xs">v{port.version}</Badge>
+                            {port.deliveryMethodName && (
+                              <Badge variant="secondary" className="text-xs">{port.deliveryMethodName}</Badge>
+                            )}
+                            {port.status && (
+                              <Badge variant="outline" className="text-xs">{port.status}</Badge>
+                            )}
+                            {port.containsPii && (
+                              <Badge variant="destructive" className="text-xs">PII</Badge>
+                            )}
+                          </div>
+                          {port.description && <p className="text-sm text-muted-foreground">{port.description}</p>}
+                          {port.contractId ? (
+                            <div className="flex items-center gap-2">
+                              {/* Only render as a navigable link when the backend resolved
+                                  the id to a contract (contractName is set); otherwise the
+                                  id is dangling and the link would 404 (#854 review). */}
+                              {port.contractName ? (
+                                <Badge
+                                  variant="secondary"
+                                  className="cursor-pointer hover:bg-secondary/80"
+                                  onClick={() => navigate(`/data-contracts/${port.contractId}`)}
+                                >
+                                  Contract: {port.contractName}
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-muted-foreground" title={t('data-products:details.contractDangling', 'Contract no longer exists')}>
+                                  Contract: {port.contractId}
+                                </Badge>
+                              )}
+                              {canModify && (
+                                <Button size="sm" variant="ghost" className="h-6 px-1" onClick={() => handleUnlinkContract(idx)} title={t('common:tooltips.unlinkContract')}>
+                                  <Unlink className="h-3 w-3" />
+                                </Button>
+                              )}
+                            </div>
+                          ) : canModify && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-xs text-muted-foreground h-7"
+                              onClick={() => handleLinkContract(idx)}
                             >
-                              Contract: {port.contractName}
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-muted-foreground" title={t('data-products:details.contractDangling', 'Contract no longer exists')}>
-                              Contract: {port.contractId}
-                            </Badge>
-                          )}
-                          {canModify && (
-                            <Button size="sm" variant="ghost" className="h-6 px-1" onClick={() => handleUnlinkContract(idx)} title={t('common:tooltips.unlinkContract')}>
-                              <Unlink className="h-3 w-3" />
+                              <Link2 className="mr-1 h-3 w-3" />
+                              {t('common:tooltips.linkContract')}
                             </Button>
                           )}
+
+                          {/* Per-port linked assets */}
+                          {port.id && (
+                            <PortLinkedAssets
+                              portId={port.id}
+                              portName={port.name}
+                              canEdit={canModify}
+                            />
+                          )}
                         </div>
-                      ) : canModify && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-xs text-muted-foreground h-7"
-                          onClick={() => handleLinkContract(idx)}
-                        >
-                          <Link2 className="mr-1 h-3 w-3" />
-                          {t('common:tooltips.linkContract')}
-                        </Button>
-                      )}
-
-                      {/* Per-port linked assets */}
-                      {port.id && (
-                        <PortLinkedAssets
-                          portId={port.id}
-                          portName={port.name}
-                          canEdit={canModify}
-                        />
-                      )}
-                    </div>
-                    {canModify && (
-                      <div className="flex gap-1 ml-3 shrink-0">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setEditingOutputPortIndex(idx);
-                            setIsOutputPortDialogOpen(true);
-                          }}
-                          title={t('data-products:details.deliverables.editTitle')}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleDeleteOutputPort(idx)}
-                          className="text-destructive hover:text-destructive"
-                          title={t('data-products:details.deliverables.deleteTitle')}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+                        {canModify && (
+                          <div className="flex gap-1 ml-3 shrink-0">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setEditingOutputPortIndex(idx);
+                                setIsOutputPortDialogOpen(true);
+                              }}
+                              title={t('data-products:details.deliverables.editTitle')}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteOutputPort(idx)}
+                              className="text-destructive hover:text-destructive"
+                              title={t('data-products:details.deliverables.deleteTitle')}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {canModify
-                ? t('data-products:details.deliverables.noDeliverablesWithEdit')
-                : t('data-products:details.deliverables.noDeliverables')}
-            </p>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* ODPS Structured Description */}
-      {product.description && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              <span className="flex items-center">
-                <FileText className="mr-2 h-5 w-5" />
-                {t('data-products:details.sections.description')}
-              </span>
-              {canModify && <Button size="sm" variant="outline" onClick={handleEdit}><Pencil className="h-4 w-4" /></Button>}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {product.description.purpose && (
-              <div>
-                <Label>{t('data-products:details.description.purposeLabel')}:</Label>
-                <p className="text-sm mt-1">{product.description.purpose}</p>
-              </div>
-            )}
-            {product.description.limitations && (
-              <div>
-                <Label>{t('data-products:details.description.limitationsLabel')}:</Label>
-                <p className="text-sm mt-1">{product.description.limitations}</p>
-              </div>
-            )}
-            {product.description.usage && (
-              <div>
-                <Label>{t('data-products:details.description.usageLabel')}:</Label>
-                <p className="text-sm mt-1">{product.description.usage}</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Business Lineage Graph */}
-      {shouldShowSection('lineage') && productId && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              <span className="flex items-center gap-2">
-                <GitBranch className="h-4 w-4" />
-                {t('data-products:details.lineage.businessLineageTitle')}
-              </span>
-              {canModify && (
-                <Button size="sm" variant="outline" onClick={() => setIsLineageEditorOpen(true)}>
-                  <GitBranch className="mr-2 h-3.5 w-3.5" /> {t('data-products:details.actions.manageLineage')}
-                </Button>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {canModify
+                    ? t('data-products:details.deliverables.noDeliverablesWithEdit')
+                    : t('data-products:details.deliverables.noDeliverables')}
+                </p>
               )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <BusinessLineageView
-              entityType="DataProduct"
-              entityId={productId}
-              className="h-[500px]"
-            />
-          </CardContent>
-        </Card>
-      )}
+            </CardContent>
+          </Card>
+        )}
+      </SectionGate>
 
       {/* Consumables (Input Ports) */}
-      {shouldShowSection('consumables') && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              <span>{t('data-products:details.consumables.titleWithCount', { count: product.inputPorts?.length || 0 })}</span>
-              {canModify && <Button size="sm" onClick={() => setIsInputPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.consumables.addConsumable')}</Button>}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {product.inputPorts && product.inputPorts.length > 0 ? (
-              <div className="space-y-2">
-                {product.inputPorts.map((port, idx) => (
-                  <div key={idx} className="flex items-start justify-between border rounded p-3">
-                    <div className="flex-1">
-                      <div className="font-medium">{port.name} (v{port.version})</div>
-                      {/* #854: resolve input-port contractId to a navigable name (mirrors output ports).
-                          Dangling id → no link (would 404), per #864 review. */}
-                      {port.contractId ? (
-                        port.contractName ? (
-                          <Badge
-                            variant="secondary"
-                            className="mt-1 cursor-pointer hover:bg-secondary/80"
-                            onClick={() => navigate(`/data-contracts/${port.contractId}`)}
-                          >
-                            {t('data-products:details.consumables.contractLabel', { contractId: port.contractName })}
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="mt-1 text-muted-foreground" title={t('data-products:details.contractDangling', 'Contract no longer exists')}>
-                            {t('data-products:details.consumables.contractLabel', { contractId: port.contractId })}
-                          </Badge>
-                        )
-                      ) : (
-                        <div className="text-sm text-muted-foreground">{t('data-products:details.consumables.contractLabel', { contractId: port.contractId })}</div>
-                      )}
-                    </div>
-                    {canModify && (
-                      <div className="flex gap-2 ml-3">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setEditingInputPortIndex(idx);
-                            setIsInputPortDialogOpen(true);
-                          }}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleDeleteInputPort(idx)}
-                          className="text-destructive hover:text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+      <SectionGate section="consumables" resetKey={productId} render={sectionRender('consumables', (product.inputPorts?.length ?? 0) > 0)}>
+        {() => (
+          (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between">
+                  <span>{t('data-products:details.consumables.titleWithCount', { count: product.inputPorts?.length || 0 })}</span>
+                  {canModify && <Button size="sm" onClick={() => setIsInputPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.consumables.addConsumable')}</Button>}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {product.inputPorts && product.inputPorts.length > 0 ? (
+                  <div className="space-y-2">
+                    {product.inputPorts.map((port, idx) => (
+                      <div key={idx} className="flex items-start justify-between border rounded p-3">
+                        <div className="flex-1">
+                          <div className="font-medium">{port.name} (v{port.version})</div>
+                          {/* #854: resolve input-port contractId to a navigable name (mirrors output ports).
+                              Dangling id → no link (would 404), per #864 review. */}
+                          {port.contractId ? (
+                            port.contractName ? (
+                              <Badge
+                                variant="secondary"
+                                className="mt-1 cursor-pointer hover:bg-secondary/80"
+                                onClick={() => navigate(`/data-contracts/${port.contractId}`)}
+                              >
+                                {t('data-products:details.consumables.contractLabel', { contractId: port.contractName })}
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="mt-1 text-muted-foreground" title={t('data-products:details.contractDangling', 'Contract no longer exists')}>
+                                {t('data-products:details.consumables.contractLabel', { contractId: port.contractId })}
+                              </Badge>
+                            )
+                          ) : (
+                            <div className="text-sm text-muted-foreground">{t('data-products:details.consumables.contractLabel', { contractId: port.contractId })}</div>
+                          )}
+                        </div>
+                        {canModify && (
+                          <div className="flex gap-2 ml-3">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setEditingInputPortIndex(idx);
+                                setIsInputPortDialogOpen(true);
+                              }}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteInputPort(idx)}
+                              className="text-destructive hover:text-destructive"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
                       </div>
-                    )}
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">{t('data-products:details.consumables.noConsumables')}</p>
+                )}
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Business Lineage Graph */}
+      <SectionGate section="lineage" resetKey={productId} render={sectionRender('lineage')}>
+        {(onContentState) => (
+          productId && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between">
+                  <span className="flex items-center gap-2">
+                    <GitBranch className="h-4 w-4" />
+                    {t('data-products:details.lineage.businessLineageTitle')}
+                  </span>
+                  {canModify && (
+                    <Button size="sm" variant="outline" onClick={() => setIsLineageEditorOpen(true)}>
+                      <GitBranch className="mr-2 h-3.5 w-3.5" /> {t('data-products:details.actions.manageLineage')}
+                    </Button>
+                  )}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <BusinessLineageView
+                  entityType="DataProduct"
+                  entityId={productId}
+                  className="h-[500px]"
+                  onContentState={onContentState}
+                />
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* ODPS Team Metadata (read-only provenance) */}
+      <SectionGate section="team" resetKey={productId} render={sectionRender('team')}>
+        {() => (
+          product.team?.members && product.team.members.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span>{t('data-products:details.teamMetadata.titleWithCount', { count: product.team.members.length })}</span>
+              </CardTitle>
+              <p className="text-sm text-muted-foreground">{t('data-products:details.teamMetadata.subtitle')}</p>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {product.team.members.map((member, idx) => (
+                  <div key={idx} className="flex items-center gap-3 p-3 border rounded-lg">
+                    <Badge variant="outline">{member.role || t('data-products:details.teamMetadata.defaultRole')}</Badge>
+                    <span className="text-sm">{member.name || member.username}</span>
                   </div>
                 ))}
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">{t('data-products:details.consumables.noConsumables')}</p>
-            )}
-          </CardContent>
-        </Card>
-      )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Subscribers Section (only visible to owners/admins) */}
+      <SectionGate section="subscribers" resetKey={productId} render={sectionRender('subscribers')}>
+        {() => (
+          (canWrite || canAdmin) && subscribers && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Users className="h-5 w-5" />
+                  <span>{t('data-products:details.subscribers.titleWithCount', { count: subscribers.subscriber_count })}</span>
+                </CardTitle>
+                <CardDescription>
+                  {t('data-products:details.subscribers.notificationSubtitle')}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {subscribers.subscribers.length > 0 ? (
+                  <div className="space-y-2">
+                    {subscribers.subscribers.map((subscriber, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
+                        <div className="flex items-center gap-3">
+                          <Bell className="h-4 w-4 text-muted-foreground" />
+                          <div>
+                            <span className="text-sm font-medium">{subscriber.email}</span>
+                            {subscriber.reason && (
+                              <p className="text-xs text-muted-foreground">{subscriber.reason}</p>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {formatDate(subscriber.subscribed_at)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">{t('data-products:details.subscribers.noSubscribers')}</p>
+                )}
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Access Grants Panel */}
+      <SectionGate section="access-grants" resetKey={productId} render={sectionRender('access-grants')}>
+        {(onContentState) => (
+          productId && (
+            <AccessGrantsPanel
+              entityType="data_product"
+              entityId={productId}
+              canManage={canModify}
+              showPendingRequests={canModify}
+              onContentState={onContentState}
+            />
+          )
+        )}
+      </SectionGate>
 
       {/* Management Ports Section (NEW in ODPS v1.0.0) */}
-      {shouldShowSection('management-ports') && (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.managementPorts.titleWithCount', { count: product.managementPorts?.length || 0 })}</span>
-            {canModify && <Button size="sm" onClick={() => setIsManagementPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.managementPorts.addManagementPort')}</Button>}
-          </CardTitle>
-          <CardDescription>{t('data-products:details.managementPorts.subtitle')}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {product.managementPorts && product.managementPorts.length > 0 ? (
-            <div className="space-y-2">
-              {product.managementPorts.map((port, idx) => (
-                <div key={idx} className="flex items-start justify-between border rounded p-3">
-                  <div className="flex-1">
-                    <div className="font-medium">{port.name}</div>
-                    <div className="text-sm">{t('data-products:details.managementPorts.contentLabel')}: {port.content}</div>
-                    {port.url && <div className="text-sm text-muted-foreground">{t('data-products:details.managementPorts.urlLabel')}: {port.url}</div>}
-                  </div>
-                  {canModify && (
-                    <div className="flex gap-2 ml-3">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditingManagementPortIndex(idx);
-                          setIsManagementPortDialogOpen(true);
-                        }}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleDeleteManagementPort(idx)}
-                        className="text-destructive hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+      <SectionGate section="management-ports" resetKey={productId} render={sectionRender('management-ports')}>
+        {() => (
+          (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span>{t('data-products:details.managementPorts.titleWithCount', { count: product.managementPorts?.length || 0 })}</span>
+                {canModify && <Button size="sm" onClick={() => setIsManagementPortDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.managementPorts.addManagementPort')}</Button>}
+              </CardTitle>
+              <CardDescription>{t('data-products:details.managementPorts.subtitle')}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {product.managementPorts && product.managementPorts.length > 0 ? (
+                <div className="space-y-2">
+                  {product.managementPorts.map((port, idx) => (
+                    <div key={idx} className="flex items-start justify-between border rounded p-3">
+                      <div className="flex-1">
+                        <div className="font-medium">{port.name}</div>
+                        <div className="text-sm">{t('data-products:details.managementPorts.contentLabel')}: {port.content}</div>
+                        {port.url && <div className="text-sm text-muted-foreground">{t('data-products:details.managementPorts.urlLabel')}: {port.url}</div>}
+                      </div>
+                      {canModify && (
+                        <div className="flex gap-2 ml-3">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingManagementPortIndex(idx);
+                              setIsManagementPortDialogOpen(true);
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleDeleteManagementPort(idx)}
+                            className="text-destructive hover:text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('data-products:details.managementPorts.noManagementPorts')}</p>
-          )}
-        </CardContent>
-      </Card>
-      )}
-
-      {/* ODPS Team Metadata (read-only provenance) */}
-      {shouldShowSection('team') && product.team?.members && product.team.members.length > 0 && (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.teamMetadata.titleWithCount', { count: product.team.members.length })}</span>
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">{t('data-products:details.teamMetadata.subtitle')}</p>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-2">
-            {product.team.members.map((member, idx) => (
-              <div key={idx} className="flex items-center gap-3 p-3 border rounded-lg">
-                <Badge variant="outline">{member.role || t('data-products:details.teamMetadata.defaultRole')}</Badge>
-                <span className="text-sm">{member.name || member.username}</span>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-      )}
+              ) : (
+                <p className="text-sm text-muted-foreground">{t('data-products:details.managementPorts.noManagementPorts')}</p>
+              )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
 
       {/* Support Channels */}
-      {shouldShowSection('support-channels') && (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <span>{t('data-products:details.supportChannels.titleWithCount', { count: product.support?.length || 0 })}</span>
-            {canModify && <Button size="sm" onClick={() => setIsSupportChannelDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.supportChannels.addChannel')}</Button>}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {product.support && product.support.length > 0 ? (
-            <div className="space-y-2">
-              {product.support.map((channel, idx) => (
-                <div key={idx} className="flex items-start justify-between border rounded p-3">
-                  <div className="flex-1">
-                    <div className="font-medium">{channel.channel}</div>
-                    <div className="text-sm">{t('data-products:details.managementPorts.urlLabel')}: <a href={channel.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{channel.url}</a></div>
-                    {channel.tool && <div className="text-sm text-muted-foreground">{t('data-products:details.supportChannels.toolLabel')}: {channel.tool}</div>}
-                  </div>
-                  {canModify && (
-                    <div className="flex gap-2 ml-3">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditingSupportChannelIndex(idx);
-                          setIsSupportChannelDialogOpen(true);
-                        }}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleDeleteSupportChannel(idx)}
-                        className="text-destructive hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+      <SectionGate section="support-channels" resetKey={productId} render={sectionRender('support-channels')}>
+        {() => (
+          (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span>{t('data-products:details.supportChannels.titleWithCount', { count: product.support?.length || 0 })}</span>
+                {canModify && <Button size="sm" onClick={() => setIsSupportChannelDialogOpen(true)}><Plus className="mr-2 h-4 w-4" />{t('data-products:details.supportChannels.addChannel')}</Button>}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {product.support && product.support.length > 0 ? (
+                <div className="space-y-2">
+                  {product.support.map((channel, idx) => (
+                    <div key={idx} className="flex items-start justify-between border rounded p-3">
+                      <div className="flex-1">
+                        <div className="font-medium">{channel.channel}</div>
+                        <div className="text-sm">{t('data-products:details.managementPorts.urlLabel')}: <a href={channel.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{channel.url}</a></div>
+                        {channel.tool && <div className="text-sm text-muted-foreground">{t('data-products:details.supportChannels.toolLabel')}: {channel.tool}</div>}
+                      </div>
+                      {canModify && (
+                        <div className="flex gap-2 ml-3">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingSupportChannelIndex(idx);
+                              setIsSupportChannelDialogOpen(true);
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleDeleteSupportChannel(idx)}
+                            className="text-destructive hover:text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('data-products:details.supportChannels.noChannels')}</p>
-          )}
-        </CardContent>
-      </Card>
-      )}
+              ) : (
+                <p className="text-sm text-muted-foreground">{t('data-products:details.supportChannels.noChannels')}</p>
+              )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
 
       {/* Authoritative Definitions (read-only provenance from imported product YAML).
           Large-view only, mirroring the contract detail view. */}
-      {shouldShowSection('authoritative-definitions') && product.authoritativeDefinitions && product.authoritativeDefinitions.length > 0 && (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <span>Authoritative Definitions ({product.authoritativeDefinitions.length})</span>
-          </CardTitle>
-          <CardDescription>ODPS authoritative sources for this product</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-2">
-            {product.authoritativeDefinitions.map((def, idx) => (
-              <div key={idx} className="border rounded p-3">
-                <Badge variant="outline">{def.type}</Badge>
-                <div className="text-sm mt-1">
-                  <a href={def.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline break-all">{def.url}</a>
-                </div>
-                {def.description && <div className="text-sm text-muted-foreground mt-1">{def.description}</div>}
+      <SectionGate section="authoritative-definitions" resetKey={productId} render={sectionRender('authoritative-definitions')}>
+        {() => (
+          product.authoritativeDefinitions && product.authoritativeDefinitions.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span>Authoritative Definitions ({product.authoritativeDefinitions.length})</span>
+              </CardTitle>
+              <CardDescription>ODPS authoritative sources for this product</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {product.authoritativeDefinitions.map((def, idx) => (
+                  <div key={idx} className="border rounded p-3">
+                    <Badge variant="outline">{def.type}</Badge>
+                    <div className="text-sm mt-1">
+                      <a href={def.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline break-all">{def.url}</a>
+                    </div>
+                    {def.description && <div className="text-sm text-muted-foreground mt-1">{def.description}</div>}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-      )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
 
       {/* Custom Properties (read-only provenance from imported product YAML).
           Large-view only, mirroring the contract detail view. The ODPS API
           returns customProperties as an array of {property, value}; null values
           may arrive as the literal string "null" from the importer, so treat
           both null and "null" as empty. */}
-      {shouldShowSection('custom-properties') && product.customProperties && product.customProperties.length > 0 && (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between">
-            <span>Custom Properties ({product.customProperties.length})</span>
-          </CardTitle>
-          <CardDescription>Additional metadata from the imported product profile</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-2">
-            {product.customProperties.map((prop, idx) => {
-              const v = prop.value;
-              const isEmpty = v === null || v === undefined || v === '' || v === 'null';
-              const display = isEmpty ? null : (typeof v === 'object' ? JSON.stringify(v) : String(v));
-              return (
-                <div key={idx} className="flex items-start justify-between gap-3 border rounded p-3">
-                  <div className="font-medium text-sm break-all">{prop.property}</div>
-                  {isEmpty
-                    ? <span className="text-sm text-muted-foreground italic">null</span>
-                    : <span className="text-sm font-mono break-all text-right">{display}</span>}
-                </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
-      )}
-
-      {/* Subscribers Section (only visible to owners/admins) */}
-      {shouldShowSection('subscribers') && (canWrite || canAdmin) && subscribers && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Users className="h-5 w-5" />
-              <span>{t('data-products:details.subscribers.titleWithCount', { count: subscribers.subscriber_count })}</span>
-            </CardTitle>
-            <CardDescription>
-              {t('data-products:details.subscribers.notificationSubtitle')}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {subscribers.subscribers.length > 0 ? (
+      <SectionGate section="custom-properties" resetKey={productId} render={sectionRender('custom-properties')}>
+        {() => (
+          product.customProperties && product.customProperties.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span>Custom Properties ({product.customProperties.length})</span>
+              </CardTitle>
+              <CardDescription>Additional metadata from the imported product profile</CardDescription>
+            </CardHeader>
+            <CardContent>
               <div className="space-y-2">
-                {subscribers.subscribers.map((subscriber, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <Bell className="h-4 w-4 text-muted-foreground" />
-                      <div>
-                        <span className="text-sm font-medium">{subscriber.email}</span>
-                        {subscriber.reason && (
-                          <p className="text-xs text-muted-foreground">{subscriber.reason}</p>
-                        )}
-                      </div>
+                {product.customProperties.map((prop, idx) => {
+                  const v = prop.value;
+                  const isEmpty = v === null || v === undefined || v === '' || v === 'null';
+                  const display = isEmpty ? null : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+                  return (
+                    <div key={idx} className="flex items-start justify-between gap-3 border rounded p-3">
+                      <div className="font-medium text-sm break-all">{prop.property}</div>
+                      {isEmpty
+                        ? <span className="text-sm text-muted-foreground italic">null</span>
+                        : <span className="text-sm font-mono break-all text-right">{display}</span>}
                     </div>
-                    <span className="text-xs text-muted-foreground">
-                      {formatDate(subscriber.subscribed_at)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">{t('data-products:details.subscribers.noSubscribers')}</p>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Access Grants Panel */}
-      {shouldShowSection('access-grants') && productId && (
-        <AccessGrantsPanel
-          entityType="data_product"
-          entityId={productId}
-          canManage={canModify}
-          showPendingRequests={canModify}
-        />
-      )}
-
-      {/* Ownership Panel (with imported ODPS contacts) */}
-      {shouldShowSection('ownership') && (
-        <OwnershipPanel
-          objectType="data_product"
-          objectId={productId!}
-          canAssign={canModify}
-          className="mb-6"
-          importedContacts={product.team?.members?.map((m) => ({
-            username: m.username,
-            name: m.name,
-            role: m.role,
-            description: m.description,
-          }))}
-          importedContactsLabel={t('data-products:details.contacts.importedContactsLabel')}
-          ownerTeamId={product.owner_team_id}
-          ownerTeamName={product.owner_team_name}
-        />
-      )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
 
       {/* Entity Relationships Panel (tree-based with drill-down) */}
-      {shouldShowSection('entity-relationships') && (
-        <EntityTreePanel
-          entityType="DataProduct"
-          entityId={productId!}
-          title={t('data-products:details.relatedEntities.title')}
-          canEdit={canModify}
-        />
-      )}
-
-      {/* Metadata Panel */}
-      {shouldShowSection('metadata-panel') && (
-        <EntityMetadataPanel entityId={productId!} entityType="data_product" />
-      )}
-
-      {/* Ratings Panel */}
-      {shouldShowSection('ratings') && (
-        <RatingPanel
-          entityType="data_product"
-          entityId={productId!}
-          title={t('data-products:details.ratings.title')}
-          showDistribution
-          allowSubmit={canRead}
-        />
-      )}
+      <SectionGate section="entity-relationships" resetKey={productId} render={sectionRender('entity-relationships')}>
+        {(onContentState) => (
+          (
+            <EntityTreePanel
+              onContentState={onContentState}
+              entityType="DataProduct"
+              entityId={productId!}
+              title={t('data-products:details.relatedEntities.title')}
+              canEdit={canModify}
+            />
+          )
+        )}
+      </SectionGate>
 
       {/* Costs Panel */}
-      {shouldShowSection('costs') && (
-        <EntityCostsPanel entityId={productId!} entityType="data_product" />
-      )}
+      <SectionGate section="costs" resetKey={productId} render={sectionRender('costs')}>
+        {(onContentState) => (
+          (
+            <EntityCostsPanel entityId={productId!} entityType="data_product" onContentState={onContentState} />
+          )
+        )}
+      </SectionGate>
 
       {/* Quality Panel */}
-      {shouldShowSection('quality') && (
-        <EntityQualityPanel entityId={productId!} entityType="data_product" productAggregation />
-      )}
+      <SectionGate section="quality" resetKey={productId} render={sectionRender('quality')}>
+        {(onContentState) => (
+          (
+            <EntityQualityPanel entityId={productId!} entityType="data_product" productAggregation onContentState={onContentState} />
+          )
+        )}
+      </SectionGate>
+
+      {/* Ratings Panel */}
+      <SectionGate section="ratings" resetKey={productId} render={sectionRender('ratings')}>
+        {() => (
+          (
+            <RatingPanel
+              entityType="data_product"
+              entityId={productId!}
+              title={t('data-products:details.ratings.title')}
+              showDistribution
+              allowSubmit={canRead}
+            />
+          )
+        )}
+      </SectionGate>
+
+      {/* Metadata Panel */}
+      <SectionGate section="metadata" resetKey={productId} render={sectionRender('metadata')}>
+        {(onContentState) => (
+          (
+            <EntityMetadataPanel entityId={productId!} entityType="data_product" onContentState={onContentState} />
+          )
+        )}
+      </SectionGate>
 
       {/* Lineage Editor */}
       {productId && product && (
@@ -2431,6 +2510,14 @@ export default function DataProductDetails() {
         onSuccess={() => {
           setIsEditDialogOpen(false);
           fetchProductDetails();
+        }}
+        onVersioningConflict={(update, detail) => {
+          // The edit dialog stays open under the conflict dialog, so cancelling keeps
+          // the edits. The refused update is kept for "update in place".
+          setPendingUpdate(update);
+          setVersioningAnalysis(detail.change_analysis);
+          setVersioningUserCanOverride(detail.user_can_override);
+          setIsVersioningDialogOpen(true);
         }}
         product={product || undefined}
         mode="edit"
@@ -2569,7 +2656,13 @@ export default function DataProductDetails() {
       {/* Versioning Recommendation Dialog */}
       <VersioningRecommendationDialog
         isOpen={isVersioningDialogOpen}
-        onOpenChange={setIsVersioningDialogOpen}
+        onOpenChange={(open) => {
+          setIsVersioningDialogOpen(open);
+          if (!open) {
+            setPendingUpdate(null);
+            setVersioningAnalysis(null);
+          }
+        }}
         analysis={versioningAnalysis}
         userCanOverride={versioningUserCanOverride}
         onUpdateInPlace={handleVersioningUpdateInPlace}

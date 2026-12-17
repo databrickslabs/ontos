@@ -218,6 +218,10 @@
         "notify-requester": "Vos descriptions générées ont été soumises pour revue.",
         "notify-approved": "Le réviseur a approuvé vos descriptions générées.",
         "notify-rejected": "Le réviseur a rejeté vos descriptions générées. Consultez la revue pour voir les commentaires."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Votre demande de revue de la politique d'accès a été soumise. Un data steward l'examinera prochainement.",
+        "notify-stewards": "Un élément des politiques d'accès a été soumis pour revue. Ouvrez Politiques d'accès pour l'approuver ou le renvoyer."
       }
     },
     "approval": {

@@ -15,7 +15,8 @@
       "suggestions": "Suggesties",
       "startedBy": "Gestart door",
       "created": "Aangemaakt"
-    }
+    },
+    "jobNotInstalled": "De achtergrondtaak voor metadatageneratie is niet ingeschakeld. Vraag een beheerder om deze in te schakelen onder Instellingen > Jobs."
   },
   "newRun": {
     "title": "Nieuwe generatierun",
@@ -130,5 +131,34 @@
     "openReview": "Beoordeling {{number}}",
     "inReview": "In beoordeling",
     "editedByReviewer": "Bewerkt door beoordelaar"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "U hebt al een generatierun die bezig is. Wacht tot die klaar is of annuleer hem.",
+    "metadata_generation_invalid_selection": "'{{fqn}}' is geen geldige catalogus-, schema- of tabelnaam.",
+    "metadata_generation_llm_disabled": "LLM-functies staan uit, dus er kunnen geen beschrijvingen worden gegenereerd. Vraag een beheerder om ze aan te zetten.",
+    "metadata_generation_jobs_unavailable": "Achtergrondtaken zijn niet beschikbaar: de app heeft geen verbinding met de workspace.",
+    "metadata_generation_job_not_enabled": "De achtergrondtaak voor metadatageneratie is niet ingeschakeld. Vraag een beheerder om deze in te schakelen onder Instellingen > Jobs.",
+    "metadata_generation_overlapping_run": "Een andere generatierun beschrijft al enkele objecten in {{fqn}}. Wacht tot die klaar is of kies andere objecten.",
+    "metadata_generation_overlapping_own_run": "Uw generatierun over {{fqn}} beschrijft al enkele van deze objecten. Wacht tot die klaar is of annuleer hem.",
+    "metadata_generation_object_not_accessible": "U kunt {{fqn}} niet lezen in Unity Catalog, of het bestaat niet.",
+    "metadata_generation_no_readable_tables": "De selectie bevat geen tabel die u in Unity Catalog kunt lezen.",
+    "metadata_generation_run_finished": "De run is al afgelopen.",
+    "metadata_generation_run_ingesting": "De taak is klaar en de resultaten worden geladen, dus de run kan niet meer worden geannuleerd.",
+    "metadata_generation_run_active": "Annuleer de run voordat u hem verwijdert.",
+    "metadata_generation_run_in_review": "De run heeft suggesties in een open beoordeling, dus hij kan niet worden verwijderd.",
+    "metadata_generation_too_many_tables": "De selectie omvat meer dan {{limit}} tabellen. Kies minder schema's of tabellen.",
+    "metadata_generation_selection_too_large": "De selectie noemt te veel tabellen voor één run. Kies minder schema's of tabellen."
+  },
+  "runErrors": {
+    "job_launch_failed": "De achtergrondtaak kon niet worden gestart.",
+    "job_never_started": "De achtergrondtaak is nooit gestart.",
+    "job_status_unavailable": "De status van de achtergrondtaak is niet beschikbaar.",
+    "job_ended": "De achtergrondtaak eindigde met {{state}}.",
+    "results_unreadable": "De gegenereerde beschrijvingen konden niet worden gelezen."
+  },
+  "progress": {
+    "generating": "Beschrijvingen genereren",
+    "loading": "Gegenereerde beschrijvingen laden",
+    "retrying_load": "Opnieuw proberen de gegenereerde beschrijvingen te laden"
   }
 }

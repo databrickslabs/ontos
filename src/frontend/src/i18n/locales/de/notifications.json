@@ -218,6 +218,10 @@
         "notify-requester": "Ihre generierten Beschreibungen wurden zur Prüfung eingereicht.",
         "notify-approved": "Der Prüfer hat Ihre generierten Beschreibungen genehmigt.",
         "notify-rejected": "Der Prüfer hat Ihre generierten Beschreibungen abgelehnt. Die Kommentare finden Sie in der Prüfung."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Ihre Prüfanfrage für die Zugriffsrichtlinie wurde eingereicht. Ein Data Steward wird sie in Kürze prüfen.",
+        "notify-stewards": "Ein Element der Zugriffsrichtlinien wurde zur Prüfung eingereicht. Öffnen Sie Zugriffsrichtlinien, um es zu genehmigen oder zurückzusenden."
       }
     },
     "approval": {

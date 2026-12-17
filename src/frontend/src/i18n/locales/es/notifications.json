@@ -218,6 +218,10 @@
         "notify-requester": "Sus descripciones generadas se han enviado a revisión.",
         "notify-approved": "El revisor aprobó sus descripciones generadas.",
         "notify-rejected": "El revisor rechazó sus descripciones generadas. Consulte los comentarios en la revisión."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Su solicitud de revisión de la política de acceso se ha enviado. Un data steward la revisará en breve.",
+        "notify-stewards": "Se ha enviado a revisión un elemento de políticas de acceso. Abra Políticas de acceso para aprobarlo o devolverlo."
       }
     },
     "approval": {

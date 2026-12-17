@@ -23,6 +23,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TreeView, type TreeViewHandle } from '@/components/ui/tree-view';
 import { useApi } from '@/hooks/use-api';
+import { metagenApiErrorText } from '@/lib/metadata-generation-errors';
 import type { CatalogItem } from '@/types/data-asset-review';
 import type {
   CommentStyle,
@@ -63,10 +64,23 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const rememberTypes = useCallback((nodes: CatalogItem[]) => {
+  // Each node's catalog and schema name, from the node data: a name may hold dots,
+  // so the id (an FQN) can't be split
+  const [pathById, setPathById] = useState<Map<string, { catalog: string; schema?: string }>>(new Map());
+
+  const rememberTypes = useCallback((nodes: CatalogItem[], parentId?: string) => {
     setTypeById((prev) => {
       const next = new Map(prev);
       nodes.forEach((n) => next.set(n.id, n.type));
+      return next;
+    });
+    setPathById((prev) => {
+      const next = new Map(prev);
+      const parent = parentId ? prev.get(parentId) : undefined;
+      nodes.forEach((n) => {
+        if (n.type === 'catalog') next.set(n.id, { catalog: n.name });
+        else if (n.type === 'schema' && parent) next.set(n.id, { catalog: parent.catalog, schema: n.name });
+      });
       return next;
     });
   }, []);
@@ -101,22 +115,20 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
 
   const loadChildren = async (id: string) => {
     const type = typeById.get(id);
+    const path = pathById.get(id);
     let urls: string[] = [];
-    if (type === 'catalog') {
-      urls = [`/api/catalogs/${id}/schemas`];
-    } else if (type === 'schema') {
-      const [catalog, schema] = id.split('.');
-      urls = [
-        `/api/catalogs/${catalog}/schemas/${schema}/tables`,
-        `/api/catalogs/${catalog}/schemas/${schema}/views`,
-      ];
+    if (type === 'catalog' && path) {
+      urls = [`/api/catalogs/${encodeURIComponent(path.catalog)}/schemas`];
+    } else if (type === 'schema' && path?.schema) {
+      const base = `/api/catalogs/${encodeURIComponent(path.catalog)}/schemas/${encodeURIComponent(path.schema)}`;
+      urls = [`${base}/tables`, `${base}/views`];
     }
     if (urls.length === 0 || loadingNodes.has(id)) return;
     setLoadingNodes((prev) => new Set(prev).add(id));
     try {
       const responses = await Promise.all(urls.map((u) => get<CatalogItem[]>(u)));
       const children = responses.flatMap((r) => (Array.isArray(r.data) ? r.data : []));
-      rememberTypes(children);
+      rememberTypes(children, id);
       setItems((prev) => replaceChildren(prev, id, children));
     } finally {
       setLoadingNodes((prev) => {
@@ -190,7 +202,7 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
     const res = await post<StartRunResponse>('/api/metadata-generation/runs', body);
     setIsSubmitting(false);
     if (res.error || !res.data?.run_id) {
-      setFormError(res.error || t('newRun.startFailed'));
+      setFormError(metagenApiErrorText(t, res, t('newRun.startFailed')));
       return;
     }
     onOpenChange(false);

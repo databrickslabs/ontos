@@ -15,7 +15,8 @@
       "suggestions": "Sugerencias",
       "startedBy": "Iniciada por",
       "created": "Creada"
-    }
+    },
+    "jobNotInstalled": "El trabajo en segundo plano de Generación de metadatos no está habilitado. Pide a un administrador que lo habilite en Configuración > Trabajos."
   },
   "newRun": {
     "title": "Nueva ejecución de generación",
@@ -130,5 +131,34 @@
     "openReview": "Revisión {{number}}",
     "inReview": "En revisión",
     "editedByReviewer": "Editada por el revisor"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "Ya tienes una ejecución de generación en curso. Espera a que termine o cancélala.",
+    "metadata_generation_invalid_selection": "'{{fqn}}' no es un nombre válido de catálogo, esquema o tabla.",
+    "metadata_generation_llm_disabled": "Las funciones de LLM están desactivadas, así que no se pueden generar descripciones. Pide a un administrador que las active.",
+    "metadata_generation_jobs_unavailable": "Los trabajos en segundo plano no están disponibles: la aplicación no tiene conexión con el espacio de trabajo.",
+    "metadata_generation_job_not_enabled": "El trabajo en segundo plano de Generación de metadatos no está habilitado. Pide a un administrador que lo habilite en Configuración > Trabajos.",
+    "metadata_generation_overlapping_run": "Otra ejecución de generación ya está describiendo algunos de los objetos de {{fqn}}. Espera a que termine o elige otros objetos.",
+    "metadata_generation_overlapping_own_run": "Tu ejecución de generación sobre {{fqn}} ya está describiendo algunos de estos objetos. Espera a que termine o cancélala.",
+    "metadata_generation_object_not_accessible": "No puedes leer {{fqn}} en Unity Catalog, o no existe.",
+    "metadata_generation_no_readable_tables": "La selección no contiene ninguna tabla que puedas leer en Unity Catalog.",
+    "metadata_generation_run_finished": "La ejecución ya ha terminado.",
+    "metadata_generation_run_ingesting": "El trabajo ha terminado y se están cargando sus resultados, así que la ejecución ya no se puede cancelar.",
+    "metadata_generation_run_active": "Cancela la ejecución antes de eliminarla.",
+    "metadata_generation_run_in_review": "La ejecución tiene sugerencias en una revisión abierta, así que no se puede eliminar.",
+    "metadata_generation_too_many_tables": "La selección abarca más de {{limit}} tablas. Elige menos esquemas o tablas.",
+    "metadata_generation_selection_too_large": "La selección nombra demasiadas tablas para una ejecución. Elige menos esquemas o tablas."
+  },
+  "runErrors": {
+    "job_launch_failed": "No se pudo iniciar el trabajo en segundo plano.",
+    "job_never_started": "El trabajo en segundo plano nunca se inició.",
+    "job_status_unavailable": "El estado del trabajo en segundo plano no está disponible.",
+    "job_ended": "El trabajo en segundo plano terminó con {{state}}.",
+    "results_unreadable": "No se pudieron leer las descripciones generadas."
+  },
+  "progress": {
+    "generating": "Generando descripciones",
+    "loading": "Cargando las descripciones generadas",
+    "retrying_load": "Reintentando cargar las descripciones generadas"
   }
 }

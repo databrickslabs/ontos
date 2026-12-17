@@ -1,5 +1,6 @@
 # Set test environment variables BEFORE any app imports
 # This prevents the app from running startup tasks (database init, etc.) during import
+import logging
 import os
 import tempfile as _tempfile
 
@@ -15,9 +16,8 @@ os.environ.setdefault('APP_AUDIT_LOG_DIR', _tempfile.gettempdir())
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool  # For in-memory SQLite persistence
 from unittest.mock import MagicMock
 import tempfile
 import shutil
@@ -31,7 +31,6 @@ from src.controller.settings_manager import SettingsManager
 from src.controller.authorization_manager import AuthorizationManager
 from src.controller.data_domains_manager import DataDomainManager  # Add this
 from src.repositories.data_domain_repository import DataDomainRepository  # Add this
-from databricks.sdk import WorkspaceClient # For mocking
 from src.common.authorization import get_user_details_from_sdk
 from src.common.manager_dependencies import get_data_domain_manager  # Add this
 from src.models.users import UserInfo
@@ -42,6 +41,7 @@ from src.models.data_products import DataProduct
 # Import all DB models so SQLAlchemy knows about them when creating tables
 from src.db_models.data_domains import DataDomain  # Add this
 from src.db_models.settings import AppRoleDb  # Already created by settings fixture but good to be explicit
+from src.tests.fixture_support import build_test_settings, make_sqlite_test_engine, new_mock_workspace_client
 import uuid
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import sqltypes
@@ -62,31 +62,7 @@ def _uuid_as_char32_on_sqlite(type_, compiler, **kw):
 
 # In-memory SQLite database for testing
 # IMPORTANT: Use a single shared connection to persist schema across test functions
-SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
-
-# Create a new engine for SQLite
-test_engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, 
-    connect_args={"check_same_thread": False}, # check_same_thread is needed for SQLite
-    poolclass=StaticPool  # Use a single connection for in-memory SQLite
-)
-
-
-# pysqlite starts its transaction lazily, at the first write: a savepoint
-# (``begin_nested``) taken before it is then the outermost transaction, and its
-# release commits past the test's rollback, leaking rows into later tests.
-# SQLAlchemy's recipe: let SQLAlchemy emit BEGIN itself. The one connection is
-# shared (StaticPool): a second session opened during a test joins the
-# transaction already open on it, as it did before.
-@event.listens_for(test_engine, "connect")
-def _sqlite_no_implicit_begin(dbapi_connection, _record):
-    dbapi_connection.isolation_level = None
-
-
-@event.listens_for(test_engine, "begin")
-def _sqlite_begin(connection):
-    if not connection.connection.dbapi_connection.in_transaction:
-        connection.exec_driver_sql("BEGIN")
+test_engine = make_sqlite_test_engine()
 
 
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
@@ -129,6 +105,138 @@ def setup_test_database(temp_audit_log_dir): # Add temp_audit_log_dir dependency
     Base.metadata.drop_all(bind=test_engine) # Clean up after tests
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _hermetic_git_config(tmp_path_factory):
+    """Every git call in the suite, the tests' own and the app's (GitPython,
+    subprocess), ignores the developer's global and system git config.
+
+    A global ``core.hooksPath`` (the Databricks git hooks, say) otherwise runs on
+    the throwaway repos: on the app's clone of an empty remote, which commits, and
+    on the bare remotes, which only the global config reaches (a push's
+    ``receive-pack`` doesn't see the ``-c`` of the client). ``GIT_CONFIG_GLOBAL``
+    points the git CLI at a config of the suite's (also in place of
+    ``$XDG_CONFIG_HOME/git/config``) and ``GIT_CONFIG_NOSYSTEM`` drops the
+    system one. That config only holds a fixed identity, so commits work without
+    a local one, and points the default ignore and attributes files away from
+    ``$XDG_CONFIG_HOME``.
+
+    GitPython reads its config files itself, ignoring both variables:
+    ``~/.gitconfig``, ``$XDG_CONFIG_HOME/git/config`` and ``/etc/gitconfig``, and
+    it runs the commit hooks of ``index.commit`` from that config. Its two
+    lookups of those paths are pointed at the same files. ``HOME`` stays as it is:
+    subprocesses such as ``hatch run alembic`` need the developer's.
+    """
+    import git as gitpython
+    import git.config as gitpython_config
+
+    config = tmp_path_factory.mktemp("git-global") / "gitconfig"
+    config.write_text(
+        "[user]\n\tname = Ontos Tests\n\temail = ontos-tests@example.com\n"
+        f"[core]\n\texcludesFile = {os.devnull}\n\tattributesFile = {os.devnull}\n"
+    )
+    outside = {"global": str(config), "user": os.devnull, "system": os.devnull}
+    get_config_path = gitpython_config.get_config_path
+    repo_config_path = gitpython.Repo._get_config_path
+
+    def suite_config_path(config_level):
+        return outside.get(config_level) or get_config_path(config_level)
+
+    def suite_repo_config_path(self, config_level, git_dir=None):
+        return outside.get(config_level) or repo_config_path(self, config_level, git_dir)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(gitpython_config, "get_config_path", suite_config_path)
+        mp.setattr(gitpython.Repo, "_get_config_path", suite_repo_config_path)
+        mp.setenv("GIT_CONFIG_GLOBAL", str(config))
+        mp.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        # GIT_CONFIG_COUNT/KEY_n/VALUE_n would add config on top of every repo's;
+        # GIT_DIR and the like (set when the suite runs from a git hook) would
+        # point the tests' git calls at the developer's repository
+        for name in [k for k in os.environ if k.startswith("GIT_CONFIG_")
+                     and k not in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")]:
+            mp.delenv(name)
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                     "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS"):
+            mp.delenv(name, raising=False)
+        yield config
+
+
+def _is_pytests_handler(handler) -> bool:
+    """pytest's own capture handlers, which it adds and removes around each phase."""
+    return type(handler).__module__.startswith("_pytest")
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging():
+    """A test that reconfigures logging doesn't leave it changed for the next one.
+
+    Running the Alembic migrations, for one, calls ``fileConfig(alembic.ini)``: the
+    root logger at WARNING with a console handler of its own, ``sqlalchemy.engine``
+    and ``alembic`` at levels of their own, and every logger that existed before
+    disabled (``disable_existing_loggers``). A test after it sees the root at
+    WARNING (``setup_logging``'s ``basicConfig`` does nothing once the root has a
+    handler; ``TestLogging::test_setup_logging_default`` failed so), and no
+    records from a disabled logger. ``setup_logging`` itself
+    gives the uvicorn loggers handlers of their own and stops their propagation.
+
+    Every logger that existed before the test gets its level, handlers,
+    ``propagate`` and ``disabled`` back, and one created during it is enabled
+    again; pytest's capture handlers are left to pytest.
+    """
+    manager = logging.Logger.manager
+    loggers = [logging.getLogger()] + [lg for lg in list(manager.loggerDict.values())
+                                       if isinstance(lg, logging.Logger)]
+    before = [(lg, lg.level, lg.propagate, lg.disabled,
+               [h for h in lg.handlers if not _is_pytests_handler(h)]) for lg in loggers]
+    manager_disable = manager.disable
+    yield
+    removed = []
+    for lg, level, propagate, disabled, handlers in before:
+        if lg.level != level:
+            lg.setLevel(level)
+        lg.propagate, lg.disabled = propagate, disabled
+        for handler in list(lg.handlers):
+            if handler not in handlers and not _is_pytests_handler(handler):
+                lg.removeHandler(handler)
+                removed.append(handler)
+        for handler in handlers:
+            if handler not in lg.handlers:
+                lg.addHandler(handler)
+    # A logger created during the test starts enabled; a fileConfig disabled it
+    known = {id(lg) for lg, *_ in before}
+    for lg in list(manager.loggerDict.values()):
+        if isinstance(lg, logging.Logger) and id(lg) not in known and lg.disabled:
+            lg.disabled = False
+    attached = {id(h) for lg, *_ in before for h in lg.handlers}
+    for handler in {id(h): h for h in removed}.values():
+        if id(handler) not in attached:
+            handler.close()  # a FileHandler's file
+    if manager.disable != manager_disable:
+        logging.disable(manager_disable)
+
+
+@pytest.fixture(autouse=True)
+def _own_search_lock_keys(monkeypatch):
+    """The search index and reconcile advisory locks are database-wide, so under xdist
+    a test holding one on a worker (or a reconcile in another schema) would stall or
+    skip another worker's test. Each test gets its own keys, read by the app code at
+    call time. ``search_lock_keys`` hands them to a test that loads its own copy of a
+    job module (the reindex job)."""
+    import uuid
+
+    from src.repositories import search_engine, search_repository
+
+    base = 0x5EA0_0000_0000 + (uuid.uuid4().int % 0x1_0000_0000) * 2
+    monkeypatch.setattr(search_engine, "SEARCH_INDEX_LOCK_KEY", base)
+    monkeypatch.setattr(search_repository, "RECONCILE_LOCK_KEY", base + 1)
+    return {"index": base, "reconcile": base + 1}
+
+
+@pytest.fixture()
+def search_lock_keys(_own_search_lock_keys):
+    return _own_search_lock_keys
+
+
 @pytest.fixture(autouse=True)
 def _fresh_lifecycle_cache():
     """The lifecycle service caches the stage groups per process: a group another
@@ -138,6 +246,17 @@ def _fresh_lifecycle_cache():
     lifecycle_service.invalidate()
     yield
     lifecycle_service.invalidate()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_group_lookup_backoff():
+    """After a failed owner-group lookup the workspace isn't asked for a minute
+    (#1784, per process): one test's failure must not skip the next test's lookup."""
+    from src.common.workflow_executor import _reset_group_lookup_backoff
+
+    _reset_group_lookup_backoff()
+    yield
+    _reset_group_lookup_backoff()
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -161,37 +280,79 @@ def db_session(setup_test_database): # Depends on the session-scoped setup
     # Set the override BEFORE any test code runs
     app.dependency_overrides[get_db] = override_get_db
 
+    # The app's manager singletons (ManagerSession, #1152) use this test's session,
+    # as get_db does above: the one connection (StaticPool) holds the test's
+    # transaction, which ending a manager session must not roll back
+    from src.common.database import override_manager_session_factory
+    db.info["kept_open"] = True
+    override_manager_session_factory(lambda: db)
+
+    # A session's rollback() ends the test's transaction too, and what is committed
+    # after it is written for real: the row stayed for the next test (a ChangeLogDb
+    # row of test_asset_delete_cleanup's, seen by test_change_log_repository's
+    # counts). Real commits are counted, and after such a test the tables are
+    # emptied, as the integration conftest builds its database again.
+    commits = []
+
+    def count_commit(conn):
+        commits.append(conn)
+
+    event.listen(test_engine, "commit", count_commit)
+
     yield db
 
     # Cleanup
-    db.close()
-    transaction.rollback()
-    connection.close()
-    
-    # Remove the override after the test
-    app.dependency_overrides.pop(get_db, None)
+    event.remove(test_engine, "commit", count_commit)
+    try:
+        override_manager_session_factory(None)
+        db.close()
+        transaction.rollback()
+        connection.close()
+        if commits:
+            _empty_unit_test_tables()
+        _remove_rows_that_escaped_the_rollback()
+    finally:
+        # Remove the override after the test
+        app.dependency_overrides.pop(get_db, None)
+
+
+def _remove_rows_that_escaped_the_rollback():
+    """Leave the database as empty as the test found it.
+
+    Every test starts on empty tables, and the rollback above is meant to keep
+    it so. Some rows get past it: code under test that rolls back on an error
+    path also rolls back this fixture's outer transaction (the session joins it
+    in SQLAlchemy's default ``conservative_savepoint`` mode), so whatever it
+    writes afterwards, an audit or change log row, is committed; and a session
+    of its own (``get_db_session``) shares the one in-memory connection and
+    commits it. Such rows then broke whole-table assertions of whichever test
+    ran next on the same xdist worker. Checking each table costs a few
+    milliseconds per test.
+    """
+    from sqlalchemy import delete, select
+
+    with test_engine.connect() as conn:
+        leftovers = [
+            table for table in reversed(Base.metadata.sorted_tables)
+            if conn.execute(select(1).select_from(table).limit(1)).first() is not None
+        ]
+        for table in leftovers:
+            conn.execute(delete(table))
+        conn.commit()
+
+
+def _empty_unit_test_tables() -> None:
+    """Delete every row of the unit-test database: it is empty between tests."""
+    with test_engine.begin() as conn:
+        existing = set(inspect(conn).get_table_names())
+        for table in reversed(Base.metadata.sorted_tables):
+            if table.name in existing:
+                conn.execute(table.delete())
 
 
 @pytest.fixture(scope="function")
 def mock_workspace_client():
-    mock_client = MagicMock(spec=WorkspaceClient)
-    # Configure default return values for methods that might be called during setup or basic tests
-    # For example, if settings_manager.get_job_clusters() is called via settings_manager.get_settings()
-    mock_client.clusters.list.return_value = [] # No clusters by default
-
-    # Mock catalog operations
-    mock_client.catalogs.list.return_value = []
-    mock_client.schemas.list.return_value = []
-    mock_client.tables.list.return_value = []
-
-    # Mock job operations
-    mock_client.jobs.list.return_value = []
-    mock_client.jobs.get.return_value = MagicMock()
-
-    # Mock workspace operations
-    mock_client.workspace.list.return_value = []
-
-    return mock_client
+    return new_mock_workspace_client()
 
 
 @pytest.fixture(scope="function")
@@ -239,24 +400,7 @@ def verify_audit_log(db_session: Session):
 
 @pytest.fixture(scope="function")
 def test_settings(temp_audit_log_dir: str) -> Settings:
-    # Create a Settings instance with minimal viable test data
-    # Adjust these values as necessary for your application's needs
-    return Settings(
-        DATABRICKS_HOST="https://test-databricks.com",
-        DATABRICKS_WAREHOUSE_ID="test_warehouse_id",
-        DATABRICKS_CATALOG="test_catalog",
-        DATABRICKS_SCHEMA="test_schema",
-        DATABRICKS_VOLUME="test_volume",
-        DATABRICKS_TOKEN="test_token_val", # Even if optional, good to have a mock value
-        APP_AUDIT_LOG_DIR=temp_audit_log_dir, # Use temp dir for tests
-        APP_ADMIN_DEFAULT_GROUPS='["test_admins"]', # JSON string
-        ENV="TEST",
-        DEBUG=True,
-        # Provide other required fields from your Settings model or ones with impactful defaults
-        # For example, if PGHOST is used conditionally, provide it or ensure logic handles its absence
-        PGHOST="localhost_test_db", # Or None if that's handled
-        # Ensure all fields without defaults in Pydantic Settings model are covered
-    )
+    return build_test_settings(temp_audit_log_dir)
 
 
 @pytest.fixture(scope="function")

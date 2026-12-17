@@ -15,7 +15,8 @@
       "suggestions": "Vorschläge",
       "startedBy": "Gestartet von",
       "created": "Erstellt"
-    }
+    },
+    "jobNotInstalled": "Der Hintergrundjob für die Metadatengenerierung ist nicht aktiviert. Bitten Sie eine Administratorin oder einen Administrator, ihn unter Einstellungen > Jobs zu aktivieren."
   },
   "newRun": {
     "title": "Neuer Generierungslauf",
@@ -130,5 +131,34 @@
     "openReview": "Prüfung {{number}}",
     "inReview": "In Prüfung",
     "editedByReviewer": "Vom Prüfer bearbeitet"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "Sie haben bereits einen laufenden Generierungslauf. Warten Sie, bis er abgeschlossen ist, oder brechen Sie ihn ab.",
+    "metadata_generation_invalid_selection": "„{{fqn}}“ ist kein gültiger Katalog-, Schema- oder Tabellenname.",
+    "metadata_generation_llm_disabled": "LLM-Funktionen sind ausgeschaltet, daher können keine Beschreibungen generiert werden. Bitten Sie eine Administratorin oder einen Administrator, sie einzuschalten.",
+    "metadata_generation_jobs_unavailable": "Hintergrundjobs sind nicht verfügbar: Die App hat keine Workspace-Verbindung.",
+    "metadata_generation_job_not_enabled": "Der Hintergrundjob für die Metadatengenerierung ist nicht aktiviert. Bitten Sie eine Administratorin oder einen Administrator, ihn unter Einstellungen > Jobs zu aktivieren.",
+    "metadata_generation_overlapping_run": "Ein anderer Generierungslauf beschreibt bereits einige der Objekte in {{fqn}}. Warten Sie, bis er abgeschlossen ist, oder wählen Sie andere Objekte.",
+    "metadata_generation_overlapping_own_run": "Ihr Generierungslauf über {{fqn}} beschreibt bereits einige dieser Objekte. Warten Sie, bis er abgeschlossen ist, oder brechen Sie ihn ab.",
+    "metadata_generation_object_not_accessible": "Sie können {{fqn}} in Unity Catalog nicht lesen, oder es existiert nicht.",
+    "metadata_generation_no_readable_tables": "Die Auswahl enthält keine Tabelle, die Sie in Unity Catalog lesen können.",
+    "metadata_generation_run_finished": "Der Lauf ist bereits beendet.",
+    "metadata_generation_run_ingesting": "Der Job ist beendet und seine Ergebnisse werden geladen, daher kann der Lauf nicht mehr abgebrochen werden.",
+    "metadata_generation_run_active": "Brechen Sie den Lauf ab, bevor Sie ihn löschen.",
+    "metadata_generation_run_in_review": "Der Lauf hat Vorschläge in einer offenen Prüfung und kann daher nicht gelöscht werden.",
+    "metadata_generation_too_many_tables": "Die Auswahl umfasst mehr als {{limit}} Tabellen. Wählen Sie weniger Schemas oder Tabellen.",
+    "metadata_generation_selection_too_large": "Die Auswahl nennt zu viele Tabellen für einen Lauf. Wählen Sie weniger Schemas oder Tabellen."
+  },
+  "runErrors": {
+    "job_launch_failed": "Der Hintergrundjob konnte nicht gestartet werden.",
+    "job_never_started": "Der Hintergrundjob wurde nie gestartet.",
+    "job_status_unavailable": "Der Status des Hintergrundjobs ist nicht verfügbar.",
+    "job_ended": "Der Hintergrundjob endete mit {{state}}.",
+    "results_unreadable": "Die generierten Beschreibungen konnten nicht gelesen werden."
+  },
+  "progress": {
+    "generating": "Beschreibungen werden generiert",
+    "loading": "Generierte Beschreibungen werden geladen",
+    "retrying_load": "Neuer Versuch, die generierten Beschreibungen zu laden"
   }
 }

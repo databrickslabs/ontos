@@ -136,6 +136,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': ADMIN_ONLY_LEVELS,  # Likely admin only
         'group': GROUP_GOVERN,
     },
+    'access-policies': {
+        'name': 'Access Policies',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ODRL policies, audiences, asset collections
+        'group': GROUP_GOVERN,
+    },
     'entitlements': {
         'name': 'Entitlements',
         'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages personas/groups
@@ -459,6 +464,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'master-data': 'master-data',
     'data-asset-reviews': 'data-asset-reviews',
     'security-features': 'security-features',
+    'access-policies': 'access-policies',
     'entitlements': 'entitlements',
     'entitlements-sync': 'entitlements-sync',
     'estate-manager': 'estate-manager',

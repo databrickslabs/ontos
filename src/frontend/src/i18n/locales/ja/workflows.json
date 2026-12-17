@@ -390,6 +390,7 @@
     "titleFallback": "承認または却下",
     "descriptionFallback": "承認または却下の判断理由を入力してください。",
     "requestDetails": "リクエストの詳細",
+    "details": "詳細",
     "adjustTerms": "承認条件を調整",
     "durationDays": "期間（日）",
     "permissionLevel": "権限レベル",
@@ -703,6 +704,7 @@
     "entityIdHelp": "ワークフローを実行する対象エンティティのIDまたは完全名。",
     "run": "実行",
     "failed": "ワークフローを開始できませんでした。",
+    "followFailed": "実行は開始されましたが、進捗を読み込めませんでした。結果は「最近の実行」で確認してください。",
     "resultStatus": "結果",
     "viewExecution": "実行を表示",
     "resultEntity": "{{type}}: {{name}}"

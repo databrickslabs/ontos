@@ -1,29 +1,49 @@
-/** ODCS v3.1.0 logical types, in the order the contract editors list them. */
+/** ODCS logical types, in the order the contract editors list them. */
 export const ODCS_LOGICAL_TYPES = [
   'string', 'date', 'timestamp', 'time', 'number', 'integer', 'object', 'array', 'boolean',
+  'map', 'vector',
 ]
 
-const V31_ONLY = new Set(['timestamp', 'time'])
+const V31_TYPES = new Set(['timestamp', 'time'])
+/** ODCS v3.2.0 logical types: map (RFC-0030) and vector (RFC-0042). */
+const V32_TYPES = new Set(['map', 'vector'])
 
-/**
- * Whether a contract with this apiVersion may use `timestamp` and `time` (added in
- * ODCS v3.1.0). No value, or one that isn't a version, counts as v3.1.0, the
- * default of a new contract.
- */
-export function hasV31LogicalTypes(apiVersion?: string | null): boolean {
+/** `[major, minor]` of an apiVersion, or null when it isn't a version. */
+function majorMinor(apiVersion?: string | null): [number, number] | null {
   const match = /^v?(\d+)\.(\d+)(?:\.\d+)?$/.exec((apiVersion ?? '').trim().toLowerCase())
-  if (!match) return true
-  const [major, minor] = [Number(match[1]), Number(match[2])]
-  return major > 3 || (major === 3 && minor >= 1)
+  return match ? [Number(match[1]), Number(match[2])] : null
+}
+
+function atLeast(apiVersion: string | null | undefined, minor: number): boolean {
+  const version = majorMinor(apiVersion)
+  if (!version) return true
+  const [major, min] = version
+  return major > 3 || (major === 3 && min >= minor)
 }
 
 /**
- * The logical types a contract with this apiVersion lists. Below v3.1.0 the
- * v3.1-only types are left out, except `current` (a stored value stays visible).
+ * Whether a contract with this apiVersion may use `timestamp` and `time` (added in
+ * ODCS v3.1.0). No value, or one that isn't a version, counts as a new contract
+ * (the latest version).
+ */
+export function hasV31LogicalTypes(apiVersion?: string | null): boolean {
+  return atLeast(apiVersion, 1)
+}
+
+/** Whether a contract with this apiVersion may use `map` and `vector` (ODCS v3.2.0). */
+export function hasV32LogicalTypes(apiVersion?: string | null): boolean {
+  return atLeast(apiVersion, 2)
+}
+
+/**
+ * The logical types a contract with this apiVersion lists. Types newer than the
+ * version are left out, except `current` (a stored value stays visible).
  */
 export function logicalTypesForVersion(apiVersion?: string | null, current?: string): string[] {
-  if (hasV31LogicalTypes(apiVersion)) return ODCS_LOGICAL_TYPES
-  return ODCS_LOGICAL_TYPES.filter((type) => !V31_ONLY.has(type) || type === current)
+  const v31 = hasV31LogicalTypes(apiVersion)
+  const v32 = hasV32LogicalTypes(apiVersion)
+  return ODCS_LOGICAL_TYPES.filter((type) => type === current
+    || (V31_TYPES.has(type) ? v31 : V32_TYPES.has(type) ? v32 : true))
 }
 
 /** The query string of `GET /api/assets/{id}/infer-schema` for a contract's apiVersion. */

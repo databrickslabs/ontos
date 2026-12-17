@@ -390,6 +390,7 @@
     "titleFallback": "Genehmigen oder ablehnen",
     "descriptionFallback": "Geben Sie einen Grund für Ihre Genehmigungs- oder Ablehnungsentscheidung an.",
     "requestDetails": "Anfragedetails",
+    "details": "Details",
     "adjustTerms": "Genehmigungsbedingungen anpassen",
     "durationDays": "Dauer (Tage)",
     "permissionLevel": "Berechtigungsstufe",
@@ -703,6 +704,7 @@
     "entityIdHelp": "Die ID oder der vollständige Name der Entität, für die der Workflow laufen soll.",
     "run": "Ausführen",
     "failed": "Der Workflow konnte nicht gestartet werden.",
+    "followFailed": "Der Lauf wurde gestartet, aber sein Fortschritt konnte nicht geladen werden. Das Ergebnis finden Sie unter „Aktuelle Ausführungen“.",
     "resultStatus": "Ergebnis",
     "viewExecution": "Ausführung anzeigen",
     "resultEntity": "{{type}}: {{name}}"

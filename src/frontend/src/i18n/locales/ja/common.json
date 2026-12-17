@@ -403,7 +403,10 @@
     "rolePlaceholder": "ロールを選択...",
     "assignedSuccess": "オーナーを正常に割り当てました。",
     "errorAssigning": "オーナーの割り当てエラー",
-    "ownerUserAria": "オーナーユーザー"
+    "ownerUserAria": "オーナーユーザー",
+    "errors": {
+      "business_role_inactive": "ビジネスロール「{{role}}」は非推奨です。有効なロールを選択してください。"
+    }
   },
   "assignOwnerRole": {
     "noRoles": "ビジネスロールが設定されていません。管理者に追加を依頼してください。",
@@ -832,6 +835,7 @@
       "replacement_is_self": "エンティティを自身の後継にすることはできません。",
       "replacement_not_found": "後継 {{replacementId}} が見つかりません。",
       "replacement_retired": "後継 {{replacementId}} は廃止済みです。",
+      "replacement_not_active": "後継 {{replacementId}} は承認済みでもアクティブでもありません。",
       "replacement_deprecated": "後継 {{replacementId}} は非推奨です。",
       "replacement_deprecated_replaced": "後継 {{replacementId}} は非推奨です。その後継は {{replacedBy}} です。",
       "replacement_leads_back": "後継 {{replacementId}} をたどるとこのエンティティに戻ります: {{chain}}"
@@ -844,7 +848,8 @@
       "imported_replacement_leads_back": "後継 {{replacementId}} はこのエンティティに戻るため ({{chain}})、リンクされませんでした。",
       "imported_status_mapped": "「{{status}}」はライフサイクルのステータスではないため、「{{mappedTo}}」としてインポートしました。",
       "imported_legacy_status": "「{{status}}」は古いステータス名のため、「{{mappedTo}}」としてインポートしました。",
-      "imported_certified_as_active": "「{{status}}」はもうステータスではないため、「{{mappedTo}}」としてインポートしました。認証はインポートされません。Ontos でエンティティを認証してください。"
+      "imported_certified_as_active": "「{{status}}」はもうステータスではないため、「{{mappedTo}}」としてインポートしました。認証はインポートされません。Ontos でエンティティを認証してください。",
+      "imported_lifecycle_group_unknown": "ライフサイクル「{{group}}」はここに存在しないため、「{{mappedTo}}」にインポートしました。"
     },
     "notice": {
       "deprecated": "非推奨",
@@ -874,6 +879,7 @@
     "entity_not_mapping": "インポートされません: エントリがオブジェクトではありません。",
     "file_unparseable": "ファイルを解析できませんでした。詳細はサーバーログを確認してください。",
     "file_not_utf8": "ファイルが有効な UTF-8 テキストではありません (ODCS の .yaml、.yml、.json ファイルが必要です)。",
+    "odcs_fields_not_exported": "インポートしました。Ontos は {{fields}} を保持しますが、これらは ODCS {{apiVersion}} に含まれないため、エクスポートでは省略されます。エクスポートするには、コントラクトを {{latestVersion}} にアップグレードしてください。",
     "status": {
       "created": "作成済み",
       "skipped": "スキップ",

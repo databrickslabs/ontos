@@ -85,6 +85,64 @@ describe('GitSettings', () => {
     })));
   });
 
+  it('translates a push stopped on a conflict with the remote branch', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 1, changed_files: [] },
+      },
+      '/api/settings/git/push': {
+        ok: false,
+        body: {
+          detail: {
+            code: 'git_push_conflict',
+            message: "The remote branch 'main' has changes that conflict ...",
+            params: { branch: 'main', files: 'contracts/orders-v1-0-0.yaml', count: 1 },
+          },
+        },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /^(Enviar|Push)$/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive',
+      description: expect.stringContaining(
+        'O branch remoto main tem alterações que entram em conflito com as alterações locais em contracts/orders-v1-0-0.yaml',
+      ),
+    })));
+  });
+
+  it('translates a push refused because kept changes of a leftover rebase conflict', async () => {
+    respond({
+      '/api/settings': settings,
+      '/api/settings/git/status': {
+        body: { clone_status: 'cloned', pending_changes_count: 1, changed_files: [] },
+      },
+      '/api/settings/git/push': {
+        ok: false,
+        body: {
+          detail: {
+            code: 'git_leftover_rebase_conflict',
+            message: 'Changes written to the working copy during an interrupted rebase conflict ...',
+            params: { branch: 'main', files: 'contracts/orders.yaml', count: 1, snapshot: 'abc123' },
+          },
+        },
+      },
+    });
+
+    render(<GitSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /^(Enviar|Push)$/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'destructive',
+      description: expect.stringContaining(
+        'entram em conflito com main em contracts/orders.yaml. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash abc123',
+      ),
+    })));
+  });
+
   it('shows the local working copy and a failed volume write', async () => {
     respond({
       '/api/settings': settings,

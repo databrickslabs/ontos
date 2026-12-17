@@ -8,7 +8,10 @@ import type { TFunction } from 'i18next'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus, Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2 } from 'lucide-react'
+import {
+  AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus,
+  Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2, ArrowUpCircle,
+} from 'lucide-react'
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
@@ -66,6 +69,8 @@ import LinkProductToContractDialog from '@/components/data-contracts/link-produc
 import VersioningRecommendationDialog from '@/components/common/versioning-recommendation-dialog'
 import CustomPropertyFormDialog from '@/components/data-contracts/custom-property-form-dialog'
 import CommitDraftDialog from '@/components/data-contracts/commit-draft-dialog'
+import UpgradeVersionDialog from '@/components/data-contracts/upgrade-version-dialog'
+import { canUpgradeOdcsVersion } from '@/lib/odcs-versions'
 import VersionNavigator from '@/components/common/version-navigator'
 import { contractActionErrorText } from '@/lib/contract-action-error'
 import type { DataProduct } from '@/types/data-product'
@@ -76,6 +81,11 @@ import { contractDraftErrorText, contractVersionErrorText } from '@/lib/contract
 import CertificationBadge from '@/components/common/certification-badge'
 import PublicationScopeBadge from '@/components/common/publication-scope-badge'
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs'
+import EntityLifecycleStatus from '@/components/lifecycle/entity-lifecycle-status'
+import {
+  awaitsReviewDecision, contractEditableInPlace, isActiveStage, isContractPublishable,
+} from '@/lib/lifecycle-stages'
+import { useLifecycleStageGroups } from '@/hooks/use-lifecycle-stage-groups'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
 import { contractActionVisibility, isContractPersonalDraft, isDraftOwner } from '@/lib/action-visibility'
@@ -83,9 +93,6 @@ import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
 
-// Status-based editability constants
-// Only draft/proposed contracts can be edited in place
-const EDITABLE_STATUSES = ['draft', 'proposed']
 
 // View mode for filtering contract details sections
 const VIEW_MODE_STORAGE_KEY = 'data-contract-view-mode'
@@ -228,14 +235,6 @@ const formatDate = (dateString: string | undefined, fallback: string = 'N/A'): s
   }
 };
 
-const getStatusColor = (status: string | undefined): 'default' | 'secondary' | 'destructive' | 'outline' => {
-  const lowerStatus = status?.toLowerCase() || '';
-  if (lowerStatus === 'active' || lowerStatus === 'approved') return 'default';
-  if (lowerStatus === 'draft' || lowerStatus === 'proposed') return 'secondary';
-  if (lowerStatus === 'retired' || lowerStatus === 'deprecated' || lowerStatus === 'rejected') return 'outline';
-  return 'default';
-};
-
 export default function DataContractDetails() {
   const { t } = useTranslation(['data-contracts', 'common'])
   const { contractId } = useParams<{ contractId: string }>()
@@ -317,6 +316,7 @@ export default function DataContractDetails() {
 
   // Commit draft dialog state
   const [isCommitDraftDialogOpen, setIsCommitDraftDialogOpen] = useState(false)
+  const [isUpgradeDialogOpen, setIsUpgradeDialogOpen] = useState(false)
 
   const [certificationLevels, setCertificationLevels] = useState<CertificationLevel[]>([])
   const [certifyDialogOpen, setCertifyDialogOpen] = useState(false)
@@ -342,7 +342,11 @@ export default function DataContractDetails() {
 
   // Computed properties for status-based editability
   // Admins bypass status restrictions; others need draft/proposed
-  const canEditInPlace = isContractAdmin || !!(contract?.status && EDITABLE_STATUSES.includes(contract.status.toLowerCase()))
+  // Editable in place in a draft stage or the stage submit-review reaches (draft /
+  // proposed by default), the backend's editable_in_place
+  const { groups: contractGroups } = useLifecycleStageGroups('data_contract')
+  const canEditInPlace = isContractAdmin
+    || !!(contract?.status && contractEditableInPlace(contract, contractGroups))
   // A personal draft: an owner stamp in the draft stage, not a stale stamp on a
   // contract that moved on (#2002)
   const isPersonalDraft = isContractPersonalDraft(contract)
@@ -357,6 +361,7 @@ export default function DataContractDetails() {
     isPersonalDraft,
     isDraftOwner: isDraftOwner(contract?.draftOwnerId, userInfo),
     statusCategory: contract?.status_category,
+    awaitingReview: contract ? awaitsReviewDecision(contract, contractGroups) : false,
   })
 
   // View mode state for filtering sections - initialize from localStorage
@@ -1790,7 +1795,7 @@ export default function DataContractDetails() {
               <Button size="sm" variant="destructive" onClick={handleReject}>{t('data-contracts:detailsView.header.reject', 'Reject')}</Button>
             </>
           )}
-          {contract && contract.status?.toLowerCase() === 'active' && canApproveContractLifecycle && (
+          {contract && isActiveStage(contract) && canApproveContractLifecycle && (
             <Button
               variant="outline"
               size="sm"
@@ -1804,7 +1809,7 @@ export default function DataContractDetails() {
             </Button>
           )}
           {contract &&
-            ['active', 'approved'].includes((contract.status || '').toLowerCase()) &&
+            isContractPublishable(contract, contractGroups) &&
             canWriteContracts && (
               <Button
                 variant="outline"
@@ -1847,6 +1852,16 @@ export default function DataContractDetails() {
           {contractActions.newVersion && (
             <Button variant="outline" onClick={handleCreateNewVersion} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.createNewVersion', 'Create New Version')}
+            </Button>
+          )}
+          {/* Upgrade ODCS version (when a newer standard is available) */}
+          {/* Only once the contract has loaded: the header renders before it (#1661),
+              and an empty apiVersion would otherwise read as upgradable. */}
+          {contract && contractActions.newVersion && !isPersonalDraft
+            && canUpgradeOdcsVersion(contract.apiVersion) && (
+            <Button variant="outline" onClick={() => setIsUpgradeDialogOpen(true)} size="sm">
+              <ArrowUpCircle className="mr-2 h-4 w-4" />
+              {t('data-contracts:upgradeDialog.title')}
             </Button>
           )}
           {/* Edit metadata only if editable */}
@@ -1905,9 +1920,15 @@ export default function DataContractDetails() {
             </div>
             <div className="flex items-end gap-5 shrink-0">
               <div className="flex flex-col items-center gap-1">
-                <Badge variant={getStatusColor(contract.status)}>
-                  {contract.status || '—'}
-                </Badge>
+                {/* Status from the stage data, its lifecycle group and "Change lifecycle" */}
+                <EntityLifecycleStatus
+                  entityType="data_contract"
+                  entityId={contract.id}
+                  status={contract.status}
+                  refreshKey={`${contract.status}|${contract.lifecycle_stage_group_id ?? ''}`}
+                  onChanged={() => { fetchDetails(); }}
+                  layout="badge"
+                />
                 <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('data-contracts:detailsView.metadata.status', 'Status')}</span>
               </div>
               {contract.id && (
@@ -2722,7 +2743,7 @@ export default function DataContractDetails() {
                     size="sm"
                     variant="outline"
                     onClick={() => setIsLinkProductDialogOpen(true)}
-                    disabled={!contract || !['active', 'approved'].includes((contract.status || '').toLowerCase())}
+                    disabled={!contract || !isContractPublishable(contract, contractGroups)}
                   >
                     <Plus className="h-4 w-4 mr-1.5" />
                     {t('data-contracts:detailsView.linkedProducts.linkExisting', 'Link to Existing Product')}
@@ -2730,7 +2751,7 @@ export default function DataContractDetails() {
                   <Button
                     size="sm"
                     onClick={() => setIsCreateProductDialogOpen(true)}
-                    disabled={!contract || !['active', 'approved'].includes((contract.status || '').toLowerCase())}
+                    disabled={!contract || !isContractPublishable(contract, contractGroups)}
                   >
                     <Plus className="h-4 w-4 mr-1.5" />
                     {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
@@ -2750,7 +2771,7 @@ export default function DataContractDetails() {
                   <div className="text-sm text-muted-foreground mb-4">
                     {t('data-contracts:detailsView.linkedProducts.emptyHint', 'Create a data product that uses this contract to govern a deliverable')}
                   </div>
-                  {contract && ['active', 'approved'].includes((contract.status || '').toLowerCase()) ? (
+                  {contract && isContractPublishable(contract, contractGroups) ? (
                     <Button onClick={() => setIsCreateProductDialogOpen(true)}>
                       <Plus className="h-4 w-4 mr-2" />
                       {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
@@ -3296,6 +3317,7 @@ export default function DataContractDetails() {
           name: contract.name,
           version: contract.version,
           status: contract.status,
+          lifecycle_stage_group_id: contract.lifecycle_stage_group_id,
           owner_team_id: contract.owner_team_id,
           project_id: (contract as any).project_id,
           domain: contract.domainId,
@@ -3504,6 +3526,16 @@ export default function DataContractDetails() {
         contractId={contractId!}
         contractName={contract?.name || t('data-contracts:detailsView.common.thisContract', 'this contract')}
         onSuccess={handleCommitSuccess}
+      />
+
+      {/* Upgrade ODCS Version Dialog */}
+      <UpgradeVersionDialog
+        isOpen={isUpgradeDialogOpen}
+        onOpenChange={setIsUpgradeDialogOpen}
+        contractId={contractId!}
+        contractName={contract?.name || 'this contract'}
+        currentApiVersion={contract?.apiVersion || ''}
+        onSuccess={(newId) => navigate(`${listPath}/${newId}`)}
       />
 
       <DirectCertifyDialog

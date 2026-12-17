@@ -98,6 +98,7 @@ def can_read_product(ctx: ToolContext, product: Any) -> bool:
             caller_groups=caller.groups,
             caller_team_ids=caller.team_ids,
             caller_project_ids=caller.project_ids,
+            caller_username=caller.username,
         )
     except Exception:
         logger.exception("Product read rule failed for %s; denying", getattr(product, "id", None))
@@ -125,6 +126,7 @@ def readable_contract_rows(ctx: ToolContext, rows: Iterable[Any]) -> List[Any]:
         is_admin=False,
         caller_email=caller.email,
         caller_team_ids=caller.team_ids,
+        caller_username=caller.username,
     )
 
 
@@ -175,7 +177,9 @@ def readable_ids(ctx: ToolContext, kind: str) -> Optional[set]:
                 else:
                     from src.db_models.data_contracts import DataContractDb as M
 
-                    cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.version_family_id)
+                    # lifecycle_stage_group_id: the rule reads the row's stage group
+                    cols = (M.id, M.status, M.draft_owner_id, M.owner_team_id, M.version_family_id,
+                            M.created_by, M.lifecycle_stage_group_id)
                     rows = ctx.db.query(M).options(load_only(*cols), lazyload("*")).all()
                     ids = {str(r.id) for r in readable_contract_rows(ctx, rows)}
         except Exception:

@@ -403,7 +403,10 @@
     "rolePlaceholder": "Selecteer een rol...",
     "assignedSuccess": "Eigenaar succesvol toegewezen.",
     "errorAssigning": "Fout bij toewijzen eigenaar",
-    "ownerUserAria": "Eigenaargebruiker"
+    "ownerUserAria": "Eigenaargebruiker",
+    "errors": {
+      "business_role_inactive": "De bedrijfsrol '{{role}}' is verouderd. Kies een actieve rol."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Er zijn geen bedrijfsrollen geconfigureerd. Vraag een beheerder er een toe te voegen.",
@@ -832,6 +835,7 @@
       "replacement_is_self": "Een entiteit kan niet haar eigen vervanging zijn.",
       "replacement_not_found": "De vervanging {{replacementId}} is niet gevonden.",
       "replacement_retired": "De vervanging {{replacementId}} is buiten gebruik.",
+      "replacement_not_active": "De vervanging {{replacementId}} is niet goedgekeurd of actief.",
       "replacement_deprecated": "De vervanging {{replacementId}} is verouderd.",
       "replacement_deprecated_replaced": "De vervanging {{replacementId}} is verouderd; ze wordt vervangen door {{replacedBy}}.",
       "replacement_leads_back": "De vervanging {{replacementId}} leidt terug naar deze entiteit: {{chain}}."
@@ -844,7 +848,8 @@
       "imported_replacement_leads_back": "De vervanging {{replacementId}} leidt terug naar deze entiteit ({{chain}}) en is daarom niet gekoppeld.",
       "imported_status_mapped": "'{{status}}' is geen levenscyclusstatus en is daarom geïmporteerd als '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' is een oudere statusnaam en is daarom geïmporteerd als '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' is geen status meer en is daarom geïmporteerd als '{{mappedTo}}'. Certificering wordt niet geïmporteerd: certificeer de entiteit in Ontos."
+      "imported_certified_as_active": "'{{status}}' is geen status meer en is daarom geïmporteerd als '{{mappedTo}}'. Certificering wordt niet geïmporteerd: certificeer de entiteit in Ontos.",
+      "imported_lifecycle_group_unknown": "De levenscyclus ‘{{group}}’ bestaat hier niet en is daarom geïmporteerd in ‘{{mappedTo}}’."
     },
     "notice": {
       "deprecated": "Verouderd",
@@ -874,6 +879,7 @@
     "entity_not_mapping": "Niet geïmporteerd: het item is geen object.",
     "file_unparseable": "Het bestand kon niet worden gelezen. De serverlogs bevatten de details.",
     "file_not_utf8": "Het bestand is geen geldige UTF-8-tekst (verwacht een ODCS-bestand .yaml, .yml of .json).",
+    "odcs_fields_not_exported": "Geïmporteerd. Ontos bewaart {{fields}}, maar die horen niet bij ODCS {{apiVersion}}, dus de export laat ze weg. Upgrade het contract naar {{latestVersion}} om ze te exporteren.",
     "status": {
       "created": "Aangemaakt",
       "skipped": "Overgeslagen",

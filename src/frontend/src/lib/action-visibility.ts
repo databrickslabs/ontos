@@ -22,6 +22,8 @@ export interface ContractActionInput {
   isDraftOwner?: boolean;
   /** Stage Category of ``status`` (``status_category`` of the contract GET) */
   statusCategory?: string | null;
+  /** The stage awaits a steward's decision (by stage category); default: proposed / under_review */
+  awaitingReview?: boolean;
 }
 
 export interface ContractActionVisibility {
@@ -36,7 +38,8 @@ export interface ContractActionVisibility {
 
 export function contractActionVisibility(args: ContractActionInput): ContractActionVisibility {
   const status = (args.status || '').toLowerCase();
-  const awaitingReview = status === 'proposed' || status === 'under_review';
+  const awaitingReview = args.awaitingReview
+    ?? (status === 'proposed' || status === 'under_review');
   return {
     approveReject: awaitingReview && args.canApprove,
     commitDiscard: args.isPersonalDraft && !!args.isDraftOwner

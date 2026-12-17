@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from rdflib import Graph, ConjunctiveGraph, Dataset
@@ -17,6 +17,8 @@ PROV = Namespace("http://www.w3.org/ns/prov#")
 from rdflib.namespace import XSD
 from sqlalchemy.orm import Session
 import signal
+import threading
+import time
 from contextlib import contextmanager
 import json
 import re
@@ -2220,6 +2222,7 @@ class SemanticModelsManager(SearchableAsset):
             self.rebuild_graph_from_enabled()
         except Exception as e:
             logger.error(f"Failed to rebuild RDF graph: {e}")
+        self._schedule_glossary_reindex()
 
     def _invalidate_cache(self) -> None:
         """Clear all cache entries (in-memory + persistent file cache).
@@ -2251,6 +2254,52 @@ class SemanticModelsManager(SearchableAsset):
                         logger.warning(f"Failed to delete cache file {cache_file}: {e}")
 
         logger.info("Semantic models cache invalidated (in-memory and persistent)")
+        self._schedule_glossary_reindex()
+
+    # --- search index: glossary terms -------------------------------------
+    # Concepts come out of the RDF graph via the concept cache, so they are
+    # re-indexed as a set: every mutation path ends in _invalidate_cache() or
+    # on_models_changed(), which schedule one debounced background refresh of
+    # all glossary-term entries (a burst of edits costs one refresh).
+    _GLOSSARY_REINDEX_DEBOUNCE_SECONDS = 1.0
+
+    def _schedule_glossary_reindex(self) -> None:
+        if getattr(self, "_search_manager", None) is None:
+            return  # startup / tests: the initial index build covers it
+        lock = self.__dict__.setdefault("_glossary_reindex_lock", threading.Lock())
+        with lock:
+            if self.__dict__.get("_glossary_reindex_pending"):
+                return
+            self._glossary_reindex_pending = True
+        threading.Thread(
+            target=self._run_glossary_reindex, name="glossary-reindex", daemon=True,
+        ).start()
+
+    def _run_glossary_reindex(self, debounce: Optional[float] = None) -> None:
+        time.sleep(self._GLOSSARY_REINDEX_DEBOUNCE_SECONDS if debounce is None else debounce)
+        # One refresh at a time: a refresh scheduled after this one clears the
+        # pending flag reads the graph after this one wrote, so the newest
+        # state always lands last.
+        with self.__dict__.setdefault("_glossary_refresh_lock", threading.Lock()):
+            with self.__dict__.setdefault("_glossary_reindex_lock", threading.Lock()):
+                self._glossary_reindex_pending = False
+            try:
+                items = self.get_search_index_items()
+                search_manager = getattr(self, "_search_manager", None)
+                if search_manager is None:
+                    return
+                if not items:
+                    # get_search_index_items() returns [] on errors too; don't let a
+                    # failed read empty the glossary (an emptied graph is rare, and
+                    # its leftover entries only cost a stale hit).
+                    logger.warning(
+                        "Glossary search refresh returned no terms; keeping the current entries."
+                    )
+                    return
+                search_manager.replace_type("glossary-term", items)
+                logger.info(f"Glossary search entries refreshed ({len(items)} terms).")
+            except Exception as e:
+                logger.warning(f"Glossary search refresh failed: {e}")
 
     def graph_freshness(self) -> Dict[str, Any]:
         """Explicit graph-freshness surface for the UI (P0-8, API contract §6).
@@ -2934,6 +2983,27 @@ class SemanticModelsManager(SearchableAsset):
             self._db.commit()
         except Exception as e:
             logger.warning(f"Failed to persist semantic link to database: {e}")
+
+    def forget_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Take semantic links out of the in-memory graph only: their rows and ``rdf_triples`` rows were
+        already deleted in the caller's transaction (entity delete cleanup, #1483). Best effort."""
+        self._apply_entity_links_in_memory(links, add=False)
+
+    def learn_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Put semantic links into the in-memory graph only (their rows were written by the caller)."""
+        self._apply_entity_links_in_memory(links, add=True)
+
+    def _apply_entity_links_in_memory(self, links: List[Tuple[str, str, str]], *, add: bool) -> None:
+        if not links:
+            return
+        try:
+            context = self._graph.get_context("urn:semantic-links")
+            for entity_type, entity_id, iri in links:
+                triple = (URIRef(f"urn:ontos:{entity_type}:{entity_id}"), ONTOS.semanticAssignment, URIRef(iri))
+                (context.add if add else context.remove)(triple)
+            self._invalidate_cache()
+        except Exception as e:
+            logger.warning(f"Failed to update the in-memory graph for {len(links)} semantic link(s): {e}")
 
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.
@@ -4165,10 +4235,10 @@ class SemanticModelsManager(SearchableAsset):
         # transaction (#1431). A subject that still has triples in another
         # collection (the same IRI loaded twice, or annotated elsewhere) keeps its.
         from src.controller.entity_data_cleanup import remove_entities_data, remove_entity_data
-        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri)
+        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri, user=deleted_by)
         remove_entities_data(
             self._db, entity_type="concept",
-            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris),
+            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris), user=deleted_by,
         )
 
         # Remove from in-memory graph
@@ -5706,7 +5776,7 @@ class SemanticModelsManager(SearchableAsset):
         # And its notes, links, documents, cost items and tags (#1431). A concept
         # migrated to another collection has moved them to its new IRI first.
         from src.controller.entity_data_cleanup import remove_entity_data
-        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri)
+        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri, user=deleted_by)
 
         # Also remove any ownership records
         for owner in existing.get("owners", []):

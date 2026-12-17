@@ -403,7 +403,10 @@
     "rolePlaceholder": "Rolle auswählen...",
     "assignedSuccess": "Owner erfolgreich zugewiesen.",
     "errorAssigning": "Fehler beim Zuweisen des Owners",
-    "ownerUserAria": "Owner-Benutzer"
+    "ownerUserAria": "Owner-Benutzer",
+    "errors": {
+      "business_role_inactive": "Die Geschäftsrolle „{{role}}“ ist veraltet. Wählen Sie eine aktive Rolle."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Es sind keine Geschäftsrollen konfiguriert. Bitten Sie einen Administrator, eine anzulegen.",
@@ -832,6 +835,7 @@
       "replacement_is_self": "Eine Entität kann nicht ihr eigener Ersatz sein.",
       "replacement_not_found": "Der Ersatz {{replacementId}} wurde nicht gefunden.",
       "replacement_retired": "Der Ersatz {{replacementId}} ist stillgelegt.",
+      "replacement_not_active": "Der Ersatz {{replacementId}} ist weder genehmigt noch aktiv.",
       "replacement_deprecated": "Der Ersatz {{replacementId}} ist veraltet.",
       "replacement_deprecated_replaced": "Der Ersatz {{replacementId}} ist veraltet; er wird durch {{replacedBy}} ersetzt.",
       "replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück: {{chain}}."
@@ -844,7 +848,8 @@
       "imported_replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück ({{chain}}) und wurde daher nicht verknüpft.",
       "imported_status_mapped": "'{{status}}' ist kein Lebenszyklus-Status und wurde daher als '{{mappedTo}}' importiert.",
       "imported_legacy_status": "'{{status}}' ist ein älterer Statusname und wurde daher als '{{mappedTo}}' importiert.",
-      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos."
+      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos.",
+      "imported_lifecycle_group_unknown": "Der Lebenszyklus „{{group}}“ existiert hier nicht und wurde daher in „{{mappedTo}}“ importiert."
     },
     "notice": {
       "deprecated": "Veraltet",
@@ -874,6 +879,7 @@
     "entity_not_mapping": "Nicht importiert: Der Eintrag ist kein Objekt.",
     "file_unparseable": "Die Datei konnte nicht gelesen werden. Details stehen in den Server-Logs.",
     "file_not_utf8": "Die Datei ist kein gültiger UTF-8-Text (erwartet wird eine ODCS-Datei .yaml, .yml oder .json).",
+    "odcs_fields_not_exported": "Importiert. Ontos behält {{fields}}, aber diese Felder gehören nicht zu ODCS {{apiVersion}}, daher lässt der Export sie weg. Aktualisieren Sie den Vertrag auf {{latestVersion}}, um sie zu exportieren.",
     "status": {
       "created": "Erstellt",
       "skipped": "Übersprungen",

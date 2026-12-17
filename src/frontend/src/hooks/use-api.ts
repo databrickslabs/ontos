@@ -419,9 +419,8 @@ export const useApi = () => {
     return {
       data: responseData,
       error: errorMsg,
-      ...(errorCode ? { errorCode } : {}),
-      ...(errorParams ? { errorParams } : {}),
       ...(errorStatus !== undefined ? { status: errorStatus } : {}),
+      ...(errorCode ? { errorCode, errorParams } : {}),
     };
   }, []);
 

@@ -521,6 +521,7 @@
     "operand_subject_mismatch": "leftOperand '{{operand}}' descrive un elemento di tipo {{describes}}, non {{expected}}",
     "outside_scope": "{{count}} autorizzazioni sono al di fuori dell'ambito di questa destinazione ({{scope}}) e vengono consegnate con la destinazione che le copre",
     "parent_not_found": "Policy padre {{parent}} non trovata",
+    "inherit_cycle": "Ereditarietà circolare: {{cycle}}",
     "policy_conflict_invalid": "{{policy}}: permesso e divieto in conflitto con la strategia 'invalid' — la policy è nulla: i suoi permessi vengono scartati",
     "policy_void": "{{policy}} è nulla: il suo permesso {{principal}} {{action}} {{securable}} è in conflitto con il suo divieto {{rule}} secondo la strategia 'invalid' — i suoi permessi vengono scartati, i suoi divieti restano applicati",
     "prohibition_inactive": "{{rule}} è terminata alle {{at}}",

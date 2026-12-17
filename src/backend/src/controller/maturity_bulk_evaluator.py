@@ -25,7 +25,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -34,11 +34,18 @@ from src.common.api_errors import CodedValueError
 from src.common.database import get_db_session
 from src.common.logging import get_logger
 from src.common.run_identity import RunIdentity
+from src.common.uc_table_enrichment import CHUNK_TABLES, REASON_QUERY_FAILED, CatalogRows
 from src.controller.entity_dict_builder import (
     MATURITY_ASSET_TYPES,
     UnsupportedMaturityAssetTypeError,
+    uc_table_name,
 )
-from src.controller.maturity_evaluator import MaturityEvaluator, MaturityUcAuthenticationError
+from src.controller.maturity_evaluator import (
+    MaturityEvaluator,
+    MaturityUcAuthenticationError,
+    uc_data_config,
+    uc_data_groups,
+)
 from src.db_models.app_settings import AppSettingDb
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.repositories.maturity_repository import maturity_repo
@@ -117,8 +124,7 @@ def normalize_scope(
     return BulkScope(catalog=cat, schema_name=sch, asset_types=types)
 
 
-def select_asset_ids(db: Session, scope: BulkScope) -> List[str]:
-    """Ids of the table and view assets in the scope, in a stable order."""
+def _scope_query(db: Session, scope: BulkScope):
     query = (
         db.query(AssetDb.id)
         .join(AssetTypeDb, AssetDb.asset_type_id == AssetTypeDb.id)
@@ -132,7 +138,25 @@ def select_asset_ids(db: Session, scope: BulkScope) -> List[str]:
         query = query.filter(
             func.lower(AssetDb.location).startswith(prefix.lower(), autoescape=True)
         )
-    return [str(row.id) for row in query.order_by(AssetDb.id).all()]
+    return query
+
+
+def select_asset_ids(db: Session, scope: BulkScope) -> List[str]:
+    """Ids of the table and view assets in the scope, in a stable order."""
+    return [str(row.id) for row in _scope_query(db, scope).order_by(AssetDb.id).all()]
+
+
+def select_uc_table_names(db: Session, scope: BulkScope) -> Dict[str, str]:
+    """``{asset id: catalog.schema.table}`` of the scope's assets that point to a UC table."""
+    names: Dict[str, str] = {}
+    rows = _scope_query(db, scope).with_entities(
+        AssetDb.id, AssetDb.platform, AssetDb.location,
+    ).all()
+    for row in rows:
+        name = uc_table_name(row.platform, row.location)
+        if name:
+            names[str(row.id)] = name
+    return names
 
 
 # --- Run registry ---------------------------------------------------------------
@@ -263,6 +287,52 @@ def _batches(items: List[str], size: int) -> Iterator[List[str]]:
         yield items[start:start + size]
 
 
+def _uc_chunks(
+    asset_ids: List[str], uc_names: Dict[str, str],
+) -> List[Tuple[Optional[str], Set[str], List[str]]]:
+    """The run's assets as ``(catalog, schemas, asset ids)`` chunks.
+
+    The assets of one catalog go in chunks of up to ``CHUNK_TABLES``, in schema order, so
+    the catalog's tags and lineage are read once per chunk (one statement per group)
+    whatever the assets' number. Assets that point to no UC table come last, with no catalog.
+    """
+    by_catalog: Dict[str, List[Tuple[str, str]]] = {}
+    others: List[str] = []
+    for asset_id in asset_ids:
+        name = uc_names.get(asset_id)
+        if name is None:
+            others.append(asset_id)
+            continue
+        catalog, schema, _ = name.split(".")
+        by_catalog.setdefault(catalog.lower(), []).append((schema.lower(), asset_id))
+    chunks: List[Tuple[Optional[str], Set[str], List[str]]] = []
+    for catalog in sorted(by_catalog):
+        members = sorted(by_catalog[catalog])
+        for start in range(0, len(members), CHUNK_TABLES):
+            part = members[start:start + CHUNK_TABLES]
+            chunks.append((catalog, {schema for schema, _ in part}, [aid for _, aid in part]))
+    if others:
+        chunks.append((None, set(), others))
+    return chunks
+
+
+def _prefetch_uc_rows(
+    make_evaluator: Callable[[], MaturityEvaluator], catalog: str, schemas: Set[str],
+    groups: Set[str],
+) -> CatalogRows:
+    """The tags, column tags and lineage of a catalog chunk, read once for its assets.
+
+    Never raises: a read that fails leaves the groups unavailable for the chunk's assets,
+    as a single evaluation does.
+    """
+    try:
+        return make_evaluator().load_catalog_rows(catalog, schemas, groups)
+    except Exception:
+        logger.warning("Could not read the UC data of catalog %s for a bulk run", catalog,
+                       exc_info=True)
+        return CatalogRows(catalog, (), groups, None, unavailable_reason=REASON_QUERY_FAILED)
+
+
 def _aware(value: Optional[datetime]) -> Optional[datetime]:
     if value is None or value.tzinfo is not None:
         return value
@@ -276,6 +346,7 @@ def _evaluate_one(
     evaluated_by: Optional[str],
     session_factory: SessionFactory,
     evaluator_factory: Callable[[], MaturityEvaluator],
+    uc_rows: Optional[CatalogRows] = None,
 ) -> Dict[str, Any]:
     """Evaluate one asset in its own session. Never raises."""
     try:
@@ -287,7 +358,7 @@ def _evaluate_one(
             previous = latest[0].achieved_level_order if latest else None
             report = evaluator_factory().evaluate(
                 db, entity_type="Asset", entity_id=asset_id,
-                persist=True, evaluated_by=evaluated_by,
+                persist=True, evaluated_by=evaluated_by, uc_rows=uc_rows,
             )
             if report is None:
                 return {"kind": "skipped", "code": SKIP_NOT_FOUND}
@@ -339,7 +410,12 @@ def execute_run(
     try:
         with session_factory() as db:
             asset_ids = select_asset_ids(db, scope)
-            has_levels = bool(maturity_repo.get_all_ordered(db, entity_type="Asset"))
+            uc_names = select_uc_table_names(db, scope)
+            levels = maturity_repo.get_all_ordered(db, entity_type="Asset")
+            has_levels = bool(levels)
+            # The UC groups the asset levels read, loaded once per catalog chunk; none when
+            # the setting is off (each asset is then marked, as a single evaluation is)
+            uc_groups = uc_data_groups(levels) if has_levels and uc_data_config()[0] else set()
         _update(run_id, total=len(asset_ids))
         if not has_levels:
             # Nothing to evaluate against: every asset is counted, none is evaluated
@@ -348,26 +424,32 @@ def execute_run(
         else:
             stopped = False
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                for batch in _batches(asset_ids, batch_size):
-                    futures = [
-                        pool.submit(
-                            _evaluate_one, asset_id, started_at=started_at,
-                            evaluated_by=evaluated_by, session_factory=session_factory,
-                            evaluator_factory=make_evaluator,
-                        )
-                        for asset_id in batch
-                    ]
-                    for future in as_completed(futures):
-                        if future.cancelled():
-                            continue
-                        outcome = future.result()
-                        _record(run_id, outcome)
-                        if outcome.get("stop") and not stopped:
-                            # A refused token fails every later read: stop instead of
-                            # finishing green with the remaining tables as unreadable
-                            stopped = True
-                            for pending in futures:
-                                pending.cancel()
+                for catalog, schemas, chunk_ids in _uc_chunks(asset_ids, uc_names):
+                    uc_rows = None
+                    if catalog and uc_groups:
+                        uc_rows = _prefetch_uc_rows(make_evaluator, catalog, schemas, uc_groups)
+                    for batch in _batches(chunk_ids, batch_size):
+                        futures = [
+                            pool.submit(
+                                _evaluate_one, asset_id, started_at=started_at,
+                                evaluated_by=evaluated_by, session_factory=session_factory,
+                                evaluator_factory=make_evaluator, uc_rows=uc_rows,
+                            )
+                            for asset_id in batch
+                        ]
+                        for future in as_completed(futures):
+                            if future.cancelled():
+                                continue
+                            outcome = future.result()
+                            _record(run_id, outcome)
+                            if outcome.get("stop") and not stopped:
+                                # A refused token fails every later read: stop instead of
+                                # finishing green with the remaining tables as unreadable
+                                stopped = True
+                                for pending in futures:
+                                    pending.cancel()
+                        if stopped:
+                            break
                     if stopped:
                         break
             if stopped:

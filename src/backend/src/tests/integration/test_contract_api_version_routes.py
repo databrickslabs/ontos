@@ -22,7 +22,7 @@ def test_a_create_stores_the_api_version_sent_under_either_spelling(client, db_s
 
 
 def test_a_create_without_api_version_gets_the_default(client, db_session):
-    assert _create(client)["apiVersion"] == "v3.1.0"
+    assert _create(client)["apiVersion"] == "v3.2.0"
 
 
 @pytest.mark.parametrize("camel, snake", [("v3.0.2", "v3.1.0"), ("v3.1.0", "v3.0.2")])

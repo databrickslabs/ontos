@@ -23,7 +23,7 @@ changed by an admin.
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
 
 Revision ID: ab3_steward_compliance_rw
-Revises: v111_merge_t2_outbox
+Revises: t3_odcs_v320_context
 Create Date: 2026-12-12
 """
 import json
@@ -35,7 +35,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'ab3_steward_compliance_rw'
-down_revision: Union[str, None] = 'v111_merge_t2_outbox'
+down_revision: Union[str, None] = 't3_odcs_v320_context'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

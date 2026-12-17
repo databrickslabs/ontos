@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { ApiResponse } from '@/hooks/use-api';
 import { serverErrorText } from './server-error-text';
+import { lifecycleErrorText } from '@/lib/lifecycle-stages';
 
 /** A workflow's reason, as `failed_execution_reasons` sends it. */
 interface BlockedReason {
@@ -29,6 +30,15 @@ const UPDATE_GATE_ERROR_KEYS: Record<string, string> = {
   update_gate_tag_list_write_failed: 'tagListWriteFailed',
 };
 
+/**
+ * Codes of a creation or an update refused by a blocking gate (`create_blocked`,
+ * `update_blocked`), with the gate's reasons in `params.reasons`.
+ */
+const GATE_BLOCKED_KEYS: Record<string, string> = {
+  create_blocked: 'workflow-gates:createBlocked',
+  update_blocked: 'workflow-gates:updateBlocked',
+};
+
 /** Codes of the deprecation checks (`common:deprecation.errors.<code>`). */
 const DEPRECATION_ERROR_CODES = new Set([
   'deprecation_reason_required',
@@ -36,6 +46,7 @@ const DEPRECATION_ERROR_CODES = new Set([
   'replacement_is_self',
   'replacement_not_found',
   'replacement_retired',
+  'replacement_not_active',
   'replacement_deprecated',
   'replacement_deprecated_replaced',
   'replacement_leads_back',
@@ -81,6 +92,9 @@ export function statusChangeErrorText(
 ): string {
   const error = response.error || '';
   const params = response.errorParams;
+  // The lifecycle service's refusals (a group or stage the entity can't use,
+  // an ambiguous named action)
+  if (response.errorCode?.startsWith('lifecycle_')) return lifecycleErrorText(response, t);
   if (response.errorCode && DEPRECATION_ERROR_CODES.has(response.errorCode)) {
     return t(`common:deprecation.errors.${response.errorCode}`, {
       ...(params ?? {}),
@@ -139,6 +153,17 @@ export function statusChangeErrorText(
     const key = updateGateKey === 'error' && !workflows.length ? 'errorUnnamed' : updateGateKey;
     return t(`workflow-gates:updateGate.${key}`, {
       workflows: workflows.join(', '),
+      defaultValue: error,
+    });
+  }
+  // A creation or an update refused by its before_create / before_update gates (#1158)
+  const gateBlockedKey = GATE_BLOCKED_KEYS[response.errorCode ?? ''];
+  if (gateBlockedKey && params) {
+    const reasons = Array.isArray(params.reasons) ? (params.reasons as BlockedReason[]) : [];
+    return t(gateBlockedKey, {
+      reasons: reasons.length
+        ? reasons.map(reason => reasonText(reason, t)).join('; ')
+        : t('workflow-gates:reasons.validationFailed'),
       defaultValue: error,
     });
   }

@@ -396,7 +396,8 @@
     },
     "panels": {
       "importedContacts": "インポートされた連絡先",
-      "relatedEntities": "関連エンティティ"
+      "relatedEntities": "関連エンティティ",
+      "ratings": "評価とレビュー"
     },
     "common": {
       "yes": "はい",
@@ -1027,7 +1028,8 @@
     },
     "toast": {
       "validationError": "検証エラー",
-      "columnNameRequired": "列名は必須です"
+      "columnNameRequired": "列名は必須です",
+      "vectorDimensionsRequired": "ベクトル列には次元数（0 より大きい整数）が必要です"
     },
     "empty": "列がまだ追加されていません。上で少なくとも1つの列を追加してください。",
     "emptyReadOnly": "列が定義されていません。"
@@ -1284,7 +1286,8 @@
     "contractSuffix": "、コントラクト {{id}}",
     "working": "処理中…",
     "errors": {
-      "createFailed": "作成に失敗しました"
+      "createFailed": "作成に失敗しました",
+      "bootstrapFailed": "既定のカタログとスキーマを読み込めませんでした"
     }
   },
   "versioning": {
@@ -1408,7 +1411,11 @@
     "summaryPlaceholder": "このバージョンで変更された内容を記述してください...",
     "summaryHint": "この概要は、チームが何が変更されたかを理解するのに役立ちます。",
     "committing": "コミット中...",
-    "commitVersionButton": "バージョン {{version}} をコミット"
+    "commitVersionButton": "バージョン {{version}} をコミット",
+    "errors": {
+      "newVersionRequired": "下書きをコミットするにはバージョンが必要です。",
+      "changeSummaryRequired": "下書きをコミットするには変更の概要が必要です。"
+    }
   },
   "diff": {
     "analyzeError": "コントラクトの変更の分析に失敗しました",
@@ -1631,5 +1638,57 @@
     "currentDeliverables": "現在の成果物: {{total}} 件（リンク可能 {{available}} 件）",
     "linking": "リンク中...",
     "linkButton": "プロダクトにリンク"
+  },
+  "context": {
+    "title": "コンテキスト — AI / セマンティックガイダンス",
+    "hint": "ODCS v3.2.0 のコンテキスト: LLM や BI ツール向けの指示、検証済みの Q&A、制約。",
+    "instructions": "指示",
+    "instructionsPlaceholder": "このコントラクトを使用するコンシューマー / AI エージェント向けのガイダンス...",
+    "verifiedStatements": "検証済みステートメント (Q&A)",
+    "addVerifiedStatement": "検証済みステートメントを追加",
+    "question": "質問",
+    "answer": "回答",
+    "constraints": "制約",
+    "constraint": "制約",
+    "addConstraint": "制約を追加",
+    "constraintPlaceholder": "例: marketing_events と結合しない",
+    "add": "追加",
+    "remove": "削除"
+  },
+  "upgradeDialog": {
+    "title": "ODCS バージョンのアップグレード",
+    "description": "<name>{{name}}</name> の新しいドラフトバージョンを、より新しい ODCS 標準で作成します。ドラフトは通常のレビュープロセスを経ます。既存のコントラクトは変更されません。",
+    "current": "現在",
+    "target": "対象",
+    "unknown": "不明",
+    "upToDateTitle": "すでに最新です",
+    "upToDate": "このコントラクトは、すでにサポートされている最新の ODCS バージョンです。",
+    "targetLabel": "対象の ODCS バージョン",
+    "selectVersion": "バージョンを選択",
+    "latest": "{{version}} (最新)",
+    "bumpLabel": "バージョンの上げ方",
+    "bump": {
+      "major": "メジャー",
+      "minor": "マイナー",
+      "patch": "パッチ"
+    },
+    "summaryLabel": "変更の概要 (任意)",
+    "summaryPlaceholder": "ODCS {{version}} へのアップグレード...",
+    "errorTitle": "エラー",
+    "cancel": "キャンセル",
+    "submit": "アップグレードしたドラフトを作成",
+    "submitting": "アップグレード中...",
+    "successTitle": "コントラクトをアップグレードしました",
+    "successDescription": "ODCS {{apiVersion}} で新しいドラフト ({{version}}) を作成しました。",
+    "errors": {
+      "failed": "コントラクトをアップグレードできませんでした。",
+      "contract_not_found": "コントラクトはもう存在しません。",
+      "odcs_version_unsupported": "Ontos は ODCS {{targetVersion}} をサポートしていません (サポート: {{supported}})。",
+      "odcs_upgrade_not_newer": "{{targetVersion}} はコントラクトの {{currentVersion}} より新しくありません (アップグレード先: {{validTargets}})。",
+      "odcs_upgrade_target_required": "対象の ODCS バージョンを選択してください。",
+      "odcs_upgrade_invalid": "何も作成されませんでした: アップグレードしたコントラクトは有効な ODCS {{targetVersion}} ドキュメントになりません ({{count}} 件のエラー)。最初のエラー: {{firstError}}",
+      "invalid_version_format": "新しいバージョン {{version}} は X.Y.Z の形式である必要があります。",
+      "odcs_upgrade_version_taken": "このコントラクトにはバージョン {{version}} がすでに存在します。"
+    }
   }
 }

@@ -45,7 +45,7 @@ _GRANTS = {
 
 def _table_exists(conn) -> bool:
     return bool(conn.execute(sa.text(
-        "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'app_roles')"
+        "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'app_roles')"
     )).scalar())
 
 

@@ -151,4 +151,33 @@ describe('deprecationPayload', () => {
     await waitFor(() => expect(screen.getByText('Orders v3 (3.0.0)')).toBeInTheDocument());
     expect(screen.getAllByText('Orders v2 (2.0.0)')).toHaveLength(1);
   });
+
+  it('keeps the row with a Stage Category when both endpoints return the entity', async () => {
+    // A custom stage in the active category; the second row lacks the category
+    const custom = { id: 'pub', name: 'Orders v4', version: '4.0.0', status: 'published' };
+    get.mockImplementation((url: string) =>
+      Promise.resolve({
+        data:
+          url === '/api/data-products'
+            ? [{ ...custom, status_category: 'active' }]
+            : [custom],
+      }),
+    );
+    renderWithProviders(
+      <DeprecationFields
+        entityType="data_product"
+        entityId="self"
+        value={EMPTY_DEPRECATION}
+        onChange={vi.fn()}
+        hideReason
+      />,
+    );
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/api/data-products/published'));
+
+    const trigger = document.getElementById('deprecation-replacement')!;
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    fireEvent.click(trigger);
+
+    await waitFor(() => expect(screen.getByText('Orders v4 (4.0.0)')).toBeInTheDocument());
+  });
 });

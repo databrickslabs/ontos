@@ -12,7 +12,7 @@ databases that upgrade via migrations rather than ``create_all()``. On a fresh
 database the app uses ``create_all() + stamp`` (see ``common/database.py``), so
 the ``after_create`` hook is what builds the ``tsvector``/GIN there.
 """
-from sqlalchemy import JSON, Column, DDL, String, Text, TIMESTAMP, event
+from sqlalchemy import JSON, Column, DDL, Integer, String, Text, TIMESTAMP, event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 
@@ -39,6 +39,19 @@ _CREATE_TSV_INDEX = (
     f"ON {SEARCH_DOCUMENTS_TABLE} USING gin (search_tsv)"
 )
 
+# One plain tsvector per field (#1059). BM25 (lakebase_text) has no field
+# weights, so the lakebase engine indexes each field separately and applies the
+# Settings boosts when combining. Plain nullable columns, not generated ones: a
+# generated column makes ADD COLUMN rewrite the table under ACCESS EXCLUSIVE
+# (8 s on 100k rows, measured for #1094). The upsert writes them with the row;
+# rows written before the columns existed stay NULL until the batched backfill
+# (search_repository.backfill_field_tsv) fills them.
+FIELD_TSV_COLUMNS = {"title": "title_tsv", "description": "description_tsv", "aux_text": "aux_tsv"}
+# One ALTER TABLE adding all three; no default, so it doesn't rewrite the table.
+FIELD_TSV_DDL = f"ALTER TABLE {SEARCH_DOCUMENTS_TABLE} " + ", ".join(
+    f"ADD COLUMN IF NOT EXISTS {col} tsvector" for col in FIELD_TSV_COLUMNS.values()
+)
+
 
 class SearchDocumentDb(Base):
     __tablename__ = SEARCH_DOCUMENTS_TABLE
@@ -56,6 +69,10 @@ class SearchDocumentDb(Base):
     tags = Column(_JSON, nullable=False, default=list)
     extra_data = Column(_JSON, nullable=False, default=dict)
     link = Column(Text, nullable=True)
+    # Embedding worker state (#1096): failed tries behind the last decision, and the
+    # error class name that made the worker skip the row (NULL = not skipped).
+    embedding_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    embedding_error = Column(Text, nullable=True)
     updated_at = Column(
         TIMESTAMP(timezone=True),
         server_default=func.now(),
@@ -76,4 +93,9 @@ event.listen(
     SearchDocumentDb.__table__,
     "after_create",
     DDL(_CREATE_TSV_INDEX).execute_if(dialect="postgresql"),
+)
+event.listen(
+    SearchDocumentDb.__table__,
+    "after_create",
+    DDL(FIELD_TSV_DDL).execute_if(dialect="postgresql"),
 )

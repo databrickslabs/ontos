@@ -18,6 +18,8 @@ export interface ContractActionInput {
   /** Editable in place: admin, or draft/proposed status */
   canEditInPlace: boolean;
   isPersonalDraft: boolean;
+  /** The stage awaits a steward's decision (by stage category); default: proposed / under_review */
+  awaitingReview?: boolean;
 }
 
 export interface ContractActionVisibility {
@@ -30,7 +32,8 @@ export interface ContractActionVisibility {
 
 export function contractActionVisibility(args: ContractActionInput): ContractActionVisibility {
   const status = (args.status || '').toLowerCase();
-  const awaitingReview = status === 'proposed' || status === 'under_review';
+  const awaitingReview = args.awaitingReview
+    ?? (status === 'proposed' || status === 'under_review');
   return {
     approveReject: awaitingReview && args.canApprove,
     cloneForEditing: args.canWrite && !args.canEditInPlace && !args.isPersonalDraft,

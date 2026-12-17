@@ -383,6 +383,33 @@ def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():
 
 
 
+def test_permission_to_everyone_is_an_everyone_grant_not_a_group_named_everyone():
+    """#1085 review: the explicit 'everyone' ref is every party, shipped as the account-wide principal."""
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "everyone"}]}))
+    assert [e.principal for e in plan.entitlements] == ["everyone"]
+    assert {g.principal for g in uc.build_grants(plan)} == {uc.UC_EVERYONE_GROUP}
+
+
+def test_prohibition_on_everyone_denies_a_group_grant_without_an_error():
+    """#1085 review: a deny on 'everyone' removes every party's grant; it is not an unenforceable partial overlap."""
+    allow = _policy({"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]},
+                    uid="urn:ontos:policy:allow", name="Allow")
+    deny = _policy({"prohibition": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "everyone"}]},
+                   uid="urn:ontos:policy:deny", name="Deny everyone")
+    plan = _compile(allow, deny)
+    assert not plan.has_errors and plan.entitlements == []
+    assert any(i.code == "denied_by_prohibition" for i in plan.issues)
+
+
+def test_prohibition_on_everyone_stays_fail_closed_when_it_only_partly_overlaps():
+    allow = _policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]},
+                    uid="urn:ontos:policy:allow", name="Allow everyone")
+    deny = _policy({"prohibition": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "everyone"}]},
+                   uid="urn:ontos:policy:deny", name="Deny everyone")
+    plan = _compile(allow, deny)
+    assert plan.has_errors and any(i.code == "prohibition_unenforceable" for i in plan.issues)
+
+
 def test_prohibition_matching_no_uc_securable_blocks_the_release():
     plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:analysts"}]}))
     assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)

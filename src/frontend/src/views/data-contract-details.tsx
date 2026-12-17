@@ -88,7 +88,7 @@ import {
 import { useLifecycleStageGroups } from '@/hooks/use-lifecycle-stage-groups'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
-import { contractActionVisibility } from '@/lib/action-visibility'
+import { contractActionVisibility, isContractPersonalDraft, isDraftOwner } from '@/lib/action-visibility'
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
@@ -347,8 +347,9 @@ export default function DataContractDetails() {
   const { groups: contractGroups } = useLifecycleStageGroups('data_contract')
   const canEditInPlace = isContractAdmin
     || !!(contract?.status && contractEditableInPlace(contract, contractGroups))
-  // Personal drafts are editable since they have draft status
-  const isPersonalDraft = contract?.draftOwnerId != null
+  // A personal draft: an owner stamp in the draft stage, not a stale stamp on a
+  // contract that moved on (#2002)
+  const isPersonalDraft = isContractPersonalDraft(contract)
   // Contract is read-only if it's not editable and not a personal draft
   const isReadOnly = !canEditInPlace
   // Header actions: status AND the caller's permission (#1730)
@@ -358,6 +359,8 @@ export default function DataContractDetails() {
     canApprove: canApproveContractLifecycle,
     canEditInPlace,
     isPersonalDraft,
+    isDraftOwner: isDraftOwner(contract?.draftOwnerId, userInfo),
+    statusCategory: contract?.status_category,
     awaitingReview: contract ? awaitsReviewDecision(contract, contractGroups) : false,
   })
 
@@ -1828,8 +1831,8 @@ export default function DataContractDetails() {
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
           />
-          {/* Personal draft actions */}
-          {isPersonalDraft && (
+          {/* Personal draft actions (the owner's) */}
+          {contractActions.commitDiscard && (
             <>
               <Button variant="default" onClick={() => setIsCommitDraftDialogOpen(true)} size="sm">
                 <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.commitChanges', 'Commit Changes')}

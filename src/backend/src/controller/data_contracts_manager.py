@@ -6494,6 +6494,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # Verify it's actually a personal draft
         if draft.draft_owner_id is None:
             raise ValueError("This contract is not a personal draft")
+
+        # Only in the first stage of its lifecycle: a stamp left on a contract that
+        # moved on (proposed, active, ...) is no personal draft (#2002)
+        self._require_personal_draft_stage(db, draft, 'commit')
         
         try:
             # Update version and promote to team visibility
@@ -6635,6 +6639,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # Verify it's actually a personal draft
         if draft.draft_owner_id is None:
             raise ValueError("This contract is not a personal draft")
+
+        # Only in the first stage of its lifecycle: a stamp left on a contract that
+        # moved on (proposed, active, ...) is no personal draft (#2002)
+        self._require_personal_draft_stage(db, draft, 'discard')
         
         try:
             # What the draft stores in the polymorphic tables (comments, tags,
@@ -8294,6 +8302,28 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return not is_admin_only_status(contract) and is_visible_consumer(contract)
 
     @staticmethod
+    def personal_draft_owner(contract, db=None) -> Optional[str]:
+        """The owner of ``contract`` as a personal draft: its ``draft_owner_id`` in the
+        first stage of its lifecycle, else None. A stamp left on a contract that moved
+        on is not shown, so a reader doesn't get its owner's email and the UI doesn't
+        offer Commit / Discard (#2002)."""
+        owner = getattr(contract, 'draft_owner_id', None)
+        if owner and lifecycle_service.first_stage_of_row(contract, 'data_contract', db=db):
+            return owner
+        return None
+
+    @staticmethod
+    def _require_personal_draft_stage(db, contract, action: str) -> None:
+        from src.common.api_errors import PersonalDraftNotInDraftError
+
+        if not lifecycle_service.first_stage_of_row(contract, 'data_contract', db=db):
+            raise PersonalDraftNotInDraftError(
+                f"Only a personal draft in the draft stage can be "
+                f"{'committed' if action == 'commit' else 'discarded'}; this contract "
+                f"is '{contract.status}'.",
+                action=action, status=contract.status,
+            )
+
     def _creator_reads(contract, identities: Set[str]) -> bool:
         """Whether the caller created ``contract`` and it has no owning team.
 
@@ -8736,7 +8766,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 version_family_id=family_id,
                 base_name=getattr(c, "base_name", None),
                 change_summary=getattr(c, "change_summary", None),
-                draft_owner_id=getattr(c, "draft_owner_id", None),
+                draft_owner_id=self.personal_draft_owner(c, db=db),
                 version_count=version_count,
                 schemaObjectCount=schema_counts.get(c.id, 0),
                 publication_scope=getattr(c, "publication_scope", None) or "none",
@@ -9120,6 +9150,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             qualityRules=quality_rules,
             created=db_contract.created_at.isoformat() if db_contract.created_at else None,
             updated=db_contract.updated_at.isoformat() if db_contract.updated_at else None,
+            # Version lineage and the personal draft's owner (#2002): the details
+            # page shows Commit / Discard and the parent link from these
+            parentContractId=getattr(db_contract, "parent_contract_id", None),
+            versionFamilyId=getattr(db_contract, "version_family_id", None),
+            baseName=getattr(db_contract, "base_name", None),
+            changeSummary=getattr(db_contract, "change_summary", None),
+            draftOwnerId=self.personal_draft_owner(db_contract),
             publication_scope=getattr(db_contract, "publication_scope", None) or "none",
             published_at=db_contract.published_at.isoformat() if getattr(db_contract, "published_at", None) else None,
             published_by=db_contract.published_by,

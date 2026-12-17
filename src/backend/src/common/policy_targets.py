@@ -64,6 +64,8 @@ class TargetAdapter:
     label: str = ""
     asset_prefix: str = ""
     capabilities: FrozenSet[str] = frozenset()
+    # The only connection keys that may be saved or returned: anything else is a secret or a typo.
+    connection_keys: FrozenSet[str] = frozenset()
     # Max segments of a securable name (catalog.schema.object = 3).
     name_depth: int = 3
     # Parent privileges that only exist to reach a child securable.
@@ -151,9 +153,23 @@ class TargetAdapter:
     def render_sql(self, diff: uc.GrantDiff, target: Optional["ResolvedTarget"] = None) -> List[str]:
         raise NotImplementedError
 
+    def connection_key_problems(self, connection: Dict[str, Any]) -> List[odrl.Problem]:
+        """Refuses keys outside the allow-list by name only (never the value, which may be a secret)."""
+        unknown = sorted(str(k) for k in connection or {} if k not in self.connection_keys)
+        if not unknown:
+            return []
+        allowed = ", ".join(sorted(self.connection_keys)) or "none"
+        return [odrl.Problem(f"{self.label} targets don't take the connection setting(s) {', '.join(unknown)} "
+                             f"(allowed: {allowed}; secrets belong in the app configuration)",
+                             "connection_key_refused", {"system": self.label, "keys": ", ".join(unknown), "allowed": allowed})]
+
+    def public_connection(self, connection: Dict[str, Any]) -> Dict[str, Any]:
+        """The connection as it may be shown to readers: allow-listed keys only."""
+        return {k: v for k, v in (connection or {}).items() if k in self.connection_keys}
+
     def validate_connection(self, connection: Dict[str, Any]) -> List[str]:
-        """Problems with the target's (non-secret) connection settings; none by default."""
-        return []
+        """Problems with the target's (non-secret) connection settings."""
+        return self.connection_key_problems(connection)
 
     def describe(self) -> Dict[str, Any]:
         return {"system": self.system, "label": self.label, "asset_prefix": self.asset_prefix,

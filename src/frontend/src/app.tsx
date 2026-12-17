@@ -30,6 +30,7 @@ import DefineView from './views/define';
 import EnrichView from './views/enrich';
 import ConceptDetailView from './views/concept-detail';
 import Compliance from './views/compliance';
+import MaturityScorecard from './views/maturity-scorecard';
 import CompliancePolicyDetails from './views/compliance-policy-details';
 import ComplianceRunDetails from './views/compliance-run-details';
 import EstateManager from './views/estate-manager';
@@ -249,6 +250,7 @@ export default function App() {
 
               {/* Operations */}
               <Route path="/compliance" element={<Compliance />} />
+              <Route path="/maturity-scorecard" element={<MaturityScorecard />} />
               <Route path="/compliance/policies/:policyId" element={<CompliancePolicyDetails />} />
               <Route path="/compliance/runs/:runId" element={<ComplianceRunDetails />} />
               {/* Backward compat: standalone workflow routes */}

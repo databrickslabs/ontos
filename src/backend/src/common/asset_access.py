@@ -101,3 +101,24 @@ def ensure_asset_readable(request: Request, db, current_user, manager, asset_id:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Asset is not linked to a Data Product accessible to this user.",
             )
+
+
+def readable_asset_ids(request: Request, db, current_user, manager):
+    """The ids (as text) of the assets the user may read; ``None`` = every asset.
+
+    The list rule of issue #347 as one set: ``assets:READ_WRITE`` or higher reads all;
+    others only the assets linked to a Data Product they can access (none when the
+    products manager is missing: fails closed).
+    """
+    if current_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Authentication required.",
+        )
+    if user_has_assets_feature(request, current_user, FeatureAccessLevel.READ_WRITE):
+        return None
+    dpm = get_data_products_manager(request)
+    if dpm is None:
+        return set()
+    ids = manager.resolve_accessible_asset_ids(db, data_products_manager=dpm, is_admin=False)
+    return {str(i) for i in (ids or [])}

@@ -1,0 +1,73 @@
+{
+  "title": "Scorecard de maturidade",
+  "description": "Quantas tabelas e views alcançam cada nível de maturidade, a partir das últimas avaliações armazenadas. Nada é avaliado ao abrir esta página.",
+  "filters": {
+    "domain": "Domínio",
+    "allDomains": "Todos os domínios",
+    "catalog": "Catálogo",
+    "schema": "Schema",
+    "assetType": "Tipo de ativo",
+    "allTypes": "Tabelas e views",
+    "types": {
+      "table": "Tabelas",
+      "view": "Views",
+      "metric_view": "Metric views"
+    },
+    "apply": "Aplicar",
+    "reset": "Limpar",
+    "schemaNeedsCatalog": "Um schema precisa de um catálogo"
+  },
+  "groupBy": {
+    "label": "Agrupar por",
+    "domain": "Domínio",
+    "catalog": "Catálogo",
+    "schema": "Schema"
+  },
+  "summary": {
+    "total": "Ativos no escopo",
+    "atOrAbove": "No nível {{level}} ou acima",
+    "atOrAboveFirst": "No primeiro nível ou acima",
+    "evaluated": "Avaliados",
+    "neverEvaluated": "Nunca avaliados",
+    "belowFirst": "Abaixo do primeiro nível",
+    "ofTotal": "de {{total}} ativos"
+  },
+  "distribution": {
+    "title": "Distribuição por nível",
+    "neverEvaluated": "Nunca avaliados",
+    "belowFirst": "Abaixo do primeiro nível"
+  },
+  "neverHint": "Ativos nunca avaliados são contados à parte. Execute a avaliação em lote nas Configurações para preencher a lacuna.",
+  "neverHintLink": "Abrir configurações de níveis de maturidade",
+  "breakdown": {
+    "title": "Detalhamento por {{group}}",
+    "group": "Grupo",
+    "total": "Ativos",
+    "never": "Nunca avaliados",
+    "below": "Abaixo do primeiro nível",
+    "pct": "No primeiro nível ou acima",
+    "noDomain": "Sem domínio",
+    "unknown": "Localização desconhecida",
+    "empty": "Nenhum ativo corresponde aos filtros.",
+    "export": "Exportar CSV",
+    "showing": "Mostrando {{shown}} de {{total}} grupos"
+  },
+  "gates": {
+    "title": "Principais gates reprovados",
+    "description": "Gates obrigatórios do próximo nível que reprovam para mais ativos. Corrigir o primeiro desbloqueia mais tabelas.",
+    "gate": "Gate",
+    "level": "Nível",
+    "failing": "Ativos reprovados",
+    "notEvaluated": "Não avaliado",
+    "empty": "Nenhum gate reprovado neste escopo."
+  },
+  "states": {
+    "loading": "Carregando o scorecard...",
+    "error": "Não foi possível carregar o scorecard.",
+    "retry": "Tentar novamente",
+    "noLevels": "Ainda não há níveis de maturidade definidos para tabelas e views."
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "Um dos filtros não é válido."
+  }
+}

@@ -128,7 +128,9 @@ def test_a_failed_git_write_is_not_a_git_delivery(policies, rm, db_session: Sess
     assert releases_in_git(db_session) == []
 
 
-def test_a_discarded_release_keeps_its_git_file(policies, rm, db_session: Session):
+def test_a_discarded_release_leaves_git(policies, rm, db_session: Session):
+    """A discarded release is no longer meant to ship: Sync All drops its file (an orphan), so a CI that applies the
+    repository can't apply it again (#1085 review)."""
     _active_policy(policies, db_session, SALES)
     git = FakeGit()
     release = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
@@ -136,8 +138,7 @@ def test_a_discarded_release_keeps_its_git_file(policies, rm, db_session: Sessio
     rm.change_status(db_session, release.id, "discarded", ADMIN)
     _reloaded(db_session)
 
-    record, = releases_in_git(db_session)
-    assert _document(record) == _as_read_back(git.saved[0][2])
+    assert releases_in_git(db_session) == []
 
 
 def test_a_release_git_delivered_before_the_snapshot_was_stored_is_still_exported(policies, rm, db_session: Session):

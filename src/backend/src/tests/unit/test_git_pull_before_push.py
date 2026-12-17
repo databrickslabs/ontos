@@ -253,7 +253,7 @@ def test_a_rebase_left_by_an_earlier_run_is_aborted_before_the_commit(tmp_path, 
     _push_from_elsewhere(tmp_path, bare, run, 'products/sales.yaml', 'name: sales\n')
     run('fetch', 'origin', cwd=service.repo_dir)
     # A real rebase that stopped half way: on the app's commit, HEAD detached
-    run('-c', 'sequence.editor=sed -i s/^pick/edit/', 'rebase', '-i', 'origin/main', cwd=service.repo_dir)
+    run('-c', 'sequence.editor=perl -pi -e "s/^pick/edit/"', 'rebase', '-i', 'origin/main', cwd=service.repo_dir)
     assert (service.repo_dir / '.git' / 'rebase-merge').exists()
     # Deliveries since: a tracked file changed, a new file
     service.save_text('orders.yaml', 'version: 3\n', subdir='contracts')
@@ -335,7 +335,7 @@ def _leftover_rebase_with_a_clashing_delivery(tmp_path, run):
     run('commit', '-m', 'Ontos change, not pushed', cwd=service.repo_dir)
     _push_from_elsewhere(tmp_path, bare, run, 'contracts/orders.yaml', 'version: remote\n')
     run('fetch', 'origin', cwd=service.repo_dir)
-    run('-c', 'sequence.editor=sed -i s/^pick/edit/', 'rebase', '-i', 'origin/main', cwd=service.repo_dir)
+    run('-c', 'sequence.editor=perl -pi -e "s/^pick/edit/"', 'rebase', '-i', 'origin/main', cwd=service.repo_dir)
     assert (service.repo_dir / '.git' / 'rebase-merge').exists()
     # On the detached HEAD the file is the remote's; the delivery rewrites that line
     service.save_text('orders.yaml', 'version: 3\n', subdir='contracts')

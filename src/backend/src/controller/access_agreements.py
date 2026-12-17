@@ -39,6 +39,7 @@ from src.controller.access_policies_manager import (
     STATUS_ACTIVE,
     STATUS_RETIRED,
     AccessPoliciesManager,
+    AccessPolicyError,
 )
 from src.controller.access_policy_releases_manager import mark_in_flight, unmark_in_flight
 from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
@@ -689,6 +690,29 @@ def on_grant_ended(db: Session, grant_id: Any, user: Optional[str], reason: str)
     except Exception as e:
         logger.error("Could not retire Agreement for Access Grant %s: %s", grant_id, e, exc_info=True)
         return []
+
+
+def retire_ended_agreements(db: Session, user: Optional[str]) -> List[AccessPolicyDb]:
+    """The sweep's catch-up for a retirement that failed (#1193 review): an active Agreement whose Access Grant has ended
+    (revoked or expired) is retired now, with a timeline note. The grant's own revoke is never aborted for this (that
+    would keep the access): the grant stays ended, and the sweep revokes the grants its Agreement left behind."""
+    from src.db_models.access_grants import AccessGrantDb, AccessGrantStatus
+
+    ended = [str(g.id) for g in db.query(AccessGrantDb.id).filter(AccessGrantDb.status.in_(
+        (AccessGrantStatus.REVOKED.value, AccessGrantStatus.EXPIRED.value))).all()]
+    if not ended:
+        return []
+    grant_ids = sorted({a.access_grant_id for a in db.query(AccessPolicyDb).filter(
+        AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_ACTIVE,
+        AccessPolicyDb.access_grant_id.in_(ended)).all()})
+    out: List[AccessPolicyDb] = []
+    for grant_id in grant_ids:
+        try:
+            with db.begin_nested():
+                out += AgreementService().retire_for_grant(db, grant_id, user, "Access Grant ended (retired by the sweep)")
+        except Exception as e:
+            logger.error("Could not retire the Agreement of Access Grant %s: %s", grant_id, e, exc_info=True)
+    return out
 
 
 # Off by default in tests (set in conftest): the request's Agreement delivery then runs inline and deterministically.

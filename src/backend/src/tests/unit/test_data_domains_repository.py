@@ -10,10 +10,16 @@ from sqlalchemy.orm import Session
 from src.repositories.data_domain_repository import data_domain_repo
 from src.models.data_domains import DataDomainCreate, DataDomainUpdate
 from src.db_models.data_domains import DataDomain
+from src.tests.helpers import start_from_empty_tables
 
 
 class TestDataDomainRepository:
     """Test suite for DataDomainRepository CRUD operations"""
+
+    @pytest.fixture
+    def no_other_domains(self, db_session):
+        """get_multi lists the whole table: start from an empty one."""
+        start_from_empty_tables(db_session, DataDomain)
 
     @pytest.fixture
     def sample_create_model(self):
@@ -210,6 +216,7 @@ class TestDataDomainRepository:
     # Get Multi (List) Tests
     # =====================================================================
 
+    @pytest.mark.usefixtures("no_other_domains")
     def test_get_multi_empty(self, db_session: Session):
         """Test listing domains when none exist."""
         # Act
@@ -219,6 +226,7 @@ class TestDataDomainRepository:
         assert isinstance(result, list)
         assert len(result) == 0
 
+    @pytest.mark.usefixtures("no_other_domains")
     def test_get_multi_returns_all(self, db_session: Session):
         """Test get_multi returns all domains."""
         # Arrange - Create multiple domains
@@ -235,6 +243,7 @@ class TestDataDomainRepository:
         # Assert
         assert len(result) == 3
 
+    @pytest.mark.usefixtures("no_other_domains")
     def test_get_multi_pagination(self, db_session: Session):
         """Test pagination with skip and limit."""
         # Arrange - Create 10 domains
@@ -250,6 +259,7 @@ class TestDataDomainRepository:
         # Assert
         assert len(result) == 3
 
+    @pytest.mark.usefixtures("no_other_domains")
     def test_get_multi_with_details_loads_relationships(self, db_session: Session):
         """Test that get_multi_with_details loads parent and children."""
         # Arrange - Create hierarchy
@@ -276,6 +286,7 @@ class TestDataDomainRepository:
         assert parent_result is not None
         assert len(parent_result.children) == 1
 
+    @pytest.mark.usefixtures("no_other_domains")
     def test_get_multi_ordered_by_name(self, db_session: Session):
         """Test that results are ordered by name."""
         # Arrange - Create domains in reverse order

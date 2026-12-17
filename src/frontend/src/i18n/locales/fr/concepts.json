@@ -137,6 +137,10 @@
       "manualDesc": "Ontos notifie une personne pour qu'elle applique la modification ailleurs.",
       "active": "actif",
       "manageLink": "Le mode de diffusion se définit par site dans Paramètres, Diffusion"
+    },
+    "subnav": {
+      "suggestions": "Suggestions",
+      "kpiConsistency": "Cohérence des KPI"
     }
   },
   "mode": {

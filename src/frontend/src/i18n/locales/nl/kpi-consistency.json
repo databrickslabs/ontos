@@ -1,0 +1,80 @@
+{
+  "title": "KPI-consistentie",
+  "description": "Maten in metric views die dezelfde KPI berekenen, of dezelfde naam anders. Bekijk elk paar en markeer het als verschillend, koppel het aan een canoniek concept of deprecieer het duplicaat.",
+  "lastRun": "Laatste detectie over {{measures}} maten,",
+  "runDetection": "Detectie uitvoeren",
+  "linkedTo": "gekoppeld aan {{concepts}}",
+  "definitionHidden": "U kunt een van deze metric views niet lezen in Unity Catalog, dus de definities worden niet getoond.",
+  "decidedBy": "{{action}} door {{user}}",
+  "noLongerDetected": "Dit paar wordt niet meer gedetecteerd: een definitie is gewijzigd.",
+  "filter": {
+    "status": "Status",
+    "allStatuses": "Alle statussen",
+    "verdict": "Oordeel",
+    "allVerdicts": "Alle oordelen",
+    "search": "Maten zoeken"
+  },
+  "status": {
+    "pending": "In behandeling",
+    "distinct": "Verschillend",
+    "dismissed": "Afgewezen",
+    "resolved": "Opgelost"
+  },
+  "action": {
+    "mark_distinct": "Markeren als verschillend",
+    "dismiss": "Afwijzen",
+    "link_concept": "Aan concept koppelen",
+    "deprecate": "Duplicaat deprecieren",
+    "reopen": "Heropenen"
+  },
+  "reason": {
+    "environment_copy": "Omgevingskopie",
+    "regional_variant": "Regionale variant",
+    "intentional_variant": "Bewuste variant",
+    "other": "Overig"
+  },
+  "batch": {
+    "label": "Batchbeoordeling",
+    "selected": "{{count}} geselecteerd",
+    "selectAll": "Alles selecteren",
+    "select": "{{a}} en {{b}} selecteren"
+  },
+  "column": {
+    "verdict": "Oordeel",
+    "measures": "Maten",
+    "similarity": "Gelijkenis",
+    "status": "Status"
+  },
+  "empty": "Geen kandidaten. Voer de detectie uit om dubbele of conflicterende maten te zoeken.",
+  "toggleDetails": "Details tonen",
+  "paging": "{{from}}-{{to}} van {{total}}",
+  "toast": {
+    "runDone": "Detectie voltooid: {{count}} nieuwe kandidaten",
+    "runFailed": "De detectie is mislukt",
+    "decided": "{{count}} beslist",
+    "failed": "{{count}} konden niet worden beslist"
+  },
+  "dialog": {
+    "reasonRequired": "Reden (verplicht)",
+    "reasonOptional": "Reden (optioneel)",
+    "mark_distinct": {
+      "title": "{{count}} markeren als verschillend",
+      "description": "Ze blijven buiten de lijst tot een definitie verandert.",
+      "confirm": "Markeren als verschillend",
+      "reasonCode": "Waarom zijn ze verschillend?",
+      "reasonPlaceholder": "Kies een reden"
+    },
+    "link_concept": {
+      "title": "{{count}} aan een concept koppelen",
+      "description": "Beide maten van elk paar worden aan het canonieke concept gekoppeld.",
+      "confirm": "Koppelen",
+      "iri": "IRI van het canonieke concept"
+    },
+    "deprecate": {
+      "title": "Een duplicaat deprecieren",
+      "description": "Het metric view-asset wordt als gedeprecieerd gemarkeerd.",
+      "confirm": "Deprecieer",
+      "target": "Welke metric view is het duplicaat?"
+    }
+  }
+}

@@ -137,6 +137,10 @@
       "manualDesc": "Ontos notifies a person to apply the change elsewhere.",
       "active": "active",
       "manageLink": "Delivery mode is set per site in Settings, Delivery"
+    },
+    "subnav": {
+      "suggestions": "Suggestions",
+      "kpiConsistency": "KPI consistency"
     }
   },
   "mode": {

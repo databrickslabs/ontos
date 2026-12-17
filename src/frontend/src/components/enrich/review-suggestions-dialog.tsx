@@ -4,7 +4,6 @@ import { ArrowRight, Check, CheckCircle2, ExternalLink, Loader2, X } from 'lucid
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
   Dialog,
   DialogContent,
@@ -14,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import TermMappingSuggestionReview from '@/components/term-mapping/suggestion-review';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { errorText } from '@/lib/error-text';
 
 // ---------------------------------------------------------------------------
@@ -193,10 +193,10 @@ export default function ReviewSuggestionsDialog({
               {[0, 1, 2].map((row) => (
                 <div key={row} className="rounded-md border p-3 space-y-2">
                   <div className="flex items-center justify-between gap-3">
-                    <Skeleton className="h-4 w-2/5" />
-                    <Skeleton className="h-5 w-16 rounded-full" />
+                    <SkeletonLine height="h-4" width="w-2/5" />
+                    <SkeletonLine height="h-5" width="w-16" className="rounded-full" />
                   </div>
-                  <Skeleton className="h-3 w-4/5" />
+                  <SkeletonLine height="h-3" width="w-4/5" />
                 </div>
               ))}
             </div>

@@ -37,6 +37,7 @@ import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload';
 import { ConsumerGroupsPicker } from '@/components/data-products/consumer-groups-picker';
 import { useProjectContext } from '@/stores/project-store';
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useDataProductTypes } from '@/hooks/use-data-product-types';
 import {
   dataProductTypeLabel,
@@ -484,9 +485,10 @@ export default function DataProductCreateDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {teamsLoading ? (
-                    <SelectItem value="loading" disabled>
-                      {t('data-products:createDialog.loadingTeams')}
-                    </SelectItem>
+                    <LoadingSkeleton label={t('data-products:createDialog.loadingTeams')} className="space-y-2 p-2">
+                      <SkeletonLine height="h-4" width="w-3/4" />
+                      <SkeletonLine height="h-4" width="w-1/2" />
+                    </LoadingSkeleton>
                   ) : (
                     teams.map((team) => (
                       <SelectItem key={team.id} value={team.id}>

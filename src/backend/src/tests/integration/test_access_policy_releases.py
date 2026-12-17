@@ -913,3 +913,12 @@ def test_sync_all_writes_only_the_releases_an_indirect_delivery_wrote(policies, 
                          Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
     _approved_release(rm, db_session)  # approved, never delivered
     assert [r.id for r in fetch(db_session)] == [written.id]
+    # A discarded or superseded release leaves Git (its file goes as an orphan): a CI that applies the repository
+    # must not apply it again (#1085 review).
+    for status in ("discarded", "superseded"):
+        written.status = status
+        db_session.flush()
+        assert fetch(db_session) == []
+    written.status = "applied"
+    db_session.flush()
+    assert [r.id for r in fetch(db_session)] == [written.id]

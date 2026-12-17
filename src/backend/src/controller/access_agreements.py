@@ -1073,7 +1073,11 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
 
 
 def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any) -> None:
-    from src.controller.access_policy_releases_manager import R_DISCARDED, R_FAILED, PolicyReleaseManager
+    from src.controller.access_policy_releases_manager import (
+        R_DISCARDED,
+        R_FAILED,
+        PolicyReleaseManager,
+    )
 
     try:
         PolicyReleaseManager().deliver(db, release_id, user, service)

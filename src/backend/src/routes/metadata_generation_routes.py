@@ -122,6 +122,8 @@ def start_run(
     except MetadataGenerationError as e:
         details["error_code"] = e.code
         raise _coded_http_error(e) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to start metadata generation run")
         details["exception"] = {"type": type(e).__name__}
@@ -234,6 +236,8 @@ async def cancel_run(
         return _to_summary(run)
     except MetadataGenerationError as e:
         raise _coded_http_error(e) from e
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except Exception:
         logger.exception("Failed to cancel metadata generation run %s", run_id)
         raise HTTPException(status_code=500, detail="Failed to cancel the Generation Run")
@@ -273,6 +277,8 @@ async def delete_run(
         background_tasks.add_task(manager.purge_results, run_id)
     except MetadataGenerationError as e:
         raise _coded_http_error(e) from e
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     finally:
         audit_manager.log_action(
             db=db,

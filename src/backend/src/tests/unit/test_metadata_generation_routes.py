@@ -131,6 +131,7 @@ async def test_list_runs_scopes_to_caller_unless_admin(is_admin, expected):
     (InvalidSelectionError("bad name", fqn="main", type="table"), 400),
     (JobNotEnabledError("job not enabled"), 409),
     (ObjectNotAccessibleError("can't read", fqn="secret.hr.salaries", type="table"), 403),
+    (ValueError("uncoded refusal"), 400),
     (RuntimeError("boom"), 500),
 ])
 def test_start_run_error_mapping_and_audit(error, status):

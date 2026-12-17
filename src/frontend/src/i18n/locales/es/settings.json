@@ -314,6 +314,7 @@
       "git_push_conflict": "La rama remota {{branch}} tiene cambios que entran en conflicto con los cambios locales de {{files}}. No se ha enviado nada y los cambios siguen pendientes. Resuelva el conflicto en el repositorio remoto y vuelva a enviar.",
       "git_push_rejected": "El remoto rechazó el envío a {{branch}}. Los cambios siguen pendientes; compruebe que la rama acepta envíos de la aplicación.",
       "git_leftover_rebase_conflict": "Los cambios escritos en la copia de trabajo durante un rebase interrumpido entran en conflicto con {{branch}} en {{files}}. No se envió nada; los cambios se conservan en la copia de trabajo y en el commit de stash {{snapshot}}. Resuelva el conflicto en la copia de trabajo y vuelva a enviar.",
+      "git_clone_leftover_rebase_kept": "Un cambio de un rebase interrumpido se conserva en la copia de trabajo de Git en {{ref}}. Resuélvalo (y luego envíelo) o descártelo primero en el repositorio: un nuevo clon lo eliminaría.",
       "git_sync_failed": "Sincronizar todo falló. No se confirmó nada; revise los registros de la aplicación y vuelva a intentarlo."
     },
     "removeTokenButton": "Eliminar token guardado"

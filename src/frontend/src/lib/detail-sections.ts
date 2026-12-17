@@ -73,6 +73,7 @@ export const DATA_CONTRACT_SECTIONS: ReadonlyArray<DetailSection> = [
   { key: 'quality-rules', ...MEDIUM_UP_IF_CONTENT, canAdd: 'write' },
   { key: 'team', ...MEDIUM_UP },
   { key: 'sla', ...MEDIUM_UP_IF_CONTENT, canAdd: 'write' },
+  { key: 'context', ...MEDIUM_UP_IF_CONTENT, canAdd: 'write' },
   { key: 'access-control', ...FULL_ONLY },
   { key: 'custom-properties', ...FULL_ONLY },
   { key: 'support-channels', ...FULL_ONLY },

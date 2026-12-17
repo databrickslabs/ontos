@@ -151,7 +151,9 @@ async def get_product_manifests(
     return _guard(manager.get_chain, product_id)
 
 
-@router.get("/manifests/keys", response_model=KeyList, dependencies=[_READ])
+# Unset members stay out, so a signed list is exactly what was signed
+@router.get("/manifests/keys", response_model=KeyList, response_model_exclude_unset=True,
+            dependencies=[_READ])
 async def get_manifest_keys(manager: ManifestsManager = Depends(get_manifests_manager)):
     """The signed public key list (status active, retired or revoked)."""
     return _guard(manager.get_key_list)

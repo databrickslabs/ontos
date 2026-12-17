@@ -790,3 +790,110 @@ def test_a_submitted_personal_draft_is_visible_to_its_reviewers(mgr, db_session:
     with pytest.raises(AccessPolicyError):
         mgr.require_visible(db_session, KIND_POLICY, p.id, other, False)
     assert mgr.require_visible(db_session, KIND_POLICY, p.id, USER, False).id == p.id
+
+
+# ------------------------------------- review states and inheritance cycles (#2098)
+
+@pytest.mark.parametrize("kind", [KIND_AUDIENCE, KIND_ASSET_COLLECTION])
+def test_in_use_audience_or_collection_cannot_move_to_needs_review(mgr, db_session: Session, kind):
+    if kind == KIND_AUDIENCE:
+        ref = _activate(mgr, db_session, kind, _audience(mgr, db_session))
+        rule = {"permission": [{"target": "uc:main", "action": "read", "assignee": ref.uid}]}
+    else:
+        ref = _activate(mgr, db_session, kind, mgr.create(
+            db_session, kind, CollectionCreate(name="Sales", members=["uc:main.sales"]), USER))
+        rule = {"permission": [{"target": ref.uid, "action": "read", "assignee": "everyone"}]}
+    policy = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, rule))
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
+    assert e.value.status_code == 409 and "Still used by active policies" in str(e.value)
+    assert ref.status == "active"
+    # Policies themselves stay free to be flagged; a needs_review policy is still live, so it still
+    # guards the collection. Once the policy is out of service the collection can be flagged.
+    assert _set_status(mgr, db_session, policy, "needs_review").status == "needs_review"
+    with pytest.raises(AccessPolicyError):
+        mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
+    _set_status(mgr, db_session, policy, "deprecated")
+    flagged = mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
+    assert flagged.status == "needs_review"
+
+
+def test_activating_a_version_supersedes_its_needs_review_sibling(mgr, db_session: Session):
+    v1 = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Fam"))
+    _set_status(mgr, db_session, v1, "needs_review")
+    v2 = mgr.create_new_version(db_session, KIND_POLICY, v1.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules=PERMIT_READ), USER)
+    _activate(mgr, db_session, KIND_POLICY, v2)
+    assert v1.status == "deprecated"
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "allow"
+    assert [p["version"] for p in decision["evaluated_policies"]] == ["1.1.0"]
+    notes = [c.comment for c in _timeline(mgr, db_session, v1.id)]
+    assert any("superseded by version 1.1.0" in n for n in notes)
+
+
+def _cycle_pair(mgr, db):
+    b = _policy(mgr, db, PERMIT_READ, name="B")
+    a = _policy(mgr, db, DENY_READ, name="A", inherit_from=[b.uid])
+    mgr.update(db, KIND_POLICY, b.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    return a, b
+
+
+def test_inheritance_cycle_is_refused_on_validate_and_activation(mgr, db_session: Session):
+    # Here a policy activates only once its parents are active, so a cycle can't go live by activation alone; the way
+    # in is a new version of a live parent that inherits back from its child.
+    b = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="B"))
+    a = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="A", inherit_from=[b.uid]))
+    b2 = mgr.create_new_version(db_session, KIND_POLICY, b.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, b2.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    issues = mgr.validate_body(db_session, "Set", "prohibit", b2.inherit_from, b2.body, uid=b2.uid)
+    cycle = [i for i in issues if i.get("code") == "inherit_cycle"]
+    assert cycle and cycle[0]["severity"] == "error"
+    # A string, so the translated message can show it ({{cycle}}).
+    assert cycle[0]["params"]["cycle"] == " -> ".join([b.uid, a.uid, b.uid])
+    with pytest.raises(AccessPolicyError) as e:
+        _activate(mgr, db_session, KIND_POLICY, b2)
+    assert e.value.status_code == 409 and "Circular inheritance" in str(e.value)
+    assert b2.status == "approved" and b.status == "active"
+
+
+def test_self_and_three_step_inheritance_cycles_are_refused(mgr, db_session: Session):
+    me = _policy(mgr, db_session, PERMIT_READ, name="Me")
+    issues = mgr.validate_body(db_session, "Set", "prohibit", [me.uid], PERMIT_READ, uid=me.uid)
+    assert any(i.get("code") == "inherit_cycle" for i in issues)
+    c = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="C"))
+    b = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="B", inherit_from=[c.uid]))
+    a = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="A", inherit_from=[b.uid]))
+    c2 = mgr.create_new_version(db_session, KIND_POLICY, c.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, c2.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    with pytest.raises(AccessPolicyError) as e:
+        _activate(mgr, db_session, KIND_POLICY, c2)
+    assert "Circular inheritance" in str(e.value)
+    # A diamond is not a cycle.
+    d = _policy(mgr, db_session, PERMIT_READ, name="D")
+    diamond = mgr.validate_body(
+        db_session, "Set", "prohibit", [d.uid, d.uid], PERMIT_READ, uid="urn:ontos:policy:new")
+    assert not [i for i in diamond if i.get("code") == "inherit_cycle"]
+
+
+def test_a_stored_inheritance_cycle_keeps_failing_closed(mgr, db_session: Session):
+    a, b = _cycle_pair(mgr, db_session)
+    from src.db_models.access_policies import AccessPolicyDb
+    for p in (a, b):  # as a pre-fix database would hold them
+        db_session.query(AccessPolicyDb).filter_by(id=p.id).update({"status": "active"})
+    db_session.flush()
+    db_session.expire_all()
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny" and decision["unresolved_inheritance"]
+
+
+@pytest.mark.parametrize("target", ["needs_review", "deprecated"])
+def test_collection_used_only_by_a_needs_review_policy_is_still_guarded(
+        mgr, db_session: Session, target):
+    aud = _activate(mgr, db_session, KIND_AUDIENCE, _audience(mgr, db_session))
+    policy = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, {
+        "prohibition": [{"target": "uc:hr", "action": "read", "assignee": aud.uid}]}))
+    _set_status(mgr, db_session, policy, "needs_review")  # still evaluated live
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_AUDIENCE, aud.id, target, USER)
+    assert e.value.status_code == 409 and "Still used by" in str(e.value)

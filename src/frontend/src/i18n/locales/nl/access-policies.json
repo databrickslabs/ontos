@@ -523,6 +523,7 @@
     "operand_subject_mismatch": "leftOperand '{{operand}}' beschrijft een {{describes}}, geen {{expected}}",
     "outside_scope": "{{count}} recht(en) vallen buiten het bereik van dit doel ({{scope}}) en worden geleverd met het doel dat ze dekt",
     "parent_not_found": "Bovenliggend beleid {{parent}} niet gevonden",
+    "inherit_cycle": "Circulaire overerving: {{cycle}}",
     "policy_conflict_invalid": "{{policy}}: toestemming en verbod conflicteren onder de strategie 'invalid' — het beleid is ongeldig: de toestemmingen vervallen",
     "policy_void": "{{policy}} is ongeldig: de toestemming {{principal}} {{action}} {{securable}} conflicteert met het verbod {{rule}} onder de strategie 'invalid' — de toestemmingen vervallen, de verboden blijven gelden",
     "prohibition_inactive": "{{rule}} is beëindigd op {{at}}",

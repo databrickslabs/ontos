@@ -329,3 +329,31 @@ def test_a_role_with_dots_in_its_name_is_one_identifier():
     sql = SF.render_sql(uc.diff_grants(SF.build(plan, None), []))
     assert 'GRANT SELECT ON TABLE "DB"."S"."T" TO ROLE "EU.ANALYSTS";' in sql
     assert not any('"EU"."ANALYSTS"' in s for s in sql)
+
+
+def test_a_held_membership_is_matched_by_its_name_so_a_longer_expiry_extends_it():
+    """#1247 review: the provision's held map keyed a membership by the 4-tuple, but a Snowflake membership key carries
+    its NAME, so a held membership was re-added instead of extended and a shortened expiry never shipped."""
+    from types import SimpleNamespace
+
+    from src.controller.access_agreements import AgreementService
+
+    class Rm:
+        def __init__(self, rows, target):
+            self.rows, self.target = rows, target
+
+        def active_ledger(self, db, key):
+            return self.rows
+
+        def resolve(self, db, key, *, include_deprecated=False):
+            return self.target
+
+    target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={"user_names": {"alice@x.com": "Alice@X.com"}})
+    held = SimpleNamespace(principal="alice@x.com", securable_type=sf.KIND_ROLE, securable_name="ontos_sales",
+                           privilege=sf.PRIV_MEMBER, expires_at="2026-06-01T00:00:00Z", implied=False, sources=[],
+                           preexisting=False, spec={uc.MEMBER_NAME_KEY: "Alice@X.com"})
+    grant = uc.UCGrant("alice@x.com", sf.KIND_ROLE, "ontos_sales", sf.PRIV_MEMBER, "2027-06-01T00:00:00Z", False, [],
+                       False, {uc.MEMBER_NAME_KEY: "Alice@X.com"})
+    diff = AgreementService._provision_diff(None, Rm([held], target), {"target": "sf", "plan": {"grants": [grant.to_dict()]}})
+    assert not diff.add
+    assert [g.expires_at for g in diff.update] == ["2027-06-01T00:00:00Z"]

@@ -589,3 +589,19 @@ def test_a_mapping_change_after_approval_sends_the_release_back_for_recompile(po
     db_session.flush()
     with pytest.raises(AccessPolicyError, match="out of date"):
         rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.MANUAL]))
+
+
+def test_a_switched_off_target_creates_no_provision_release(policies, rm, db_session: Session, snowflake_on, monkeypatch):
+    """#1247 review: a provision for a switched-off adapter stored grants and SQL that never ship. None is created."""
+    from src.common.config import get_settings
+    from src.controller.access_agreements import AgreementService
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    from src.db_models.comments import CommentDb
+    policy = _policy(policies, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]}, "SF grant")
+    _target(policies, db_session, "sf-prod", system="snowflake")
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    assert AgreementService(policies).prepare_releases(db_session, [policy], AUTHOR) == []
+    assert db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.target == "sf-prod").count() == 0
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(policy.id)).all()]
+    assert any("Provisioning not shipped" in n for n in notes)

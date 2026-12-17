@@ -469,6 +469,14 @@ class AgreementService:
                     f"({', '.join(codes)}) — the grant waits for a reviewed policy release", user)
             db.flush()
             return None
+        if not revoke and not pt.adapter_enabled(target.adapter.system):
+            # A switched-off target withholds its new grants, and the diff below would still store them with their SQL:
+            # no release at all, with the reason on the record (#1247 review). Revocations still ship.
+            reason = pt.disabled_reason(target.adapter.system) or f"{target.adapter.label} targets are off"
+            for a in agreements:
+                self.policies._log_timeline(db, KIND_POLICY, a.id, f"Provisioning not shipped: {reason}", user)
+            db.flush()
+            return None
 
         def mine(cat: str) -> List[uc.UCGrant]:
             return [g for g in (uc.UCGrant.from_dict(d) for d in changes.get(cat) or [])
@@ -515,11 +523,14 @@ class AgreementService:
         extended, never shortened (mirrors the revocation's shrink-only rule, inverted): a reviewed source's longer
         or no expiry stays. An extension keeps the ledger's reviewed sources and adds this Agreement.
         """
-        held = {(r.principal, r.securable_type, r.securable_name, r.privilege): r
-                for r in rm.active_ledger(db, compiled["target"])}
+        from src.controller.access_policy_releases_manager import _ledger_grant, _settled
+
+        # Keyed as the ledger keys it: a Snowflake membership carries the NAME it was rendered to (#1247 review).
+        resolved = rm.resolve(db, compiled["target"], include_deprecated=True)
+        held = {_settled(resolved, _ledger_grant(r)).key: r for r in rm.active_ledger(db, compiled["target"])}
         out = uc.GrantDiff()
         for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"]["grants"]):
-            row = held.get(g.key)
+            row = held.get(_settled(resolved, g).key)
             if row is None:
                 out.add.append(g)
             elif row.expires_at != g.expires_at and not _is_shortening(g.expires_at, row.expires_at):

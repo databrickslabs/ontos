@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from databricks.sdk.errors import PermissionDenied
 from databricks.sdk.service.catalog import (
     ColumnInfo, ColumnTypeName, ForeignKeyConstraint, PrimaryKeyConstraint, TableConstraint,
     TableInfo, TableType,
@@ -19,7 +18,7 @@ from src.common.compliance_dsl import Evaluator, parse_rule
 from src.common.compliance_entities import UnityCatalogLoader
 from src.common.uc_table_columns import KEY_FIELDS, table_column_fields
 from src.common.uc_table_enrichment import (
-    TableConstraintsReader, enrich_tables, unavailable_fields_read,
+    SourceUnavailable, enrich_tables, unavailable_fields_read,
 )
 from src.controller.compliance_manager import ComplianceManager
 from src.db_models.compliance import CompliancePolicyDb, ComplianceResultDb
@@ -184,7 +183,7 @@ def test_loader_adds_column_fields_to_tables_and_views():
     assert by_name['v_orders']['columns_without_comment_count'] == 0
     assert by_name['mv_orders']['type'] == 'view'
     assert by_name['mv_orders']['columns_without_comment_count'] == 1
-    # tables.list has no constraints: key fields come from tables.get, never as []
+    # tables.list has no constraints: key fields come from the information schema, never as []
     assert not set(KEY_FIELDS) & set(by_name['orders'])
     assert all('tags' not in c for e in entities for c in e['columns'])
 
@@ -251,7 +250,7 @@ def test_policy_run_scores_tables_by_column_comments(db_session):
     }
 
 
-# --- key columns: tables.list has no table_constraints, tables.get does ---------
+# --- key columns: tables.list has no table_constraints, the information schema does ----
 
 PK_RULE = "MATCH (t:table) ASSERT t.primary_key_columns_without_comment_count = 0"
 
@@ -280,129 +279,149 @@ def test_a_listed_table_has_no_key_fields_instead_of_empty_ones():
     assert not set(KEY_FIELDS) & set(entity)
 
 
-def test_key_fields_come_from_tables_get():
-    undocumented = _table('undocumented', [_col('id')])
-    undocumented.table_constraints = _constraints(primary=['id'])
-    documented = _table('documented', [_col('id', 'Id')])
-    documented.table_constraints = _constraints(primary=['id'])
-    keyless = _table('keyless', [_col('id')])
-    entities = _entities(undocumented, documented, keyless)
-    reader = TableConstraintsReader(_ws_with_get({
-        'undocumented': undocumented, 'documented': documented, 'keyless': keyless,
-    }))
+class KeyRunner:
+    """SqlRunner answering the key columns statement with canned rows; records it."""
 
-    enrich_tables(entities, {'keys'}, None, reader)
+    def __init__(self, rows=(), fail=None):
+        self._rows, self.fail, self.calls = list(rows), fail, []
+
+    def rows(self, statement, parameters):
+        self.calls.append((statement, dict(parameters)))
+        if self.fail:
+            raise SourceUnavailable(self.fail)
+        return self._rows
+
+
+def _key(table, column, kind='PRIMARY KEY', constraint='c1', position=1, schema='sales'):
+    return {
+        'schema_name': schema, 'table_name': table, 'constraint_type': kind,
+        'constraint_name': constraint, 'column_name': column, 'ordinal_position': position,
+    }
+
+
+def test_key_fields_come_from_the_information_schema():
+    entities = _entities(
+        _table('undocumented', [_col('id')]), _table('documented', [_col('id', 'Id')]),
+        _table('keyless', [_col('id')]),
+    )
+    runner = KeyRunner([_key('undocumented', 'id'), _key('documented', 'ID')])
+
+    enrich_tables(entities, {'keys'}, runner)
 
     by_name = {e['name']: e for e in entities}
     assert [_assert(PK_RULE, by_name[n]) for n in ('undocumented', 'documented', 'keyless')] == [
         False, True, True,
     ]
     assert by_name['undocumented']['primary_key_columns'] == ['id']
-    assert by_name['keyless']['primary_key_columns'] == []
     assert not unavailable_fields_read(by_name['undocumented'], KEY_FIELDS)
+    assert len(runner.calls) == 1  # one statement for the catalog, not one per table
+    statement, params = runner.calls[0]
+    assert 'key_column_usage' in statement and 'table_constraints' in statement
+    assert 'ORDER BY' in statement and params['catalog'] == 'main'
 
 
-def test_unreadable_constraints_leave_the_key_fields_unavailable_not_empty():
+def test_a_table_with_no_rows_has_no_keys_not_unavailable():
+    """The statement lists every key column the caller can see, so no row means no keys."""
+    [entity] = _entities(_table('keyless', [_col('id')]))
+
+    enrich_tables([entity], {'keys'}, KeyRunner([]))
+
+    assert entity['primary_key_columns'] == [] and entity['foreign_key_columns'] == []
+    assert entity['primary_key_columns_without_comment_count'] == 0
+    assert entity['foreign_key_columns_without_comment_count'] == 0
+    assert not unavailable_fields_read(entity, KEY_FIELDS)
+    assert _assert(PK_RULE, entity) is True
+
+
+def test_primary_and_foreign_keys_are_told_apart_and_ordered():
+    [entity] = _entities(_table('items', [
+        _col('order_id', 'Order'), _col('line', 'Line'), _col('sku'), _col('region'),
+    ]))
+    rows = [
+        _key('items', 'order_id', 'PRIMARY KEY', 'pk', 1),
+        _key('items', 'line', 'PRIMARY KEY', 'pk', 2),
+        _key('items', 'sku', 'FOREIGN KEY', 'fk_sku', 1),
+        _key('items', 'region', 'FOREIGN KEY', 'fk_sku', 2),
+        _key('items', 'order_id', 'FOREIGN KEY', 'fk_order', 1),
+        _key('items', 'sku', 'FOREIGN KEY', 'fk_other', 1),  # repeated column listed once
+        _key('items', 'line', 'UNIQUE', 'uq', 1),  # not a primary or foreign key
+        _key('other', 'id', 'PRIMARY KEY', 'pk', 1),  # a table that isn't loaded
+    ]
+
+    enrich_tables([entity], {'keys'}, KeyRunner(rows))
+
+    assert entity['primary_key_columns'] == ['order_id', 'line']
+    assert entity['foreign_key_columns'] == ['sku', 'region', 'order_id']
+    assert entity['primary_key_columns_without_comment_count'] == 0
+    assert entity['foreign_key_columns_without_comment_count'] == 2  # sku and region
+
+
+def test_key_statement_failure_marks_every_table_of_the_catalog_unavailable():
     entities = _entities(_table('orders', [_col('id')]), _table('items', [_col('id')]))
-    ws = MagicMock()
-    ws.tables.get.side_effect = PermissionDenied('no')
 
-    enrich_tables(entities, {'keys'}, None, TableConstraintsReader(ws))
+    enrich_tables(entities, {'keys'}, KeyRunner(fail='no_access'))
 
     for entity in entities:
         assert not set(KEY_FIELDS) & set(entity)
         missing = unavailable_fields_read(entity, ['primary_key_columns_without_comment_count'])
         assert missing['primary_key_columns_without_comment_count'] == {
-            'source': 'unity_catalog.tables.get', 'reason': 'table_no_access',
+            'source': 'system.information_schema.key_column_usage', 'reason': 'no_access',
         }
 
 
-def test_no_reader_marks_the_key_fields_unavailable():
+def test_no_warehouse_marks_the_key_fields_unavailable():
+    """As for tags: without a SQL warehouse the fields are not evaluated, not read per table."""
     [entity] = _entities(_table('orders', [_col('id')]))
 
-    enrich_tables([entity], {'keys'}, None, None)
+    enrich_tables([entity], {'keys'}, None)
 
-    assert set(unavailable_fields_read(entity, KEY_FIELDS)) == set(KEY_FIELDS)
-
-
-def test_table_reads_are_capped_per_reader():
-    a, b = _table('a', [_col('id')]), _table('b', [_col('id')])
-    entities = _entities(a, b)
-    ws = _ws_with_get({'a': a, 'b': b})
-
-    enrich_tables(entities, {'keys'}, None, TableConstraintsReader(ws, max_reads=1))
-
-    assert ws.tables.get.call_count == 1
-    assert 'primary_key_columns' in entities[0]
-    assert unavailable_fields_read(entities[1], ['primary_key_columns'])[
-        'primary_key_columns']['reason'] == 'table_read_limit'
+    missing = unavailable_fields_read(entity, KEY_FIELDS)
+    assert set(missing) == set(KEY_FIELDS)
+    assert {m['reason'] for m in missing.values()} == {'no_warehouse'}
 
 
-def test_table_reads_stop_at_the_time_limit():
-    a, b = _table('a', [_col('id')]), _table('b', [_col('id')])
-    entities = _entities(a, b)
-    times = [0.0]
-    ws = _ws_with_get({'a': a, 'b': b})
-    reader = TableConstraintsReader(ws, max_seconds=1, clock=lambda: times[0])
-
-    enrich_tables([entities[0]], {'keys'}, None, reader)  # the first read starts the budget
-    times[0] = 5.0  # past the budget that first read started
-    enrich_tables([entities[1]], {'keys'}, None, reader)
-
-    assert 'primary_key_columns' in entities[0]
-    assert ws.tables.get.call_count == 1
-    assert unavailable_fields_read(entities[1], ['primary_key_columns'])[
-        'primary_key_columns']['reason'] == 'table_read_limit'
-
-
-def test_the_read_budget_starts_at_the_first_read_not_at_the_reader():
-    a = _table('a', [_col('id')])
-    [entity] = _entities(a)
-    times = [0.0]
-    ws = _ws_with_get({'a': a})
-    reader = TableConstraintsReader(ws, max_seconds=1, clock=lambda: times[0])
-    times[0] = 500.0  # the table listing and LLM checks spent the time, no key read yet
-
-    enrich_tables([entity], {'keys'}, None, reader)
-
-    ws.tables.get.assert_called_once_with(full_name='main.sales.a')
-    assert entity['primary_key_columns'] == []
-
-
-def test_policy_run_checks_key_columns_through_tables_get(db_session):
+def _run_policy(db_session, ws, runner, warehouse_id='wh-1'):
     policy = CompliancePolicyDb(
         id=str(uuid.uuid4()), name='Key columns documented', is_active=True, rule=PK_RULE,
     )
     db_session.add(policy)
     db_session.flush()
-    bad = _table('bad', [_col('id')])
-    bad.table_constraints = _constraints(primary=['id'])
-    good = _table('good', [_col('id', 'Id')])
-    good.table_constraints = _constraints(primary=['id'])
-    ws = _ws([_listed(bad), _listed(good)])
-    ws.tables.get.side_effect = lambda full_name: {'bad': bad, 'good': good}[
-        full_name.split('.')[-1]]
-
-    with patch('src.common.workspace_client.get_workspace_client', return_value=ws):
+    settings = SimpleNamespace(DATABRICKS_WAREHOUSE_ID=warehouse_id)
+    with patch('src.common.workspace_client.get_workspace_client', return_value=ws), \
+            patch('src.common.config.get_settings', return_value=settings), \
+            patch('src.controller.compliance_manager.WarehouseSqlRunner', return_value=runner):
         run = ComplianceManager().run_policy_inline(db_session, policy=policy)
+    return db_session.query(ComplianceResultDb).filter_by(run_id=run.id).all()
 
-    results = db_session.query(ComplianceResultDb).filter_by(run_id=run.id).all()
+
+def test_policy_run_checks_key_columns_without_a_call_per_table(db_session):
+    ws = _ws([_listed(_table('bad', [_col('id')])), _listed(_table('good', [_col('id', 'Id')]))])
+    runner = KeyRunner([_key('bad', 'id'), _key('good', 'id')])
+
+    results = _run_policy(db_session, ws, runner)
+
     assert {r.object_name: r.passed for r in results} == {'bad': False, 'good': True}
+    ws.tables.get.assert_not_called()
+    assert len(runner.calls) == 1
 
 
-def test_policy_run_does_not_pass_tables_whose_constraints_could_not_be_read(db_session):
-    policy = CompliancePolicyDb(
-        id=str(uuid.uuid4()), name='Key columns documented', is_active=True, rule=PK_RULE,
-    )
-    db_session.add(policy)
-    db_session.flush()
+def test_policy_run_does_not_pass_tables_whose_keys_could_not_be_read(db_session):
     ws = _ws([_listed(_table('orders', [_col('id')]))])
-    ws.tables.get.side_effect = PermissionDenied('no')
 
-    with patch('src.common.workspace_client.get_workspace_client', return_value=ws):
-        run = ComplianceManager().run_policy_inline(db_session, policy=policy)
+    results = _run_policy(db_session, ws, KeyRunner(fail='no_access'))
 
-    results = db_session.query(ComplianceResultDb).filter_by(run_id=run.id).all()
     assert [r.passed for r in results] == [False]
     assert 'Not evaluated' in (results[0].message or '')
-    assert 'table_no_access' in (results[0].message or '')
+    assert 'no_access' in (results[0].message or '')
+
+
+def test_policy_run_without_a_warehouse_does_not_evaluate_key_rules(db_session):
+    ws = _ws([_listed(_table('orders', [_col('id')]))])
+    runner = KeyRunner([])
+
+    results = _run_policy(db_session, ws, runner, warehouse_id='')
+
+    assert [r.passed for r in results] == [False]
+    assert 'no_warehouse' in (results[0].message or '')
+    assert runner.calls == []
+    ws.tables.get.assert_not_called()

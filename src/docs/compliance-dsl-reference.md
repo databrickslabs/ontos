@@ -536,7 +536,8 @@ Entities have different properties based on their type:
 
 #### Table and View Columns
 Tables and views also carry fields computed from their columns, as returned by Unity Catalog
-when Ontos lists the tables (no extra call per table), plus the key column fields below:
+when Ontos lists the tables (no extra call per table), plus the key column fields below
+(read from the information schema):
 
 - `columns` - List of `{name, type, comment, is_partition_key}`
 - `column_count` - Number of columns
@@ -557,9 +558,11 @@ MATCH (v:view) ASSERT v.columns_without_comment_count = 0
 
 #### Table and View Key Columns
 The key column fields come from the table's constraints, which the table listing does not
-return. Ontos reads them with one `tables.get` per table, only for the tables the rule
-selects (the `AND`-ed parts of its `WHERE` that don't read these fields), and only for rules
-that read them:
+return. Ontos reads them from the information schema (`key_column_usage` joined to
+`table_constraints`) through the SQL warehouse the app is configured with
+(`DATABRICKS_WAREHOUSE_ID`), with one statement per chunk of a catalog's tables (never one per
+table), only for the tables the rule selects (the `AND`-ed parts of its `WHERE` that don't read
+these fields), and only for rules that read them. A table with no key rows has no keys:
 
 - `primary_key_columns`, `foreign_key_columns` - Names of the columns in the table's primary and
   foreign key constraints, in constraint order, without repeats (empty lists when the table has
@@ -571,14 +574,12 @@ that read them:
 MATCH (t:table) WHERE t.schema = 'sales' ASSERT t.primary_key_columns_without_comment_count = 0
 ```
 
-When a table's constraints can't be read, its key fields are not set to empty lists (that would
-pass `... = 0` for a table that may have undocumented keys): the table is reported as not
-evaluated, like the fields of the next section, with source `unity_catalog.tables.get` and a
-reason: `table_no_access` (no grant on the table), `table_not_found`, `table_read_failed` or
-`table_read_limit`. A policy run makes at most 2000 `tables.get` calls and spends at most 10
-minutes on them, counted from the first of those calls (listing the tables and LLM checks don't
-consume it); past that, the remaining tables are not evaluated (reason
-`table_read_limit`). Scope a rule to a catalog or schema to stay within the limit.
+When the constraints can't be read, the key fields are not set to empty lists (that would pass
+`... = 0` for a table that may have undocumented keys): the tables are reported as not
+evaluated, like the fields of the next section, with source
+`system.information_schema.key_column_usage` and a reason (`no_warehouse` when no SQL warehouse
+is configured, `no_access`, `query_failed`, ...; see the next section). The statements count
+against the run's limits of the next section.
 
 #### Table and View Tags and Lineage
 These fields come from system tables, read through the SQL warehouse the app is configured

@@ -14,14 +14,13 @@ lineage. This module adds, for the tables of one catalog at a time:
   ``system.access.table_lineage`` over the last ``LINEAGE_WINDOW_DAYS`` days,
   in one statement per catalog.
 
-- the key column fields (``primary_key_columns`` ...), from one ``tables.get`` per
-  table: ``tables.list`` does not return ``table_constraints``, so a listed table
-  can't tell a table without keys from a table whose keys weren't read. Only the
-  tables a rule selects are read, up to ``MAX_TABLE_READS_PER_RUN`` reads and
-  ``MAX_TABLE_READ_SECONDS`` per policy run, counted from the first read (the
-  table listing and the LLM checks before it spend none of it).
+- the key column fields (``primary_key_columns`` ...), from
+  ``system.information_schema.key_column_usage`` joined to ``table_constraints``,
+  in one statement per catalog. ``tables.list`` does not return
+  ``table_constraints``, but the information schema lists every key column of the
+  tables the caller can see, so a listed table with no row has no keys.
 
-The three statements run on the SQL warehouse and are filtered by the catalog and
+The four statements run on the SQL warehouse and are filtered by the catalog and
 the schemas in scope, so a run reads only what its rule can see. A source that
 can't be read (no warehouse, no grant, a query error) leaves its fields out and
 records why in ``entity[UNAVAILABLE_KEY]``; the caller decides what a rule that
@@ -37,13 +36,15 @@ from src.common.compliance_dsl import (
     BinaryOp, CaseExpression, FunctionCall, ListLiteral, PropertyAccess, TokenType, UnaryOp,
 )
 from src.common.logging import get_logger
-from src.common.uc_table_columns import KEY_FIELDS, key_column_fields
+from src.common.uc_table_columns import KEY_FIELDS, key_fields_from_names
 
 logger = get_logger(__name__)
 
 TABLE_TAGS_SOURCE = 'system.information_schema.table_tags'
 COLUMN_TAGS_SOURCE = 'system.information_schema.column_tags'
 LINEAGE_SOURCE = 'system.access.table_lineage'
+KEY_COLUMNS_SOURCE = 'system.information_schema.key_column_usage'
+TABLE_CONSTRAINTS_SOURCE = 'system.information_schema.table_constraints'
 
 # Lineage events older than this are not counted. system.access.table_lineage
 # keeps a year of events; 90 days bounds the scan and still sees every table a
@@ -64,12 +65,11 @@ GROUP_FIELDS = {
     LINEAGE: ('upstream_count', 'downstream_count'),
     KEYS: KEY_FIELDS,
 }
-TABLE_GET_SOURCE = 'unity_catalog.tables.get'
 GROUP_SOURCE = {
     TAGS: TABLE_TAGS_SOURCE,
     COLUMN_TAGS: COLUMN_TAGS_SOURCE,
     LINEAGE: LINEAGE_SOURCE,
-    KEYS: TABLE_GET_SOURCE,
+    KEYS: KEY_COLUMNS_SOURCE,
 }
 FIELD_GROUP = {field: group for group, fields in GROUP_FIELDS.items() for field in fields}
 
@@ -99,11 +99,6 @@ REASON_NOT_FOUND = 'not_found'
 REASON_BUDGET_EXCEEDED = 'budget_exceeded'
 # Not read for this object type (catalogs, schemas, functions, volumes have no tags yet)
 REASON_NOT_LOADED = 'not_loaded'
-# Why a table's constraints could not be read with ``tables.get``
-REASON_TABLE_NO_ACCESS = 'table_no_access'
-REASON_TABLE_NOT_FOUND = 'table_not_found'
-REASON_TABLE_READ_FAILED = 'table_read_failed'
-REASON_TABLE_READ_LIMIT = 'table_read_limit'
 NOT_LOADED_SOURCE = 'unity_catalog'
 
 # Statements one policy run may send. The policies of a compliance-checks job
@@ -114,10 +109,6 @@ MAX_STATEMENTS_PER_RUN = 100
 # awaited by their HTTP request; past this, statements still to send and the one
 # running are not waited for (reason ``timed_out``).
 MAX_RUN_SECONDS = 900
-# ``tables.get`` calls one policy run may make for key columns, and the time it
-# may spend on them, counted from the first call
-MAX_TABLE_READS_PER_RUN = 2000
-MAX_TABLE_READ_SECONDS = 600
 # Rows kept for reuse by later rules of the same run; past this, rows are not kept
 MAX_CACHED_ROWS = 200_000
 # Tables enriched together: the loader yields a catalog's tables in chunks of
@@ -236,6 +227,28 @@ def column_tags_statement(catalog: str, schemas: Iterable[str]) -> Tuple[str, Di
     return statement, params
 
 
+def key_columns_statement(catalog: str, schemas: Iterable[str]) -> Tuple[str, Dict[str, str]]:
+    """Primary and foreign key columns of the tables in the given schemas of one catalog.
+
+    One row per key column, in constraint and column position order. For a
+    foreign key, ``column_name`` is the column of the child table (the one that
+    holds the reference), as in ``table_constraints``.
+    """
+    placeholders, params = _scope(catalog, schemas)
+    statement = (
+        f"SELECT k.table_schema AS schema_name, k.table_name, c.constraint_type, "
+        f"k.constraint_name, k.column_name, k.ordinal_position "
+        f"FROM {KEY_COLUMNS_SOURCE} k JOIN {TABLE_CONSTRAINTS_SOURCE} c "
+        f"ON k.constraint_catalog = c.constraint_catalog "
+        f"AND k.constraint_schema = c.constraint_schema "
+        f"AND k.constraint_name = c.constraint_name "
+        f"WHERE lower(k.table_catalog) = :catalog AND lower(k.table_schema) IN ({placeholders}) "
+        f"AND c.constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY') "
+        f"ORDER BY k.table_schema, k.table_name, k.constraint_name, k.ordinal_position"
+    )
+    return statement, params
+
+
 def lineage_statement(catalog: str, schemas: Iterable[str]) -> Tuple[str, Dict[str, str]]:
     """Distinct upstream / downstream tables of the tables in the given schemas."""
     placeholders, params = _scope(catalog, schemas)
@@ -321,6 +334,29 @@ def apply_lineage_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, 
         name = str(entity.get('full_name') or '').lower()
         entity['upstream_count'] = counts.get(('upstream', name), 0)
         entity['downstream_count'] = counts.get(('downstream', name), 0)
+
+
+def apply_key_rows(entities: List[Dict[str, Any]], rows: Iterable[Dict[str, Any]]) -> None:
+    """Set the ``KEY_FIELDS`` of each entity (empty lists and 0 for a table with no row:
+    the statement lists every key column the caller can see)."""
+    keys: Dict[Tuple[str, str], Dict[str, List[str]]] = {}
+    for row in rows:
+        kind = {'PRIMARY KEY': 'primary', 'FOREIGN KEY': 'foreign'}.get(
+            str(row.get('constraint_type')),
+        )
+        if kind is None:
+            continue
+        key = (str(row.get('schema_name') or '').lower(),
+               str(row.get('table_name') or '').lower())
+        names = keys.setdefault(key, {'primary': [], 'foreign': []})[kind]
+        column = row.get('column_name')
+        if column and column not in names:
+            names.append(column)
+    for entity in entities:
+        found = keys.get(_table_key(entity), {})
+        entity.update(key_fields_from_names(
+            found.get('primary', []), found.get('foreign', []), entity.get('columns') or [],
+        ))
 
 
 def mark_unavailable(entities: List[Dict[str, Any]], group: str, reason: str) -> None:
@@ -486,7 +522,6 @@ def table_entity(
 
 def enrich_tables(
     entities: List[Dict[str, Any]], groups: Set[str], runner: Optional[SqlRunner],
-    table_reader: Optional['TableConstraintsReader'] = None,
 ) -> None:
     """``enrich_catalog_tables`` for table entities of any catalogs (one table or many).
 
@@ -498,107 +533,31 @@ def enrich_tables(
     for entity in entities:
         by_catalog.setdefault(str(entity.get('catalog') or ''), []).append(entity)
     for catalog, members in by_catalog.items():
-        enrich_catalog_tables(catalog, members, groups, runner, table_reader)
+        enrich_catalog_tables(catalog, members, groups, runner)
 
 
 # --- loading -------------------------------------------------------------------------
-
-class TableConstraintsReader:
-    """Reads the key column fields of tables with ``tables.get``.
-
-    ``tables.list`` doesn't return ``table_constraints``. One reader serves one
-    policy run: past ``max_reads`` calls or ``max_seconds`` since its first
-    read, ``fields`` raises ``SourceUnavailable`` (``table_read_limit``)
-    without a call. The time before that first read (the table listing, LLM
-    checks) spends none of the budget.
-    """
-
-    def __init__(
-        self, workspace_client: Any, max_reads: int = MAX_TABLE_READS_PER_RUN,
-        max_seconds: float = MAX_TABLE_READ_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
-    ):
-        self.ws = workspace_client
-        self.max_reads = max_reads
-        self.max_seconds = max_seconds
-        self.reads = 0
-        self._clock = clock
-        # Set at the first read, so the time before it spends none of the budget
-        self._deadline: Optional[float] = None
-
-    def _past_deadline(self) -> bool:
-        """Whether the budget the first read started is spent (starting it there)."""
-        now = self._clock()
-        if self._deadline is None:
-            self._deadline = now + self.max_seconds
-        return now >= self._deadline
-
-    def fields(self, full_name: str) -> Dict[str, Any]:
-        """``KEY_FIELDS`` of the table; raises ``SourceUnavailable`` when it can't be read."""
-        if self.reads >= self.max_reads or self._past_deadline():
-            raise SourceUnavailable(REASON_TABLE_READ_LIMIT, 'run reached its table read limit')
-        self.reads += 1
-        try:
-            table = self.ws.tables.get(full_name=full_name)
-        except Exception as e:
-            from databricks.sdk.errors import NotFound, PermissionDenied
-            if isinstance(e, PermissionDenied):
-                reason = REASON_TABLE_NO_ACCESS
-            elif isinstance(e, NotFound):
-                reason = REASON_TABLE_NOT_FOUND
-            else:
-                reason = REASON_TABLE_READ_FAILED
-            raise SourceUnavailable(reason, type(e).__name__) from e
-        return key_column_fields(table)
-
-
-def enrich_key_columns(
-    entities: List[Dict[str, Any]], reader: Optional[TableConstraintsReader],
-) -> None:
-    """Set the key column fields of each table entity from ``reader``, in place.
-
-    A table whose constraints can't be read keeps none of them and is marked
-    unavailable with the reason, so a rule on them isn't passed or failed on
-    the empty lists a missing read would give.
-    """
-    if reader is None:
-        mark_unavailable(entities, KEYS, REASON_TABLE_READ_FAILED)
-        return
-    failures: Dict[str, int] = {}
-    for entity in entities:
-        try:
-            entity.update(reader.fields(str(entity.get('full_name') or '')))
-        except SourceUnavailable as e:
-            failures[e.reason] = failures.get(e.reason, 0) + 1
-            mark_unavailable([entity], KEYS, e.reason)
-    for reason, count in failures.items():
-        logger.warning("Could not read the key columns of %d tables (%s)", count, reason)
-
 
 def enrich_catalog_tables(
     catalog: str,
     entities: List[Dict[str, Any]],
     groups: Set[str],
     runner: Optional[SqlRunner],
-    table_reader: Optional[TableConstraintsReader] = None,
 ) -> None:
     """Add the fields of ``groups`` to the table entities of one catalog, in place.
 
-    One statement per SQL group (tags, column tags, lineage), scoped to the schemas of
+    One statement per group (tags, column tags, lineage, keys), scoped to the schemas of
     ``entities``; without a runner, or when a statement fails, the group's
-    fields are left out and marked unavailable with the reason. The key
-    columns (KEYS) are read per table with ``table_reader`` (see
-    ``enrich_key_columns``).
+    fields are left out and marked unavailable with the reason.
     """
     if not entities or not groups:
         return
-    if KEYS in groups:
-        enrich_key_columns(entities, table_reader)
     schemas = {str(e.get('schema') or '') for e in entities}
     steps = (
         (TAGS, tags_statement, apply_tag_rows),
         (COLUMN_TAGS, column_tags_statement, apply_column_tag_rows),
         (LINEAGE, lineage_statement, apply_lineage_rows),
+        (KEYS, key_columns_statement, apply_key_rows),
     )
     for group, build, apply in steps:
         if group not in groups:

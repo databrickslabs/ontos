@@ -676,7 +676,9 @@ app log.
 #### Asset Business Owner Fields
 
 An asset's owners are its active Business Owners (not its UC owner). A group owner is a workspace
-group (#1795): it is stored by the group's workspace id, and it is not an email.
+group (#1795): it is stored by the group's workspace id, and it is not an email. Data domains have
+the same fields (`owner` is the list of their user owners' emails, the other fields count groups
+too); a rule that requires an owner checks `has_owner`, not `LENGTH(owner)`.
 
 - `owners` - Email addresses of the asset's user owners, in assignment order (groups are left out)
 - `owner` - The first of `owners`, or an empty string when there is no user owner

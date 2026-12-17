@@ -1,0 +1,80 @@
+{
+  "title": "Coerenza dei KPI",
+  "description": "Misure di metric view che calcolano lo stesso KPI, o lo stesso nome in modo diverso. Esamina ogni coppia, poi segnala come distinta, collega a un concetto canonico o depreca il duplicato.",
+  "lastRun": "Ultimo rilevamento su {{measures}} misure,",
+  "runDetection": "Esegui rilevamento",
+  "linkedTo": "collegata a {{concepts}}",
+  "definitionHidden": "Non puoi leggere una di queste metric view in Unity Catalog, quindi le definizioni non sono mostrate.",
+  "decidedBy": "{{action}} da {{user}}",
+  "noLongerDetected": "Questa coppia non viene più rilevata: una definizione è cambiata.",
+  "filter": {
+    "status": "Stato",
+    "allStatuses": "Tutti gli stati",
+    "verdict": "Verdetto",
+    "allVerdicts": "Tutti i verdetti",
+    "search": "Cerca misure"
+  },
+  "status": {
+    "pending": "In attesa",
+    "distinct": "Distinta",
+    "dismissed": "Scartata",
+    "resolved": "Risolta"
+  },
+  "action": {
+    "mark_distinct": "Segna come distinta",
+    "dismiss": "Scarta",
+    "link_concept": "Collega a concetto",
+    "deprecate": "Depreca duplicato",
+    "reopen": "Riapri"
+  },
+  "reason": {
+    "environment_copy": "Copia di ambiente",
+    "regional_variant": "Variante regionale",
+    "intentional_variant": "Variante intenzionale",
+    "other": "Altro"
+  },
+  "batch": {
+    "label": "Revisione in blocco",
+    "selected": "{{count}} selezionate",
+    "selectAll": "Seleziona tutto",
+    "select": "Seleziona {{a}} e {{b}}"
+  },
+  "column": {
+    "verdict": "Verdetto",
+    "measures": "Misure",
+    "similarity": "Somiglianza",
+    "status": "Stato"
+  },
+  "empty": "Nessun candidato. Esegui il rilevamento per cercare misure duplicate o in conflitto.",
+  "toggleDetails": "Mostra dettagli",
+  "paging": "{{from}}-{{to}} di {{total}}",
+  "toast": {
+    "runDone": "Rilevamento completato: {{count}} nuovi candidati",
+    "runFailed": "Il rilevamento non è riuscito",
+    "decided": "{{count}} decise",
+    "failed": "{{count}} non si sono potute decidere"
+  },
+  "dialog": {
+    "reasonRequired": "Motivo (obbligatorio)",
+    "reasonOptional": "Motivo (facoltativo)",
+    "mark_distinct": {
+      "title": "Segna {{count}} come distinte",
+      "description": "Restano fuori dalla lista finché una definizione non cambia.",
+      "confirm": "Segna come distinta",
+      "reasonCode": "Perché sono distinte?",
+      "reasonPlaceholder": "Scegli un motivo"
+    },
+    "link_concept": {
+      "title": "Collega {{count}} a un concetto",
+      "description": "Le due misure di ogni coppia vengono collegate al concetto canonico.",
+      "confirm": "Collega",
+      "iri": "IRI del concetto canonico"
+    },
+    "deprecate": {
+      "title": "Depreca un duplicato",
+      "description": "L'asset metric view viene segnato come deprecato.",
+      "confirm": "Depreca",
+      "target": "Quale metric view è il duplicato?"
+    }
+  }
+}

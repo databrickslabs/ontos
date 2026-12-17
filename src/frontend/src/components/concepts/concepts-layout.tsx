@@ -5,6 +5,7 @@ import {
   Sparkles,
   PenLine,
   Compass,
+  Scale,
   type LucideIcon,
 } from 'lucide-react';
 import { ConceptModeSwitch } from '@/components/concepts/mode-switch';
@@ -71,8 +72,21 @@ const SECTIONS: Section[] = [
     defaultLabel: 'Enrich',
     icon: Sparkles,
     basePath: '/concepts/enrich',
-    memberPaths: ['/concepts/enrich', '/concepts/mapping'],
-    subItems: [],
+    memberPaths: ['/concepts/enrich', '/concepts/mapping', '/concepts/kpi-consistency'],
+    subItems: [
+      {
+        path: '/concepts/enrich',
+        labelKey: 'concepts:enrich.subnav.suggestions',
+        defaultLabel: 'Suggestions',
+        icon: Sparkles,
+      },
+      {
+        path: '/concepts/kpi-consistency',
+        labelKey: 'concepts:enrich.subnav.kpiConsistency',
+        defaultLabel: 'KPI consistency',
+        icon: Scale,
+      },
+    ],
   },
 ];
 

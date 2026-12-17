@@ -91,6 +91,7 @@ const DevLineageView = lazy(() => import('./components/lineage/dev-lineage-route
 // Concepts layout
 import ConceptsLayout from './components/concepts/concepts-layout';
 import TermMappingView from './views/term-mapping';
+import KpiConsistencyView from './views/kpi-consistency';
 
 // Global route-scoped guards (e.g. recover from stuck Radix body pointer-events lock)
 function RouteGuards() {
@@ -242,6 +243,7 @@ export default function App() {
                 {/* Define > Import — reuses SchemaImporterView inside the Concepts shell */}
                 <Route path="import" element={<SchemaImporterView />} />
                 <Route path="mapping" element={<TermMappingView />} />
+                <Route path="kpi-consistency" element={<KpiConsistencyView />} />
               </Route>
               {/* Old top-level alias from the closed PR */}
               <Route path="/term-mapping" element={<Navigate to="/concepts/mapping" replace />} />

@@ -1,0 +1,80 @@
+{
+  "title": "KPI consistency",
+  "description": "Measures across metric views that compute the same KPI, or the same name differently. Review each pair, then mark it distinct, link it to a canonical concept, or deprecate the duplicate.",
+  "lastRun": "Last detection over {{measures}} measures,",
+  "runDetection": "Run detection",
+  "linkedTo": "linked to {{concepts}}",
+  "definitionHidden": "You can't read one of these metric views in Unity Catalog, so the definitions are not shown.",
+  "decidedBy": "{{action}} by {{user}}",
+  "noLongerDetected": "This pair is no longer detected: a definition changed.",
+  "filter": {
+    "status": "Status",
+    "allStatuses": "All statuses",
+    "verdict": "Verdict",
+    "allVerdicts": "All verdicts",
+    "search": "Search measures"
+  },
+  "status": {
+    "pending": "Pending",
+    "distinct": "Distinct",
+    "dismissed": "Dismissed",
+    "resolved": "Resolved"
+  },
+  "action": {
+    "mark_distinct": "Mark as distinct",
+    "dismiss": "Dismiss",
+    "link_concept": "Link to concept",
+    "deprecate": "Deprecate duplicate",
+    "reopen": "Reopen"
+  },
+  "reason": {
+    "environment_copy": "Environment copy",
+    "regional_variant": "Regional variant",
+    "intentional_variant": "Intentional variant",
+    "other": "Other"
+  },
+  "batch": {
+    "label": "Batch review",
+    "selected": "{{count}} selected",
+    "selectAll": "Select all",
+    "select": "Select {{a}} and {{b}}"
+  },
+  "column": {
+    "verdict": "Verdict",
+    "measures": "Measures",
+    "similarity": "Similarity",
+    "status": "Status"
+  },
+  "empty": "No candidates. Run the detection to look for duplicate and conflicting measures.",
+  "toggleDetails": "Show details",
+  "paging": "{{from}}-{{to}} of {{total}}",
+  "toast": {
+    "runDone": "Detection finished: {{count}} new candidates",
+    "runFailed": "The detection failed",
+    "decided": "{{count}} decided",
+    "failed": "{{count}} could not be decided"
+  },
+  "dialog": {
+    "reasonRequired": "Reason (required)",
+    "reasonOptional": "Reason (optional)",
+    "mark_distinct": {
+      "title": "Mark {{count}} as distinct",
+      "description": "They stay out of the worklist until a definition changes.",
+      "confirm": "Mark as distinct",
+      "reasonCode": "Why are they distinct?",
+      "reasonPlaceholder": "Choose a reason"
+    },
+    "link_concept": {
+      "title": "Link {{count}} to a concept",
+      "description": "Both measures of each pair are linked to the canonical concept.",
+      "confirm": "Link",
+      "iri": "Canonical concept IRI"
+    },
+    "deprecate": {
+      "title": "Deprecate a duplicate",
+      "description": "The metric view asset is marked deprecated.",
+      "confirm": "Deprecate",
+      "target": "Which metric view is the duplicate?"
+    }
+  }
+}

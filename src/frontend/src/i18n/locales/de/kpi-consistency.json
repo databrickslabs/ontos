@@ -1,0 +1,80 @@
+{
+  "title": "KPI-Konsistenz",
+  "description": "Kennzahlen in Metric Views, die dieselbe KPI berechnen, oder denselben Namen unterschiedlich. Prüfen Sie jedes Paar und markieren Sie es als verschieden, verknüpfen Sie es mit einem kanonischen Konzept oder veralten Sie das Duplikat.",
+  "lastRun": "Letzte Erkennung über {{measures}} Kennzahlen,",
+  "runDetection": "Erkennung starten",
+  "linkedTo": "verknüpft mit {{concepts}}",
+  "definitionHidden": "Sie können eine dieser Metric Views im Unity Catalog nicht lesen, daher werden die Definitionen nicht angezeigt.",
+  "decidedBy": "{{action}} von {{user}}",
+  "noLongerDetected": "Dieses Paar wird nicht mehr erkannt: Eine Definition hat sich geändert.",
+  "filter": {
+    "status": "Status",
+    "allStatuses": "Alle Status",
+    "verdict": "Urteil",
+    "allVerdicts": "Alle Urteile",
+    "search": "Kennzahlen suchen"
+  },
+  "status": {
+    "pending": "Offen",
+    "distinct": "Verschieden",
+    "dismissed": "Verworfen",
+    "resolved": "Gelöst"
+  },
+  "action": {
+    "mark_distinct": "Als verschieden markieren",
+    "dismiss": "Verwerfen",
+    "link_concept": "Mit Konzept verknüpfen",
+    "deprecate": "Duplikat als veraltet markieren",
+    "reopen": "Wieder öffnen"
+  },
+  "reason": {
+    "environment_copy": "Umgebungskopie",
+    "regional_variant": "Regionale Variante",
+    "intentional_variant": "Beabsichtigte Variante",
+    "other": "Sonstiges"
+  },
+  "batch": {
+    "label": "Stapelprüfung",
+    "selected": "{{count}} ausgewählt",
+    "selectAll": "Alle auswählen",
+    "select": "{{a}} und {{b}} auswählen"
+  },
+  "column": {
+    "verdict": "Urteil",
+    "measures": "Kennzahlen",
+    "similarity": "Ähnlichkeit",
+    "status": "Status"
+  },
+  "empty": "Keine Kandidaten. Starten Sie die Erkennung, um doppelte und widersprüchliche Kennzahlen zu finden.",
+  "toggleDetails": "Details anzeigen",
+  "paging": "{{from}}-{{to}} von {{total}}",
+  "toast": {
+    "runDone": "Erkennung abgeschlossen: {{count}} neue Kandidaten",
+    "runFailed": "Die Erkennung ist fehlgeschlagen",
+    "decided": "{{count}} entschieden",
+    "failed": "{{count}} konnten nicht entschieden werden"
+  },
+  "dialog": {
+    "reasonRequired": "Grund (erforderlich)",
+    "reasonOptional": "Grund (optional)",
+    "mark_distinct": {
+      "title": "{{count}} als verschieden markieren",
+      "description": "Sie bleiben aus der Liste, bis sich eine Definition ändert.",
+      "confirm": "Als verschieden markieren",
+      "reasonCode": "Warum sind sie verschieden?",
+      "reasonPlaceholder": "Grund wählen"
+    },
+    "link_concept": {
+      "title": "{{count}} mit einem Konzept verknüpfen",
+      "description": "Beide Kennzahlen jedes Paars werden mit dem kanonischen Konzept verknüpft.",
+      "confirm": "Verknüpfen",
+      "iri": "IRI des kanonischen Konzepts"
+    },
+    "deprecate": {
+      "title": "Duplikat als veraltet markieren",
+      "description": "Das Metric-View-Asset wird als veraltet markiert.",
+      "confirm": "Als veraltet markieren",
+      "target": "Welche Metric View ist das Duplikat?"
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "title": "KPI の整合性",
+  "description": "同じ KPI を計算する、または同じ名前で異なる計算をする metric view のメジャーです。各ペアを確認し、別物としてマークするか、正規コンセプトにリンクするか、重複を非推奨にします。",
+  "lastRun": "直近の検出（{{measures}} 件のメジャー）、",
+  "runDetection": "検出を実行",
+  "linkedTo": "{{concepts}} にリンク",
+  "definitionHidden": "これらの metric view の 1 つを Unity Catalog で読み取れないため、定義は表示されません。",
+  "decidedBy": "{{user}} による{{action}}",
+  "noLongerDetected": "このペアはもう検出されません。定義が変更されました。",
+  "filter": {
+    "status": "ステータス",
+    "allStatuses": "すべてのステータス",
+    "verdict": "判定",
+    "allVerdicts": "すべての判定",
+    "search": "メジャーを検索"
+  },
+  "status": {
+    "pending": "保留中",
+    "distinct": "別物",
+    "dismissed": "却下",
+    "resolved": "解決済み"
+  },
+  "action": {
+    "mark_distinct": "別物としてマーク",
+    "dismiss": "却下",
+    "link_concept": "コンセプトにリンク",
+    "deprecate": "重複を非推奨にする",
+    "reopen": "再オープン"
+  },
+  "reason": {
+    "environment_copy": "環境のコピー",
+    "regional_variant": "地域別バリエーション",
+    "intentional_variant": "意図的なバリエーション",
+    "other": "その他"
+  },
+  "batch": {
+    "label": "一括レビュー",
+    "selected": "{{count}} 件を選択",
+    "selectAll": "すべて選択",
+    "select": "{{a}} と {{b}} を選択"
+  },
+  "column": {
+    "verdict": "判定",
+    "measures": "メジャー",
+    "similarity": "類似度",
+    "status": "ステータス"
+  },
+  "empty": "候補がありません。検出を実行して、重複または競合するメジャーを探してください。",
+  "toggleDetails": "詳細を表示",
+  "paging": "{{total}} 件中 {{from}}-{{to}}",
+  "toast": {
+    "runDone": "検出が完了しました: 新しい候補 {{count}} 件",
+    "runFailed": "検出に失敗しました",
+    "decided": "{{count}} 件を決定しました",
+    "failed": "{{count}} 件は決定できませんでした"
+  },
+  "dialog": {
+    "reasonRequired": "理由（必須）",
+    "reasonOptional": "理由（任意）",
+    "mark_distinct": {
+      "title": "{{count}} 件を別物としてマーク",
+      "description": "定義が変わるまで、リストに表示されません。",
+      "confirm": "別物としてマーク",
+      "reasonCode": "別物である理由は？",
+      "reasonPlaceholder": "理由を選択"
+    },
+    "link_concept": {
+      "title": "{{count}} 件をコンセプトにリンク",
+      "description": "各ペアの 2 つのメジャーを正規コンセプトにリンクします。",
+      "confirm": "リンク",
+      "iri": "正規コンセプトの IRI"
+    },
+    "deprecate": {
+      "title": "重複を非推奨にする",
+      "description": "metric view アセットを非推奨としてマークします。",
+      "confirm": "非推奨にする",
+      "target": "どの metric view が重複ですか？"
+    }
+  }
+}

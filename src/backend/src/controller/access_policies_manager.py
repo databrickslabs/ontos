@@ -271,8 +271,42 @@ class AccessPoliciesManager:
             return bool(repo.get_family_by_uid(db, ref))
         return known
 
+    def _inheritance_cycle(self, db: Session, uid: str,
+                           inherit_from: List[str]) -> Optional[List[str]]:
+        """The first inheritance cycle reachable from a policy, as a uid path (first == last).
+
+        The edited policy's own parents come from ``inherit_from``; every other family is read as a
+        live check resolves it (the best-ranked live version)."""
+        rank = {status: i for i, status in enumerate(INHERIT_ORDER_LIVE)}
+        edges: Dict[str, List[str]] = {uid: list(inherit_from or [])}
+
+        def parents(node: str) -> List[str]:
+            if node not in edges:
+                versions = repo_for(KIND_POLICY).get_family_by_uid(db, node)
+                live = [v for v in versions if v.status in rank]
+                best = min(live, key=lambda v: rank[v.status], default=None)
+                edges[node] = list(best.inherit_from or []) if best else []
+            return edges[node]
+
+        done: set = set()
+
+        def visit(node: str, path: List[str]) -> Optional[List[str]]:
+            if node in path:
+                return path[path.index(node):] + [node]
+            if node in done:
+                return None
+            for parent in parents(node):
+                found = visit(parent, path + [node])
+                if found:
+                    return found
+            done.add(node)
+            return None
+
+        return visit(uid, [])
+
     def validate_body(self, db: Session, policy_type: str, conflict: Optional[str],
-                      inherit_from: List[str], rules: Dict[str, Any]) -> List[Dict[str, str]]:
+                      inherit_from: List[str], rules: Dict[str, Any],
+                      uid: Optional[str] = None) -> List[Dict[str, Any]]:
         body = self._normalize_rules(policy_type, conflict, inherit_from, rules)
         doc = {"type": policy_type or "Set", "uid": "x", "profile": [odrl.ONTOS_PROFILE],
                "conflict": conflict, "inheritFrom": inherit_from or [], **body}
@@ -281,6 +315,13 @@ class AccessPoliciesManager:
         for parent in inherit_from or []:
             if not repo_for(KIND_POLICY).get_family_by_uid(db, parent):
                 issues.append({"severity": "error", "path": "inheritFrom", "message": f"Parent policy {parent} not found"})
+        cycle = (self._inheritance_cycle(db, uid or doc["uid"], inherit_from)
+                 if inherit_from else None)
+        if cycle:
+            # Code + params for the UI to translate; the English message is the fallback.
+            issues.append({"severity": "error", "path": "inheritFrom", "code": "inherit_cycle",
+                           "params": {"cycle": cycle},
+                           "message": "Circular inheritance: " + " -> ".join(cycle)})
         if conflict == odrl.SPEC_DEFAULT_CONFLICT:
             issues.append({"severity": "warning", "path": "conflict",
                            "message": "conflict=invalid voids the whole policy if any permission and prohibition clash"})
@@ -543,7 +584,8 @@ class AccessPoliciesManager:
             subject = "party" if kind == KIND_AUDIENCE else "asset"
             return [i.message for i in odrl.validate_refinement(row.refinement or [], subject) if i.severity == "error"]
         problems = [i["message"] for i in self.validate_body(
-            db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}) if i["severity"] == "error"]
+            db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}, uid=row.uid)
+            if i["severity"] == "error"]
         for ref_kind, prefix in ((KIND_AUDIENCE, odrl.AUDIENCE_IRI_PREFIX),
                                  (KIND_ASSET_COLLECTION, odrl.ASSET_COLLECTION_IRI_PREFIX)):
             for value in {v for _, _, v in odrl.index_terms(row.body or {}) if v.startswith(prefix)}:

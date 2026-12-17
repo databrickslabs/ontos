@@ -744,3 +744,53 @@ def test_activating_a_version_supersedes_its_needs_review_sibling(mgr, db_sessio
     assert [p["version"] for p in decision["evaluated_policies"]] == ["1.1.0"]
     notes = [c.comment for c in _timeline(mgr, db_session, v1.id)]
     assert any("superseded by version 1.1.0" in n for n in notes)
+
+
+def _cycle_pair(mgr, db):
+    b = _policy(mgr, db, PERMIT_READ, name="B")
+    a = _policy(mgr, db, DENY_READ, name="A", inherit_from=[b.uid])
+    mgr.update(db, KIND_POLICY, b.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    return a, b
+
+
+def test_inheritance_cycle_is_refused_on_validate_and_activation(mgr, db_session: Session):
+    a, b = _cycle_pair(mgr, db_session)
+    _activate(mgr, db_session, KIND_POLICY, a)  # B is not live yet, so no live cycle exists
+    issues = mgr.validate_body(db_session, "Set", "prohibit", b.inherit_from, b.body, uid=b.uid)
+    cycle = [i for i in issues if i.get("code") == "inherit_cycle"]
+    assert cycle and cycle[0]["severity"] == "error"
+    assert cycle[0]["params"]["cycle"] == [b.uid, a.uid, b.uid]
+    with pytest.raises(AccessPolicyError) as e:
+        _activate(mgr, db_session, KIND_POLICY, b)
+    assert e.value.status_code == 409 and any("Circular inheritance" in p for p in e.value.details)
+    assert b.status == "approved"
+
+
+def test_self_and_three_step_inheritance_cycles_are_refused(mgr, db_session: Session):
+    me = _policy(mgr, db_session, PERMIT_READ, name="Me")
+    issues = mgr.validate_body(db_session, "Set", "prohibit", [me.uid], PERMIT_READ, uid=me.uid)
+    assert any(i.get("code") == "inherit_cycle" for i in issues)
+    c = _policy(mgr, db_session, PERMIT_READ, name="C")
+    b = _policy(mgr, db_session, PERMIT_READ, name="B", inherit_from=[c.uid])
+    a = _policy(mgr, db_session, PERMIT_READ, name="A", inherit_from=[b.uid])
+    mgr.update(db_session, KIND_POLICY, c.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    _activate(mgr, db_session, KIND_POLICY, a)
+    _activate(mgr, db_session, KIND_POLICY, b)
+    with pytest.raises(AccessPolicyError):
+        _activate(mgr, db_session, KIND_POLICY, c)
+    # A diamond is not a cycle.
+    d = _policy(mgr, db_session, PERMIT_READ, name="D")
+    diamond = mgr.validate_body(
+        db_session, "Set", "prohibit", [d.uid, d.uid], PERMIT_READ, uid="urn:ontos:policy:new")
+    assert not [i for i in diamond if i.get("code")]
+
+
+def test_a_stored_inheritance_cycle_keeps_failing_closed(mgr, db_session: Session):
+    a, b = _cycle_pair(mgr, db_session)
+    from src.db_models.access_policies import AccessPolicyDb
+    for p in (a, b):  # as a pre-fix database would hold them
+        db_session.query(AccessPolicyDb).filter_by(id=p.id).update({"status": "active"})
+    db_session.flush()
+    db_session.expire_all()
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "deny" and decision["unresolved_inheritance"]

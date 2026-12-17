@@ -76,5 +76,13 @@
       "confirm": "Als veraltet markieren",
       "target": "Welche Metric View ist das Duplikat?"
     }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Diese Entscheidung hat ein Metric-View-Asset als veraltet markiert. Machen Sie das zuerst rückgängig und öffnen Sie den Kandidaten dann wieder.",
+    "overlap_reopen_has_side_effects_link_concept": "Diese Entscheidung hat die Kennzahlen mit einem Konzept verknüpft. Entfernen Sie diese Verknüpfungen zuerst und öffnen Sie den Kandidaten dann wieder.",
+    "overlap_decision_failed": "Die Entscheidung konnte nicht angewendet werden. Sie wurde nicht gespeichert.",
+    "overlap_decision_not_allowed": "Der Kandidat ist in einem Zustand, der diese Entscheidung nicht erlaubt.",
+    "overlap_decision_invalid": "Der Entscheidung fehlen erforderliche Angaben.",
+    "overlap_candidate_not_found": "Der Kandidat existiert nicht mehr."
   }
 }

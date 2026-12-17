@@ -168,9 +168,18 @@ export default function KpiConsistencyView() {
             return;
         }
         const failed = res.data.errors.length;
+        const first = res.data.errors[0];
+        // The coded error's text; the reopen refusal has one text per decision to undo
+        const reason = first
+            ? t([
+                `error.${first.code}_${String(first.params?.action)}`,
+                `error.${first.code}`,
+            ], { defaultValue: first.message })
+            : '';
         toast({
             title: t('toast.decided', { count: res.data.decided.length }),
-            description: failed > 0 ? t('toast.failed', { count: failed }) : undefined,
+            description: failed > 0
+                ? `${t('toast.failed', { count: failed })} ${reason}`.trim() : undefined,
             variant: failed > 0 ? 'destructive' : 'default',
         });
         void load();

@@ -283,6 +283,47 @@ class TestDecisions:
             entity_type='semantic_overlap_candidate', entity_id=candidate.id).one()
         assert (entry.action, entry.username) == ('OVERLAP_MARK_DISTINCT', 'steward')
 
+    def test_a_failing_side_effect_in_a_batch_keeps_the_other_decisions(
+            self, db_session, views, manager):
+        manager.run_detection()
+        ids = [c.id for c in manager.list_candidates(_everyone).items]
+        assert len(ids) >= 3
+        calls = []
+
+        def flaky(payload, created_by=None, commit=True):
+            calls.append(payload.entity_id)
+            if len(calls) == 3:
+                raise RuntimeError('db password=secret')
+
+        manager._links_manager.add.side_effect = flaky
+
+        result = manager.decide_batch(BatchDecisionRequest(
+            action='link_concept', canonical_iri=CANONICAL, candidate_ids=ids), 'u', _everyone)
+
+        assert [e.code for e in result.errors] == ['overlap_decision_failed']
+        assert 'secret' not in result.errors[0].message
+        assert len(result.decided) == len(ids) - 1
+        statuses = {c.id: c.status for c in manager.list_candidates(_everyone).items}
+        assert sorted(statuses.values()).count('resolved') == len(ids) - 1
+        assert statuses[result.errors[0].candidate_id] == 'pending'
+
+    @pytest.mark.parametrize('request_', [
+        DecisionRequest(action='link_concept', canonical_iri=CANONICAL),
+        DecisionRequest(action='deprecate', target='a'),
+    ])
+    def test_reopening_a_decision_with_side_effects_is_refused(
+            self, db_session, views, manager, request_):
+        manager.run_detection()
+        candidate = _pair(_by_verdict(manager), 'unrecognized_duplicate')
+        manager.decide(candidate.id, request_, 'u', _everyone)
+
+        with pytest.raises(DecisionNotAllowedError) as error:
+            manager.decide(candidate.id, DecisionRequest(action='reopen'), 'u', _everyone)
+
+        assert error.value.code == 'overlap_reopen_has_side_effects'
+        assert error.value.params['action'] == request_.action
+        assert manager.get_candidate(candidate.id, _everyone).status == 'resolved'
+
     def test_a_batch_applies_what_it_can(self, db_session, views, manager):
         manager.run_detection()
         ids = [c.id for c in manager.list_candidates(_everyone).items]

@@ -76,5 +76,13 @@
       "confirm": "非推奨にする",
       "target": "どの metric view が重複ですか？"
     }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "この決定により metric view アセットが非推奨になりました。先に非推奨を解除してから、候補を再オープンしてください。",
+    "overlap_reopen_has_side_effects_link_concept": "この決定によりメジャーがコンセプトにリンクされました。先にそのリンクを削除してから、候補を再オープンしてください。",
+    "overlap_decision_failed": "決定を適用できませんでした。保存されていません。",
+    "overlap_decision_not_allowed": "候補はこの決定を許可しない状態です。",
+    "overlap_decision_invalid": "決定に必要な情報が不足しています。",
+    "overlap_candidate_not_found": "候補はもう存在しません。"
   }
 }

@@ -122,6 +122,24 @@ describe('KpiConsistencyView', () => {
             expect.objectContaining({ title: '2 decided' })));
     });
 
+    it('explains why a decision could not be reopened, in the user\'s language', async () => {
+        getMock.mockResolvedValue({
+            data: page([{ ...candidate('c1', 'conflict'), status: 'resolved' }]),
+        });
+        postMock.mockResolvedValue({ data: { decided: [], errors: [{
+            candidate_id: 'c1', code: 'overlap_reopen_has_side_effects', message: 'x',
+            params: { action: 'deprecate' },
+        }] } });
+        renderView();
+
+        await userEvent.click(await screen.findByRole('checkbox', { name: 'Select all' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+
+        await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+            description: expect.stringContaining('Un-deprecate it first'),
+        })));
+    });
+
     it('runs the detection, and hides the actions without write access', async () => {
         getMock.mockResolvedValue({ data: page([]) });
         postMock.mockResolvedValue({ data: { status: 'completed', stats: { new: 3 } } });

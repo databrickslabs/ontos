@@ -76,5 +76,13 @@
       "confirm": "Descontinuar",
       "target": "Qual metric view é a duplicata?"
     }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Esta decisão descontinuou um ativo metric view. Reverta a descontinuação primeiro e depois reabra o candidato.",
+    "overlap_reopen_has_side_effects_link_concept": "Esta decisão vinculou as medidas a um conceito. Remova esses vínculos primeiro e depois reabra o candidato.",
+    "overlap_decision_failed": "Não foi possível aplicar a decisão. Ela não foi salva.",
+    "overlap_decision_not_allowed": "O candidato não está em um estado que permita esta decisão.",
+    "overlap_decision_invalid": "A decisão não tem as informações necessárias.",
+    "overlap_candidate_not_found": "O candidato não existe mais."
   }
 }

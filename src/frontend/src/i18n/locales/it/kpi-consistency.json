@@ -76,5 +76,13 @@
       "confirm": "Depreca",
       "target": "Quale metric view è il duplicato?"
     }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Questa decisione ha deprecato un asset metric view. Annulla prima la deprecazione, poi riapri il candidato.",
+    "overlap_reopen_has_side_effects_link_concept": "Questa decisione ha collegato le misure a un concetto. Rimuovi prima quei collegamenti, poi riapri il candidato.",
+    "overlap_decision_failed": "Non è stato possibile applicare la decisione. Non è stata salvata.",
+    "overlap_decision_not_allowed": "Il candidato non è in uno stato che consenta questa decisione.",
+    "overlap_decision_invalid": "Alla decisione mancano informazioni obbligatorie.",
+    "overlap_candidate_not_found": "Il candidato non esiste più."
   }
 }

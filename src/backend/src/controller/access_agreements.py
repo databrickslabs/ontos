@@ -40,6 +40,7 @@ from src.controller.access_policies_manager import (
     STATUS_ACTIVE,
     STATUS_RETIRED,
     AccessPoliciesManager,
+    AccessPolicyError,
 )
 from src.controller.access_policy_releases_manager import mark_in_flight, unmark_in_flight
 from src.db_models.access_policies import AccessPolicyDb, AccessPolicyReleaseDb
@@ -640,7 +641,11 @@ def _attempt_in_memory(db: Session, release_id: str) -> Optional[List[Dict[str, 
 
 
 def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user: Optional[str], *, revoke: bool) -> None:
-    from src.controller.access_policy_releases_manager import R_FAILED, PolicyReleaseManager
+    from src.controller.access_policy_releases_manager import (
+        R_DISCARDED,
+        R_FAILED,
+        PolicyReleaseManager,
+    )
 
     service = _delivery_service()
     if service is None or not service.get_active_modes():
@@ -668,6 +673,17 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
         try:
             PolicyReleaseManager().deliver(db, release_id, user, service)
             db.commit()
+        except AccessPolicyError as e:
+            # Refused before anything reached the platform (e.g. a prohibition arrived after it was prepared). It is
+            # discarded on the record: marking it failed would invite a retry that is refused the same way.
+            db.rollback()
+            logger.warning("Agreement release %s refused at delivery: %s", release_id, e)
+            with contextlib.suppress(Exception):
+                refused = db.get(AccessPolicyReleaseDb, release_id)
+                if refused is not None:
+                    refused.status = R_DISCARDED
+                    PolicyReleaseManager()._log_timeline(db, refused, f"Not shipped: {e}", user)
+                    db.commit()
         except Exception as e:
             # The attempt's record (its pre-existing set, what the platform answered) is only in memory until the
             # rollback drops it. Kept on the failed row, so a retry reads the original pre-existing set and never

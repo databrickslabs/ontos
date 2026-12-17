@@ -351,6 +351,32 @@ class PolicyReleaseManager:
         ch = row.changes or {}
         return not (ch.get("add") or ch.get("update"))
 
+    def _refuse_if_provision_stale(self, db: Session, row: AccessPolicyReleaseDb,
+                                   resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
+        """An Agreement provision ships only what its own Agreements still justify when it is delivered (#1193 review).
+
+        Re-compiled with its source Agreements only: a compile error, a prohibition that arrived since, an expiry that
+        passed, or a changed expiry refuses it (fail closed). A revocation is always safe and is not checked.
+        """
+        from src.controller import access_agreements
+
+        if not access_agreements.is_provisioning(row):
+            return
+        uids = {s.get("uid") for s in row.source_policies or [] if s.get("uid")}
+        fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind, only_policies=uids)
+        if fresh["has_errors"]:
+            raise AccessPolicyError("This provision can't ship: its policies now compile with errors — discard it "
+                                    "and create a new release", 409,
+                                    [i["message"] for i in fresh["issues"] if i.get("severity") == "error"])
+        justified = {g.key: g.expires_at or "" for g in (uc.UCGrant.from_dict(d) for d in fresh["plan"]["grants"])}
+        ch = row.changes or {}
+        for d in (ch.get("add") or []) + (ch.get("update") or []):
+            g = uc.UCGrant.from_dict(d)
+            if justified.get(g.key) != (g.expires_at or ""):
+                raise AccessPolicyError("This provision is out of date: a grant it holds changed since it was prepared "
+                                        "(a prohibition, an expired dateTime or a new expiry). Discard it and create a "
+                                        "new release", 409)
+
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
         """A new version of a referenced Audience or Asset Collection changes the desired grants without
@@ -495,15 +521,16 @@ class PolicyReleaseManager:
         if row.status not in DELIVERABLE_STATUSES:
             raise AccessPolicyError(f"Only approved, delivered or failed releases can be delivered; this one is '{row.status}'", 409)
         self._require_live_agreements(db, row)
+        if resolve_object_kind is None:
+            # The same object kinds as an agreement release: the output ports first, then Unity Catalog (#1193).
+            from src.controller.access_agreements import object_kind_resolver
+            resolve_object_kind = object_kind_resolver(db, delivery_service)
+        self._refuse_if_provision_stale(db, row, resolve_object_kind)
         # Revocation / agreement releases are computed against the ledger at delivery time
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
         self._refuse_stale_sources(db, row)
         self._refuse_if_out_of_date(db, row, resolve_object_kind)
         if row.status == R_APPROVED:
-            if resolve_object_kind is None:
-                # The same object kinds as an agreement release: the output ports first, then Unity Catalog (#1193).
-                from src.controller.access_agreements import object_kind_resolver
-                resolve_object_kind = object_kind_resolver(db, delivery_service)
             self._rebase_if_stale(db, row, user, resolve_object_kind)
         self._refuse_if_superseded(db, row)
         chosen = self._delivery_modes(delivery_service, modes)

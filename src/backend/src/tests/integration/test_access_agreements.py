@@ -1515,3 +1515,47 @@ def test_a_failing_orphan_step_still_revokes_the_expired_grants(db_session: Sess
     grants = FakeGrants()
     out = rm.revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
     assert out is not None and grants.calls == [("revoke", "ana@example.com", "main.sales.orders", ("SELECT",))]
+
+
+def _refuse_every_delivery(monkeypatch, exc):
+    def refuse(*a, **k):
+        raise exc
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", refuse)
+
+
+def test_a_refused_revocation_is_marked_failed_so_the_sweep_retries_it(product, db_session: Session, monkeypatch):
+    """#1247 review: _deliver_one discarded any refused release, so a refused revocation left its grant active until
+    the next sweep re-created it. A refused revocation is failed and retried."""
+    from src.controller.access_policy_releases_manager import R_APPROVED, R_FAILED
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    row = _open_revocation(db_session, rm, R_APPROVED)
+    _refuse_every_delivery(monkeypatch, AccessPolicyError("Refused: a prohibition arrived", 409))
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    access_agreements._deliver_one(db_session, row.id, ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_FAILED
+
+
+def test_a_provision_refused_for_a_compile_error_is_failed_not_discarded(product, db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import KIND_AGREEMENT, R_APPROVED, R_FAILED
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    row = _open_revocation(db_session, rm, R_APPROVED, kind=KIND_AGREEMENT)
+    _refuse_every_delivery(monkeypatch, AccessPolicyError("This provision can't ship: its policies now compile with errors", 409))
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    access_agreements._deliver_one(db_session, row.id, ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_FAILED
+
+
+def test_a_provision_refused_as_out_of_date_is_discarded(product, db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import (
+        KIND_AGREEMENT,
+        R_APPROVED,
+        R_DISCARDED,
+        ProvisionOutOfDateError,
+    )
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    row = _open_revocation(db_session, rm, R_APPROVED, kind=KIND_AGREEMENT)
+    _refuse_every_delivery(monkeypatch, ProvisionOutOfDateError("This provision is out of date", 409))
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    access_agreements._deliver_one(db_session, row.id, ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_DISCARDED
+

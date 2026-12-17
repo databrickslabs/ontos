@@ -882,20 +882,27 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
 
 
 def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any) -> None:
-    from src.controller.access_policy_releases_manager import R_DISCARDED, R_FAILED, PolicyReleaseManager
+    from src.controller.access_policy_releases_manager import (
+        R_DISCARDED,
+        R_FAILED,
+        PolicyReleaseManager,
+        ProvisionOutOfDateError,
+    )
 
     try:
         PolicyReleaseManager().deliver(db, release_id, user, service)
         db.commit()
     except AccessPolicyError as e:
-        # Refused before anything reached the platform (e.g. a prohibition arrived after it was prepared). It is
-        # discarded on the record: marking it failed would invite a retry that is refused the same way.
+        # Refused before anything reached the platform. An out-of-date provision never clears, so it is discarded on
+        # the record. Anything else (a refused revocation, a compile error) is failed: the sweep retries it, and a
+        # revocation left unshipped would keep its grant active (#1247 review).
+        discard = isinstance(e, ProvisionOutOfDateError)
         db.rollback()
         logger.warning("Agreement release %s refused at delivery: %s", release_id, e)
         with contextlib.suppress(Exception):
             refused = db.get(AccessPolicyReleaseDb, release_id)
             if refused is not None:
-                refused.status = R_DISCARDED
+                refused.status = R_DISCARDED if discard else R_FAILED
                 PolicyReleaseManager()._log_timeline(db, refused, f"Not shipped: {e}", user)
                 db.commit()
     except Exception as e:

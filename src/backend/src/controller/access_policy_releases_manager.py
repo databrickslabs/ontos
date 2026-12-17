@@ -222,6 +222,10 @@ def _is_revocation(row: AccessPolicyReleaseDb) -> bool:
     return not ch.get("add") and bool(ch.get("remove") or ch.get("untrack") or ch.get("update"))
 
 
+class ProvisionOutOfDateError(AccessPolicyError):
+    """A provision whose grants changed since it was prepared: it can't clear, so it is discarded, not retried."""
+
+
 class PolicyReleaseManager:
     def __init__(self, policies: Optional[AccessPoliciesManager] = None):
         self.policies = policies or AccessPoliciesManager()
@@ -556,9 +560,9 @@ class PolicyReleaseManager:
         for d in (ch.get("add") or []) + (ch.get("update") or []):
             g = uc.UCGrant.from_dict(d)
             if justified.get(g.key) != (g.expires_at or ""):
-                raise AccessPolicyError("This provision is out of date: a grant it holds changed since it was prepared "
-                                        "(a prohibition, an expired dateTime or a new expiry). Discard it and create a "
-                                        "new release", 409)
+                raise ProvisionOutOfDateError("This provision is out of date: a grant it holds changed since it was prepared "
+                                              "(a prohibition, an expired dateTime or a new expiry). Discard it and create a "
+                                              "new release", 409)
 
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:

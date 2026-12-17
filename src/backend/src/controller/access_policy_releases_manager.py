@@ -957,7 +957,7 @@ class PolicyReleaseManager:
         return [r for r in self.active_ledger(db, target)
                 if (exp := uc.parse_iso(r.expires_at)) is not None and exp <= now]
 
-    def _orphaned_grants(self, db: Session, target: str) -> List[AccessGrantLedgerDb]:
+    def _orphaned_grants(self, db: Session, target: str, delivery_service: Any = None) -> List[AccessGrantLedgerDb]:
         """Ledger grants that only retired Agreements justify, that no live policy wants and that no open revocation
         covers: what a lost revocation task (or a crash) left behind (#1193 review). A grant a policy also wants is left
         alone: the fresh compile decides that, and a grant the ledger can't tie to a live source is only ever revoked
@@ -970,18 +970,22 @@ class PolicyReleaseManager:
                       if r.sources and all(s.get("policy_uid") in retired for s in r.sources)]
         if not candidates:
             return []
+        from src.controller.access_agreements import object_kind_resolver
         resolved = self.resolve(db, target, include_deprecated=True)
-        wanted = {_settled(resolved, uc.UCGrant.from_dict(d)).key
-                  for d in self.compile(db, target, include_deprecated=True)["plan"]["grants"]}
+        # Without the resolver a volume is keyed as a table here, never matches its ledger row, and gets revoked.
+        wanted = {_settled(resolved, uc.UCGrant.from_dict(d)).key for d in self.compile(
+            db, target, include_deprecated=True,
+            resolve_object_kind=object_kind_resolver(db, delivery_service))["plan"]["grants"]}
         return [r for r in candidates if _settled(resolved, _ledger_grant(r)).key not in wanted]
 
-    def _due_revocations(self, db: Session, target: str, now: datetime) -> List[AccessGrantLedgerDb]:
+    def _due_revocations(self, db: Session, target: str, now: datetime,
+                         delivery_service: Any = None) -> List[AccessGrantLedgerDb]:
         """Ledger grants to revoke: expired ones, and the orphans of ended Agreements (each grant once)."""
         resolved = self.resolve(db, target, include_deprecated=True)
         due = self.expired_grants(db, target, now)
         seen = {_settled(resolved, _ledger_grant(r)).key for r in due}
-        return due + [r for r in self._orphaned_grants(db, target)
-                      if _settled(resolved, _ledger_grant(r)).key not in seen]
+        orphans = self._orphaned_grants(db, target, delivery_service)
+        return due + [r for r in orphans if _settled(resolved, _ledger_grant(r)).key not in seen]
 
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
@@ -1013,7 +1017,7 @@ class PolicyReleaseManager:
         # An Agreement whose grant ended but whose retirement failed is retired first: its grants are orphans below.
         from src.controller.access_agreements import retire_ended_agreements
         retire_ended_agreements(db, user)
-        due = self._due_revocations(db, target, now)
+        due = self._due_revocations(db, target, now, delivery_service)
         if not (retries or stuck or due):
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
@@ -1023,7 +1027,7 @@ class PolicyReleaseManager:
             last = self._attempt(db, r.id, user, delivery_service) or last
         for r in stuck:
             last = self._recover_provision(db, r, user, delivery_service) or last
-        due = self._due_revocations(db, target, now)
+        due = self._due_revocations(db, target, now, delivery_service)
         if not due:
             return last
         # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,

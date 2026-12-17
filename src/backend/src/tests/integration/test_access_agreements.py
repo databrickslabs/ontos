@@ -1477,3 +1477,28 @@ def test_an_orphan_on_a_deprecated_uc_target_is_revoked_by_the_sweep(product, db
     assert out is not None and out.release_kind == "revocation"
     assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
     assert _ana_ledger(db_session).status == "revoked"
+
+
+def test_orphan_sweep_keeps_a_volume_grant_a_live_policy_still_wants(product, db_session: Session):
+    """#1247 review: the orphan sweep compiled "wanted" without an object-kind resolver, so a volume was keyed as a
+    table, never matched the ledger's READ_VOLUME, and was revoked once its Agreement retired."""
+    from src.controller.access_policy_releases_manager import PolicyReleaseManager
+    db_session.add(OutputPortDb(product_id=product.id, name="raw", version="1.0.0", asset_type="volume",
+                                asset_identifier="main.files.raw", status="active"))
+    db_session.flush()
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    AgreementService(policies).deliver(db_session, [_agreement(db_session, grant)], ADMIN, _delivery(FakeGrants()))
+    live = AccessPolicyDb(name="Raw files", status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], {"permission": [
+                              {"target": "uc:main.files.raw", "action": "read", "assignee": f"user:{REQUESTER}"}]}))
+    db_session.add(live)
+    db_session.flush()
+    assert ("main.files.raw", "READ_VOLUME") in {(x["securable_name"], x["privilege"]) for x in rm.ledger(db_session, "uc")}
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    grants = FakeGrants()
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    assert not [c for c in grants.calls if c[0] == "revoke" and c[2] == "main.files.raw"]
+    assert ("main.files.raw", "READ_VOLUME") in {(x["securable_name"], x["privilege"]) for x in rm.ledger(db_session, "uc")}
+

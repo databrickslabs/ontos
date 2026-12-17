@@ -537,7 +537,8 @@ class AccessPoliciesManager:
             # Flagging it for review does too (live evaluation resolves only active ones), so it is
             # refused alike rather than resolving the needs_review version: a review flag must not
             # change live decisions.
-            live = [p for p in self.policies_referencing(db, row.uid) if p.status == STATUS_ACTIVE]
+            live = [p for p in self.policies_referencing(db, row.uid)
+                    if p.status in LIVE_POLICY_STATUSES]
             if live and not self._other_active_version(db, kind, row):
                 raise AccessPolicyError(
                     "Still used by active policies (deprecate or re-point them first): "

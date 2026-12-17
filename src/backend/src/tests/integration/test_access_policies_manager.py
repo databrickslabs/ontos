@@ -726,8 +726,12 @@ def test_in_use_audience_or_collection_cannot_move_to_needs_review(mgr, db_sessi
         mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
     assert e.value.status_code == 409 and "Still used by active policies" in str(e.value)
     assert ref.status == "active"
-    # Policies themselves stay free to be flagged; and a guard-free collection can be flagged.
+    # Policies themselves stay free to be flagged; a needs_review policy is still live, so it still
+    # guards the collection. Once the policy is out of service the collection can be flagged.
     assert _set_status(mgr, db_session, policy, "needs_review").status == "needs_review"
+    with pytest.raises(AccessPolicyError):
+        mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
+    _set_status(mgr, db_session, policy, "deprecated")
     flagged = mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
     assert flagged.status == "needs_review"
 
@@ -794,3 +798,15 @@ def test_a_stored_inheritance_cycle_keeps_failing_closed(mgr, db_session: Sessio
     db_session.expire_all()
     decision = _check(mgr, db_session)
     assert decision["verdict"] == "deny" and decision["unresolved_inheritance"]
+
+
+@pytest.mark.parametrize("target", ["needs_review", "deprecated"])
+def test_collection_used_only_by_a_needs_review_policy_is_still_guarded(
+        mgr, db_session: Session, target):
+    aud = _activate(mgr, db_session, KIND_AUDIENCE, _audience(mgr, db_session))
+    policy = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, {
+        "prohibition": [{"target": "uc:hr", "action": "read", "assignee": aud.uid}]}))
+    _set_status(mgr, db_session, policy, "needs_review")  # still evaluated live
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_AUDIENCE, aud.id, target, USER)
+    assert e.value.status_code == 409 and "Still used by" in str(e.value)

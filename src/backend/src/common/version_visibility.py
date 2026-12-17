@@ -107,6 +107,29 @@ def identity_clause(column: Any, identities: Set[str]) -> Any:
 draft_owner_clause = identity_clause
 
 
+def is_personal_draft(row: Any, entity_type: str, db: Any = None) -> bool:
+    """Whether ``row`` is a personal draft: a ``draft_owner_id`` and its group's
+    first stage (``draft`` by default), as :func:`not_others_personal_draft`
+    judges it. Only its owner reads it, so it is never published (e.g. to Git).
+
+    ``entity_type`` is ``data_contract`` or ``data_product``. Fails closed: a row
+    with an owner stamp whose stage can't be judged counts as a personal draft.
+    """
+    if not getattr(row, "draft_owner_id", None):
+        return False
+    from src.controller.lifecycle_service import lifecycle_service
+
+    try:
+        return bool(lifecycle_service.first_stage_of_row(row, entity_type, db=db))
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Could not judge the stage of %s %s; taken for a personal draft",
+            entity_type, getattr(row, "id", None), exc_info=True)
+        return True
+
+
 def not_others_personal_draft(
     model: Any, user_email: Optional[str], db: Any = None,
     *, identities: Optional[Set[str]] = None,

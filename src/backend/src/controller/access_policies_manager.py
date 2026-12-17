@@ -871,9 +871,7 @@ class AccessPoliciesManager:
             if not parent:
                 return None
             body = dict(parent.body or {})
-            # An Offer's terms entitle nobody, also once a child inherits them (#1085 review): the merged child
-            # keeps its own type, so the compiler's Offer check can't see it. Its prohibitions still pass on.
-            if (parent.status != STATUS_ACTIVE and not what_if) or parent.policy_type == "Offer":
+            if parent.status != STATUS_ACTIVE and not what_if:
                 body.pop("permission", None)
             return {"uid": parent.uid, "type": parent.policy_type, "conflict": parent.conflict,
                     "profile": [odrl.ONTOS_PROFILE], "inheritFrom": parent.inherit_from or [], **body}

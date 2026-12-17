@@ -314,6 +314,7 @@
       "git_push_conflict": "Il branch remoto {{branch}} contiene modifiche in conflitto con le modifiche locali a {{files}}. Non è stato inviato nulla e le modifiche sono ancora in sospeso. Risolvi il conflitto nel repository remoto, quindi esegui di nuovo il push.",
       "git_push_rejected": "Il repository remoto ha rifiutato il push su {{branch}}. Le modifiche sono ancora in sospeso; verifica che il branch accetti push dall'app.",
       "git_leftover_rebase_conflict": "Le modifiche scritte nella copia di lavoro durante un rebase interrotto sono in conflitto con {{branch}} in {{files}}. Non è stato inviato nulla; le modifiche restano nella copia di lavoro e nel commit di stash {{snapshot}}. Risolvi il conflitto nella copia di lavoro, poi esegui di nuovo il push.",
+      "git_clone_leftover_rebase_kept": "Una modifica di un rebase interrotto è conservata nella copia di lavoro Git in {{ref}}. Risolvila (poi esegui il push) o scartala prima nel repository: un nuovo clone la eliminerebbe.",
       "git_sync_failed": "Sincronizza tutto non è riuscito. Non è stato eseguito alcun commit; controlla i log dell'app e riprova."
     },
     "removeTokenButton": "Rimuovi token salvato"

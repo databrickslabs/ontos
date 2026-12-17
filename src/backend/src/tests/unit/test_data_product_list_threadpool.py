@@ -1,0 +1,393 @@
+"""Exercise the real list route and auth resolver on one ASGI event loop (#2104).
+
+Only identity lookup and manager data sources use test doubles. Real SQL calls,
+request DB dependencies and ManagerSessionScopeMiddleware own their lifecycles.
+"""
+
+import asyncio
+import threading
+from collections import Counter
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from src.common import authorization, database, dependencies
+from src.common.database import ManagerSession, ManagerSessionScopeMiddleware
+from src.common.features import FeatureAccessLevel
+from src.controller.authorization_manager import AuthorizationManager
+from src.controller.data_products_manager import DataProductsManager
+from src.controller.projects_manager import projects_manager
+from src.controller.teams_manager import teams_manager
+from src.models.data_products import DataProduct
+from src.models.settings import AppRole
+from src.models.users import UserInfo
+from src.routes.data_product_routes import router
+
+FEATURE = "data-products"
+RO = FeatureAccessLevel.READ_ONLY
+ADMIN = FeatureAccessLevel.ADMIN
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    database.override_manager_session_factory(None)
+    engine = create_engine(f"sqlite:///{tmp_path / 'list.db'}")
+    opened = []
+    calls = []
+    list_calls = []
+    failures = {}
+    gate = SimpleNamespace(stage=None, entered=threading.Event(), release=threading.Event())
+
+    class TrackedSession(Session):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.ends = Counter()
+            opened.append(self)
+
+        def commit(self):
+            self.ends["commit"] += 1
+            return super().commit()
+
+        def rollback(self):
+            self.ends["rollback"] += 1
+            return super().rollback()
+
+        def close(self):
+            self.ends["close"] += 1
+            return super().close()
+
+    factory = sessionmaker(bind=engine, class_=TrackedSession)
+    manager_db = ManagerSession(factory)
+    monkeypatch.setattr(database, "_SessionLocal", factory)
+    monkeypatch.setattr(dependencies, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(
+        authorization,
+        "get_settings",
+        lambda: SimpleNamespace(APP_ADMIN_DEFAULT_GROUPS='["admins"]'),
+    )
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def block_query(conn, cursor, statement, parameters, context, executemany):
+        if statement == f"SELECT 1 /* {gate.stage} */":
+            gate.entered.set()
+            assert gate.release.wait(5), "test did not release the database call"
+
+    def touch(stage, db):
+        session = db.current() if isinstance(db, ManagerSession) else db
+        calls.append((stage, session, database._MANAGER_SCOPE.get(), threading.get_ident()))
+        session.execute(text(f"SELECT 1 /* {stage} */"))
+        if stage in failures:
+            raise failures[stage]
+
+    user = UserInfo(
+        email="reader@example.com", username="reader", user="Reader", ip=None, groups=["readers"]
+    )
+    roles = [
+        AppRole(
+            id=uuid4(),
+            name="Reader",
+            assigned_groups=["readers"],
+            feature_permissions={FEATURE: RO},
+        )
+    ]
+    state = SimpleNamespace(override=None, team_role=None)
+
+    def team_rows(db, identifier, groups):
+        touch("team_roles", db)
+        return (
+            [
+                SimpleNamespace(
+                    members=[
+                        SimpleNamespace(
+                            member_type="user",
+                            member_identifier=user.email,
+                            app_role_override=state.team_role,
+                        )
+                    ]
+                )
+            ]
+            if state.team_role
+            else []
+        )
+
+    def applied_role(email):
+        touch("applied_role", manager_db)
+        return state.override
+
+    def role_permissions(role_id):
+        touch("override_permissions", manager_db)
+        return next(role.feature_permissions for role in roles if str(role.id) == role_id)
+
+    def all_roles():
+        touch("roles", manager_db)
+        return roles
+
+    settings = SimpleNamespace(
+        get_applied_role_override_for_user=applied_role,
+        get_feature_permissions_for_role_id=role_permissions,
+        list_app_roles=all_roles,
+    )
+
+    def user_teams(db, identifier, groups):
+        touch("ownership_teams", db)
+        return [SimpleNamespace(id="team-1")]
+
+    def user_projects(db, identifier, groups, is_admin):
+        touch("ownership_projects", db)
+        assert is_admin is False
+        return SimpleNamespace(projects=[SimpleNamespace(id="project-1")])
+
+    monkeypatch.setattr(teams_manager, "get_team_rows_for_user", team_rows)
+    monkeypatch.setattr(teams_manager, "get_teams_for_user", user_teams)
+    monkeypatch.setattr(projects_manager, "get_user_projects", user_projects)
+
+    products = [
+        DataProduct(
+            id=str(uuid4()),
+            name="Matching",
+            version="1.0.0",
+            status="active",
+            domain_ids=["domain-1"],
+        ),
+        DataProduct(
+            id=str(uuid4()), name="Other", version="1.0.0", status="active", domain_ids=["domain-2"]
+        ),
+    ]
+    manager = DataProductsManager(db=manager_db)
+
+    def list_products(**kwargs):
+        touch("products", manager_db)
+        list_calls.append(kwargs)
+        return products
+
+    monkeypatch.setattr(manager, "list_products", list_products)
+    app = FastAPI()
+    app.include_router(router)
+    app.add_middleware(ManagerSessionScopeMiddleware)
+    app.state.authorization_manager = AuthorizationManager(settings)
+    app.state.settings_manager = settings
+    app.state.teams_manager = teams_manager
+    app.state.data_products_manager = manager
+
+    async def identity():
+        return user
+
+    app.dependency_overrides[authorization.get_user_details_from_sdk] = identity
+
+    @app.get("/unrelated")
+    async def unrelated():
+        return {"ok": True}
+
+    yield SimpleNamespace(
+        app=app,
+        engine=engine,
+        opened=opened,
+        calls=calls,
+        list_calls=list_calls,
+        failures=failures,
+        gate=gate,
+        user=user,
+        roles=roles,
+        state=state,
+        products=products,
+        manager_db=manager_db,
+    )
+    gate.release.set()
+    manager_db.dispose()
+    engine.dispose()
+
+
+async def get(world, path="/api/data-products"):
+    async with AsyncClient(
+        transport=ASGITransport(app=world.app), base_url="http://test"
+    ) as client:
+        return await client.get(path)
+
+
+def assert_closed(world):
+    assert world.opened
+    assert all(session.ends["close"] == 1 for session in world.opened)
+    assert all(not session.in_transaction() for session in world.opened)
+    assert world.engine.pool.checkedout() == 0
+    assert world.manager_db._unscoped == []
+
+
+@pytest.mark.asyncio
+async def test_list_preserves_filters_identity_cache_and_request_sessions(world):
+    response = await get(
+        world,
+        "/api/data-products?project_id=chosen&domain_id=domain-1"
+        "&domain_ids=missing,%20domain-3&include_history=true",
+    )
+    assert response.status_code == 200
+    assert response.json() == [world.products[0].model_dump(mode="json")]
+    assert world.list_calls == [
+        {
+            "project_id": "chosen",
+            "is_admin": False,
+            "caller_email": world.user.email,
+            "caller_team_ids": ["team-1"],
+            "caller_project_ids": ["project-1"],
+            "include_history": True,
+            "caller_username": "reader",
+        }
+    ]
+    stages = Counter(c[0] for c in world.calls)
+    assert stages["roles"] == stages["applied_role"] == stages["team_roles"] == 1
+    first_scope = world.calls[0][2]
+    assert first_scope is not None and first_scope.closed
+    assert all(c[2] is first_scope for c in world.calls)
+    manager_sessions = {c[1] for c in world.calls if c[0] in {"roles", "applied_role", "products"}}
+    assert len(manager_sessions) == 1
+    assert next(iter(manager_sessions)).ends == Counter(rollback=1, close=1)
+    request_db = next(c[1] for c in world.calls if c[0] == "ownership_teams")
+    assert request_db.ends == Counter(commit=1, close=1)
+    assert_closed(world)
+
+    first_sessions = set(world.opened)
+    world.calls.clear()
+    response = await get(world)
+    assert response.status_code == 200
+    assert response.json() == [p.model_dump(mode="json") for p in world.products]
+    assert world.calls[0][2] is not first_scope
+    assert not first_sessions.intersection(c[1] for c in world.calls)
+    assert Counter(c[0] for c in world.calls)["roles"] == 1  # cache is request-local
+    assert_closed(world)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_lists_keep_distinct_sessions_and_permission_caches(world):
+    responses = await asyncio.gather(get(world), get(world))
+    assert all(response.status_code == 200 for response in responses)
+    scopes = {call[2] for call in world.calls}
+    assert len(scopes) == 2
+    sessions_by_scope = []
+    for scope in scopes:
+        calls = [call for call in world.calls if call[2] is scope]
+        assert Counter(call[0] for call in calls)["roles"] == 1
+        manager_sessions = {call[1] for call in calls if call[0] in {"applied_role", "products"}}
+        assert len(manager_sessions) == 1
+        sessions_by_scope.append({call[1] for call in calls})
+    assert sessions_by_scope[0].isdisjoint(sessions_by_scope[1])
+    assert_closed(world)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["workspace", "role", "email", "username", "team", "applied", "downgraded"])
+async def test_admin_bypass_and_role_precedence(world, kind):
+    admin_role = AppRole(id=uuid4(), name="Feature Admin", feature_permissions={FEATURE: ADMIN})
+    world.roles.append(admin_role)
+    if kind == "workspace":
+        world.user.groups.append("admins")
+    elif kind in {"role", "downgraded"}:
+        admin_role.assigned_groups = ["readers"]
+    elif kind in {"email", "username"}:
+        world.user.groups = []
+        admin_role.assigned_users = [
+            world.user.email if kind == "email" else world.user.username
+        ]
+    elif kind == "team":
+        world.state.team_role = admin_role.name
+    if kind in {"applied", "downgraded"}:
+        world.state.override = str(world.roles[0 if kind == "downgraded" else 1].id)
+
+    response = await get(world)
+    assert response.status_code == 200
+    is_admin = kind != "downgraded"
+    assert world.list_calls[0]["is_admin"] is is_admin
+    assert world.list_calls[0]["caller_team_ids"] == ([] if is_admin else ["team-1"])
+    assert world.list_calls[0]["caller_project_ids"] == ([] if is_admin else ["project-1"])
+    assert_closed(world)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure, status, detail",
+    [
+        (
+            "denied",
+            403,
+            "Insufficient permissions for feature 'data-products'. Required level: Read-only.",
+        ),
+        ("roles", 500, "Error checking user permissions."),
+        ("roles_http", 503, "authorization unavailable"),
+        ("no_identity", 403, "User has no assigned groups or email, cannot determine permissions."),
+        ("no_auth_manager", 503, "Authorization service not configured."),
+        ("products", 500, "Error retrieving data products: database unavailable"),
+        ("product_http", 500, "Error retrieving data products: 409: conflict"),
+    ],
+)
+async def test_error_contract_and_session_cleanup(world, failure, status, detail):
+    if failure == "denied":
+        world.roles.clear()
+    elif failure == "no_identity":
+        world.user.email = None
+        world.user.groups = []
+    elif failure == "no_auth_manager":
+        world.app.state.authorization_manager = None
+    elif failure == "roles_http":
+        world.failures["roles"] = HTTPException(status_code=503, detail="authorization unavailable")
+    elif failure == "product_http":
+        world.failures["products"] = HTTPException(status_code=409, detail="conflict")
+    else:
+        world.failures[failure] = RuntimeError("database unavailable")
+    response = await get(world)
+    assert response.status_code == status
+    assert response.json() == {"detail": detail}
+    if failure in {"denied", "roles", "roles_http", "no_identity", "no_auth_manager"}:
+        assert not world.list_calls
+        assert "products" not in [c[0] for c in world.calls]
+    assert_closed(world)
+
+
+@pytest.mark.asyncio
+async def test_ownership_failure_keeps_existing_fail_closed_scope(world):
+    world.failures["ownership_projects"] = RuntimeError("database unavailable")
+    response = await get(world)
+    assert response.status_code == 200
+    assert world.list_calls[0]["is_admin"] is False
+    assert world.list_calls[0]["caller_team_ids"] == ["team-1"]
+    assert world.list_calls[0]["caller_project_ids"] == []
+    assert_closed(world)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "team_roles",
+        "applied_role",
+        "roles",
+        "ownership_teams",
+        "ownership_projects",
+        "products",
+    ],
+)
+async def test_unrelated_request_finishes_while_database_call_waits(world, stage):
+    world.gate.stage = stage
+    # A separate thread releases even the broken base's blocked event loop.
+    # Success depends on response ordering while the gate stays shut, not p95.
+    watchdog = threading.Timer(3, world.gate.release.set)
+    watchdog.start()
+    task = asyncio.create_task(get(world))
+    try:
+        while not world.gate.entered.is_set():
+            assert not task.done(), "list request ended before reaching the database gate"
+            await asyncio.sleep(0.001)
+        response = await get(world, "/unrelated")
+        assert response.status_code == 200 and response.json() == {"ok": True}
+        assert not world.gate.release.is_set(), "event loop waited for the blocked DB call"
+        assert not task.done()
+        assert all(call[3] != threading.get_ident() for call in world.calls)
+    finally:
+        world.gate.release.set()
+        watchdog.cancel()
+        watchdog.join()
+        response = await task
+    assert response.status_code == 200
+    assert_closed(world)

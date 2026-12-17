@@ -3,6 +3,7 @@ from typing import Any, Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
+from starlette.concurrency import run_in_threadpool
 
 from src.controller.authorization_manager import (
     AuthorizationManager, normalize_email, role_matches,
@@ -79,8 +80,11 @@ async def resolve_effective_permissions(
     caller's SCIM userName, matched against ``assigned_users`` like the email (#1842).
     Raises ``RuntimeError`` when no ``AuthorizationManager`` is configured.
     """
-    return effective_permissions_for_request(
-        request, user_email, user_groups, auth_manager, user_username=user_username,
+    # Role and team lookups use synchronous SQLAlchemy sessions. Keep their
+    # request context (including ManagerSession's scope) in the worker thread.
+    return await run_in_threadpool(
+        effective_permissions_for_request, request, user_email, user_groups, auth_manager,
+        user_username=user_username,
     )
 
 
@@ -91,6 +95,21 @@ async def is_user_feature_admin(
     request: Request,
     *,
     user_username: Optional[str] = None,
+) -> bool:
+    """Async form of :func:`is_user_feature_admin_sync`, with DB work off the event loop."""
+    return await run_in_threadpool(
+        is_user_feature_admin_sync, user_email, user_groups, feature_id, request,
+        user_username=user_username,
+    )
+
+
+def is_user_feature_admin_sync(
+    user_email: str | None,
+    user_groups: list[str] | None,
+    feature_id: str,
+    request: Request,
+    *,
+    user_username: str | None = None,
 ) -> bool:
     """Return True if the user has admin-level rights for the given feature.
 
@@ -130,8 +149,8 @@ async def is_user_feature_admin(
     try:
         if getattr(request.app.state, "authorization_manager", None) is None:
             return False
-        effective = await resolve_effective_permissions(
-            user_email, user_groups, request, user_username=user_username,
+        effective = effective_permissions_for_request(
+            request, user_email, user_groups, user_username=user_username,
         )
         return effective.get(feature_id) == FeatureAccessLevel.ADMIN
     except Exception:

@@ -1625,7 +1625,7 @@ async def upload_data_products(
         )
 
 @router.get('/data-products', response_model=Any)
-async def get_data_products(
+def get_data_products(
     request: Request,
     project_id: Optional[str] = None,
     domain_id: Optional[str] = None,
@@ -1636,6 +1636,7 @@ async def get_data_products(
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
+    # FastAPI runs this synchronous DB path in its request-context threadpool.
     try:
         logger.info(f"Retrieving data products via get_data_products route (project_id: {project_id})...")
 
@@ -1649,15 +1650,15 @@ async def get_data_products(
         # data-products via their role, but get cascade-restricted and see
         # an empty Products page.
         #
-        # ``is_user_feature_admin`` consults the same auth manager that
+        # ``is_user_feature_admin_sync`` consults the same auth manager that
         # ``/api/user/permissions`` uses, so the bypass aligns with the
         # user's effective permissions. The behavior for workspace-``admins``
         # users is unchanged (the helper short-circuits on workspace-admin
         # membership before doing role resolution).
-        from src.common.authorization import is_user_feature_admin
+        from src.common.authorization import is_user_feature_admin_sync
         user_groups = current_user.groups if current_user else []
         caller_email = current_user.email if current_user else None
-        is_admin = await is_user_feature_admin(
+        is_admin = is_user_feature_admin_sync(
             user_email=caller_email,
             user_groups=user_groups,
             feature_id=DATA_PRODUCTS_FEATURE_ID,

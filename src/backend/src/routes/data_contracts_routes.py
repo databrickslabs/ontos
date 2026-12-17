@@ -11,7 +11,10 @@ from fastapi.responses import JSONResponse
 from src.controller.data_contracts_manager import (
     DataContractsManager,
     DeployRequestAlreadyDecidedError,
+    DeployRequestOwnRequestError,
+    ContractNotFoundError,
     InvalidVersionFormatError,
+    OVERRIDE_SELF_APPROVAL,
 )
 from src.common.dependencies import (
     DBSessionDep,
@@ -57,7 +60,7 @@ from src.models.data_contracts_api import (
 from src.common.api_errors import CodedValueError, InvalidStatusTransitionError
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
-from src.common.authorization import has_feature_permission
+from src.common.authorization import has_feature_permission, can_waive_separation_of_duties
 from src.common.manager_dependencies import get_auth_manager
 from src.controller.authorization_manager import AuthorizationManager
 from src.common.api_errors import CodedValueError
@@ -135,6 +138,8 @@ async def contract_read_scope(
         "is_admin": is_admin,
         "caller_email": caller_email,
         "caller_team_ids": caller_team_ids,
+        # With the email, matched against ``created_by`` (the creator rule)
+        "caller_username": getattr(current_user, "username", None) if current_user else None,
     }
 
 
@@ -216,6 +221,39 @@ async def get_contracts_count(
     """Get total count of data contracts without loading any relationships."""
     count = db.query(DataContractDb).count()
     return {"count": count}
+
+
+@router.get('/data-contracts/my-drafts', response_model=List[dict])
+async def get_my_personal_drafts(
+    request: Request,
+    db: DBSessionDep,
+    current_user: AuditCurrentUserDep,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=1000),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+):
+    """Get all personal drafts owned by the current user.
+
+    Registered before ``GET /data-contracts/{contract_id}``: FastAPI matches
+    routes in registration order, and that route would take ``my-drafts`` as
+    a contract id and answer 404 (#2065).
+    """
+    try:
+        from src.models.data_contracts_api import DataContractRead
+        
+        drafts = data_contract_repo.get_user_personal_drafts(
+            db=db,
+            current_user=current_user.username if current_user else None,
+            skip=skip,
+            limit=limit,
+            caller_email=current_user.email if current_user else None,
+        )
+        
+        return [DataContractRead.model_validate(d, from_attributes=True).model_dump() for d in drafts]
+        
+    except Exception as e:
+        logger.error("Error fetching personal drafts", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to fetch personal drafts")
 
 
 @router.get('/data-contracts/{contract_id}', response_model=DataContractRead)
@@ -1008,6 +1046,11 @@ async def handle_contract_certification(
         db.commit()
         db.refresh(contract_db)
 
+        # As the direct certify route: entities downstream inherit the level
+        from src.controller.certification_propagator import propagate_certification
+        propagate_certification(db, "DataContract", contract_id)
+        db.commit()
+
         from src.common.workflow_triggers import fire_trigger_safe
         from src.models.process_workflows import EntityType
         fire_trigger_safe(
@@ -1259,6 +1302,17 @@ def _deploy_request_already_decided() -> HTTPException:
     )
 
 
+def _deploy_request_own_request() -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        # code: translated by the UI (data-contracts:deployRequest.errors.*)
+        detail={
+            'code': DeployRequestOwnRequestError.code,
+            'message': "You can't decide your own deployment request.",
+        },
+    )
+
+
 @router.post('/data-contracts/{contract_id}/handle-deploy')
 async def handle_deploy_request_response(
     contract_id: str,
@@ -1274,9 +1328,12 @@ async def handle_deploy_request_response(
     """Record a deployment request decision (approve/deny).
 
     Only an approver of the contract's deployment request (a recipient of its
-    notification, e.g. the Admin role) other than its requester decides it,
-    once; others get 403, a second decision 409 (also when two decide at the
-    same time: the manager re-checks under a row lock). A request an
+    notification, e.g. the Admin role) decides it, once; others get 403, a
+    second decision 409. Its requester may not, unless they are a workspace
+    admin or a direct Ontos admin (``can_waive_separation_of_duties``): the
+    audit entry and the change log then record ``override: true``. The manager re-checks both
+    under a row lock (two decisions at the same time, or a request re-requested in between),
+    and the audit entry follows its result. A request an
     ``on_request_deploy`` workflow handles has no such notification: its
     approval step decides it (``POST /api/workflows/handle-approval``), so it
     is refused here for everyone. Nothing is deployed. ``execute_deployment`` is accepted and
@@ -1294,15 +1351,9 @@ async def handle_deploy_request_response(
                 'message': "Only the approvers of this deployment request can decide it.",
             },
         )
-    if manager.is_own_deploy_request(db, contract_id, current_user):
-        raise HTTPException(
-            status_code=403,
-            # code: translated by the UI (data-contracts:deployRequest.errors.*)
-            detail={
-                'code': 'deploy_request_own_request',
-                'message': "You can't decide your own deployment request.",
-            },
-        )
+    may_waive = can_waive_separation_of_duties(request, current_user)
+    if manager.is_own_deploy_request(db, contract_id, current_user) and not may_waive:
+        raise _deploy_request_own_request()
     try:
         result = manager.handle_deploy_response(
             db=db,
@@ -1312,10 +1363,21 @@ async def handle_deploy_request_response(
             decision=payload.decision,
             execute_deployment=payload.execute_deployment,
             message=payload.message,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            approver=current_user,
+            may_waive_self_approval=may_waive,
         )
+        # Own request or not, as read under the manager's row lock
+        self_approval = result.pop('self_approval_override', False)
         
         # Audit
+        details = {
+            'contract_id': contract_id, 'decision': payload.decision, 'deployed': False,
+            'execute_deployment_ignored': payload.execute_deployment,
+        }
+        if self_approval:
+            # An admin decided their own request: separation of duties waived
+            details.update({'override': True, 'overridden': [OVERRIDE_SELF_APPROVAL]})
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else 'anonymous',
@@ -1323,10 +1385,7 @@ async def handle_deploy_request_response(
             feature='data-contracts',
             action=f'DEPLOY_{payload.decision.upper()}',
             success=True,
-            details={
-                'contract_id': contract_id, 'decision': payload.decision, 'deployed': False,
-                'execute_deployment_ignored': payload.execute_deployment,
-            }
+            details=details,
         )
         
         return result
@@ -1334,6 +1393,9 @@ async def handle_deploy_request_response(
     except DeployRequestAlreadyDecidedError:
         # Another decision took it between the check above and the row lock
         raise _deploy_request_already_decided()
+    except DeployRequestOwnRequestError:
+        # Re-requested by this user between the check above and the row lock
+        raise _deploy_request_own_request()
     except ValueError as e:
         logger.error("Handle deploy validation error for contract_id=%s: %s", contract_id, e)
         error_status = 404 if "not found" in str(e).lower() else (400 if "must be" in str(e).lower() else 409)
@@ -1614,16 +1676,12 @@ async def update_contract(
             current_user.email if current_user else None,
         )
         if not pre_passed:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    'message': 'Pre-update validation failed',
-                    'workflows': [
-                        {'workflow_name': exe.workflow_name, 'status': exe.status.value}
-                        for exe in pre_executions
-                    ],
-                }
+            from src.common.workflow_triggers import UpdateBlockedError
+            blocked = UpdateBlockedError(
+                pre_executions,
+                workflows=[{'workflow_name': exe.workflow_name, 'status': exe.status.value} for exe in pre_executions],
             )
+            raise HTTPException(status_code=400, detail=str(blocked)) from blocked
 
         # Business logic now in manager (delivery handled via DeliveryMixin)
         updated = manager.update_contract_with_relations(
@@ -1684,6 +1742,7 @@ async def delete_contract(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
 ):
@@ -1699,6 +1758,7 @@ async def delete_contract(
             db=db,
             contract_id=contract_id,
             current_user=current_user.username if current_user else None,
+            background_tasks=background_tasks,
         )
         
         db.commit()
@@ -1845,6 +1905,7 @@ async def upload_contract(
             result.add(ImportItemResult(
                 index=result.total, source_file=safe_filename, status="failed",
                 message="File is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
+                code="file_not_utf8",
             ))
 
         # Success = at least one entity created (partial success still 200 with detail).
@@ -2138,6 +2199,7 @@ async def get_schema_properties(
                 pass
         item = {
             "name": p.name,
+            "stableId": p.stable_id,
             "logicalType": p.logical_type or "string",
             "physicalType": p.physical_type,
             "required": p.required,
@@ -2158,9 +2220,16 @@ async def get_schema_properties(
             "transformDescription": p.transform_description,
             "tags": decode_value(p.tags) if p.tags else None,
             "encryptedName": p.encrypted_name,
+            # ODCS v3.2.0 semanticType (column|measure|dimension)
+            "semanticType": p.semantic_type,
             "customProperties": custom_props.get(p.id, {}),
         }
+        # Keep flat option keys (existing string/number/date constraint editors
+        # read them at the top level) AND expose the nested logicalTypeOptions
+        # object (the v3.2.0 vector/map editors read prop.logicalTypeOptions.*).
         item.update(options)
+        if options:
+            item["logicalTypeOptions"] = options
         items.append(item)
 
     return {"items": items, "total": total, "skip": skip, "limit": limit}
@@ -2336,14 +2405,24 @@ async def create_version(
     current_user: AuditCurrentUserDep,
     payload: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Create a new version of a contract (lightweight, metadata only)."""
+    """Create a new version of a contract (lightweight, metadata only).
+
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is created (#2003).
+    """
     success = False
     response_status_code = 500
     details_for_audit = {"params": {"contract_id": contract_id}}
     
     try:
+        parent = data_contract_repo.get(db, id=contract_id)
+        if parent is None or not manager.can_read_contract(db, parent, **scope):
+            response_status_code = 404
+            raise HTTPException(status_code=404, detail="Contract not found")
+
         new_version = payload.get('new_version')
         if not new_version:
             response_status_code = 400
@@ -3971,6 +4050,7 @@ async def get_contract_versions(
             contract_id=contract_id,
             user_email=scope["caller_email"],
             is_admin=scope["is_admin"],
+            user_username=scope["caller_username"],
         )
         contracts = manager.readable_contracts(db, contracts, **scope)
 
@@ -4006,60 +4086,23 @@ async def get_contract_versions(
 async def get_contract_family_latest(
     family_id: str,
     db: DBSessionDep,
-    current_user: AuditCurrentUserDep,
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    scope: dict = Depends(contract_read_scope),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
 ):
     """Resolve a family-follow-latest reference to a concrete contract row.
 
-    Returns the visible "latest" version of the family per the role-aware
-    rank in :mod:`src.common.version_visibility`. Used by the
-    EntityVersionPicker and any backend read path that stores a
+    Returns the "latest" version of the family per the role-aware rank in
+    :mod:`src.common.version_visibility`, among the versions the caller may
+    read by id (the same read rule as ``GET /data-contracts/{id}``, #1372).
+    Used by the EntityVersionPicker and any backend read path that stores a
     ``contract_family_id`` reference. See PRD #442.
     """
-    from src.common.authorization import is_user_admin
-    from src.common.config import get_settings
-    from src.common.version_visibility import (
-        collapse_by_family,
-        is_admin_only_status,
-        is_visible_consumer,
-    )
-
-    user_email = current_user.username if current_user else None
-    is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
-
-    # Pull every visible row in the family first; the elevation decision
-    # is per-family, so we can compute it from this slice alone.
-    rows = data_contract_repo.get_family_versions(
-        db, family_id=family_id, user_email=user_email, is_admin=is_admin
-    )
-    if not rows:
-        raise HTTPException(status_code=404, detail="Family not found or empty")
-
-    # Caller is elevated for this family if any row's owner or draft is
-    # theirs. We don't have a contract subscription table to consult.
-    elevated = is_admin or any(
-        r.draft_owner_id == user_email for r in rows if user_email
-    )
-
-    # Apply consumer status filter when caller isn't elevated, drop
-    # retired rows for non-admins, then pick a single rep.
-    if not is_admin:
-        rows = [
-            r
-            for r in rows
-            if elevated
-            or (not is_admin_only_status(r) and is_visible_consumer(r))
-        ]
-    reps = collapse_by_family(
-        rows,
-        elevated_family_ids={family_id} if elevated else set(),
-        is_admin=is_admin,
-    )
-    if not reps:
-        # Family exists but nothing is visible to this caller.
+    c = manager.latest_readable_version(db, family_id, **scope)
+    if c is None:
+        # Missing, empty, or nothing in it the caller may read: one answer
         raise HTTPException(status_code=404, detail="No visible version in family")
 
-    c = reps[0]
     return {
         "id": c.id,
         "name": c.name,
@@ -4084,9 +4127,38 @@ async def clone_contract_for_new_version(
     current_user: AuditCurrentUserDep,
     body: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
-    """Clone a contract to create a new version with all nested entities."""
+    """Clone a contract to create a new version with all nested entities.
+
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
+    The refused attempt is audited as a failed clone.
+    """
+    def _audit_refusal(status_code: int) -> None:
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else "anonymous",
+            ip_address=request.client.host if request.client else None,
+            feature="data-contracts",
+            action="CLONE_VERSION",
+            success=False,
+            details={"source_contract_id": contract_id, "response_status_code": status_code},
+        )
+
+    try:
+        parent = data_contract_repo.get(db, id=contract_id)
+        readable = parent is not None and manager.can_read_contract(db, parent, **scope)
+    except Exception:
+        # The route's 500, audited, as a failure inside the clone below
+        logger.error("Error reading the parent of clone %s", contract_id, exc_info=True)
+        _audit_refusal(500)
+        raise HTTPException(status_code=500, detail="Failed to clone contract")
+    if not readable:
+        _audit_refusal(404)
+        raise HTTPException(status_code=404, detail="Contract not found")
+
     new_version = body.get('new_version')
     change_summary = body.get('change_summary')
 
@@ -4137,6 +4209,99 @@ async def clone_contract_for_new_version(
     except Exception as e:
         logger.error("Error cloning contract %s", contract_id, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to clone contract")
+
+
+@router.get('/data-contracts/meta/odcs-versions', response_model=dict)
+async def get_odcs_versions(
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+):
+    """List supported ODCS apiVersions plus the latest/default (for the UI)."""
+    from src.common import odcs_versions
+    return {
+        "supported": odcs_versions.SUPPORTED_ODCS_VERSIONS,
+        "latest": odcs_versions.LATEST_ODCS_VERSION,
+        "default": odcs_versions.DEFAULT_ODCS_VERSION,
+    }
+
+
+@router.post('/data-contracts/{contract_id}/upgrade', response_model=dict, status_code=201)
+async def upgrade_contract_version(
+    contract_id: str,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    body: dict = Body(...),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
+):
+    """Upgrade a contract to a newer ODCS apiVersion as a new draft version.
+
+    The source passes the read gate of ``GET /data-contracts/{id}``: one the
+    caller can't read is answered as a missing one (``contract_not_found``, 404).
+
+    Body: {targetApiVersion (required), changeSummary?, versionBump? (major|minor|patch),
+    newVersion?}. The new draft enters the normal review lifecycle.
+    """
+    target_api_version = body.get('targetApiVersion') or body.get('target_api_version')
+    if not target_api_version:
+        raise HTTPException(status_code=400, detail={
+            'code': 'odcs_upgrade_target_required',
+            'message': "targetApiVersion is required", 'params': {},
+        })
+    change_summary = body.get('changeSummary') or body.get('change_summary')
+    version_bump = body.get('versionBump') or body.get('version_bump') or 'minor'
+    new_version = body.get('newVersion') or body.get('new_version')
+
+    try:
+        source = data_contract_repo.get(db, id=contract_id)
+        if source is None or not manager.can_read_contract(db, source, **scope):
+            raise ContractNotFoundError(contract_id)
+        new_contract = manager.upgrade_contract_version(
+            db=db,
+            contract_id=contract_id,
+            target_api_version=target_api_version,
+            change_summary=change_summary,
+            current_user=current_user.username if current_user else None,
+            version_bump=version_bump,
+            new_version=new_version,
+        )
+
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else "anonymous",
+            ip_address=request.client.host if request.client else None,
+            feature="data-contracts",
+            action="UPGRADE_ODCS_VERSION",
+            success=True,
+            details={
+                "source_contract_id": contract_id,
+                "new_contract_id": new_contract.id,
+                "target_api_version": target_api_version,
+                "new_version": new_contract.version,
+            }
+        )
+
+        from src.models.data_contracts_api import DataContractRead
+        return DataContractRead.model_validate(new_contract, from_attributes=True).model_dump()
+
+    except CodedValueError as e:
+        # Its code and parameters, so the dialog says it in the user's language
+        logger.info("Refused upgrade of contract %s: %s", contract_id, e)
+        status = 404 if isinstance(e, ContractNotFoundError) else 400
+        raise HTTPException(status_code=status, detail={
+            'code': e.code, 'message': str(e), 'params': e.params,
+        }) from e
+    except ValueError:
+        # Any other refusal: logged, never sent (its text may hold stored data)
+        logger.warning("Validation error upgrading contract %s", contract_id, exc_info=True)
+        raise HTTPException(status_code=400, detail="Failed to upgrade contract")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Error upgrading contract %s", contract_id, exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to upgrade contract")
 
 
 @router.post('/data-contracts/compare', response_model=dict)
@@ -4267,10 +4432,14 @@ async def clone_contract_for_editing(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
 ):
     """Clone a contract to create a personal draft for editing.
     
+    The parent passes the read gate of ``GET /data-contracts/{id}``: one the caller
+    can't read answers the same 404 as a missing one, and nothing is cloned (#2003).
+    The refused attempt is audited as a failed clone.
     Creates a personal draft that is only visible to the owner.
     The draft version is set to "{parent_version}-draft" as a placeholder.
     The user can edit the draft and then commit it with a final version.
@@ -4279,9 +4448,9 @@ async def clone_contract_for_editing(
     response_status_code = 201
     
     try:
-        # Get parent contract to create placeholder version
+        # The parent, through the read gate of the contract's GET (readable_contract)
         parent = data_contract_repo.get(db, id=contract_id)
-        if not parent:
+        if parent is None or not manager.can_read_contract(db, parent, **scope):
             raise HTTPException(status_code=404, detail="Contract not found")
         
         # Create personal draft with placeholder version
@@ -4307,6 +4476,9 @@ async def clone_contract_for_editing(
             "message": "Personal draft created. Edit and commit when ready."
         }
         
+    except HTTPException as e:
+        response_status_code = e.status_code
+        raise
     except ValueError as e:
         response_status_code = 400
         raise HTTPException(status_code=400, detail=str(e))
@@ -4332,17 +4504,26 @@ async def get_diff_from_parent(
     db: DBSessionDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    scope: dict = Depends(contract_read_scope),
     _contract: DataContractDb = Depends(readable_contract),
 ):
     """Compare a contract to its parent and get version suggestion.
     
     Returns the diff analysis and a suggested version bump based on
-    the changes detected between the contract and its parent.
+    the changes detected between the contract and its parent. A parent the
+    caller can't read answers the same 404 as an unreadable contract, as the
+    diff shows the parent's content (#2003).
     """
     try:
+        parent_id = getattr(_contract, 'parent_contract_id', None)
+        parent = data_contract_repo.get(db, id=parent_id) if parent_id else None
+        if parent is not None and not manager.can_read_contract(db, parent, **scope):
+            raise HTTPException(status_code=404, detail="Contract not found")
         result = manager.get_diff_from_parent(db=db, contract_id=contract_id)
         return result
-        
+
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -4376,19 +4557,27 @@ async def commit_personal_draft(
         new_version = body.get('new_version')
         change_summary = body.get('change_summary')
         
-        if not new_version:
-            raise HTTPException(status_code=400, detail="new_version is required")
-        if not change_summary:
-            raise HTTPException(status_code=400, detail="change_summary is required")
+        # Coded 400s the dialog translates (#1984)
+        if not isinstance(new_version, str) or not new_version.strip():
+            raise HTTPException(status_code=400, detail={
+                "code": "new_version_required",
+                "message": "new_version is required",
+            })
+        if not isinstance(change_summary, str) or not change_summary.strip():
+            raise HTTPException(status_code=400, detail={
+                "code": "change_summary_required",
+                "message": "change_summary is required",
+            })
         
         result = manager.commit_personal_draft(
             db=db,
             draft_id=contract_id,
             new_version=new_version,
             change_summary=change_summary,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            caller_email=current_user.email if current_user else None,
         )
-        
+
         success = True
         return {
             "id": result.id,
@@ -4398,6 +4587,8 @@ async def commit_personal_draft(
             "message": "Draft committed successfully. Now visible to team."
         }
         
+    except HTTPException:
+        raise
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
@@ -4437,9 +4628,10 @@ async def discard_personal_draft(
         manager.discard_personal_draft(
             db=db,
             draft_id=contract_id,
-            current_user=current_user.username if current_user else None
+            current_user=current_user.username if current_user else None,
+            caller_email=current_user.email if current_user else None,
         )
-        
+
         success = True
         return {"message": "Personal draft discarded successfully"}
         
@@ -4460,33 +4652,6 @@ async def discard_personal_draft(
             success=success,
             details={"contract_id": contract_id}
         )
-
-
-@router.get('/data-contracts/my-drafts', response_model=List[dict])
-async def get_my_personal_drafts(
-    request: Request,
-    db: DBSessionDep,
-    current_user: AuditCurrentUserDep,
-    skip: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=1000),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
-):
-    """Get all personal drafts owned by the current user."""
-    try:
-        from src.models.data_contracts_api import DataContractRead
-        
-        drafts = data_contract_repo.get_user_personal_drafts(
-            db=db,
-            current_user=current_user.username if current_user else None,
-            skip=skip,
-            limit=limit
-        )
-        
-        return [DataContractRead.model_validate(d, from_attributes=True).model_dump() for d in drafts]
-        
-    except Exception as e:
-        logger.error("Error fetching personal drafts", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch personal drafts")
 
 
 # ===== ODCS v3.1.0: Schema-Level Relationship CRUD =====

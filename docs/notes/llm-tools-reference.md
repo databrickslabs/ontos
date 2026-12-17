@@ -59,6 +59,8 @@ Create a new draft data product. Optionally link to an existing data contract.
 
 Update an existing data product's properties like domain, description, or status.
 
+A status change is a lifecycle transition. A move into a released (active-category) stage, such as publishing or reactivating, is refused for every caller of the tool, people using MCP or Ask Ontos included (`agent_status_change_requires_ui`): it is done in the Ontos UI and its review workflow.
+
 **Parameters:**
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
@@ -145,6 +147,8 @@ Create a new draft data contract based on schema information. The contract will 
 ### 9. `update_data_contract`
 
 Update an existing data contract's properties like domain, description, or status.
+
+A status change is a lifecycle transition. A move into a released (active-category) stage, such as publishing or reactivating, is refused for every caller of the tool, people using MCP or Ask Ontos included (`agent_status_change_requires_ui`): it is done in the Ontos UI and its review workflow.
 
 **Parameters:**
 | Name | Type | Required | Description |

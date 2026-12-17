@@ -133,6 +133,9 @@
     "rule",
     "target"
   ],
+  "inherit_cycle": [
+    "cycle"
+  ],
   "inheritance": [
     "detail"
   ],

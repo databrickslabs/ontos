@@ -535,6 +535,7 @@
     "operand_subject_mismatch": "leftOperand '{{operand}}' は {{describes}} を表しており、{{expected}} ではありません",
     "outside_scope": "{{count}} 件の権限がこのターゲットのスコープ（{{scope}}）外にあり、それをカバーするターゲットで配信されます",
     "parent_not_found": "親ポリシー {{parent}} が見つかりません",
+    "inherit_cycle": "継承が循環しています: {{cycle}}",
     "policy_conflict_invalid": "{{policy}}: 'invalid' 戦略の下で許可と禁止が競合しています — ポリシーは無効です: その許可は破棄されます",
     "policy_void": "{{policy}} は無効です: 許可 {{principal}} {{action}} {{securable}} が禁止 {{rule}} と競合しています ('invalid' 戦略) — 許可は破棄されますが、禁止は引き続き適用されます",
     "prohibition_inactive": "{{rule}} は {{at}} に終了しました",

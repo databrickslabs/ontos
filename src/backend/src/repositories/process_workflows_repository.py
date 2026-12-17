@@ -35,8 +35,13 @@ from src.common.logging import get_logger
 
 logger = get_logger(__name__)
 
-# A step's reference to a business role: ``business:<role id>`` anywhere in its config
-_BUSINESS_ROLE_REF = re.compile(r"business:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+# A step's reference to a business role: ``business:<role id>`` anywhere in its config,
+# in every form the resolvers accept (any case, blanks after the colon,
+# compliance_notifications); a longer suffix is no reference (the executor can't resolve it)
+_BUSINESS_ROLE_REF = re.compile(
+    r"business:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-z-])",
+    re.IGNORECASE,
+)
 
 
 class WorkflowBusinessRoleMissingError(CodedValueError):
@@ -45,7 +50,7 @@ class WorkflowBusinessRoleMissingError(CodedValueError):
     code = 'business_role_not_found'
 
 
-def _business_role_refs(configs: Iterable[Union[None, str, dict]]) -> Set[UUID]:
+def business_role_refs(configs: Iterable[Union[None, str, dict]]) -> Set[UUID]:
     """The business role ids that the step configs (dicts, or their stored JSON) reference."""
     refs: Set[UUID] = set()
     for config in configs:
@@ -207,7 +212,7 @@ class ProcessWorkflowRepository:
         created_by: Optional[str] = None,
     ) -> ProcessWorkflowDb:
         """Create a new workflow with its steps."""
-        self._lock_business_roles(db, _business_role_refs(s.config for s in workflow.steps))
+        self._lock_business_roles(db, business_role_refs(s.config for s in workflow.steps))
         # Create workflow
         db_workflow = ProcessWorkflowDb(
             name=workflow.name,
@@ -264,8 +269,8 @@ class ProcessWorkflowRepository:
 
         # Lock the business roles before any field changes: a refusal then leaves nothing half-applied
         if workflow.steps is not None:
-            already = _business_role_refs(s.config for s in db_workflow.steps)
-            self._lock_business_roles(db, _business_role_refs(s.config for s in workflow.steps), already=already)
+            already = business_role_refs(s.config for s in db_workflow.steps)
+            self._lock_business_roles(db, business_role_refs(s.config for s in workflow.steps), already=already)
         
         # Update fields
         if workflow.name is not None:

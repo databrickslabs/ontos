@@ -113,7 +113,8 @@
     "schemaImporter": "Schema Importer",
     "dataProductTypes": "Data Product Types",
     "certificationLevels": "Certification Levels",
-    "maturityLevels": "Maturity Levels"
+    "maturityLevels": "Maturity Levels",
+    "notificationRecipients": "Notification Recipients"
   },
   "accessDenied": {
     "title": "Access Denied",
@@ -296,7 +297,10 @@
     "volumeSyncWarningTitle": "Export not written to the volume",
     "errors": {
       "git_volume_invalid": "The volume setting \"{{value}}\" doesn't name a Unity Catalog volume. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume>, or a volume name with the catalog and schema set in the general settings.",
-      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME).",
+      "git_push_conflict": "The remote branch {{branch}} has changes that conflict with the local changes to {{files}}. Nothing was pushed and the changes are still pending. Resolve the conflict in the remote repository, then push again.",
+      "git_push_rejected": "The remote refused the push to {{branch}}. The changes are still pending; check that the branch accepts pushes from the app.",
+      "git_leftover_rebase_conflict": "Changes written to the working copy during an interrupted rebase conflict with {{branch}} in {{files}}. Nothing was pushed; the changes are kept in the working copy and in the stash commit {{snapshot}}. Resolve the conflict in the working copy, then push again."
     },
     "removeTokenButton": "Remove saved token"
   },
@@ -976,7 +980,14 @@
     "saveSuccess": "Workflow configuration saved successfully",
     "selectOption": "Select an option",
     "noParameters": "No configurable parameters for this workflow.",
-    "saveButton": "Save Configuration"
+    "saveButton": "Save Configuration",
+    "errorCodes": {
+      "jobs_config_stale": "Someone else saved this configuration after you opened it, so your changes were not saved. Close and reopen the dialog to load the latest version, then make your changes again.",
+      "jobs_config_push_failed": "The installed job could not be updated with this configuration, so the save was undone. Try again.",
+      "jobs_schedule_cron_invalid": "The schedule is not a valid Quartz cron expression. Use 6 or 7 fields, for example \"0 30 2 * * ?\". Nothing was saved.",
+      "jobs_schedule_cron_too_frequent": "The schedule runs more often than once an hour. The minimum interval is 1 hour. Nothing was saved.",
+      "jobs_run_as_unavailable": "The installed job could not be updated because the app's service principal is not configured (DATABRICKS_CLIENT_ID). The save was undone."
+    }
   },
   "tags": {
     "enable": "Enable",
@@ -1226,6 +1237,7 @@
       "saveErrorDescription": "Failed to save search configuration. Please try again.",
       "rebuildSuccessTitle": "Index rebuilt",
       "rebuildSuccessDescription": "Search index rebuilt with {{count}} items.",
+      "rebuildStartedDescription": "Search index rebuild started in the background.",
       "rebuildErrorTitle": "Error rebuilding index",
       "rebuildErrorDescription": "Failed to rebuild search index. Please try again."
     },
@@ -1248,6 +1260,13 @@
       "dataAssetReview": "Asset Reviews",
       "tag": "Tags",
       "dataDomain": "Data Domains"
+    },
+    "engine": {
+      "title": "Search engine",
+      "backend": "Backend (requested / active)",
+      "engine": "Engine (requested / active)",
+      "reason": "Fallback reason",
+      "lastProbe": "Last probe"
     }
   },
   "ontologyLibrary": {
@@ -1687,6 +1706,51 @@
       "saveError": "Failed to save",
       "clearTitleError": "Failed to clear title",
       "clearError": "Failed to clear"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (group)",
+    "description": "Named targets for the NOTIFY action of compliance policies. A policy names one as recipient:'Name'. Only members of the roles you allow can use a recipient in their policies; admins always can.",
+    "add": "Add recipient",
+    "edit": "Edit recipient",
+    "delete": "Delete",
+    "deleteConfirm": "Delete notification recipient '{{name}}'? Policies that name it will fail their NOTIFY actions.",
+    "dialogDescription": "Users, groups and roles that receive the notification, and the roles allowed to name this recipient in their policies.",
+    "empty": "No notification recipients yet.",
+    "noAllowedRoles": "Admins only",
+    "saved": "Notification recipient saved",
+    "deleted": "Notification recipient deleted",
+    "saveFailed": "Could not save the notification recipient",
+    "columns": {
+      "name": "Name",
+      "targets": "Notifies",
+      "allowedRoles": "May be used by",
+      "status": "Status"
+    },
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "fields": {
+      "name": "Name",
+      "nameHint": "Used in rules as recipient:'Name'. No commas or quotes.",
+      "namePlaceholder": "e.g. Data Stewards",
+      "description": "Description",
+      "principals": "Users and groups",
+      "principalsPlaceholder": "Add users or groups",
+      "roleTargets": "App roles to notify",
+      "allowedRoles": "Roles allowed to use it",
+      "allowedRolesHint": "Members of these roles can name this recipient in their compliance policies. Admins always can.",
+      "active": "Active",
+      "activeHint": "A disabled recipient fails the NOTIFY actions that name it, with a reason."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "A notification recipient with this name already exists",
+      "notification_recipient_name_invalid": "The name must not be empty, and must not contain commas, quotes or control characters",
+      "notification_recipient_target_invalid": "'{{target}}' can't be a target: targets are emails, groups, roles or the entity's owners",
+      "notification_recipient_role_unknown": "App role '{{role}}' does not exist",
+      "notification_recipient_in_use": "'{{recipient}}' is named by compliance policies ({{policyNames}}), so it can't be deleted. Change those policies first.",
+      "notification_recipient_rename_failed": "Policy '{{policy}}' names this recipient but can't be re-pointed to the new name. Fix or change that policy first."
     }
   }
 }

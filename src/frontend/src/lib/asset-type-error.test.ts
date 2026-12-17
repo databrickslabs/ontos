@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import i18n from '@/i18n/config';
-import { assetTypeErrorText } from './asset-type-error';
+import { assetSaveErrorText, assetTypeErrorText } from './asset-type-error';
 
 const RETIRED = {
   error: "Asset type 'Legacy Business Term' is retired and cannot be used for new assets.",
@@ -36,5 +36,27 @@ describe('assetTypeErrorText', () => {
 
   it('uses the fallback when the API sent no text', () => {
     expect(assetTypeErrorText({ error: null, errorCode: null, errorParams: null }, i18n.t, 'Failed')).toBe('Failed');
+  });
+});
+
+describe('assetSaveErrorText', () => {
+  it('translates a retired type', () => {
+    expect(assetSaveErrorText(RETIRED, i18n.t)).toBe(assetTypeErrorText(RETIRED, i18n.t));
+  });
+
+  it('translates a lifecycle refusal', () => {
+    const text = assetSaveErrorText(
+      {
+        error: 'Invalid status transition',
+        errorCode: 'invalid_status_transition',
+        errorParams: { fromStatus: 'draft', toStatus: 'retired', allowed: ['active'] },
+      },
+      i18n.t,
+    );
+    expect(text).toBe('Can’t move from draft to retired. Allowed: active.');
+  });
+
+  it('shows other errors as the API sent them', () => {
+    expect(assetSaveErrorText({ error: 'Boom', errorCode: 'other', errorParams: null }, i18n.t)).toBe('Boom');
   });
 });

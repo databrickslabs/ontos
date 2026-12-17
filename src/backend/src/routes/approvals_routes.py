@@ -361,6 +361,7 @@ async def submit_approval_step(
             step_id=body.step_id,
             payload=body.payload,
             created_by=created_by,
+            caller_username=current_user.username if current_user else None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

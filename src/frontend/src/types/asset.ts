@@ -47,7 +47,8 @@ export interface AssetTypeUpdate {
 }
 
 // --- Assets ---
-export type AssetStatus = 'draft' | 'active' | 'deprecated' | 'retired';
+/** A stage key of the asset's lifecycle stage group (the seeded default has these four). */
+export type AssetStatus = 'draft' | 'active' | 'deprecated' | 'retired' | (string & {});
 
 export interface AssetRelationship {
   id: string;
@@ -74,6 +75,8 @@ export interface AssetRead {
   properties?: Record<string, any> | null;
   tags?: string[] | null;
   status: AssetStatus;
+  /** Lifecycle Stage Group; null = the default asset group */
+  lifecycle_stage_group_id?: string | null;
   certification_level?: number | null;
   inherited_certification_level?: number | null;
   certified_at?: string | null;
@@ -201,6 +204,8 @@ export interface AssetCreate {
   properties?: Record<string, any> | null;
   tags?: string[] | null;
   status?: AssetStatus;
+  /** Lifecycle Stage Group; omitted = the default asset group */
+  lifecycle_stage_group_id?: string | null;
 }
 
 export interface AssetUpdate {
@@ -211,7 +216,12 @@ export interface AssetUpdate {
   location?: string | null;
   domain_ids?: string[]; // Replace-all; omit to leave unchanged
   primary_domain_id?: string | null;
+  /** Applied per `properties_mode`: `replace` (default) or `merge` (#1629) */
   properties?: Record<string, any> | null;
+  /** `merge`: only the sent keys change, a key sent as null is removed */
+  properties_mode?: 'replace' | 'merge';
+  /** The `updated_at` read; 409 when the asset changed since */
+  expected_updated_at?: string | null;
   tags?: string[] | null;
   status?: AssetStatus | null;
 }

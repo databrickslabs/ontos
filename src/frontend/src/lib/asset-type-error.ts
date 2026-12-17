@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import type { ApiResponse } from '@/hooks/use-api';
+import { lifecycleErrorText } from '@/lib/lifecycle-stages';
 
 /** Code of a create or update refused because the asset type is retired (#970). */
 export const ASSET_TYPE_RETIRED_CODE = 'asset_type_retired';
@@ -22,4 +23,18 @@ export function assetTypeErrorText(
     });
   }
   return defaultValue;
+}
+
+/**
+ * The error of the asset form's create or update in the user's language: a
+ * retired type (#970) or a lifecycle refusal is translated, any other error is
+ * shown as the API sent it.
+ */
+export function assetSaveErrorText(
+  response: Pick<ApiResponse<unknown>, 'error' | 'errorCode' | 'errorParams'>,
+  t: TFunction,
+): string {
+  return response.errorCode === ASSET_TYPE_RETIRED_CODE
+    ? assetTypeErrorText(response, t)
+    : lifecycleErrorText(response, t);
 }

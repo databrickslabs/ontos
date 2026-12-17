@@ -85,9 +85,18 @@ class TestMiscReadOnly:
         assert resp.status_code == 200
 
     @pytest.mark.readonly
-    def test_datasets_my_subscriptions(self, api, url):
-        resp = api.get(url("/api/datasets/my-subscriptions"))
-        assert resp.status_code == 200
+    def test_my_subscriptions_are_subscribed(self, api, url):
+        # Replaces test_datasets_my_subscriptions: /api/datasets/my-subscriptions went
+        # away with the legacy Dataset entity; the caller's subscriptions are the
+        # data products listed by /api/data-products/my-subscriptions.
+        resp = api.get(url("/api/data-products/my-subscriptions"))
+        assert resp.status_code == 200, f"{resp.status_code} {resp.text[:300]}"
+        products = resp.json()
+        assert isinstance(products, list)
+        for product in products[:5]:
+            sub = api.get(url(f"/api/data-products/{product['id']}/subscription"))
+            assert sub.status_code == 200, f"{product['id']}: {sub.status_code} {sub.text[:300]}"
+            assert sub.json().get("subscribed") is True, f"Listed but not subscribed: {product['id']}"
 
     @pytest.mark.readonly
     def test_data_contracts_my_drafts(self, api, url):

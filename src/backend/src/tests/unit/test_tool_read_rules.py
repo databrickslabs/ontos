@@ -553,6 +553,33 @@ class TestGlossaryTerm:
         res = _get(ADMIN, fields=['nope'])
         assert res.success is False and res.error_code == 'unknown_fields'
 
+    def test_asset_links_follow_the_asset_read_rule(self, world):
+        readable, hidden, legacy = (str(uuid.uuid4()) for _ in range(3))
+        for etype, eid in (('asset', readable), ('asset', hidden), ('dataset', legacy)):
+            world.db.add(EntitySemanticLinkDb(id=uuid.uuid4(), entity_id=eid, entity_type=etype,
+                                              iri=IRI, label='Customer', created_by='x'))
+        world.db.commit()
+
+        class _Search:
+            # The assets of a published product (SearchManager.readable_asset_ids)
+            def readable_asset_ids(self, db, **kwargs):
+                return [readable]
+
+        # assets Read/Write reads every asset, as on GET /api/assets/{id}
+        producer = dataclasses.replace(CONSUMER, permissions={
+            **CONSUMER.permissions, 'assets': FeatureAccessLevel.READ_WRITE})
+        for caller, want in ((CONSUMER, {readable}), (producer, {readable, hidden, legacy})):
+            ctx = _graph_ctx(world, caller, _Graph([]))
+            ctx.search_manager = _Search()
+            res = _run(create_default_registry().execute('get_glossary_term', ctx, {'iri': IRI}))
+            assert {e['entity_id'] for e in res.data['term']['linked_entities']} == want
+            assert res.denied_reason == (NOT_READABLE if caller is CONSUMER else None)
+            ctx = _ctx(world, _with_concepts(caller))
+            ctx.search_manager = _Search()
+            res = _run(create_default_registry().execute(
+                'find_entities_by_concept', ctx, {'concept_iri': IRI}))
+            assert {e['entity_id'] for e in res.data['entities']} == want
+
     def test_an_unreadable_node_is_answered_like_a_missing_term(self, world):
         node = _graph_iri('data_product', world.p['other_draft'].id)
         res = _run(create_default_registry().execute(

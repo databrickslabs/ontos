@@ -1284,6 +1284,38 @@ def test_an_auto_delivered_provision_refused_at_delivery_is_discarded_not_failed
     assert grants.calls == []
 
 
+def _manual_agreement(policies, db, name, user):
+    row = AccessPolicyDb(name=name, status="active", policy_type="Agreement", conflict="prohibit", inherit_from=[],
+                         body=policies._normalize_rules("Agreement", "prohibit", [], {"permission": [
+                             {"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{user}"}]}))
+    db.add(row)
+    db.flush()
+    return row
+
+
+def test_a_failed_policy_release_is_rebased_before_redelivery_and_never_revokes_an_agreements_grant(
+        product, db_session: Session):
+    """Finding 5: a failed policy release is re-based like an approved one. Its stale remove (the grant's only source
+    retired) must not revoke the grant a new Agreement wants, once the ledger has moved on."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    old = _manual_agreement(policies, db_session, "Ana read", "ana@example.com")
+    AgreementService(policies).deliver(db_session, [old], ADMIN, _delivery(FakeGrants()))
+    old.status = "retired"
+    db_session.flush()
+    release = _reviewed_policy_release(rm, db_session)
+    assert any(g["principal"] == "ana@example.com" for g in release.changes["remove"])
+    _manual_agreement(policies, db_session, "Ana wants it again", "ana@example.com")
+    bob = _manual_agreement(policies, db_session, "Bob read", "bob@example.com")
+    AgreementService(policies).deliver(db_session, [bob], ADMIN, _delivery(FakeGrants()))  # the ledger moves on
+    release.status = "failed"
+    db_session.flush()
+    grants = FakeGrants()
+    rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert not [c for c in grants.calls if c[0] == "revoke" and c[1] == "ana@example.com"]
+    assert any("Re-based" in m for m in _timeline(db_session, release.id))
+
+
 def test_an_expired_agreement_grant_makes_the_reviewed_policy_release_out_of_date(product, db_session: Session):
     """Finding 1, second probe: the Agreement's dateTime passes after review. Its grant leaves the fresh compile."""
     policies = AccessPoliciesManager(attribute_sources=[])

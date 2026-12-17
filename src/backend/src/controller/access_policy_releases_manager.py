@@ -530,7 +530,9 @@ class PolicyReleaseManager:
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
         self._refuse_stale_sources(db, row)
         self._refuse_if_out_of_date(db, row, resolve_object_kind)
-        if row.status == R_APPROVED:
+        if row.status in (R_APPROVED, R_FAILED):
+            # A failed policy release is re-based like an approved one: its stale remove must not revoke what an
+            # Agreement wants since it was compiled (#1193 review).
             self._rebase_if_stale(db, row, user, resolve_object_kind)
         self._refuse_if_superseded(db, row)
         chosen = self._delivery_modes(delivery_service, modes)

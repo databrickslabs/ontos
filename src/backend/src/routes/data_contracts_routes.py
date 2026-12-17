@@ -4243,6 +4243,11 @@ async def upgrade_contract_version(
 
     Body: {targetApiVersion (required), changeSummary?, versionBump? (major|minor|patch),
     newVersion?}. The new draft enters the normal review lifecycle.
+
+    The answer is the new draft plus ``upgradeWarnings``: coded warnings
+    (``{code, message, params}``), e.g. ``odcs_upgrade_preexisting_errors`` when
+    the source's document already had schema errors the draft keeps. Errors the
+    upgrade would introduce refuse it (``odcs_upgrade_invalid``).
     """
     target_api_version = body.get('targetApiVersion') or body.get('target_api_version')
     if not target_api_version:
@@ -4254,6 +4259,8 @@ async def upgrade_contract_version(
     version_bump = body.get('versionBump') or body.get('version_bump') or 'minor'
     new_version = body.get('newVersion') or body.get('new_version')
 
+    # Coded warnings of the upgrade (the source's own schema errors, kept)
+    warnings: list = []
     try:
         source = data_contract_repo.get(db, id=contract_id)
         if source is None or not manager.can_read_contract(db, source, **scope):
@@ -4266,6 +4273,7 @@ async def upgrade_contract_version(
             current_user=current_user.username if current_user else None,
             version_bump=version_bump,
             new_version=new_version,
+            warnings=warnings,
         )
 
         audit_manager.log_action(
@@ -4280,11 +4288,14 @@ async def upgrade_contract_version(
                 "new_contract_id": new_contract.id,
                 "target_api_version": target_api_version,
                 "new_version": new_contract.version,
+                "warnings": [w['code'] for w in warnings],
             }
         )
 
         from src.models.data_contracts_api import DataContractRead
-        return DataContractRead.model_validate(new_contract, from_attributes=True).model_dump()
+        result = DataContractRead.model_validate(new_contract, from_attributes=True).model_dump()
+        result['upgradeWarnings'] = warnings
+        return result
 
     except CodedValueError as e:
         # Its code and parameters, so the dialog says it in the user's language

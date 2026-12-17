@@ -28,6 +28,8 @@ _NOT_COMPARED = {
     'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution',
     'semantic-models', 'term-mapping', 'compliance',
 }
+# Per role: ab5_officer_projects_read gives the Security Officer projects and data-domains.
+_NOT_COMPARED_FOR_ROLE = {'Security Officer': {'projects', 'data-domains'}}
 
 
 def _migration():
@@ -63,8 +65,9 @@ def test_the_grant_is_the_seeded_level_in_code_and_yaml(role):
 def test_the_snapshots_are_todays_seed_without_access_policies(role):
     # Today's seed is development's plus access-policies (and other 1.2 PRs' keys)
     mig = _migration()
-    assert _without(_code_fp(role)) == _without(mig._SEED_CODE[role])
-    assert _without(_yaml_fp(role)) == _without(mig._SEED_YAML[role])
+    keys = _NOT_COMPARED | _NOT_COMPARED_FOR_ROLE.get(role, set())
+    assert _without(_code_fp(role), keys) == _without(mig._SEED_CODE[role], keys)
+    assert _without(_yaml_fp(role), keys) == _without(mig._SEED_YAML[role], keys)
     assert 'access-policies' not in mig._SEED_CODE[role] and 'access-policies' not in mig._SEED_YAML[role]
 
 

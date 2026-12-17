@@ -189,6 +189,9 @@ DEFAULT_ROLE_PERMISSIONS = {
         'entitlements-sync': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.READ_WRITE,
         'access-policies': FeatureAccessLevel.ADMIN,
+        # Read the projects and domains the access-policy form scopes a policy to
+        'projects': FeatureAccessLevel.READ_ONLY,
+        'data-domains': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment

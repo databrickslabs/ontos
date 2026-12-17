@@ -8,6 +8,7 @@ boundary (``statement_execution.execute_statement``).
 """
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -22,6 +23,7 @@ from src.controller import maturity_evaluator as evaluator_module
 from src.controller.maturity_evaluator import MaturityEvaluator, uc_data_groups
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.compliance import CompliancePolicyDb
+from src.db_models.maturity import MaturitySnapshotDb
 from src.db_models.maturity import MaturityLevelDb
 from src.repositories.maturity_repository import maturity_repo
 
@@ -404,7 +406,7 @@ def test_the_setting_off_keeps_the_asset_tags_and_marks_the_rest(db_session, mon
     assert _gate(report, 'Tagged gate 0').passed is True
     for name in ('Tagged gate 1', 'Tagged gate 2'):
         gate = _gate(report, name)
-        assert (gate.passed, gate.evaluated) == (False, False)
+        assert (gate.passed, gate.evaluated) == (False, True)
         assert gate.message_code == 'maturity_uc_data_disabled'
     assert fake.statements == []
 
@@ -421,7 +423,7 @@ def test_no_warehouse_is_a_coded_not_evaluated(db_session, monkeypatch):
     report = _evaluate(db_session, asset, fake)
 
     gate = _gate(report, 'Classified gate 0')
-    assert (gate.passed, gate.evaluated) == (False, False)
+    assert (gate.passed, gate.evaluated) == (False, True)
     assert gate.message_code == 'maturity_uc_data_no_warehouse'
     assert fake.statements == []
 
@@ -493,3 +495,77 @@ def test_a_bulk_run_with_the_setting_off_reads_no_system_table(db_session, monke
 @contextmanager
 def _same_session(db):
     yield db
+
+
+# --- Stored levels: a configuration state is a result, a failed read is not -------------
+
+def _previous_snapshot(db, asset_id, order):
+    db.add(MaturitySnapshotDb(
+        entity_type='Asset', entity_id=asset_id, achieved_level_order=order,
+        achieved_level_name=f'level {order}', total_levels=1,
+        evaluated_at=datetime.now(timezone.utc) - timedelta(days=1),
+    ))
+    db.flush()
+
+
+def test_a_stored_level_drops_while_the_setting_is_off(db_session, monkeypatch):
+    _set_config(monkeypatch, False, 'wh-1')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    # The gate is not met for a reason that stays until an admin changes the setting, so
+    # the drop is a certain result: stored, with no "may reach a higher level" notice
+    assert report.stored is True
+    assert report.achieved_level_order is None
+    assert report.notices == []
+    gate = report.levels[0].gates[0]
+    assert (gate.passed, gate.evaluated) == (False, True)
+    assert gate.message_code == 'maturity_uc_data_disabled'
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order is None
+
+
+def test_a_stored_level_drops_without_a_warehouse(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    assert report.stored is True
+    assert report.achieved_level_order is None
+    assert report.notices == []
+    assert report.levels[0].gates[0].message_code == 'maturity_uc_data_no_warehouse'
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order is None
+
+
+def test_a_query_error_keeps_the_stored_level(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.COLUMN_TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    # A failed read may pass on the next try: not stored, and the report says why
+    assert report.stored is False
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable',
+                                                'maturity_level_partial']
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order == 1

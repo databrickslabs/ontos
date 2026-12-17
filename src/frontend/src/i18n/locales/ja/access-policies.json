@@ -531,6 +531,8 @@
     "prohibition_scheduled": "{{rule}} は {{at}} に有効になります — 重複する付与はその時点で失効します",
     "prohibition_unconditional": "{{rule}}: 制約を静的に強制できないため、無条件で適用されます",
     "prohibition_unenforceable": "{{rule}} は、付与 {{principal}} の {{securable}} に対する {{action}}（{{overlap}}）と一部しか重複していません。プラットフォームには DENY がないため、許可または禁止の範囲を絞ってください",
+    "provision_compile_error": "このプロビジョニングは配信できません: ポリシーがエラー付きでコンパイルされるようになりました。破棄して新しいリリースを作成してください",
+    "provision_out_of_date": "このプロビジョニングは古くなっています: 準備後に保持している付与が変更されました（禁止、期限切れの dateTime、または新しい有効期限）。破棄して新しいリリースを作成してください",
     "recompile_draft_only": "再コンパイルできるのは下書きのポリシーリリースのみです",
     "shacl_validation_failed": "ポリシーを SHACL シェイプで検証できませんでした",
     "ref_not_active": "{{ref}} にはアクティブなバージョンがありません",

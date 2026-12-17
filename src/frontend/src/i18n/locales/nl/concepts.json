@@ -105,7 +105,28 @@
       "drift": "Op te lossen schemadrift",
       "openFull": "Volledig Review Board openen",
       "applying": "Toepassen…",
-      "acceptApplyAll": "Alle {{count}} accepteren en toepassen"
+      "acceptApplyAll": "Alle {{count}} accepteren en toepassen",
+      "acceptApplySelected_one": "{{count}} accepteren en toepassen",
+      "acceptApplySelected_other": "{{count}} accepteren en toepassen",
+      "include": "{{concept}} → {{target}} meenemen",
+      "lowLeftOut_one": "{{count}} match met lage betrouwbaarheid wordt weggelaten. Vink hem aan om hem mee te nemen.",
+      "lowLeftOut_other": "{{count}} matches met lage betrouwbaarheid worden weggelaten. Vink er een aan om hem mee te nemen.",
+      "bucket": {
+        "high": "Hoog",
+        "medium": "Gemiddeld",
+        "low": "Laag"
+      },
+      "confirm": {
+        "title_one": "{{count}} match accepteren?",
+        "title_other": "{{count}} matches accepteren?",
+        "summary": "Hoog: {{high}} · Gemiddeld: {{medium}} · Laag: {{low}}",
+        "lowIncluded_one": "{{count}} match met lage betrouwbaarheid is meegenomen. Controleer hem voordat u accepteert.",
+        "lowIncluded_other": "{{count}} matches met lage betrouwbaarheid zijn meegenomen. Controleer ze voordat u accepteert.",
+        "lowLeftOut_one": "{{count}} match met lage betrouwbaarheid wordt weggelaten en blijft openstaan.",
+        "lowLeftOut_other": "{{count}} matches met lage betrouwbaarheid worden weggelaten en blijven openstaan.",
+        "accept_one": "{{count}} accepteren",
+        "accept_other": "{{count}} accepteren"
+      }
     },
     "modes": {
       "direct": "Direct",

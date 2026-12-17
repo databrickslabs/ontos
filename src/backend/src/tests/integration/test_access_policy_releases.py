@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from sqlalchemy import event
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -55,21 +56,30 @@ class FakeGrants:
 
 
 class FakeGit:
+    """The GitService calls of a delivery, on a dict of files (as the per-record Git delivery reads them)."""
     is_cloned = True
 
     def __init__(self):
         self.saved = []
+        self.files = {}
 
-    def save_yaml(self, filename, data, subdir=None):
+    def save_yaml(self, filename, data, subdir=None, record_id=None):
         self.saved.append((subdir, filename, data))
+        self.files[(subdir, filename)] = data
         return True
 
-    # What the per-record Git delivery (#255) reads before it writes: nothing is in the fake repository
     def load_text(self, filename, subdir=None):
-        return None
+        data = self.files.get((subdir, filename))
+        return None if data is None else yaml.safe_dump(data)
+
+    def has_file(self, filename, subdir=None):
+        return (subdir, filename) in self.files
+
+    def delete_file(self, filename, subdir=None):
+        return self.files.pop((subdir, filename), None) is not None
 
     def list_files(self, pattern="*.yaml", subdir=None):
-        return []
+        return [name for (directory, name) in self.files if directory == subdir]
 
 
 class Delivery(DeliveryService):

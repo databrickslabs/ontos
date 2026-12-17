@@ -810,17 +810,27 @@ class DataContractRead(BaseModel):
     created: Optional[str] = None
     updated: Optional[str] = None
 
-    # Semantic versioning fields
-    parentContractId: Optional[str] = Field(None, alias='parent_contract_id')
-    versionFamilyId: Optional[str] = Field(None, alias='version_family_id')
-    baseName: Optional[str] = Field(None, alias='base_name')
-    changeSummary: Optional[str] = Field(None, alias='change_summary')
+    # Semantic versioning fields. ``alias`` maps the ORM columns
+    # (from_attributes); ``serialization_alias`` keeps camelCase on the wire,
+    # as the UI types and ``DataContractSummary`` (#2002).
+    parentContractId: Optional[str] = Field(
+        None, alias='parent_contract_id', serialization_alias='parentContractId'
+    )
+    versionFamilyId: Optional[str] = Field(
+        None, alias='version_family_id', serialization_alias='versionFamilyId'
+    )
+    baseName: Optional[str] = Field(None, alias='base_name', serialization_alias='baseName')
+    changeSummary: Optional[str] = Field(
+        None, alias='change_summary', serialization_alias='changeSummary'
+    )
 
     # Personal draft visibility (three-tier model)
     # Tier 1: draft_owner_id set = personal draft, only owner can see
     # Tier 2: draft_owner null, publication_scope none = team/project visible
     # Tier 3: publication_scope not none = marketplace visible to all
-    draftOwnerId: Optional[str] = Field(None, alias='draft_owner_id')
+    draftOwnerId: Optional[str] = Field(
+        None, alias='draft_owner_id', serialization_alias='draftOwnerId'
+    )
 
     # Publication (canonical; replaces legacy boolean `published` column)
     publication_scope: str = "none"
@@ -853,7 +863,9 @@ class DataContractRead(BaseModel):
     def _fill_status_category(cls, data: Any, handler: Any):
         # Through the session of the ORM row validated from, when there is one
         from src.controller.lifecycle_service import lifecycle_service
-        return lifecycle_service.fill_status_category(handler(data), data)
+        model = lifecycle_service.fill_status_category(handler(data), data)
+        # A draft owner stamp outside the first stage is no personal draft (#2002)
+        return lifecycle_service.mask_stale_draft_owner(model, data)
 
 
 
@@ -931,7 +943,9 @@ class DataContractSummary(BaseModel):
     def _fill_status_category(cls, data: Any, handler: Any):
         # Through the session of the ORM row validated from, when there is one
         from src.controller.lifecycle_service import lifecycle_service
-        return lifecycle_service.fill_status_category(handler(data), data)
+        model = lifecycle_service.fill_status_category(handler(data), data)
+        # A draft owner stamp outside the first stage is no personal draft (#2002)
+        return lifecycle_service.mask_stale_draft_owner(model, data)
 
 
 

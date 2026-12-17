@@ -25,6 +25,11 @@ from src.models.data_products import DataProductCreate
 from src.utils.contract_cloner import ContractCloner
 
 
+def _ours(summaries, ids):
+    """The summaries of the rows a test created; the table may hold others."""
+    return [s for s in summaries if s.id in ids]
+
+
 # ---------------------------------------------------------------------------
 # Initial-create defaults
 # ---------------------------------------------------------------------------
@@ -290,6 +295,9 @@ class TestListFamilyRepresentatives:
         reps = data_contract_repo.list_family_representatives(
             db_session, is_admin=True
         )
+        # Only this test's two families: other rows in the table are not ours.
+        ours = {two_families["fam_a"], two_families["fam_b"]}
+        reps = [r for r in reps if r.version_family_id in ours]
         ids = {r.id for r in reps}
         # Family A's representative is the newest version (v2), not the root.
         assert two_families["a_v2"] in ids
@@ -303,6 +311,8 @@ class TestListFamilyRepresentatives:
         rows = data_contract_repo.list_family_representatives(
             db_session, is_admin=True, include_history=True
         )
+        ours = {two_families["fam_a"], two_families["fam_b"]}
+        rows = [r for r in rows if r.version_family_id in ours]
         assert len(rows) == 3
         # Sorted by family id then created_at DESC — both A rows grouped together.
         # We don't pin the family order (DB-implementation-dependent), just
@@ -350,7 +360,8 @@ class TestContractsListCollapse:
             created_at=base, updated_at=base,
         ))
         db_session.commit()
-        return {"fam": fam, "v1": v1, "v2": v2, "v3": v3, "loose": loose}
+        return {"fam": fam, "v1": v1, "v2": v2, "v3": v3, "loose": loose,
+                "ids": {v1, v2, v3, loose}}
 
     def _manager(self, db_session):
         from pathlib import Path
@@ -364,7 +375,8 @@ class TestContractsListCollapse:
         self, db_session: Session, family_with_loose_row
     ):
         manager = self._manager(db_session)
-        summaries = manager.list_contracts_from_db(db_session, is_admin=True)
+        summaries = _ours(manager.list_contracts_from_db(db_session, is_admin=True),
+                          family_with_loose_row["ids"])
         ids = {s.id for s in summaries}
         # Family A is represented by its newest version (v3); loose row B
         # passes through as its own family.
@@ -388,9 +400,9 @@ class TestContractsListCollapse:
         self, db_session: Session, family_with_loose_row
     ):
         manager = self._manager(db_session)
-        summaries = manager.list_contracts_from_db(
+        summaries = _ours(manager.list_contracts_from_db(
             db_session, is_admin=True, include_history=True
-        )
+        ), family_with_loose_row["ids"])
         ids = {s.id for s in summaries}
         # All 4 rows are present.
         assert ids == {
@@ -409,9 +421,9 @@ class TestContractsListCollapse:
         # such param so it was silently ignored — CUJ-006). Family A's draft
         # rep (v3) is the only draft; the active rows must be excluded.
         manager = self._manager(db_session)
-        summaries = manager.list_contracts_from_db(
+        summaries = _ours(manager.list_contracts_from_db(
             db_session, is_admin=True, status="draft"
-        )
+        ), family_with_loose_row["ids"])
         ids = {s.id for s in summaries}
         assert ids == {family_with_loose_row["v3"]}
 
@@ -419,9 +431,9 @@ class TestContractsListCollapse:
         self, db_session: Session, family_with_loose_row
     ):
         manager = self._manager(db_session)
-        summaries = manager.list_contracts_from_db(
+        summaries = _ours(manager.list_contracts_from_db(
             db_session, is_admin=True, status="ACTIVE", include_history=True
-        )
+        ), family_with_loose_row["ids"])
         # Three active rows across the two families; the draft (v3) is excluded.
         assert {s.id for s in summaries} == {
             family_with_loose_row["v1"],
@@ -474,9 +486,9 @@ class TestPersonalDraftVisibility:
         self, db_session: Session, two_personal_drafts
     ):
         manager = self._manager(db_session)
-        summaries = manager.list_contracts_from_db(
+        summaries = _ours(manager.list_contracts_from_db(
             db_session, is_admin=False, caller_email="carol@example.com"
-        )
+        ), set(two_personal_drafts.values()))
         # Carol owns neither personal draft and drafts aren't consumer-visible.
         assert summaries == []
 
@@ -627,7 +639,7 @@ class TestProductsListCollapse:
         ws = MagicMock(spec=WorkspaceClient)
         manager = DataProductsManager(db=db_session, ws_client=ws)
 
-        products = manager.list_products(is_admin=True, include_history=True)
+        products = _ours(manager.list_products(is_admin=True, include_history=True), {p1, p2})
         ids = {p.id for p in products}
         assert ids == {p1, p2}
         # version_count is suppressed on the expanded view.

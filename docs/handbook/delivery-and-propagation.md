@@ -163,6 +163,18 @@ Service modes. The same job can also publish the maturity level of table
 and view assets (`{ASSET.MATURITY}`, `{ASSET.MATURITY_ORDER}`) as a table
 tag; see the User Guide, *Maturity Levels for Tables and Views*.
 
+It can also publish certification and deprecation as the Unity Catalog system
+tag `system.certification_status` (`certified` / `deprecated`), which Discover,
+search and Genie read. This is an entry of type `certification` in the job's
+tag configuration, off by default. A table is `certified` when its data
+product, contract or asset has a certification level at or above `min_level`,
+and `deprecated` when the product or contract has a status in
+`deprecated_statuses` (default `deprecated`, `retired`); deprecated wins. The
+job needs `ASSIGN` on the tag and `APPLY TAG` (or ownership) on the tables. It
+removes the tag only where it set it, reports a different value set in Unity
+Catalog as drift and leaves it unless `source_of_truth` is true, and lists the
+planned changes in a dry run.
+
 In conversation: yes, semantic links *do* reach UC tags. The mechanism is
 a job (not the Delivery Service direct mode). The Delivery Service path
 for tag assignment is being filled in; the workflow path is what's

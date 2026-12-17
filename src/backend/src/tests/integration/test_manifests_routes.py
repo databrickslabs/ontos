@@ -1,0 +1,523 @@
+"""The manifest store and its APIs (S2 of #997): seal, chain, keys, read and verify.
+
+Through the routes on the test database, with the app's managers and a fixed signing
+key in place of the key provider.
+"""
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from fastapi import Request
+from sqlalchemy.exc import IntegrityError
+
+from src.app import app
+from src.common.authorization import get_user_details_from_sdk
+from src.common import manifest_envelope as env
+from src.common.dependencies import DBSessionDep
+from src.common.manager_dependencies import (
+    get_data_contracts_manager,
+    get_data_products_manager,
+)
+from src.common.manifest_signing import KeyProviderError, SigningKey, SigningKeyProvider
+from src.controller.manifests_manager import ManifestsManager
+from src.db_models.audit_log import AuditLogDb
+from src.db_models.data_products import DataProductDb
+from src.models.users import UserInfo
+from src.repositories.manifests_repository import manifests_repo
+from src.routes.manifests_routes import get_manifests_manager
+
+pytestmark = pytest.mark.usefixtures("seeded_product_types")
+
+
+class _Provider(SigningKeyProvider):
+    """A key provider whose key a test can swap (rotation) or break."""
+
+    def __init__(self):
+        self.key = ed25519.Ed25519PrivateKey.generate()
+        self.broken = False
+
+    def rotate(self):
+        self.key = ed25519.Ed25519PrivateKey.generate()
+
+    def get_private_key(self):
+        if self.broken:
+            raise KeyProviderError('provider down', provider='test')
+        return self.key
+
+
+@pytest.fixture
+def provider():
+    return _Provider()
+
+
+@pytest.fixture
+def enabled(provider):
+    """Signing on, with ``provider`` as the key provider."""
+    settings = SimpleNamespace(
+        MANIFEST_SIGNING_ENABLED=True, DATABRICKS_APP_NAME='ontos-test',
+        DATABRICKS_WORKSPACE_ID='ws-1', MANIFEST_KEY_PROVIDER=None, ENV='TEST')
+
+    def _manager(request: Request, db: DBSessionDep):
+        return ManifestsManager(
+            db, settings, get_data_products_manager(request),
+            get_data_contracts_manager(request), key_provider=provider)
+
+    app.dependency_overrides[get_manifests_manager] = _manager
+    yield settings
+    app.dependency_overrides.pop(get_manifests_manager, None)
+
+
+@pytest.fixture
+def disabled():
+    settings = SimpleNamespace(
+        MANIFEST_SIGNING_ENABLED=False, DATABRICKS_APP_NAME='ontos-test',
+        DATABRICKS_WORKSPACE_ID=None, MANIFEST_KEY_PROVIDER=None, ENV='TEST')
+
+    def _manager(request: Request, db: DBSessionDep):
+        return ManifestsManager(
+            db, settings, get_data_products_manager(request),
+            get_data_contracts_manager(request))
+
+    app.dependency_overrides[get_manifests_manager] = _manager
+    yield
+    app.dependency_overrides.pop(get_manifests_manager, None)
+
+
+def _product(client, name='Orders', purpose='Order analytics', version='1.0.0'):
+    payload = {
+        'id': str(uuid.uuid4()), 'name': name, 'version': version,
+        'productType': 'sourceAligned', 'status': 'draft', 'owner': 'test@example.com',
+        'description': {'purpose': purpose},
+        'outputPorts': [{'name': 'orders', 'version': '1.0.0', 'type': 'table',
+                         'assetType': 'table', 'assetIdentifier': 'main.sales.orders'}],
+    }
+    response = client.post('/api/data-products', json=payload)
+    assert response.status_code in (200, 201), response.text
+    return response.json()['id']
+
+
+def _seal(client, product_id):
+    return client.post(f'/api/data-products/{product_id}/manifests')
+
+
+def _edit(client, product_id, **changes):
+    body = client.get(f'/api/data-products/{product_id}').json()
+    body.update(changes)
+    response = client.put(f'/api/data-products/{product_id}', json=body)
+    assert response.status_code == 200, response.text
+
+
+# ----------------------------------------------------------------- disabled
+
+def test_every_manifest_route_answers_409_while_signing_is_disabled(client, disabled):
+    product_id = _product(client)
+
+    for method, path in (
+        ('post', f'/api/data-products/{product_id}/manifests'),
+        ('get', f'/api/data-products/{product_id}/manifests'),
+        ('get', '/api/manifests/keys'),
+        ('get', '/api/manifests/fabc'),
+        ('get', '/api/manifests/fabc/attestations'),
+        ('get', '/api/manifests/fabc/verify'),
+    ):
+        response = getattr(client, method)(path)
+        assert response.status_code == 409, (path, response.text)
+        assert 'MANIFEST_SIGNING_ENABLED' in response.text
+
+
+# --------------------------------------------------------------------- seal
+
+def test_the_first_seal_starts_the_chain_and_is_signed(client, enabled, provider):
+    product_id = _product(client)
+
+    response = _seal(client, product_id)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body['created'] is True
+    manifest = body['manifest']
+    assert manifest['sequence'] == 0
+    assert manifest['previous_manifest_hash'] is None
+    assert manifest['seal_reason'] == 'manual'
+    envelope = manifest['envelope']
+    public_key = SigningKey.from_private_key(provider.key).public_key_bytes
+    assert env.check_manifest(envelope, public_key) == {
+        'manifest_hash_valid': True, 'content_hash_valid': True, 'signature_valid': True}
+    assert envelope['subject']['product_id'] == product_id
+    assert envelope['publisher']['instance'] == 'ontos-test'
+
+
+def test_sealing_unchanged_content_returns_the_existing_manifest(client, enabled):
+    product_id = _product(client)
+    first = _seal(client, product_id).json()['manifest']
+
+    again = _seal(client, product_id)
+
+    assert again.status_code == 200
+    assert again.json()['created'] is False
+    assert again.json()['manifest']['manifest_hash'] == first['manifest_hash']
+    chain = client.get(f'/api/data-products/{product_id}/manifests').json()
+    assert len(chain['manifests']) == 1
+
+
+def test_a_changed_description_appends_to_the_chain(client, enabled):
+    product_id = _product(client)
+    first = _seal(client, product_id).json()['manifest']
+    _edit(client, product_id, description={'purpose': 'Revenue analytics'})
+
+    second = _seal(client, product_id)
+
+    assert second.status_code == 201
+    manifest = second.json()['manifest']
+    assert manifest['sequence'] == 1
+    assert manifest['previous_manifest_hash'] == first['manifest_hash']
+    assert manifest['content_hash'] != first['content_hash']
+
+
+def test_a_status_change_does_not_change_the_content(client, enabled, db_session):
+    product_id = _product(client)
+    first = _seal(client, product_id).json()['manifest']
+    db_session.query(DataProductDb).filter(DataProductDb.id == product_id).update(
+        {'status': 'sandbox'})
+    db_session.commit()
+
+    again = _seal(client, product_id)
+
+    assert again.json()['created'] is False
+    assert again.json()['manifest']['content_hash'] == first['content_hash']
+
+
+def test_sealing_an_unknown_product_is_404(client, enabled):
+    assert _seal(client, str(uuid.uuid4())).status_code == 404
+
+
+def test_a_float_in_the_product_fails_the_seal_with_422_and_its_path(client, enabled):
+    product_id = _product(client)
+    _edit(client, product_id, customProperties=[{'property': 'ratio', 'value': 0.5}])
+
+    response = _seal(client, product_id)
+
+    assert response.status_code == 422, response.text
+    assert 'float_not_allowed' in response.text
+    assert client.get(f'/api/data-products/{product_id}/manifests').json()['manifests'] == []
+
+
+def test_a_key_provider_failure_is_a_503_and_stores_nothing(client, enabled, provider):
+    product_id = _product(client)
+    provider.broken = True
+
+    response = _seal(client, product_id)
+
+    assert response.status_code == 503, response.text
+    assert response.json()['detail']['code'] == 'key_provider_error'
+    provider.broken = False
+    assert client.get(f'/api/data-products/{product_id}/manifests').json()['manifests'] == []
+
+
+def test_a_seal_is_audited(client, enabled, db_session):
+    product_id = _product(client)
+    _seal(client, product_id)
+
+    actions = [row.action for row in db_session.query(AuditLogDb).all()]
+
+    assert 'SEAL_MANIFEST' in actions
+
+
+# -------------------------------------------------------------------- chain
+
+def test_the_chain_comes_with_a_signed_checkpoint_of_its_head(client, enabled, provider):
+    product_id = _product(client)
+    _seal(client, product_id)
+    _edit(client, product_id, description={'purpose': 'Revenue analytics'})
+    head = _seal(client, product_id).json()['manifest']
+
+    chain = client.get(f'/api/data-products/{product_id}/manifests').json()
+
+    assert [m['sequence'] for m in chain['manifests']] == [0, 1]
+    checkpoint = chain['checkpoint']
+    assert checkpoint['head_manifest_hash'] == head['manifest_hash']
+    assert checkpoint['sequence'] == 1
+    doc = {k: v for k, v in checkpoint.items() if k != 'signature'}
+    assert env.signature_valid(
+        env.PREFIX_CHECKPOINT, env.document_hash(doc), checkpoint['signature'],
+        SigningKey.from_private_key(provider.key).public_key_bytes)
+
+
+def test_the_chain_is_readable_without_the_key_provider(client, enabled, provider):
+    product_id = _product(client)
+    _seal(client, product_id)
+    provider.broken = True
+
+    response = client.get(f'/api/data-products/{product_id}/manifests')
+
+    assert response.status_code == 200
+    assert response.json()['checkpoint'] is None
+    assert response.json()['checkpoint_error'] == 'key_provider_error'
+    assert len(response.json()['manifests']) == 1
+
+
+def test_the_chain_of_a_product_without_manifests_is_empty(client, enabled):
+    chain = client.get(f'/api/data-products/{_product(client)}/manifests').json()
+
+    assert chain['manifests'] == [] and chain['checkpoint'] is None
+
+
+def test_the_chain_of_an_unknown_product_is_404(client, enabled):
+    assert client.get(f'/api/data-products/{uuid.uuid4()}/manifests').status_code == 404
+
+
+# ------------------------------------------------------- append-only store
+
+def test_the_store_refuses_a_fork_and_a_duplicate(client, enabled, db_session):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    envelope = manifest['envelope']
+
+    duplicate = {**envelope}
+    with pytest.raises(IntegrityError):
+        manifests_repo.add_manifest(db_session, envelope=duplicate)
+
+    forked = {**envelope, 'manifest_hash': 'f1220' + 'ab' * 32}
+    with pytest.raises(IntegrityError):
+        manifests_repo.add_manifest(db_session, envelope=forked)
+
+
+def test_the_repository_has_no_update_or_delete():
+    names = {n for n in dir(manifests_repo) if not n.startswith('_')}
+
+    assert not {n for n in names if n.startswith(('update', 'delete', 'remove'))}
+
+
+def test_manifests_outlive_their_product(client, enabled, db_session):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    db_session.query(DataProductDb).filter(DataProductDb.id == product_id).delete()
+    db_session.commit()
+
+    assert manifests_repo.get_manifest(db_session, manifest['manifest_hash']) is not None
+
+
+# --------------------------------------------------------------- read paths
+
+def test_a_manifest_and_its_attestations_are_read_by_hash(client, enabled, db_session):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+
+    fetched = client.get(f"/api/manifests/{manifest['manifest_hash']}")
+    attestations = client.get(f"/api/manifests/{manifest['manifest_hash']}/attestations")
+
+    assert fetched.status_code == 200
+    assert fetched.json()['envelope'] == manifest['envelope']
+    assert attestations.status_code == 200 and attestations.json() == []
+
+
+def test_an_unknown_manifest_is_404(client, enabled):
+    for path in ('', '/attestations', '/verify'):
+        assert client.get(f'/api/manifests/f1220deadbeef{path}').status_code == 404
+
+
+def test_attestations_chain_per_product_and_reference_the_manifest(
+        client, enabled, provider, db_session):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    manager = ManifestsManager(
+        db_session, enabled, app.state.data_products_manager,
+        app.state.data_contracts_manager, key_provider=provider)
+
+    first = manager.attest(product_id, 'published', manifest['manifest_hash'], 'owner')
+    second = manager.attest(product_id, 'unpublished', manifest['manifest_hash'], 'owner')
+
+    assert (first.sequence, second.sequence) == (0, 1)
+    assert second.previous_attestation_hash == first.attestation_hash
+    listed = client.get(f"/api/manifests/{manifest['manifest_hash']}/attestations").json()
+    assert [a['attestation_type'] for a in listed] == ['published', 'unpublished']
+    chain = client.get(f'/api/data-products/{product_id}/manifests').json()
+    assert chain['checkpoint']['attestation_heads'][product_id]['sequence'] == 1
+
+
+# --------------------------------------------------------------------- keys
+
+def test_the_key_list_is_signed_and_names_the_active_key(client, enabled, provider):
+    keys = client.get('/api/manifests/keys')
+
+    assert keys.status_code == 200, keys.text
+    body = keys.json()
+    signing = SigningKey.from_private_key(provider.key)
+    assert [(k['key_id'], k['status']) for k in body['keys']] == [(signing.key_id, 'active')]
+    doc = {k: v for k, v in body.items() if k != 'signature'}
+    assert env.signature_valid(
+        env.PREFIX_KEYLIST, env.document_hash(doc), body['signature'],
+        signing.public_key_bytes)
+    assert body['keys'][0]['public_key'] == env.b64url(signing.public_key_bytes)
+
+
+def test_rotation_retires_the_old_key_and_old_manifests_still_verify(client, enabled, provider):
+    product_id = _product(client)
+    old = _seal(client, product_id).json()['manifest']
+    old_key = SigningKey.from_private_key(provider.key).key_id
+    provider.rotate()
+    _edit(client, product_id, description={'purpose': 'Revenue analytics'})
+    new = _seal(client, product_id).json()['manifest']
+
+    keys = {k['key_id']: k for k in client.get('/api/manifests/keys').json()['keys']}
+
+    assert keys[old_key]['status'] == 'retired' and keys[old_key]['retired_at']
+    assert new['key_id'] != old_key
+    assert sum(1 for k in keys.values() if k['status'] == 'active') == 1
+    verdict = client.get(f"/api/manifests/{old['manifest_hash']}/verify").json()
+    assert verdict['verified'] is True and verdict['key_status'] == 'retired'
+
+
+def test_revoking_a_key_is_admin_only_and_makes_its_manifests_fail(client, enabled, provider):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    key_id = manifest['key_id']
+
+    revoked = client.post(
+        f'/api/manifests/keys/{key_id}/revoke', json={'reason': 'laptop stolen'})
+
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()['status'] == 'revoked'
+    assert revoked.json()['reason'] == 'laptop stolen'
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify").json()
+    assert verdict['key_status'] == 'revoked' and verdict['verified'] is False
+    assert verdict['signature_valid'] is True
+    again = client.post(f'/api/manifests/keys/{key_id}/revoke', json={'reason': 'again'})
+    assert again.status_code == 409
+    assert client.post(
+        '/api/manifests/keys/ed25519:unknown/revoke', json={'reason': 'x'}).status_code == 404
+
+
+def test_sealing_stops_when_the_active_key_is_revoked(client, enabled, provider):
+    product_id = _product(client)
+    key_id = _seal(client, product_id).json()['manifest']['key_id']
+    client.post(f'/api/manifests/keys/{key_id}/revoke', json={'reason': 'compromised'})
+    _edit(client, product_id, description={'purpose': 'Revenue analytics'})
+
+    response = _seal(client, product_id)
+
+    assert response.status_code == 503, response.text
+    provider.rotate()
+    assert _seal(client, product_id).status_code == 201
+
+
+# ------------------------------------------------------------------- verify
+
+def test_a_fresh_manifest_verifies(client, enabled):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+
+    assert verdict['verified'] is True
+    assert verdict['signature_valid'] and verdict['manifest_hash_valid']
+    assert verdict['content_hash_valid'] and verdict['chain_valid'] and verdict['is_head']
+    assert verdict['trust_anchor'] == 'instance'
+    assert verdict['content_drift']['modified'] is False
+
+
+def test_a_definition_edited_after_the_seal_is_reported_as_modified(client, enabled):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    _edit(client, product_id, description={'purpose': 'Revenue analytics'})
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+
+    assert verdict['content_drift']['modified'] is True
+    assert 'odps' in verdict['content_drift']['sections']
+    assert verdict['verified'] is False
+    # Without live the stored evidence is still sound
+    assert client.get(f"/api/manifests/{manifest['manifest_hash']}/verify").json()['verified']
+
+
+def test_a_tampered_stored_envelope_fails_verification(client, enabled, db_session):
+    from src.db_models.manifests import DataProductManifestDb
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    row = db_session.query(DataProductManifestDb).filter_by(
+        manifest_hash=manifest['manifest_hash']).one()
+    tampered = {**row.envelope, 'content': {**row.envelope['content'], 'evidence': {
+        'assets': [], 'quality': {'completeness': '1.00'}}}}
+    row.envelope = tampered
+    db_session.commit()
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify").json()
+
+    assert verdict['content_hash_valid'] is False and verdict['verified'] is False
+
+
+def test_an_older_manifest_is_valid_but_not_the_head(client, enabled):
+    product_id = _product(client)
+    first = _seal(client, product_id).json()['manifest']
+    _edit(client, product_id, description={'purpose': 'Revenue analytics'})
+    _seal(client, product_id)
+
+    verdict = client.get(f"/api/manifests/{first['manifest_hash']}/verify").json()
+
+    assert verdict['chain_valid'] and verdict['verified'] and verdict['is_head'] is False
+
+
+# -------------------------------------------------------------- permissions
+
+@pytest.fixture
+def as_group(client):
+    def _switch(email, group):
+        async def _override():
+            return UserInfo(username=email, email=email, user=email, ip='127.0.0.1',
+                            groups=[group])
+
+        app.dependency_overrides[get_user_details_from_sdk] = _override
+
+    yield _switch
+    app.dependency_overrides.pop(get_user_details_from_sdk, None)
+
+
+def test_a_read_only_user_reads_but_does_not_seal_or_revoke(
+        client, enabled, db_session, as_group):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    db_session.query(DataProductDb).filter(DataProductDb.id == product_id).update(
+        {'status': 'active'})
+    db_session.commit()
+    as_group('consumer@example.com', 'data-consumers')
+
+    assert client.get(f'/api/data-products/{product_id}/manifests').status_code == 200
+    assert client.get(f"/api/manifests/{manifest['manifest_hash']}").status_code == 200
+    assert client.get(f"/api/manifests/{manifest['manifest_hash']}/verify").status_code == 200
+    assert client.get('/api/manifests/keys').status_code == 200
+    assert _seal(client, product_id).status_code == 403
+    assert client.post(
+        f"/api/manifests/keys/{manifest['key_id']}/revoke", json={'reason': 'x'}
+    ).status_code == 403
+
+
+def test_a_manifest_of_an_unpublished_product_is_hidden_from_a_consumer(
+        client, enabled, as_group):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    as_group('consumer@example.com', 'data-consumers')
+
+    assert client.get(f'/api/data-products/{product_id}/manifests').status_code == 404
+    for path in ('', '/attestations', '/verify'):
+        assert client.get(f"/api/manifests/{manifest['manifest_hash']}{path}").status_code == 404
+
+
+def test_a_manifest_of_a_deleted_product_is_for_admins_only(
+        client, enabled, db_session, as_group):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    db_session.query(DataProductDb).filter(DataProductDb.id == product_id).delete()
+    db_session.commit()
+
+    assert client.get(f"/api/manifests/{manifest['manifest_hash']}").status_code == 200
+    as_group('consumer@example.com', 'data-consumers')
+    assert client.get(f"/api/manifests/{manifest['manifest_hash']}").status_code == 404
+
+
+def test_a_producer_does_not_revoke_keys(client, enabled, as_group):
+    as_group('producer@example.com', 'data-producers')
+
+    response = client.post('/api/manifests/keys/ed25519:abc/revoke', json={'reason': 'x'})
+
+    assert response.status_code == 403

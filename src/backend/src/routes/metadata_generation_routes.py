@@ -110,8 +110,9 @@ def start_run(
             request=body,
             # The selection is checked with the caller's own UC access
             user_workspace_client=get_obo_workspace_client(request),
-            # Finished runs found on the way are ingested after the response
-            defer_ingest=manager.make_deferrer(background_tasks.add_task),
+            # Finished runs found on the way are ingested on the manager's executor:
+            # a refused start runs no background tasks, which would strand them
+            defer_ingest=manager.submit_ingest,
         )
         success = True
         details["run_id"] = run.id

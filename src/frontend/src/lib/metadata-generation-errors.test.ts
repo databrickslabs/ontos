@@ -20,6 +20,8 @@ const API_CODES = [
   'metadata_generation_overlapping_own_run',
   'metadata_generation_object_not_accessible',
   'metadata_generation_no_readable_tables',
+  'metadata_generation_too_many_tables',
+  'metadata_generation_selection_too_large',
   'metadata_generation_run_finished',
   'metadata_generation_run_ingesting',
   'metadata_generation_run_active',

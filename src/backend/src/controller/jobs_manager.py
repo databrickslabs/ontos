@@ -734,25 +734,30 @@ class JobsManager(ThreadBoundDb):
         
         run = self._client.jobs.run_now(**run_now_kwargs)
         run_id = int(run.run_id)
-        
+
         if self._notifications_manager:
-            # Get job name if not provided
-            if not job_name:
-                job = self._client.jobs.get(job_id=job_id)
-                job_name = job.settings.name if job.settings else f"Job {job_id}"
-            
-            # Create progress notification for admin users
-            notification_id = self._create_job_progress_notification(job_name, run_id)
-            self._running_jobs[run_id] = notification_id
-            
-            # Start monitoring thread
-            monitor_thread = threading.Thread(
-                target=self._monitor_job_progress,
-                args=(run_id, job_name, notification_id),
-                daemon=True
-            )
-            monitor_thread.start()
-        
+            # The job runs now: a failing progress notification must not hide its run id
+            # from the caller, which would leave the run untracked
+            try:
+                # Get job name if not provided
+                if not job_name:
+                    job = self._client.jobs.get(job_id=job_id)
+                    job_name = job.settings.name if job.settings else f"Job {job_id}"
+
+                # Create progress notification for admin users
+                notification_id = self._create_job_progress_notification(job_name, run_id)
+                self._running_jobs[run_id] = notification_id
+
+                # Start monitoring thread
+                monitor_thread = threading.Thread(
+                    target=self._monitor_job_progress,
+                    args=(run_id, job_name, notification_id),
+                    daemon=True
+                )
+                monitor_thread.start()
+            except Exception as e:
+                logger.warning("Job %s run %s started, but its progress notification failed: %s", job_id, run_id, e)
+
         return run_id
 
     def find_job_by_name(self, job_name: str) -> Optional[jobs.Job]:
@@ -1961,6 +1966,13 @@ class JobsManager(ThreadBoundDb):
                                         logger.error(f"Failed to fire success trigger for run {run.run_id}: {e}")
                                 else:
                                     logger.debug(f"Already notified about success of run {run.run_id}, skipping")
+
+                            # SKIPPED / INTERNAL_ERROR: no notification of their own. Mark them
+                            # once, as the TERMINATED branches do, so the run-terminated
+                            # handlers get each such run once instead of on every poll.
+                            elif (run.state.life_cycle_state in _FINAL_LIFE_CYCLE_STATES and
+                                  not job_run.notified_at):
+                                workflow_job_run_repo.mark_as_notified(db, run_id=run.run_id)
 
                         # Update last polled timestamp on installation (use latest run if available)
                         latest_run = next(iter(runs), None)

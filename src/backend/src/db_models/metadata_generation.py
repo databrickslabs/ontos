@@ -34,9 +34,9 @@ class MetadataGenerationRunDb(Base):
 
     # What the user picked: [{"type": "catalog|schema|table", "fqn": "..."}]
     selection = Column(JSON, nullable=False)
-    # The selection's tables (lower-case FQNs) the user could read when starting
-    # the run; the job runs as the app's service principal, so ingest keeps only
-    # the results for these
+    # The selection's tables the user could read when starting the run: the job
+    # gets exactly these, and ingest keeps only their results (compared
+    # case-insensitively)
     readable_tables = Column(JSON, nullable=True)
     # Run options: comment_style, model, allow_data, sample_size,
     # regenerate_existing, auto_submit
@@ -49,6 +49,8 @@ class MetadataGenerationRunDb(Base):
     suggestion_count = Column(Integer, nullable=False, default=0)
     # Failed attempts at loading the job's results; retried up to a limit
     ingest_attempts = Column(Integer, nullable=False, default=0)
+    # Token of the worker holding the ingest claim (status ingesting)
+    ingest_claim = Column(String, nullable=True)
     # Since when the Jobs API has kept failing to report this run's job
     status_unavailable_since = Column(DateTime(timezone=True), nullable=True)
 

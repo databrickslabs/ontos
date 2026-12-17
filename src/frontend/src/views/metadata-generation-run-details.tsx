@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Ban, Columns3, Layout, Table as TableIcon, Trash2 } from 'lucide-react';
@@ -78,8 +78,14 @@ export default function MetadataGenerationRunDetails() {
     setRun(res.data);
   }, [get, runId]);
 
+  // Only the latest suggestions request may set the list: an older one (another
+  // status filter) can finish after it
+  const suggestionsRequest = useRef(0);
+
   const fetchSuggestions = useCallback(async () => {
     if (!runId) return;
+    const request = ++suggestionsRequest.current;
+    const isLatest = () => request === suggestionsRequest.current;
     const status = statusFilter === 'all' ? '' : `&status=${statusFilter}`;
     // Page through: a large run has more suggestions than one page holds
     const all: DescriptionSuggestion[] = [];
@@ -87,6 +93,7 @@ export default function MetadataGenerationRunDetails() {
       const res = await get<SuggestionListResponse>(
         `/api/metadata-generation/runs/${runId}/suggestions?limit=${SUGGESTIONS_PAGE_SIZE}&skip=${all.length}${status}`,
       );
+      if (!isLatest()) return;
       if (res.error) {
         // Don't present a partial list as the whole run
         setSuggestions([]);

@@ -16,6 +16,11 @@ logger = get_logger(__name__)
 ACTIVE_RUN_STATUSES = ('pending', 'running', 'ingesting')
 
 
+def target_key(table_fqn: str, column_name: Optional[str]) -> tuple:
+    """A suggestion's object, compared case-insensitively (UC names are)."""
+    return (table_fqn or "").lower(), (column_name or "").lower() or None
+
+
 class MetadataGenerationRunsRepository:
 
     def get(self, db: Session, run_id: str) -> Optional[MetadataGenerationRunDb]:
@@ -54,15 +59,15 @@ class MetadataGenerationRunsRepository:
             .all()
         )
 
-    def list_active_for_user(self, db: Session, user_id: str) -> List[MetadataGenerationRunDb]:
-        """The user's active runs, oldest first (id breaks a tie in creation time)."""
+    def list_recently_cancelled(self, db: Session, *, since) -> List[MetadataGenerationRunDb]:
+        """Runs cancelled since ``since`` that had a job (it may still be stopping)."""
         return (
             db.query(MetadataGenerationRunDb)
             .filter(
-                MetadataGenerationRunDb.user_id == user_id,
-                MetadataGenerationRunDb.status.in_(ACTIVE_RUN_STATUSES),
+                MetadataGenerationRunDb.status == 'cancelled',
+                MetadataGenerationRunDb.job_run_id.isnot(None),
+                MetadataGenerationRunDb.completed_at >= since,
             )
-            .order_by(MetadataGenerationRunDb.created_at, MetadataGenerationRunDb.id)
             .all()
         )
 
@@ -146,7 +151,8 @@ class DescriptionSuggestionsRepository:
         if not targets:
             return 0
         superseded = 0
-        target_set = set(targets)
+        # UC names are case-insensitive: two runs may name one object differently
+        target_set = {target_key(*t) for t in targets}
         candidates = (
             db.query(DescriptionSuggestionDb)
             .join(MetadataGenerationRunDb, MetadataGenerationRunDb.id == DescriptionSuggestionDb.run_id)
@@ -155,12 +161,12 @@ class DescriptionSuggestionsRepository:
                 MetadataGenerationRunDb.created_at < run.created_at,
                 DescriptionSuggestionDb.status == 'pending',
                 DescriptionSuggestionDb.review_request_id.is_(None),
-                DescriptionSuggestionDb.table_fqn.in_({t[0] for t in targets}),
+                func.lower(DescriptionSuggestionDb.table_fqn).in_({t[0] for t in target_set}),
             )
             .all()
         )
         for sug in candidates:
-            if (sug.table_fqn, sug.column_name) in target_set:
+            if target_key(sug.table_fqn, sug.column_name) in target_set:
                 sug.status = 'superseded'
                 superseded += 1
         db.flush()
@@ -169,7 +175,7 @@ class DescriptionSuggestionsRepository:
     def targets_of_newer_runs(
         self, db: Session, *, run: MetadataGenerationRunDb, table_fqns: set
     ) -> set:
-        """``(table_fqn, column_name)`` that runs created after ``run`` already have suggestions for."""
+        """``target_key``s of the objects that runs created after ``run`` already have suggestions for."""
         if not table_fqns:
             return set()
         rows = (
@@ -178,11 +184,11 @@ class DescriptionSuggestionsRepository:
             .filter(
                 DescriptionSuggestionDb.run_id != run.id,
                 MetadataGenerationRunDb.created_at > run.created_at,
-                DescriptionSuggestionDb.table_fqn.in_(table_fqns),
+                func.lower(DescriptionSuggestionDb.table_fqn).in_({fqn.lower() for fqn in table_fqns}),
             )
             .all()
         )
-        return {(fqn, column) for fqn, column in rows}
+        return {target_key(fqn, column) for fqn, column in rows}
 
 
 metagen_runs_repo = MetadataGenerationRunsRepository()

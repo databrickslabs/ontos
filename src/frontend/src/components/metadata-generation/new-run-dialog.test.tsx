@@ -113,4 +113,20 @@ describe('NewRunDialog', () => {
     expect(await screen.findByText("You can't read main in Unity Catalog, or it doesn't exist.")).toBeInTheDocument();
     expect(onStarted).not.toHaveBeenCalled();
   });
+
+  it('encodes catalog and schema names from the node data, not by splitting the id', async () => {
+    const children: Record<string, unknown[]> = {
+      '/api/catalogs': [{ id: 'sales eu', name: 'sales eu', type: 'catalog', hasChildren: true }],
+      '/api/catalogs/sales%20eu/schemas': [{ id: 'sales eu.raw.v2', name: 'raw.v2', type: 'schema', hasChildren: true }],
+    };
+    api.get.mockReset().mockImplementation(async (url: string) => ({ data: children[url] ?? [] }));
+    renderDialog();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'expand sales eu' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'expand sales eu.raw.v2' }));
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/catalogs/sales%20eu/schemas/raw.v2/tables'));
+    expect(api.get).toHaveBeenCalledWith('/api/catalogs/sales%20eu/schemas/raw.v2/views');
+  });
 });
+

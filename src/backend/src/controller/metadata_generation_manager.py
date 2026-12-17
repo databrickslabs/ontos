@@ -13,6 +13,7 @@ See docs/decisions/metadata-generation-execution.md.
 
 import threading
 import time
+from uuid import uuid4
 from concurrent.futures import Executor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -33,6 +34,7 @@ from src.models.metadata_generation import (
 from src.repositories.metadata_generation_repository import (
     metagen_runs_repo,
     metagen_suggestions_repo,
+    target_key,
 )
 
 logger = get_logger(__name__)
@@ -43,6 +45,11 @@ RESULTS_TABLE = "metagen_results"
 RESULTS_PAGE_SIZE = 2000
 DEFAULT_MODEL = "databricks-claude-sonnet-4-6"
 MAX_ACTIVE_RUNS_PER_USER = 1
+# Tables one run may cover (PRD); the caller's tables are listed up to this many
+MAX_TABLES_PER_RUN = 500
+# The job gets the run's tables by name in one job parameter; kept well below the
+# Jobs API's parameter size limits
+MAX_TABLE_NAMES_CHARS = 10_000
 # An ingest claim older than this is treated as abandoned (e.g. the app restarted)
 STALE_INGEST_CLAIM = timedelta(minutes=15)
 # Loading a successful job's results is retried this often before the run fails
@@ -58,6 +65,10 @@ QUEUED_INGEST_TTL = STALE_INGEST_CLAIM
 
 # Jobs API life-cycle states after which a run will not change any more
 _TERMINAL_LIFE_CYCLE_STATES = {"TERMINATED", "SKIPPED", "INTERNAL_ERROR"}
+
+
+class _ClaimLost(Exception):
+    """This worker's ingest claim was taken over by another worker."""
 
 
 class MetadataGenerationError(CodedValueError):
@@ -129,6 +140,22 @@ class NoReadableTablesError(MetadataGenerationError):
     code = "metadata_generation_no_readable_tables"
 
 
+class TooManyTablesError(MetadataGenerationError):
+    """The selection covers more tables than one run may take."""
+
+    code = "metadata_generation_too_many_tables"
+
+
+class SelectionTooLargeError(MetadataGenerationError):
+    """The selection's table names don't fit the job's parameter."""
+
+    code = "metadata_generation_selection_too_large"
+
+
+class JobLaunchError(RuntimeError):
+    """Starting the Databricks job failed: a server error, never a client one."""
+
+
 class RunStateError(MetadataGenerationError):
     """The run's status doesn't allow the action (cancel, delete)."""
 
@@ -195,14 +222,15 @@ def _is_access_error(error: Exception) -> bool:
     return isinstance(error, (NotFound, PermissionDenied))
 
 
-def readable_tables(ws: Any, selection: List[Dict[str, str]]) -> List[str]:
-    """The selection's tables that ``ws`` (the caller's own client) can read, as lower-case FQNs.
+def readable_tables(ws: Any, selection: List[Dict[str, str]], *, limit: int = MAX_TABLES_PER_RUN) -> List[str]:
+    """The selection's tables that ``ws`` (the caller's own client) can read.
 
     The job runs as the app's service principal, which may read more than the
-    caller. A table must be readable by the caller; a catalog or schema stands
-    for the tables in it that UC lists for the caller (UC lists only objects the
-    caller has a privilege on). A selected object the caller can't see is
-    refused, named as the caller picked it.
+    caller, so it gets exactly these tables. A table must be readable by the
+    caller; a catalog or schema stands for the tables in it that UC lists for the
+    caller (UC lists only objects the caller has a privilege on). A selected
+    object the caller can't see is refused, named as the caller picked it.
+    Listing stops, and the selection is refused, past ``limit`` tables.
     """
     tables: List[str] = []
     seen: set = set()
@@ -211,7 +239,12 @@ def readable_tables(ws: Any, selection: List[Dict[str, str]]) -> List[str]:
         key = fqn.lower()
         if key not in seen:
             seen.add(key)
-            tables.append(key)
+            tables.append(fqn)
+            if len(tables) > limit:
+                raise TooManyTablesError(
+                    f"The selection covers more than {limit} tables. Pick fewer schemas or tables.",
+                    limit=limit,
+                )
 
     for item in selection:
         fqn = item["fqn"].strip()
@@ -233,6 +266,8 @@ def readable_tables(ws: Any, selection: List[Dict[str, str]]) -> List[str]:
                     for table in ws.tables.list(catalog_name=fqn, schema_name=schema.name):
                         if table.name:
                             add(f"{fqn}.{schema.name}.{table.name}")
+        except MetadataGenerationError:
+            raise
         except Exception as e:
             if _is_access_error(e):
                 raise ObjectNotAccessibleError(
@@ -304,6 +339,10 @@ class MetadataGenerationManager:
         with self._queued_lock:
             self._queued_ingests.pop(run_id, None)
 
+    def submit_ingest(self, run_id: str) -> None:
+        """Queue a run's ingest on the manager's executor (a ``defer_ingest`` callback)."""
+        self._submit_ingest(run_id)
+
     def sweep_active_runs(self, db: Session) -> None:
         """Poll-cycle hook: finish or retry active runs, ingesting off the poller thread."""
         self._refresh_active_runs(db, defer_ingest=self._submit_ingest)
@@ -346,8 +385,8 @@ class MetadataGenerationManager:
         """
         if not self._settings.LLM_ENABLED:
             raise LlmDisabledError("LLM features are turned off (LLM_ENABLED=false), so no descriptions can be generated.")
-        # Runs whose job succeeded and whose ingest was deferred: still active in
-        # the table, but done as far as the limit goes
+        # Runs whose job is done (ingest deferred or backing off): still active in
+        # the table, but no longer counted against the limit or the overlap check
         finished: Set[str] = set()
         active = self._refresh_active_runs(db, defer_ingest=defer_ingest, deferred=finished)
         if sum(1 for r in active if r.user_id == user_id) >= MAX_ACTIVE_RUNS_PER_USER:
@@ -356,7 +395,7 @@ class MetadataGenerationManager:
         table_names = selection_to_table_names(selection)
         if not self._jobs:
             raise JobsUnavailableError("Background jobs aren't available: the app has no workspace connection.")
-        self._check_no_overlapping_run(active, table_names, user_id=user_id)
+        self._check_no_overlapping_run(db, active, table_names, user_id=user_id)
 
         from src.repositories.workflow_installations_repository import workflow_installation_repo
         installation = workflow_installation_repo.get_by_workflow_id(db=db, workflow_id=WORKFLOW_ID)
@@ -366,9 +405,12 @@ class MetadataGenerationManager:
                 "Ask an administrator to enable it under Settings > Jobs."
             )
 
-        readable = readable_tables(user_workspace_client, selection)
+        readable = readable_tables(user_workspace_client, selection, limit=MAX_TABLES_PER_RUN)
         if not readable:
             raise NoReadableTablesError("The selection holds no table you can read in Unity Catalog.")
+        job_table_names = ",".join(readable)
+        if len(job_table_names) > MAX_TABLE_NAMES_CHARS:
+            raise SelectionTooLargeError("The selection names too many tables for one run. Pick fewer schemas or tables.")
 
         model = request.model or self._settings.LLM_ENDPOINT or DEFAULT_MODEL
         options = {
@@ -385,12 +427,14 @@ class MetadataGenerationManager:
             db, user_id=user_id, selection=selection, options=options, readable_tables=readable,
         )
         db.commit()
-        self._enforce_active_run_limit(db, run, finished=finished)
+        self._recheck_after_commit(db, run, table_names, finished=finished)
 
         output_catalog, output_schema = self._output_schema()
         job_params = {
             "ontos_run_id": run.id,
-            "table_names": ",".join(table_names),
+            # Exactly the caller's tables: the job, running as the app's service
+            # principal, must not describe (or send to the LLM) any other
+            "table_names": job_table_names,
             "output_catalog": output_catalog,
             "output_schema": output_schema,
             "model": model,
@@ -408,19 +452,50 @@ class MetadataGenerationManager:
             )
         except Exception as e:
             logger.error("Failed to launch metadata generation job for run %s: %s", run.id, e, exc_info=True)
-            run.status = GenerationRunStatus.FAILED.value
-            self._set_error(run, RUN_ERROR_JOB_LAUNCH_FAILED, "Failed to start the background job")
-            run.completed_at = _now()
-            db.commit()
-            raise
+            self._update_if_status(
+                db, run, (GenerationRunStatus.PENDING.value,),
+                status=GenerationRunStatus.FAILED.value,
+                error="Failed to start the background job", error_code=RUN_ERROR_JOB_LAUNCH_FAILED,
+                error_params=None, completed_at=_now(),
+            )
+            # Not a ValueError: the route answers a server error, not a 400 with SDK text
+            raise JobLaunchError("Failed to start the background job") from e
 
-        run.job_run_id = str(job_run_id)
-        run.status = GenerationRunStatus.RUNNING.value
-        run.started_at = _now()
-        self._set_progress(run, PROGRESS_GENERATING, "Generating descriptions")
+        started = self._update_if_status(
+            db, run, (GenerationRunStatus.PENDING.value,),
+            job_run_id=str(job_run_id),
+            status=GenerationRunStatus.RUNNING.value,
+            started_at=_now(),
+            progress_code=PROGRESS_GENERATING,
+            progress_message="Generating descriptions",
+        )
+        if not started:
+            # Cancelled while the job was launching: record the job and stop it
+            self._update_if_status(db, run, (GenerationRunStatus.CANCELLED.value,), job_run_id=str(job_run_id))
+            try:
+                self._jobs.cancel_run(int(job_run_id))
+            except Exception:
+                logger.warning("Failed to cancel job run %s of cancelled run %s", job_run_id, run.id, exc_info=True)
+        return run
+
+    def _update_if_status(
+        self, db: Session, run: MetadataGenerationRunDb, statuses: Tuple[str, ...], **values: Any,
+    ) -> bool:
+        """Set ``values`` on the run only while its stored status is one of ``statuses``.
+
+        One conditional UPDATE, so a change another session committed meanwhile (a
+        cancel, an ingest) is kept. Returns whether the run was updated; ``run`` is
+        read afresh either way.
+        """
+        values.setdefault("updated_at", _now())
+        updated = (
+            db.query(MetadataGenerationRunDb)
+            .filter(MetadataGenerationRunDb.id == run.id, MetadataGenerationRunDb.status.in_(statuses))
+            .update({getattr(MetadataGenerationRunDb, k): v for k, v in values.items()}, synchronize_session=False)
+        )
         db.commit()
         db.refresh(run)
-        return run
+        return updated == 1
 
     @staticmethod
     def _active_run_limit_error() -> ActiveRunLimitError:
@@ -429,23 +504,29 @@ class MetadataGenerationManager:
             limit=MAX_ACTIVE_RUNS_PER_USER,
         )
 
-    def _enforce_active_run_limit(
-        self, db: Session, run: MetadataGenerationRunDb, *, finished: Set[str] = frozenset(),
+    def _recheck_after_commit(
+        self, db: Session, run: MetadataGenerationRunDb, table_names: List[str], *, finished: Set[str],
     ) -> None:
-        """Drop the just committed ``run`` if it is past the user's active-run limit.
+        """Check the limit and the overlap again now that ``run`` is committed; drop it if either fails.
 
-        The check in ``start_run`` reads before this run exists, so two starts by
-        one user can both pass it. Each start counts again after committing its
-        run: the user's active runs in creation order (``finished`` ones left
-        out), and the ones past the limit are dropped. Whatever the interleaving,
-        the last start to count sees all of them, so at most the limit stay.
+        The checks in ``start_run`` read before this run exists, so two starts can
+        both pass them. Each start checks again after committing its run, against
+        every other active run: the one that checks second sees the first and
+        drops its own run. If both check after both commits, both are dropped,
+        never both kept.
         """
-        ranked = [r for r in metagen_runs_repo.list_active_for_user(db, run.user_id) if r.id not in finished]
-        position = next((i for i, other in enumerate(ranked) if other.id == run.id), None)
-        if position is not None and position >= MAX_ACTIVE_RUNS_PER_USER:
+        others = [
+            r for r in metagen_runs_repo.list_active(db)
+            if r.id != run.id and r.id not in finished
+        ]
+        try:
+            if sum(1 for r in others if r.user_id == run.user_id) >= MAX_ACTIVE_RUNS_PER_USER:
+                raise self._active_run_limit_error()
+            self._check_no_overlapping_run(db, others, table_names, user_id=run.user_id)
+        except MetadataGenerationError:
             metagen_runs_repo.delete(db, run)
             db.commit()
-            raise self._active_run_limit_error()
+            raise
 
     @staticmethod
     def _set_error(run: MetadataGenerationRunDb, code: str, message: str, **params: Any) -> None:
@@ -465,31 +546,52 @@ class MetadataGenerationManager:
         run.progress_code = code
 
     def _check_no_overlapping_run(
-        self, active: List[MetadataGenerationRunDb], table_names: List[str], *, user_id: str,
+        self, db: Session, active: List[MetadataGenerationRunDb], table_names: List[str], *, user_id: str,
     ) -> None:
-        """Reject a run whose objects an active run is already describing.
+        """Reject a run whose objects another run's job is still describing.
 
         dbxmetagen's log carries no run id, so the job attributes its rows by
         table and time; two concurrent runs over the same table could pick up
-        each other's output. Another user's run isn't named: its selection may
+        each other's output. That holds for the active runs and for cancelled
+        runs whose job the Jobs API doesn't report as ended yet (a cancel takes
+        effect asynchronously). Another user's run isn't named: its selection may
         hold objects the caller can't see.
         """
-        for other in active:
+        def overlap(other: MetadataGenerationRunDb) -> Optional[Tuple[str, str]]:
             for item in other.selection or []:
                 for name in table_names:
-                    if not selections_overlap(name, item.get("fqn", "")):
-                        continue
-                    if other.user_id == user_id:
-                        raise OwnOverlappingRunError(
-                            f"Your Generation Run over {item['fqn']} is already describing some of these objects. "
-                            "Wait for it to finish or cancel it.",
-                            fqn=item["fqn"],
-                        )
-                    raise OverlappingRunError(
-                        f"Another Generation Run is already describing some of the objects in {name}. "
-                        "Wait for it to finish, or pick other objects.",
-                        fqn=name,
-                    )
+                    if selections_overlap(name, item.get("fqn", "")):
+                        return name, item["fqn"]
+            return None
+
+        candidates = [(other, overlap(other)) for other in active]
+        cancelled = metagen_runs_repo.list_recently_cancelled(db, since=_now() - JOB_STATUS_GIVE_UP)
+        candidates += [
+            (other, hit) for other in cancelled
+            if (hit := overlap(other)) is not None and not self._job_confirmed_ended(other)
+        ]
+        for other, hit in candidates:
+            if hit is None:
+                continue
+            name, other_fqn = hit
+            if other.user_id == user_id:
+                raise OwnOverlappingRunError(
+                    f"Your Generation Run over {other_fqn} is already describing some of these objects. "
+                    "Wait for it to finish or cancel it.",
+                    fqn=other_fqn,
+                )
+            raise OverlappingRunError(
+                f"Another Generation Run is already describing some of the objects in {name}. "
+                "Wait for it to finish, or pick other objects.",
+                fqn=name,
+            )
+
+    def _job_confirmed_ended(self, run: MetadataGenerationRunDb) -> bool:
+        """Whether the run's job is known to have ended (a run without a job never wrote)."""
+        if not run.job_run_id:
+            return True
+        status = self._job_status(run)
+        return bool(status) and status.get("life_cycle_state") in _TERMINAL_LIFE_CYCLE_STATES
 
     def cancel_run(self, db: Session, run: MetadataGenerationRunDb) -> MetadataGenerationRunDb:
         """Cancel an active run.
@@ -507,8 +609,13 @@ class MetadataGenerationManager:
                 logger.warning("Cancelling job run %s of metadata generation run %s failed: %s", run.job_run_id, run.id, e)
                 db.refresh(run)
                 self._check_cancellable(run)
-                if not self._job_has_ended(run):
+                status = self._job_status(run)
+                if not status or status.get("life_cycle_state") not in _TERMINAL_LIFE_CYCLE_STATES:
                     raise
+                if status.get("result_state") == "SUCCESS":
+                    # Too late to cancel: the descriptions are generated, and the next
+                    # refresh loads them
+                    raise RunIngestingError("The job has finished and its results are being loaded") from e
         cancelled = (
             db.query(MetadataGenerationRunDb)
             .filter(
@@ -541,13 +648,15 @@ class MetadataGenerationManager:
         if run.status == GenerationRunStatus.INGESTING.value:
             raise RunIngestingError("The job has finished and its results are being loaded")
 
-    def _job_has_ended(self, run: MetadataGenerationRunDb) -> bool:
-        """Whether the Jobs API reports the run's job as ended (so a failed cancel is moot)."""
+    def _job_status(self, run: MetadataGenerationRunDb) -> Optional[Dict[str, Any]]:
+        """The Jobs API's state of the run's job, or None if it can't be read."""
+        if not self._jobs or not run.job_run_id:
+            return None
         try:
-            status = self._jobs.get_job_status(int(run.job_run_id))
+            return self._jobs.get_job_status(int(run.job_run_id))
         except Exception:
-            return False
-        return bool(status) and status.get("life_cycle_state") in _TERMINAL_LIFE_CYCLE_STATES
+            logger.warning("Failed to read the job status of metadata generation run %s", run.id, exc_info=True)
+            return None
 
     def delete_run(self, db: Session, run: MetadataGenerationRunDb) -> None:
         """Delete a finished run and its suggestions; its rows in ``metagen_results``
@@ -726,7 +835,16 @@ class MetadataGenerationManager:
             except Exception:
                 logger.warning("Failed to refresh metadata generation run %s", run.id, exc_info=True)
                 db.rollback()
-        return [r for r in metagen_runs_repo.list_active(db) if r.id not in deferred]
+        still_active = []
+        for r in metagen_runs_repo.list_active(db):
+            if r.id in deferred:
+                continue
+            if r.status == GenerationRunStatus.RUNNING.value and (r.ingest_attempts or 0) > 0:
+                # Its job succeeded (an ingest attempt failed and backs off): done writing
+                deferred.add(r.id)
+                continue
+            still_active.append(r)
+        return still_active
 
     def handle_job_terminated(self, db: Session, job_run_id: int, result_state: Optional[str]) -> None:
         """JobsManager poller callback for terminated ``metagen_generate`` runs."""
@@ -755,13 +873,16 @@ class MetadataGenerationManager:
     # ------------------------------------------------------------------
     # Ingest
     # ------------------------------------------------------------------
-    def _claim_for_ingest(self, db: Session, run: MetadataGenerationRunDb) -> bool:
-        """Atomically move the run to ``ingesting``; False if someone else holds it.
+    def _claim_for_ingest(self, db: Session, run: MetadataGenerationRunDb) -> Optional[str]:
+        """Atomically move the run to ``ingesting``; the claim's token, or None if someone else holds it.
 
         The run page's polling and the JobsManager poller can both finish the
-        same run from different sessions; only the claimant ingests.
+        same run from different sessions; only the claimant ingests. A claim
+        abandoned for ``STALE_INGEST_CLAIM`` can be taken over; the token tells
+        the worker that lost it apart from the one holding it now.
         """
         cutoff = _now() - STALE_INGEST_CLAIM
+        claim = str(uuid4())
         claimed = (
             db.query(MetadataGenerationRunDb)
             .filter(
@@ -779,6 +900,7 @@ class MetadataGenerationManager:
             .update(
                 {
                     MetadataGenerationRunDb.status: GenerationRunStatus.INGESTING.value,
+                    MetadataGenerationRunDb.ingest_claim: claim,
                     MetadataGenerationRunDb.progress_message: "Loading generated descriptions",
                     MetadataGenerationRunDb.progress_code: PROGRESS_LOADING,
                     MetadataGenerationRunDb.updated_at: _now(),
@@ -788,44 +910,77 @@ class MetadataGenerationManager:
         )
         db.commit()
         db.refresh(run)
-        return claimed == 1
+        return claim if claimed == 1 else None
+
+    def _holding(self, db: Session, run: MetadataGenerationRunDb, claim: str):
+        """The run's row, filtered to this worker still holding its ingest claim."""
+        return db.query(MetadataGenerationRunDb).filter(
+            MetadataGenerationRunDb.id == run.id,
+            MetadataGenerationRunDb.status == GenerationRunStatus.INGESTING.value,
+            MetadataGenerationRunDb.ingest_claim == claim,
+        )
 
     def ingest_results(self, db: Session, run: MetadataGenerationRunDb) -> int:
         """Load the job's rows from Delta into Description Suggestions.
 
         Idempotent: a completed run, or one another worker is ingesting, is
-        left alone; rows of an interrupted earlier attempt are replaced.
+        left alone; rows of an interrupted earlier attempt are replaced. A
+        worker whose claim was taken over writes nothing.
         """
-        if (
-            run.status == GenerationRunStatus.COMPLETED.value
-            or self._in_ingest_backoff(run)
-            or not self._claim_for_ingest(db, run)
-        ):
+        if run.status == GenerationRunStatus.COMPLETED.value or self._in_ingest_backoff(run):
+            return run.suggestion_count
+        claim = self._claim_for_ingest(db, run)
+        if claim is None:
             return run.suggestion_count
         try:
-            rows = self._fetch_results(run.id, on_page=lambda: self._heartbeat(db, run))
+            rows = self._fetch_results(run.id, on_page=lambda: self._heartbeat(db, run, claim))
             # A failure while storing rolls back only the half-written suggestions
             with db.begin_nested():
+                # Still ours? The UPDATE also locks the row until the commit, so a
+                # takeover waits and then finds the run completed
+                if self._holding(db, run, claim).update(
+                    {MetadataGenerationRunDb.updated_at: _now()}, synchronize_session=False,
+                ) != 1:
+                    raise _ClaimLost()
                 count = self._store_suggestions(db, run, rows)
             db.commit()
             logger.info("Ingested %d description suggestions for run %s", count, run.id)
             return count
+        except _ClaimLost:
+            db.rollback()
+            db.refresh(run)
+            logger.warning("Ingest of run %s lost its claim to another worker; its results are left to it", run.id)
+            return run.suggestion_count
         except Exception as e:
             logger.error("Failed to ingest metadata generation results for run %s: %s", run.id, e, exc_info=True)
             # Drop whatever the failed attempt left in the session (incl. a failed commit)
             db.rollback()
             db.refresh(run)
-            run.ingest_attempts = (run.ingest_attempts or 0) + 1
-            if run.ingest_attempts < MAX_INGEST_ATTEMPTS:
+            attempts = (run.ingest_attempts or 0) + 1
+            if attempts < MAX_INGEST_ATTEMPTS:
                 # The job succeeded and its rows stay in Delta: the next refresh retries
-                run.status = GenerationRunStatus.RUNNING.value
-                self._set_progress(run, PROGRESS_RETRYING_LOAD, "Retrying to load the generated descriptions")
+                values = {
+                    MetadataGenerationRunDb.status: GenerationRunStatus.RUNNING.value,
+                    MetadataGenerationRunDb.progress_code: PROGRESS_RETRYING_LOAD,
+                    MetadataGenerationRunDb.progress_message: "Retrying to load the generated descriptions",
+                }
             else:
-                run.status = GenerationRunStatus.FAILED.value
-                self._set_error(run, RUN_ERROR_RESULTS_UNREADABLE, "Failed to read the generated descriptions")
-                self._set_progress(run, None, None)
-                run.completed_at = _now()
+                values = {
+                    MetadataGenerationRunDb.status: GenerationRunStatus.FAILED.value,
+                    MetadataGenerationRunDb.error: "Failed to read the generated descriptions",
+                    MetadataGenerationRunDb.error_code: RUN_ERROR_RESULTS_UNREADABLE,
+                    MetadataGenerationRunDb.error_params: None,
+                    MetadataGenerationRunDb.progress_code: None,
+                    MetadataGenerationRunDb.progress_message: None,
+                    MetadataGenerationRunDb.completed_at: _now(),
+                }
+            values[MetadataGenerationRunDb.ingest_attempts] = attempts
+            values[MetadataGenerationRunDb.ingest_claim] = None
+            values[MetadataGenerationRunDb.updated_at] = _now()
+            # Only while the claim is ours: another worker may have taken it over and finished
+            self._holding(db, run, claim).update(values, synchronize_session=False)
             db.commit()
+            db.refresh(run)
             return 0
 
     def _store_suggestions(self, db: Session, run: MetadataGenerationRunDb, rows: List[Dict[str, Optional[str]]]) -> int:
@@ -836,7 +991,7 @@ class MetadataGenerationManager:
         # what the user could read when starting the run. Runs from before that
         # check have no list.
         if run.readable_tables is not None:
-            readable = set(run.readable_tables)
+            readable = {fqn.lower() for fqn in run.readable_tables}
             kept = [row for row in rows if (row.get("table_fqn") or "").lower() in readable]
             if len(kept) < len(rows):
                 logger.info(
@@ -862,7 +1017,7 @@ class MetadataGenerationManager:
             if base_text == proposed_text:
                 continue
             column_name = row.get("column_name") or None
-            outdated = (row["table_fqn"], column_name) in newer
+            outdated = target_key(row["table_fqn"], column_name) in newer
             db.add(DescriptionSuggestionDb(
                 run_id=run.id,
                 kind="description",
@@ -882,18 +1037,23 @@ class MetadataGenerationManager:
 
         run.suggestion_count = stored
         run.status = GenerationRunStatus.COMPLETED.value
+        run.ingest_claim = None
         self._set_progress(run, None, None)
         self._clear_error(run)
         run.completed_at = _now()
         db.flush()
         return stored
 
-    def _heartbeat(self, db: Session, run: MetadataGenerationRunDb) -> None:
-        """Keep a long ingest's claim (and queued marker) from looking abandoned."""
-        db.query(MetadataGenerationRunDb).filter(
+    def _heartbeat(self, db: Session, run: MetadataGenerationRunDb, claim: Optional[str] = None) -> None:
+        """Keep a long ingest's claim (and queued marker) from looking abandoned.
+
+        With ``claim``, only while this worker still holds it.
+        """
+        query = self._holding(db, run, claim) if claim else db.query(MetadataGenerationRunDb).filter(
             MetadataGenerationRunDb.id == run.id,
             MetadataGenerationRunDb.status == GenerationRunStatus.INGESTING.value,
-        ).update({MetadataGenerationRunDb.updated_at: _now()}, synchronize_session=False)
+        )
+        query.update({MetadataGenerationRunDb.updated_at: _now()}, synchronize_session=False)
         db.commit()
         with self._queued_lock:
             if run.id in self._queued_ingests:

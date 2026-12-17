@@ -102,7 +102,9 @@
     "metadata_generation_run_finished": "A execução já terminou.",
     "metadata_generation_run_ingesting": "O job terminou e seus resultados estão sendo carregados, então a execução não pode mais ser cancelada.",
     "metadata_generation_run_active": "Cancele a execução antes de excluí-la.",
-    "metadata_generation_run_in_review": "A execução tem sugestões em uma revisão aberta, então não pode ser excluída."
+    "metadata_generation_run_in_review": "A execução tem sugestões em uma revisão aberta, então não pode ser excluída.",
+    "metadata_generation_too_many_tables": "A seleção abrange mais de {{limit}} tabelas. Escolha menos esquemas ou tabelas.",
+    "metadata_generation_selection_too_large": "A seleção indica tabelas demais para uma execução. Escolha menos esquemas ou tabelas."
   },
   "runErrors": {
     "job_launch_failed": "Não foi possível iniciar o job em segundo plano.",

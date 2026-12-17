@@ -102,7 +102,9 @@
     "metadata_generation_run_finished": "The run has already finished.",
     "metadata_generation_run_ingesting": "The job has finished and its results are being loaded, so the run can't be cancelled any more.",
     "metadata_generation_run_active": "Cancel the run before deleting it.",
-    "metadata_generation_run_in_review": "The run has suggestions in an open review, so it can't be deleted."
+    "metadata_generation_run_in_review": "The run has suggestions in an open review, so it can't be deleted.",
+    "metadata_generation_too_many_tables": "The selection covers more than {{limit}} tables. Pick fewer schemas or tables.",
+    "metadata_generation_selection_too_large": "The selection names too many tables for one run. Pick fewer schemas or tables."
   },
   "runErrors": {
     "job_launch_failed": "Failed to start the background job.",

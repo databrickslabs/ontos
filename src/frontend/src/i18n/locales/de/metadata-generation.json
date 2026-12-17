@@ -102,7 +102,9 @@
     "metadata_generation_run_finished": "Der Lauf ist bereits beendet.",
     "metadata_generation_run_ingesting": "Der Job ist beendet und seine Ergebnisse werden geladen, daher kann der Lauf nicht mehr abgebrochen werden.",
     "metadata_generation_run_active": "Brechen Sie den Lauf ab, bevor Sie ihn löschen.",
-    "metadata_generation_run_in_review": "Der Lauf hat Vorschläge in einer offenen Prüfung und kann daher nicht gelöscht werden."
+    "metadata_generation_run_in_review": "Der Lauf hat Vorschläge in einer offenen Prüfung und kann daher nicht gelöscht werden.",
+    "metadata_generation_too_many_tables": "Die Auswahl umfasst mehr als {{limit}} Tabellen. Wählen Sie weniger Schemas oder Tabellen.",
+    "metadata_generation_selection_too_large": "Die Auswahl nennt zu viele Tabellen für einen Lauf. Wählen Sie weniger Schemas oder Tabellen."
   },
   "runErrors": {
     "job_launch_failed": "Der Hintergrundjob konnte nicht gestartet werden.",

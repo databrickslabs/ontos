@@ -195,7 +195,7 @@ async def test_get_run_defers_ingest_to_a_background_task():
     manager.ingest_results.assert_not_called()
 
 
-def test_start_run_defers_ingest_of_finished_runs_to_background():
+def test_start_run_hands_ingest_of_finished_runs_to_the_executor():
     manager = _manager()
 
     def start(db, *, user_id, request, user_workspace_client, defer_ingest):
@@ -206,8 +206,9 @@ def test_start_run_defers_ingest_of_finished_runs_to_background():
     background_tasks = MagicMock()
     body = StartRunRequest(selection=[SelectionItem(type="schema", fqn="main.sales")])
     routes.start_run(_request(manager), body, background_tasks, db=MagicMock(), audit_manager=MagicMock(), current_user=OWNER)
-    manager.make_deferrer.assert_called_once_with(background_tasks.add_task)
-    manager.make_deferrer.return_value.assert_called_once_with("finished-run")
+    # On the manager's executor: a refused start would never run background tasks
+    manager.submit_ingest.assert_called_once_with("finished-run")
+    background_tasks.add_task.assert_not_called()
 
 
 def test_start_run_checks_the_selection_with_the_callers_client(obo_client):

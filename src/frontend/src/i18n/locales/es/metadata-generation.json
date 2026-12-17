@@ -102,7 +102,9 @@
     "metadata_generation_run_finished": "La ejecución ya ha terminado.",
     "metadata_generation_run_ingesting": "El trabajo ha terminado y se están cargando sus resultados, así que la ejecución ya no se puede cancelar.",
     "metadata_generation_run_active": "Cancela la ejecución antes de eliminarla.",
-    "metadata_generation_run_in_review": "La ejecución tiene sugerencias en una revisión abierta, así que no se puede eliminar."
+    "metadata_generation_run_in_review": "La ejecución tiene sugerencias en una revisión abierta, así que no se puede eliminar.",
+    "metadata_generation_too_many_tables": "La selección abarca más de {{limit}} tablas. Elige menos esquemas o tablas.",
+    "metadata_generation_selection_too_large": "La selección nombra demasiadas tablas para una ejecución. Elige menos esquemas o tablas."
   },
   "runErrors": {
     "job_launch_failed": "No se pudo iniciar el trabajo en segundo plano.",

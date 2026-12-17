@@ -199,7 +199,8 @@ def test_start_run_launches_job_with_app_schema_and_default_model(db_session, in
     assert run.options["allow_data"] is False
     params = jobs.run_job.call_args.kwargs["job_parameters"]
     assert params["ontos_run_id"] == run.id
-    assert params["table_names"] == "main.sales"
+    # Exactly the caller's tables, not the schema the app's service principal would expand
+    assert params["table_names"] == "main.sales.order,main.sales.orders"
     assert params["output_catalog"] == "app_ontos"
     assert params["comment_style"] == "concise"
     assert params["allow_data"] == "false"
@@ -1087,7 +1088,7 @@ def test_long_ingest_heartbeats_after_each_page(db_session, installation, monkey
     run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
     beats = []
     real_heartbeat = manager._heartbeat
-    monkeypatch.setattr(manager, "_heartbeat", lambda db, r: (beats.append(r.status), real_heartbeat(db, r)))
+    monkeypatch.setattr(manager, "_heartbeat", lambda db, r, claim=None: (beats.append(r.status), real_heartbeat(db, r, claim)))
 
     assert manager.ingest_results(db_session, run) == 1
     assert beats == ["ingesting", "ingesting"]
@@ -1289,3 +1290,205 @@ def test_purge_results_failure_is_only_logged():
     ws = MagicMock()
     ws.statement_execution.execute_statement.side_effect = RuntimeError("warehouse down")
     _manager(ws=ws).purge_results("run-9")  # no exception
+
+
+# --- #1222 Isaac review --------------------------------------------------------
+
+def test_the_job_gets_only_the_callers_tables(db_session, installation):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    caller = FakeUserUC(["main.sales.orders"])  # the app's service principal also sees main.sales.payroll
+
+    manager.start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=_request())
+
+    assert jobs.run_job.call_args.kwargs["job_parameters"]["table_names"] == "main.sales.orders"
+
+
+def test_listing_stops_and_refuses_past_the_table_limit(db_session, installation, monkeypatch):
+    import src.controller.metadata_generation_manager as mgm
+
+    monkeypatch.setattr(mgm, "MAX_TABLES_PER_RUN", 3)
+    listed = []
+    caller = FakeUserUC([f"main.big.t{i}" for i in range(10)])
+    real_list = caller.tables.list
+    caller.tables = SimpleNamespace(
+        get=caller.tables.get,
+        list=lambda **kw: (listed.append(kw), real_list(**kw))[1],
+    )
+    jobs = _jobs()
+    big = StartRunRequest(selection=[SelectionItem(type="schema", fqn="main.big")])
+
+    with pytest.raises(ValueError) as exc_info:
+        _manager(jobs=jobs).start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=big)
+
+    assert _code(exc_info.value) == "metadata_generation_too_many_tables"
+    assert exc_info.value.params == {"limit": 3}
+    jobs.run_job.assert_not_called()
+
+
+def test_a_selection_whose_names_do_not_fit_the_job_parameter_is_refused(db_session, installation, monkeypatch):
+    import src.controller.metadata_generation_manager as mgm
+
+    monkeypatch.setattr(mgm, "MAX_TABLE_NAMES_CHARS", 20)
+    jobs = _jobs()
+    with pytest.raises(ValueError) as exc_info:
+        _manager(jobs=jobs).start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    assert _code(exc_info.value) == "metadata_generation_selection_too_large"
+    jobs.run_job.assert_not_called()
+
+
+def test_an_overlapping_run_committed_meanwhile_drops_the_later_start(db_session, installation, monkeypatch):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    first = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    # b's start read the active runs before a's run was committed
+    real_refresh = manager._refresh_active_runs
+    monkeypatch.setattr(
+        manager, "_refresh_active_runs",
+        lambda db, **kwargs: [r for r in real_refresh(db, **kwargs) if r.id != first.id],
+    )
+    overlapping = StartRunRequest(selection=[SelectionItem(type="table", fqn="main.sales.orders")])
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.start_run(db_session, user_workspace_client=USER_UC, user_id="b@x.com", request=overlapping)
+
+    assert _code(exc_info.value) == "metadata_generation_overlapping_run"
+    assert manager.list_runs(db_session, "b@x.com") == []
+    assert jobs.run_job.call_count == 1
+
+
+def test_a_cancel_during_the_launch_stays_and_stops_the_job(db_session, installation):
+    from src.db_models.metadata_generation import MetadataGenerationRunDb
+
+    jobs = _jobs(job_run_id=314)
+    manager = _manager(jobs=jobs)
+
+    def launch(**kwargs):
+        # The user cancels while run_now is in flight (the run has no job yet)
+        db_session.query(MetadataGenerationRunDb).filter_by(id=kwargs["job_parameters"]["ontos_run_id"]).update(
+            {"status": "cancelled"}, synchronize_session=False,
+        )
+        db_session.commit()
+        return 314
+
+    jobs.run_job.side_effect = launch
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+
+    assert (run.status, run.job_run_id) == ("cancelled", "314")
+    jobs.cancel_run.assert_called_once_with(314)
+
+
+def test_a_launch_failure_is_a_server_error_not_a_refusal(db_session, installation):
+    from src.controller.metadata_generation_manager import JobLaunchError
+
+    jobs = _jobs()
+    jobs.run_job.side_effect = ValueError("Invalid job_parameters: SDK text")
+    manager = _manager(jobs=jobs)
+    with pytest.raises(JobLaunchError) as exc_info:
+        manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    assert not isinstance(exc_info.value, ValueError)
+    assert manager.list_runs(db_session, "a@x.com")[0].error_code == "job_launch_failed"
+
+
+def test_a_cancelled_run_whose_job_still_runs_blocks_an_overlapping_start(db_session, installation):
+    jobs = _jobs(job_run_id=777)
+    manager = _manager(jobs=jobs)
+    old = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    manager.cancel_run(db_session, old)
+    jobs.get_job_status.return_value = {"life_cycle_state": "TERMINATING", "result_state": None}
+    overlapping = StartRunRequest(selection=[SelectionItem(type="table", fqn="main.sales.orders")])
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.start_run(db_session, user_workspace_client=USER_UC, user_id="b@x.com", request=overlapping)
+    assert _code(exc_info.value) == "metadata_generation_overlapping_run"
+
+    # Once the Jobs API reports the job ended, the objects are free
+    jobs.get_job_status.return_value = {"life_cycle_state": "TERMINATED", "result_state": "CANCELED"}
+    manager.start_run(db_session, user_workspace_client=USER_UC, user_id="b@x.com", request=overlapping)
+
+
+def test_a_late_cancel_keeps_a_job_that_succeeded(db_session, installation):
+    from databricks.sdk.errors import InvalidParameterValue
+
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    jobs.cancel_run.side_effect = InvalidParameterValue("Run 111 is already in a terminal state")
+    jobs.get_job_status.return_value = {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS"}
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.cancel_run(db_session, run)
+
+    assert _code(exc_info.value) == "metadata_generation_run_ingesting"
+    assert run.status == "running"  # the next refresh loads its results
+
+
+def _take_over_claim(db_session, run):
+    """Another worker takes the (stale) ingest claim over and completes the run."""
+    from src.db_models.metadata_generation import MetadataGenerationRunDb
+
+    db_session.query(MetadataGenerationRunDb).filter_by(id=run.id).update(
+        {"ingest_claim": "other-worker", "status": "completed", "suggestion_count": 7}, synchronize_session=False,
+    )
+    db_session.commit()
+
+
+def test_an_ingest_that_lost_its_claim_stores_nothing(db_session, installation, monkeypatch):
+    ws = _ws_returning([["table", "main.sales.orders", None, None, "Orders."]])
+    manager = _manager(ws=ws)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    real_fetch = manager._fetch_results
+    monkeypatch.setattr(manager, "_fetch_results", lambda run_id, **kw: (_take_over_claim(db_session, run), real_fetch(run_id, **kw))[1])
+
+    manager.ingest_results(db_session, run)
+
+    db_session.refresh(run)
+    assert (run.status, run.suggestion_count, run.ingest_claim) == ("completed", 7, "other-worker")
+    assert db_session.query(DescriptionSuggestionDb).filter_by(run_id=run.id).count() == 0
+
+
+def test_a_failed_ingest_does_not_overwrite_a_run_another_worker_completed(db_session, installation, monkeypatch):
+    manager = _manager(ws=_ws_returning([]))
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+
+    def fail(run_id, **kw):
+        _take_over_claim(db_session, run)
+        raise RuntimeError("warehouse timeout")
+
+    monkeypatch.setattr(manager, "_fetch_results", fail)
+    manager.ingest_results(db_session, run)
+
+    db_session.refresh(run)
+    assert (run.status, run.suggestion_count, run.ingest_attempts) == ("completed", 7, 0)
+
+
+def test_a_run_backing_off_its_ingest_does_not_count_against_the_limit(db_session, installation):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    first = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    # Its job succeeded; the first ingest attempt failed and backs off
+    first.ingest_attempts = 1
+    db_session.commit()
+
+    manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+
+    assert jobs.run_job.call_count == 2
+
+
+def test_supersession_compares_object_names_case_insensitively(db_session, installation):
+    from src.models.metadata_generation import SuggestionStatus
+
+    manager = _manager(ws=_ws_returning([["table", "main.sales.orders", None, None, "Older."]]))
+    older = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    manager.ingest_results(db_session, older)
+    _created_ago(db_session, older, 10)
+
+    manager._ws_factory = lambda: _ws_returning([["table", "MAIN.Sales.Orders", None, None, "Newer."]])
+    newer = manager.start_run(
+        db_session, user_workspace_client=FakeUserUC(["MAIN.Sales.Orders"]), user_id="a@x.com",
+        request=StartRunRequest(selection=[SelectionItem(type="table", fqn="MAIN.Sales.Orders")]),
+    )
+    manager.ingest_results(db_session, newer)
+
+    old_sug = db_session.query(DescriptionSuggestionDb).filter_by(run_id=older.id).one()
+    assert old_sug.status == SuggestionStatus.SUPERSEDED.value

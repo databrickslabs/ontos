@@ -102,7 +102,9 @@
     "metadata_generation_run_finished": "L'esecuzione è già terminata.",
     "metadata_generation_run_ingesting": "Il job è terminato e i suoi risultati sono in caricamento, quindi l'esecuzione non può più essere annullata.",
     "metadata_generation_run_active": "Annulla l'esecuzione prima di eliminarla.",
-    "metadata_generation_run_in_review": "L'esecuzione ha suggerimenti in una revisione aperta, quindi non può essere eliminata."
+    "metadata_generation_run_in_review": "L'esecuzione ha suggerimenti in una revisione aperta, quindi non può essere eliminata.",
+    "metadata_generation_too_many_tables": "La selezione comprende più di {{limit}} tabelle. Scegli meno schemi o tabelle.",
+    "metadata_generation_selection_too_large": "La selezione indica troppe tabelle per un'esecuzione. Scegli meno schemi o tabelle."
   },
   "runErrors": {
     "job_launch_failed": "Impossibile avviare il job in background.",

@@ -102,7 +102,9 @@
     "metadata_generation_run_finished": "L'exécution est déjà terminée.",
     "metadata_generation_run_ingesting": "La tâche est terminée et ses résultats sont en cours de chargement : l'exécution ne peut plus être annulée.",
     "metadata_generation_run_active": "Annulez l'exécution avant de la supprimer.",
-    "metadata_generation_run_in_review": "L'exécution a des suggestions dans une revue ouverte, elle ne peut donc pas être supprimée."
+    "metadata_generation_run_in_review": "L'exécution a des suggestions dans une revue ouverte, elle ne peut donc pas être supprimée.",
+    "metadata_generation_too_many_tables": "La sélection couvre plus de {{limit}} tables. Choisissez moins de schémas ou de tables.",
+    "metadata_generation_selection_too_large": "La sélection nomme trop de tables pour une exécution. Choisissez moins de schémas ou de tables."
   },
   "runErrors": {
     "job_launch_failed": "Impossible de démarrer la tâche d'arrière-plan.",

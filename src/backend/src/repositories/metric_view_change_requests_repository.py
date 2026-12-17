@@ -30,12 +30,17 @@ class MetricViewChangeRequestsRepository(
     def delivered_with_digest(
         self, db: Session, fqn: str, digest: str,
     ) -> Optional[MetricViewChangeRequestDb]:
-        """The latest delivered request of ``fqn`` proposing ``digest``, not yet read back."""
+        """The latest delivered request of ``fqn`` proposing ``digest``, not yet read back.
+
+        A request that failed after Direct applied its statement counts: it has
+        ``delivered_at``, which no other failure sets.
+        """
         return (
             db.query(self.model)
             .filter(
                 self.model.metric_view_fqn == fqn,
-                self.model.status == 'delivered',
+                self.model.status.in_(('delivered', 'failed')),
+                self.model.delivered_at.isnot(None),
                 self.model.proposed_digest == digest,
                 self.model.applied_at.is_(None),
             )

@@ -409,7 +409,7 @@ def app_ws(delivery):
     client.tables_by_name = {}
     client.applied = PROPOSED
 
-    def apply(warehouse_id, statement, wait_timeout):
+    def apply(warehouse_id, statement, wait_timeout, on_wait_timeout=None):
         client.tables_by_name[VIEW] = _table(client.applied)
         return SimpleNamespace(status=SimpleNamespace(state=SimpleNamespace(value='SUCCEEDED')))
 
@@ -638,6 +638,64 @@ class TestDecisionAndDelivery:
         assert row.error_code == 'metric_view_delivery_git_unavailable'
         assert row.error_params['applied_directly'] is True
         assert row.delivery_details['direct']['dry_run'] is False
+
+    def test_a_failure_after_direct_applied_still_adopts_the_baseline_without_drift(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        delivery.settings.DELIVERY_MODE_INDIRECT = True
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery_module._delivery_service.set_git_service(_FakeGit(cloned=False))
+        MetricViewBaselinesManager(db_session).check(
+            VIEW, parse_metric_view_definition(BASE), asset_id=asset.id)
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        baseline = db_session.query(MetricViewBaselineDb).one()
+        assert row.status == 'failed' and baseline.digest == row.proposed_digest
+        _, drift = MetricViewBaselinesManager(db_session).check(
+            VIEW, parse_metric_view_definition(PROPOSED), asset_id=asset.id)
+        assert drift.state == 'in_sync'
+
+    def test_a_statement_not_done_in_time_is_cancelled_and_failed(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        execute = app_ws.statement_execution.execute_statement
+        execute.side_effect = None
+        execute.return_value = SimpleNamespace(status=SimpleNamespace(
+            state=SimpleNamespace(value='CANCELED'), error=None))
+        app_ws.tables_by_name[VIEW] = _table(BASE)
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        assert execute.call_args.kwargs['on_wait_timeout'] == \
+            ExecuteStatementRequestOnWaitTimeout.CANCEL
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'failed' and 'applied_directly' not in row.error_params
+
+    def test_a_cancel_that_lost_the_race_to_completion_counts_as_applied(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        execute = app_ws.statement_execution.execute_statement
+        execute.side_effect = None
+        execute.return_value = SimpleNamespace(status=SimpleNamespace(
+            state=SimpleNamespace(value='CANCELED'), error=None))
+        app_ws.tables_by_name[VIEW] = _table(PROPOSED)
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'delivered'
+        assert row.delivery_details['direct']['read_back'] == 'matches'
 
     def test_direct_never_delivers_the_own_approval_of_the_requester(
         self, db_session, manager, asset, ws, review, delivery, app_ws

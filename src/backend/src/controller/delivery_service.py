@@ -705,9 +705,11 @@ class DeliveryService:
         if not warehouse_id:
             return failed('metric_view_delivery_no_warehouse',
                           'No SQL warehouse is configured for Direct delivery.')
+        from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
         try:
             statement = ws.statement_execution.execute_statement(
                 warehouse_id=warehouse_id, statement=ddl, wait_timeout='50s',
+                on_wait_timeout=ExecuteStatementRequestOnWaitTimeout.CANCEL,
             )
         except Exception:
             logger.error("Direct delivery of the metric view %s failed", fqn, exc_info=True)
@@ -717,8 +719,13 @@ class DeliveryService:
         state = getattr(status, 'state', None)
         state = getattr(state, 'value', state)
         if state != 'SUCCEEDED':
+            # A statement not done in time is cancelled, and a cancel can race with its
+            # completion: when the view already has the proposed definition it applied
             logger.error("Direct delivery of the metric view %s ended %s: %s", fqn, state,
                          getattr(getattr(status, 'error', None), 'message', None))
+            if self._has_definition(ws, fqn, payload.data.get('definition')):
+                return result(True, message="Applied", details={
+                    'dry_run': False, 'read_back_definition': payload.data['definition']})
             return failed('metric_view_delivery_statement_failed',
                           'The statement did not succeed.', state=str(state))
         read_back: Optional[str] = None
@@ -728,6 +735,26 @@ class DeliveryService:
             logger.warning("Could not read back the metric view %s", fqn, exc_info=True)
         return result(True, message="Applied",
                       details={'dry_run': False, 'read_back_definition': read_back})
+
+    @staticmethod
+    def _has_definition(ws: Any, fqn: str, definition: Optional[str]) -> bool:
+        """Whether the stored metric view already is ``definition`` (compared normalized)."""
+        if not definition:
+            return False
+        try:
+            from src.common.metric_view_normalization import (
+                definition_digest, normalize_metric_view,
+            )
+            from src.common.metric_views import parse_metric_view_definition
+            stored = parse_metric_view_definition(ws.tables.get(full_name=fqn).view_definition)
+            wanted = parse_metric_view_definition(definition)
+            return (stored is not None and wanted is not None
+                    and definition_digest(normalize_metric_view(stored))
+                    == definition_digest(normalize_metric_view(wanted)))
+        except Exception:
+            logger.warning("Could not check the metric view %s after its statement", fqn,
+                           exc_info=True)
+            return False
 
     def _apply_release(self, data: Dict[str, Any], dry_run: bool) -> Dict[str, Any]:
         """Apply a policy release item by item: revokes first, then grants.

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
 import { contractDomainErrorText } from '@/lib/contract-domain-error'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
@@ -299,6 +299,17 @@ export default function DataContractDetails() {
   // Only the first load shows the skeleton; a refetch (after linking or
   // creating a product) keeps the products already listed in place
   const linkedProductsFirstLoad = loadingProducts && linkedProducts.length === 0
+  // The contract the last linked-products request was for; a response for
+  // another contract (after switching in place) is dropped
+  const linkedProductsFor = useRef<string | undefined>(undefined)
+  // Another contract on the same page (e.g. from global search): drop the
+  // previous one's products during render, so its skeleton shows at once
+  const [productsContractId, setProductsContractId] = useState(contractId)
+  if (productsContractId !== contractId) {
+    setProductsContractId(contractId)
+    setLinkedProducts([])
+    setLoadingProducts(true)
+  }
   const [isCreateProductDialogOpen, setIsCreateProductDialogOpen] = useState(false)
 
   // Team import state
@@ -426,20 +437,23 @@ export default function DataContractDetails() {
       setLoadingProducts(false)
       return
     }
+    const forContract = contractId
+    linkedProductsFor.current = forContract
+    const isCurrent = () => linkedProductsFor.current === forContract
     setLoadingProducts(true)
     try {
-      const response = await fetch(`/api/data-products/by-contract/${contractId}`)
+      const response = await fetch(`/api/data-products/by-contract/${forContract}`)
       if (response.ok) {
         const data = await response.json()
-        setLinkedProducts(Array.isArray(data) ? data : [])
-      } else {
+        if (isCurrent()) setLinkedProducts(Array.isArray(data) ? data : [])
+      } else if (isCurrent()) {
         setLinkedProducts([])
       }
     } catch (e) {
       console.warn('Failed to fetch linked products:', e)
-      setLinkedProducts([])
+      if (isCurrent()) setLinkedProducts([])
     } finally {
-      setLoadingProducts(false)
+      if (isCurrent()) setLoadingProducts(false)
     }
   }
 

@@ -51,6 +51,7 @@ export function LoadingSkeleton({ children, label, className, contentClassName }
   // The status mounts empty and gets its text after mount: many screen readers
   // announce a live region when its content changes, not when it appears
   const [mounted, setMounted] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the update after mount is the point
   useEffect(() => setMounted(true), []);
   return (
     <div className={className} aria-busy="true">

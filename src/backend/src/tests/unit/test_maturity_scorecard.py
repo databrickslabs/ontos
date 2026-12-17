@@ -1,0 +1,219 @@
+"""The maturity scorecard of table and view assets (``controller/maturity_scorecard``)."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src.controller import maturity_scorecard as sc
+from src.db_models.assets import AssetDb, AssetTypeDb
+from src.db_models.business_owners import BusinessOwnerDb
+from src.db_models.business_roles import BusinessRoleDb
+from src.db_models.data_domains import DataDomain
+from src.db_models.domain_associations import EntityDomainAssociationDb
+from src.db_models.maturity import MaturitySnapshotDb
+from src.repositories.maturity_repository import maturity_repo
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+def _gates(*specs):
+    """specs: (level_order, name, passed[, required[, evaluated]])"""
+    out = []
+    for spec in specs:
+        order, name, passed = spec[:3]
+        gate = {"level_order": order, "level_name": f"L{order}", "policy_id": f"p-{name}",
+                "policy_name": name, "required": spec[3] if len(spec) > 3 else True,
+                "passed": passed}
+        if len(spec) > 4 and spec[4] is False:
+            gate["evaluated"] = False
+        out.append(gate)
+    return json.dumps(out)
+
+
+@pytest.fixture
+def env(db_session):
+    db = db_session
+    kinds = {n: AssetTypeDb(name=n, category="data") for n in ("Table", "View", "Dashboard")}
+    db.add_all(kinds.values())
+    maturity_repo.create(db, name="One", level_order=1, entity_type="Asset", color="blue")
+    maturity_repo.create(db, name="Two", level_order=2, entity_type="Asset")
+    db.flush()
+
+    def asset(name, location, kind="Table"):
+        row = AssetDb(name=name, asset_type_id=kinds[kind].id, platform="databricks",
+                      location=location, status="active")
+        db.add(row)
+        db.flush()
+        return row
+
+    def snap(row, order, *, gates=None, minutes_ago=0, total_levels=2, snap_id=None):
+        db.add(MaturitySnapshotDb(
+            id=snap_id or uuid.uuid4(), entity_type="Asset", entity_id=str(row.id),
+            achieved_level_order=order, achieved_level_name=None if order is None else f"L{order}",
+            total_levels=total_levels, gate_results_json=gates,
+            evaluated_at=NOW - timedelta(minutes=minutes_ago),
+        ))
+        db.flush()
+
+    return db, asset, snap
+
+
+def _by_order(card):
+    return {lv.level_order: lv.count for lv in card.levels}
+
+
+def test_counts_levels_below_first_and_never_evaluated_apart(env):
+    db, asset, snap = env
+    snap(asset("a", "cat.s1.a"), 2)
+    snap(asset("b", "cat.s1.b"), 1)
+    snap(asset("c", "cat.s1.c"), None)
+    asset("d", "cat.s1.d")  # never evaluated
+    snap(asset("e", "cat.s1.e"), None, total_levels=0)  # taken with no levels: not evaluated
+    asset("board", "cat.s1.board", kind="Dashboard")  # not a table or view
+
+    card = sc.build_scorecard(db, sc.normalize_filter())
+
+    assert (card.total, card.evaluated) == (5, 3)
+    assert (card.never_evaluated, card.below_first_level) == (2, 1)
+    assert card.at_or_above_first_level == 2
+    assert card.pct_at_or_above_first_level == 40.0
+    assert _by_order(card) == {1: 1, 2: 1}
+    assert [lv.name for lv in card.levels] == ["One", "Two"]
+
+
+def test_the_latest_snapshot_wins_and_a_tie_goes_to_the_highest_id(env):
+    db, asset, snap = env
+    older = asset("older", "cat.s1.older")
+    snap(older, 2, minutes_ago=10)
+    snap(older, None, minutes_ago=1)  # newer: no level
+    tie = asset("tie", "cat.s1.tie")
+    snap(tie, 1, snap_id=uuid.UUID(int=1))
+    snap(tie, 2, snap_id=uuid.UUID(int=2))  # same time, higher id
+
+    card = sc.build_scorecard(db, sc.normalize_filter())
+
+    assert (card.below_first_level, _by_order(card)) == (1, {1: 0, 2: 1})
+
+
+def test_groups_by_catalog_and_schema(env):
+    db, asset, snap = env
+    snap(asset("a", "Cat.s1.a"), 1)
+    snap(asset("b", "cat.s2.b"), None)
+    asset("c", "other.s1.c")
+    asset("nowhere", None)
+
+    by_catalog = {g.key: g for g in sc.build_scorecard(
+        db, sc.normalize_filter(), group_by="catalog").groups}
+    by_schema = {g.key: g for g in sc.build_scorecard(
+        db, sc.normalize_filter(), group_by="schema").groups}
+
+    assert set(by_catalog) == {"cat", "other", None}
+    assert (by_catalog["cat"].total, by_catalog["cat"].at_or_above_first_level) == (2, 1)
+    assert set(by_schema) == {"cat.s1", "cat.s2", "other.s1", None}
+    assert by_schema["cat.s2"].below_first_level == 1
+
+
+def test_an_asset_with_two_domains_counts_in_each_group_and_once_in_the_total(env):
+    db, asset, snap = env
+    finance = DataDomain(id="d-fin", name="Finance", created_by="t")
+    sales = DataDomain(id="d-sal", name="Sales", created_by="t")
+    db.add_all([finance, sales])
+    db.flush()
+    both = asset("both", "cat.s1.both")
+    snap(both, 1)
+    only = asset("only", "cat.s1.only")
+    asset("none", "cat.s1.none")
+    for row, dom in [(both, finance), (both, sales), (only, finance)]:
+        db.add(EntityDomainAssociationDb(domain_id=dom.id, entity_type="asset",
+                                         entity_id=str(row.id)))
+    db.flush()
+
+    card = sc.build_scorecard(db, sc.normalize_filter(), group_by="domain")
+
+    groups = {g.key: g for g in card.groups}
+    assert card.total == 3
+    assert (groups["d-fin"].total, groups["d-sal"].total, groups[None].total) == (2, 1, 1)
+    assert groups["d-fin"].label == "Finance"
+    filtered = sc.build_scorecard(db, sc.normalize_filter(domain="d-sal"))
+    assert filtered.total == 1
+
+
+def test_filters_by_catalog_schema_owner_and_type(env):
+    db, asset, snap = env
+    role = BusinessRoleDb(name=f"Owner-{uuid.uuid4().hex[:6]}")
+    db.add(role)
+    db.flush()
+    mine = asset("mine", "cat.s1.mine", kind="View")
+    asset("theirs", "cat.s2.theirs")
+    for row, email, active in [(mine, "me@x.com", True), (mine, "old@x.com", False)]:
+        db.add(BusinessOwnerDb(object_type="asset", object_id=str(row.id), role_id=role.id,
+                               user_email=email, is_active=active))
+    db.flush()
+
+    assert sc.build_scorecard(db, sc.normalize_filter(catalog="cat", schema_name="s2")).total == 1
+    assert sc.build_scorecard(db, sc.normalize_filter(owner="me@x.com")).total == 1
+    assert sc.build_scorecard(db, sc.normalize_filter(owner="old@x.com")).total == 0
+    assert sc.build_scorecard(db, sc.normalize_filter(asset_type="view")).total == 1
+
+
+def test_a_user_counts_only_the_assets_they_may_read(env):
+    db, asset, snap = env
+    visible = asset("visible", "cat.s1.v")
+    snap(visible, 1)
+    snap(asset("hidden", "cat.s1.h"), 1)
+
+    card = sc.build_scorecard(db, sc.normalize_filter(), restrict_ids={str(visible.id)})
+    nothing = sc.build_scorecard(db, sc.normalize_filter(), restrict_ids=set(),
+                                 group_by="catalog")
+
+    assert card.total == 1
+    assert (nothing.total, nothing.groups, nothing.top_failing_gates) == (0, [], [])
+    assert nothing.pct_at_or_above_first_level is None
+
+
+def test_top_failing_gates_count_only_the_next_levels_required_gates(env):
+    db, asset, snap = env
+    # Reached nothing: next level is 1. Fails "owner"; "tags" is optional.
+    for n in range(2):
+        snap(asset(f"n{n}", f"cat.s1.n{n}"), None, gates=_gates(
+            (1, "owner", False), (1, "tags", False, False), (2, "desc", False)))
+    # Reached 1: next level is 2; level 1's passed gate, level 2 "desc" fails.
+    snap(asset("r", "cat.s1.r"), 1, gates=_gates((1, "owner", True), (2, "desc", False)))
+    # Reached 1 and the table couldn't be read: "desc" not evaluated, neither failed nor passed.
+    snap(asset("u", "cat.s1.u"), 1,
+         gates=_gates((1, "owner", True), (2, "desc", False, True, False)))
+    # Reached the top level: nothing above.
+    snap(asset("top", "cat.s1.top"), 2, gates=_gates((1, "owner", True), (2, "desc", True)))
+
+    gates = sc.build_scorecard(db, sc.normalize_filter()).top_failing_gates
+
+    assert [(g.name, g.level_order, g.failing_assets, g.not_evaluated_assets)
+            for g in gates] == [("owner", 1, 2, 0), ("desc", 2, 1, 1)]
+
+
+def test_a_bad_filter_raises_a_coded_error(env):
+    db, _asset, _snap = env
+    with pytest.raises(sc.ScorecardParamError) as err:
+        sc.normalize_filter(schema_name="s1")
+    assert err.value.code == "maturity_scorecard_param_invalid"
+    with pytest.raises(sc.ScorecardParamError):
+        sc.normalize_filter(asset_type="dashboard")
+    with pytest.raises(sc.ScorecardParamError):
+        sc.validate_group_by("owner")
+
+
+def test_the_csv_has_one_row_per_group_and_guards_formulas(env):
+    db, asset, snap = env
+    snap(asset("a", "cat.s1.a"), 1)
+    asset("b", "=cmd.s1.b")
+
+    text = sc.breakdown_csv(sc.build_scorecard(db, sc.normalize_filter(), group_by="catalog"))
+
+    lines = text.strip().split("\r\n")
+    assert lines[0] == ("group_by,key,label,total,never_evaluated,below_first_level,One,Two,"
+                        "at_or_above_first_level,pct_at_or_above_first_level")
+    assert "catalog,cat,cat,1,0,0,1,0,1,100.0" in lines
+    assert any(line.startswith("catalog,'=cmd,") for line in lines)

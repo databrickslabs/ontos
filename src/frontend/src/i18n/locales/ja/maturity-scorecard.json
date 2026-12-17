@@ -1,0 +1,73 @@
+{
+  "title": "成熟度スコアカード",
+  "description": "保存済みの最新の評価に基づき、各成熟度レベルに到達しているテーブルとビューの数を表示します。このページを開いても評価は実行されません。",
+  "filters": {
+    "domain": "ドメイン",
+    "allDomains": "すべてのドメイン",
+    "catalog": "カタログ",
+    "schema": "スキーマ",
+    "assetType": "アセットタイプ",
+    "allTypes": "テーブルとビュー",
+    "types": {
+      "table": "テーブル",
+      "view": "ビュー",
+      "metric_view": "メトリクスビュー"
+    },
+    "apply": "適用",
+    "reset": "リセット",
+    "schemaNeedsCatalog": "スキーマにはカタログが必要です"
+  },
+  "groupBy": {
+    "label": "グループ化",
+    "domain": "ドメイン",
+    "catalog": "カタログ",
+    "schema": "スキーマ"
+  },
+  "summary": {
+    "total": "対象アセット",
+    "atOrAbove": "{{level}} 以上",
+    "atOrAboveFirst": "最初のレベル以上",
+    "evaluated": "評価済み",
+    "neverEvaluated": "未評価",
+    "belowFirst": "最初のレベル未満",
+    "ofTotal": "全 {{total}} 件中"
+  },
+  "distribution": {
+    "title": "レベル別の分布",
+    "neverEvaluated": "未評価",
+    "belowFirst": "最初のレベル未満"
+  },
+  "neverHint": "未評価のアセットは別に集計されます。設定で一括評価を実行して不足を補ってください。",
+  "neverHintLink": "成熟度レベルの設定を開く",
+  "breakdown": {
+    "title": "{{group}}別の内訳",
+    "group": "グループ",
+    "total": "アセット",
+    "never": "未評価",
+    "below": "最初のレベル未満",
+    "pct": "最初のレベル以上",
+    "noDomain": "ドメインなし",
+    "unknown": "場所不明",
+    "empty": "フィルターに一致するアセットはありません。",
+    "export": "CSV をエクスポート",
+    "showing": "{{total}} グループ中 {{shown}} 件を表示"
+  },
+  "gates": {
+    "title": "失敗の多いゲート",
+    "description": "次のレベルの必須ゲートのうち、最も多くのアセットで失敗しているもの。最初のものを修正すると最も多くのテーブルが先へ進めます。",
+    "gate": "ゲート",
+    "level": "レベル",
+    "failing": "失敗したアセット",
+    "notEvaluated": "未評価",
+    "empty": "この範囲に失敗しているゲートはありません。"
+  },
+  "states": {
+    "loading": "スコアカードを読み込み中...",
+    "error": "スコアカードを読み込めませんでした。",
+    "retry": "再試行",
+    "noLevels": "テーブルとビューの成熟度レベルはまだ定義されていません。"
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "フィルターのいずれかが無効です。"
+  }
+}

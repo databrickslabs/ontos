@@ -137,6 +137,10 @@
       "manualDesc": "Ontos benachrichtigt eine Person, die Änderung an anderer Stelle anzuwenden.",
       "active": "aktiv",
       "manageLink": "Der Bereitstellungsmodus wird pro Standort unter Einstellungen > Bereitstellung festgelegt"
+    },
+    "subnav": {
+      "suggestions": "Vorschläge",
+      "kpiConsistency": "KPI-Konsistenz"
     }
   },
   "mode": {

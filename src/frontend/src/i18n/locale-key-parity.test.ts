@@ -11,6 +11,9 @@ const FILES = import.meta.glob(
   './locales/*/{data-contracts,data-products,workflows,data-domains,database-schema,workflowDefaults}.json',
   { eager: true },
 ) as Record<string, { default: Messages }>;
+const KPI_FILES = import.meta.glob('./locales/*/kpi-consistency.json', {
+  eager: true,
+}) as Record<string, { default: Messages }>;
 const LIFECYCLE_FILES = import.meta.glob('./locales/*/lifecycle.json', {
   eager: true,
 }) as Record<string, { default: Messages }>;
@@ -29,7 +32,7 @@ function keys(messages: Messages, prefix = ''): string[] {
 }
 
 const byNamespace: Record<string, Record<string, Messages>> = {};
-for (const [path, module] of Object.entries({ ...FILES, ...LIFECYCLE_FILES })) {
+for (const [path, module] of Object.entries({ ...FILES, ...KPI_FILES, ...LIFECYCLE_FILES })) {
   const [, locale, file] = /\.\/locales\/([^/]+)\/([^/]+)\.json$/.exec(path)!;
   (byNamespace[file] ??= {})[locale] = module.default;
 }

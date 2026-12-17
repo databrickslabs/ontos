@@ -1,0 +1,80 @@
+{
+  "title": "Consistência de KPIs",
+  "description": "Medidas de metric views que calculam o mesmo KPI, ou o mesmo nome de forma diferente. Revise cada par e marque como distinto, vincule a um conceito canônico ou descontinue a duplicata.",
+  "lastRun": "Última detecção sobre {{measures}} medidas,",
+  "runDetection": "Executar detecção",
+  "linkedTo": "vinculada a {{concepts}}",
+  "definitionHidden": "Você não pode ler uma destas metric views no Unity Catalog, então as definições não são exibidas.",
+  "decidedBy": "{{action}} por {{user}}",
+  "noLongerDetected": "Este par não é mais detectado: uma definição mudou.",
+  "filter": {
+    "status": "Status",
+    "allStatuses": "Todos os status",
+    "verdict": "Veredito",
+    "allVerdicts": "Todos os vereditos",
+    "search": "Buscar medidas"
+  },
+  "status": {
+    "pending": "Pendente",
+    "distinct": "Distinto",
+    "dismissed": "Descartado",
+    "resolved": "Resolvido"
+  },
+  "action": {
+    "mark_distinct": "Marcar como distinto",
+    "dismiss": "Descartar",
+    "link_concept": "Vincular a conceito",
+    "deprecate": "Descontinuar duplicata",
+    "reopen": "Reabrir"
+  },
+  "reason": {
+    "environment_copy": "Cópia de ambiente",
+    "regional_variant": "Variante regional",
+    "intentional_variant": "Variante intencional",
+    "other": "Outro"
+  },
+  "batch": {
+    "label": "Revisão em lote",
+    "selected": "{{count}} selecionados",
+    "selectAll": "Selecionar todos",
+    "select": "Selecionar {{a}} e {{b}}"
+  },
+  "column": {
+    "verdict": "Veredito",
+    "measures": "Medidas",
+    "similarity": "Similaridade",
+    "status": "Status"
+  },
+  "empty": "Nenhum candidato. Execute a detecção para procurar medidas duplicadas ou conflitantes.",
+  "toggleDetails": "Mostrar detalhes",
+  "paging": "{{from}}-{{to}} de {{total}}",
+  "toast": {
+    "runDone": "Detecção concluída: {{count}} novos candidatos",
+    "runFailed": "A detecção falhou",
+    "decided": "{{count}} decididos",
+    "failed": "{{count}} não puderam ser decididos"
+  },
+  "dialog": {
+    "reasonRequired": "Motivo (obrigatório)",
+    "reasonOptional": "Motivo (opcional)",
+    "mark_distinct": {
+      "title": "Marcar {{count}} como distintos",
+      "description": "Eles ficam fora da lista até que uma definição mude.",
+      "confirm": "Marcar como distinto",
+      "reasonCode": "Por que são distintos?",
+      "reasonPlaceholder": "Escolha um motivo"
+    },
+    "link_concept": {
+      "title": "Vincular {{count}} a um conceito",
+      "description": "As duas medidas de cada par são vinculadas ao conceito canônico.",
+      "confirm": "Vincular",
+      "iri": "IRI do conceito canônico"
+    },
+    "deprecate": {
+      "title": "Descontinuar uma duplicata",
+      "description": "O ativo metric view é marcado como descontinuado.",
+      "confirm": "Descontinuar",
+      "target": "Qual metric view é a duplicata?"
+    }
+  }
+}

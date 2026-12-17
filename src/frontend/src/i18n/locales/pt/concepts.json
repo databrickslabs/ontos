@@ -120,6 +120,10 @@
       "manualDesc": "O Ontos notifica uma pessoa para aplicar a alteração em outro lugar.",
       "active": "ativo",
       "manageLink": "O modo de entrega é definido por site em Configurações, Entrega"
+    },
+    "subnav": {
+      "suggestions": "Sugestões",
+      "kpiConsistency": "Consistência de KPIs"
     }
   },
   "mode": {

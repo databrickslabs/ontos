@@ -464,7 +464,7 @@ class AccessPoliciesManager:
             if (row.policy_type, row.inherit_from, row.body) != indexed_before:
                 self._rebuild_index(db, row)
         elif kind == KIND_TARGET:
-            changes = target_fields(data, partial=True)
+            changes = target_fields(data, partial=True, current_system=row.system)
             if "key" in changes and changes["key"] != row.key and len(
                     repo_for(kind).get_family_versions(db, family_id=row.version_family_id)) > 1:
                 # Releases and the Grant Ledger reference the key: renaming it would orphan tracked grants.
@@ -957,6 +957,8 @@ class AccessPoliciesManager:
         elif kind == KIND_TARGET:
             out.update({f: getattr(row, f) for f in TARGET_FIELDS})
             adapter = targets_mod.get_adapter(row.system or "")
+            # Only allow-listed settings leave the server: rows saved before the allow-list may hold secrets.
+            out["connection"] = adapter.public_connection(row.connection or {}) if adapter else {}
             out["system_label"] = adapter.label if adapter else row.system
             out["capabilities"] = sorted(adapter.capabilities) if adapter else []
             cached = getattr(row, "_tracked_grants", None)  # set in bulk by list views
@@ -968,7 +970,7 @@ class AccessPoliciesManager:
         return out
 
 
-def target_fields(data: Dict[str, Any], *, partial: bool) -> Dict[str, Any]:
+def target_fields(data: Dict[str, Any], *, partial: bool, current_system: Optional[str] = None) -> Dict[str, Any]:
     """Validate + normalize the target fields present in ``data`` (all of them on create)."""
     out: Dict[str, Any] = {}
     if not partial or "key" in data:
@@ -981,6 +983,9 @@ def target_fields(data: Dict[str, Any], *, partial: bool) -> Dict[str, Any]:
         out["system"] = system
     if not partial or "connection" in data:
         out["connection"] = dict(data.get("connection") or {})
+        adapter = targets_mod.get_adapter(out.get("system", current_system) or "")
+        if adapter and (problems := adapter.connection_key_problems(out["connection"])):
+            raise AccessPolicyError("; ".join(problems))
     if not partial or "scope" in data:
         out["scope"] = targets_mod.normalize_scope(data.get("scope"))
     if not partial or "delivery_modes" in data:

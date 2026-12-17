@@ -136,6 +136,7 @@ class SnowflakeAdapter(TargetAdapter):
     asset_prefix = odrl.SNOWFLAKE_PREFIX
     capabilities = frozenset()  # no Direct apply / live read / ABAC yet
     implied_privileges = ("USAGE",)
+    connection_keys = frozenset({"user_names", "user_name_case", "views"})
 
     def scope_name(self, grant: uc.UCGrant) -> Optional[str]:
         # A membership in this target's own derived role belongs to this target.
@@ -245,7 +246,7 @@ class SnowflakeAdapter(TargetAdapter):
                        "(Snowflake applies only the schema-level ones there)")
 
     def validate_connection(self, connection: Dict[str, Any]) -> List[str]:
-        problems = []
+        problems = super().validate_connection(connection)
         names = connection.get("user_names")
         if names is not None and not (isinstance(names, dict) and all(
                 isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in names.items())):

@@ -184,6 +184,24 @@ def test_new_version_cannot_switch_the_system_of_tracked_grants(policies, rm, db
     assert target.status == "active" and v2.status != "active"
 
 
+def test_connection_refuses_keys_that_are_not_settings(policies, db_session: Session, snowflake_on):
+    for system in ("uc", "snowflake"):
+        with pytest.raises(AccessPolicyError) as e:
+            policies.create(db_session, KIND_TARGET, TargetCreate(
+                name=system, key=system, system=system, connection={"password": "SENSITIVE-MARKER"}), AUTHOR)
+        assert "password" in str(e.value) and "SENSITIVE-MARKER" not in str(e.value)
+
+
+def test_legacy_secret_connection_is_never_returned(policies, db_session: Session, snowflake_on):
+    target = _target(policies, db_session, "sf-prod", system="snowflake", activate=False,
+                     connection={"views": ["DB.S.V"]})
+    target.connection = {"password": "SENSITIVE-MARKER", "views": ["DB.S.V"]}  # saved before the allow-list
+    db_session.flush()
+    out = policies.to_read_dict(db_session, KIND_TARGET, target)
+    assert out["connection"] == {"views": ["DB.S.V"]}
+    assert "SENSITIVE-MARKER" not in repr(out)
+
+
 def test_key_is_fixed_once_versioned(policies, db_session: Session):
     target = _target(policies, db_session, "uc")
     v2 = policies.create_new_version(db_session, KIND_TARGET, target.id, "2.0.0", None, AUTHOR)

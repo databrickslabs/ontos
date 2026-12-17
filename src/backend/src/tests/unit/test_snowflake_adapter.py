@@ -133,7 +133,8 @@ def test_connection_settings_are_validated_and_malformed_ones_ignored():
     problems = SF.validate_connection({"user_names": ["A@X.com"], "user_name_case": "title", "views": "v"})
     assert len(problems) == 3
     assert sf.user_name_for({"user_names": ["oops"]})("a@x.com") == "a@x.com"  # never crashes a release
-    assert pt.get_adapter("uc").validate_connection({"anything": 1}) == []
+    uc_problems = pt.get_adapter("uc").validate_connection({"anything": 1})  # UC takes no settings: refused by name
+    assert len(uc_problems) == 1 and "anything" in uc_problems[0]
 
 
 def test_revocations_drop_membership_first():

@@ -49,7 +49,10 @@ def _publish(db, entity_type, entity_id, user='steward@example.com'):
         execution_id='x-1', workflow_id='w-1', workflow_name='Publication Request Review',
         step_results={},
     )
-    with patch('src.common.workflow_triggers.get_trigger_registry', return_value=MagicMock()):
+    registry = MagicMock()
+    # No before_publish gate blocks (#996): those are in test_before_publish_gate.py
+    registry.before_publish.return_value = (True, [])
+    with patch('src.common.workflow_triggers.get_trigger_registry', return_value=registry):
         return handler.execute(context)
 
 

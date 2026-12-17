@@ -163,7 +163,8 @@ def test_builder_has_the_asset_ontos_fields(db_session):
     assert d['properties']['tier'] == 'gold' and d['property_count'] == 3
     # One level of property access in rules: obj.prop_tier
     assert d['prop_tier'] == 'gold' and 'prop_retention days' not in d
-    assert d['business_term_count'] == 1 and d['has_business_terms']
+    # the semantic link (#970 concept) and the legacy hasTerm link each count once
+    assert d['business_term_count'] == 2 and d['has_business_terms']
     assert d['semantic_link_count'] == 1 and d['has_semantic_links']
     assert d['tag_count'] == 1 and d['has_tags']
     assert d['quality_check_count'] == 1 and d['has_quality_checks']

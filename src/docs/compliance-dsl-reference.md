@@ -163,8 +163,9 @@ MATCH (t:table) WHERE TAGGED_COLUMN_COUNT('pii') > 0 ASSERT HAS_TAG('contains_pi
 For Unity Catalog tables and views, in compliance runs. `key` is the column tag's key as Unity
 Catalog stores it, as for `HAS_TAG`; a tag without a value counts. See [Table and View Tags
 and Lineage](#table-and-view-tags-and-lineage) for where the column tags come from. Where they
-aren't read (other entity types, an asset's maturity gates), both functions give an evaluation
-error, so the rule fails (also under `!=` or `NOT`) instead of passing on tags nobody read.
+aren't read at all (other entity types), both functions give an evaluation error, so the rule
+fails (also under `!=` or `NOT`) instead of passing on tags nobody read. On an asset, a maturity
+gate that needs them is not evaluated while `MATURITY_UC_DATA_ENABLED` is off.
 
 `TAG(key)` is `null` on an entity without that tag, and `null != ''` is true: `ASSERT
 TAG('data_classification') != ''` passes every untagged entity, and an entity with the tag
@@ -604,6 +605,15 @@ and the one running are not waited for (reason `timed_out`):
 - `upstream_count` - Distinct tables this table was written from in the last 90 days, in
   `system.access.table_lineage`
 - `downstream_count` - Distinct tables written from this table in the last 90 days
+
+In an asset's maturity gates these fields are read the same way when `MATURITY_UC_DATA_ENABLED`
+is on (a deployment setting, off by default). A bulk run reads each catalog's chunk of up to 500
+assets once per field group (`tags`, `column_tags`, lineage); a single evaluation reads each group
+it needs at most once. With the setting off, a gate that needs `column_tags` or lineage is not
+evaluated (code `maturity_uc_data_disabled`), and `HAS_TAG` / `TAG` on an asset check its own
+tags only. With it on, `HAS_TAG` / `TAG` also check the table's tags, and the table's value wins
+on a name both have. A gate whose fields can't be read (no SQL warehouse, a failed statement) is
+not evaluated, with the code `maturity_uc_data_no_warehouse` or `maturity_uc_data_unavailable`.
 
 Lineage counts only events of the last 90 days and only table-to-table lineage (rows whose
 source or target is a path, a notebook or a dashboard are not counted); a table with no event

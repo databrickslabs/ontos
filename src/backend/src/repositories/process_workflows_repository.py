@@ -6,9 +6,9 @@ Provides CRUD operations for workflow definitions, steps, and executions.
 
 import json
 from datetime import timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select, update
 
 from src.common.timestamps import utc_now
 from src.db_models.process_workflows import (
@@ -119,8 +119,21 @@ class ProcessWorkflowRepository:
         entity_type: EntityType,
         scope_type: Optional[str] = None,
         scope_id: Optional[str] = None,
+        scopes: Optional[Dict[str, Set[str]]] = None,
     ) -> List[ProcessWorkflowDb]:
-        """Get active workflows matching a trigger event."""
+        """Get active workflows matching a trigger event.
+
+        ``scopes`` are the scopes the event's entity is in (``workflow_scope.resolve_entity_scopes``),
+        ``scope_type`` / ``scope_id`` one given explicitly. When either is given, a workflow scoped to
+        a domain, project or catalog matches only if the entity is in one of its ids (for a domain, the
+        domain or one of its descendants); an entity in none of them (e.g. with no domain) gets only
+        the unscoped workflows (#1118). With neither
+        (a "is there such a workflow" check, no entity), the scope isn't checked.
+        """
+        from src.common.workflow_scope import SCOPE_DOMAIN, merge_scopes, with_ancestor_domains, workflow_in_scope
+
+        event_scopes = merge_scopes(scopes, scope_type, scope_id)
+        expanded = []  # the ancestor walk, once, only when a candidate is scoped to a domain
         workflows = (
             db.query(ProcessWorkflowDb)
             .options(joinedload(ProcessWorkflowDb.steps))
@@ -142,15 +155,17 @@ class ProcessWorkflowRepository:
                 if entity_types and entity_type.value not in entity_types:
                     continue
                 
-                # Check scope if provided
-                if scope_type and scope_id:
+                # Check the scope when the event's is known
+                if event_scopes is not None:
                     scope_config = json.loads(wf.scope_config) if wf.scope_config else {}
-                    wf_scope_type = scope_config.get('type', 'all')
-                    
-                    if wf_scope_type != 'all':
-                        scope_ids = scope_config.get('ids', [])
-                        if wf_scope_type != scope_type or scope_id not in scope_ids:
-                            continue
+                    have = event_scopes
+                    if isinstance(scope_config, dict) and str(scope_config.get("type") or "").lower() == SCOPE_DOMAIN:
+                        # A domain scope covers its subtree: the entity's domains count with their ancestors.
+                        if not expanded:
+                            expanded.append(with_ancestor_domains(db, event_scopes))
+                        have = expanded[0]
+                    if not workflow_in_scope(scope_config, have):
+                        continue
                 
                 matching.append(wf)
             except (json.JSONDecodeError, TypeError):
@@ -448,6 +463,62 @@ class WorkflowExecutionRepository:
         db.commit()
         db.refresh(db_execution)
         return db_execution
+
+    def status_of(self, db: Session, execution_id: str) -> Optional[str]:
+        """The status stored for an execution, read afresh.
+
+        A column query, not ``db.get``: the session's copy of the row may be
+        stale after another session (an admin's cancel) changed it.
+        """
+        return db.execute(
+            select(WorkflowExecutionDb.status).where(WorkflowExecutionDb.id == execution_id)
+        ).scalar_one_or_none()
+
+    def update_status_if(
+        self,
+        db: Session,
+        execution_id: str,
+        *,
+        expected: str,
+        status: Optional[str] = None,
+        current_step_id: Optional[str] = None,
+        success_count: Optional[int] = None,
+        failure_count: Optional[int] = None,
+        error_message: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> bool:
+        """``update_status`` that only applies while the stored status is ``expected``.
+
+        One atomic ``UPDATE ... WHERE status = expected``, so a change another
+        session commits between the executor's check and this write (an admin's
+        cancel) is kept. Returns whether the row was updated.
+        """
+        values = {
+            'status': status,
+            'current_step_id': current_step_id,
+            'success_count': success_count,
+            'failure_count': failure_count,
+            'error_message': error_message,
+            'finished_at': finished_at,
+        }
+        values = {k: v for k, v in values.items() if v is not None}
+        if not values:
+            return False
+        result = db.execute(
+            update(WorkflowExecutionDb)
+            .where(
+                WorkflowExecutionDb.id == execution_id,
+                WorkflowExecutionDb.status == expected,
+            )
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        # Drop the session's copy of the row: it was changed outside the ORM
+        db_execution = db.get(WorkflowExecutionDb, execution_id)
+        if db_execution is not None:
+            db.refresh(db_execution)
+        return result.rowcount > 0
 
     def add_step_execution(
         self,

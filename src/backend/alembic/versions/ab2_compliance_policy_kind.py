@@ -1,7 +1,7 @@
 """Add compliance_policies.kind (general | maturity)
 
 Revision ID: ab2_compliance_policy_kind
-Revises: v111_merge_t2_outbox
+Revises: ab3_steward_compliance_rw
 Create Date: 2026-12-12
 
 Maturity checks (the gates of Maturity Levels) are compliance policies too, but
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'ab2_compliance_policy_kind'
-down_revision: Union[str, None] = 'v111_merge_t2_outbox'
+down_revision: Union[str, None] = 'ab3_steward_compliance_rw'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

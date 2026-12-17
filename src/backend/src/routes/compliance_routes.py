@@ -7,7 +7,9 @@ from fastapi import APIRouter, FastAPI, HTTPException, Depends, Body, Query, Req
 from starlette.concurrency import run_in_threadpool
 
 from src.common.api_errors import CodedValueError, UserTokenRequiredError
-from src.common.dependencies import DBSessionDep, AuditManagerDep, AuditCurrentUserDep
+from src.common.dependencies import (
+    DBSessionDep, AuditManagerDep, AuditCurrentUserDep, CurrentUserDep,
+)
 from src.common.features import FeatureAccessLevel
 from src.common.authorization import PermissionChecker, user_has_feature_level
 from src.common.manager_dependencies import get_auth_manager
@@ -20,7 +22,7 @@ from src.controller.compliance_manager import (
     ComplianceManager,
     SampleEntityNotFoundError,
     rule_changes_tags,
-    rule_sends_notifications,
+    rule_notify_targets,
     rule_uses_llm_check,
 )
 from src.models.compliance import (
@@ -38,6 +40,7 @@ from src.common.compliance_dsl import evaluate_rule_on_object as eval_dsl
 from src.common.compliance_entities import (
     APP_ENTITY_FEATURES, parse_entity_filter, validate_rule,
 )
+from src.common.notification_audience import NotifyAudience, audience_for_request, violation_text, violations as notify_violations
 from src.common.compliance_llm_check import (
     QUOTA_EXCEEDED, LlmCheckQuotaExceededError, seconds_to_next_utc_day,
 )
@@ -123,22 +126,59 @@ def require_tag_write_for_tag_actions(rule: Optional[str], auth_manager, current
         )
 
 
-def require_compliance_admin_for_notify(rule: Optional[str], auth_manager, current_user, request: Request) -> None:
-    """NOTIFY creates in-app notifications for any user, group or role, so saving or
-    running a rule that uses it needs admin access to compliance (Data Governance
-    Officers and Admins by default), not just write access.
+def require_notify_audience(db, rule: Optional[str], audience: NotifyAudience) -> None:
+    """NOTIFY may only name targets the rule's author may use (#1450): admins anyone; other
+    users themselves, the entity's owners, and the Notification Recipients their roles are
+    allowed. Refused with 400: the first violation's code, and every violation in ``violations``.
 
-    Scheduled runs have no acting user; they run rules saved by users who had
-    that access.
+    A run checks the same rule again, against its author, and fails a refused NOTIFY action.
     """
-    if rule_sends_notifications(rule) and not user_has_feature_level(
-        auth_manager, current_user, FEATURE_ID, FeatureAccessLevel.ADMIN, request
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="This policy sends notifications (NOTIFY); saving or running it "
-                   "requires admin access to compliance",
-        )
+    found = [v for recipients in rule_notify_targets(rule) for v in notify_violations(db, recipients, audience)]
+    if not found:
+        return
+    code, _target, params = found[0]
+    raise HTTPException(
+        status_code=400,
+        detail={
+            'code': code,
+            'message': violation_text(code, params),
+            'params': params,
+            'violations': [{'code': c, 'target': t, 'params': p} for c, t, p in found],
+        },
+    )
+
+
+def _author(current_user) -> tuple:
+    """The rule author recorded on a save: the user's email and groups now."""
+    return (current_user.email if current_user else None, list(current_user.groups or []) if current_user else [])
+
+
+# The fields a saved policy shows or sends: a NOTIFY policy's notifications title it by its
+# name, so any of these changing re-checks the NOTIFY targets against the editor (#1450)
+_POLICY_FIELDS = ('name', 'description', 'failure_message', 'rule', 'is_active', 'severity', 'category')
+
+
+# What the edit form sends for a column stored empty (NULL): '' for the texts, and its
+# defaults for the selects (compliance-policy-details.tsx)
+_FORM_DEFAULTS = {'category': 'general', 'severity': 'medium'}
+
+
+def _unchanged(field: str, stored, sent) -> bool:
+    """Whether the form's value ``sent`` is the stored value, an empty one shown as the form shows it."""
+    if stored == sent:
+        return True
+    if stored not in (None, ''):
+        return False
+    if sent in (None, ''):
+        return True
+    default = _FORM_DEFAULTS.get(field)
+    return default is not None and isinstance(sent, str) and sent.lower() == default
+
+
+def _policy_changed(existing, policy: CompliancePolicy) -> bool:
+    return not all(
+        _unchanged(field, getattr(existing, field), getattr(policy, field)) for field in _POLICY_FIELDS
+    )
 
 
 class LlmCheckAdminRequiredError(CodedValueError):
@@ -281,12 +321,16 @@ async def create_policy(
 ):
     warnings = _check_rule(policy.rule)
     require_tag_write_for_tag_actions(policy.rule, auth_manager, current_user, request)
-    require_compliance_admin_for_notify(policy.rule, auth_manager, current_user, request)
     require_compliance_admin_for_llm_check(policy.rule, auth_manager, current_user, request)
+    author = _author(current_user)
+    if rule_notify_targets(policy.rule):
+        audience = await audience_for_request(db, request, auth_manager, author[0], author[1])
+        require_notify_audience(db, policy.rule, audience)
     created = manager.create_policy(
         db, 
         policy, 
-        current_user=current_user.username if current_user else None
+        current_user=current_user.username if current_user else None,
+        author=author,
     )
     
     audit_manager.log_action(
@@ -331,18 +375,35 @@ async def update_policy(
     existing = manager.get_policy(db, policy_id)
     rule_changed = existing is None or existing.rule != policy.rule
     warnings = _check_rule(policy.rule) if rule_changed else []
+    author = _author(current_user)
+    changed = existing is None or _policy_changed(existing, policy)
+    # A change to a policy with NOTIFY (before or after the change) is checked against the editor,
+    # who becomes the recorded author. A rename alone counts: the name titles the notifications.
+    notify_involved = bool(rule_notify_targets(policy.rule)) or (
+        existing is not None and bool(rule_notify_targets(existing.rule)))
+    # An author only matters for NOTIFY, so the audience is resolved only for a policy with NOTIFY. It is
+    # also what lets an admin claim a NOTIFY policy saved before authors were recorded
+    unclaimed = existing is not None and existing.rule_author_email is None
+    audience = None
+    if notify_involved and (changed or unclaimed):
+        audience = await audience_for_request(db, request, auth_manager, author[0], author[1])
+    author_to_record = None
     if rule_changed:
         require_tag_write_for_tag_actions(policy.rule, auth_manager, current_user, request)
         require_compliance_admin_for_llm_check(policy.rule, auth_manager, current_user, request)
         refuse_llm_check_where_it_cannot_run(db, policy_id, policy.rule)
-    # The name is the title of the notifications NOTIFY sends: renaming is gated too
-    if rule_changed or existing.name != policy.name:
-        require_compliance_admin_for_notify(policy.rule, auth_manager, current_user, request)
+    if changed and notify_involved:
+        require_notify_audience(db, policy.rule, audience)
+        author_to_record = author
+    elif unclaimed and audience is not None and audience.is_admin:
+        # A policy saved before authors were recorded: an admin's save (nothing NOTIFY-related changed) claims it
+        author_to_record = author
     updated = manager.update_policy(
         db, 
         policy_id, 
         policy,
-        current_user=current_user.username if current_user else None
+        current_user=current_user.username if current_user else None,
+        author=author_to_record,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Policy not found")
@@ -455,7 +516,6 @@ async def run_policy(
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
     require_tag_write_for_tag_actions(policy.rule, auth_manager, current_user, request)
-    require_compliance_admin_for_notify(policy.rule, auth_manager, current_user, request)
     require_compliance_admin_for_llm_check(policy.rule, auth_manager, current_user, request)
     require_entity_read_for_llm_check(request, policy.rule, auth_manager, current_user)
 
@@ -484,9 +544,12 @@ async def run_policy(
         details={'policy_id': policy_id, 'policy_name': policy.name, 'run_id': run.id}
     )
     
-    counts = await run_in_threadpool(
-        manager.viewer_run_counts, db, [run], viewer_read_checks(request),
-    )
+    def _counts():
+        return manager.viewer_run_counts(
+            db, [run], viewer_read_checks(request, db, current_user, auth_manager),
+        )
+
+    counts = await run_in_threadpool(_counts)
     return _run_payload(run, counts[run.id])
 
 
@@ -513,17 +576,23 @@ async def list_runs(
     policy_id: str,
     request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
     policy = manager.get_policy(db, policy_id)
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
     runs = manager.list_runs(db, policy_id=policy_id, limit=50)
-    # Counts and scores over the results the viewer can read (their own token, one
-    # listing per schema for all the runs); off the event loop, as it lists UC
-    counts = await run_in_threadpool(
-        manager.viewer_run_counts, db, runs, viewer_read_checks(request),
-    )
+    # Counts and scores over the results the viewer can read (UC with their own
+    # token, one listing per schema for all the runs; app entities by their read
+    # rules); off the event loop, as it lists UC and resolves the viewer's permissions
+    def _counts():
+        return manager.viewer_run_counts(
+            db, runs, viewer_read_checks(request, db, current_user, auth_manager),
+        )
+
+    counts = await run_in_threadpool(_counts)
     return [_run_payload(r, counts[r.id]) for r in runs]
 
 
@@ -532,20 +601,24 @@ async def get_run_results(
     run_id: str,
     request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
     only_failed: Optional[bool] = Query(default=False),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=RESULTS_PAGE_SIZE, ge=1, le=RESULTS_PAGE_SIZE),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
 ):
     run = db.get(ComplianceRunDb, run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
-    # Only the Unity Catalog objects the viewer can read, with their own token
-    # (a run reads as its starter or as the app), paged after that filter; the
-    # run's counts and score too. Off the event loop, as it lists UC
-    checks = viewer_read_checks(request)
+    # Only the results the viewer can read, paged after that filter, and the run's
+    # counts and score over them: Unity Catalog objects with their own token (a run
+    # reads as its starter or as the app), app entities by the read rule of their
+    # by-id route (compliance admins see them all; #1528, #1639). Off the event
+    # loop, as it lists UC and resolves the viewer's permissions
 
     def _read():
+        checks = viewer_read_checks(request, db, current_user, auth_manager)
         page = manager.viewer_results_page(
             db, run_id=run_id, checks=checks, only_failed=bool(only_failed),
             offset=offset, limit=limit,
@@ -574,7 +647,7 @@ async def get_run_results(
         'total': total,
         'offset': offset,
         'limit': limit,
-        # Results on objects the viewer can't read: counted, not listed
+        # Results on objects or entities the viewer can't read: counted, not listed
         'hidden_count': hidden,
     }
 

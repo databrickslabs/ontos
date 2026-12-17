@@ -2,7 +2,7 @@ import json
 import uuid
 from uuid import uuid4
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set, Tuple
 import os
 from pathlib import Path
 
@@ -65,11 +65,13 @@ from sqlalchemy.orm import Session
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.ontology_type_names import canonical_type_name
-from src.models.import_results import BatchImportResult, ImportItemResult
+from src.models.import_results import BatchImportResult, ImportItemResult, UnparseableImportFile
 from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
 from src.common.lifecycle_status import check_status_unchanged
+from src.common.version_visibility import caller_identities, owns_draft
+
 from src.controller.lifecycle_service import lifecycle_service
 from src.models.data_contracts import (
     ColumnDefinition,
@@ -83,6 +85,9 @@ from src.models.data_contracts import (
     Security,
     DatasetLifecycle,
 )
+
+# ODCS version registry (supported versions + feature-capability gating)
+from src.common import odcs_versions
 
 # Import Search Interfaces
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
@@ -174,8 +179,14 @@ from src.common.api_errors import CodedValueError
 from src.common.odcs_api_version import (
     check_api_version_change, checked_api_version, normalized_api_version,
 )
+# What an admin's own deploy decision went past, as the audit entry and the change log
+# record it (``overridden``): the same value as for access requests
+from src.controller.access_grants_manager import OVERRIDE_SELF_APPROVAL
 
 logger = get_logger(__name__)
+
+# ``created_by`` stamps that name no user (a contract created without a caller)
+_SENTINEL_CREATORS = frozenset({"system"})
 
 # Warning code for a deploy decision sent with execute_deployment (see
 # handle_deploy_response)
@@ -189,6 +200,15 @@ class DeployRequestAlreadyDecidedError(CodedValueError):
 
     def __init__(self):
         super().__init__("This deployment request has already been decided.")
+
+
+class DeployRequestOwnRequestError(CodedValueError):
+    """A decision by the request's own requester, who may not waive separation of duties."""
+
+    code = 'deploy_request_own_request'
+
+    def __init__(self):
+        super().__init__("You can't decide your own deployment request.")
 
 
 class InvalidTagEntryError(CodedValueError):
@@ -207,6 +227,85 @@ class InvalidVersionFormatError(CodedValueError):
 
     def __init__(self, version: str, message: str):
         super().__init__(message, version=version)
+
+
+class ContractNotFoundError(CodedValueError):
+    """A contract id that doesn't exist (a 404 on the routes)."""
+
+    code = 'contract_not_found'
+
+    def __init__(self, contract_id: str):
+        super().__init__("Contract not found", contractId=contract_id)
+
+
+class OdcsVersionUnsupportedError(CodedValueError):
+    """An ODCS apiVersion Ontos doesn't read or write."""
+
+    code = 'odcs_version_unsupported'
+
+    def __init__(self, target_version: str, supported: List[str]):
+        super().__init__(
+            f"Unsupported ODCS apiVersion: {target_version}",
+            targetVersion=target_version, supported=', '.join(supported),
+        )
+
+
+class OdcsUpgradeNotNewerError(CodedValueError):
+    """An upgrade target that isn't newer than the contract's apiVersion."""
+
+    code = 'odcs_upgrade_not_newer'
+
+    def __init__(self, target_version: str, current_version: Optional[str], targets: List[str]):
+        valid = ', '.join(targets)
+        super().__init__(
+            f"{target_version} is not an upgrade from {current_version} "
+            f"(valid targets: {valid or 'none'})",
+            targetVersion=target_version, currentVersion=current_version or '',
+            validTargets=valid,
+        )
+
+
+class OdcsUpgradeVersionTakenError(CodedValueError):
+    """An upgrade's explicit new version that its version family already has."""
+
+    code = 'odcs_upgrade_version_taken'
+
+    def __init__(self, version: str):
+        super().__init__(f"Version {version} already exists for this contract", version=version)
+
+
+class OdcsUpgradeInvalidError(CodedValueError):
+    """An upgrade whose new draft wouldn't validate against the target's schema."""
+
+    code = 'odcs_upgrade_invalid'
+
+    def __init__(self, target_version: str, errors: List[str]):
+        super().__init__(
+            f"The contract upgraded to ODCS {target_version} doesn't validate against "
+            f"its schema ({len(errors)} errors). First: {errors[0]}",
+            targetVersion=target_version, count=len(errors), firstError=errors[0],
+        )
+
+
+def _note_unexported_features(item, document: Dict[str, Any], api_version: Optional[str]) -> None:
+    """Note on an imported contract's item the fields of a newer ODCS version
+    its document holds: Ontos keeps them, the export of its apiVersion doesn't."""
+    fields = odcs_versions.unexported_features({**document, 'apiVersion': api_version})
+    if not fields:
+        return
+    params = {'apiVersion': api_version, 'fields': ', '.join(fields),
+              'latestVersion': odcs_versions.LATEST_ODCS_VERSION}
+    message = (
+        f"Kept, but left out of its ODCS {api_version} export (fields of a newer version): "
+        f"{params['fields']}. Upgrade the contract to {params['latestVersion']} to export them."
+    )
+    if item.code:
+        item.notes = (item.notes or []) + [
+            {'code': 'odcs_fields_not_exported', 'params': params, 'message': message}
+        ]
+        item.message = f"{item.message} {message}" if item.message else message
+    else:
+        item.message, item.code, item.params = message, 'odcs_fields_not_exported', params
 
 
 def _is_draft_stage(db, group_id: Optional[str], key: Optional[str]) -> bool:
@@ -1138,6 +1237,64 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         return members_list
 
+    @staticmethod
+    def _build_context_dict(context_obj) -> Optional[Dict[str, Any]]:
+        """Serialize an ODCS v3.2.0 context ORM row to an ODCS dict, or None."""
+        if not context_obj:
+            return None
+
+        def _json_load(value):
+            if not value:
+                return None
+            try:
+                return json.loads(value)
+            except (json.JSONDecodeError, TypeError):
+                return None
+
+        result: Dict[str, Any] = {}
+        if getattr(context_obj, 'instructions', None):
+            result['instructions'] = context_obj.instructions
+
+        verified = []
+        for vs in (getattr(context_obj, 'verified_statements', None) or []):
+            item: Dict[str, Any] = {'question': vs.question}
+            if getattr(vs, 'stable_id', None):
+                item['id'] = vs.stable_id
+            if vs.answer is not None:
+                item['answer'] = vs.answer
+            tags = _json_load(vs.tags_json)
+            if tags:
+                item['tags'] = tags
+            ad = _json_load(vs.authoritative_definitions_json)
+            if ad:
+                item['authoritativeDefinitions'] = ad
+            cp = _json_load(vs.custom_properties_json)
+            if cp:
+                item['customProperties'] = cp
+            verified.append(item)
+        if verified:
+            result['verifiedStatements'] = verified
+
+        constraints = []
+        for c in (getattr(context_obj, 'constraints', None) or []):
+            item = {'constraint': c.constraint}
+            if getattr(c, 'stable_id', None):
+                item['id'] = c.stable_id
+            tags = _json_load(c.tags_json)
+            if tags:
+                item['tags'] = tags
+            ad = _json_load(c.authoritative_definitions_json)
+            if ad:
+                item['authoritativeDefinitions'] = ad
+            cp = _json_load(c.custom_properties_json)
+            if cp:
+                item['customProperties'] = cp
+            constraints.append(item)
+        if constraints:
+            result['constraints'] = constraints
+
+        return result or None
+
     def build_odcs_from_db(
         self, db_obj: DataContractDb, db_session=None, for_export: bool = False, *,
         all_relationship_ids: bool = False,
@@ -1146,7 +1303,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         options ODCS v3.1 doesn't define (``timezone`` on a date, ``customFormat``);
         the update path reads the stored values with it off, so a save keeps them.
         ``all_relationship_ids``: write a relationship's ``id`` whatever the ODCS
-        version (for an editor save, which completes its payload from this document)."""
+        version (for an editor save, which completes its payload from this document).
+
+        Version-aware: only fields valid for the contract's apiVersion are written, so a
+        v3.0.x/v3.1.0 contract round-trips without v3.2.0-only constructs (context,
+        vector/map, semanticType)."""
         odcs: Dict[str, Any] = {
             'id': db_obj.id,
             'kind': db_obj.kind or 'DataContract',
@@ -1318,6 +1479,26 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                                 prop_dict['examples'] = prop.examples
                         if prop.critical_data_element is not None:
                             prop_dict['criticalDataElement'] = prop.critical_data_element
+                        # ODCS v3.2.0 semanticType (column|measure|dimension), version-gated
+                        if getattr(prop, 'semantic_type', None) and odcs_versions.supports(
+                                'semantic_type', api_version):
+                            prop_dict['semanticType'] = prop.semantic_type
+                        # vector (RFC-0042) / map (RFC-0030) are v3.2.0 logicalTypes: an older
+                        # version gets the nearest older type, so the document still validates
+                        # (the vector/map options then travel as ontos.* custom properties)
+                        export_logical_type = prop.logical_type
+                        if export_logical_type in ('vector', 'map') and not odcs_versions.supports(
+                                export_logical_type, api_version):
+                            export_logical_type = (
+                                'string' if export_logical_type == 'vector' else 'object')
+                            prop_dict['logicalType'] = export_logical_type
+                        # An array of vectors or maps: its items get the older type too
+                        export_items_type = prop.items_logical_type
+                        if export_items_type in ('vector', 'map') and not odcs_versions.supports(
+                                export_items_type, api_version):
+                            export_items_type = (
+                                'string' if export_items_type == 'vector' else 'object')
+                        degraded = export_logical_type != prop.logical_type
                         option_props: List[Dict[str, Any]] = []
                         logical_type_options = None
                         if prop.logical_type_options_json:
@@ -1336,18 +1517,24 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         if nests_type_options(api_version):
                             # ODCS v3.x: logicalTypeOptions, items.logicalType and
                             # ontos.* custom properties (utils/odcs_type_options)
-                            if prop.items_logical_type:
-                                logical_type_options['itemType'] = prop.items_logical_type
+                            if export_items_type:
+                                logical_type_options['itemType'] = export_items_type
+                            if export_logical_type == 'map' and isinstance(
+                                    logical_type_options.get('map'), dict):
+                                # A map's key/value definition is the property's `map` (RFC-0030)
+                                prop_dict['map'] = logical_type_options.pop('map')
                             nested, item_type, option_props = split_type_options(
-                                prop.logical_type, logical_type_options, api_version)
+                                export_logical_type, logical_type_options, api_version)
                             if nested:
                                 prop_dict['logicalTypeOptions'] = nested
                             if item_type:
                                 prop_dict['items'] = {'logicalType': item_type}
                         else:  # older contracts: the options on the property, as before
-                            prop_dict.update(logical_type_options)
-                            if prop.items_logical_type:
-                                prop_dict['itemType'] = prop.items_logical_type
+                            # (not a vector's or map's: no such keys before v3.2.0)
+                            if not degraded:
+                                prop_dict.update(logical_type_options)
+                            if export_items_type:
+                                prop_dict['itemType'] = export_items_type
 
                         # Add missing ODCS property-level fields
 
@@ -1489,8 +1676,20 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         rels.append(rel_dict)
                     schema_dict['relationships'] = rels
 
+                # ODCS v3.2.0 schema-object-level context (version-gated)
+                if odcs_versions.supports('context', api_version):
+                    ctx_dict = self._build_context_dict(getattr(schema_obj, 'context', None))
+                    if ctx_dict:
+                        schema_dict['context'] = ctx_dict
+
                 schema.append(schema_dict)
             odcs['schema'] = schema
+
+        # ODCS v3.2.0 contract-level context (version-gated)
+        if odcs_versions.supports('context', api_version):
+            contract_ctx = self._build_context_dict(getattr(db_obj, 'context', None))
+            if contract_ctx:
+                odcs['context'] = contract_ctx
             
         # Build team (version-aware: Team object for v3.1.0+, plain array for v3.0.x)
         # Merge active Business Owners into the exported team array for YAML fidelity
@@ -1992,6 +2191,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         all_prop_custom_props = []
         all_obj_custom_props = []
         all_auth_defs = []
+        all_context_rows = []
         # Collect semantic link work to process after bulk insert
         schema_semantic_work = []
         prop_semantic_work = []
@@ -2106,7 +2306,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     critical_data_element=prop_dict.get('criticalDataElement', False),
                     logical_type_options_json=json.dumps(logical_type_options) if logical_type_options else None,
                     items_logical_type=prop_dict.get('itemType'),
-                    business_name=prop_dict.get('businessName')
+                    business_name=prop_dict.get('businessName'),
+                    semantic_type=prop_dict.get('semanticType') or prop_dict.get('semantic_type'),
                 )
                 all_properties.append(prop)
 
@@ -2168,6 +2369,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         custom_properties_json=json.dumps(rel_data['customProperties']) if rel_data.get('customProperties') else None,
                     ))
 
+            # Collect schema-object-level context (ODCS v3.2.0)
+            all_context_rows.extend(
+                self._build_context_rows(schema_dict.get('context'), 'schema_object', schema_obj_id)
+            )
+
         # Bulk add all schema objects, properties, and relationships in one flush
         db.add_all(all_schema_objs)
         db.add_all(all_properties)
@@ -2183,6 +2389,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.add_all(all_obj_custom_props)
         if all_auth_defs:
             db.add_all(all_auth_defs)
+        if all_context_rows:
+            db.add_all(all_context_rows)
         db.flush()
 
         # Process semantic links after bulk insert. ``semantic_manager`` /
@@ -2234,6 +2442,108 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 'url': item['url'], 'type': item['type'],
             }))
         return rows
+
+    @staticmethod
+    def _build_context_rows(context_payload, owner_kind: str, owner_id: str) -> list:
+        """Build ODCS v3.2.0 context ORM rows (context + verifiedStatements + constraints).
+
+        ``context_payload`` may be a shorthand string (stored as ``instructions``)
+        or an object with ``instructions``/``verifiedStatements``/``constraints``.
+        ``owner_kind`` is 'contract' or 'schema_object'. All ids are assigned in
+        Python so the returned rows can be bulk-added before a single flush.
+        Returns an empty list when there is nothing to persist.
+        """
+        from src.db_models.data_contracts import (
+            DataContractContextDb,
+            DataContractContextVerifiedStatementDb,
+            DataContractContextConstraintDb,
+        )
+        if context_payload is None:
+            return []
+
+        instructions = None
+        verified_statements = []
+        constraints = []
+        if isinstance(context_payload, str):
+            instructions = context_payload
+        elif isinstance(context_payload, dict):
+            instructions = context_payload.get('instructions')
+            verified_statements = (
+                context_payload.get('verifiedStatements')
+                or context_payload.get('verified_statements')
+                or []
+            )
+            constraints = context_payload.get('constraints') or []
+        else:
+            return []
+
+        # Skip a completely empty context object.
+        if not instructions and not verified_statements and not constraints:
+            return []
+
+        ctx_id = str(uuid4())
+        ctx = DataContractContextDb(
+            id=ctx_id,
+            instructions=instructions,
+            contract_id=owner_id if owner_kind == 'contract' else None,
+            schema_object_id=owner_id if owner_kind == 'schema_object' else None,
+        )
+        rows = [ctx]
+
+        def _json_or_none(value):
+            return json.dumps(value) if value else None
+
+        for idx, vs in enumerate(verified_statements or []):
+            if not isinstance(vs, dict) or not vs.get('question'):
+                continue
+            rows.append(DataContractContextVerifiedStatementDb(
+                id=str(uuid4()),
+                context_id=ctx_id,
+                stable_id=vs.get('id'),
+                question=vs.get('question'),
+                answer=vs.get('answer'),
+                position=idx,
+                tags_json=_json_or_none(vs.get('tags')),
+                authoritative_definitions_json=_json_or_none(
+                    vs.get('authoritativeDefinitions') or vs.get('authoritative_definitions')),
+                custom_properties_json=_json_or_none(
+                    vs.get('customProperties') or vs.get('custom_properties')),
+            ))
+        for idx, c in enumerate(constraints or []):
+            if not isinstance(c, dict) or not c.get('constraint'):
+                continue
+            rows.append(DataContractContextConstraintDb(
+                id=str(uuid4()),
+                context_id=ctx_id,
+                stable_id=c.get('id'),
+                constraint=c.get('constraint'),
+                position=idx,
+                tags_json=_json_or_none(c.get('tags')),
+                authoritative_definitions_json=_json_or_none(
+                    c.get('authoritativeDefinitions') or c.get('authoritative_definitions')),
+                custom_properties_json=_json_or_none(
+                    c.get('customProperties') or c.get('custom_properties')),
+            ))
+        return rows
+
+    @staticmethod
+    def _drop_schema_object_context(db, schema_object) -> None:
+        """Delete a schema object's ODCS v3.2.0 context through the ORM, so its
+        statements and constraints go too on any engine (a bulk delete of the
+        schema object leaves them where the FK doesn't cascade)."""
+        from src.db_models.data_contracts import DataContractContextDb
+        for stored_context in db.query(DataContractContextDb).filter(
+            DataContractContextDb.schema_object_id == schema_object.id
+        ).all():
+            db.delete(stored_context)
+        db.flush()
+
+    def _create_contract_context(self, db, contract_id: str, context_payload) -> None:
+        """Persist the contract-level ODCS v3.2.0 context block."""
+        rows = self._build_context_rows(context_payload, 'contract', contract_id)
+        if rows:
+            db.add_all(rows)
+            db.flush()
 
     @staticmethod
     def _build_quality_check_db(rule_data, object_id: str, property_id: Optional[str] = None) -> 'DataQualityCheckDb':
@@ -2972,7 +3282,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 project_id=project_id,  # Add project_id
                 kind=data_dict.get('kind', 'DataContract'),
                 # A dict caller (assistant tools) skips the create model: same check
-                api_version=checked_api_version(data_dict.get('apiVersion', 'v3.1.0')),
+                api_version=checked_api_version(
+                    data_dict.get('apiVersion', odcs_versions.DEFAULT_ODCS_VERSION)),
                 tenant=data_dict.get('tenant'),
                 data_product=data_dict.get('dataProduct'),
                 description_usage=description.get('usage'),
@@ -2995,6 +3306,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             if data_dict.get('contract_schema') or data_dict.get('schema'):
                 schema_data = data_dict.get('contract_schema') or data_dict.get('schema')
                 self._create_schema_objects(db, created.id, schema_data, current_user)
+
+            # Contract-level context (ODCS v3.2.0), e.g. from the wizard
+            if data_dict.get('context') is not None:
+                self._create_contract_context(db, created.id, data_dict['context'])
             
             # Create quality checks if provided
             if data_dict.get('qualityRules'):
@@ -3249,22 +3564,43 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             existing.physical_type = s_dict['physicalType']
                         if s_dict.get('description'):
                             existing.description = s_dict['description']
+                        if s_dict.get('context') is not None:
+                            # A sent context replaces the stored one; {} clears it
+                            self._drop_schema_object_context(db, existing)
+                            rows = self._build_context_rows(
+                                s_dict['context'], 'schema_object', existing.id)
+                            if rows:
+                                db.add_all(rows)
+                                db.flush()
                     else:
-                        # New schema or schema with updated properties → recreate
+                        # New schema or schema with updated properties → recreate.
+                        # Recreation cascade-deletes the schema-object context
+                        # (ODCS v3.2.0). Preserve it across the edit when the
+                        # payload doesn't carry its own context.
                         if name in existing_schemas:
                             custom_property_ids[name] = stable_ids_by_property(
                                 db, existing_schemas[name].id
                             )
                             if name in stored_objects:
                                 s_dict = keep_unsent_fields(s_dict, stored_objects[name])
+                            # Recreation cascade-deletes the schema-object context;
+                            # keep it when the payload doesn't carry one (None).
+                            # An empty one ({}: the user cleared it) clears it.
+                            existing = existing_schemas[name]
+                            if s_dict.get('context') is None and getattr(existing, 'context', None):
+                                preserved_ctx = self._build_context_dict(existing.context)
+                                if preserved_ctx:
+                                    s_dict['context'] = preserved_ctx
+                            self._drop_schema_object_context(db, existing)
                             db.query(SchemaObjectDb).filter(
-                                SchemaObjectDb.id == existing_schemas[name].id
+                                SchemaObjectDb.id == existing.id
                             ).delete()
                         schemas_to_create.append(s_dict)
 
                 # Remove schemas no longer in the payload
                 for name, existing in existing_schemas.items():
                     if name not in incoming_names:
+                        self._drop_schema_object_context(db, existing)
                         db.query(SchemaObjectDb).filter(
                             SchemaObjectDb.id == existing.id
                         ).delete()
@@ -3282,6 +3618,21 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         semantic_manager=semantic_manager, commit_links=False,
                     )
             
+            # Handle contract-level context (ODCS v3.2.0) if provided: replace-all.
+            # Only touched when the caller supplies `context`, so unrelated updates
+            # never disturb previously-saved context.
+            # An empty object (``{}``: the user cleared every field) stores none.
+            if 'context' in data_dict and data_dict.get('context') is not None:
+                from src.db_models.data_contracts import DataContractContextDb
+                # Through the ORM, so its statements and constraints go too on any
+                # engine (a bulk delete leaves them where the FK doesn't cascade)
+                for stored_context in db.query(DataContractContextDb).filter(
+                    DataContractContextDb.contract_id == contract_id
+                ).all():
+                    db.delete(stored_context)
+                db.flush()
+                self._create_contract_context(db, contract_id, data_dict.get('context'))
+
             # Handle quality rules if provided
             if data_dict.get('qualityRules') is not None:
                 # Get all schema objects for this contract
@@ -3490,6 +3841,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         db,
         contract_id: str,
         current_user: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
     ) -> bool:
         """
         Delete a contract from the database with change logging.
@@ -3514,10 +3866,20 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         
         contract_name = db_obj.name
 
+        # Its Git file name, read while the contract is there
+        delivery_snapshot = self._delivery_snapshot(db_obj)
+
         # Remove domain assignments, then perform deletion
         entity_domain_repo.remove_all_for_entity(db, entity_type="data_contract", entity_id=contract_id)
-        remove_entity_data(db, entity_type="data_contract", entity_id=contract_id)
+        removed = remove_entity_data(db, entity_type="data_contract", entity_id=contract_id, user=current_user)
         data_contract_repo.remove(db=db, id=contract_id)
+
+        # The file goes once the delete is committed
+        from src.controller.delivery_service import DeliveryChangeType
+        self._queue_delivery(
+            entity=delivery_snapshot, change_type=DeliveryChangeType.CONTRACT_DELETE,
+            user=current_user, db=db, background_tasks=background_tasks,
+        )
         
         # Log to change log for timeline
         try:
@@ -3531,6 +3893,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 details={
                     "name": contract_name,
                     "summary": f"Contract '{contract_name}' deleted" + (f" by {current_user}" if current_user else ""),
+                    "removed": removed,
                 },
             )
         except Exception as log_err:
@@ -3689,7 +4052,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # The ODCS spelling ('3.0.2' -> 'v3.0.2'). A value outside the ODCS versions is
             # refused (a failed import item with its code), as on every create path
             api_version_val = checked_api_version(
-                parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version') or 'v3.1.0'
+                parsed_odcs.get('apiVersion') or parsed_odcs.get('api_version')
+                or odcs_versions.DEFAULT_ODCS_VERSION
             )
             
             # Extract description fields
@@ -3859,6 +4223,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             auth_defs_data = parsed_odcs.get('authoritativeDefinitions', [])
             if isinstance(auth_defs_data, list) and auth_defs_data:
                 self._create_contract_authoritative_definitions(db, created.id, auth_defs_data)
+
+            # Create contract-level context if present (ODCS v3.2.0)
+            context_payload = parsed_odcs.get('context')
+            if context_payload:
+                self._create_contract_context(db, created.id, context_payload)
             
             # Create servers if present
             servers_data = parsed_odcs.get('servers', [])
@@ -3982,9 +4351,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         try:
             parsed = yaml.safe_load(file_content) if fmt == 'yaml' else json.loads(file_content)
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML: {e}")
+            raise UnparseableImportFile(f"Invalid YAML: {e}")
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON: {e}")
+            raise UnparseableImportFile(f"Invalid JSON: {e}")
 
         if isinstance(parsed, list):
             return [item for item in parsed]
@@ -4051,13 +4420,25 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     self.parse_uploaded_entities(content_text, filename, content_type),
                     None,
                 ))
-            except Exception as e:  # pragma: no cover - defensive; parse falls back to text
+            except Exception as e:  # a parser error, or a file type or shape the import refuses
                 parsed_files.append((filename, None, e))
         links = ImportLinks('data_contract')
         links.plan(self._import_replacement_entries(parsed_files))
         index = 0
         for filename, entities, parse_error in parsed_files:
-            if parse_error is not None:  # pragma: no cover - see above
+            if isinstance(parse_error, UnparseableImportFile):
+                # The parser's text stays in the log: it can't be translated
+                logger.warning(
+                    "Could not parse uploaded contract file %s: %s", filename, parse_error,
+                )
+                result.add(ImportItemResult(
+                    index=index, source_file=filename, status="failed",
+                    message="Could not parse file.", code="file_unparseable",
+                ))
+                index += 1
+                continue
+            if parse_error is not None:
+                # The app's own refusal (file type, top-level shape)
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message=f"Could not parse file: {parse_error}",
@@ -4069,6 +4450,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 result.add(ImportItemResult(
                     index=index, source_file=filename, status="failed",
                     message="File contained no contract entities",
+                    code="file_empty", params={"expectedKind": "DataContract"},
                 ))
                 index += 1
                 continue
@@ -4078,7 +4460,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if not isinstance(entity, dict):
                     result.add(ImportItemResult(
                         index=index, source_file=filename, status="failed",
-                        message="Entity is not an object/mapping",
+                        message="Entity is not an object/mapping", code="entity_not_mapping",
                     ))
                     index += 1
                     continue
@@ -4094,14 +4476,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             "(kind: DataProduct), not a Data Contract. "
                             "Import it from the Data Products page."
                         )
+                        skip_code = {"code": "wrong_entity_kind", "params": {"kind": "DataProduct"}}
                     else:
                         skip_msg = (
                             "Skipped: not a recognizable ODCS Data Contract "
                             "(expected kind: DataContract or a contract schema)."
                         )
+                        skip_code = {"code": "not_recognized", "params": {"expectedKind": "DataContract"}}
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="skipped", message=skip_msg,
+                        **skip_code,
                     ))
                     index += 1
                     continue
@@ -4119,13 +4504,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             entity_id=canon_source, name=entity.get('name'), status="skipped",
-                            message="already present (same id)",
+                            message="already present (same id)", code="duplicate_id",
                         ))
                     else:
                         result.add(ImportItemResult(
                             index=index, source_file=filename, source_id=source_id,
                             status="skipped",
                             message="Supplied id cannot be adopted (import toggles or an existing entity prevent it).",
+                            code="id_not_adoptable",
                         ))
                     index += 1
                     continue
@@ -4146,11 +4532,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         lifecycle_stage_group_id=group_id,
                         owner_restorer=owner_restorer,
                     )
-                    result.add(ImportItemResult(
+                    item = ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         entity_id=created.id, name=created.name, status="created",
                         **(status_note or {}),
-                    ))
+                    )
+                    _note_unexported_features(item, entity, created.api_version)
+                    result.add(item)
                 except ImportedLifecycleError as e:
                     # The app's own message, naming the lifecycle property
                     logger.warning(
@@ -4185,6 +4573,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         index=index, source_file=filename, source_id=source_id,
                         name=entity.get('name'), status="failed",
                         message="Could not import this contract. See server logs for details.",
+                        code="import_failed", params={"expectedKind": "DataContract"},
                     ))
                 index += 1
 
@@ -5042,17 +5431,28 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 db, contract, current_status, new_status, current_user, deprecation,
             )
         
+        was_personal_draft = self._is_personal_draft(contract)
         try:
             lifecycle_changes = apply_lifecycle_fields(
                 contract, 'data_contract', current_status, new_status, deprecation
             )
+            obj_in = {**(also_set or {}), "status": new_status, "updated_by": current_user}
+            if current_status == 'draft' and new_status != 'draft':
+                # A contract that leaves draft is no personal draft (#1372): its draft
+                # owner stamp goes in the same write as the status.
+                obj_in["draft_owner_id"] = None
             updated = data_contract_repo.update(
                 db=db,
                 db_obj=contract,
-                obj_in={**(also_set or {}), "status": new_status, "updated_by": current_user}
+                obj_in=obj_in,
             )
             db.commit()
             db.refresh(updated)
+            # A personal draft promoted by the move: delivered now (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                updated, was_personal_draft, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
 
             # Keep the search index in lockstep with the status mutation so
             # list_data_contracts / search_data_contracts can't return the stale
@@ -5635,6 +6035,24 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
     # Version Management Methods
     # ============================================================================
     
+    def _insert_cloned_context(self, db, ctx_data: Optional[Dict[str, Any]]) -> None:
+        """Insert a cloned context block (from ContractCloner) with its children."""
+        if not ctx_data:
+            return
+        from src.db_models.data_contracts import (
+            DataContractContextDb,
+            DataContractContextVerifiedStatementDb,
+            DataContractContextConstraintDb,
+        )
+        verified_statements = ctx_data.pop('verified_statements', [])
+        constraints = ctx_data.pop('constraints', [])
+        db.add(DataContractContextDb(**ctx_data))
+        db.flush()
+        for vs_data in verified_statements:
+            db.add(DataContractContextVerifiedStatementDb(**vs_data))
+        for c_data in constraints:
+            db.add(DataContractContextConstraintDb(**c_data))
+
     def clone_contract_for_new_version(
         self,
         db,
@@ -5642,7 +6060,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         new_version: str,
         change_summary: Optional[str] = None,
         current_user: Optional[str] = None,
-        as_personal_draft: bool = False
+        as_personal_draft: bool = False,
+        *,
+        api_version: Optional[str] = None,
+        commit: bool = True,
     ) -> DataContractDb:
         """Clone a contract to create a new version.
         
@@ -5658,6 +6079,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             change_summary: Optional summary of changes in this version
             current_user: Username creating the clone
             as_personal_draft: If True, creates a personal draft visible only to owner
+            api_version: The new version's ODCS apiVersion (default: the source's).
+            commit: False flushes the clone without committing (nor indexing it): the
+                caller finishes the transaction (an upgrade checks the copy first).
             
         Returns:
             The newly created contract database object
@@ -5674,7 +6098,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             DataContractAuthoritativeDefinitionDb,
             SchemaObjectDb, SchemaPropertyDb,
             SchemaObjectAuthoritativeDefinitionDb,
-            SchemaPropertyAuthoritativeDefinitionDb
+            SchemaPropertyAuthoritativeDefinitionDb,
+            SchemaObjectCustomPropertyDb, SchemaObjectRelationshipDb,
+            SchemaPropertyRelationshipDb, DataQualityCheckDb,
+            DataContractTeamMetadataDb, DataContractContextDb,
+            DataContractContextVerifiedStatementDb, DataContractContextConstraintDb,
         )
         
         # Validate semantic version format (allow -draft suffix for personal drafts)
@@ -5710,6 +6138,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             )
             cloned_data['lifecycle_stage_group_id'] = group_id
             cloned_data['status'] = initial_key
+            if api_version:
+                cloned_data['api_version'] = api_version
 
             # Set personal draft owner if cloning for editing
             if as_personal_draft:
@@ -5809,7 +6239,12 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 cloned_auth_defs = cloner.clone_authoritative_defs(source_contract.authoritative_defs, new_contract.id, 'contract')
                 for def_data in cloned_auth_defs:
                     db.add(DataContractAuthoritativeDefinitionDb(**def_data))
-            
+
+            # Contract-level context (ODCS v3.2.0)
+            if getattr(source_contract, 'context', None):
+                ctx_data = cloner.clone_contract_context(source_contract.context, new_contract.id)
+                self._insert_cloned_context(db, ctx_data)
+
             # Schemas with nested properties
             if source_contract.schema_objects:
                 cloned_schemas = cloner.clone_schema_objects(source_contract.schema_objects, new_contract.id)
@@ -5820,6 +6255,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     schema_custom_props = schema_data.pop('custom_properties', [])
                     quality_checks = schema_data.pop('quality_checks', [])
                     schema_relationships = schema_data.pop('relationships', [])
+                    schema_context = schema_data.pop('context', None)
                     
                     schema = SchemaObjectDb(id=schema_id, **schema_data)
                     db.add(schema)
@@ -5829,7 +6265,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     # Schema-level authoritative definitions
                     for auth_def_data in authoritative_defs:
                         db.add(SchemaObjectAuthoritativeDefinitionDb(**auth_def_data))
-                    
+
+                    # Schema-object-level context (ODCS v3.2.0)
+                    self._insert_cloned_context(db, schema_context)
+
                     # Properties
                     for prop_data in properties:
                         prop_id = prop_data.pop('id')
@@ -5844,7 +6283,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         
                         # Property-level authoritative definitions
                         for prop_auth_def_data in prop_auth_defs:
-                            from src.db_models.data_contracts import SchemaPropertyAuthoritativeDefinitionDb
                             db.add(SchemaPropertyAuthoritativeDefinitionDb(**prop_auth_def_data))
                         for rel_data in prop_relationships:
                             db.add(SchemaPropertyRelationshipDb(property_id=prop_id, **rel_data))
@@ -5854,7 +6292,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         db.add(DataQualityCheckDb(object_id=schema_id, **check_data))
                     for rel_data in schema_relationships:
                         db.add(SchemaObjectRelationshipDb(schema_object_id=schema_id, **rel_data))
-            
+
+            if not commit:
+                db.flush()
+                return new_contract
+
             db.commit()
             db.refresh(new_contract)
 
@@ -5870,13 +6312,154 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             logger.error(f"Error cloning contract for new version: {e}", exc_info=True)
             raise
 
+    @staticmethod
+    def _bump_semver(version: str, bump: str) -> str:
+        """Bump an X.Y.Z semver by 'major' | 'minor' | 'patch' (default minor)."""
+        import re
+        m = re.match(r'^(\d+)\.(\d+)\.(\d+)', version or '')
+        major, minor, patch = (
+            (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else (1, 0, 0))
+        if bump == 'major':
+            return f"{major + 1}.0.0"
+        if bump == 'patch':
+            return f"{major}.{minor}.{patch + 1}"
+        # default: minor
+        return f"{major}.{minor + 1}.0"
+
+    def upgrade_contract_version(
+        self,
+        db,
+        contract_id: str,
+        target_api_version: str,
+        change_summary: Optional[str] = None,
+        current_user: Optional[str] = None,
+        version_bump: str = 'minor',
+        new_version: Optional[str] = None,
+    ) -> DataContractDb:
+        """Upgrade a contract to a newer ODCS apiVersion as a NEW draft version.
+
+        Reuses the existing versioning machinery: clones the source (same
+        version_family_id, parent_contract_id = source, first stage) on the new
+        apiVersion. Library rules with a v3.0.x name are stored as the new
+        version's metrics (``nullCheck`` -> ``nullValues`` ...); nothing else
+        changes. The upgrade is refused, with nothing stored, when the new draft
+        doesn't export as a valid document of the target version. It is one
+        commit, and the new draft follows the usual review lifecycle.
+
+        Args:
+            target_api_version: apiVersion to upgrade to (must be supported and
+                strictly newer than the source's current apiVersion).
+            version_bump: semver bump when ``new_version`` is not supplied.
+            new_version: explicit new semantic version (overrides ``version_bump``).
+
+        Raises:
+            ContractNotFoundError: no contract has ``contract_id``.
+            OdcsVersionUnsupportedError / OdcsUpgradeNotNewerError: a target
+                Ontos doesn't support, or one that isn't newer.
+            OdcsUpgradeInvalidError: the new draft fails the target's schema.
+            OdcsUpgradeVersionTakenError: ``new_version`` exists in the family.
+            InvalidVersionFormatError: ``new_version`` isn't X.Y.Z.
+        """
+        source = data_contract_repo.get(db, id=contract_id)
+        if not source:
+            raise ContractNotFoundError(contract_id)
+
+        # The ODCS spelling ('3.2.0' and 'V3.2.0' are v3.2.0)
+        spelled = (target_api_version or '').strip().lower()
+        if spelled[:1].isdigit():
+            spelled = f"v{spelled}"
+        if spelled in odcs_versions.SUPPORTED_ODCS_VERSIONS:
+            target_api_version = spelled
+
+        if not odcs_versions.is_supported(target_api_version):
+            raise OdcsVersionUnsupportedError(
+                target_api_version, list(odcs_versions.SUPPORTED_ODCS_VERSIONS))
+
+        valid_targets = odcs_versions.upgrade_targets(source.api_version)
+        if target_api_version not in valid_targets:
+            raise OdcsUpgradeNotNewerError(target_api_version, source.api_version, valid_targets)
+
+        resolved_version = new_version or self._bump_semver(source.version, version_bump)
+
+        # Avoid collision with an existing version in the same family (e.g. the
+        # family already has the computed minor bump). Bump the patch until free.
+        family_id = source.version_family_id or source.id
+        existing_versions = {
+            v for (v,) in db.query(DataContractDb.version).filter(
+                DataContractDb.version_family_id == family_id
+            ).all()
+        }
+        if new_version and new_version in existing_versions:
+            # A version the user asked for is never changed behind their back
+            raise OdcsUpgradeVersionTakenError(new_version)
+        while resolved_version in existing_versions:
+            resolved_version = self._bump_semver(resolved_version, 'patch')
+
+        summary = change_summary or f"Upgrade ODCS {source.api_version} -> {target_api_version}"
+
+        # One transaction: the clone (all nested entities) on the new apiVersion,
+        # its library rules renamed to the new version's metrics, and the check
+        # that it exports as a valid document of that version. Nothing is stored
+        # when the check fails.
+        try:
+            new_contract = self.clone_contract_for_new_version(
+                db=db,
+                contract_id=contract_id,
+                new_version=resolved_version,
+                change_summary=summary,
+                current_user=current_user,
+                api_version=target_api_version,
+                commit=False,
+            )
+            new_contract.updated_by = current_user
+            self._rename_legacy_library_rules(db, new_contract.id, target_api_version)
+            db.flush()
+            db.expire(new_contract)
+
+            from src.common.odcs_validation import get_odcs_validation_errors
+            exported = self.build_odcs_from_db(new_contract, db, for_export=True)
+            errors = get_odcs_validation_errors(exported, api_version=target_api_version)
+            if errors:
+                raise OdcsUpgradeInvalidError(target_api_version, errors)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+        db.refresh(new_contract)
+        self._update_search_index(new_contract, db)
+        return new_contract
+
+    @staticmethod
+    def _rename_legacy_library_rules(db, contract_id: str, api_version: str) -> None:
+        """Store a contract's v3.0.x library rule names (``nullCheck`` ...) as
+        the metrics of ``api_version`` when it has them (v3.1.0 on)."""
+        from src.db_models.data_contracts import DataQualityCheckDb, SchemaObjectDb
+        from src.utils.odcs_quality_operators import uses_metric, library_metric
+
+        if not uses_metric(api_version):
+            return
+        checks = (
+            db.query(DataQualityCheckDb)
+            .join(SchemaObjectDb, DataQualityCheckDb.object_id == SchemaObjectDb.id)
+            .filter(SchemaObjectDb.contract_id == contract_id)
+            .filter(DataQualityCheckDb.type == 'library')
+            .filter(DataQualityCheckDb.rule.isnot(None))
+            .all()
+        )
+        for check in checks:
+            metric = library_metric(check.rule)
+            if metric != check.rule:
+                check.rule = metric
+
     def commit_personal_draft(
         self,
         db,
         draft_id: str,
         new_version: str,
         change_summary: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> DataContractDb:
         """Commit a personal draft to team/project visibility (tier 2).
         
@@ -5890,6 +6473,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             new_version: Final semantic version (e.g., "1.1.0")
             change_summary: Summary of changes in this version
             current_user: Username of the user committing (must be draft owner)
+            caller_email: The same user's email; either one may own the draft
             
         Returns:
             The updated contract database object
@@ -5909,14 +6493,19 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if not draft:
             raise ValueError("Draft not found")
         
-        # Verify user is the draft owner
-        if draft.draft_owner_id != current_user:
+        # Verify user is the draft owner, by username or email (owns_draft)
+        if not owns_draft(draft, caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can commit this draft")
         
         # Verify it's actually a personal draft
         if draft.draft_owner_id is None:
             raise ValueError("This contract is not a personal draft")
+
+        # Only in the first stage of its lifecycle: a stamp left on a contract that
+        # moved on (proposed, active, ...) is no personal draft (#2002)
+        self._require_personal_draft_stage(db, draft, 'commit')
         
+        was_personal_draft = self._is_personal_draft(draft)
         try:
             # Update version and promote to team visibility
             draft.version = new_version
@@ -5929,6 +6518,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.refresh(draft)
             
             logger.info(f"Personal draft {draft_id} committed as version {new_version} by {current_user}")
+            # Shared now: delivered (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                draft, was_personal_draft, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
         except Exception as e:
             db.rollback()
             logger.error(f"Error committing personal draft {draft_id}: {e}", exc_info=True)
@@ -6027,7 +6621,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         self,
         db,
         draft_id: str,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> bool:
         """Discard a personal draft (delete it and all its child entities).
         
@@ -6035,6 +6630,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db: Database session
             draft_id: ID of the personal draft to discard
             current_user: Username of the user discarding (must be draft owner)
+            caller_email: The same user's email; either one may own the draft
             
         Returns:
             True if successfully discarded
@@ -6048,19 +6644,28 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if not draft:
             raise ValueError("Draft not found")
         
-        # Verify user is the draft owner
-        if draft.draft_owner_id != current_user:
+        # Verify user is the draft owner, by username or email (owns_draft)
+        if not owns_draft(draft, caller_identities(caller_email, current_user)):
             raise PermissionError("Only the draft owner can discard this draft")
         
         # Verify it's actually a personal draft
         if draft.draft_owner_id is None:
             raise ValueError("This contract is not a personal draft")
+
+        # Only in the first stage of its lifecycle: a stamp left on a contract that
+        # moved on (proposed, active, ...) is no personal draft (#2002)
+        self._require_personal_draft_stage(db, draft, 'discard')
         
         try:
+            # What the draft stores in the polymorphic tables (comments, tags,
+            # subscriptions, links, ...) goes with it, in the same transaction, as on
+            # a contract delete; a later contract with the same id starts clean (#1483)
+            entity_domain_repo.remove_all_for_entity(db, entity_type="data_contract", entity_id=draft_id)
+            remove_entity_data(db, entity_type="data_contract", entity_id=draft_id, user=current_user)
             # Delete the draft (cascade will handle child entities)
             db.delete(draft)
             db.commit()
-            
+
             logger.info(f"Personal draft {draft_id} discarded by {current_user}")
             return True
             
@@ -6135,6 +6740,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         *,
         user_email: Optional[str] = None,
         is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> list:
         """Get every visible version of a contract's family, newest first.
 
@@ -6149,6 +6755,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             contract_id: Any contract ID in the family.
             user_email: Caller email (for personal-draft visibility).
             is_admin: If True, bypasses the personal-draft filter.
+            user_username: Caller username; a draft owned by it or by
+                ``user_email`` is the caller's (:func:`owns_draft`).
 
         Returns:
             List of DataContractDb objects ordered by created_at DESC.
@@ -6166,6 +6774,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             family_id=family_id,
             user_email=user_email,
             is_admin=is_admin,
+            user_identities=caller_identities(user_email, user_username),
         )
     
     def get_version_history(
@@ -7126,18 +7735,24 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
         The request goes to the Admin role, which its requester may hold; their
         own decision is refused, as owner approvals on the workflow side
-        (``own_owner_approval``). Email and username compare case-insensitively.
+        (``own_owner_approval``), unless they may waive separation of duties
+        (the route decides). Email and username compare case-insensitively.
         """
         if not user_info:
             return False
+        return self._requested_by(self._deploy_request_notifications(db, contract_id), user_info)
+
+    @staticmethod
+    def _requested_by(request_rows, user_info) -> bool:
+        """Whether an undecided row of ``request_rows`` was requested by the user."""
         caller = {
             (getattr(user_info, 'email', None) or '').lower(),
             (getattr(user_info, 'username', None) or '').lower(),
         } - {''}
-        return any(
+        return bool(caller) and any(
             not payload.get('handled')
             and str(payload.get('requester_email') or '').strip().lower() in caller
-            for _, payload in self._deploy_request_notifications(db, contract_id)
+            for _, payload in request_rows
         )
 
     def handle_deploy_response(
@@ -7149,7 +7764,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         decision: str,
         execute_deployment: bool = False,
         message: Optional[str] = None,
-        current_user: Optional[str] = None
+        current_user: Optional[str] = None,
+        self_approval_override: bool = False,
+        approver=None,
+        may_waive_self_approval: bool = False,
     ) -> dict:
         """Handle a deploy request decision (approve/deny).
 
@@ -7167,6 +7785,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             execute_deployment: Ignored (see above)
             message: Optional approver message
             current_user: Username handling deploy request
+            self_approval_override: The approver decides their own request (an
+                admin waiving separation of duties). The change log entry
+                records it as ``override``. Ignored when ``approver`` is given.
+            approver: The deciding user. When given, whether it's their own
+                request is decided here from the rows read under the lock
+                (the route's check ran before it): their own request is refused
+                unless ``may_waive_self_approval``, and a waived one is recorded
+                as ``override``. The result's ``self_approval_override`` says
+                which it was.
+            may_waive_self_approval: The approver may waive separation of
+                duties (``can_waive_separation_of_duties``; the route decides).
 
         Returns:
             Dict with message and, when ``execute_deployment`` was set, warnings
@@ -7176,6 +7805,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             DeployRequestAlreadyDecidedError: The request's notifications are
                 all decided (read under a row lock, so of two concurrent
                 decisions the second one gets this)
+            DeployRequestOwnRequestError: ``approver`` requested it (read under
+                the lock) and may not waive separation of duties
         """
         from src.models.notifications import NotificationType, Notification
 
@@ -7192,10 +7823,16 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         request_rows = self._deploy_request_notifications(db, contract_id, lock=True)
         if request_rows and all(payload.get('handled') for _, payload in request_rows):
             raise DeployRequestAlreadyDecidedError()
+        if approver is not None:
+            self_approval_override = self._requested_by(request_rows, approver)
+            if self_approval_override and not may_waive_self_approval:
+                raise DeployRequestOwnRequestError()
 
         now = utc_now()
         response_message = f"Deploy decision '{decision}' recorded successfully"
         result = {"message": response_message}
+        if approver is not None:
+            result["self_approval_override"] = self_approval_override
 
         if execute_deployment:
             logger.warning(
@@ -7270,20 +7907,26 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         
         # Change log entry
         from src.controller.change_log_manager import change_log_manager
+        summary = f"Deploy {decision} by {approver_email}"
+        if self_approval_override:
+            summary += " (own request, admin override)"
+        details = {
+            "approver_email": approver_email,
+            "decision": decision,
+            "execute_deployment": execute_deployment,
+            "message": message,
+            "timestamp": now.isoformat(),
+            "summary": summary + (f": {message}" if message else ""),
+        }
+        if self_approval_override:
+            details.update({"override": True, "overridden": [OVERRIDE_SELF_APPROVAL]})
         change_log_manager.log_change_with_details(
             db,
             entity_type="data_contract",
             entity_id=contract_id,
             action=f"deploy_{decision}",
             username=current_user,
-            details={
-                "approver_email": approver_email,
-                "decision": decision,
-                "execute_deployment": execute_deployment,
-                "message": message,
-                "timestamp": now.isoformat(),
-                "summary": f"Deploy {decision} by {approver_email}" + (f": {message}" if message else ""),
-            },
+            details=details,
         )
         
         return result
@@ -7627,6 +8270,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         *,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ) -> Set[str]:
         """Family IDs the caller has elevated visibility for.
 
@@ -7634,20 +8278,22 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         scope), so elevation comes from ownership and authorship:
 
           * caller is the ``draft_owner_id`` of any row in the family
+            (by username or email, see :func:`owns_draft`)
           * caller is a member of the ``owner_team_id`` of any row
 
         Admins skip this check at the call site; we never need to compute
         the set for them.
         """
         elevated: Set[str] = set()
-        if not caller_email and not caller_team_ids:
+        identities = caller_identities(caller_email, caller_username)
+        if not identities and not caller_team_ids:
             return elevated
         team_ids = caller_team_ids or set()
         for c in contracts:
             fid = c.version_family_id or c.id
             if fid in elevated:
                 continue
-            if caller_email and c.draft_owner_id == caller_email:
+            if owns_draft(c, identities):
                 elevated.add(fid)
                 continue
             if c.owner_team_id and c.owner_team_id in team_ids:
@@ -7668,20 +8314,88 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return not is_admin_only_status(contract) and is_visible_consumer(contract)
 
     @staticmethod
-    def _is_others_personal_draft(contract, caller_email: Optional[str]) -> bool:
+    def personal_draft_owner(contract, db=None) -> Optional[str]:
+        """The owner of ``contract`` as a personal draft: its ``draft_owner_id`` in the
+        first stage of its lifecycle, else None. A stamp left on a contract that moved
+        on is not shown, so a reader doesn't get its owner's email and the UI doesn't
+        offer Commit / Discard (#2002)."""
+        owner = getattr(contract, 'draft_owner_id', None)
+        if owner and lifecycle_service.first_stage_of_row(contract, 'data_contract', db=db):
+            return owner
+        return None
+
+    @staticmethod
+    def _require_personal_draft_stage(db, contract, action: str) -> None:
+        from src.common.api_errors import PersonalDraftNotInDraftError
+
+        if not lifecycle_service.first_stage_of_row(contract, 'data_contract', db=db):
+            raise PersonalDraftNotInDraftError(
+                f"Only a personal draft in the draft stage can be "
+                f"{'committed' if action == 'commit' else 'discarded'}; this contract "
+                f"is '{contract.status}'.",
+                action=action, status=contract.status,
+            )
+
+    def _creator_reads(contract, identities: Set[str]) -> bool:
+        """Whether the caller created ``contract`` and it has no owning team.
+
+        Such a contract has nobody else to elevate: its creator keeps reading it
+        in every stage, also after the draft stamp is cleared on leaving draft
+        (#1941). A contract with an owning team follows the team rule only.
+        """
+        created_by = str(getattr(contract, "created_by", None) or "").strip().lower()
+        return bool(
+            identities
+            and not getattr(contract, "owner_team_id", None)
+            and created_by
+            # ``system`` is the stamp of a contract created without a user
+            and created_by not in _SENTINEL_CREATORS
+            and created_by in identities
+        )
+
+    @classmethod
+    def _visible_rows(
+        cls, contracts, elevated_families: Set[str], identities: Set[str],
+    ) -> Tuple[list, Set[str]]:
+        """The rows a non-admin may see, and the families whose in-flight rows are among them.
+
+        Another user's personal draft (:meth:`_is_others_personal_draft`) never
+        is; any other row is visible by :meth:`_visible_to_non_admin` or, failing
+        that, by :meth:`_creator_reads`. The returned families are
+        ``elevated_families`` plus those of the rows the creator rule kept, so
+        that :func:`collapse_by_family` ranks those rows like an owner's. The
+        creator rule keeps only the row itself, never its siblings.
+        """
+        kept, creator_families = [], set()
+        for c in contracts:
+            if cls._is_others_personal_draft(c, identities):
+                # Hidden even in an elevated family, as by id (a teammate's
+                # personal draft of a team contract, from clone-for-editing)
+                continue
+            if cls._visible_to_non_admin(c, elevated_families):
+                kept.append(c)
+            elif cls._creator_reads(c, identities):
+                kept.append(c)
+                creator_families.add(c.version_family_id or c.id)
+        return kept, elevated_families | creator_families
+
+    @classmethod
+    def _is_others_personal_draft(cls, contract, identities: Set[str]) -> bool:
         """Whether ``contract`` is another user's personal draft (tier 1, PRD #442).
 
         A personal draft is a row in ``draft`` status with a ``draft_owner_id``;
-        only its owner reads it, even inside an elevated family. The owner stamp
+        only its owner reads it (by username or email, :func:`owns_draft`),
+        even inside an elevated family. The owner stamp
         doesn't hide a row in any other status: an active or deprecated contract
         that still carries it is published, and readable by everyone.
         """
         # The first stage of its lifecycle (``draft`` by default), as the SQL
         # filter ``not_others_personal_draft`` judges it
-        return (
-            lifecycle_service.first_stage_of_row(contract, 'data_contract')
-            and bool(contract.draft_owner_id)
-            and contract.draft_owner_id != caller_email
+        # The stamp first: most rows have none, and need no lifecycle lookup
+        return bool(
+            contract.draft_owner_id
+            and not owns_draft(contract, identities)
+            and lifecycle_service.first_stage_of_row(contract, 'data_contract')
         )
 
     def readable_contracts(
@@ -7692,31 +8406,59 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         is_admin: bool,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ) -> list:
         """The rows of ``contracts`` the caller may read by id, in their order.
 
         Same rule as the list (:meth:`_query_contracts`): feature admins read
-        everything; for anyone else a contract is readable when it is published
-        or when the caller is elevated for its version family (draft owner or
-        owning-team member of any version). On top of the list, another user's
-        personal draft (see :meth:`_is_others_personal_draft`) is never readable.
+        everything; for anyone else a contract is readable when it is published,
+        when the caller is elevated for its version family (draft owner or
+        owning-team member of any version), or when the caller created it and it
+        has no owning team (:meth:`_creator_reads`). On top of the list, another
+        user's personal draft (see :meth:`_is_others_personal_draft`) is never
+        readable.
+        """
+        return self._readable_and_elevated(
+            db, contracts, is_admin=is_admin, caller_email=caller_email,
+            caller_team_ids=caller_team_ids, caller_username=caller_username,
+        )[0]
+
+    def _readable_and_elevated(
+        self,
+        db,
+        contracts,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
+    ) -> Tuple[list, Set[str]]:
+        """:meth:`readable_contracts`, and the family ids whose in-flight rows it returns.
+
+        Those are the families the caller is elevated for, plus the families of
+        the unpublished rows the caller reads as their creator (so the
+        role-aware rank of :func:`collapse_by_family` keeps those rows). The set
+        is computed only when a candidate isn't published (empty for an admin,
+        or when every candidate is published: published rows need no elevation).
         """
         if is_admin:
-            return list(contracts)
+            return list(contracts), set()
+        identities = caller_identities(caller_email, caller_username)
         candidates = [
-            c for c in contracts if not self._is_others_personal_draft(c, caller_email)
+            c for c in contracts if not self._is_others_personal_draft(c, identities)
         ]
         if all(self._visible_to_non_admin(c, set()) for c in candidates):
-            return candidates
+            return candidates, set()
         family_ids = {c.version_family_id or c.id for c in candidates}
         family_rows = db.query(DataContractDb).filter(
             DataContractDb.version_family_id.in_(family_ids)
             | DataContractDb.id.in_(family_ids)
         ).all()
         elevated = self._elevated_contract_families(
-            db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids
+            db, family_rows, caller_email=caller_email, caller_team_ids=caller_team_ids,
+            caller_username=caller_username,
         )
-        return [c for c in candidates if self._visible_to_non_admin(c, elevated)]
+        return self._visible_rows(candidates, elevated, identities)
 
     def can_read_contract(
         self,
@@ -7726,6 +8468,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         is_admin: bool,
         caller_email: Optional[str],
         caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
     ) -> bool:
         """Whether the caller may read ``contract`` by id (see :meth:`readable_contracts`)."""
         return bool(self.readable_contracts(
@@ -7734,7 +8477,40 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             is_admin=is_admin,
             caller_email=caller_email,
             caller_team_ids=caller_team_ids,
+            caller_username=caller_username,
         ))
+
+    def latest_readable_version(
+        self,
+        db,
+        family_id: str,
+        *,
+        is_admin: bool,
+        caller_email: Optional[str],
+        caller_team_ids: Optional[Set[str]],
+        caller_username: Optional[str] = None,
+    ):
+        """The family's "latest" version among those the caller may read by id.
+
+        ``None`` when the family is empty or the caller can read none of it.
+        The candidates are :meth:`readable_contracts` (the by-id read rule, #1372);
+        the pick is the role-aware rank of :func:`collapse_by_family`, with the
+        in-flight versions first for an admin or a caller elevated for the family.
+        """
+        from src.common.version_visibility import collapse_by_family
+
+        family = data_contract_repo.get_family_versions(db, family_id=family_id, is_admin=True)
+        # The same elevation as the read rule: judged once, on the same rows. When
+        # every readable row is published it isn't computed, and isn't needed: both
+        # rank tables put active before deprecated.
+        rows, elevated = self._readable_and_elevated(
+            db, family, is_admin=is_admin, caller_email=caller_email,
+            caller_team_ids=caller_team_ids, caller_username=caller_username,
+        )
+        if not rows:
+            return None
+        reps = collapse_by_family(rows, elevated_family_ids=elevated, is_admin=is_admin)
+        return reps[0] if reps else None
 
     def _query_contracts(
         self,
@@ -7748,6 +8524,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         domain_ids=None,
         caller_email: Optional[str] = None,
         caller_team_ids: Optional[Set[str]] = None,
+        caller_username: Optional[str] = None,
     ):
         """Shared query logic for listing contracts. Returns (contracts, family_counts).
 
@@ -7794,6 +8571,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 contracts,
                 caller_email=caller_email,
                 caller_team_ids=caller_team_ids,
+                caller_username=caller_username,
             )
         )
 
@@ -7802,9 +8580,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # families they don't own — which contradicts the PRD's
         # consumer-visibility rule. Admins bypass.
         if not is_admin:
-            contracts = [
-                c for c in contracts if self._visible_to_non_admin(c, elevated_families)
-            ]
+            # A contract without an owning team stays visible to its creator
+            # (the read rule, :meth:`_creator_reads`); its family ranks as an
+            # elevated one in the collapse below, among the rows kept here.
+            contracts, elevated_families = self._visible_rows(
+                contracts, elevated_families,
+                caller_identities(caller_email, caller_username),
+            )
 
         # Optional status filter (e.g. ?status=draft). Applied after the
         # visibility filter so callers can only ever narrow to statuses they
@@ -7847,6 +8629,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         domain_ids: Optional[List[str]] = None,
         caller_email: Optional[str] = None,
         caller_team_ids: Optional[Set[str]] = None,
+        caller_username: Optional[str] = None,
     ):
         """List data contracts as lightweight summaries (no schema/quality/comments).
 
@@ -7867,6 +8650,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             domain_ids=domain_ids,
             caller_email=caller_email,
             caller_team_ids=caller_team_ids,
+            caller_username=caller_username,
         )
         return self._build_contract_summaries(
             db, contracts, family_counts=family_counts if latest_only else None
@@ -7994,12 +8778,17 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 version_family_id=family_id,
                 base_name=getattr(c, "base_name", None),
                 change_summary=getattr(c, "change_summary", None),
-                draft_owner_id=getattr(c, "draft_owner_id", None),
+                draft_owner_id=self.personal_draft_owner(c, db=db),
                 version_count=version_count,
                 schemaObjectCount=schema_counts.get(c.id, 0),
                 publication_scope=getattr(c, "publication_scope", None) or "none",
                 published_at=c.published_at.isoformat() if getattr(c, "published_at", None) else None,
                 published_by=c.published_by,
+                certification_level=c.certification_level,
+                inherited_certification_level=getattr(c, "inherited_certification_level", None),
+                certified_at=getattr(c, "certified_at", None),
+                certified_by=getattr(c, "certified_by", None),
+                certification_notes=getattr(c, "certification_notes", None),
             ))
         return results
     
@@ -8102,9 +8891,15 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     "transformDescription": p.transform_description,
                     "tags": _json_list(p.tags) if p.tags else None,
                     "encryptedName": p.encrypted_name,
+                    # ODCS v3.2.0 semanticType (column|measure|dimension)
+                    "semanticType": p.semantic_type,
                     "customProperties": prop_custom_props.get(p.id, {}),
                 }
+                # Flat keys (existing constraint editors) + nested logicalTypeOptions
+                # (v3.2.0 vector/map editors read prop.logicalTypeOptions.*).
                 item.update(options)
+                if options:
+                    item["logicalTypeOptions"] = options
                 prop_items.append(item)
 
             schema_objects.append(SchemaObject(
@@ -8119,6 +8914,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 relationships=[_relationship_read(r) for r in schema_obj.relationships] or None,
                 properties=prop_items,
                 propertyCount=len(prop_items),
+                context=self._build_context_dict(getattr(schema_obj, 'context', None)),
             ))
         
         # Build team (ODCS compliant)
@@ -8332,6 +9128,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             status=db_contract.status,
             lifecycle_stage_group_id=db_contract.lifecycle_stage_group_id,
             status_category=lifecycle_service.category_of_row(db_contract, db=db),
+            certification_level=db_contract.certification_level,
+            inherited_certification_level=db_contract.inherited_certification_level,
+            certified_at=db_contract.certified_at,
+            certified_by=db_contract.certified_by,
+            certification_notes=db_contract.certification_notes,
             owner_team_id=db_contract.owner_team_id,
             owner_team_name=owner_team_name,
             project_id=db_contract.project_id,
@@ -8348,6 +9149,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             dataProductId=data_product_id,
             description=description,
             tags=tags,  # Include tags in response
+            context=self._build_context_dict(getattr(db_contract, 'context', None)),
             schema=schema_objects,
             team=team,
             support=support,
@@ -8360,6 +9162,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             qualityRules=quality_rules,
             created=db_contract.created_at.isoformat() if db_contract.created_at else None,
             updated=db_contract.updated_at.isoformat() if db_contract.updated_at else None,
+            # Version lineage and the personal draft's owner (#2002): the details
+            # page shows Commit / Discard and the parent link from these
+            parentContractId=getattr(db_contract, "parent_contract_id", None),
+            versionFamilyId=getattr(db_contract, "version_family_id", None),
+            baseName=getattr(db_contract, "base_name", None),
+            changeSummary=getattr(db_contract, "change_summary", None),
+            draftOwnerId=self.personal_draft_owner(db_contract),
             publication_scope=getattr(db_contract, "publication_scope", None) or "none",
             published_at=db_contract.published_at.isoformat() if getattr(db_contract, "published_at", None) else None,
             published_by=db_contract.published_by,

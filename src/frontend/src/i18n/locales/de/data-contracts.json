@@ -396,7 +396,8 @@
     },
     "panels": {
       "importedContacts": "Importierte Kontakte",
-      "relatedEntities": "Verwandte Entitäten"
+      "relatedEntities": "Verwandte Entitäten",
+      "ratings": "Bewertungen & Rezensionen"
     },
     "common": {
       "yes": "Ja",
@@ -1027,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Validierungsfehler",
-      "columnNameRequired": "Spaltenname ist erforderlich"
+      "columnNameRequired": "Spaltenname ist erforderlich",
+      "vectorDimensionsRequired": "Eine Vektorspalte braucht ihre Dimensionen: eine ganze Zahl größer als 0"
     },
     "empty": "Noch keine Spalten hinzugefügt. Fügen Sie oben mindestens eine Spalte hinzu.",
     "emptyReadOnly": "Keine Spalten definiert."
@@ -1284,7 +1286,8 @@
     "contractSuffix": ", Vertrag {{id}}",
     "working": "Wird bearbeitet…",
     "errors": {
-      "createFailed": "Erstellung fehlgeschlagen"
+      "createFailed": "Erstellung fehlgeschlagen",
+      "bootstrapFailed": "Standard-Katalog und -Schema konnten nicht geladen werden"
     }
   },
   "versioning": {
@@ -1408,7 +1411,11 @@
     "summaryPlaceholder": "Beschreiben Sie, was sich in dieser Version geändert hat...",
     "summaryHint": "Diese Zusammenfassung hilft Ihrem Team zu verstehen, was sich geändert hat.",
     "committing": "Wird übernommen...",
-    "commitVersionButton": "Version {{version}} übernehmen"
+    "commitVersionButton": "Version {{version}} übernehmen",
+    "errors": {
+      "newVersionRequired": "Zum Committen des Entwurfs ist eine Version erforderlich.",
+      "changeSummaryRequired": "Zum Committen des Entwurfs ist eine Änderungszusammenfassung erforderlich."
+    }
   },
   "diff": {
     "analyzeError": "Vertragsänderungen konnten nicht analysiert werden",
@@ -1631,5 +1638,57 @@
     "currentDeliverables": "Aktuelle Lieferobjekte: {{total}} ({{available}} zur Verknüpfung verfügbar)",
     "linking": "Wird verknüpft...",
     "linkButton": "Mit Produkt verknüpfen"
+  },
+  "context": {
+    "title": "Kontext — KI- / semantische Hinweise",
+    "hint": "ODCS-v3.2.0-Kontext: Anweisungen, verifizierte Fragen und Antworten sowie Einschränkungen für LLMs und BI-Tools.",
+    "instructions": "Anweisungen",
+    "instructionsPlaceholder": "Hinweise für Nutzer / KI-Agenten, die diesen Vertrag verwenden...",
+    "verifiedStatements": "Verifizierte Aussagen (Fragen und Antworten)",
+    "addVerifiedStatement": "Verifizierte Aussage hinzufügen",
+    "question": "Frage",
+    "answer": "Antwort",
+    "constraints": "Einschränkungen",
+    "constraint": "Einschränkung",
+    "addConstraint": "Einschränkung hinzufügen",
+    "constraintPlaceholder": "z. B. Nicht mit marketing_events verknüpfen",
+    "add": "Hinzufügen",
+    "remove": "Entfernen"
+  },
+  "upgradeDialog": {
+    "title": "ODCS-Version aktualisieren",
+    "description": "Erstellt eine neue Entwurfsversion von <name>{{name}}</name> auf einem neueren ODCS-Standard. Der Entwurf durchläuft den üblichen Review-Prozess; am bestehenden Vertrag ändert sich nichts.",
+    "current": "Aktuell",
+    "target": "Ziel",
+    "unknown": "unbekannt",
+    "upToDateTitle": "Bereits aktuell",
+    "upToDate": "Dieser Vertrag verwendet bereits die neueste unterstützte ODCS-Version.",
+    "targetLabel": "Ziel-ODCS-Version",
+    "selectVersion": "Version auswählen",
+    "latest": "{{version}} (neueste)",
+    "bumpLabel": "Versionssprung",
+    "bump": {
+      "major": "Major",
+      "minor": "Minor",
+      "patch": "Patch"
+    },
+    "summaryLabel": "Änderungszusammenfassung (optional)",
+    "summaryPlaceholder": "Aktualisierung auf ODCS {{version}}...",
+    "errorTitle": "Fehler",
+    "cancel": "Abbrechen",
+    "submit": "Aktualisierten Entwurf erstellen",
+    "submitting": "Wird aktualisiert...",
+    "successTitle": "Vertrag aktualisiert",
+    "successDescription": "Neuer Entwurf ({{version}}) auf ODCS {{apiVersion}} erstellt.",
+    "errors": {
+      "failed": "Der Vertrag konnte nicht aktualisiert werden.",
+      "contract_not_found": "Der Vertrag existiert nicht mehr.",
+      "odcs_version_unsupported": "Ontos unterstützt ODCS {{targetVersion}} nicht (unterstützt: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} ist nicht neuer als die Version {{currentVersion}} des Vertrags (mögliche Ziele: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Wählen Sie eine Ziel-ODCS-Version aus.",
+      "odcs_upgrade_invalid": "Es wurde nichts erstellt: Der aktualisierte Vertrag wäre kein gültiges ODCS-{{targetVersion}}-Dokument ({{count}} Fehler). Erster Fehler: {{firstError}}",
+      "invalid_version_format": "Die neue Version {{version}} muss die Form X.Y.Z haben.",
+      "odcs_upgrade_version_taken": "Die Version {{version}} gibt es für diesen Vertrag bereits."
+    }
   }
 }

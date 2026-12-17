@@ -13,11 +13,16 @@ import { PrincipalPicker } from '@/components/common/principal-picker'
 import { useDomains } from '@/hooks/use-domains'
 import DomainMultiSelector, { resolveEffectivePrimary } from '@/components/ui/domain-multi-selector'
 import { useToast } from '@/hooks/use-toast'
-import { DataContractStatus } from '@/lib/odcs-lifecycle'
 import {
   hasDateConstraints, takesTimezoneFlag, takesTimezoneName, timezoneForType,
 } from './odcs-logical-types'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups'
+import {
+  contextPayloadForSave, contextStateFrom,
+  type ContextConstraintState, type ContextVerifiedStatementState,
+} from './contract-context'
+import ContractContextEditor from './contract-context-editor'
 
 type WizardProps = {
   isOpen: boolean
@@ -26,8 +31,6 @@ type WizardProps = {
   initial?: any
 }
 
-// The contract lifecycle statuses (archived is not one: it was renamed retired)
-const statuses = Object.values(DataContractStatus)
 
 interface SemanticConcept {
   iri: string
@@ -70,6 +73,20 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
   const { t } = useTranslation(['data-contracts', 'common'])
   const { refetch: refetchDomains } = useDomains()
   const { toast } = useToast()
+  // The statuses offered, from the API: a new contract's group stages; an
+  // edited one's current stage and the moves its group allows
+  const currentStatus = typeof initial?.status === 'string' ? initial.status.toLowerCase() : ''
+  const { options: statusStages, initial: initialStageOfGroup } = useStatusOptions(
+    'data_contract',
+    {
+      entityId: initial?.id ?? null,
+      groupId: initial?.lifecycle_stage_group_id ?? null,
+      currentStatus,
+    },
+  )
+  const statuses = statusStages.length ? statusStages.map((st) => st.key) : ['draft']
+  // Where a new contract (and a partial save) starts: its lifecycle's first stage
+  const initialKey = initialStageOfGroup?.key ?? 'draft'
 
   // Helper function to handle domain-related errors
   const handleDomainError = async (error: any) => {
@@ -125,6 +142,26 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
   const [descriptionUsage, setDescriptionUsage] = useState(initial?.descriptionUsage || '')
   const [descriptionPurpose, setDescriptionPurpose] = useState(initial?.descriptionPurpose || '')
   const [descriptionLimitations, setDescriptionLimitations] = useState(initial?.descriptionLimitations || '')
+
+  // ODCS v3.2.0 contract-level context (RFC-0038): AI/semantic guidance.
+  // Read from the contract's `context` block (string shorthand or object), which
+  // is what the API returns — so editing an existing contract prefills it.
+  const initialContext = contextStateFrom((initial as { context?: unknown } | undefined)?.context)
+  const [contextInstructions, setContextInstructions] =
+    useState<string>(initialContext.instructions)
+  const [contextVerifiedStatements, setContextVerifiedStatements] =
+    useState<ContextVerifiedStatementState[]>(
+      initialContext.verifiedStatements,
+    )
+  const [contextConstraints, setContextConstraints] =
+    useState<ContextConstraintState[]>(initialContext.constraints)
+  // Every open reads the context afresh: of the new contract (none) or of `initial`
+  const resetContext = (context: unknown) => {
+    const next = contextStateFrom(context)
+    setContextInstructions(next.instructions)
+    setContextVerifiedStatements(next.verifiedStatements)
+    setContextConstraints(next.constraints)
+  }
 
   // Stakeholders / access groups / support contacts wired up in Phase 4
   // (PRD #335). Previously these step-4 fields rendered but their values
@@ -248,6 +285,8 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
 
   const [lookupOpen, setLookupOpen] = useState(false)
   const wasOpenRef = useRef(false)
+  // Whether the user picked a status: until then a new contract follows its group's first stage
+  const statusPickedRef = useRef(false)
 
   // Initialize wizard state only when the dialog transitions from closed -> open
   useEffect(() => {
@@ -258,7 +297,8 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         setStep(1)
         setName('')
         setVersion('1.0.0')
-        setStatus('draft')
+        statusPickedRef.current = false
+        setStatus(initialKey)
         setOwner('')
         setDomainIds([])
         setPrimaryDomainId(null)
@@ -267,6 +307,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         setDescriptionUsage('')
         setDescriptionPurpose('')
         setDescriptionLimitations('')
+        resetContext(undefined)
         setSchemaObjects([])
         setQualityRules([])
         setServerConfigs([])
@@ -293,6 +334,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         setDescriptionUsage(initial.descriptionUsage || '')
         setDescriptionPurpose(initial.descriptionPurpose || '')
         setDescriptionLimitations(initial.descriptionLimitations || '')
+        resetContext((initial as { context?: unknown }).context)
         setSchemaObjects(initial.schemaObjects || [])
         setQualityRules(initial.qualityRules || [])
         setServerConfigs(initial.serverConfigs || [])
@@ -311,6 +353,17 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
       wasOpenRef.current = false
     }
   }, [isOpen, initial])
+
+  // The group's stages arrive after the dialog opens: a new contract starts in the
+  // first one unless the user already chose a status
+  useEffect(() => {
+    if (isOpen && !initial && !statusPickedRef.current) setStatus(initialKey)
+  }, [isOpen, initial, initialKey])
+
+  const pickStatus = (value: string) => {
+    statusPickedRef.current = true
+    setStatus(value)
+  }
 
   const addObject = () => setSchemaObjects((prev) => [...prev, { name: '', properties: [] }])
   const removeObject = (idx: number) => setSchemaObjects((prev) => prev.filter((_, i) => i !== idx))
@@ -427,6 +480,14 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
+        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted when
+        // empty so older-version contracts stay clean; `{}` when the user
+        // cleared the contract's stored context, so the save removes it.
+        context: contextPayloadForSave({
+          instructions: contextInstructions,
+          verifiedStatements: contextVerifiedStatements,
+          constraints: contextConstraints,
+        }, (initial as { context?: unknown } | undefined)?.context),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,
@@ -509,13 +570,21 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
       const payload = {
         name,
         version,
-        status: 'draft', // Draft status for partial saves
+        status: initialKey, // The first stage for partial saves
         owner,
         domainIds: domainIds, // Multi-domain assignment (primary included)
         primaryDomainId: resolveEffectivePrimary(domainIds, primaryDomainId),
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
+        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted when
+        // empty so older-version contracts stay clean; `{}` when the user
+        // cleared the contract's stored context, so the save removes it.
+        context: contextPayloadForSave({
+          instructions: contextInstructions,
+          verifiedStatements: contextVerifiedStatements,
+          constraints: contextConstraints,
+        }, (initial as { context?: unknown } | undefined)?.context),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,
@@ -657,7 +726,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
                   </div>
                   <div>
                     <Label className="text-sm font-medium">{t('data-contracts:wizard.fields.status', 'Status *')}</Label>
-                    <Select value={status} onValueChange={setStatus}>
+                    <Select value={status} onValueChange={pickStatus}>
                       <SelectTrigger className="mt-1">
                         <SelectValue placeholder={t('common:placeholders.selectStatus', 'Select status')} />
                       </SelectTrigger>
@@ -751,6 +820,16 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
                 </div>
               </div>
             </div>
+
+            {/* ODCS v3.2.0 Context (RFC-0038): AI / semantic guidance */}
+            <ContractContextEditor
+              instructions={contextInstructions}
+              onInstructionsChange={setContextInstructions}
+              verifiedStatements={contextVerifiedStatements}
+              onVerifiedStatementsChange={setContextVerifiedStatements}
+              constraints={contextConstraints}
+              onConstraintsChange={setContextConstraints}
+            />
 
             {/* Contract-Level Business Concepts */}
             <div className="border-t pt-6">

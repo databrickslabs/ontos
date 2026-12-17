@@ -31,6 +31,8 @@ from src.common.compliance_actions import (
     APP_ENTITY_TYPES, ActionContext, ActionError, ActionExecutor, get_action_registry,
 )
 from src.common.compliance_notifications import ComplianceRunNotifier
+from src.common.notification_audience import NotifyAudience, audience_for
+from src.repositories.notification_recipient_repository import json_list
 from src.common.api_errors import CodedValueError, UserTokenRequiredError
 from src.common.run_identity import RunIdentity
 from src.common.compliance_llm_check import (
@@ -91,19 +93,35 @@ def _result_details(action_outcomes, llm_checks) -> Optional[str]:
     return json.dumps(details) if details else None
 
 
-def _rule_actions(rule: Optional[str]) -> List[dict]:
+def _author_columns(author: Optional[Tuple[Optional[str], List[str]]]) -> dict:
+    """The policy columns that record the rule's author (email and groups)."""
+    email, groups = author or (None, [])
+    return {'rule_author_email': email, 'rule_author_groups': json.dumps(list(groups or []))}
+
+
+def _parse_or_none(rule: Optional[str]) -> Optional[dict]:
     if not rule:
-        return []
+        return None
     try:
-        parsed = parse_rule(rule)
+        return parse_rule(rule)
     except Exception:
-        return []
+        return None
+
+
+def _rule_actions(rule: Optional[str]) -> List[dict]:
+    parsed = _parse_or_none(rule) or {}
     return (parsed.get('on_pass_actions') or []) + (parsed.get('on_fail_actions') or [])
 
 
-def rule_sends_notifications(rule: Optional[str]) -> bool:
-    """Whether a rule has NOTIFY actions (False if it doesn't parse)."""
-    return any(action.get('type') == 'NOTIFY' for action in _rule_actions(rule))
+def notify_targets_of(parsed: Optional[dict]) -> List[str]:
+    """The recipients of each NOTIFY action of an already parsed rule."""
+    actions = ((parsed or {}).get('on_pass_actions') or []) + ((parsed or {}).get('on_fail_actions') or [])
+    return [action.get('recipients') or '' for action in actions if action.get('type') == 'NOTIFY']
+
+
+def rule_notify_targets(rule: Optional[str]) -> List[str]:
+    """The recipients of each NOTIFY action of a rule (empty if it doesn't parse)."""
+    return notify_targets_of(_parse_or_none(rule))
 
 
 def _yaml_rule_refusal(rule: Optional[str]) -> Optional[str]:
@@ -406,6 +424,39 @@ def viewer_run_fields(run: ComplianceRunDb, counts: Dict[str, int]) -> Dict[str,
     }
 
 
+# The fields a YAML load writes that re-author a policy when they change (the API's
+# _POLICY_FIELDS, without failure_message, which the load doesn't write)
+_YAML_AUTHORED_FIELDS = ('name', 'description', 'rule', 'category', 'severity', 'is_active')
+
+
+def _notify_audience_of(db: Session, policy) -> Optional[NotifyAudience]:
+    """The NOTIFY audience of ``policy``'s author, or None when it can't be resolved.
+
+    Resolved in its own short-lived session, so a database error there (or the
+    permission resolution ending its session's transaction, as SettingsManager does)
+    can't touch the run's transaction. The session uses the run session's bind: a
+    connection of its own from the engine; when the run's session is bound to a
+    connection (tests), a savepoint on it. Read-only: whatever it didn't commit is
+    rolled back when it closes. On an error only the policy and the error's type are
+    logged (no SQL, no parameters, no author).
+    """
+    try:
+        with Session(
+            bind=db.get_bind(), autoflush=False, join_transaction_mode='create_savepoint',
+        ) as audience_db:
+            # getattr: a policy object without the author columns (a run from a bare policy) has no author
+            return audience_for(
+                audience_db, getattr(policy, 'rule_author_email', None),
+                json_list(getattr(policy, 'rule_author_groups', None)),
+            )
+    except Exception as e:
+        logger.warning(
+            "Could not resolve the NOTIFY audience of policy %s (%s); its NOTIFY actions are "
+            "skipped in this run", getattr(policy, 'id', None), type(e).__name__,
+        )
+        return None
+
+
 class ComplianceManager:
     def __init__(self):
         # Stateless; uses DB via repositories
@@ -430,6 +481,12 @@ class ComplianceManager:
                 # Upsert by id
                 existing = db.get(CompliancePolicyDb, str(model.id))
                 if existing:
+                    if any(getattr(existing, f) != getattr(model, f) for f in _YAML_AUTHORED_FIELDS):
+                        # The changed policy has no recorded author (as for a save through the API,
+                        # whose notifications these fields title); its NOTIFY targets are refused
+                        # until one saves it
+                        existing.rule_author_email = None
+                        existing.rule_author_groups = None
                     existing.name = model.name
                     existing.description = model.description
                     existing.rule = model.rule
@@ -564,6 +621,7 @@ class ComplianceManager:
         db: Session,
         policy: CompliancePolicyCreate,
         current_user: Optional[str] = None,
+        author: Optional[Tuple[Optional[str], List[str]]] = None,
     ) -> CompliancePolicyDb:
         db_obj = CompliancePolicyDb(
             id=str(uuid.uuid4()),  # Server-generated UUID
@@ -576,6 +634,7 @@ class ComplianceManager:
             kind=POLICY_KIND_GENERAL,
             severity=policy.severity,
             is_active=policy.is_active,
+            **_author_columns(author),
         )
         db.add(db_obj)
         
@@ -603,10 +662,15 @@ class ComplianceManager:
         policy_id: str, 
         policy: CompliancePolicy,
         current_user: Optional[str] = None,
+        author: Optional[Tuple[Optional[str], List[str]]] = None,
     ) -> Optional[CompliancePolicyDb]:
         existing = db.get(CompliancePolicyDb, policy_id)
         if not existing:
             return None
+        if author is not None:
+            columns = _author_columns(author)
+            existing.rule_author_email = columns['rule_author_email']
+            existing.rule_author_groups = columns['rule_author_groups']
         existing.name = policy.name
         existing.description = policy.description
         existing.failure_message = policy.failure_message
@@ -658,7 +722,7 @@ class ComplianceManager:
         except Exception as log_err:
             logger.warning(f"Failed to log change for policy deletion: {log_err}")
         
-        remove_entity_data(db, entity_type='compliance_policy', entity_id=policy_id)
+        remove_entity_data(db, entity_type='compliance_policy', entity_id=policy_id, user=current_user)
         db.delete(existing)
         db.commit()
         return True
@@ -903,18 +967,18 @@ class ComplianceManager:
         """Per run id: ``success``, ``failure`` and ``not_evaluated`` over the results
         the viewer can read (``checks``), and ``hidden``, how many they can't.
 
-        The stored counts less the hidden results: only results on Unity Catalog
-        objects are checked (app entities are visible to compliance readers), and
-        runs seeded without results keep their counts.
+        The stored counts less the hidden results (Unity Catalog objects the
+        viewer can't list, app entities they can't open, see
+        ``compliance_result_visibility``); runs seeded without results keep
+        their counts.
         """
-        from src.common.compliance_result_visibility import (
-            UC_RESULT_TYPES, hidden_result_tallies,
-        )
+        from src.common.compliance_result_visibility import hidden_result_tallies
 
         ids = [r.id for r in runs]
         not_evaluated = self.not_evaluated_counts(db, ids)
+        only, except_ = checks.hideable_types()
         hidden = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, ids, UC_RESULT_TYPES), checks,
+            compliance_result_repo.typed_result_rows(db, ids, only, except_), checks,
         )
         counts: Dict[str, Dict[str, int]] = {}
         for run in runs:
@@ -936,12 +1000,12 @@ class ComplianceManager:
         Returns ``(page, total, hidden)``: ``total`` counts every visible result
         (all pages), ``hidden`` the results left out, both under ``only_failed``.
         """
-        from src.common.compliance_result_visibility import (
-            UC_RESULT_TYPES, hidden_result_tallies,
-        )
+        from src.common.compliance_result_visibility import hidden_result_tallies
 
+        # Also batches the app-entity checks of the rows ``iter_for_run`` reads below
+        only, except_ = checks.hideable_types()
         hidden_by_outcome = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, [run_id], UC_RESULT_TYPES), checks,
+            compliance_result_repo.typed_result_rows(db, [run_id], only, except_), checks,
         ).get(run_id, {})
         hidden = (hidden_by_outcome.get('failed', 0) if only_failed
                   else sum(hidden_by_outcome.values()))
@@ -1283,8 +1347,12 @@ class ComplianceManager:
         # Tag actions (ASSIGN_TAG / REMOVE_TAG) need a tag manager in the context;
         # NOTIFY collects per recipient and sends one notification when the run ends
         tag_manager = TagsManagerTagAdapter(db, user_email=current_user)
+        # NOTIFY is checked against the policy's author, not the user who runs it (#1450).
+        # Until the rule is parsed (below) the notifier has no audience, so it refuses every target.
         notifier = ComplianceRunNotifier(
-            db, policy_id=policy.id, policy_name=policy.name, run_id=run.id, run_user=current_user,
+            db, policy_id=policy.id, policy_name=policy.name, run_id=run.id,
+            audience=NotifyAudience(email=None, is_admin=False, role_ids=frozenset()),
+            run_user=current_user,
         )
         # LLM_CHECK calls: one budget for this run (or the job run that passes
         # its checker), verdicts cached across runs
@@ -1305,6 +1373,14 @@ class ComplianceManager:
         try:
             # Parse the rule using enhanced DSL
             parsed_rule = parse_rule(policy.rule, source=f"policy '{policy.name}' ({policy.id})")
+            if notify_targets_of(parsed_rule):
+                audience = _notify_audience_of(db, policy)
+                if audience is None:
+                    # Only the NOTIFY actions depend on it: they are skipped (each fails with
+                    # a coded reason); the checks and the other actions still run
+                    notifier.audience_unavailable()
+                else:
+                    notifier.set_audience(audience)
             refused = llm_check_tag_actions(parsed_rule)
             if refused:
                 # Also refused on save and in the YAML load; a rule stored another way
@@ -1487,7 +1563,11 @@ class ComplianceManager:
                     entity_id=policy.id,
                     action='RUN',
                     username=current_user,
-                    details={"run_id": run.id, "status": run.status, "score": run.score}
+                    details={
+                        "run_id": run.id, "status": run.status, "score": run.score,
+                        # How many recipients were notified (counts only, no names)
+                        "notifications": notifier.sent,
+                    }
                 )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for policy run: {log_err}")

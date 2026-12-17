@@ -403,6 +403,7 @@ class TestDataContractsRoutes:
         assert data["total"] == 1
         assert data["items"][0]["status"] == "failed"
         assert "utf-8" in (data["items"][0]["message"] or "").lower()
+        assert data["items"][0]["code"] == "file_not_utf8"  # translated by the UI (#1123)
 
     def test_upload_too_many_files_413(self, client: TestClient, monkeypatch):
         """The file-count cap is a request-level 413 abuse guard (#860.1)."""

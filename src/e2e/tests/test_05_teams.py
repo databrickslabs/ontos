@@ -106,12 +106,33 @@ class TestTeamsCRUD:
         member_data = resp.json()
         member_id = member_data["id"]
 
-        # UPDATE the member — TeamMemberUpdate only supports app_role_override
-        updated_member = {"app_role_override": "e2e-updated-role"}
+        # UPDATE the member — TeamMemberUpdate only supports app_role_override, which
+        # must name an existing app role (an unknown name answers 422).
+        roles_resp = api.get(url("/api/settings/roles"))
+        assert roles_resp.status_code == 200, f"List roles failed: {roles_resp.status_code} {roles_resp.text[:300]}"
+        role_names = [r["name"] for r in roles_resp.json()]
+        assert role_names, "No app roles configured"
+        # The least-privileged default role, so a non-admin caller may grant it too
+        role_name = "Data Consumer" if "Data Consumer" in role_names else role_names[0]
+
+        updated_member = {"app_role_override": role_name}
         resp = api.put(url(f"/api/teams/{team_id}/members/{member_id}"), json=updated_member)
         assert resp.status_code == 200, f"Update member failed: {resp.status_code} {resp.text[:300]}"
         result = resp.json()
-        assert result.get("app_role_override") == "e2e-updated-role"
+        assert result.get("app_role_override") == role_name
+
+        # The override is stored: the team's member list shows it
+        resp = api.get(url(f"/api/teams/{team_id}"))
+        assert resp.status_code == 200
+        stored = [m for m in resp.json().get("members", []) if m.get("id") == member_id]
+        assert stored and stored[0].get("app_role_override") == role_name, f"Override not stored: {stored}"
+
+        # An override naming no app role is still refused
+        resp = api.put(
+            url(f"/api/teams/{team_id}/members/{member_id}"),
+            json={"app_role_override": "e2e-no-such-role"},
+        )
+        assert resp.status_code == 422, f"Unknown role override: {resp.status_code} {resp.text[:300]}"
 
     @pytest.mark.crud
     def test_remove_team_member(self, api, url):

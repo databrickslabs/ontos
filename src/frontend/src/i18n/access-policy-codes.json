@@ -261,6 +261,8 @@
     "securable"
   ],
   "prohibition_wildcard_target": [],
+  "provision_compile_error": [],
+  "provision_out_of_date": [],
   "recompile_draft_only": [],
   "ref_not_active": [
     "kind",

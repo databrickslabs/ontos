@@ -530,6 +530,8 @@
     "prohibition_scheduled": "{{rule}} gaat in op {{at}} — overlappende rechten verlopen dan",
     "prohibition_unconditional": "{{rule}}: de beperkingen kunnen niet statisch worden afgedwongen — onvoorwaardelijk toegepast",
     "prohibition_unenforceable": "{{rule}} overlapt slechts gedeeltelijk met het recht {{principal}} {{action}} {{securable}} ({{overlap}}); het platform kent geen DENY — beperk de machtiging of het verbod",
+    "provision_compile_error": "Deze provisioning kan niet worden uitgeleverd: de policies compileren nu met fouten. Verwijder hem en maak een nieuwe release",
+    "provision_out_of_date": "Deze provisioning is verouderd: een toekenning die erin zit is veranderd sinds de voorbereiding (een verbod, een verlopen dateTime of een nieuwe vervaldatum). Verwijder hem en maak een nieuwe release",
     "recompile_draft_only": "Alleen conceptreleases van beleid kunnen opnieuw worden gecompileerd",
     "shacl_validation_failed": "Het beleid kon niet worden gevalideerd met de SHACL-shapes",
     "ref_not_active": "{{ref}} heeft geen actieve versie",

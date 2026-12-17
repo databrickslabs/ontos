@@ -530,6 +530,8 @@
     "prohibition_scheduled": "{{rule}} tritt am {{at}} in Kraft — sich überschneidende Berechtigungen laufen dann ab",
     "prohibition_unconditional": "{{rule}}: Die Bedingungen können nicht statisch erzwungen werden — wird unbedingt angewendet",
     "prohibition_unenforceable": "{{rule}} überschneidet sich nur teilweise mit der Berechtigung {{principal}} {{action}} {{securable}} ({{overlap}}); die Plattform kennt kein DENY — schränken Sie die Erlaubnis oder das Verbot weiter ein",
+    "provision_compile_error": "Diese Bereitstellung kann nicht ausgeliefert werden: Ihre Richtlinien werden jetzt mit Fehlern kompiliert. Verwerfen und ein neues Release anlegen",
+    "provision_out_of_date": "Diese Bereitstellung ist veraltet: Ein Zugriff darin hat sich seit der Vorbereitung geändert (ein Verbot, ein abgelaufenes dateTime oder eine neue Laufzeit). Verwerfen und ein neues Release anlegen",
     "recompile_draft_only": "Nur Richtlinien-Releases im Entwurf können neu kompiliert werden",
     "shacl_validation_failed": "Die Richtlinie konnte nicht gegen die SHACL-Shapes validiert werden",
     "ref_not_active": "{{ref}} hat keine aktive Version",

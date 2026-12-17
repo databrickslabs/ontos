@@ -1366,6 +1366,35 @@ def test_the_sweep_does_not_revoke_a_grant_a_live_policy_also_wants(product, db_
     assert grants.calls == [] and _ana_ledger(db_session).status == "active"
 
 
+def test_an_agreement_whose_retirement_raised_is_retired_by_the_sweep_and_its_grant_revoked(
+        product, db_session: Session, monkeypatch):
+    """Finding 4: the retirement raised inside the grant's revoke. The grant is revoked, the Agreement stayed active. The
+    sweep retires it (with a timeline note) and then revokes its grant."""
+    from src.db_models.access_grants import AccessGrantDb
+    monkeypatch.setattr(AccessGrantDb, "days_until_expiry", property(lambda self: None))
+    policies = AccessPoliciesManager(attribute_sources=[])
+    grant, agreement = _provisioned_grant(product, db_session, policies)
+    real_retire = AgreementService.retire_for_grant
+    failures = []
+
+    def retire_fails_once(self, db, grant_id, user, reason):
+        if not failures:
+            failures.append(grant_id)
+            raise RuntimeError("retire failed")
+        return real_retire(self, db, grant_id, user, reason)
+    monkeypatch.setattr(AgreementService, "retire_for_grant", retire_fails_once)
+    AccessGrantsManager().revoke_grant(db_session, grant.id, ADMIN, "no longer needed")
+    assert failures and agreement.status == "active"
+
+    grants = FakeGrants()
+    out = PolicyReleaseManager(policies).revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    db_session.refresh(agreement)
+    assert agreement.status == "retired"
+    assert any("retired by the sweep" in m for m in _timeline(db_session, agreement.id))
+    assert out is not None and ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+    assert _ana_ledger(db_session).status == "revoked"
+
+
 def test_an_expired_agreement_grant_makes_the_reviewed_policy_release_out_of_date(product, db_session: Session):
     """Finding 1, second probe: the Agreement's dateTime passes after review. Its grant leaves the fresh compile."""
     policies = AccessPoliciesManager(attribute_sources=[])

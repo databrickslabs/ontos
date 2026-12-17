@@ -779,6 +779,9 @@ class PolicyReleaseManager:
         # Each budget is its own: failing revocations must not starve stuck provision recovery.
         stuck = self._stuck_provisions(db, target, now)
         retries, stuck = retries[:SWEEP_RETRY_LIMIT], stuck[:SWEEP_RETRY_LIMIT]
+        # An Agreement whose grant ended but whose retirement failed is retired first: its grants are orphans below.
+        from src.controller.access_agreements import retire_ended_agreements
+        retire_ended_agreements(db, user)
         due = self._due_revocations(db, target, now)
         if not (retries or stuck or due):
             return None

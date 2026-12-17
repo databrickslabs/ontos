@@ -95,7 +95,11 @@ interface SchemaPropertyEditorProps {
 }
 
 export interface SchemaPropertyEditorHandle {
-  getPropertiesForSubmit: () => ColumnProperty[]
+  /**
+   * The columns to save, with the column being edited merged in; null (after a
+   * validation toast) when that column can't be saved as it is.
+   */
+  getPropertiesForSubmit: () => ColumnProperty[] | null
   isColumnEditDirty: () => boolean
 }
 
@@ -402,9 +406,30 @@ function SchemaPropertyEditorInner(
     relationships: propRelationships.length > 0 ? propRelationships : undefined,
   })
 
+  // The checks of a column before it's saved; false after a validation toast
+  const validateColumnForm = (): boolean => {
+    if (!name.trim()) {
+      toast({ title: t('data-contracts:property.toast.validationError', 'Validation Error'), description: t('data-contracts:property.toast.columnNameRequired', 'Column name is required'), variant: 'destructive' })
+      return false
+    }
+
+    if (logicalType === 'vector' && vectorDimensionsValue(vectorDimensions) === undefined) {
+      // ODCS v3.2.0 requires a vector's dimensions
+      toast({
+        title: t('data-contracts:property.toast.validationError', 'Validation Error'),
+        description: t('data-contracts:property.toast.vectorDimensionsRequired',
+          'A vector column needs its dimensions: ' + 'a whole number above 0'),
+        variant: 'destructive',
+      })
+      return false
+    }
+    return true
+  }
+
   useImperativeHandle(ref, () => ({
-    getPropertiesForSubmit(): ColumnProperty[] {
+    getPropertiesForSubmit(): ColumnProperty[] | null {
       if (editingIndex === null) return properties
+      if (!validateColumnForm()) return null
       const merged = buildPropertyFromFormState()
       const updated = [...properties]
       updated[editingIndex] = merged
@@ -433,21 +458,7 @@ function SchemaPropertyEditorInner(
   })()
 
   const handleAddOrUpdate = () => {
-    if (!name.trim()) {
-      toast({ title: t('data-contracts:property.toast.validationError', 'Validation Error'), description: t('data-contracts:property.toast.columnNameRequired', 'Column name is required'), variant: 'destructive' })
-      return
-    }
-
-    if (logicalType === 'vector' && vectorDimensionsValue(vectorDimensions) === undefined) {
-      // ODCS v3.2.0 requires a vector's dimensions
-      toast({
-        title: t('data-contracts:property.toast.validationError', 'Validation Error'),
-        description: t('data-contracts:property.toast.vectorDimensionsRequired',
-          'A vector column needs its dimensions: ' + 'a whole number above 0'),
-        variant: 'destructive',
-      })
-      return
-    }
+    if (!validateColumnForm()) return
 
     const newProperty = buildPropertyFromFormState()
 

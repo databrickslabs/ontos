@@ -48,6 +48,10 @@ def _git_delivered(entry: Dict[str, Any]) -> bool:
     return any(r.get("mode") == "indirect" and r.get("success") for r in entry.get("results") or [])
 
 
+# A release in one of these statuses is no longer meant to ship: Sync All drops its file (an orphan) rather than keep it.
+RELEASE_STATUSES_OUT_OF_GIT = ("discarded", "superseded")
+
+
 def _snapshot_from_results(row: AccessPolicyReleaseDb) -> Optional[SimpleNamespace]:
     """The release as its last successful Indirect delivery wrote it to Git, or None (never written).
 
@@ -77,11 +81,13 @@ def releases_in_git(db: Any) -> List[SimpleNamespace]:
     the content its delivery wrote (nothing changes on a second run, nor on the
     first after a delivery; a file removed from the working copy comes back as it
     was) and never creates a file for a release that wasn't delivered to Git: a draft, an unapproved release or one shipped only Direct / Manual must
-    not reach the CI that applies the repository. A discarded or superseded
-    release keeps the file its delivery wrote.
+    not reach the CI that applies the repository. A discarded or superseded release
+    leaves Git too (its file goes as an orphan), so a CI that applies the repository
+    can't apply it again (#1085 review).
     """
     rows = (db.query(AccessPolicyReleaseDb)
-            .filter(AccessPolicyReleaseDb.delivery_results.isnot(None))
+            .filter(AccessPolicyReleaseDb.delivery_results.isnot(None),
+                    AccessPolicyReleaseDb.status.notin_(RELEASE_STATUSES_OUT_OF_GIT))
             .order_by(AccessPolicyReleaseDb.target, AccessPolicyReleaseDb.sequence).all())
     return [s for s in (_snapshot_from_results(r) for r in rows) if s is not None]
 

@@ -428,7 +428,7 @@ class MaturityLevelRepository:
         A policy whose slug exists already (left from an earlier load whose
         levels were deleted) is reused, so loading the defaults again works.
         """
-        from src.db_models.compliance import CompliancePolicyDb
+        from src.db_models.compliance import CompliancePolicyDb, POLICY_KIND_MATURITY
         import uuid as _uuid
 
         created_levels = []
@@ -453,11 +453,15 @@ class MaturityLevelRepository:
                         failure_message=f"Gate failed: {gate_name}",
                         rule=gate_def["rule"],
                         category=gate_def.get("category", "Maturity"),
+                        kind=POLICY_KIND_MATURITY,
                         severity=gate_def.get("severity", "medium"),
                         is_active=True,
                     )
                     db.add(policy)
                     db.flush()
+                elif policy.kind != POLICY_KIND_MATURITY:
+                    # Reused from an earlier load (before the kind column): a gate's policy is a maturity one
+                    policy.kind = POLICY_KIND_MATURITY
 
                 self.add_gate(
                     db,

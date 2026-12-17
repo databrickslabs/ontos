@@ -37,11 +37,15 @@ export interface EntityPatternConfig {
 }
 
 export interface TagSyncConfig {
-  entity_type: 'semantic_assignment' | 'data_domain' | 'data_contract' | 'data_product' | 'asset';
+  entity_type: 'semantic_assignment' | 'data_domain' | 'data_contract' | 'data_product' | 'asset' | 'certification';
   enabled: boolean;
   tag_key_format: string;    // Format string with {VARIABLE} placeholders
   tag_value_format: string;  // Format string with {VARIABLE} placeholders
   mapping?: string | null;   // Named mapping id, e.g. 'lifecycle_status'; none = main entry
+  // certification entry (kept as is by the UI, which has no card for it yet)
+  min_level?: number;
+  deprecated_statuses?: string[];
+  source_of_truth?: boolean;
 }
 
 export interface WorkflowConfiguration {

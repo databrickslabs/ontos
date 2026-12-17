@@ -1704,6 +1704,7 @@ def reconcile_tags(
         k: v for k, v in desired.items()
         if k not in existing or not same_tag_value(existing[k], v)
     }
+    drifted_keys: set = set()
     for k in [k for k in to_upsert if k in SYSTEM_TAG_KEYS]:
         current = existing.get(k)
         if current in (None, ""):
@@ -1715,6 +1716,7 @@ def reconcile_tags(
         else:
             action = "DRIFT"
             del to_upsert[k]
+            drifted_keys.add(k)
         line = f"{action} {object_type} {object_name} {k}: {current or '-'} -> {desired[k]}"
         if action == "DRIFT":
             if cert_drift is not None:
@@ -1729,7 +1731,8 @@ def reconcile_tags(
 
     ours: Dict[str, Optional[str]] = {}
     for k, v in desired.items():
-        if k not in to_upsert and k in recorded:
+        # A drifted system tag holds a value set outside the job: not recorded as ours.
+        if k not in to_upsert and k in recorded and k not in drifted_keys:
             ours[k] = v
 
     updated = 0

@@ -226,6 +226,13 @@ def test_a_value_changed_outside_ontos_after_ontos_set_it_is_drift(ts, uc):
 
     assert uc[("TABLE", TABLE)][KEY] == "deprecated"
     assert len(second.cert_drift) == 1
+    # The value in UC is not Ontos's: it is no longer recorded as delivered, so it is
+    # never removed or overwritten later, even if it comes to equal an old record.
+    assert KEY not in second.delivered["TABLE"].get(TABLE, {})
+    uc[("TABLE", TABLE)][KEY] = "certified"
+    third = _run(ts, [_dataset(ts)], previous=second.delivered)
+    assert uc[("TABLE", TABLE)][KEY] == "certified"
+    assert third.cert_report == []
 
 
 def test_source_of_truth_overwrites_the_drifted_value(ts, uc):

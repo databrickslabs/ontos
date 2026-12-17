@@ -1,6 +1,6 @@
 # Authority Resolution: MCP how-to
 
-This page is for an agent or workflow outside Ontos that asks Ontos whether a decision is authorized. It covers the four Authority Resolution tools, the scopes they need, what a recorded decision requires, and example calls.
+This page is for an agent or workflow outside Ontos that asks Ontos whether a decision is authorized. It covers the five Authority Resolution tools, the scopes they need, what a recorded decision requires, and example calls.
 
 For what the verdicts mean and how ARs are authored, read the [Authority Resolution Guide](/user-docs/authority-resolution-guide). For the evidence schema behind the DNA-Coefficient (decision-log only), read the [ADM schema setup](/user-docs/authority-resolution-adm-setup).
 
@@ -13,6 +13,7 @@ For what the verdicts mean and how ARs are authored, read the [Authority Resolut
 | `resolve_authority` | `authority:read` or `authority:use` | Read-only (self only); Use to resolve for others and record | Resolve a decision against one AR. |
 | `find_authority_for_concept` | `authority:read` (or `authority:use`, `authority:write`) | Read-only; dry runs only as the caller below Use | Find which AR governs a decision about a business concept. |
 | `get_authority_relation` | `authority:read` (or `authority:use`, `authority:write`) | Read-only | Fetch one AR: status, maturity, DNA-Coefficient (decision-log only), affirmations. |
+| `get_agent_contract` | `authority:read` (or `authority:use`, `authority:write`) | Read-only | The integration contract of one AR: the tool stanzas, the request fields its rules read, the duties and the prompt fragment. |
 | `compute_dna_coefficient` | `authority:write` | Read-write | Recompute the DNA-Coefficient (decision-log only) of an AR from its evidence. |
 
 ### `resolve_authority`
@@ -108,6 +109,23 @@ The response ranks candidates with match scores, domain overlap and unmet prereq
 
 Returns the AR with its status, maturity level, DNA-Coefficient (decision-log only) fields and affirmations.
 
+### `get_agent_contract`
+
+```json
+{ "ar_id": "trade-promotion-budget-approval" }
+```
+
+Returns what an agent needs to call this AR, generated from the AR's current definition:
+
+- `tools`: the `resolve_authority` stanza (and `find_authority_for_concept` when a business concept is linked to the AR): the argument names, which are required, and an example call built from the AR's scope.
+- `request_fields`: the fields the AR's rules and checks read, with the type inferred from the rule and whether to send each as an argument or in `context`.
+- `ar_parameters` and `server_supplied`: what the AR sets itself (for example `ctx.threshold`) and what Ontos reads on its own (`policy_ref.*`, `fact.*`). Do not send these.
+- `duties`: the duties a `conditional` verdict can carry.
+- `policy`: the cited policy reference and which verdicts its validity can return.
+- `prompt`: a system-prompt fragment that says how to act on each verdict.
+
+It records nothing and answers the same to every caller with Read-only on the feature. The REST route is `GET /api/authority/relations/{relation_id}/agent-contract`.
+
 ### `compute_dna_coefficient`
 
 ```json
@@ -120,7 +138,7 @@ Re-evaluates the AR's criteria against the observed decisions in its evidence sl
 
 An MCP token carries scopes. Matching is exact: a token's scope list must contain the tool's scope, or `*`, or the wildcard `<prefix>:*`. `authority:use` and `authority:write` each also cover `authority:read` for the authority read tools, so a token with only `authority:use` can resolve and look relations up. `authority:write` does **not** cover the other tools' read scopes.
 
-- `authority:read` lets a token call the three read tools.
+- `authority:read` lets a token call the four read tools.
 - `authority:use` lets a token call `resolve_authority` and record its decisions (with the Use level), and call the read tools too.
 - `authority:write` lets a token call the read tools and `compute_dna_coefficient`, and record resolves.
 - `authority:*` includes all of these.

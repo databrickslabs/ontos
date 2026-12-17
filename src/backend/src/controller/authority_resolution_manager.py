@@ -5069,3 +5069,22 @@ class AuthorityResolutionManager(SearchableAsset):
             "updated_at": relation.updated_at,
             "created_by": relation.created_by,
         }
+
+    def agent_contract(self, db: Session, relation: AuthorityRelationDb) -> dict[str, Any]:
+        """The agent contract of one AR (``GET .../agent-contract``, MCP ``get_agent_contract``).
+
+        Reads the AR as its read model, the business concepts linked to its family and the
+        policy-basis mode the gate applies to it (its own override, else the app setting), then
+        hands them to the pure builder in ``common/authority_agent_contract``.
+        """
+        from src.common.authority_agent_contract import build_agent_contract
+        from src.repositories.semantic_links_repository import entity_semantic_links_repo
+
+        read = self.to_read_dict(db, relation, include_state=False)
+        family_id = getattr(relation, "version_family_id", None) or relation.id
+        links = entity_semantic_links_repo.list_for_entity(db, entity_id=family_id, entity_type=ENTITY_TYPE)
+        own = getattr(relation, "authority_basis_enforcement", None)
+        mode = own if own in asettings.BASIS_MODES else asettings.effective(db)["basis_mode"]
+        return build_agent_contract(
+            read, concepts=[{"iri": link.iri, "label": link.label} for link in links], basis_mode=mode,
+        )

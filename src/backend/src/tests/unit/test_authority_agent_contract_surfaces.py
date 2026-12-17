@@ -1,0 +1,219 @@
+"""ARF agent contract: the manager, the REST route and the MCP tool (database-backed).
+
+The builder is pinned in test_authority_agent_contract.py. Here the inputs come from the
+database (the family's concept links, the AR's own basis override, the app basis setting),
+and the two surfaces answer the same contract: GET .../agent-contract and get_agent_contract.
+"""
+
+import asyncio
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import HTTPException
+
+from src.common.features import FeatureAccessLevel
+from src.controller import authority_settings as asettings
+from src.controller.authority_resolution_manager import STATUS_ACTIVE, AuthorityResolutionManager
+from src.db_models.semantic_links import EntitySemanticLinkDb
+from src.models.authority_resolution import AuthorityRelationCreate
+from src.tools.base import TOOL_NOT_PERMITTED_CODE, ToolCaller, ToolContext
+from src.tools.registry import create_default_registry
+
+FEATURE = "authority-resolution"
+RO = FeatureAccessLevel.READ_ONLY
+IRI = "https://example.com/concepts/promotion"
+
+
+def _active_ar(mgr, db, slug, **kwargs):
+    kwargs.setdefault("criteria", [{"name": "Not blocked", "rule": "ASSERT TRUE"}])
+    kwargs.setdefault(
+        "domain_context",
+        {
+            "scope": [{"leftOperand": "arf:market", "operator": "eq", "rightOperand": "DE"}],
+            "params": {},
+        },
+    )
+    rel = mgr.create_relation(
+        db,
+        AuthorityRelationCreate(
+            name="Promo budget", slug=slug, action="approve", object_type="data_product", **kwargs
+        ),
+        caller_is_admin=True,
+    )
+    rel.status = STATUS_ACTIVE
+    db.commit()
+    return rel
+
+
+def _link_concept(db, family_id):
+    db.add(
+        EntitySemanticLinkDb(
+            entity_id=family_id, entity_type="authority_relation", iri=IRI, label="Promotion"
+        )
+    )
+    db.commit()
+
+
+# ----------------------------------------------------------------- manager
+
+
+def test_the_manager_reads_the_family_concept_link_and_the_scope(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-linked")
+    _link_concept(db_session, rel.version_family_id or rel.id)
+
+    contract = mgr.agent_contract(db_session, rel)
+
+    assert contract["ar_id"] == "agent-contract-linked"
+    assert contract["concepts"] == [{"iri": IRI, "label": "Promotion"}]
+    assert [t["name"] for t in contract["tools"]] == [
+        "resolve_authority",
+        "find_authority_for_concept",
+    ]
+    assert contract["tools"][1]["example"]["concept_iri"] == IRI
+    assert contract["tools"][0]["example"]["context"] == {"market": "DE"}
+    assert contract["relation"]["ready"] is True
+
+
+def test_without_a_link_the_contract_has_no_find_stanza(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-unlinked")
+    contract = mgr.agent_contract(db_session, rel)
+    assert [t["name"] for t in contract["tools"]] == ["resolve_authority"]
+    assert contract["concepts"] == []
+
+
+def test_the_ar_basis_override_wins_over_the_app_setting(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-strict", authority_basis_enforcement="strict")
+    contract = mgr.agent_contract(db_session, rel)
+    assert contract["policy"]["basis_mode"] == "strict"
+    assert [v["verdict"] for v in contract["policy"]["verdicts"]] == ["no_authority"]
+
+
+def test_without_an_override_the_app_basis_setting_applies(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-app-setting")
+    contract = mgr.agent_contract(db_session, rel)
+    assert contract["policy"]["basis_mode"] == asettings.effective(db_session)["basis_mode"]
+
+
+def test_a_read_resolves_the_slug_to_the_active_version(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-family")
+    contract = mgr.agent_contract(
+        db_session, mgr.resolve_relation_ref(db_session, "agent-contract-family")
+    )
+    assert contract["relation"]["id"] == rel.id
+
+
+# ----------------------------------------------------------------- REST route
+
+
+def test_the_route_answers_404_for_an_unknown_relation(db_session):
+    import src.routes.authority_resolution_routes as routes
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(routes.get_agent_contract(relation_id="no-such-ar", db=db_session, _=True))
+    assert exc.value.status_code == 404
+    assert exc.value.detail == "Authority Relation not found"
+
+
+def test_the_route_answers_the_contract_of_the_ar(db_session):
+    import src.routes.authority_resolution_routes as routes
+
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-route")
+    out = asyncio.run(
+        routes.get_agent_contract(relation_id="agent-contract-route", db=db_session, _=True)
+    )
+    assert out["ar_id"] == "agent-contract-route"
+    assert "## Authority check: Promo budget" in out["prompt"]
+    assert out["relation"]["id"] == rel.id
+
+
+def test_the_route_hides_an_unexpected_failure_and_keeps_an_error_id(db_session, monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-boom")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("SELECT secret_table FROM somewhere")
+
+    monkeypatch.setattr(routes.manager, "agent_contract", boom)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(routes.get_agent_contract(relation_id=rel.id, db=db_session, _=True))
+    assert exc.value.status_code == 500
+    assert "secret_table" not in str(exc.value.detail)
+    assert "error id" in str(exc.value.detail)
+
+
+def test_the_route_is_read_only_on_the_feature():
+    import src.routes.authority_resolution_routes as routes
+    from src.common.authorization import PermissionChecker
+
+    route = next(
+        r
+        for r in routes.router.routes
+        if getattr(r, "path", "").endswith("/agent-contract") and "GET" in r.methods
+    )
+    checker = next(
+        d.call for d in route.dependant.dependencies if isinstance(d.call, PermissionChecker)
+    )
+    assert checker.feature_id == FEATURE
+    assert checker.required_level == RO
+
+
+# ----------------------------------------------------------------- MCP tool
+
+
+def _ctx(db, caller):
+    return ToolContext(db=db, settings=MagicMock(), caller=caller)
+
+
+def _caller(level):
+    return ToolCaller(
+        email="reader@example.com", auth_path="test", permissions={FEATURE: level} if level else {}
+    )
+
+
+def test_the_mcp_tool_returns_the_contract_for_a_read_only_caller(db_session):
+    mgr = AuthorityResolutionManager()
+    _active_ar(mgr, db_session, "agent-contract-tool")
+    res = asyncio.run(
+        create_default_registry().execute(
+            "get_agent_contract", _ctx(db_session, _caller(RO)), {"ar_id": "agent-contract-tool"}
+        )
+    )
+    assert res.success is True
+    assert res.data["ar_id"] == "agent-contract-tool"
+    assert "`resolve_authority`" in res.data["prompt"]
+
+
+def test_the_mcp_tool_refuses_a_caller_without_the_level(db_session):
+    res = asyncio.run(
+        create_default_registry().execute(
+            "get_agent_contract", _ctx(db_session, _caller(None)), {"ar_id": "anything"}
+        )
+    )
+    assert res.success is False
+    assert res.error_code == TOOL_NOT_PERMITTED_CODE
+
+
+def test_the_mcp_tool_says_when_the_ar_is_unknown(db_session):
+    res = asyncio.run(
+        create_default_registry().execute(
+            "get_agent_contract", _ctx(db_session, _caller(RO)), {"ar_id": "no-such-ar"}
+        )
+    )
+    assert res.success is False
+    assert "not found" in res.error
+
+
+def test_the_mcp_tool_is_registered_on_the_authority_scope():
+    tool = create_default_registry().get("get_agent_contract")
+    assert tool is not None
+    assert tool.required_scope == "authority:read"
+    assert tool.required_permission == (FEATURE, RO)
+    assert tool.required_params == ["ar_id"]

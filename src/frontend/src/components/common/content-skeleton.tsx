@@ -132,6 +132,12 @@ export function ContentSkeleton<T>(props: ContentSkeletonProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
   const outerRef = useRef<HTMLDivElement>(null);
   const [bones, setBones] = useState<Bone[]>([]);
+  // The status mounts empty and gets its text after mount, as in LoadingSkeleton:
+  // many screen readers announce a live region when its content changes, not
+  // when it appears
+  const [mounted, setMounted] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the update after mount is the point
+  useEffect(() => setMounted(true), []);
 
   // Measure the laid-out sample, and again when its size changes
   useLayoutEffect(() => {
@@ -172,7 +178,7 @@ export function ContentSkeleton<T>(props: ContentSkeletonProps<T>) {
   return (
     <div ref={outerRef} className={cn('relative', className)} aria-busy={isLoading || undefined}>
       {announce && (
-        <span className="sr-only" role="status">{isLoading ? label ?? t('states.loading') : ''}</span>
+        <span className="sr-only" role="status">{mounted && isLoading ? label ?? t('states.loading') : ''}</span>
       )}
       <div
         ref={ref}

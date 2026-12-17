@@ -70,6 +70,8 @@ GIT_PUSH_CONFLICT = 'git_push_conflict'
 GIT_PUSH_REJECTED = 'git_push_rejected'
 # Changes made during a leftover rebase don't apply after its abort: kept, not pushed
 GIT_LEFTOVER_REBASE_CONFLICT = 'git_leftover_rebase_conflict'
+# A clone refused while such a change is kept: it would delete the working copy with it
+GIT_CLONE_LEFTOVER_REBASE_KEPT = 'git_clone_leftover_rebase_kept'
 # The message of the stash entry those changes are kept in
 _KEPT_SNAPSHOT_MESSAGE = 'ontos: changes made during a leftover rebase'
 # In the .git directory: the stash commit of the conflict that is kept now
@@ -408,6 +410,23 @@ class GitService:
                 error_message="Repository directory not configured"
             )
         
+        kept = self._kept_leftover_ref()
+        if kept is not None:
+            # A new clone replaces the working copy, and the kept change with it
+            message = (f"A change of an interrupted rebase is kept in the Git working copy under "
+                       f"{kept}. Resolve it (then push) or discard it in the repository first; "
+                       "a new clone would delete it.")
+            logger.warning("Clone refused: a leftover-rebase change is kept under %s", kept)
+            return GitStatus(
+                clone_status=self._clone_status,
+                repo_url=self._settings.GIT_REPO_URL,
+                branch=self._settings.GIT_BRANCH,
+                error_message=message,
+                error_code=GIT_CLONE_LEFTOVER_REBASE_KEPT,
+                error_params={"ref": kept},
+                **self._location_fields(),
+            )
+
         self._clone_status = GitCloneStatus.CLONING
         self._volume_sync_failures = {}
         
@@ -931,6 +950,44 @@ class GitService:
     def _unmerged_files(self) -> List[str]:
         return [line for line in self._repo.git.diff('--name-only', '--diff-filter=U').splitlines()
                 if line.strip()]
+
+    def _kept_leftover_ref(self) -> Optional[str]:
+        """Where the existing working copy keeps a change of a leftover rebase
+        (``_abort_leftover_rebase``), or None.
+
+        Kept while its stash entry is still there (``stash@{n}``), or, when that
+        entry is gone, while the working copy still has changes (the conflict, or
+        its resolution not pushed yet: the stash commit then). Resolved and pushed
+        (the record goes) or discarded (the entry dropped and the files reset) is
+        not kept. A working copy with the record that can't be read counts as
+        kept: nothing is deleted that might hold the change.
+        """
+        if self._repo_dir is None or not (self._repo_dir / '.git').exists():
+            return None
+        try:
+            repo = git.Repo(self._repo_dir)
+        except Exception:
+            logger.warning("Could not open the working copy to look for a kept change", exc_info=True)
+            fallback = self._repo_dir / '.git' / _KEPT_SNAPSHOT_FILE
+            return 'refs/stash' if fallback.is_file() else None
+        with repo:
+            record = Path(repo.git_dir) / _KEPT_SNAPSHOT_FILE
+            try:
+                snapshot = record.read_text().strip() if record.is_file() else ''
+            except OSError:
+                return 'refs/stash'
+            if not snapshot:
+                return None
+            try:
+                entries = repo.git.stash('list', '--format=%H').splitlines()
+                for index, sha in enumerate(entries):
+                    if sha.strip() == snapshot:
+                        return f'stash@{{{index}}}'
+                changed = repo.is_dirty(index=True, working_tree=True, untracked_files=False)
+            except Exception:
+                logger.warning("Could not read the working copy's kept change", exc_info=True)
+                return snapshot
+        return snapshot if changed else None
 
     def _kept_snapshot_path(self) -> Path:
         return Path(self._repo.git_dir) / _KEPT_SNAPSHOT_FILE

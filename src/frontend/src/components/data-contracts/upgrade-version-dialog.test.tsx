@@ -104,12 +104,80 @@ describe('UpgradeVersionDialog', () => {
       await waitFor(() => expect(submit).toBeEnabled())
       fireEvent.click(submit)
 
-      expect(await screen.findByText('Es wurde nichts erstellt: Der aktualisierte Vertrag wäre '
-        + 'kein gültiges ODCS-v3.2.0-Dokument (1 Fehler). Erster Fehler: metric'))
+      expect(await screen.findByText('Es wurde nichts erstellt: Die Aktualisierung auf ODCS v3.2.0 '
+        + 'würde 1 Schemafehler hinzufügen, den das aktuelle Dokument des Vertrags nicht hat. '
+        + 'Der Fehler: metric'))
         .toBeInTheDocument()
       expect(screen.queryByText('English text')).not.toBeInTheDocument()
     } finally {
       await i18n.changeLanguage('en')
     }
+  })
+
+  // An upgrade of a contract whose document already had schema errors succeeds
+  // with a warning: the dialog says so before it opens the new draft
+  describe('with a warning', () => {
+    const warned = (url: any) => {
+      if (String(url).includes('/meta/odcs-versions')) {
+        return { ok: true, json: async () => ({ supported: ['v3.2.0', 'v3.1.0'] }) } as any
+      }
+      return { ok: true, json: async () => ({
+        id: 'new-id', version: '1.1.0', upgradeWarnings: [{
+          code: 'odcs_upgrade_preexisting_errors', message: 'English text',
+          params: { targetVersion: 'v3.2.0', currentVersion: 'v3.1.0', count: 21,
+            firstError: "At 'servers → 0': 'catalog' is a required property" },
+        }, { code: 'some_future_warning', params: {} }] }) } as any
+    }
+
+    async function upgrade(onSuccess: () => void, onOpenChange: (open: boolean) => void) {
+      global.fetch = vi.fn(async (url: any) => warned(url)) as any
+      renderWithProviders(
+        <UpgradeVersionDialog isOpen onOpenChange={onOpenChange} contractId="c1" contractName="cust"
+          currentApiVersion="v3.1.0" onSuccess={onSuccess} />,
+      )
+      const submit = await screen.findByRole('button', { name: /Create Upgraded Draft/i })
+      await waitFor(() => expect(submit).toBeEnabled())
+      fireEvent.click(submit)
+    }
+
+    it('shows the warning in the UI language, then opens the draft', async () => {
+      await i18n.changeLanguage('fr')
+      try {
+        const onSuccess = vi.fn()
+        const onOpenChange = vi.fn()
+        global.fetch = vi.fn(async (url: any) => warned(url)) as any
+        renderWithProviders(
+          <UpgradeVersionDialog isOpen onOpenChange={onOpenChange} contractId="c1"
+            contractName="cust" currentApiVersion="v3.1.0" onSuccess={onSuccess} />,
+        )
+        const submit = await screen.findByRole('button', { name: 'Créer le brouillon mis à niveau' })
+        await waitFor(() => expect(submit).toBeEnabled())
+        fireEvent.click(submit)
+
+        expect(await screen.findByText('Brouillon créé avec un avertissement')).toBeInTheDocument()
+        expect(screen.getByText("Le contrat avait déjà 21 erreurs de schéma dans son document "
+          + 'ODCS v3.1.0 ; le nouveau brouillon ODCS v3.2.0 les conserve. Corrigez-les dans le '
+          + "brouillon. Première : At 'servers → 0': 'catalog' is a required property"))
+          .toBeInTheDocument()
+        expect(screen.queryByText('English text')).not.toBeInTheDocument()
+        expect(onSuccess).not.toHaveBeenCalled()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Ouvrir le nouveau brouillon' }))
+        expect(onSuccess).toHaveBeenCalledWith('new-id')
+        expect(onOpenChange).toHaveBeenCalledWith(false)
+      } finally {
+        await i18n.changeLanguage('en')
+      }
+    })
+
+    it('opens the draft when the dialog is closed on the warning', async () => {
+      const onSuccess = vi.fn()
+      await upgrade(onSuccess, vi.fn())
+      expect(await screen.findByText('Draft created with a warning')).toBeInTheDocument()
+
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('new-id'))
+    })
   })
 })

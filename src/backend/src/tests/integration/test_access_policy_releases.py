@@ -1232,3 +1232,28 @@ def test_list_access_grants_tool_output_survives_json_dumps(policies, rm, db_ses
     assert revoked.success and revoked.data["count"] >= 1
     body = json.loads(json.dumps(revoked.data))
     assert all(isinstance(g["revoked_at"], str) for g in body["grants"])
+
+
+def test_sync_all_writes_only_the_releases_an_indirect_delivery_wrote(policies, rm, db_session: Session):
+    """Git Sync All (#258) needs a fetcher for every file model. For releases it is the ones an Indirect delivery wrote:
+    a release only approved, or shipped Direct only, must never reach the CI that applies the repository."""
+    from src.file_models import FileModelRegistry
+    from src.file_models.access_policies import AccessPolicyReleaseFileModel
+
+    fetch = FileModelRegistry.get_fetcher(AccessPolicyReleaseFileModel.ENTITY_TYPE)
+    assert fetch is not None
+    _active_policy(policies, db_session, SALES)
+    assert fetch(db_session) == []
+    written = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
+                         Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    _approved_release(rm, db_session)  # approved, never delivered
+    assert [r.id for r in fetch(db_session)] == [written.id]
+    # A discarded or superseded release leaves Git (its file goes as an orphan): a CI that applies the repository
+    # must not apply it again (#1085 review).
+    for status in ("discarded", "superseded"):
+        written.status = status
+        db_session.flush()
+        assert fetch(db_session) == []
+    written.status = "applied"
+    db_session.flush()
+    assert [r.id for r in fetch(db_session)] == [written.id]

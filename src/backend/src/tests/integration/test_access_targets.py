@@ -171,6 +171,37 @@ def test_target_with_tracked_grants_cannot_be_retired(policies, rm, db_session: 
     assert "tracks" in str(e.value)
 
 
+def test_new_version_cannot_switch_the_system_of_tracked_grants(policies, rm, db_session: Session, snowflake_on):
+    _policy(policies, db_session, SALES, "Sales")
+    target = _target(policies, db_session, "uc")
+    _ship(rm, db_session, "uc", Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert policies.tracked_grants(db_session, "uc")
+    v2 = policies.create_new_version(db_session, KIND_TARGET, target.id, "2.0.0", None, AUTHOR)
+    policies.update(db_session, KIND_TARGET, v2.id, TargetUpdate(system="snowflake"), AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        _activate(policies, db_session, KIND_TARGET, v2)
+    assert "tracks" in str(e.value)
+    assert target.status == "active" and v2.status != "active"
+
+
+def test_connection_refuses_keys_that_are_not_settings(policies, db_session: Session, snowflake_on):
+    for system in ("uc", "snowflake"):
+        with pytest.raises(AccessPolicyError) as e:
+            policies.create(db_session, KIND_TARGET, TargetCreate(
+                name=system, key=system, system=system, connection={"password": "SENSITIVE-MARKER"}), AUTHOR)
+        assert "password" in str(e.value) and "SENSITIVE-MARKER" not in str(e.value)
+
+
+def test_legacy_secret_connection_is_never_returned(policies, db_session: Session, snowflake_on):
+    target = _target(policies, db_session, "sf-prod", system="snowflake", activate=False,
+                     connection={"views": ["DB.S.V"]})
+    target.connection = {"password": "SENSITIVE-MARKER", "views": ["DB.S.V"]}  # saved before the allow-list
+    db_session.flush()
+    out = policies.to_read_dict(db_session, KIND_TARGET, target)
+    assert out["connection"] == {"views": ["DB.S.V"]}
+    assert "SENSITIVE-MARKER" not in repr(out)
+
+
 def test_key_is_fixed_once_versioned(policies, db_session: Session):
     target = _target(policies, db_session, "uc")
     v2 = policies.create_new_version(db_session, KIND_TARGET, target.id, "2.0.0", None, AUTHOR)
@@ -558,3 +589,31 @@ def test_a_mapping_change_after_approval_sends_the_release_back_for_recompile(po
     db_session.flush()
     with pytest.raises(AccessPolicyError, match="out of date"):
         rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.MANUAL]))
+
+
+def test_a_switched_off_target_creates_no_provision_release(policies, rm, db_session: Session, snowflake_on, monkeypatch):
+    """#1247 review: a provision for a switched-off adapter stored grants and SQL that never ship. None is created."""
+    from src.common.config import get_settings
+    from src.controller.access_agreements import AgreementService
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    from src.db_models.comments import CommentDb
+    policy = _policy(policies, db_session, {"permission": [
+        {"target": "snowflake:analytics.sales.orders", "action": "read", "assignee": "group:analysts"}]}, "SF grant")
+    _target(policies, db_session, "sf-prod", system="snowflake")
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_SNOWFLAKE_ENABLED", False, raising=False)
+    assert AgreementService(policies).prepare_releases(db_session, [policy], AUTHOR) == []
+    assert db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.target == "sf-prod").count() == 0
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(policy.id)).all()]
+    assert any("Provisioning not shipped" in n for n in notes)
+
+
+def test_abac_rows_are_unchecked_so_an_all_abac_ledger_is_never_in_sync(policies, rm, db_session: Session):
+    """#1247 review: drift skipped ABAC rows silently, so a ledger of only ABAC rows reported in_sync."""
+    from src.common import uc_policy_adapter as uc
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    db_session.add(AccessGrantLedgerDb(target="uc", principal="ana@example.com", securable_type=uc.ABAC_POLICY,
+                                       securable_name="main.sales", privilege="MASK", implied=False, sources=[],
+                                       status="active", preexisting=False))
+    db_session.flush()
+    report = rm.reconcile(db_session, "uc", _Live(IN_SYNC), ADMIN)
+    assert report.status == "partial" and report.counts["unchecked"] == 1

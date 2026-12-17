@@ -497,7 +497,7 @@
     "cron_unsupported": "'{{expr}}' não é uma expressão cron suportada ({{reason}})",
     "delete_status": "Somente versões em rascunho ou aposentadas podem ser excluídas (esta está {{status}}).",
     "deliver_status": "Somente liberações aprovadas, entregues ou com falha podem ser entregues; esta está {{status}}",
-    "delivery_failed": "Falha na entrega: {{reason}}",
+    "delivery_failed": "Não foi possível entregar a liberação: verifique o destino e os modos de entrega",
     "delivery_not_configured": "O serviço de entrega não está configurado",
     "denied_by_prohibition": "{{principal}} {{action}} {{securable}} removido por {{rule}}",
     "direct_unsupported": "Alvos {{system}} não podem ser entregues diretamente — use Indireto ou Manual",
@@ -622,7 +622,12 @@
     "system_disabled": "Os destinos {{system}} são experimentais e estão desativados: um administrador precisa habilitá-los para usá-los",
     "target_disabled": "Os destinos {{system}} são experimentais e estão desativados; não compilados: {{refs}}",
     "user_name_collision": "Vários principais resultam no usuário Snowflake {{user}}: {{principals}}",
-    "wildcard_target": "{{rule}}: {{target}} — curingas não são suportados; nomeie cada objeto"
+    "wildcard_target": "{{rule}}: {{target}} — curingas não são suportados; nomeie cada objeto",
+    "malformed_assignee": "{{rule}}: '{{principal}}' não nomeia nenhum principal — indique o usuário ou o grupo",
+    "malformed_target": "{{rule}}: '{{target}}' não nomeia nenhum objeto protegível — indique cada parte por completo",
+    "connection_key_refused": "Os destinos {{system}} não aceitam a(s) configuração(ões) de conexão {{keys}} (permitidas: {{allowed}}; segredos ficam na configuração do app)",
+    "target_switch_tracked": "O alvo '{{key}}' ainda rastreia concessões em {{system}} — uma nova versão não pode mudar o sistema ou a chave enquanto elas forem rastreadas (revogue-as primeiro)",
+    "blank_name_ref": "{{kind}} '{{ref}}' não nomeia nada — indique cada parte por completo"
   },
   "profile": {
     "actions": {

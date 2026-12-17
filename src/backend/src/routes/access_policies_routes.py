@@ -501,9 +501,13 @@ async def deliver_release(release_id: str, request: Request, db: DBSessionDep, c
     try:
         # SDK grants, Git pushes and the sync session: off the event loop.
         row = await run_in_threadpool(run)
-    except (AccessPolicyError, ValueError) as e:
-        raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(
-            str(e), code="delivery_failed", params={"reason": str(e)}))
+    except AccessPolicyError as e:
+        raise _http(e)
+    except ValueError as e:
+        # Raw text stays in the log; the client gets a fixed, coded message (#1247 review).
+        logger.warning("Release %s could not be delivered: %s", release_id, e)
+        raise _http(AccessPolicyError("The release could not be delivered: check its target and delivery modes", 400,
+                                      code="delivery_failed", params={}))
     return await _release_for_caller(request, db, current_user, row)
 
 

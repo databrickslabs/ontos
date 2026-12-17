@@ -497,7 +497,7 @@
     "cron_unsupported": "'{{expr}}' はサポートされていない cron 式です（{{reason}}）",
     "delete_status": "削除できるのは下書きまたは廃止のバージョンのみです（このバージョンは{{status}}です）。",
     "deliver_status": "配信できるのは承認済み、配信済み、または失敗のリリースのみです。このリリースは{{status}}です",
-    "delivery_failed": "配信に失敗しました: {{reason}}",
+    "delivery_failed": "リリースを配信できませんでした。ターゲットと配信モードを確認してください",
     "delivery_not_configured": "配信サービスが設定されていません",
     "denied_by_prohibition": "{{principal}} の {{securable}} に対する {{action}} は {{rule}} によって除外されました",
     "direct_unsupported": "{{system}} のターゲットには直接配信できません — 間接または手動を使用してください",
@@ -622,7 +622,12 @@
     "system_disabled": "{{system}} ターゲットは実験的機能で無効です: 使用するには管理者が有効にする必要があります",
     "target_disabled": "{{system}} ターゲットは実験的機能で無効です。コンパイルされていません: {{refs}}",
     "user_name_collision": "複数のプリンシパルが Snowflake ユーザー {{user}} になります: {{principals}}",
-    "wildcard_target": "{{rule}}: {{target}} — ワイルドカードはサポートされていません。各オブジェクトを指定してください"
+    "wildcard_target": "{{rule}}: {{target}} — ワイルドカードはサポートされていません。各オブジェクトを指定してください",
+    "malformed_assignee": "{{rule}}: '{{principal}}' はプリンシパルを指定していません — ユーザーまたはグループを指定してください",
+    "malformed_target": "{{rule}}: '{{target}}' はセキュラブルを指定していません — 各部分を省略せずに指定してください",
+    "connection_key_refused": "{{system}} のターゲットは接続設定 {{keys}} を受け付けません（許可: {{allowed}}。シークレットはアプリの設定に置いてください）",
+    "target_switch_tracked": "ターゲット '{{key}}' は {{system}} で付与を追跡中です。追跡中は新しいバージョンでシステムやキーを変更できません（先に取り消してください）",
+    "blank_name_ref": "{{kind}} '{{ref}}' は何も指定していません — 各部分を省略せずに指定してください"
   },
   "profile": {
     "actions": {

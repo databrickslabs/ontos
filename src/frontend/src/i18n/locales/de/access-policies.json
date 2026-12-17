@@ -497,7 +497,7 @@
     "cron_unsupported": "'{{expr}}' ist kein unterstützter cron-Ausdruck ({{reason}})",
     "delete_status": "Nur Entwurfs- oder außer Betrieb genommene Versionen können gelöscht werden (diese hat den Status {{status}}).",
     "deliver_status": "Nur genehmigte, ausgelieferte oder fehlgeschlagene Releases können ausgeliefert werden; dieses hat den Status {{status}}",
-    "delivery_failed": "Auslieferung fehlgeschlagen: {{reason}}",
+    "delivery_failed": "Das Release konnte nicht ausgeliefert werden: Prüfe Ziel und Auslieferungsmodi",
     "delivery_not_configured": "Der Auslieferungsdienst ist nicht konfiguriert",
     "denied_by_prohibition": "{{principal}} {{action}} {{securable}} durch {{rule}} entfernt",
     "direct_unsupported": "{{system}}-Ziele können nicht direkt ausgeliefert werden — verwenden Sie Indirekt oder Manuell",
@@ -622,7 +622,12 @@
     "system_disabled": "{{system}}-Ziele sind experimentell und ausgeschaltet: Ein Administrator muss sie aktivieren, bevor sie genutzt werden können",
     "target_disabled": "{{system}}-Ziele sind experimentell und ausgeschaltet; nicht kompiliert: {{refs}}",
     "user_name_collision": "Mehrere Principals ergeben den Snowflake-Benutzer {{user}}: {{principals}}",
-    "wildcard_target": "{{rule}}: {{target}} — Platzhalter werden nicht unterstützt; nenne jedes Objekt einzeln"
+    "wildcard_target": "{{rule}}: {{target}} — Platzhalter werden nicht unterstützt; nenne jedes Objekt einzeln",
+    "malformed_assignee": "{{rule}}: '{{principal}}' benennt keinen Principal — nenne den Benutzer oder die Gruppe",
+    "malformed_target": "{{rule}}: '{{target}}' benennt kein Securable — nenne jeden Teil vollständig",
+    "connection_key_refused": "{{system}}-Ziele akzeptieren die Verbindungseinstellung(en) {{keys}} nicht (erlaubt: {{allowed}}; Geheimnisse gehören in die App-Konfiguration)",
+    "target_switch_tracked": "Ziel '{{key}}' verfolgt noch Berechtigungen unter {{system}} — eine neue Version kann System oder Schlüssel nicht ändern, solange diese erfasst sind (zuerst widerrufen)",
+    "blank_name_ref": "{{kind}} '{{ref}}' benennt nichts — nenne jeden Teil vollständig"
   },
   "profile": {
     "actions": {

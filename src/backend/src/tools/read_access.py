@@ -429,10 +429,17 @@ def graph_entity(iri: Any) -> Optional[Tuple[str, str]]:
 
 
 def iri_is_unreadable(ctx: ToolContext, iri: Any) -> bool:
-    """True for the graph node of a product or contract (or its schema/property) the
-    caller can't read."""
+    """True for the graph node of a product or contract (or its schema/property), or of
+    an asset (``urn:ontos:asset:<id>``), the caller can't read."""
     entity = graph_entity(iri)
-    return entity is not None and entity_is_unreadable(ctx, *entity)
+    if entity is not None:
+        return entity_is_unreadable(ctx, *entity)
+    text = str(iri or "")
+    if not text.startswith(_GRAPH_PREFIX):
+        return False
+    entity_type, sep, entity_id = text[len(_GRAPH_PREFIX):].partition(":")
+    return (bool(sep and entity_id) and entity_type in ASSET_LINK_TYPES
+            and link_is_unreadable(ctx, entity_type, entity_id))
 
 
 def unreadable_target(

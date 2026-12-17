@@ -580,6 +580,30 @@ class TestGlossaryTerm:
                 'find_entities_by_concept', ctx, {'concept_iri': IRI}))
             assert {e['entity_id'] for e in res.data['entities']} == want
 
+    def test_asset_graph_nodes_follow_the_asset_read_rule(self, world):
+        readable, hidden = (str(uuid.uuid4()) for _ in range(2))
+        nodes = {i: f'urn:ontos:asset:{i}' for i in (readable, hidden)}
+
+        class _Search:
+            def readable_asset_ids(self, db, **kwargs):
+                return [readable]
+
+        def _exec(tool, args):
+            ctx = _graph_ctx(world, CONSUMER, _Graph([], concepts=list(nodes.values())))
+            ctx.search_manager = _Search()
+            return _run(create_default_registry().execute(tool, ctx, args))
+
+        # As a related term (the stub lists the nodes as broader) and in a search
+        res = _exec('get_glossary_term', {'iri': IRI})
+        assert [b['iri'] for b in res.data['term']['broader']] == [nodes[readable]]
+        res = _exec('search_glossary_terms', {'term': 'urn'})
+        assert {t['iri'] for t in res.data['terms']} == {nodes[readable]}
+        # Asked for directly: a hidden asset node is answered like a missing term
+        res = _exec('get_glossary_term', {'iri': nodes[hidden]})
+        assert res.success is False and res.error_code == 'glossary_term_not_found'
+        assert res.denied_reason == NOT_READABLE
+        assert _exec('get_glossary_term', {'iri': nodes[readable]}).success is True
+
     def test_an_unreadable_node_is_answered_like_a_missing_term(self, world):
         node = _graph_iri('data_product', world.p['other_draft'].id)
         res = _run(create_default_registry().execute(

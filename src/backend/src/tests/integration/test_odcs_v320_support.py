@@ -552,6 +552,177 @@ def test_the_upgrade_route_answers_coded_errors(client, db_session):
     assert detail["params"]["targetVersion"] == "v3.2.0"
 
 
+
+# --- The gate refuses only the errors an upgrade introduces (Lars, 2026-12-16) ---
+
+from src.common.odcs_validation import get_odcs_validation_issues  # noqa: E402
+
+
+def _demo_style_contract(db, rules=()):
+    """Like the retail demo's v3.1.0 contracts: a `decimal` logical type, which
+    no ODCS version allows, so its own export already fails its schema."""
+    c = _contract_with_rules(db, list(rules), api_version="v3.1.0")
+    db.add(SchemaPropertyDb(object_id=c.schema_objects[0].id, name="price", logical_type="decimal"))
+    db.commit()
+    db.refresh(c)
+    return c
+
+
+def test_an_error_keys_the_same_against_each_versions_schema(manager, db_session):
+    """The enum message lists the allowed values of its version; the key doesn't."""
+    doc = manager.build_odcs_from_db(_demo_style_contract(db_session), db_session, for_export=True)
+
+    v31 = get_odcs_validation_issues(doc, api_version="v3.1.0")
+    v32 = get_odcs_validation_issues(doc, api_version="v3.2.0")
+
+    assert len(v31) == len(v32) == 1
+    assert v31[0][0] == v32[0][0]
+    assert "decimal" in v32[0][1]
+    assert v31[0][1] != v32[0][1]  # v3.2.0 lists 'vector'
+
+
+def test_a_demo_style_contract_with_a_preexisting_error_upgrades_with_a_warning(
+        manager, db_session):
+    source = _demo_style_contract(db_session, ["nullCount"])
+    source_doc = manager.build_odcs_from_db(source, db_session, for_export=True)
+    assert len(get_odcs_validation_errors(source_doc)) == 1
+
+    warnings = []
+    upgraded = manager.upgrade_contract_version(
+        db_session, contract_id=source.id, target_api_version="v3.2.0",
+        current_user="tester", warnings=warnings,
+    )
+
+    assert upgraded.api_version == "v3.2.0"
+    assert upgraded.status == "draft"
+    assert [w["code"] for w in warnings] == ["odcs_upgrade_preexisting_errors"]
+    params = warnings[0]["params"]
+    assert params["targetVersion"] == "v3.2.0"
+    assert params["currentVersion"] == "v3.1.0"
+    assert params["count"] == 1
+    assert "decimal" in params["firstError"]
+
+
+def test_an_upgrade_of_a_valid_contract_has_no_warning(manager, db_session):
+    source = _contract_with_rules(db_session, ["nullCheck"])
+    warnings = []
+
+    manager.upgrade_contract_version(
+        db_session, contract_id=source.id, target_api_version="v3.2.0",
+        current_user="tester", warnings=warnings,
+    )
+
+    assert warnings == []
+
+
+def test_an_upgrade_that_introduces_an_error_is_refused_despite_preexisting_ones(
+        manager, db_session, monkeypatch):
+    """`freshnessCheck` is a valid v3.0.2 rule but no v3.2.0 metric: the upgrade
+    introduces that error, and only it is counted."""
+    source = _contract_with_rules(db_session, ["freshnessCheck"])
+    db_session.add(SchemaPropertyDb(
+        object_id=source.schema_objects[0].id, name="price", logical_type="decimal"))
+    db_session.commit()
+    source_doc = manager.build_odcs_from_db(source, db_session, for_export=True)
+    assert [e for e in get_odcs_validation_errors(source_doc) if "freshnessCheck" in e] == []
+    assert any("decimal" in e for e in get_odcs_validation_errors(source_doc))
+    monkeypatch.setattr(db_session, "rollback", lambda: None)
+
+    with pytest.raises(OdcsUpgradeInvalidError) as refused:
+        manager.upgrade_contract_version(
+            db_session, contract_id=source.id, target_api_version="v3.2.0",
+            current_user="tester",
+        )
+
+    assert refused.value.code == "odcs_upgrade_invalid"
+    assert "freshnessCheck" in refused.value.params["firstError"]
+    assert all("decimal" not in str(v) for v in refused.value.params.values())
+
+
+def test_the_upgrade_route_answers_the_warning(client, db_session):
+    source = _demo_style_contract(db_session)
+
+    ok = client.post(
+        f"/api/data-contracts/{source.id}/upgrade", json={"targetApiVersion": "v3.2.0"})
+
+    assert ok.status_code == 201, ok.text
+    body = ok.json()
+    assert body["apiVersion"] == "v3.2.0"
+    assert [w["code"] for w in body["upgradeWarnings"]] == ["odcs_upgrade_preexisting_errors"]
+    assert body["upgradeWarnings"][0]["params"]["count"] == 1
+
+    valid = _contract_with_rules(db_session, ["nullCheck"])
+    clean = client.post(
+        f"/api/data-contracts/{valid.id}/upgrade", json={"targetApiVersion": "v3.2.0"})
+    assert clean.status_code == 201, clean.text
+    assert clean.json()["upgradeWarnings"] == []
+
+
+from src.common.odcs_validation import issues_not_in  # noqa: E402
+
+
+def _doc(api_version, properties, **extra):
+    return {
+        "id": "x", "kind": "DataContract", "apiVersion": api_version, "version": "1.0.0",
+        "status": "draft", "name": "n", **extra,
+        "schema": [{"name": "t", "properties": properties}],
+    }
+
+
+def test_an_error_at_a_moved_column_is_not_new():
+    """A column is named by its name, not its index: reordered lists match."""
+    source = _doc("v3.1.0", [{"name": "price", "logicalType": "decimal"},
+                             {"name": "id", "logicalType": "string"}])
+    draft = _doc("v3.2.0", [{"name": "id", "logicalType": "string"},
+                            {"name": "price", "logicalType": "decimal"}])
+
+    new, kept = issues_not_in(get_odcs_validation_issues(draft, "v3.2.0"),
+                              get_odcs_validation_issues(source, "v3.1.0"))
+
+    assert new == []
+    assert len(kept) == 1 and "decimal" in kept[0]
+
+
+def test_a_second_copy_of_an_error_is_new():
+    """Counted: one error the source had doesn't cover two in the draft."""
+    source = _doc("v3.1.0", [{"name": "price", "logicalType": "decimal"}])
+    draft = _doc("v3.2.0", [{"name": "price", "logicalType": "decimal"},
+                            {"name": "price", "logicalType": "decimal"}])
+
+    new, kept = issues_not_in(get_odcs_validation_issues(draft, "v3.2.0"),
+                              get_odcs_validation_issues(source, "v3.1.0"))
+
+    assert len(new) == 1 and len(kept) == 1
+
+
+def test_an_unexpected_property_is_matched_by_name():
+    """The message lists every unexpected property; each is its own key, so
+    one more is new, and the same ones are not."""
+    source = _doc("v3.1.0", [{"name": "a", "logicalType": "string", "bogus": 1}])
+    same = _doc("v3.2.0", [{"name": "a", "logicalType": "string", "bogus": 1}])
+    more = _doc("v3.2.0", [{"name": "a", "logicalType": "string", "bogus": 1, "other": 2}])
+    baseline = get_odcs_validation_issues(source, "v3.1.0")
+
+    assert issues_not_in(get_odcs_validation_issues(same, "v3.2.0"), baseline)[0] == []
+    new, _ = issues_not_in(get_odcs_validation_issues(more, "v3.2.0"), baseline)
+    assert new and all("'other'" in m for m in new)
+
+
+def test_a_check_that_could_not_run_never_matches(monkeypatch):
+    from src.common.odcs_validation import ODCSValidationError, get_odcs_validator
+
+    def missing(_version):
+        raise ODCSValidationError("ODCS schema file not found")
+
+    monkeypatch.setattr(get_odcs_validator(), "_get_validator", missing)
+    unvalidated = get_odcs_validation_issues(_doc("v3.2.0", []), "v3.2.0")
+    assert [m for _, m in unvalidated] == ["ODCS schema file not found"]
+
+    new, kept = issues_not_in(get_odcs_validation_issues(_doc("v3.2.0", []), "v3.2.0"),
+                              unvalidated)
+
+    assert len(new) == 1 and kept == []
+
 _OLD_DOC_WITH_NEW_FIELDS = """
 apiVersion: v3.0.2
 kind: DataContract

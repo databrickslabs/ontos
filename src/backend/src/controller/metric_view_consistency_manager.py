@@ -19,12 +19,13 @@ fingerprints: candidates and decisions are phase 2.
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
+from src.common.config import get_settings
 from src.common.logging import get_logger
 from src.common.metric_view_fingerprint import (
     DEFAULT_SIMILARITY_THRESHOLD, FINGERPRINT_VERSION, classify, fingerprint_metric_view,
@@ -99,7 +100,16 @@ def store_metric_view(db: Session, asset: AssetDb, spec: Optional[Dict[str, Any]
     # A new dict, so SQLAlchemy sees the JSON column change
     asset.properties = properties
     db.flush()
+    _check_incrementally(db, asset)
     return True
+
+
+def _check_incrementally(db: Session, asset: AssetDb) -> None:
+    """Re-check the asset's pairs for the worklist (setting-gated, never fails the store)."""
+    if not get_settings().KPI_CONSISTENCY_INCREMENTAL_CHECK:
+        return
+    from src.controller.semantic_overlap_manager import SemanticOverlapManager
+    SemanticOverlapManager(db).refresh_for_asset(str(asset.id))
 
 
 def _view_fqn(location: Optional[str]) -> Optional[str]:
@@ -135,6 +145,7 @@ class _Measure:
     asset_id: Optional[str] = None
     asset_name: Optional[str] = None
     concepts: Set[str] = field(default_factory=set)
+    deprecated: bool = False
 
     @property
     def full(self) -> Optional[str]:
@@ -194,6 +205,7 @@ class MetricViewConsistencyManager:
                 measures.append(_Measure(
                     record=record, view=view, entity_id=f"{view}.{record['name']}",
                     asset_id=str(asset.id), asset_name=asset.name,
+                    deprecated=getattr(asset, 'status', None) == 'deprecated',
                 ))
         by_entity: Dict[str, List[_Measure]] = {}
         for m in measures:
@@ -211,6 +223,52 @@ class MetricViewConsistencyManager:
             a_linked=bool(a.concepts), b_linked=bool(b.concepts),
             threshold=self._threshold,
         )
+
+    # ------------------------------------------------------------------ pairs
+
+    def find_pairs(
+        self, asset_id: Optional[str] = None,
+    ) -> Tuple[List[_Measure], List[Tuple[_Measure, _Measure, Dict[str, Any]]], int]:
+        """The pairs of measures with a verdict: ``(measures, pairs, compared)``.
+
+        Pairs are blocked, not all compared: measures sharing a full digest, a
+        source column (or a table, for measures that read no column), or a
+        normalized name. Measures of deprecated assets are left out. With
+        ``asset_id``, only pairs with a measure of that asset. ``compared`` is the
+        number of pairs classified. Each pair comes once, ordered by entity id.
+        """
+        measures = [m for m in self._index() if m.full is not None and not m.deprecated]
+        buckets: Dict[Tuple[str, str], List[int]] = {}
+        for i, m in enumerate(measures):
+            keys = [('full', m.full)]
+            footprint = m.record.get('footprint') or {}
+            columns = footprint.get('columns') or []
+            keys += [('col', c) for c in columns]
+            if not columns:
+                keys += [('tab', t) for t in footprint.get('tables') or []]
+            keys += [('name', n) for n in _name_keys(m.record)]
+            for key in keys:
+                buckets.setdefault(key, []).append(i)
+        seen: Set[Tuple[int, int]] = set()
+        pairs: List[Tuple[_Measure, _Measure, Dict[str, Any]]] = []
+        compared = 0
+        for members in buckets.values():
+            for x in range(len(members)):
+                for y in range(x + 1, len(members)):
+                    i, j = members[x], members[y]
+                    if (i, j) in seen:
+                        continue
+                    seen.add((i, j))
+                    a, b = measures[i], measures[j]
+                    if asset_id is not None and asset_id not in (a.asset_id, b.asset_id):
+                        continue
+                    compared += 1
+                    # Sorted first: the differences' only_a / only_b follow this order
+                    a, b = sorted((a, b), key=lambda m: m.entity_id.lower())
+                    verdict = self._classify(a, b)
+                    if verdict is not None:
+                        pairs.append((a, b, verdict))
+        return measures, pairs, compared
 
     # ------------------------------------------------------------------ by asset
 

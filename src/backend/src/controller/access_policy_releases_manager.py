@@ -970,15 +970,18 @@ class PolicyReleaseManager:
                       if r.sources and all(s.get("policy_uid") in retired for s in r.sources)]
         if not candidates:
             return []
-        wanted = {g.key for g in (uc.UCGrant.from_dict(d)
-                              for d in self.compile(db, target, include_deprecated=True)["plan"]["grants"])}
-        return [r for r in candidates if _key(r) not in wanted]
+        resolved = self.resolve(db, target, include_deprecated=True)
+        wanted = {_settled(resolved, uc.UCGrant.from_dict(d)).key
+                  for d in self.compile(db, target, include_deprecated=True)["plan"]["grants"]}
+        return [r for r in candidates if _settled(resolved, _ledger_grant(r)).key not in wanted]
 
     def _due_revocations(self, db: Session, target: str, now: datetime) -> List[AccessGrantLedgerDb]:
         """Ledger grants to revoke: expired ones, and the orphans of ended Agreements (each grant once)."""
+        resolved = self.resolve(db, target, include_deprecated=True)
         due = self.expired_grants(db, target, now)
-        seen = {_key(r) for r in due}
-        return due + [r for r in self._orphaned_grants(db, target) if _key(r) not in seen]
+        seen = {_settled(resolved, _ledger_grant(r)).key for r in due}
+        return due + [r for r in self._orphaned_grants(db, target)
+                      if _settled(resolved, _ledger_grant(r)).key not in seen]
 
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:

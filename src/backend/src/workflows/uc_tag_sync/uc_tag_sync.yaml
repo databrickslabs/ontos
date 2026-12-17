@@ -124,6 +124,21 @@ configurable_parameters:
         enabled: false
         tag_key_format: ""
         tag_value_format: ""
+      # Unity Catalog certification status (the system tag read by Discover, search and
+      # Genie): "certified" when the product, contract or asset has a certification level
+      # of at least min_level, "deprecated" when the product or contract has one of
+      # deprecated_statuses (deprecated wins). Off by default. A value set in Unity Catalog
+      # that differs is reported and left alone, unless source_of_truth is true. The tag is
+      # removed only where this job set it. A run with dry_run=true lists the changes.
+      # Needs ASSIGN on the tag and APPLY TAG (or ownership) on the tables.
+      - entity_type: "certification"
+        mapping: "certification_status"
+        enabled: false
+        tag_key_format: "system.certification_status"
+        tag_value_format: "{CERTIFICATION.STATUS}"
+        min_level: 1
+        deprecated_statuses: ["deprecated", "retired"]
+        source_of_truth: false
 
   - name: "prefix"
     type: "string"

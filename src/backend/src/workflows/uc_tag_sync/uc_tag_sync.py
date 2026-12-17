@@ -188,6 +188,13 @@ class DatasetTagInfo:
     # The domain names (primary and additional) that are linked to a native UC domain
     # (``data_domains.uc_domain_id`` set). Filled by mark_uc_linked_domains after the merge.
     uc_domain_names: List[str] = field(default_factory=list)
+    # Certification levels (ordinals) of the deciding product and contract and of the asset,
+    # and the Unity Catalog certification status derived from them (see
+    # derive_certification_status); None = no tag.
+    product_certification_level: Optional[int] = None
+    contract_certification_level: Optional[int] = None
+    asset_certification_level: Optional[int] = None
+    certification_status: Optional[str] = None
 
 
 # Shared tables ---------------------------------------------------------------
@@ -242,6 +249,14 @@ def _keep_deciding(obj: Dict[str, Any], candidate: Dict[str, Any], entity: str) 
         obj.update(candidate)
 
 
+def _level(value: Any) -> Optional[int]:
+    """A certification level ordinal from a row value; None when absent or not a number."""
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _product_fields(r: Dict[str, Any]) -> Dict[str, Any]:
     """Every ``product_*`` column of a reader row, so the product's domains follow it."""
     fields = {k: v for k, v in r.items() if k.startswith("product_")}
@@ -261,6 +276,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                c.name AS contract_name,
                c.version AS contract_version,
                c.status AS contract_status,
+               c.certification_level AS contract_certification_level,
                c.data_product AS product_name_from_contract,
                o.id   AS object_id,
                o.name AS schema_name,
@@ -279,6 +295,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                p.name AS product_name,
                p.version AS product_version,
                p.status AS product_status,
+               p.certification_level AS product_certification_level,
                pd.name AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -326,10 +343,12 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
                 "contract_name": r.get("contract_name"),
                 "contract_version": r.get("contract_version"),
                 "contract_status": r.get("contract_status"),
+                "contract_certification_level": r.get("contract_certification_level"),
                 "product_id": r.get("product_id"),
                 "product_name": r.get("product_name") or r.get("product_name_from_contract"),
                 "product_version": r.get("product_version"),
                 "product_status": r.get("product_status"),
+                "product_certification_level": r.get("product_certification_level"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
                 "contract_additional_domains": r.get("contract_additional_domains") or [],
@@ -399,6 +418,8 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
                 semantic_links=semantic_links,
                 additional_domain_names=[str(n) for n in additional_domains if n],
                 domain_from_product=domain_from_product,
+                product_certification_level=_level(data.get("product_certification_level")),
+                contract_certification_level=_level(data.get("contract_certification_level")),
             )
         )
     return out
@@ -431,10 +452,13 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
                c.name        AS contract_name,
                c.version     AS contract_version,
                c.status      AS contract_status,
+               c.certification_level AS contract_certification_level,
+               a.certification_level AS asset_certification_level,
                p.id          AS product_id,
                p.name        AS product_name,
                p.version     AS product_version,
                p.status      AS product_status,
+               p.certification_level AS product_certification_level,
                pd.name       AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -497,10 +521,13 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
                 "contract_name": r.get("contract_name"),
                 "contract_version": r.get("contract_version"),
                 "contract_status": r.get("contract_status"),
+                "contract_certification_level": r.get("contract_certification_level"),
+                "asset_certification_level": r.get("asset_certification_level"),
                 "product_id": r.get("product_id"),
                 "product_name": r.get("product_name"),
                 "product_version": r.get("product_version"),
                 "product_status": r.get("product_status"),
+                "product_certification_level": r.get("product_certification_level"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
                 "asset_additional_domains": r.get("asset_additional_domains") or [],
@@ -568,6 +595,9 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
                 asset_type_name=str(data.get("asset_type_name") or "") or None,
                 additional_domain_names=[str(n) for n in additional_domains if n],
                 domain_from_product=domain_from_product,
+                product_certification_level=_level(data.get("product_certification_level")),
+                contract_certification_level=_level(data.get("contract_certification_level")),
+                asset_certification_level=_level(data.get("asset_certification_level")),
             )
         )
     return out
@@ -721,6 +751,7 @@ def read_output_ports_without_contract(
                p.name AS product_name,
                p.version AS product_version,
                p.status AS product_status,
+               p.certification_level AS product_certification_level,
                pd.name AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -776,6 +807,7 @@ def build_output_port_tag_infos(
                     str(n) for n in (r.get("product_additional_domains") or []) if n
                 ],
                 domain_from_product=True,
+                product_certification_level=_level(r.get("product_certification_level")),
             )
         )
     return out
@@ -990,6 +1022,8 @@ def merge_dataset_tag_infos(
             # Merge: prefer non-None values, union semantic links
             existing.asset_id = existing.asset_id or d.asset_id
             existing.asset_type_name = existing.asset_type_name or d.asset_type_name
+            if existing.asset_certification_level is None:
+                existing.asset_certification_level = d.asset_certification_level
             if existing.asset_maturity_name is None:
                 existing.asset_maturity_name = d.asset_maturity_name
                 existing.asset_maturity_order = d.asset_maturity_order
@@ -1006,6 +1040,8 @@ def merge_dataset_tag_infos(
         merged.product_version, merged.product_status = p.product_version, p.product_status
         merged.contract_id, merged.contract_name = c.contract_id, c.contract_name
         merged.contract_version, merged.contract_status = c.contract_version, c.contract_status
+        merged.product_certification_level = p.product_certification_level
+        merged.contract_certification_level = c.contract_certification_level
         # A domain the contract or asset owns wins; else the deciding product's (if any).
         if fqn in owned_domain:
             domain_id, domain_name, additional = owned_domain[fqn]
@@ -1023,12 +1059,116 @@ def merge_dataset_tag_infos(
 
 # Tag formatting and validation helpers --------------------------------------------
 
+# Certification status (Unity Catalog system tag) ---------------------------------------
+#
+# ``system.certification_status`` is a governed system tag with the values ``certified``
+# and ``deprecated``; Discover, search (``certificationStatus:``) and Genie read it. An
+# entry with entity type ``certification`` publishes it (value ``{CERTIFICATION.STATUS}``).
+# The mapping lives on that entry: ``min_level`` (a level at or above it is certified),
+# ``deprecated_statuses`` (lifecycle statuses that map to deprecated) and
+# ``source_of_truth`` (overwrite a value that differs in Unity Catalog; default: report it).
+# Deprecated wins over certified. Everything else is unset.
+
+CERT_STATUS_KEY = "system.certification_status"
+# System tag keys keep their dot (sanitize_tag_key) and are not created as governed tags.
+SYSTEM_TAG_KEYS = frozenset({CERT_STATUS_KEY})
+CERT_CERTIFIED = "certified"
+CERT_DEPRECATED = "deprecated"
+CERT_DEFAULT_MIN_LEVEL = 1
+CERT_DEFAULT_DEPRECATED_STATUSES = ("deprecated", "retired")
+CERT_ENTITY_TYPE = "certification"
+
+# Coded errors of a failed write (the job log and the run result carry the code, never the
+# SDK text, which can carry paths and principals).
+CERT_ERROR_PRIVILEGE = "uc_cert_status_privilege_missing"
+CERT_ERROR_WRITE = "uc_cert_status_write_failed"
+CERT_ERROR_REMOVE = "uc_cert_status_remove_failed"
+_PRIVILEGE_ERRORS = ("PERMISSION_DENIED", "INSUFFICIENT_PERMISSIONS", "APPLY TAG",
+                     "ASSIGN", "UNAUTHORIZED")
+
+
+@dataclass(frozen=True)
+class CertificationMapping:
+    """How certification levels and lifecycle statuses map to the system tag."""
+    min_level: int = CERT_DEFAULT_MIN_LEVEL
+    deprecated_statuses: FrozenSet[str] = frozenset(CERT_DEFAULT_DEPRECATED_STATUSES)
+    source_of_truth: bool = False
+
+    @classmethod
+    def from_config(cls, config: Optional[Dict[str, Any]]) -> "CertificationMapping":
+        config = config or {}
+        try:
+            min_level = max(1, int(config.get("min_level", CERT_DEFAULT_MIN_LEVEL)))
+        except (TypeError, ValueError):
+            min_level = CERT_DEFAULT_MIN_LEVEL
+        raw = config.get("deprecated_statuses")
+        if isinstance(raw, str):
+            raw = raw.split(",")
+        statuses = frozenset(
+            str(x).strip().lower() for x in (raw or CERT_DEFAULT_DEPRECATED_STATUSES)
+            if str(x).strip()
+        )
+        sot = config.get("source_of_truth", False)
+        if isinstance(sot, str):
+            sot = sot.strip().lower() in ("true", "1", "yes")
+        return cls(min_level, statuses, bool(sot))
+
+
+def certification_config(tag_sync_configs: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The first enabled ``certification`` entry, or None."""
+    for config in tag_sync_configs:
+        if config.get("entity_type") == CERT_ENTITY_TYPE and config.get("enabled", True):
+            return config
+    return None
+
+
+def derive_certification_status(
+    d: DatasetTagInfo, mapping: CertificationMapping
+) -> Optional[str]:
+    """``deprecated`` / ``certified`` / None for a table.
+
+    Deprecated: the deciding product or contract has a deprecated status (on a shared table
+    the best status decides, see *Shared tables*). Certified: the product, the contract or
+    the asset has a level at or above the minimum.
+    """
+    for status in (d.product_status, d.contract_status):
+        if status and status.strip().lower() in mapping.deprecated_statuses:
+            return CERT_DEPRECATED
+    levels = (d.product_certification_level, d.contract_certification_level,
+              d.asset_certification_level)
+    if any(level is not None and level >= mapping.min_level for level in levels):
+        return CERT_CERTIFIED
+    return None
+
+
+def apply_certification_status(
+    datasets: List[DatasetTagInfo], mapping: CertificationMapping
+) -> Dict[str, int]:
+    """Set ``certification_status`` on each dataset; return the counts by value."""
+    counts = {CERT_CERTIFIED: 0, CERT_DEPRECATED: 0, "unset": 0}
+    for d in datasets:
+        d.certification_status = derive_certification_status(d, mapping)
+        counts[d.certification_status or "unset"] += 1
+    return counts
+
+
+def system_tag_error(code: str, object_type: str, object_name: str, key: str,
+                     error: Optional[Exception] = None) -> str:
+    """A coded error line for a system tag; a missing privilege gets its own code."""
+    if error is not None and any(m in _error_text(error) for m in _PRIVILEGE_ERRORS):
+        code = CERT_ERROR_PRIVILEGE
+    return f"{code}: {object_type} {object_name} key={key}"
+
+
 def sanitize_tag_key(key: str) -> str:
     """Sanitize tag key by replacing UC-invalid characters with underscores.
 
     UC tag keys cannot contain: commas, periods, colons, hyphens, forward slashes,
-    backticks, equals signs. Also strip leading/trailing spaces.
+    backticks, equals signs. Also strip leading/trailing spaces. System tag keys
+    (``system.certification_status``) are kept as they are.
     """
+    if key.strip() in SYSTEM_TAG_KEYS:
+        return key.strip()
     invalid_chars = [',', '.', ':', '-', '/', '`', '=']
     sanitized = key.strip()
     for char in invalid_chars:
@@ -1182,6 +1322,8 @@ def legacy_cleanup_gate_prefix(tag_sync_configs: List[Dict[str, Any]], default: 
     for config in tag_sync_configs:
         if config.get("enabled", True):
             key_format = config.get("tag_key_format", "")
+            if sanitize_tag_key(key_format) in SYSTEM_TAG_KEYS:
+                continue  # not a legacy tag: the gate stays what it was without it
             if "{" in key_format:
                 tag_prefixes.add(key_format.split("{")[0])
             else:
@@ -1281,6 +1423,7 @@ def build_variables_for_dataset(d: DatasetTagInfo, link: Optional[SemanticLink] 
         "ASSET.ID": d.asset_id,
         "ASSET.TYPE": d.asset_type_name,
         "ASSET.FQN": d.fqn,
+        "CERTIFICATION.STATUS": d.certification_status,
         "ASSET.MATURITY": d.asset_maturity_name,
         "ASSET.MATURITY_ORDER": (
             str(d.asset_maturity_order) if d.asset_maturity_order is not None else None
@@ -1306,6 +1449,8 @@ def ensure_tag_key(ws: WorkspaceClient, key: str) -> None:
     A key that already exists is fine. Any other failure is raised, so the caller counts
     it as an error for the object instead of going on as if the key were there.
     """
+    if key in SYSTEM_TAG_KEYS:
+        return  # a system tag already exists and can't be created
     try:
         ws.tags.create(key=key)
     except Exception as e:
@@ -1506,8 +1651,17 @@ def reconcile_tags(
     previously_delivered: Optional[Dict[str, Optional[str]]] = None,
     delivered: Optional[Dict[str, Optional[str]]] = None,
     warnings: Optional[List[str]] = None,
+    cert_source_of_truth: bool = False,
+    cert_report: Optional[List[str]] = None,
+    cert_drift: Optional[List[str]] = None,
 ) -> Tuple[int, int, List[str]]:
     """Make the job's tags on one object match ``desired``.
+
+    A system tag (``system.certification_status``) is only changed when the job wrote its
+    current value; a different value set in Unity Catalog is drift: listed in
+    ``cert_drift`` and left alone, unless ``cert_source_of_truth``. ``cert_report`` gets
+    one line per set / change / remove of a system tag, the same in a dry run and a real
+    run.
 
     ``previously_delivered`` is what the delivery state recorded on this object (key ->
     value), or None when the state is unknown. Only a recorded tag that isn't desired
@@ -1550,6 +1704,28 @@ def reconcile_tags(
         k: v for k, v in desired.items()
         if k not in existing or not same_tag_value(existing[k], v)
     }
+    for k in [k for k in to_upsert if k in SYSTEM_TAG_KEYS]:
+        current = existing.get(k)
+        if current in (None, ""):
+            action = "SET"
+        elif k in recorded and same_tag_value(recorded[k], current):
+            action = "CHANGE"
+        elif cert_source_of_truth:
+            action = "OVERWRITE"
+        else:
+            action = "DRIFT"
+            del to_upsert[k]
+        line = f"{action} {object_type} {object_name} {k}: {current or '-'} -> {desired[k]}"
+        if action == "DRIFT":
+            if cert_drift is not None:
+                cert_drift.append(line)
+        elif cert_report is not None:
+            cert_report.append(line)
+    if cert_report is not None:
+        cert_report.extend(
+            f"REMOVE {object_type} {object_name} {k}: {existing[k]} -> -"
+            for k in to_remove if k in SYSTEM_TAG_KEYS
+        )
 
     ours: Dict[str, Optional[str]] = {}
     for k, v in desired.items():
@@ -1560,6 +1736,10 @@ def reconcile_tags(
     removed = 0
     errors: List[str] = []
     if dry_run:
+        drifted = [k for k in desired if k in SYSTEM_TAG_KEYS and k in existing
+                   and existing[k] != desired[k] and k not in to_upsert]
+        if drifted:
+            print(f"[DRY-RUN] {object_type} {object_name} drift (kept)={drifted}")
         if to_remove or to_upsert or customer_owned:
             print(f"[DRY-RUN] {object_type} {object_name} upsert={to_upsert} "
                   f"remove (recorded, will remove)={to_remove} "
@@ -1576,7 +1756,9 @@ def reconcile_tags(
             except Exception as e:
                 if is_missing_object_error(e, column_alter=object_type == "COLUMN"):
                     raise UcObjectMissing(object_type, object_name) from None
-                msg = f"Failed to remove tag {k} from {object_type} {object_name}: {e}"
+                msg = (system_tag_error(CERT_ERROR_REMOVE, object_type, object_name, k, e)
+                       if k in SYSTEM_TAG_KEYS else
+                       f"Failed to remove tag {k} from {object_type} {object_name}: {e}")
                 print(f"[WARN] {msg}")
                 errors.append(msg)
                 # Still on the object: kept in the state, so the next run retries it.
@@ -1613,7 +1795,9 @@ def reconcile_tags(
                     print(f"[WARN] {key_error}")
                     errors.append(key_error)
                 shown = k if v is None else f"{k}={v}"
-                msg = f"Failed to assign tag {shown} to {object_type} {object_name}: {e}"
+                msg = (system_tag_error(CERT_ERROR_WRITE, object_type, object_name, k, e)
+                       if k in SYSTEM_TAG_KEYS else
+                       f"Failed to assign tag {shown} to {object_type} {object_name}: {e}")
                 print(f"[WARN] {msg}")
                 errors.append(msg)
                 if k in recorded and k in existing and same_tag_value(recorded[k], existing[k]):
@@ -1802,6 +1986,7 @@ def remove_delivered_tags(
     object_name: str,
     delivered: Dict[str, Optional[str]],
     dry_run: bool = False,
+    cert_report: Optional[List[str]] = None,
 ) -> Tuple[int, List[str], Dict[str, Optional[str]]]:
     """Remove tags this job delivered from an object that no longer has a link.
 
@@ -1827,6 +2012,11 @@ def remove_delivered_tags(
         k for k in delivered if k in existing and same_tag_value(delivered[k], existing[k])
     ]
     changed = [k for k in delivered if k in existing and k not in to_remove]
+    if cert_report is not None:
+        cert_report.extend(
+            f"REMOVE {object_type} {object_name} {k}: {existing[k]} -> -"
+            for k in to_remove if k in SYSTEM_TAG_KEYS
+        )
     if dry_run:
         if to_remove or changed:
             print(f"[DRY-RUN] {object_type} {object_name} "
@@ -1844,7 +2034,9 @@ def remove_delivered_tags(
         except Exception as e:
             if is_missing_object_error(e, column_alter=object_type == "COLUMN"):
                 raise UcObjectMissing(object_type, object_name) from None
-            msg = f"Failed to remove tag {k} from {object_type} {object_name}: {e}"
+            msg = (system_tag_error(CERT_ERROR_REMOVE, object_type, object_name, k, e)
+                   if k in SYSTEM_TAG_KEYS else
+                   f"Failed to remove tag {k} from {object_type} {object_name}: {e}")
             print(f"[WARN] {msg}")
             errors.append(msg)
             still_delivered[k] = delivered[k]
@@ -1873,6 +2065,10 @@ class SyncResult:
     failed_objects: List[str] = field(default_factory=list)
     # Things worth a look that did not stop a tag from being written.
     warnings: List[str] = field(default_factory=list)
+    # System tag certification status: what the run sets, changes and removes (the same
+    # lines in a dry run), and the values set outside Ontos that were left alone.
+    cert_report: List[str] = field(default_factory=list)
+    cert_drift: List[str] = field(default_factory=list)
 
 
 def all_linked_objects_missing(result: SyncResult) -> bool:
@@ -2312,6 +2508,7 @@ def sync_tags(
     result: Optional[SyncResult] = None,
     object_done: Optional[Callable[[SyncResult], None]] = None,
     missing_runs: Optional[MissingRuns] = None,
+    cert_source_of_truth: bool = False,
 ) -> SyncResult:
     """Reconcile UC tags for every linked object, then clean up lost links.
 
@@ -2383,7 +2580,10 @@ def sync_tags(
                                         dry_run=dry_run,
                                         previously_delivered=delivered_before,
                                         delivered=ours,
-                                        warnings=result.warnings)
+                                        warnings=result.warnings,
+                                        cert_source_of_truth=cert_source_of_truth,
+                                        cert_report=result.cert_report,
+                                        cert_drift=result.cert_drift)
         except UcObjectMissing:
             skip_missing(object_type, fqn, ours, linked=True)
             return 0, 0
@@ -2487,7 +2687,9 @@ def sync_tags(
                 continue
             try:
                 r, errs, still_delivered = remove_delivered_tags(
-                    spark, object_type, fqn, tags, dry_run=dry_run
+                    spark, object_type, fqn, tags, dry_run=dry_run,
+                    **({"cert_report": result.cert_report}
+                       if any(k in SYSTEM_TAG_KEYS for k in tags) else {}),
                 )
             except UcObjectMissing:
                 skip_missing(object_type, fqn)
@@ -2536,9 +2738,11 @@ def aggregate_parent_desired(
     catalog_to_tags: Dict[str, Dict[str, set]] = {}
     # Maturity is a table tag: a schema or catalog doesn't get its tables' levels.
     # Nor is a domain presence tag: a schema's UC domain is assigned to the schema itself.
+    # Certification status is a table tag too (a schema or catalog keeps its own status).
     parent_configs = [
         c for c in tag_sync_configs
         if not uses_asset_maturity(c) and not is_uc_domain_presence(c)
+        and c.get("entity_type") != CERT_ENTITY_TYPE
     ]
 
     for d in dataset_items:
@@ -2670,6 +2874,14 @@ def build_desired_for_dataset(d: DatasetTagInfo, tag_sync_configs: List[Dict[str
                 if tag_key and tag_value:
                     tag_key = sanitize_tag_key(tag_key)
                     desired[tag_key] = tag_value
+
+        elif entity_type == CERT_ENTITY_TYPE:
+            # A table with no status gets no tag (the value variable is None).
+            variables = build_variables_for_dataset(d)
+            tag_key = format_tag_string(tag_key_format, variables)
+            tag_value = format_tag_string(tag_value_format, variables)
+            if tag_key and tag_value:
+                desired[sanitize_tag_key(tag_key)] = tag_value
 
         elif entity_type == "asset":
             if d.asset_type_name:
@@ -2874,6 +3086,9 @@ def main() -> None:
         tagged = sum(1 for d in asset_datasets if d.asset_maturity_name)
         report_maturity_skips(maturity_skipped, tagged, verbose=verbose)
 
+    cert_entry = certification_config(tag_sync_configs)
+    cert_mapping = CertificationMapping.from_config(cert_entry)
+
     print("Reading direct UC links (catalog/schema/table/column)...")
     direct_rows = read_direct_uc_links(engine, limit=limit)
     direct = build_direct_link_infos(direct_rows, default_catalog, default_schema)
@@ -2894,6 +3109,14 @@ def main() -> None:
         for name in invalid_uc_domain_keys(datasets):
             print(f"[WARN] Domain {name!r} is linked to a UC domain but its name can't be "
                   f"a UC tag key: it gets no domain tag. Rename the domain.")
+
+    if cert_entry is not None:
+        counts = apply_certification_status(datasets, cert_mapping)
+        print(f"Certification status: {counts[CERT_CERTIFIED]} certified, "
+              f"{counts[CERT_DEPRECATED]} deprecated, {counts['unset']} unset "
+              f"(min level {cert_mapping.min_level}, deprecated statuses "
+              f"{sorted(cert_mapping.deprecated_statuses)}, Ontos is the source of truth: "
+              f"{cert_mapping.source_of_truth})")
 
     print("\nReading the previous UC tag delivery state...")
     previous = read_delivery_state(engine)
@@ -2933,6 +3156,7 @@ def main() -> None:
             result=result,
             object_done=None if dry_run else writer.object_done,
             missing_runs=missing_runs,
+            cert_source_of_truth=cert_mapping.source_of_truth,
         )
     except BaseException:
         # Also a cancel, timeout or SIGTERM: the tags written so far must not be lost
@@ -2989,6 +3213,17 @@ def main() -> None:
               f"catalogs still exist under these names and are bound to this "
               f"workspace.")
         print("!" * 80)
+
+    if cert_entry is not None:
+        heading = "would be" if dry_run else "were"
+        print(f"\nCertification status: {len(result.cert_report)} change(s) {heading} made")
+        for item in result.cert_report:
+            print(f"  - {item}")
+        if result.cert_drift:
+            print(f"Certification status drift: {len(result.cert_drift)} object(s) have a "
+                  f"different value in Unity Catalog (left as is)")
+            for item in result.cert_drift:
+                print(f"  - {item}")
 
     if result.skipped:
         print(f"\n{len(result.skipped)} object(s) skipped (not errors):")

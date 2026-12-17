@@ -21,6 +21,8 @@ tasks:
         - "{{job.parameters.default_schema}}"
         - "--conflict_strategy"
         - "{{job.parameters.conflict_strategy}}"
+        - "--owner_team_id"
+        - "{{job.parameters.owner_team_id}}"
         - "--dry_run"
         - "{{job.parameters.dry_run}}"
         - "--verbose"
@@ -52,6 +54,7 @@ parameters:
   default_catalog: ""
   default_schema: ""
   conflict_strategy: "skip"
+  owner_team_id: ""
   dry_run: "false"
   verbose: "true"
   lakebase_instance_name: ""
@@ -104,6 +107,12 @@ configurable_parameters:
     required: true
     default: "skip"
     options: ["skip", "update", "error"]
+
+  - name: "owner_team_id"
+    type: "team"
+    description: "Owner team of the drafts the import creates (none: only admins see them until an owner is assigned)"
+    required: false
+    default: null
 
 timeout_seconds: 7200
 max_concurrent_runs: 1

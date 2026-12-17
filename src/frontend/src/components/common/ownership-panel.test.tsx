@@ -71,3 +71,26 @@ describe('OwnershipPanel owner role flag (#1700)', () => {
     expect(screen.queryByTestId('owner-not-owner-role')).not.toBeInTheDocument();
   });
 });
+
+describe('OwnershipPanel group owners (#1795)', () => {
+  beforeEach(() => {
+    get.mockReset();
+  });
+
+  it('shows a group owner by its name with a Group badge, and no email', async () => {
+    get.mockResolvedValue({
+      data: [
+        owner('ana', 'Data Owner', { is_owner_role: true }),
+        owner('ops', 'Data Owner', {
+          principal_type: 'group', user_email: null, group_id: 'ws-123',
+          user_name: 'Data Platform', is_owner_role: true,
+        }),
+      ],
+    });
+    renderPanel();
+
+    expect(await screen.findByText('Data Platform')).toBeInTheDocument();
+    expect(screen.getAllByTestId('owner-group-badge')).toHaveLength(1);
+    expect(screen.queryByText('null')).not.toBeInTheDocument();
+  });
+});

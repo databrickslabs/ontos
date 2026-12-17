@@ -64,7 +64,11 @@ export default function BusinessOwnersView() {
       cell: ({ row }) => (
         <div>
           <span className="font-medium">{row.original.user_name || row.original.user_email}</span>
-          {row.original.user_name && (
+          {row.original.principal_type === 'group' ? (
+            <div className="text-xs text-muted-foreground">
+              {t('common:assignOwner.groupBadge')}
+            </div>
+          ) : row.original.user_name && (
             <div className="text-xs text-muted-foreground">{row.original.user_email}</div>
           )}
         </div>

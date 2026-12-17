@@ -984,6 +984,15 @@
     "selectOption": "Seleziona un'opzione",
     "noParameters": "Nessun parametro configurabile per questo workflow.",
     "saveButton": "Salva configurazione",
+    "noTeam": "Nessun team",
+    "teamsUnavailable": "Impossibile caricare i team",
+    "unknownTeam": "Team sconosciuto ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Il team {{teamId}} non esiste. Scegli un team esistente o nessun team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvato, ma il job installato non è stato aggiornato, quindi non passa ancora {{arguments}}. Reinstalla il job."
+    },
     "errorCodes": {
       "jobs_config_stale": "Qualcun altro ha salvato questa configurazione dopo che l'hai aperta, quindi le tue modifiche non sono state salvate. Chiudi e riapri la finestra per caricare la versione più recente, poi ripeti le modifiche.",
       "jobs_config_push_failed": "Non è stato possibile aggiornare il job installato con questa configurazione, quindi il salvataggio è stato annullato. Riprova.",

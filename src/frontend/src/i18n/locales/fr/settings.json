@@ -984,6 +984,15 @@
     "selectOption": "Sélectionner une option",
     "noParameters": "Aucun paramètre configurable pour ce workflow.",
     "saveButton": "Enregistrer la configuration",
+    "noTeam": "Aucune équipe",
+    "teamsUnavailable": "Impossible de charger les équipes",
+    "unknownTeam": "Équipe inconnue ({{teamId}})",
+    "errors": {
+      "teamNotFound": "L'équipe {{teamId}} n'existe pas. Choisissez une équipe existante ou aucune équipe."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Enregistré, mais le job installé n'a pas pu être mis à jour : il ne transmet pas encore {{arguments}}. Réinstallez le job."
+    },
     "errorCodes": {
       "jobs_config_stale": "Quelqu'un d'autre a enregistré cette configuration après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. Fermez puis rouvrez la boîte de dialogue pour charger la dernière version, puis refaites vos modifications.",
       "jobs_config_push_failed": "Le job installé n'a pas pu être mis à jour avec cette configuration, l'enregistrement a donc été annulé. Réessayez.",

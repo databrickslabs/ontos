@@ -984,6 +984,15 @@
     "selectOption": "Option auswählen",
     "noParameters": "Keine konfigurierbaren Parameter für diesen Workflow.",
     "saveButton": "Konfiguration speichern",
+    "noTeam": "Kein Team",
+    "teamsUnavailable": "Teams konnten nicht geladen werden",
+    "unknownTeam": "Unbekanntes Team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Das Team {{teamId}} existiert nicht. Wählen Sie ein vorhandenes Team oder kein Team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Gespeichert, aber der installierte Job konnte nicht aktualisiert werden und übergibt {{arguments}} daher noch nicht. Installieren Sie den Job neu."
+    },
     "errorCodes": {
       "jobs_config_stale": "Jemand anderes hat diese Konfiguration gespeichert, nachdem Sie sie geöffnet haben. Ihre Änderungen wurden daher nicht gespeichert. Schließen Sie den Dialog und öffnen Sie ihn erneut, um die aktuelle Version zu laden, und nehmen Sie Ihre Änderungen dann erneut vor.",
       "jobs_config_push_failed": "Der installierte Job konnte nicht mit dieser Konfiguration aktualisiert werden, daher wurde das Speichern rückgängig gemacht. Versuchen Sie es erneut.",

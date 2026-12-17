@@ -1002,6 +1002,15 @@
     "selectOption": "Selecteer een optie",
     "noParameters": "Geen configureerbare parameters voor deze workflow.",
     "saveButton": "Configuratie Opslaan",
+    "noTeam": "Geen team",
+    "teamsUnavailable": "Teams konden niet worden geladen",
+    "unknownTeam": "Onbekend team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Team {{teamId}} bestaat niet. Kies een bestaand team of geen team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Opgeslagen, maar de geïnstalleerde job kon niet worden bijgewerkt en geeft {{arguments}} dus nog niet door. Installeer de job opnieuw."
+    },
     "errorCodes": {
       "jobs_config_stale": "Iemand anders heeft deze configuratie opgeslagen nadat u die opende, dus uw wijzigingen zijn niet opgeslagen. Sluit het dialoogvenster en open het opnieuw om de nieuwste versie te laden, en breng uw wijzigingen daarna opnieuw aan.",
       "jobs_config_push_failed": "De geïnstalleerde job kon niet worden bijgewerkt met deze configuratie, dus het opslaan is ongedaan gemaakt. Probeer het opnieuw.",

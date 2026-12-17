@@ -1002,6 +1002,15 @@
     "selectOption": "Selecione uma opção",
     "noParameters": "Nenhum parâmetro configurável para este fluxo de trabalho.",
     "saveButton": "Salvar configuração",
+    "noTeam": "Nenhuma equipe",
+    "teamsUnavailable": "Não foi possível carregar as equipes",
+    "unknownTeam": "Equipe desconhecida ({{teamId}})",
+    "errors": {
+      "teamNotFound": "A equipe {{teamId}} não existe. Escolha uma equipe existente ou nenhuma equipe."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvo, mas o job instalado não pôde ser atualizado e ainda não passa {{arguments}}. Reinstale o job."
+    },
     "errorCodes": {
       "jobs_config_stale": "Outra pessoa salvou esta configuração depois que você a abriu, então suas alterações não foram salvas. Feche e reabra a caixa de diálogo para carregar a versão mais recente e faça suas alterações novamente.",
       "jobs_config_push_failed": "Não foi possível atualizar o job instalado com esta configuração, então o salvamento foi desfeito. Tente novamente.",

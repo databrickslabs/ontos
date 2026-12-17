@@ -1002,6 +1002,15 @@
     "selectOption": "Select an option",
     "noParameters": "No configurable parameters for this workflow.",
     "saveButton": "Save Configuration",
+    "noTeam": "No team",
+    "teamsUnavailable": "Teams could not be loaded",
+    "unknownTeam": "Unknown team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Team {{teamId}} does not exist. Choose an existing team or no team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Saved, but the installed job could not be updated, so it doesn't pass {{arguments}} yet. Reinstall the job."
+    },
     "errorCodes": {
       "jobs_config_stale": "Someone else saved this configuration after you opened it, so your changes were not saved. Close and reopen the dialog to load the latest version, then make your changes again.",
       "jobs_config_push_failed": "The installed job could not be updated with this configuration, so the save was undone. Try again.",

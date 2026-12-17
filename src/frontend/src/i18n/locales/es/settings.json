@@ -984,6 +984,15 @@
     "selectOption": "Selecciona una opción",
     "noParameters": "No hay parámetros configurables para este flujo de trabajo.",
     "saveButton": "Guardar configuración",
+    "noTeam": "Ningún equipo",
+    "teamsUnavailable": "No se pudieron cargar los equipos",
+    "unknownTeam": "Equipo desconocido ({{teamId}})",
+    "errors": {
+      "teamNotFound": "El equipo {{teamId}} no existe. Elige un equipo existente o ningún equipo."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Guardado, pero el trabajo instalado no se pudo actualizar, por lo que aún no pasa {{arguments}}. Vuelve a instalar el trabajo."
+    },
     "errorCodes": {
       "jobs_config_stale": "Otra persona guardó esta configuración después de que usted la abriera, por lo que sus cambios no se guardaron. Cierre y vuelva a abrir el diálogo para cargar la versión más reciente y vuelva a hacer sus cambios.",
       "jobs_config_push_failed": "No se pudo actualizar el job instalado con esta configuración, por lo que se deshizo el guardado. Inténtelo de nuevo.",

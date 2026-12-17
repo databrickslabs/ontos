@@ -240,8 +240,8 @@ export default function MaturityScorecard() {
       </div>
 
       <Card>
-        <CardContent className="grid gap-4 pt-6 md:grid-cols-5">
-          <div className="space-y-1.5">
+        <CardContent className="flex flex-wrap items-end gap-4 pt-6">
+          <div className="min-w-40 flex-1 space-y-1.5">
             <Label>{t('maturity-scorecard:filters.domain')}</Label>
             <Select value={draft.domain} onValueChange={(v) => setDraft({ ...draft, domain: v })}>
               <SelectTrigger aria-label={t('maturity-scorecard:filters.domain')}>
@@ -257,7 +257,7 @@ export default function MaturityScorecard() {
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5">
+          <div className="min-w-40 flex-1 space-y-1.5">
             <Label htmlFor="sc-catalog">{t('maturity-scorecard:filters.catalog')}</Label>
             <Input
               id="sc-catalog"
@@ -265,7 +265,7 @@ export default function MaturityScorecard() {
               onChange={(e) => setDraft({ ...draft, catalog: e.target.value })}
             />
           </div>
-          <div className="space-y-1.5">
+          <div className="min-w-40 flex-1 space-y-1.5">
             <Label htmlFor="sc-schema">{t('maturity-scorecard:filters.schema')}</Label>
             <Input
               id="sc-schema"
@@ -279,7 +279,7 @@ export default function MaturityScorecard() {
               onChange={(e) => setDraft({ ...draft, schema: e.target.value })}
             />
           </div>
-          <div className="space-y-1.5">
+          <div className="min-w-40 flex-1 space-y-1.5">
             <Label>{t('maturity-scorecard:filters.assetType')}</Label>
             <Select
               value={draft.assetType}
@@ -435,25 +435,33 @@ export default function MaturityScorecard() {
               {card.groups.length === 0 ? (
                 <p className="text-muted-foreground">{t('maturity-scorecard:breakdown.empty')}</p>
               ) : (
-                <Table data-testid="scorecard-breakdown">
+                <Table
+                  data-testid="scorecard-breakdown"
+                  className="[&_td]:px-2 [&_th]:px-2"
+                >
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t('maturity-scorecard:breakdown.group')}</TableHead>
-                      <TableHead className="text-right">
+                      <TableHead className="whitespace-normal">
+                        {t('maturity-scorecard:breakdown.group')}
+                      </TableHead>
+                      <TableHead className="whitespace-normal text-right">
                         {t('maturity-scorecard:breakdown.total')}
                       </TableHead>
-                      <TableHead className="text-right">
+                      <TableHead className="whitespace-normal text-right">
                         {t('maturity-scorecard:breakdown.never')}
                       </TableHead>
-                      <TableHead className="text-right">
+                      <TableHead className="whitespace-normal text-right">
                         {t('maturity-scorecard:breakdown.below')}
                       </TableHead>
                       {card.levels.map((lv) => (
-                        <TableHead key={lv.level_order} className="text-right">
+                        <TableHead
+                          key={lv.level_order}
+                          className="whitespace-normal text-right"
+                        >
                           {lv.name}
                         </TableHead>
                       ))}
-                      <TableHead className="text-right">
+                      <TableHead className="whitespace-normal text-right">
                         {t('maturity-scorecard:breakdown.pct')}
                       </TableHead>
                     </TableRow>

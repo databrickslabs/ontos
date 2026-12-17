@@ -357,3 +357,36 @@ def test_a_held_membership_is_matched_by_its_name_so_a_longer_expiry_extends_it(
     diff = AgreementService._provision_diff(None, Rm([held], target), {"target": "sf", "plan": {"grants": [grant.to_dict()]}})
     assert not diff.add
     assert [g.expires_at for g in diff.update] == ["2027-06-01T00:00:00Z"]
+
+
+def test_a_revocation_shrinks_a_held_membership_matched_by_its_name():
+    """#1247 review: the revocation's held map keyed a membership by the 4-tuple, but a Snowflake membership key carries
+    its NAME, so a membership held by an ended Agreement with the longer expiry never shrank to what the remaining
+    source allows, and the user stayed in the role too long."""
+    from types import SimpleNamespace
+
+    from src.controller.access_agreements import AgreementService
+
+    class Rm:
+        def __init__(self, rows, target):
+            self.rows, self.target = rows, target
+
+        def active_ledger(self, db, key):
+            return self.rows
+
+        def resolve(self, db, key, *, include_deprecated=False):
+            return self.target
+
+    target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={"user_names": {"alice@x.com": "Alice@X.com"}})
+    held = SimpleNamespace(principal="alice@x.com", securable_type=sf.KIND_ROLE, securable_name="ontos_sales",
+                           privilege=sf.PRIV_MEMBER, expires_at="2027-06-01T00:00:00Z", implied=False,
+                           sources=[{"policy_uid": "urn:agreement:ended"}, {"policy_uid": "urn:policy:other"}],
+                           preexisting=False, spec={uc.MEMBER_NAME_KEY: "Alice@X.com"})
+    shorter = uc.UCGrant("alice@x.com", sf.KIND_ROLE, "ontos_sales", sf.PRIV_MEMBER, "2026-06-01T00:00:00Z", False, [],
+                         False, {uc.MEMBER_NAME_KEY: "Alice@X.com"})
+    longer = dataclasses.replace(shorter, expires_at="2028-06-01T00:00:00Z")
+    rm = Rm([held], target)
+    shrink = AgreementService._revocation_shrink(None, rm, "sf", {"urn:agreement:ended"}, [shorter])
+    assert [g.expires_at for g in shrink] == ["2026-06-01T00:00:00Z"]
+    # An extension never ships with a revocation (it would carry unreleased policy edits along).
+    assert AgreementService._revocation_shrink(None, rm, "sf", {"urn:agreement:ended"}, [longer]) == []

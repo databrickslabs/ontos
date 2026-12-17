@@ -26,7 +26,7 @@ import contextlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from sqlalchemy.orm import Session
 
@@ -485,13 +485,8 @@ class AgreementService:
         if revoke:
             # A retired Agreement is gone from the compile: match removals on the ledger's provenance, and the
             # expiry shrink of a grant another source still wants the same way (its compiled sources lack us).
-            held = {(r.principal, r.securable_type, r.securable_name, r.privilege): r.expires_at
-                    for r in rm.active_ledger(db, target.key)
-                    if any(s.get("policy_uid") in uids for s in r.sources or [])}
-            # Only a shorter expiry ships (fail closed): an extension or a source-only change would carry
-            # unreleased policy edits along, so those wait for the next reviewed policy release.
-            shrink = [g for g in (uc.UCGrant.from_dict(d) for d in changes.get("update") or [])
-                      if g.key in held and _is_shortening(g.expires_at, held[g.key])]
+            shrink = self._revocation_shrink(db, rm, target.key, uids,
+                                             [uc.UCGrant.from_dict(d) for d in changes.get("update") or []])
             scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=shrink)
         else:
             scoped = self._provision_diff(db, rm, compiled)
@@ -514,6 +509,29 @@ class AgreementService:
         ))
         rm._log_timeline(db, row, f"Release #{row.sequence} created for {names}", user)
         return row
+
+    @staticmethod
+    def _revocation_shrink(db: Session, rm: Any, target_key: str, uids: Set[str],
+                           updates: List[uc.UCGrant]) -> List[uc.UCGrant]:
+        """The updates a revocation ships: only a shorter expiry of a grant the ended Agreements held.
+
+        An extension or a source-only change would carry unreleased policy edits along, so those wait for the next
+        reviewed policy release (fail closed).
+        """
+        from src.controller.access_policy_releases_manager import _ledger_grant, _settled
+
+        # Keyed as the ledger keys it, on both sides: a Snowflake membership carries the NAME it was rendered to,
+        # so a 4-tuple never matched and the longer expiry stayed (#1247 review).
+        resolved = rm.resolve(db, target_key, include_deprecated=True)
+        held = {_settled(resolved, _ledger_grant(r)).key: r.expires_at
+                for r in rm.active_ledger(db, target_key)
+                if any(s.get("policy_uid") in uids for s in r.sources or [])}
+        out = []
+        for g in updates:
+            key = _settled(resolved, g).key
+            if key in held and _is_shortening(g.expires_at, held[key]):
+                out.append(g)
+        return out
 
     @staticmethod
     def _provision_diff(db: Session, rm: Any, compiled: Dict[str, Any]) -> uc.GrantDiff:

@@ -397,6 +397,7 @@
     "titleFallback": "Approva o rifiuta",
     "descriptionFallback": "Fornisci un motivo per la tua decisione di approvazione o rifiuto.",
     "requestDetails": "Dettagli della richiesta",
+    "details": "Dettagli",
     "adjustTerms": "Modifica i termini di approvazione",
     "durationDays": "Durata (giorni)",
     "permissionLevel": "Livello di autorizzazione",
@@ -710,6 +711,7 @@
     "entityIdHelp": "L'ID o il nome completo dell'entità per cui eseguire il workflow.",
     "run": "Esegui",
     "failed": "Non è stato possibile avviare il workflow.",
+    "followFailed": "L'esecuzione è stata avviata, ma non è stato possibile caricarne l'avanzamento. Controlla il risultato in «Esecuzioni recenti».",
     "resultStatus": "Risultato",
     "viewExecution": "Visualizza esecuzione",
     "resultEntity": "{{type}}: {{name}}"

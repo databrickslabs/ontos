@@ -28,7 +28,11 @@
     "rulePlaceholder": "Insira a regra de conformidade no formato DSL de conformidade",
     "failureMessage": "Mensagem de falha",
     "failureMessagePlaceholder": "ex.: Nomes devem usar snake_case (minúsculas com sublinhados)",
-    "failureMessageHint": "Mensagem legível exibida aos usuários quando esta política falha. Ajuda a explicar o que deu errado e como corrigir."
+    "failureMessageHint": "Mensagem legível exibida aos usuários quando esta política falha. Ajuda a explicar o que deu errado e como corrigir.",
+    "notifyRecipients": "Destinatários de notificações",
+    "insertNotifyRecipient": "Inserir um NOTIFY para um destinatário",
+    "notifyRecipientsHint": "Insere NOTIFY recipient:'Nome' na posição do cursor. Pode usar os destinatários que as suas funções permitem.",
+    "noNotifyRecipients": "Não há destinatários de notificação disponíveis para as suas funções. Os administradores definem-nos nas Definições."
   },
   "categories": {
     "security": "Segurança",
@@ -210,10 +214,13 @@
   "runScoreCoverage": {
     "noScore": "Sem pontuação",
     "coverage": "{{evaluated}} de {{total}} objetos avaliados; os demais não entram na pontuação.",
-    "hiddenResults": "{{count}} resultados são de objetos do Unity Catalog que você não pode ler, por isso não são listados."
+    "hiddenResults": "{{count}} resultados são de objetos que você não pode ler, por isso não são listados."
   },
   "saveErrors": {
     "rule_trailing_input": "A regra tem um trecho inválido, a partir da linha {{line}}, coluna {{column}} ('{{text}}'). Tudo a partir dali seria ignorado, e a regra verificaria menos do que diz. Remova o trecho ou corrija a sintaxe.",
+    "notify_target_not_allowed": "Esta política não pode notificar '{{target}}'. Os administradores podem notificar qualquer pessoa. Os outros podem notificar-se a si próprios, aos proprietários da entidade e aos destinatários que as suas funções permitem.",
+    "notify_recipient_not_allowed": "As suas funções não podem usar o destinatário '{{recipient}}'",
+    "notify_recipient_not_found": "O destinatário '{{recipient}}' não existe",
     "llm_check_criterion_not_literal": "LLM_CHECK recebe um texto e um critério escrito como string literal, por exemplo LLM_CHECK(t.comment, 'states the grain of the table')."
   },
   "runWarnings": {
@@ -241,8 +248,13 @@
       "tag_entity_without_id": "A entidade não tem id",
       "notification_manager_unavailable": "As notificações não estão disponíveis nesta execução",
       "notify_no_recipients": "{{recipients}} não corresponde a nenhum destinatário",
-      "notify_unknown_recipient": "{{recipient}} não é um destinatário conhecido: use um e-mail, group:<nome>, um papel do app ou uma palavra-chave de destinatário",
-      "action_failed": "A ação falhou"
+      "action_failed": "A ação falhou",
+      "notify_recipient_disabled": "O destinatário '{{recipient}}' está desativado",
+      "notify_recipient_not_allowed": "O autor da política não pode usar o destinatário '{{recipient}}'",
+      "notify_recipient_not_found": "O destinatário '{{recipient}}' não existe",
+      "notify_target_not_allowed": "O autor da política não pode notificar '{{target}}'",
+      "notify_audience_unavailable": "NOTIFY ignorado: não foi possível ler as permissões do autor da política nesta execução",
+      "notify_unknown_recipient": "{{recipient}} não é um destinatário conhecido: use um e-mail, group:<nome>, um papel do app ou uma palavra-chave de destinatário"
     }
   },
   "llmCheck": {
@@ -293,5 +305,18 @@
     "usage": "LLM_CHECK: {{calls}} chamadas ao modelo, {{cached}} veredictos do cache.",
     "notEvaluated": "Não avaliado",
     "notEvaluatedCount": "Não avaliados: {{count}} (um LLM_CHECK não pôde ser executado; não contam como reprovados nem na pontuação)."
+  },
+  "objectTypes": {
+    "data_product": "Produto de dados",
+    "data_contract": "Contrato de dados",
+    "domain": "Domínio",
+    "review": "Revisão de ativo",
+    "catalog": "Catálogo",
+    "schema": "Esquema",
+    "function": "Função",
+    "volume": "Volume",
+    "unknown": "Outro",
+    "table": "Tabela",
+    "view": "Visualização"
   }
 }

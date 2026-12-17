@@ -44,7 +44,9 @@ vi.mock('@/components/ui/tag-selector', async (importOriginal) => ({
 describe('DataContractBasicFormDialog — tags on create', () => {
   beforeEach(() => {
     global.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve([]) } as Response),
+      Promise.resolve({
+        ok: true, status: 200, headers: new Headers(), json: () => Promise.resolve([]),
+      } as Response),
     ) as any;
   });
 

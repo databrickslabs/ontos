@@ -397,6 +397,7 @@
     "titleFallback": "Approve or reject",
     "descriptionFallback": "Provide a reason for your approval or rejection decision.",
     "requestDetails": "Request details",
+    "details": "Details",
     "adjustTerms": "Adjust approval terms",
     "durationDays": "Duration (days)",
     "permissionLevel": "Permission level",
@@ -710,6 +711,7 @@
     "entityIdHelp": "The id or full name of the entity the workflow should run for.",
     "run": "Run",
     "failed": "The workflow could not be started.",
+    "followFailed": "The run was started, but its progress could not be loaded. Check Recent Executions for its result.",
     "resultStatus": "Result",
     "viewExecution": "View execution",
     "resultEntity": "{{type}}: {{name}}"

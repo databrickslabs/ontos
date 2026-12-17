@@ -1,5 +1,5 @@
 import hmac
-from typing import Optional, Dict, List
+from typing import Any, Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
@@ -20,7 +20,7 @@ from src.common.config import MIN_DEMO_SETUP_TOKEN_LENGTH, get_settings, Setting
 # Import from the new dependencies file
 from src.common.manager_dependencies import get_auth_manager, get_users_manager, get_settings_manager
 from src.controller.settings_manager import SettingsManager
-from src.models.settings import ApprovalEntity
+from src.models.settings import ApprovalEntity, AppRole
 # Import OBO workspace client for current user lookup
 from src.common.workspace_client import get_obo_workspace_client
 
@@ -427,6 +427,20 @@ def is_ontos_admin(request: Request, user: Optional[UserInfo]) -> bool:
         return False
 
 
+def can_waive_separation_of_duties(request: Request, user: Optional[UserInfo]) -> bool:
+    """Whether ``user`` may approve an item they submitted themselves (separation of duties).
+
+    Only a workspace admin (a group in ``APP_ADMIN_DEFAULT_GROUPS``, ``is_user_admin``)
+    or a direct Ontos admin (an ``is_admin`` role by workspace group or email,
+    ``is_ontos_admin``) may. A team's role override and an applied role ("act as
+    role") never count: neither check reads them. The caller records the waiver
+    (e.g. ``override: true`` in the audit entry).
+    """
+    if user is None:
+        return False
+    return is_user_admin(user.groups or [], get_settings()) or is_ontos_admin(request, user)
+
+
 _TEAM_ROLES_CACHE_ATTR = "_ontos_team_roles"
 
 
@@ -529,6 +543,22 @@ def effective_permissions_for(
     return auth_manager.get_user_effective_permissions(
         user_groups or [], team_roles, user_email=user_email,
     )
+
+
+def applied_role_for(user: Any, settings_manager: Any) -> Optional[AppRole]:
+    """The role the caller acts as through the role switcher, or None.
+
+    Looked up the way :func:`effective_permissions_for` resolves it: by the exact
+    ``user.email`` (overrides are stored under it, case-sensitively). A dangling
+    override, whose role was deleted, counts as no override.
+    """
+    email = getattr(user, "email", None)
+    if not email:
+        return None
+    applied_role_id = settings_manager.get_applied_role_override_for_user(email)
+    if not applied_role_id:
+        return None
+    return settings_manager.get_app_role(applied_role_id)
 
 
 _PERMISSIONS_CACHE_ATTR = "_ontos_effective_permissions"

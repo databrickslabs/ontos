@@ -213,6 +213,10 @@
         "notify-requester": "Uw wijziging van de metric view '{{entity_name}}' is ter goedkeuring ingediend.",
         "notify-approved": "Uw wijziging van de metric view '{{entity_name}}' is goedgekeurd en wordt geleverd.",
         "notify-rejected": "Uw wijziging van de metric view '{{entity_name}}' is afgewezen."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Uw beoordelingsverzoek voor het toegangsbeleid is ingediend. Een data steward beoordeelt het binnenkort.",
+        "notify-stewards": "Er is een toegangsbeleid-item ter beoordeling ingediend. Open Toegangsbeleid om het goed te keuren of terug te sturen."
       }
     },
     "approval": {

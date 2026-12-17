@@ -554,7 +554,9 @@ def get_asset_maturity_history(
 
 def register_routes(app):
     from src.routes.maturity_bulk_routes import router as bulk_router
+    from src.routes.maturity_scorecard_routes import router as scorecard_router
 
     app.include_router(router)
     app.include_router(bulk_router)
+    app.include_router(scorecard_router)
     logger.info("Maturity routes registered")

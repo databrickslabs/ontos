@@ -1,0 +1,73 @@
+{
+  "title": "Maturity scorecard",
+  "description": "How many tables and views reach each maturity level, from the latest stored evaluations. Nothing is evaluated when you open this page.",
+  "filters": {
+    "domain": "Domain",
+    "allDomains": "All domains",
+    "catalog": "Catalog",
+    "schema": "Schema",
+    "assetType": "Asset type",
+    "allTypes": "Tables and views",
+    "types": {
+      "table": "Tables",
+      "view": "Views",
+      "metric_view": "Metric views"
+    },
+    "apply": "Apply",
+    "reset": "Reset",
+    "schemaNeedsCatalog": "A schema needs a catalog"
+  },
+  "groupBy": {
+    "label": "Group by",
+    "domain": "Domain",
+    "catalog": "Catalog",
+    "schema": "Schema"
+  },
+  "summary": {
+    "total": "Assets in scope",
+    "atOrAbove": "At or above {{level}}",
+    "atOrAboveFirst": "At or above the first level",
+    "evaluated": "Evaluated",
+    "neverEvaluated": "Never evaluated",
+    "belowFirst": "Below the first level",
+    "ofTotal": "of {{total}} assets"
+  },
+  "distribution": {
+    "title": "Distribution by level",
+    "neverEvaluated": "Never evaluated",
+    "belowFirst": "Below the first level"
+  },
+  "neverHint": "Assets never evaluated are counted apart. Run the bulk evaluation in Settings to fill the gap.",
+  "neverHintLink": "Open maturity levels settings",
+  "breakdown": {
+    "title": "Breakdown by {{group}}",
+    "group": "Group",
+    "total": "Assets",
+    "never": "Never evaluated",
+    "below": "Below first level",
+    "pct": "At or above first level",
+    "noDomain": "No domain",
+    "unknown": "Location unknown",
+    "empty": "No assets match the filters.",
+    "export": "Export CSV",
+    "showing": "Showing {{shown}} of {{total}} groups"
+  },
+  "gates": {
+    "title": "Top failing gates",
+    "description": "Required gates of the next level that fail for most assets. Fix the first one to unblock the most tables.",
+    "gate": "Gate",
+    "level": "Level",
+    "failing": "Failing assets",
+    "notEvaluated": "Not evaluated",
+    "empty": "No failing gates in this scope."
+  },
+  "states": {
+    "loading": "Loading the scorecard...",
+    "error": "The scorecard could not be loaded.",
+    "retry": "Try again",
+    "noLevels": "No maturity levels are defined for tables and views yet."
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "One of the filters is not valid."
+  }
+}

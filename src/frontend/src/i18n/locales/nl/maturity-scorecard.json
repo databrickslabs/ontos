@@ -1,0 +1,73 @@
+{
+  "title": "Volwassenheidsscorecard",
+  "description": "Hoeveel tabellen en views elk volwassenheidsniveau bereiken, op basis van de laatst opgeslagen evaluaties. Bij het openen van deze pagina wordt niets geëvalueerd.",
+  "filters": {
+    "domain": "Domein",
+    "allDomains": "Alle domeinen",
+    "catalog": "Catalogus",
+    "schema": "Schema",
+    "assetType": "Assettype",
+    "allTypes": "Tabellen en views",
+    "types": {
+      "table": "Tabellen",
+      "view": "Views",
+      "metric_view": "Metric views"
+    },
+    "apply": "Toepassen",
+    "reset": "Herstellen",
+    "schemaNeedsCatalog": "Een schema heeft een catalogus nodig"
+  },
+  "groupBy": {
+    "label": "Groeperen op",
+    "domain": "Domein",
+    "catalog": "Catalogus",
+    "schema": "Schema"
+  },
+  "summary": {
+    "total": "Assets in bereik",
+    "atOrAbove": "Op niveau {{level}} of hoger",
+    "atOrAboveFirst": "Op het eerste niveau of hoger",
+    "evaluated": "Geëvalueerd",
+    "neverEvaluated": "Nooit geëvalueerd",
+    "belowFirst": "Onder het eerste niveau",
+    "ofTotal": "van {{total}} assets"
+  },
+  "distribution": {
+    "title": "Verdeling per niveau",
+    "neverEvaluated": "Nooit geëvalueerd",
+    "belowFirst": "Onder het eerste niveau"
+  },
+  "neverHint": "Nooit geëvalueerde assets worden apart geteld. Voer de bulkevaluatie uit in de instellingen om de kloof te vullen.",
+  "neverHintLink": "Instellingen voor volwassenheidsniveaus openen",
+  "breakdown": {
+    "title": "Uitsplitsing per {{group}}",
+    "group": "Groep",
+    "total": "Assets",
+    "never": "Nooit geëvalueerd",
+    "below": "Onder het eerste niveau",
+    "pct": "Eerste niveau of hoger",
+    "noDomain": "Geen domein",
+    "unknown": "Locatie onbekend",
+    "empty": "Geen assets voldoen aan de filters.",
+    "export": "CSV exporteren",
+    "showing": "{{shown}} van {{total}} groepen"
+  },
+  "gates": {
+    "title": "Meest falende gates",
+    "description": "Verplichte gates van het volgende niveau die bij de meeste assets falen. Het eerste oplossen ontgrendelt de meeste tabellen.",
+    "gate": "Gate",
+    "level": "Niveau",
+    "failing": "Falende assets",
+    "notEvaluated": "Niet geëvalueerd",
+    "empty": "Geen falende gates in dit bereik."
+  },
+  "states": {
+    "loading": "Scorecard laden...",
+    "error": "De scorecard kon niet worden geladen.",
+    "retry": "Opnieuw proberen",
+    "noLevels": "Er zijn nog geen volwassenheidsniveaus gedefinieerd voor tabellen en views."
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "Een van de filters is ongeldig."
+  }
+}

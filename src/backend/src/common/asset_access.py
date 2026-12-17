@@ -113,6 +113,15 @@ def canonical_asset_id(asset_id) -> str:
         return str(asset_id)
 
 
+def _linked_asset_ids(request: Request, db, manager):
+    """Raw ids of the assets linked to a Data Product the user can access (no
+    ``assets`` READ_WRITE path); empty when the products manager is missing."""
+    dpm = get_data_products_manager(request)
+    if dpm is None:
+        return []
+    return manager.resolve_accessible_asset_ids(db, data_products_manager=dpm, is_admin=False)
+
+
 def readable_asset_id_set(request: Request, db, current_user, manager) -> Optional[Set[str]]:
     """Ids of the assets the user may read, for filtering a list; ``None`` = every asset.
 
@@ -124,12 +133,29 @@ def readable_asset_id_set(request: Request, db, current_user, manager) -> Option
         return set()
     if user_has_assets_feature(request, current_user, FeatureAccessLevel.READ_WRITE):
         return None
-    dpm = get_data_products_manager(request)
-    if dpm is None or manager is None:
+    if manager is None:
         return set()
     try:
-        ids = manager.resolve_accessible_asset_ids(db, data_products_manager=dpm, is_admin=False)
+        ids = _linked_asset_ids(request, db, manager)
     except Exception:
         logger.exception("Readable asset lookup failed; leaving the assets out")
         return set()
     return None if ids is None else {str(i) for i in ids}
+
+
+def readable_asset_ids(request: Request, db, current_user, manager):
+    """The ids (as text) of the assets the user may read; ``None`` = every asset.
+
+    The list rule of issue #347 as one set: ``assets:READ_WRITE`` or higher reads all;
+    others only the assets linked to a Data Product they can access (none when the
+    products manager is missing: fails closed).
+    """
+    if current_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Authentication required.",
+        )
+    if user_has_assets_feature(request, current_user, FeatureAccessLevel.READ_WRITE):
+        return None
+    ids = _linked_asset_ids(request, db, manager)
+    return {str(i) for i in (ids or [])}

@@ -102,5 +102,9 @@
   "metadata-generation": {
     "name": "Generación de metadatos",
     "description": "Genere, revise y aplique descripciones de Unity Catalog con dbxmetagen."
+  },
+  "maturity-scorecard": {
+    "name": "Scorecard de madurez",
+    "description": "Cobertura de los niveles de madurez por dominio, catálogo y esquema."
   }
 }

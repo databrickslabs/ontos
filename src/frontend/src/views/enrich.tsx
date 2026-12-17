@@ -267,6 +267,7 @@ export default function EnrichView() {
     target_concept_label: string | null;
     confidence: number;
     reason: string;
+    confidence_bucket?: 'high' | 'medium' | 'low';
   }
   const [reviewSuggestions, setReviewSuggestions] = useState<SchemePendingSuggestion[]>([]);
   const [reviewLoading, setReviewLoading] = useState(false);
@@ -373,13 +374,17 @@ export default function EnrichView() {
     }
   }, []);
 
-  // Accept every pending suggestion for the reviewed scheme, then materialise
-  // the links, then refresh coverage + tag stats so the table, the Deliver tag
-  // counter, and the Last-run column update without a manual page refresh.
-  const acceptAndApplyReview = useCallback(async () => {
+  // Accept the chosen pending suggestions for the reviewed scheme (the dialog
+  // leaves low-confidence ones out unless the user ticked them), then
+  // materialise the links, then refresh coverage + tag stats so the table, the
+  // Deliver tag counter, and the Last-run column update without a manual page
+  // refresh.
+  const acceptAndApplyReview = useCallback(async (suggestionIds: string[]) => {
+    const chosen = new Set(suggestionIds);
     // Group suggestion ids by run (they usually share one run, but be safe).
     const byRun = new Map<string, string[]>();
     for (const s of reviewSuggestions) {
+      if (!chosen.has(s.id)) continue;
       const arr = byRun.get(s.run_id) ?? [];
       arr.push(s.id);
       byRun.set(s.run_id, arr);
@@ -398,7 +403,9 @@ export default function EnrichView() {
       if (!decisionsRes.ok) {
         throw new Error(`decisions failed for run ${runId}: ${decisionsRes.status}`);
       }
-      const applyRes = await fetch(`/api/term-mappings/runs/${runId}/apply`, {
+      // apply_auto=false: only what was just accepted. Pending auto-apply
+      // matches the user left unticked must stay pending.
+      const applyRes = await fetch(`/api/term-mappings/runs/${runId}/apply?apply_auto=false`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       });
@@ -608,10 +615,11 @@ export default function EnrichView() {
           target: s.source_label || s.source_entity_id,
           reason: s.reason,
           confidence: s.confidence,
+          bucket: s.confidence_bucket,
         }))}
         loading={reviewLoading}
         canWrite={canWrite}
-        onAcceptAndApplyAll={acceptAndApplyReview}
+        onAcceptAndApply={acceptAndApplyReview}
         placeholders={reviewScheme ? PLACEHOLDER_SUGGESTIONS[reviewScheme.id] ?? [] : []}
         driftCount={reviewScheme ? Math.min(3, reviewScheme.suggested) : 0}
         reviewBoardHref="/data-asset-reviews"

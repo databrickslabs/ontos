@@ -474,6 +474,10 @@ export default function DataProductDetails() {
   const { toast } = useToast();
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
+  // Bumped on every fetch and on unmount, so a fetch that finishes after the
+  // user has left (e.g. via a concept chip) cannot overwrite the next page's
+  // breadcrumb title.
+  const fetchSeqRef = useRef(0);
   const {
     hasPermission,
     isLoading: permissionsLoading,
@@ -638,6 +642,8 @@ export default function DataProductDetails() {
       setLoading(false);
       return;
     }
+    const seq = ++fetchSeqRef.current;
+    const isCurrent = () => seq === fetchSeqRef.current;
     setLoading(true);
     setError(null);
     setStaticSegments([{ label: t('data-products:title'), path: listPath }]);
@@ -679,12 +685,12 @@ export default function DataProductDetails() {
       }
 
       // ODPS v1.0.0: name is at root level
-      setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
+      if (isCurrent()) setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to fetch data';
       setError(errorMessage);
       setProduct(null);
-      setDynamicTitle(t('common:toast.error'));
+      if (isCurrent()) setDynamicTitle(t('common:toast.error'));
       toast({ title: t('common:toast.error'), description: t('data-products:details.toasts.loadError', { error: errorMessage }), variant: 'destructive' });
     } finally {
       setLoading(false);
@@ -736,6 +742,7 @@ export default function DataProductDetails() {
   useEffect(() => {
     fetchProductDetails();
     return () => {
+      fetchSeqRef.current += 1;
       setStaticSegments([]);
       setDynamicTitle(null);
     };

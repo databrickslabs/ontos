@@ -1,0 +1,123 @@
+name: Stacked PR Tests
+
+# Test Coverage and Integration Tests run only for pull requests into main or
+# development. A pull request stacked on another feature branch (base: that
+# branch) got no test run at all, so a broken suite on a stack went unnoticed
+# until the bottom PR was merged. This workflow runs the fast checks for those
+# pull requests: the backend unit suite, the Alembic single-head check and the
+# TypeScript type check. It isn't a required check; integration, E2E and
+# coverage stay on the pull requests into development.
+on:
+  pull_request:
+    branches-ignore: [main, development]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stacked-pr-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  backend-unit-tests:
+    name: Backend Unit Tests (stacked PR)
+    runs-on:
+      group: databrickslabs-protected-runner-group
+      labels: linux-ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # JFrog OIDC
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-python-jfrog
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        working-directory: ./src
+        run: |
+          python -m pip install --upgrade pip
+          pip install "virtualenv<21" hatch==1.16.3
+          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+
+      - name: Run the unit suite
+        working-directory: ./src
+        env:
+          DATABRICKS_HOST: https://test.databricks.com
+          DATABRICKS_WAREHOUSE_ID: test_warehouse_id
+          DATABRICKS_CATALOG: test_catalog
+          DATABRICKS_SCHEMA: test_schema
+          DATABRICKS_VOLUME: test_volume
+          APP_AUDIT_LOG_DIR: /tmp/audit_logs
+        run: hatch -e dev run pytest -n auto -q --no-cov
+
+  alembic-heads:
+    name: Alembic Single-Head Check (stacked PR)
+    runs-on:
+      group: databrickslabs-protected-runner-group
+      labels: linux-ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # JFrog OIDC
+    # Same escape hatch as in Test Coverage.
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'alembic-branch') }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-python-jfrog
+        with:
+          python-version: '3.11'
+
+      - name: Install backend deps (for alembic)
+        working-directory: ./src
+        run: |
+          python -m pip install --upgrade pip
+          pip install "virtualenv<21" hatch==1.16.3
+          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+
+      - name: Fetch PR base ref
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: git fetch --no-tags origin "$BASE"
+
+      - name: Enforce single alembic head + base-ancestry
+        working-directory: ./src
+        env:
+          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+          MERGE_BASE: '1'
+        run: hatch -e dev run python ../scripts/check-alembic-heads.py
+
+  type-check:
+    name: TypeScript Type Check (stacked PR)
+    runs-on:
+      group: databrickslabs-protected-runner-group
+      labels: linux-ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # JFrog OIDC
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-node-jfrog
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        working-directory: ./src/frontend
+        run: npm ci
+
+      - name: Run type check
+        working-directory: ./src/frontend
+        run: npm run type-check

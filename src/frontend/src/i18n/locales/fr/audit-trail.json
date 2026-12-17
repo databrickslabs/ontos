@@ -7,9 +7,8 @@
     "username": "Nom d'utilisateur",
     "usernamePlaceholder": "Filtrer par nom d'utilisateur",
     "feature": "Fonctionnalité",
-    "featurePlaceholder": "Filtrer par fonctionnalité",
+    "allFeatures": "Toutes les fonctionnalités",
     "action": "Action",
-    "actionPlaceholder": "Filtrer par action",
     "success": "Succès",
     "successOptions": {
       "all": "Tous",
@@ -18,7 +17,15 @@
     },
     "applyButton": "Appliquer les filtres",
     "clearButton": "Effacer les filtres",
-    "exportButton": "Exporter en CSV"
+    "exportButton": "Exporter en CSV",
+    "includeReads": "Inclure les lectures",
+    "actionOptions": {
+      "all": "Toutes les actions",
+      "create": "Créer",
+      "update": "Mettre à jour",
+      "approve": "Approuver",
+      "delete": "Supprimer"
+    }
   },
   "results": {
     "title": "Journaux d'audit",

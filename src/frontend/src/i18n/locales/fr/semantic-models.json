@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Retour aux Concepts",
+    "breadcrumbTitle": "Concept : {{label}}",
     "edit": "Modifier",
     "delete": "Supprimer",
     "notFound": "Concept non trouvé",
@@ -565,7 +566,14 @@
   },
   "linkedConcepts": {
     "empty": "Aucun concept métier lié",
-    "removeAria": "Supprimer le lien du concept"
+    "removeAria": "Supprimer le lien du concept",
+    "kinds": {
+      "class": "Classe",
+      "term": "Terme",
+      "concept": "Concept",
+      "individual": "Individu",
+      "property": "Propriété"
+    }
   },
   "ontologyGenerator": {
     "title": "Générateur d'ontologies",

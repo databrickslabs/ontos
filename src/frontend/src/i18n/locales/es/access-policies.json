@@ -533,6 +533,8 @@
     "prohibition_scheduled": "{{rule}} entra en vigor a las {{at}}; las concesiones solapadas caducan entonces",
     "prohibition_unconditional": "{{rule}}: sus restricciones no se pueden aplicar de forma estática; se aplica sin condiciones",
     "prohibition_unenforceable": "{{rule}} solo se solapa parcialmente con la concesión {{grant}} ({{principal}} {{action}} sobre {{securable}}; solapamiento: {{overlap}}), y {{prohibited}} puede pertenecer a esa audiencia. La plataforma no tiene DENY, así que la prohibición no se puede aplicar en el solapamiento. Para resolverlo: (1) hacer las audiencias disjuntas: quitar a {{prohibited}} de la audiencia de la concesión o de los grupos que la contienen; (2) acotar la prohibición a principals que la concesión no alcanza; (3) si {{prohibited}} debe conservar el acceso, eliminar la prohibición.",
+    "provision_compile_error": "Este aprovisionamiento no se puede entregar: sus políticas ahora compilan con errores. Descártelo y cree un nuevo release",
+    "provision_out_of_date": "Este aprovisionamiento está desactualizado: un permiso que contiene cambió desde que se preparó (una prohibición, una dateTime vencida o una nueva caducidad). Descártelo y cree un nuevo release",
     "recompile_draft_only": "Solo se pueden volver a compilar los releases de política en borrador",
     "shacl_validation_failed": "La política no pudo validarse con las formas SHACL",
     "ref_not_active": "{{ref}} no tiene ninguna versión activa",

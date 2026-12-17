@@ -528,3 +528,28 @@ def test_existing_securables_raise_no_existence_issue():
     grants = uc.build_grants(plan, uc_object_kind_resolver(ws))
     assert plan.issues == []
     assert ("analysts", "table", "main.sales.orders", "SELECT") in _keys(grants)
+
+
+def test_a_blank_name_part_is_refused_never_widened_to_the_parent():
+    """#1247 review (wrong allow): ``uc:main..t`` parsed as ``main.t``, a whole schema (ALL and FUTURE grants). A blank
+    part is an error: nothing is granted and the release can't ship."""
+    for target in ("uc:main..t", "snowflake:db..t", "uc:", "uc:.t"):
+        plan = _compile(_policy({"permission": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors and any(i.code == "malformed_target" for i in plan.issues), target
+        assert not uc.build_grants(plan), target
+        plan = _compile(_policy({"prohibition": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors, target
+
+
+def test_a_blank_principal_name_is_refused_not_rendered_as_an_empty_role():
+    """#1247 review: an empty ``group:`` rendered ``TO ROLE ""``. A blank principal is an error, never a grant."""
+    for assignee in ("group:", "user:  "):
+        plan = _compile(_policy({"permission": [{"target": "uc:main.s.t", "action": "read", "assignee": assignee}]}))
+        assert plan.has_errors and any(i.code == "malformed_assignee" for i in plan.issues), assignee
+        assert not uc.build_grants(plan), assignee
+
+
+def test_validation_refuses_blank_names_at_save():
+    issues = odrl.validate_policy({"type": "Set", "permission": [
+        {"target": "snowflake:db..t", "action": "read", "assignee": "group:"}]})
+    assert [i.severity for i in issues] == ["error", "error"]

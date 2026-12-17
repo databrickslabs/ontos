@@ -58,6 +58,23 @@ def securable_prefix(ref: Any) -> Optional[str]:
                 return p
     return None
 
+
+def blank_name_ref(ref: Any) -> bool:
+    """A securable or principal ref with a blank name or an empty name part (``uc:db..t``, ``uc:``, ``group:``).
+
+    A blank part would widen a grant to the parent (``db..t`` read as ``db.t``: every schema of ``db``) or name nobody
+    (``TO ROLE ""``), so such a ref is refused, never compiled (fail closed)."""
+    if not isinstance(ref, str):
+        return False
+    prefix = securable_prefix(ref)
+    if prefix is not None:
+        name = ref[len(prefix):].strip()
+        if name.endswith(".*"):
+            name = name[:-2]
+        return any(not part.strip() for part in name.split("."))
+    low = ref.strip().lower()
+    return any(low.startswith(p) and not low[len(p):].strip() for p in ("user:", "mailto:", "sp:", "group:"))
+
 POLICY_TYPES = ("Set", "Offer", "Agreement")
 RULE_KINDS = ("permission", "prohibition", "obligation")
 CONFLICT_TERMS = ("perm", "prohibit", "invalid")
@@ -520,6 +537,9 @@ def _validate_ref(ref: Any, path: str, kind: str, issues: List[Issue],
     if ref is None:
         return
     if isinstance(ref, str):
+        if blank_name_ref(ref):
+            issues.append(Issue("error", path, f"'{ref}' names nothing — name each part of the {kind} in full"))
+            return
         if known is not None and not known(ref):
             issues.append(Issue("error", path, f"Unknown {kind} reference '{ref}'"))
         return

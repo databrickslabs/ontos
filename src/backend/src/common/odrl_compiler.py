@@ -209,6 +209,8 @@ class PartySet:
     everyone: bool = False
     # Why the set is not exact (only a subset could be determined); None = exact.
     inexact: Optional[str] = None
+    # Principal refs with a blank name (group:): an error, never a grant to an empty role.
+    malformed: Set[str] = field(default_factory=set)
     # Principal -> refinement attributes with no usable value, for members a prohibition includes anyway (fail closed).
     missing: Dict[str, Set[str]] = field(default_factory=dict)
     # Refinement constraints of a prohibition with no explicit members: decided per principal in compile_policies,
@@ -296,6 +298,8 @@ class _Parties:
             return self._collection(list(aud.members), list(aud.refinement), f"audience '{aud.name}'", missing_matches)
         if ref.startswith(odrl.AUDIENCE_IRI_PREFIX):
             return PartySet(inexact=f"audience {ref} has no active version")
+        if odrl.blank_name_ref(ref):
+            return PartySet(inexact=f"'{ref}' names no principal", malformed={ref})
         return PartySet(principals={typed_principal(ref)})
 
     def _collection(self, members: List[str], refinement: List[Dict[str, Any]], label: str,
@@ -373,6 +377,8 @@ class AssetSet:
     securables: Set[str] = field(default_factory=set)
     # Refs no target can compile (not a hierarchical securable IRI).
     foreign: Set[str] = field(default_factory=set)
+    # Securable refs with a blank name part (uc:db..t): an error, never widened to the parent.
+    malformed: Set[str] = field(default_factory=set)
     # Securables of another platform than the one being compiled.
     elsewhere: Set[str] = field(default_factory=set)
     wildcards: Set[str] = field(default_factory=set)
@@ -380,9 +386,9 @@ class AssetSet:
 
 
 def canonical_securable(ref: str) -> Optional[str]:
-    """``uc:Main.Sales.*`` → ``uc:main.sales`` (same for ``snowflake:``); other refs → None."""
+    """``uc:Main.Sales.*`` → ``uc:main.sales`` (same for ``snowflake:``); other refs → None (incl. blank parts)."""
     prefix = odrl.securable_prefix(ref)
-    if prefix is None:
+    if prefix is None or odrl.blank_name_ref(ref):
         return None
     name = ref[len(prefix):].strip()
     if name.endswith(".*"):
@@ -450,6 +456,8 @@ class _Assets:
                 out.securables.add(c)
             elif m.startswith(odrl.UC_PREFIX) and "*" in m:
                 out.wildcards.add(m)
+            elif odrl.blank_name_ref(m):
+                out.malformed.add(m)
             else:
                 out.foreign.add(m)
         return out
@@ -733,6 +741,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.issue(SEVERITY_WARNING, "assignee_inexact",
                    f"{src.label()}: {party.inexact} — only the resolvable principals are granted", src)
     asset = assets.resolve(rule.get("target"))
+    for m in sorted(party.malformed):
+        plan.issue(SEVERITY_ERROR, "malformed_assignee", f"{src.label()}: '{m}' names no principal — name the user or group", src)
+    for m in sorted(asset.malformed):
+        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src)
     if asset.inexact:
         plan.gated.append(GatedRule(src, GATE_ABAC, asset.inexact))
         return []
@@ -806,8 +818,10 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
     if column_tag is not None and not rule.get("action_refinement") and action == "read":
         party = parties.resolve(rule.get("assignee"))
         asset = assets.resolve(rule.get("target"))
-        if party.inexact or asset.inexact or party.everyone:
-            reason = party.inexact or asset.inexact or "a column mask for everyone needs explicit principals"
+        if party.inexact or asset.inexact or asset.malformed or party.everyone:
+            reason = party.inexact or asset.inexact or (
+                f"'{sorted(asset.malformed)[0]}' names no securable" if asset.malformed
+                else "a column mask for everyone needs explicit principals")
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
                        f"{src.label()}: {reason}; a column mask must name its principals and securables", src)
             return None
@@ -841,7 +855,9 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
     for w in sorted(asset.wildcards):
         plan.issue(SEVERITY_ERROR, "wildcard_target",
                    f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
-    if party.inexact or asset.inexact or asset.wildcards:
+    for m in sorted(asset.malformed):
+        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src)
+    if party.inexact or asset.inexact or asset.wildcards or asset.malformed:
         return None
     if asset.securables and asset.foreign:
         # Fail closed: a partial deny would silently skip the non-Unity Catalog members.

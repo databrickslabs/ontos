@@ -258,7 +258,7 @@ class ProcessWorkflowRepository:
         ``customized`` sets ``is_customized`` (True for a user's update, False for the
         default loader's reset); None leaves it as it is.
         """
-        db_workflow = self.get(db, workflow_id)
+        db_workflow = self._lock_for_update(db, workflow_id)
         if not db_workflow:
             return None
 
@@ -292,6 +292,29 @@ class ProcessWorkflowRepository:
 
         db.commit()
         db.refresh(db_workflow)
+        return db_workflow
+
+    def _lock_for_update(self, db: Session, workflow_id: str) -> Optional[ProcessWorkflowDb]:
+        """The workflow, locked (SELECT ... FOR UPDATE) until the transaction ends, with the
+        row and its steps read afresh.
+
+        Updates of one workflow run one after the other, each on what the last one
+        committed. The stored steps' business roles exempt a missing role from the
+        check in ``_lock_business_roles``, so a stale copy of them (read before another
+        update dropped a role that was then deleted) would write the reference back.
+        """
+        db_workflow = (
+            db.query(ProcessWorkflowDb)
+            .filter(ProcessWorkflowDb.id == workflow_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+        if db_workflow is None:
+            return None
+        # The session may hold the steps from an earlier read: overwrite them
+        db.query(WorkflowStepDb).filter(WorkflowStepDb.workflow_id == workflow_id).populate_existing().all()
+        db.expire(db_workflow, ['steps'])
         return db_workflow
 
     def _lock_business_roles(

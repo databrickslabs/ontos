@@ -15,7 +15,8 @@
     "criticalIssues": "Problemas Críticos",
     "requireAttention": "Requieren atención",
     "lastUpdated": "Última Actualización",
-    "today": "Hoy"
+    "today": "Hoy",
+    "basedOn": "Base: {{scored}} políticas activas con puntuación; {{notYetRun}} aún sin ejecutar, no se cuentan."
   },
   "form": {
     "name": "Nombre",
@@ -28,7 +29,11 @@
     "rulePlaceholder": "Ingrese la regla de cumplimiento en formato DSL",
     "failureMessage": "Mensaje de Error",
     "failureMessagePlaceholder": "ej. Los nombres deben usar snake_case (minúsculas con guiones bajos)",
-    "failureMessageHint": "Mensaje legible mostrado a los usuarios cuando esta política falla. Ayuda a explicar qué salió mal y cómo solucionarlo."
+    "failureMessageHint": "Mensaje legible mostrado a los usuarios cuando esta política falla. Ayuda a explicar qué salió mal y cómo solucionarlo.",
+    "notifyRecipients": "Destinatarios de notificación",
+    "insertNotifyRecipient": "Insertar un NOTIFY para un destinatario",
+    "notifyRecipientsHint": "Inserta NOTIFY recipient:'Nombre' en el cursor. Puedes usar los destinatarios que permiten tus roles.",
+    "noNotifyRecipients": "Tus roles no tienen destinatarios de notificación disponibles. Los administradores los definen en Ajustes."
   },
   "categories": {
     "security": "Seguridad",
@@ -210,10 +215,13 @@
   "runScoreCoverage": {
     "noScore": "Sin puntuación",
     "coverage": "{{evaluated}} de {{total}} objetos evaluados; los demás no cuentan en la puntuación.",
-    "hiddenResults": "{{count}} resultados son de objetos de Unity Catalog que no puede leer, por lo que no se muestran."
+    "hiddenResults": "{{count}} resultados son de objetos que no puede leer, por lo que no se muestran."
   },
   "saveErrors": {
     "rule_trailing_input": "La regla tiene un fragmento no válido, desde la línea {{line}}, columna {{column}} ('{{text}}'). Todo lo que sigue se ignoraría, y la regla comprobaría menos de lo que dice. Elimínelo o corrija la sintaxis.",
+    "notify_target_not_allowed": "Esta política no puede notificar a '{{target}}'. Los administradores pueden notificar a cualquiera. Los demás pueden notificarse a sí mismos, a los propietarios de la entidad y a los destinatarios permitidos por sus roles.",
+    "notify_recipient_not_allowed": "Tus roles no pueden usar el destinatario '{{recipient}}'",
+    "notify_recipient_not_found": "El destinatario '{{recipient}}' no existe",
     "llm_check_criterion_not_literal": "LLM_CHECK recibe un texto y un criterio escrito como literal de cadena, por ejemplo LLM_CHECK(t.comment, 'states the grain of the table')."
   },
   "runWarnings": {
@@ -241,8 +249,13 @@
       "tag_entity_without_id": "La entidad no tiene id",
       "notification_manager_unavailable": "Las notificaciones no están disponibles en esta ejecución",
       "notify_no_recipients": "{{recipients}} no corresponde a ningún destinatario",
-      "notify_unknown_recipient": "{{recipient}} no es un destinatario conocido: use un correo electrónico, group:<nombre>, un rol de la aplicación o una palabra clave de destinatario",
-      "action_failed": "La acción falló"
+      "action_failed": "La acción falló",
+      "notify_recipient_disabled": "El destinatario '{{recipient}}' está desactivado",
+      "notify_recipient_not_allowed": "El autor de la política no puede usar el destinatario '{{recipient}}'",
+      "notify_recipient_not_found": "El destinatario '{{recipient}}' no existe",
+      "notify_target_not_allowed": "El autor de la política no puede notificar a '{{target}}'",
+      "notify_audience_unavailable": "NOTIFY omitido: no se pudieron leer los permisos del autor de la política en esta ejecución",
+      "notify_unknown_recipient": "{{recipient}} no es un destinatario conocido: use un correo electrónico, group:<nombre>, un rol de la aplicación o una palabra clave de destinatario"
     }
   },
   "llmCheck": {
@@ -293,5 +306,32 @@
     "usage": "LLM_CHECK: {{calls}} llamadas al modelo, {{cached}} veredictos de la caché.",
     "notEvaluated": "No evaluado",
     "notEvaluatedCount": "No evaluados: {{count}} (un LLM_CHECK no se pudo ejecutar; no cuentan como fallidos ni en la puntuación)."
+  },
+  "kinds": {
+    "label": "Tipo de política",
+    "general": "General",
+    "maturity": "Madurez",
+    "all": "Todas",
+    "help": "Qué significa cada tipo",
+    "helpGeneral": "General: políticas de calidad de datos, seguridad y gobierno. Las ejecuciones las puntúan y forman la puntuación global de cumplimiento.",
+    "helpMaturity": "Madurez: los gates de los niveles de madurez. Se evalúan por entidad y nunca suman a la puntuación de cumplimiento.",
+    "notScored": "Sin puntuación",
+    "notScoredHint": "Las comprobaciones de madurez alimentan los niveles de madurez, no la puntuación de cumplimiento.",
+    "kindLabel": "Tipo",
+    "maturityManaged": "Las comprobaciones de madurez las gestionan los niveles de madurez.",
+    "maturityLevelsLink": "Abrir niveles de madurez"
+  },
+  "objectTypes": {
+    "data_product": "Producto de datos",
+    "data_contract": "Contrato de datos",
+    "domain": "Dominio",
+    "review": "Revisión de activo",
+    "catalog": "Catálogo",
+    "schema": "Esquema",
+    "function": "Función",
+    "volume": "Volumen",
+    "unknown": "Otro",
+    "table": "Tabla",
+    "view": "Vista"
   }
 }

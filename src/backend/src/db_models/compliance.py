@@ -9,6 +9,10 @@ from sqlalchemy.orm import relationship
 from src.common.database import Base
 from src.common.timestamps import utc_now
 
+POLICY_KIND_GENERAL = 'general'
+POLICY_KIND_MATURITY = 'maturity'
+POLICY_KINDS = (POLICY_KIND_GENERAL, POLICY_KIND_MATURITY)
+
 
 class CompliancePolicyDb(Base):
     """Compliance rule definition: name, DSL rule, category, severity; evaluated by ComplianceManager and compliance workflows."""
@@ -21,8 +25,15 @@ class CompliancePolicyDb(Base):
     failure_message = Column(Text, nullable=True)  # Human-readable message shown when policy fails
     rule = Column(Text, nullable=False)
     category = Column(String, nullable=True)
+    # general | maturity (POLICY_KIND_*): maturity policies are the gates of Maturity Levels
+    # and never get a run score; the Compliance page and the score filter on it
+    kind = Column(String, nullable=False, default=POLICY_KIND_GENERAL, server_default=POLICY_KIND_GENERAL, index=True)
     severity = Column(String, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
+    # Who last changed the rule, and their groups then: NOTIFY recipients are checked against
+    # this author's roles at save and at run time (a scheduled run has no user to check)
+    rule_author_email = Column(String, nullable=True)
+    rule_author_groups = Column(Text, nullable=True)  # JSON list
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

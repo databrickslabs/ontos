@@ -1,0 +1,271 @@
+  <script>
+  // Must match the deck's DECK_CFG (static_checks.py compares them).
+  const CHANNEL = 'advanced-viz-starter-deck';
+  const STORAGE_KEY = 'advanced-viz-starter-slide';
+
+  // Mirrors the deck's OUTLINE verbatim; static_checks.py fails if they differ.
+  const OUTLINE = [
+    ['Opening',  [['Cover', [0]]]],
+    ['Examples', [['Morph', [1]], ['Matrix', [2]], ['Network', [3]]]],
+    ['Close',    [['Questions', [4]]]],
+  ];
+
+  // One entry per slide, same order, id = the slide's data-slide-id. {{key}} tokens resolve from the deck's FACTS.
+  /* NOTES:START */
+  const NOTES = [
+    {
+      id: 'cover',
+      title: 'One small supply network, read four ways',
+      onscreen: 'Title, a one-paragraph promise, and a quiet motif of the network the deck builds toward.',
+      cues: [['Open', ['One network, four readings', 'Every number is computed, not typed']]],
+      say: 'This deck reads one small supply network four ways. First the orders, then a matrix of when they ran late, then the network itself, and last a what-if walk-through of one supplier going down. Every number you will see is computed from the sample data on the slide; nothing is typed in by hand.',
+      bullets: [
+        ['Purpose', 'Set the promise: four views of one dataset, each answering one question.'],
+        ['Key nuance', 'The data is illustrative. Say so once here; each figure also carries an on-screen tag.'],
+        ['Discovery', 'Which of your own datasets would read better more than one way?'],
+        ['How to demo live', 'Press → to advance. The orange square in the motif is the supplier the network slide takes offline.'],
+      ],
+      transition: 'Transition: "Start with the orders themselves."',
+    },
+    {
+      id: 'orders-morph',
+      title: 'Store {{morph.top}} places the most orders and also has the highest share of late deliveries',
+      onscreen: 'One set of {{orders.n}} order dots, re-arranged in four steps, with a caption band that reads the numbers off the dots.',
+      cues: [
+        ['Steps', ['1 · arrivals by day', '2 · stack by store', '3 · late in orange', '4 · rank by late share']],
+        ['Numbers', ['{{orders.n}} orders', 'Store {{morph.top}} · {{morph.topShare}} late']],
+      ],
+      say: 'Each dot is one of the {{orders.n}} orders, placed on the day it arrived. Watch the same dots stack into a column per store: Store {{morph.top}} has the tallest. Now the late ones turn orange. Rank the columns by late share and Store {{morph.top}} moves to the front at {{morph.topShare}}. The busiest store is also the latest one.',
+      bullets: [
+        ['Purpose', 'Show that volume and lateness point at the same store, using one set of persistent dots.'],
+        ['Key nuance', 'Each step changes one thing: position, then color, then order. Nothing is redrawn, so every dot can be followed.'],
+        ['Discovery', 'Is late share the right measure, or should lateness be weighted by order value?'],
+        ['How to demo live', 'Click the four buttons in order. Each click plays one motion; clicking an earlier step reverses it.'],
+      ],
+      transition: 'Transition: "When in the month do those late orders happen?"',
+    },
+    {
+      id: 'late-matrix',
+      title: 'Late deliveries cluster in the last two weeks, at the stores that carry a {{net.supplier}}-only product',
+      onscreen: 'A store × week matrix of late orders beside a drawer that lists the selected cell and marks what is stated and what is suggested.',
+      cues: [
+        ['Read', ['Late cluster: weeks 3–4', '{{matrix.lastTwo}} late orders']],
+        ['Drawer', ['Stated: which orders were late', 'Suggested: the single-source link']],
+      ],
+      say: 'The same orders as a store-by-week matrix. {{matrix.lastTwo}} late orders fall in weeks three and four, and all of those are at stores that carry a product only {{net.supplier}} supplies. Click a cell and the drawer lists its orders. It keeps what the data states, which orders were late, apart from what we suggest, the single-source link.',
+      bullets: [
+        ['Purpose', 'Locate the lateness in time and connect it, as a suggestion, to the supply structure.'],
+        ['Key nuance', 'The link to single sourcing is suggested, not shown. The drawer marks it with a dashed tag.'],
+        ['Discovery', 'Do the late weeks line up with any known supplier delays?'],
+        ['How to demo live', 'Start on the outlined cell, then click a store with no {{net.supplier}}-only item for contrast.'],
+      ],
+      transition: 'Transition: "So what does the supply network look like?"',
+    },
+    {
+      id: 'supply-network',
+      title: 'A {{net.supplier}} outage would strand items at {{net.exposedWord}} stores, because {{net.strandedWord}} of its products have no second source',
+      onscreen: 'One persistent network with four lens buttons, a side panel per lens, and a launch point for the outage walk-through.',
+      cues: [
+        ['Lenses', ['Structure', 'Most connected', 'Communities · Q {{net.q}}', 'Single-sourced']],
+        ['Claim', ['{{net.exposedWord}} stores exposed', 'No second source: {{net.strandedNames}}']],
+      ],
+      say: 'This is the whole network: suppliers feed products, and stores stock them. The layouts were solved offline, so the picture is identical every time. Most connected sizes nodes by betweenness. Communities moves them into groups, each around one supplier. Single-sourced is the lens that matters: {{net.single.n}} of {{net.products.n}} products have only one supplier, and {{net.supplier}} is the only source of {{net.strandedNames}}.',
+      bullets: [
+        ['Purpose', 'Show the structure behind the late orders and set up the outage walk-through.'],
+        ['Key nuance', 'Betweenness and communities are computed offline with a fixed seed, so the numbers on screen match these notes.'],
+        ['Discovery', 'Which product would you dual-source first if you could pick only one?'],
+        ['How to demo live', 'Step through the four lenses, then open "See how an outage spreads" in the side panel. Esc returns to this slide in the same lens.'],
+      ],
+      transition: 'Transition: "That leaves a few questions to answer."',
+    },
+    {
+      id: 'next-questions',
+      title: 'A few questions decide whether a second source for {{net.strandedNames}} is worth its cost',
+      onscreen: 'Three computed findings on the left, three open questions on the right.',
+      cues: [
+        ['Findings', ['Store {{morph.top}} · {{morph.topShare}} late', '{{matrix.lastTwo}} late in weeks 3–4', 'Stranded: {{net.strandedNames}}']],
+        ['Questions', ['Seasonal or structural?', 'Cost of a second source', 'Transfer options']],
+      ],
+      say: 'Three findings, each computed on an earlier slide. Store {{morph.top}} is both the busiest and the latest. The late orders cluster in the last two weeks, at stores that carry a {{net.supplier}}-only product. And a {{net.supplier}} outage would strand {{net.strandedNames}}. The questions on the right decide whether a second source is worth paying for.',
+      bullets: [
+        ['Purpose', 'Turn the findings into decisions the audience owns.'],
+        ['Key nuance', 'The findings come from sample data; the questions are what a real dataset would need to answer.'],
+        ['Discovery', 'Which of the three questions could your data answer today?'],
+        ['How to demo live', 'Leave this slide up while the discussion runs. Home returns to the cover.'],
+      ],
+      transition: 'Transition: "Which question should we answer first?"',
+    },
+  ];
+  /* NOTES:END */
+
+  (() => {
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null;
+    const $ = id => document.getElementById(id);
+    let index = 0, FACTS = {};
+    try { FACTS = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:facts`) || '{}'); } catch (_) {}
+
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    // Resolve {{key}} from the deck's facts; an unresolved token stays visible and marked, never silently blank.
+    const fill = s => esc(s).replace(/\{\{([\w.]+)\}\}/g, (m, k) => (k in FACTS ? `<span class="fact">${esc(FACTS[k])}</span>` : `<span class="fact missing">${m}</span>`));
+    const where = i => {
+      for (const [sec, subs] of OUTLINE) for (const [sub, ix] of subs) if (ix.includes(i)) return [sec, sub];
+      return ['', ''];
+    };
+
+    function render() {
+      const n = NOTES[index];
+      if (!n) return;
+      const [sec, sub] = where(index);
+      $('crumb').innerHTML = `${esc(sec)} › <b>${esc(sub)}</b>`;
+      $('count').textContent = `${String(index + 1).padStart(2, '0')} / ${String(NOTES.length).padStart(2, '0')}`;
+      $('n-title').innerHTML = fill(n.title);
+      $('n-onscreen').innerHTML = `<b>On screen</b>${fill(n.onscreen)}`;
+      $('n-cues').innerHTML = n.cues.map(([label, items]) => `<div><h4>${esc(label)}</h4><ul>${items.map(t => `<li>${fill(t)}</li>`).join('')}</ul></div>`).join('');
+      $('n-say').innerHTML = fill(n.say);
+      $('n-bullets').innerHTML = n.bullets.map(([label, text]) => `<div><h4>${esc(label)}</h4><p>${fill(text)}</p></div>`).join('');
+      $('n-transition').innerHTML = fill(n.transition);
+      document.title = `${String(index + 1).padStart(2, '0')} · Speaker notes`;
+      window.__notesIndex = index;
+      window.NOTES_BO_RENDER?.();
+    }
+    function go(i, { broadcast = true } = {}) {
+      index = Math.max(0, Math.min(NOTES.length - 1, i));
+      history.replaceState(null, '', `#${index + 1}`);
+      render();
+      if (broadcast) {
+        try { localStorage.setItem(STORAGE_KEY, String(index)); } catch (_) {}
+        bc?.postMessage({ slideIndex: index, source: 'notes' });
+      }
+    }
+
+    bc?.addEventListener('message', ev => {
+      const d = ev.data || {};
+      if (d.source === 'deck' && d.facts) { FACTS = d.facts; render(); }
+      if (d.source === 'deck' && typeof d.slideIndex === 'number' && d.slideIndex !== index) go(d.slideIndex, { broadcast: false });
+      if (d.source === 'bo') window.NOTES_BO_STATE?.(d.bo);
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === STORAGE_KEY && ev.newValue != null && Number(ev.newValue) !== index) go(Number(ev.newValue), { broadcast: false });
+      if (ev.key === `${STORAGE_KEY}:facts` && ev.newValue) { try { FACTS = JSON.parse(ev.newValue); render(); } catch (_) {} }
+      if (ev.key === `${STORAGE_KEY}:bo` && ev.newValue) { try { window.NOTES_BO_STATE?.(JSON.parse(ev.newValue)); } catch (_) {} }
+    });
+
+    $('prev').addEventListener('click', () => go(index - 1));
+    $('next').addEventListener('click', () => go(index + 1));
+    const setMode = m => {
+      document.body.dataset.mode = m;
+      document.querySelectorAll('.modes .btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+      try { localStorage.setItem(`${STORAGE_KEY}:notes-mode`, m); } catch (_) {}
+    };
+    document.querySelectorAll('.modes .btn').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+    document.addEventListener('keyup', ev => {
+      if (ev.target.closest('input, textarea')) return;
+      if (window.NOTES_BO_KEY?.(ev)) return;
+      if (ev.key === 'ArrowRight' || ev.key === 'PageDown') go(index + 1);
+      else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') go(index - 1);
+      else if (ev.key === 'm' || ev.key === 'M') {
+        const order = ['both', 'cues', 'full'];
+        setMode(order[(order.indexOf(document.body.dataset.mode) + 1) % order.length]);
+      }
+    });
+
+    let saved = 'both';
+    try { saved = localStorage.getItem(`${STORAGE_KEY}:notes-mode`) || 'both'; } catch (_) {}
+    setMode(saved);
+    let start = Number(location.hash.slice(1)) - 1;
+    if (!Number.isFinite(start) || start < 0) { try { start = Number(localStorage.getItem(STORAGE_KEY)) || 0; } catch (_) { start = 0; } }
+    go(start, { broadcast: false });
+    bc?.postMessage({ source: 'notes', hello: true, bo: 'hello' });
+    window.__notes = { NOTES, OUTLINE, go, index: () => index, facts: () => FACTS };
+    window.__notesReady = true;
+  })();
+  </script>
+
+  <!-- BO:NOTES START -->
+  <style>
+    .bo-notes { background: var(--panel); border: 2px solid var(--hot); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; }
+    .bo-notes[hidden] { display: none; }
+    .bo-notes-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .bo-notes-head .label { color: var(--hot); margin: 0; }
+    .bo-notes-head .bo-notes-ctrls { margin-left: auto; display: inline-flex; gap: 4px; }
+    .bo-notes h2 { margin: 0; font: 700 17px/1.3 var(--font-display); }
+    .bo-notes ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+    .bo-notes li { color: var(--muted); font-size: 14px; }
+    .bo-notes li.is-now { color: var(--ink); font-weight: 600; }
+    .bo-notes li.is-now::marker { color: var(--hot); }
+    .bo-notes .bo-notes-say { margin: 0; font-size: 17px; line-height: 1.5; }
+  </style>
+  <aside class="bo-notes" id="bo-notes" hidden aria-live="polite">
+    <div class="bo-notes-head">
+      <div class="label">Blowout open</div><span class="hint" id="bo-notes-count"></span>
+      <span class="bo-notes-ctrls">
+        <button type="button" class="btn" data-bo-cmd="prev">← Beat</button>
+        <button type="button" class="btn" data-bo-cmd="next">Beat →</button>
+        <button type="button" class="btn" data-bo-cmd="close">Close</button>
+      </span>
+    </div>
+    <h2 id="bo-notes-title"></h2>
+    <p class="bo-notes-say" id="bo-notes-say"></p>
+    <ol id="bo-notes-beats"></ol>
+  </aside>
+  <script>
+  /* Blowout notes sit above the slide's notes while a blowout is open, with the current beat highlighted.
+     Hooks the core notes script calls if present: NOTES_BO_STATE(state), NOTES_BO_RENDER(), NOTES_BO_KEY(event). */
+  (() => {
+    const BO_NOTES = {
+      outage: {
+        title: 'Outage walk-through: how a {{net.supplier}} outage spreads',
+        beats: [
+          ['Outage', '{{net.supplier}} stops shipping. Nothing downstream has changed yet; we follow the links one hop at a time.'],
+          ['Hop 1', 'One hop out, {{net.hop1.n}} products lose a supplier. The dashed links are the shipments that stop.'],
+          ['Second source', 'Of those, {{net.coveredNames}} have a second supplier, so they stay on the shelf. The green links are the fallbacks.'],
+          ['Hop 2', 'But {{net.strandedNames}} have no fallback. Follow them one more hop to the stores that stock them.'],
+          ['Exposure', 'That leaves {{net.exposedWord}} stores exposed: {{net.exposedList}}. The numbered badges match the list instead of drawing lines across the picture.'],
+        ],
+      },
+    };
+    const CMD_KEY = `${STORAGE_KEY}:bo-cmd`;
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null;
+    const box = document.getElementById('bo-notes'), $ = id => document.getElementById(id);
+    document.getElementById('notes-main').prepend(box);
+    let state = { open: false };
+
+    const fill = s => {
+      const facts = window.__notes?.facts() || {};
+      return String(s).replace(/\{\{([\w.]+)\}\}/g, (m, k) => (k in facts ? `<span class="fact">${facts[k]}</span>` : `<span class="fact missing">${m}</span>`));
+    };
+    let seq = 0;
+    const send = cmd => {
+      const id = `${Date.now()}-${++seq}`;   // the deck runs each id once, whichever channel delivers it first
+      bc?.postMessage({ source: 'notes', bo: cmd, id });
+      try { localStorage.setItem(CMD_KEY, JSON.stringify({ bo: cmd, id })); } catch (_) {}
+    };
+    function render() {
+      const spec = state.open && BO_NOTES[state.id];
+      box.hidden = !spec;
+      window.__notesBo = state;
+      if (!spec) return;
+      $('bo-notes-title').innerHTML = fill(spec.title);
+      $('bo-notes-count').textContent = `beat ${state.beat + 1} / ${state.beats}`;
+      $('bo-notes-say').innerHTML = fill(spec.beats[state.beat]?.[1] || '');
+      $('bo-notes-beats').innerHTML = spec.beats.map(([name], i) => `<li class="${i === state.beat ? 'is-now' : ''}">${name}</li>`).join('');
+    }
+    box.addEventListener('click', ev => { const b = ev.target.closest('[data-bo-cmd]'); if (b) send(b.dataset.boCmd); });
+    window.NOTES_BO_STATE = s => { state = s || { open: false }; render(); };
+    window.NOTES_BO_RENDER = render;
+    // While a blowout is open, ← → step its beats and Esc closes it.
+    window.NOTES_BO_KEY = ev => {
+      if (!state.open) return false;
+      if (ev.key === 'ArrowRight' || ev.key === 'PageDown') send('next');
+      else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') send('prev');
+      else if (ev.key === 'Escape') send('close');
+      else return false;
+      return true;
+    };
+    try { state = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:bo`) || '{"open":false}'); } catch (_) {}
+    render();
+  })();
+  </script>
+  <!-- BO:NOTES END -->
+</body>
+</html>

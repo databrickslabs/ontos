@@ -7,9 +7,8 @@
     "username": "Nome de usuário",
     "usernamePlaceholder": "Filtrar por nome de usuário",
     "feature": "Recurso",
-    "featurePlaceholder": "Filtrar por recurso",
+    "allFeatures": "Todas as funcionalidades",
     "action": "Ação",
-    "actionPlaceholder": "Filtrar por ação",
     "success": "Sucesso",
     "successOptions": {
       "all": "Todos",
@@ -18,7 +17,15 @@
     },
     "applyButton": "Aplicar filtros",
     "clearButton": "Limpar filtros",
-    "exportButton": "Exportar CSV"
+    "exportButton": "Exportar CSV",
+    "includeReads": "Incluir leituras",
+    "actionOptions": {
+      "all": "Todas as ações",
+      "create": "Criar",
+      "update": "Atualizar",
+      "approve": "Aprovar",
+      "delete": "Excluir"
+    }
   },
   "results": {
     "title": "Logs de auditoria",

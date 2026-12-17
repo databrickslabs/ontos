@@ -3,7 +3,9 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Type, TypeVar, Generic
+import json
+import re
+from typing import Any, Callable, Dict, List, Optional, Type, TypeVar, Generic
 import yaml
 
 from src.common.logging import get_logger
@@ -11,6 +13,41 @@ from src.common.logging import get_logger
 logger = get_logger(__name__)
 
 T = TypeVar('T')
+
+_UNSAFE_FILENAME_CHARS = re.compile(r'[^a-z0-9._-]+')
+
+
+def safe_filename_stem(name: Optional[str], fallback: str) -> str:
+    """``name`` as a file name stem: lower case, every run of characters other
+    than letters, digits, ``.``, ``_`` and ``-`` one ``-``, without leading or
+    trailing ``-``/``.`` (so never ``..`` or a hidden file); ``fallback`` when
+    nothing is left."""
+    stem = _UNSAFE_FILENAME_CHARS.sub('-', (name or '').strip().lower()).strip('-.')
+    return stem or fallback
+
+
+def record_filename_stem(name: Optional[str], record_id: Any) -> str:
+    """``safe_filename_stem`` of a record's name; a name with nothing left (one
+    written only in a non-Latin script, or only in symbols) gives
+    ``unnamed-<id>``, so two such records don't take the same file name."""
+    stem = safe_filename_stem(name, '')
+    if stem:
+        return stem
+    suffix = safe_filename_stem(str(record_id) if record_id is not None else '', '')
+    return f"unnamed-{suffix}" if suffix else 'unnamed'
+
+
+def parse_json_text(value: Any, default: Any) -> Any:
+    """A column stored as JSON text (``'[]'``, ``'{}'``), parsed; ``default`` when
+    it is empty or not valid JSON."""
+    if value is None or value == '':
+        return default
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class FileModel(ABC, Generic[T]):
@@ -29,7 +66,24 @@ class FileModel(ABC, Generic[T]):
     SUBDIRECTORY: str = ""
     ONE_FILE_PER_RECORD: bool = True  # True = one file per record, False = all records in one file
     API_VERSION: str = "ontos/v1"
-    
+    # The file all records of the type shared before they had one each (#255), in
+    # SUBDIRECTORY; a working copy that still has it is migrated (legacy_migration).
+    LEGACY_SHARED_FILENAME: Optional[str] = None
+
+    # The lifecycle entity type of a type with personal drafts (``draft_owner_id``)
+    LIFECYCLE_ENTITY_TYPE: Optional[str] = None
+
+    @classmethod
+    def is_shared(cls, entity: T) -> bool:
+        """May ``entity`` go to the shared Git repository? Not a personal draft
+        (``version_visibility.is_personal_draft``): it is for its owner only."""
+        if not getattr(entity, 'draft_owner_id', None):
+            return True
+        if cls.LIFECYCLE_ENTITY_TYPE is None:
+            return False
+        from src.common.version_visibility import is_personal_draft
+        return not is_personal_draft(entity, cls.LIFECYCLE_ENTITY_TYPE)
+
     @classmethod
     @abstractmethod
     def to_yaml_dict(cls, entity: T) -> Dict[str, Any]:
@@ -163,6 +217,22 @@ class FileModelRegistry:
     """
     
     _models: Dict[str, Type[FileModel]] = {}
+    # entity type -> every record of it, read in a session (Sync All, #258)
+    _fetchers: Dict[str, Callable[[Any], List[Any]]] = {}
+
+    @classmethod
+    def register_fetcher(cls, entity_type: str, fetcher: Callable[[Any], List[Any]]) -> None:
+        """Register how all records of ``entity_type`` are read: ``fetcher(db)``."""
+        cls._fetchers[entity_type] = fetcher
+
+    @classmethod
+    def get_fetcher(cls, entity_type: str) -> Optional[Callable[[Any], List[Any]]]:
+        return cls._fetchers.get(entity_type)
+
+    @classmethod
+    def fetchers(cls) -> Dict[str, Callable[[Any], List[Any]]]:
+        """The registered fetchers of the types that have a file model."""
+        return {t: f for t, f in cls._fetchers.items() if t in cls._models}
     
     @classmethod
     def register(cls, model_class: Type[FileModel]) -> Type[FileModel]:

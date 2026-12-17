@@ -392,9 +392,9 @@ export const useApi = () => {
           }
           console.error("[useApi] DELETE error response from", url, "(", response.status, "):", errorBody);
           errorMsg = errorTextOf(errorBody, errorMsg ?? '');
+          errorStatus = response.status;
           errorCode = errorCodeOf(errorBody);
           errorParams = errorParamsOf(errorBody);
-          errorStatus = response.status;
       } else {
           // Success - check if there's response data (some DELETE endpoints return data)
           const contentType = response.headers.get('Content-Type');
@@ -419,9 +419,8 @@ export const useApi = () => {
     return {
       data: responseData,
       error: errorMsg,
-      ...(errorCode ? { errorCode } : {}),
-      ...(errorParams ? { errorParams } : {}),
       ...(errorStatus !== undefined ? { status: errorStatus } : {}),
+      ...(errorCode ? { errorCode, errorParams } : {}),
     };
   }, []);
 

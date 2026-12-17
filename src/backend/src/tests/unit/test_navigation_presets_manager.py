@@ -43,7 +43,7 @@ def settings_manager(db_session):
     settings.to_dict.return_value = {}
     manager = SettingsManager(db=db_session, settings=settings, workspace_client=MagicMock())
     # No delivery mode in these tests; the queue call is checked where it matters.
-    manager._queue_role_delivery = MagicMock(return_value=False)
+    manager._queue_delivery = MagicMock(return_value=False)
     return manager
 
 
@@ -270,13 +270,13 @@ def test_unknown_preset_is_a_coded_error(manager):
 
 
 def test_apply_queues_delivery_for_each_changed_role_only(manager, settings_manager, roles):
-    settings_manager._queue_role_delivery.reset_mock()
+    settings_manager._queue_delivery.reset_mock()
 
     manager.apply('data-consumer', user='a@x.io', background_tasks='bg')
 
-    calls = settings_manager._queue_role_delivery.call_args_list
+    calls = settings_manager._queue_delivery.call_args_list
     assert len(calls) == 1
-    assert calls[0].kwargs['change_type_name'] == 'ROLE_UPDATE'
+    assert calls[0].kwargs['change_type'].value == 'role_update'
     assert calls[0].kwargs['user'] == 'a@x.io'
     assert calls[0].kwargs['background_tasks'] == 'bg'
     assert str(calls[0].kwargs['entity'].id) == str(roles[CONSUMER].id)
@@ -298,13 +298,13 @@ def test_a_failure_while_saving_the_snapshot_rolls_back_the_transaction(
         raise RuntimeError('snapshot failed')
 
     monkeypatch.setattr(npm.app_settings_repo, 'set', fail)
-    settings_manager._queue_role_delivery.reset_mock()
+    settings_manager._queue_delivery.reset_mock()
 
     with pytest.raises(RuntimeError):
         manager.apply('essentials')
 
     assert rollbacks == [1]
-    assert settings_manager._queue_role_delivery.call_count == 0
+    assert settings_manager._queue_delivery.call_count == 0
 
 
 def test_the_snapshot_and_the_roles_are_committed_together(manager, settings_manager, monkeypatch):

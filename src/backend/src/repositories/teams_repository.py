@@ -6,7 +6,8 @@ from src.repositories.entity_domain_association_repository import entity_domain_
 from sqlalchemy.orm import Session, selectinload, joinedload
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy import func
-from typing import List, Optional
+from typing import Dict, Iterable, List, Optional
+from uuid import UUID
 
 logger = get_logger(__name__)
 
@@ -17,6 +18,28 @@ class TeamRepository(CRUDBase[TeamDb, TeamCreate, TeamUpdate]):
     def __init__(self):
         super().__init__(TeamDb)
         logger.info("TeamRepository initialized.")
+
+    def get_names_by_ids(self, db: Session, *, ids: Iterable[str]) -> Dict[str, str]:
+        """Fetch names without loading team objects or their member relationships."""
+        normalized_ids = []
+        for team_id in ids:
+            if not team_id:
+                continue
+            try:
+                normalized_ids.append(str(UUID(str(team_id))))
+            except ValueError:
+                # Legacy invalid owner references previously resolved to no name.
+                continue
+        team_ids = list(dict.fromkeys(normalized_ids))
+        names: Dict[str, str] = {}
+        for offset in range(0, len(team_ids), 500):
+            rows = (
+                db.query(self.model.id, self.model.name)
+                .filter(self.model.id.in_(team_ids[offset:offset + 500]))
+                .all()
+            )
+            names.update((row.id, row.name) for row in rows)
+        return names
 
     def _resolve_domain_filter(
         self, db: Session, domain_id: Optional[str], domain_ids: Optional[List[str]]

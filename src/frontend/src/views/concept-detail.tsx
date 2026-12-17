@@ -368,7 +368,13 @@ export default function ConceptDetailView() {
       { label: t('semantic-models:tabs.explore', 'Explore'), path: '/concepts/browser' },
     ]);
     if (concept) {
-      setDynamicTitle(resolveLabel(concept, selectedLanguage));
+      // Only the breadcrumb's last segment carries the "Concept:" prefix; the
+      // page heading keeps the bare label.
+      setDynamicTitle(
+        t('semantic-models:details.breadcrumbTitle', 'Concept: {{label}}', {
+          label: resolveLabel(concept, selectedLanguage),
+        }),
+      );
     } else {
       setDynamicTitle(null);
     }
@@ -535,7 +541,7 @@ export default function ConceptDetailView() {
         const res = await get<{ id?: string }>(
           '/api/workflows/for-trigger/for_request_status_change?entity_type=ontology_concept',
         );
-        // Mirror the hook's null-on-error contract: 404 (no workflow) and any
+        // Mirror the hook's null-on-error contract: null body (no workflow) and any
         // other error both mean "no wizard, go direct".
         workflowId = res.data?.id ?? null;
       } catch {

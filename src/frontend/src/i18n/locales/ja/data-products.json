@@ -270,12 +270,13 @@
       "deleteTitle": "デリバラブルを削除",
       "linkAsset": "アセットをリンク",
       "linkAssetsTitle": "\"{{portName}}\" にアセットをリンク",
-      "linkAssetsDescription": "デリバラブルのアセット種別（テーブル、ビュー、データセット、API エンドポイント、ML モデル）のみを出力ポートにリンクできます。",
+      "linkAssetsDescription": "出力ポートにリンクできるのは、オントロジーで許可されているアセット種別のみです。",
       "linkedToPort": "ポートにリンク済み",
       "assetsLinkedTitle": "アセットをリンクしました",
       "assetsLinked": "{{count}} 件のアセットを {{portName}} にリンクしました",
       "assetUnlinked": "アセットのリンクを解除しました",
       "linkAssetsFailed": "アセットのリンクに失敗しました",
+      "linkAssetTypesFailed": "このポートにリンクできるアセット種別を読み込めませんでした。もう一度お試しください。",
       "unlinkAssetFailed": "アセットのリンク解除に失敗しました"
     },
     "description": {

@@ -256,6 +256,8 @@
       "newFile": "Archivo nuevo",
       "noChanges": "No hay cambios pendientes",
       "noDiff": "No hay diferencias disponibles",
+      "orphaned": "Huérfano",
+      "orphanedHint": "Ningún registro tiene ya este archivo: Sincronizar todo lo eliminó",
       "title": "Cambios pendientes"
     },
     "errorTitle": "Error",
@@ -265,6 +267,10 @@
       "cloneSuccess": "Repositorio clonado correctamente",
       "pullError": "No se pudieron extraer los cambios",
       "pullSuccess": "Repositorio actualizado",
+      "syncSuccess": "Sincronización completada",
+      "syncPartial": "Sincronización finalizada con errores",
+      "syncSummary": "{{written}} escritos, {{unchanged}} sin cambios, {{deleted}} huérfanos eliminados, {{errors}} con error",
+      "syncError": "Error al sincronizar",
       "pushError": "No se pudieron enviar los cambios",
       "pushSuccess": "Cambios enviados correctamente",
       "saveError": "No se pudo guardar la configuración de Git",
@@ -273,6 +279,18 @@
     },
     "pendingChanges": "Cambios pendientes",
     "pullButton": "Extraer",
+    "syncAllButton": "Sincronizar todo",
+    "syncAllHint": "Escribir todos los registros de gobierno en la copia de trabajo y eliminar los archivos huérfanos",
+    "syncItems": {
+      "git_sync_read_failed": "No se pudieron leer los registros de {{entity_type}}; sus archivos en {{file}}/ se dejan como están.",
+      "git_sync_serialize_failed": "No se pudo convertir {{entity_type}} {{entity_id}} a YAML; su archivo en {{file}}/ se deja como está.",
+      "delivery_git_filename_taken": "{{file}} está ocupado por otro registro o por un archivo que la aplicación no escribió; {{entity_type}} {{entity_id}} no se escribió.",
+      "delivery_git_write_failed": "No se pudo escribir {{file}} ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "No se pudo eliminar el archivo huérfano {{file}}.",
+      "git_sync_unknown_files_left": "{{count}} archivo(s) sin registro no los escribió la aplicación y se dejan como están: {{files}}",
+      "git_sync_no_records_files_kept": "No se encontraron registros de {{entity_type}}; sus archivos se dejan como están.",
+      "more": "…y {{count}} más"
+    },
     "pushButton": "Enviar",
     "repoStatus": "Estado del repositorio",
     "saveButton": "Guardar configuración",
@@ -291,9 +309,12 @@
     "errors": {
       "git_volume_invalid": "La configuración de volumen \"{{value}}\" no indica un volumen de Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o el nombre de un volumen con el catálogo y el esquema definidos en la configuración general.",
       "git_volume_sync_failed": "No se pudo escribir {{path}} en el volumen. El cambio está en el repositorio y se envía como siempre; comprueba que la app pueda escribir en el volumen (WRITE VOLUME).",
+      "git_sync_in_progress": "Ya hay una sincronización en curso. Espere a que termine y vuelva a intentarlo.",
+      "git_sync_unavailable": "Clone el repositorio Git antes de sincronizar.",
       "git_push_conflict": "La rama remota {{branch}} tiene cambios que entran en conflicto con los cambios locales de {{files}}. No se ha enviado nada y los cambios siguen pendientes. Resuelva el conflicto en el repositorio remoto y vuelva a enviar.",
       "git_push_rejected": "El remoto rechazó el envío a {{branch}}. Los cambios siguen pendientes; compruebe que la rama acepta envíos de la aplicación.",
-      "git_leftover_rebase_conflict": "Los cambios escritos en la copia de trabajo durante un rebase interrumpido entran en conflicto con {{branch}} en {{files}}. No se envió nada; los cambios se conservan en la copia de trabajo y en el commit de stash {{snapshot}}. Resuelva el conflicto en la copia de trabajo y vuelva a enviar."
+      "git_leftover_rebase_conflict": "Los cambios escritos en la copia de trabajo durante un rebase interrumpido entran en conflicto con {{branch}} en {{files}}. No se envió nada; los cambios se conservan en la copia de trabajo y en el commit de stash {{snapshot}}. Resuelva el conflicto en la copia de trabajo y vuelva a enviar.",
+      "git_sync_failed": "Sincronizar todo falló. No se confirmó nada; revise los registros de la aplicación y vuelva a intentarlo."
     },
     "removeTokenButton": "Eliminar token guardado"
   },

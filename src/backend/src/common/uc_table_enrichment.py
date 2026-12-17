@@ -99,6 +99,8 @@ REASON_NOT_FOUND = 'not_found'
 REASON_BUDGET_EXCEEDED = 'budget_exceeded'
 # Not read for this object type (catalogs, schemas, functions, volumes have no tags yet)
 REASON_NOT_LOADED = 'not_loaded'
+# Not read because the feature that reads them is switched off (a maturity setting)
+REASON_DISABLED = 'disabled'
 # Why a table's constraints could not be read with ``tables.get``
 REASON_TABLE_NO_ACCESS = 'table_no_access'
 REASON_TABLE_NOT_FOUND = 'table_not_found'
@@ -575,6 +577,84 @@ def enrich_key_columns(
         logger.warning("Could not read the key columns of %d tables (%s)", count, reason)
 
 
+# The statement builder and row applier of each SQL group, in the order they run
+_SQL_STATEMENTS = {
+    TAGS: tags_statement,
+    COLUMN_TAGS: column_tags_statement,
+    LINEAGE: lineage_statement,
+}
+_SQL_APPLY = {
+    TAGS: apply_tag_rows,
+    COLUMN_TAGS: apply_column_tag_rows,
+    LINEAGE: apply_lineage_rows,
+}
+
+
+def _row_key(group: str, row: Dict[str, Any]) -> Tuple[str, ...]:
+    """The table a row of ``group`` belongs to (lowercase, as ``_entity_row_key``)."""
+    if group == LINEAGE:
+        return (str(row.get('table_full_name') or '').lower(),)
+    return (str(row.get('schema_name') or '').lower(), str(row.get('table_name') or '').lower())
+
+
+def _entity_row_key(group: str, entity: Dict[str, Any]) -> Tuple[str, ...]:
+    if group == LINEAGE:
+        return (str(entity.get('full_name') or '').lower(),)
+    return _table_key(entity)
+
+
+class CatalogRows:
+    """The rows of the SQL groups (tags, column tags, lineage) of one catalog's tables.
+
+    One statement per group, scoped to ``schemas``; a run reads each system table once
+    however many tables it enriches. A group with no runner, or whose statement fails,
+    is ``failed`` with its reason for every table. ``apply`` adds the loaded groups to
+    table entities from the rows of each table alone, so a bulk run applies one read
+    to all its assets without scanning it for each. ``KEYS`` is not an SQL group and is
+    ignored here. The rows are only read, so the object can be shared by threads.
+    """
+
+    def __init__(
+        self, catalog: str, schemas: Iterable[str], groups: Iterable[str],
+        runner: Optional[SqlRunner], *, unavailable_reason: str = REASON_NO_WAREHOUSE,
+    ):
+        self.catalog = catalog
+        wanted = set(groups)
+        self.groups = [g for g in _SQL_STATEMENTS if g in wanted]
+        self.failed: Dict[str, str] = {}
+        self._rows: Dict[str, Dict[Tuple[str, ...], List[Dict[str, Any]]]] = {}
+        schemas = set(schemas)
+        for group in self.groups:
+            if runner is None:
+                self.failed[group] = unavailable_reason
+                continue
+            statement, params = _SQL_STATEMENTS[group](catalog, schemas)
+            try:
+                rows = runner.rows(statement, params)
+            except SourceUnavailable as e:
+                logger.warning(
+                    "Could not read %s for the tables of catalog %s (%s): %s",
+                    GROUP_SOURCE[group], catalog, e.reason, e,
+                )
+                self.failed[group] = e.reason
+                continue
+            by_table: Dict[Tuple[str, ...], List[Dict[str, Any]]] = {}
+            for row in rows:
+                by_table.setdefault(_row_key(group, row), []).append(row)
+            self._rows[group] = by_table
+
+    def apply(self, entities: List[Dict[str, Any]]) -> None:
+        """Add the loaded groups to each table entity (in place); the failed ones are
+        marked unavailable on it."""
+        for entity in entities:
+            for group in self.groups:
+                if group in self.failed:
+                    mark_unavailable([entity], group, self.failed[group])
+                    continue
+                rows = self._rows[group].get(_entity_row_key(group, entity), [])
+                _SQL_APPLY[group]([entity], rows)
+
+
 def enrich_catalog_tables(
     catalog: str,
     entities: List[Dict[str, Any]],
@@ -585,8 +665,8 @@ def enrich_catalog_tables(
     """Add the fields of ``groups`` to the table entities of one catalog, in place.
 
     One statement per SQL group (tags, column tags, lineage), scoped to the schemas of
-    ``entities``; without a runner, or when a statement fails, the group's
-    fields are left out and marked unavailable with the reason. The key
+    ``entities`` (see ``CatalogRows``); without a runner, or when a statement fails, the
+    group's fields are left out and marked unavailable with the reason. The key
     columns (KEYS) are read per table with ``table_reader`` (see
     ``enrich_key_columns``).
     """
@@ -595,28 +675,7 @@ def enrich_catalog_tables(
     if KEYS in groups:
         enrich_key_columns(entities, table_reader)
     schemas = {str(e.get('schema') or '') for e in entities}
-    steps = (
-        (TAGS, tags_statement, apply_tag_rows),
-        (COLUMN_TAGS, column_tags_statement, apply_column_tag_rows),
-        (LINEAGE, lineage_statement, apply_lineage_rows),
-    )
-    for group, build, apply in steps:
-        if group not in groups:
-            continue
-        if runner is None:
-            mark_unavailable(entities, group, REASON_NO_WAREHOUSE)
-            continue
-        statement, params = build(catalog, schemas)
-        try:
-            rows = runner.rows(statement, params)
-        except SourceUnavailable as e:
-            logger.warning(
-                "Could not read %s for the tables of catalog %s (%s): %s",
-                GROUP_SOURCE[group], catalog, e.reason, e,
-            )
-            mark_unavailable(entities, group, e.reason)
-            continue
-        apply(entities, rows)
+    CatalogRows(catalog, schemas, groups, runner).apply(entities)
 
 
 class WarehouseSqlRunner:

@@ -34,6 +34,7 @@ from src.controller.access_policies_manager import (
     KIND_AUDIENCE,
     KIND_POLICY,
     LIVE_POLICY_STATUSES,
+    STATUS_RETIRED,
     AccessPoliciesManager,
     AccessPolicyError,
     log_timeline,
@@ -729,9 +730,32 @@ class PolicyReleaseManager:
         return [r for r in self.active_ledger(db, target)
                 if (exp := uc.parse_iso(r.expires_at)) is not None and exp <= now]
 
+    def _orphaned_grants(self, db: Session, target: str) -> List[AccessGrantLedgerDb]:
+        """Ledger grants that only retired Agreements justify, that no live policy wants and that no open revocation
+        covers: what a lost revocation task (or a crash) left behind (#1193 review). A grant a policy also wants is left
+        alone: the fresh compile decides that, and a grant the ledger can't tie to a live source is only ever revoked
+        when nothing compiles it."""
+        retired = {uid for (uid,) in db.query(AccessPolicyDb.uid).filter(
+            AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_RETIRED)}
+        if not retired:
+            return []
+        candidates = [r for r in self.active_ledger(db, target)
+                      if r.sources and all(s.get("policy_uid") in retired for s in r.sources)]
+        if not candidates:
+            return []
+        wanted = {g.key for g in (uc.UCGrant.from_dict(d) for d in self.compile(db, target)["plan"]["grants"])}
+        return [r for r in candidates if _key(r) not in wanted]
+
+    def _due_revocations(self, db: Session, target: str, now: datetime) -> List[AccessGrantLedgerDb]:
+        """Ledger grants to revoke: expired ones, and the orphans of ended Agreements (each grant once)."""
+        due = self.expired_grants(db, target, now)
+        seen = {_key(r) for r in due}
+        return due + [r for r in self._orphaned_grants(db, target) if _key(r) not in seen]
+
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
-        """Ship a revocation release for every expired ledger grant (auto-approved: revocation is mandatory).
+        """Ship a revocation release for every expired ledger grant, and for every grant an ended Agreement left behind
+        (auto-approved: revocation is mandatory).
 
         Also, each sweep: retries every open revocation (oldest first, failures isolated, capped) and
         re-delivers agreement provisions stuck in approved / failed (not in flight, Agreement still active).
@@ -755,8 +779,8 @@ class PolicyReleaseManager:
         # Each budget is its own: failing revocations must not starve stuck provision recovery.
         stuck = self._stuck_provisions(db, target, now)
         retries, stuck = retries[:SWEEP_RETRY_LIMIT], stuck[:SWEEP_RETRY_LIMIT]
-        expired = self.expired_grants(db, target, now)
-        if not (retries or stuck or expired):
+        due = self._due_revocations(db, target, now)
+        if not (retries or stuck or due):
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
         self._delivery_modes(delivery_service, None)
@@ -765,32 +789,33 @@ class PolicyReleaseManager:
             last = self._attempt(db, r.id, user, delivery_service) or last
         for r in stuck:
             last = self._recover_provision(db, r, user, delivery_service) or last
-        expired = self.expired_grants(db, target, now)
-        if not expired:
+        due = self._due_revocations(db, target, now)
+        if not due:
             return last
         # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,
         # but grants that expired since get a release of their own.
         pending = {(g["principal"], g["securable_type"], g["securable_name"], g["privilege"])
                    for r in open_revocations
                    for g in (r.changes or {}).get("remove", []) + (r.changes or {}).get("untrack", [])}
-        expired = [r for r in expired if _key(r) not in pending]
-        if not expired:
+        due = [r for r in due if _key(r) not in pending]
+        if not due:
             return last or (open_revocations[-1] if open_revocations else None)
-        expired_keys = {_key(r) for r in expired}
-        remaining = [_ledger_grant(r) for r in self.active_ledger(db, target) if _key(r) not in expired_keys]
-        gone = sorted((_ledger_grant(r) for r in expired), key=lambda g: g.key)
+        due_keys = {_key(r) for r in due}
+        remaining = [_ledger_grant(r) for r in self.active_ledger(db, target) if _key(r) not in due_keys]
+        gone = sorted((_ledger_grant(r) for r in due), key=lambda g: g.key)
         diff = uc.GrantDiff(remove=[g for g in gone if not g.preexisting], untrack=[g for g in gone if g.preexisting])
         changes = diff.to_dict()
         changes["sql"] = uc.render_sql(diff)
         row = AccessPolicyReleaseDb(
             target=target, release_kind=KIND_REVOCATION, status=R_APPROVED,
-            notes=f"Automatic revocation of {len(expired)} expired grant(s)",
+            notes=f"Automatic revocation of {len(due)} grant(s): expired, or left behind by an ended Agreement",
             plan={"grants": [g.to_dict() for g in remaining]}, changes=changes, issues=[],
             source_policies=[], ledger_fingerprint=self._fingerprint(db, target),
             created_by=user, submitted_by=user, approved_by=user,
         )
         self._insert(db, row)
-        self._log_timeline(db, row, f"Revocation release #{row.sequence} created for {len(expired)} expired grant(s)", user)
+        self._log_timeline(db, row, f"Revocation release #{row.sequence} created for {len(due)} grant(s) "
+                                    "(expired, or left behind by an ended Agreement)", user)
         return self.deliver(db, row.id, user, delivery_service)
 
     def _attempt(self, db: Session, release_id: str, user: Optional[str], delivery_service: Any) -> Optional[AccessPolicyReleaseDb]:

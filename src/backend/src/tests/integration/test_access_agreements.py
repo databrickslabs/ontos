@@ -1316,6 +1316,56 @@ def test_a_failed_policy_release_is_rebased_before_redelivery_and_never_revokes_
     assert any("Re-based" in m for m in _timeline(db_session, release.id))
 
 
+def _ana_ledger(db):
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    return db.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.principal == "ana@example.com",
+                                                AccessGrantLedgerDb.securable_name == "main.sales.orders",
+                                                AccessGrantLedgerDb.privilege == "SELECT").one()
+
+
+def _provisioned_grant(product, db, policies):
+    _, grant = _approve(db, product)
+    agreement = _agreement(db, grant)
+    AgreementService(policies).deliver(db, [agreement], ADMIN, _delivery(FakeGrants()))
+    assert _ana_ledger(db).status == "active"
+    return grant, agreement
+
+
+def test_a_lost_revocation_task_is_closed_by_the_next_sweep(product, db_session: Session, monkeypatch):
+    """Finding 3: the revocation was only queued in memory and the task was lost. The retired Agreement's grant stays in
+    UC; the next sweep finds it (its only source is retired, no live policy wants it) and revokes it."""
+    from src.db_models.access_grants import AccessGrantDb
+    monkeypatch.setattr(AccessGrantDb, "days_until_expiry", property(lambda self: None))
+    policies = AccessPoliciesManager(attribute_sources=[])
+    grant, agreement = _provisioned_grant(product, db_session, policies)
+    monkeypatch.setattr(access_agreements, "deliver_after_commit", lambda *a, **k: None)  # the queued task is dropped
+    AccessGrantsManager().revoke_grant(db_session, grant.id, ADMIN, "no longer needed")
+    assert agreement.status == "retired" and _ana_ledger(db_session).status == "active"
+
+    grants = FakeGrants()
+    out = PolicyReleaseManager(policies).revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    assert out is not None and out.release_kind == "revocation"
+    assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+    assert _ana_ledger(db_session).status == "revoked"
+
+
+def test_the_sweep_does_not_revoke_a_grant_a_live_policy_also_wants(product, db_session: Session, monkeypatch):
+    """Guard for finding 3: a retired Agreement's grant that a live policy still wants is not an orphan."""
+    from src.db_models.access_grants import AccessGrantDb
+    monkeypatch.setattr(AccessGrantDb, "days_until_expiry", property(lambda self: None))
+    policies = AccessPoliciesManager(attribute_sources=[])
+    db_session.add(_ana_policy(policies, "Ana read", "active"))
+    db_session.flush()
+    grant, agreement = _provisioned_grant(product, db_session, policies)
+    monkeypatch.setattr(access_agreements, "deliver_after_commit", lambda *a, **k: None)
+    AccessGrantsManager().revoke_grant(db_session, grant.id, ADMIN, "no longer needed")
+    assert agreement.status == "retired"
+
+    grants = FakeGrants()
+    assert PolicyReleaseManager(policies).revoke_expired(db_session, "uc", ADMIN, _delivery(grants)) is None
+    assert grants.calls == [] and _ana_ledger(db_session).status == "active"
+
+
 def test_an_expired_agreement_grant_makes_the_reviewed_policy_release_out_of_date(product, db_session: Session):
     """Finding 1, second probe: the Agreement's dateTime passes after review. Its grant leaves the fresh compile."""
     policies = AccessPoliciesManager(attribute_sources=[])

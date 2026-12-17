@@ -26,6 +26,7 @@ from src.models.access_policies import (
     CollectionUpdate,
     PolicyImportRequest,
 )
+from src.controller.access_policy_releases_manager import PolicyReleaseManager
 from src.repositories.tags_repository import tag_namespace_repo
 from src.tools import caller as tool_caller
 from src.tools.access_policies import CheckAccessTool, GetAccessPolicyTool, ListAccessPoliciesTool
@@ -572,6 +573,59 @@ def test_child_fails_closed_when_parent_is_retired(mgr, db_session: Session):
     what_if = mgr.check_access(db_session, CheckAccessRequest(principal="x@example.com", action="read",
                                                               asset="uc:main.sales", policy_ids=[child.id]))
     assert what_if["verdict"] == "deny"
+
+
+# ------------------------------------ an Offer grants nothing, also through inheritance (#1085 review)
+
+OFFER_READ = {"permission": [{"assigner": "user:owner@example.com", "target": "uc:main.sales", "action": "read",
+                              "assignee": "group:analysts"}]}
+OFFER_BLOCK_ORDERS = {"prohibition": [{"assigner": "user:owner@example.com", "target": "uc:main.sales.orders",
+                                       "action": "read", "assignee": "group:analysts"}]}
+SET_OWN_RULE = {"prohibition": [{"target": "uc:main.hr", "action": "read", "assignee": "group:hr"}]}
+
+
+def _analysts(mgr, db, **kw):
+    return mgr.check_access(db, CheckAccessRequest(principal="ana@example.com", action="read",
+                                                   asset="uc:main.sales.orders", principal_groups=["analysts"], **kw))
+
+
+def test_active_offer_permission_does_not_reach_a_set_that_inherits_it(mgr, db_session: Session):
+    offer = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, OFFER_READ, name="Offer",
+                                                            policy_type="Offer"))
+    child = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, SET_OWN_RULE, name="Child",
+                                                           inherit_from=[offer.uid]))
+    plan = PolicyReleaseManager(mgr).compile(db_session, "uc")
+    assert plan["plan"]["entitlements"] == [] and not plan["has_errors"]
+    # The Offer's own live document may report the pending Agreement (conditional); no permit may come through.
+    decision = _analysts(mgr, db_session)
+    assert decision["verdict"] != "allow" and not [m for m in decision["matches"] if m["effect"] == "permit"]
+    assert _analysts(mgr, db_session, policy_ids=[child.id])["verdict"] == "not_applicable"
+
+
+def test_offer_permission_does_not_reach_a_set_through_a_chain_of_sets(mgr, db_session: Session):
+    offer = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, OFFER_READ, name="Offer",
+                                                            policy_type="Offer"))
+    middle = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, SET_OWN_RULE, name="Middle",
+                                                             inherit_from=[offer.uid]))
+    child = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, {"prohibition": [
+        {"target": "uc:main.finance", "action": "read", "assignee": "group:finance"}]}, name="Child",
+        inherit_from=[middle.uid]))
+    plan = PolicyReleaseManager(mgr).compile(db_session, "uc")
+    assert plan["plan"]["entitlements"] == [] and not plan["has_errors"]
+    decision = _analysts(mgr, db_session)
+    assert decision["verdict"] != "allow" and not [m for m in decision["matches"] if m["effect"] == "permit"]
+    what_if = _analysts(mgr, db_session, policy_ids=[child.id])
+    assert what_if["verdict"] == "not_applicable"
+
+
+def test_offer_prohibition_still_denies_through_an_inheriting_set(mgr, db_session: Session):
+    offer = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, OFFER_BLOCK_ORDERS, name="Offer block",
+                                                            policy_type="Offer"))
+    grant = {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}
+    _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, grant, name="Child", inherit_from=[offer.uid]))
+    plan = PolicyReleaseManager(mgr).compile(db_session, "uc")
+    assert plan["plan"]["entitlements"] == [] and not plan["has_errors"]
+    assert _analysts(mgr, db_session)["verdict"] == "deny"
 
 
 def test_check_access_reports_the_missing_operand_of_a_prohibition(mgr, db_session: Session):

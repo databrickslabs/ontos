@@ -76,6 +76,12 @@ class VersioningRequiredError(CodedValueError):
         self.user_can_override = user_can_override
 
 
+class PersonalDraftNotInDraftError(CodedValueError):
+    """Commit or discard of a stamped contract that has left its first (draft) stage."""
+
+    code = 'personal_draft_not_in_draft'
+
+
 class UserTokenRequiredError(CodedValueError):
     """The request has no user (on-behalf-of) token to call Databricks with."""
 

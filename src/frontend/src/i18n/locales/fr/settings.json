@@ -254,6 +254,8 @@
       "newFile": "Nouveau fichier",
       "noChanges": "Aucune modification en attente",
       "noDiff": "Aucune différence disponible",
+      "orphaned": "Orphelin",
+      "orphanedHint": "Aucun enregistrement n'a plus ce fichier : Tout synchroniser l'a supprimé",
       "title": "Modifications en attente"
     },
     "errorTitle": "Erreur",
@@ -263,6 +265,10 @@
       "cloneSuccess": "Dépôt cloné avec succès",
       "pullError": "Échec de la récupération des modifications",
       "pullSuccess": "Dépôt mis à jour",
+      "syncSuccess": "Synchronisation terminée",
+      "syncPartial": "Synchronisation terminée avec des erreurs",
+      "syncSummary": "{{written}} écrits, {{unchanged}} inchangés, {{deleted}} orphelins supprimés, {{errors}} en échec",
+      "syncError": "Échec de la synchronisation",
       "pushError": "Échec de l'envoi des modifications",
       "pushSuccess": "Modifications poussées avec succès",
       "saveError": "Échec de l'enregistrement des paramètres Git",
@@ -271,6 +277,18 @@
     },
     "pendingChanges": "Modifications en attente",
     "pullButton": "Récupérer",
+    "syncAllButton": "Tout synchroniser",
+    "syncAllHint": "Écrire tous les enregistrements de gouvernance dans la copie de travail et supprimer les fichiers orphelins",
+    "syncItems": {
+      "git_sync_read_failed": "Les enregistrements {{entity_type}} n'ont pas pu être lus ; leurs fichiers dans {{file}}/ restent tels quels.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} n'a pas pu être converti en YAML ; son fichier dans {{file}}/ reste tel quel.",
+      "delivery_git_filename_taken": "{{file}} est déjà pris par un autre enregistrement ou par un fichier que l'application n'a pas écrit ; {{entity_type}} {{entity_id}} n'a pas été écrit.",
+      "delivery_git_write_failed": "{{file}} n'a pas pu être écrit ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Le fichier orphelin {{file}} n'a pas pu être supprimé.",
+      "git_sync_unknown_files_left": "{{count}} fichier(s) sans enregistrement n'ont pas été écrits par l'application et restent tels quels : {{files}}",
+      "git_sync_no_records_files_kept": "Aucun enregistrement {{entity_type}} trouvé ; leurs fichiers restent tels quels.",
+      "more": "…et {{count}} de plus"
+    },
     "pushButton": "Pousser",
     "repoStatus": "État du dépôt",
     "saveButton": "Enregistrer les paramètres",
@@ -289,9 +307,12 @@
     "errors": {
       "git_volume_invalid": "Le paramètre de volume « {{value}} » ne désigne pas un volume Unity Catalog. Utilisez /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou un nom de volume avec le catalogue et le schéma définis dans les paramètres généraux.",
       "git_volume_sync_failed": "Impossible d'écrire {{path}} dans le volume. La modification est dans le dépôt et est poussée comme d'habitude ; vérifiez que l'app peut écrire dans le volume (WRITE VOLUME).",
+      "git_sync_in_progress": "Une synchronisation est déjà en cours. Attendez qu'elle se termine, puis réessayez.",
+      "git_sync_unavailable": "Clonez le dépôt Git avant de synchroniser.",
       "git_push_conflict": "La branche distante {{branch}} contient des modifications en conflit avec les modifications locales de {{files}}. Rien n'a été poussé et les modifications sont toujours en attente. Résolvez le conflit dans le dépôt distant, puis poussez à nouveau.",
       "git_push_rejected": "Le dépôt distant a refusé le push vers {{branch}}. Les modifications sont toujours en attente ; vérifiez que la branche accepte les pushs de l'application.",
-      "git_leftover_rebase_conflict": "Des modifications écrites dans la copie de travail pendant un rebase interrompu sont en conflit avec {{branch}} dans {{files}}. Rien n'a été poussé ; les modifications sont conservées dans la copie de travail et dans le commit de stash {{snapshot}}. Résolvez le conflit dans la copie de travail, puis poussez à nouveau."
+      "git_leftover_rebase_conflict": "Des modifications écrites dans la copie de travail pendant un rebase interrompu sont en conflit avec {{branch}} dans {{files}}. Rien n'a été poussé ; les modifications sont conservées dans la copie de travail et dans le commit de stash {{snapshot}}. Résolvez le conflit dans la copie de travail, puis poussez à nouveau.",
+      "git_sync_failed": "La synchronisation complète a échoué. Rien n'a été validé ; consultez les journaux de l'application, puis réessayez."
     },
     "removeTokenButton": "Supprimer le jeton enregistré"
   },
@@ -961,6 +982,15 @@
     "selectOption": "Sélectionner une option",
     "noParameters": "Aucun paramètre configurable pour ce workflow.",
     "saveButton": "Enregistrer la configuration",
+    "noTeam": "Aucune équipe",
+    "teamsUnavailable": "Impossible de charger les équipes",
+    "unknownTeam": "Équipe inconnue ({{teamId}})",
+    "errors": {
+      "teamNotFound": "L'équipe {{teamId}} n'existe pas. Choisissez une équipe existante ou aucune équipe."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Enregistré, mais le job installé n'a pas pu être mis à jour : il ne transmet pas encore {{arguments}}. Réinstallez le job."
+    },
     "errorCodes": {
       "jobs_config_stale": "Quelqu'un d'autre a enregistré cette configuration après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. Fermez puis rouvrez la boîte de dialogue pour charger la dernière version, puis refaites vos modifications.",
       "jobs_config_push_failed": "Le job installé n'a pas pu être mis à jour avec cette configuration, l'enregistrement a donc été annulé. Réessayez.",
@@ -1685,6 +1715,13 @@
       "saveError": "Échec de l'enregistrement",
       "clearTitleError": "Échec de l'effacement du titre",
       "clearError": "Échec de l'effacement"
+    },
+    "system": {
+      "title": "Ontologies système",
+      "description": "Ontologies fournies avec Ontos. Désactivez-en une pour retirer ses concepts du navigateur de concepts, de la recherche et du mappage de termes.",
+      "required": "Requise",
+      "requiredTooltip": "Ontos a besoin de cette ontologie (les types d'actifs y sont définis) : elle ne peut pas être désactivée.",
+      "toggleLabel": "Activer {{name}}"
     }
   },
   "notificationRecipients": {

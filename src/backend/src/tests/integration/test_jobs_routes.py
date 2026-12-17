@@ -148,3 +148,14 @@ class TestWorkflowConfigurationSaveErrors:
         response = client.put(self.URL, json={"configuration": {"reindex_all": True}, "version": 1})
         assert response.status_code == status
         assert response.json()["detail"] == {"code": code, "message": str(raised), "params": {}}
+
+    def test_an_unknown_team_answers_its_code_not_the_generic_400(self, client: TestClient):
+        # WorkflowConfigurationError is a ValueError: the route must answer its code (#1640)
+        response = client.put(
+            "/api/jobs/workflows/uc_bulk_import/configuration",
+            json={"configuration": {"owner_team_id": "no-such-team"}},
+        )
+        assert response.status_code == 400
+        detail = response.json()["detail"]
+        assert detail["code"] == "team_not_found"
+        assert detail["params"] == {"parameter": "owner_team_id", "team_id": "no-such-team"}

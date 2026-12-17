@@ -1,8 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import i18n from '@/i18n/config';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor, within, type RenderOptions } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import MetricViewDefinitionPanel from './metric-view-definition';
 import { MetricViewDefinition, MetricViewLinks } from '@/types/data-asset-review';
+
+// LinkedConceptChips renders router links, so the panel needs a router.
+const render = (ui: ReactElement, options?: RenderOptions) =>
+    rtlRender(ui, { wrapper: MemoryRouter, ...options });
 
 const getMock = vi.fn();
 const postMock = vi.fn();

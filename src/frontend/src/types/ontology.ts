@@ -182,6 +182,10 @@ export interface SemanticModel {
   updated_by?: string;
   created_at?: string;
   updated_at?: string;
+  /** Ships with the app (bundled ontology); listed in the System section of RDF Sources. */
+  is_system?: boolean;
+  /** System source the app needs; it cannot be switched off. */
+  required?: boolean;
 }
 
 export interface ConceptHierarchy {

@@ -41,6 +41,7 @@ from src.controller.access_policies_manager import (
     STATUS_DEPRECATED,
     STATUS_NEEDS_REVIEW,
     LIVE_POLICY_STATUSES,
+    STATUS_RETIRED,
     AccessPoliciesManager,
     AccessPolicyError,
     is_author,
@@ -543,14 +544,27 @@ class PolicyReleaseManager:
                                     code="release_superseded", params={"sequence": newer})
 
     @staticmethod
-    def _desired(db: Session, plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
-        """The desired grants, except those only an Agreement justifies: an Agreement is approved on its own (and
-        retired with its grant), so its grant appearing or going must not make a reviewed policy release out of date
-        (#1193). A grant a policy also wants still counts."""
+    def _desired_pair(db: Session, fresh_plan: Optional[Dict[str, Any]],
+                      reviewed_plan: Optional[Dict[str, Any]]) -> Tuple[List[Tuple[Tuple[str, ...], str]], List[Tuple[Tuple[str, ...], str]]]:
+        """The desired grants of the fresh compile and of the reviewed plan, without those only an Agreement justifies.
+
+        An Agreement is approved on its own (and retired with its grant), so its grant appearing or going must not make
+        a reviewed policy release out of date (#1193). Only the FRESH plan decides what is Agreement-only, and a reviewed
+        grant is exempt only when the fresh plan has the same grant with the same expiry as Agreement-only. A reviewed
+        Agreement grant that is gone (a prohibition, an expired dateTime) or re-dated therefore counts as a change.
+        A grant a policy also wants still counts."""
         agreements = {uid for (uid,) in db.query(AccessPolicyDb.uid).filter(AccessPolicyDb.policy_type == "Agreement")}
-        grants = (uc.UCGrant.from_dict(d) for d in (plan or {}).get("grants") or [])
-        return sorted((g.key, g.expires_at or "") for g in grants
-                      if not (g.sources and all(s.get("policy_uid") in agreements for s in g.sources)))
+
+        def agreement_only(g: uc.UCGrant) -> bool:
+            return bool(g.sources) and all(s.get("policy_uid") in agreements for s in g.sources)
+
+        fresh = [uc.UCGrant.from_dict(d) for d in (fresh_plan or {}).get("grants") or []]
+        fresh_agreement_only = {(g.key, g.expires_at or ""): agreement_only(g) for g in fresh}
+        reviewed = [uc.UCGrant.from_dict(d) for d in (reviewed_plan or {}).get("grants") or []]
+        fresh_side = sorted((g.key, g.expires_at or "") for g in fresh if not agreement_only(g))
+        reviewed_side = sorted((g.key, g.expires_at or "") for g in reviewed
+                               if not fresh_agreement_only.get((g.key, g.expires_at or ""), False))
+        return fresh_side, reviewed_side
 
     @staticmethod
     def _is_revocation_only(row: AccessPolicyReleaseDb) -> bool:
@@ -571,6 +585,33 @@ class PolicyReleaseManager:
         # access live, so an unreviewed one makes the re-base fail instead (fail closed).
         return {k: [g for g in v if own(g)] if k in ("add", "update") else v for k, v in changes.items()}
 
+    def _refuse_if_provision_stale(self, db: Session, row: AccessPolicyReleaseDb,
+                                   resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
+        """An Agreement provision ships only what its own Agreements still justify when it is delivered (#1193 review).
+
+        Re-compiled with its source Agreements only: a compile error, a prohibition that arrived since, an expiry that
+        passed, or a changed expiry refuses it (fail closed). A revocation is always safe and is not checked.
+        """
+        from src.controller import access_agreements
+
+        if not access_agreements.is_provisioning(row):
+            return
+        uids = {s.get("uid") for s in row.source_policies or [] if s.get("uid")}
+        fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind, only_policies=uids)
+        if fresh["has_errors"]:
+            raise AccessPolicyError("This provision can't ship: its policies now compile with errors — discard it "
+                                    "and create a new release", 409,
+                                    [i["message"] for i in fresh["issues"] if i.get("severity") == "error"],
+                                    code="provision_compile_error", params={})
+        justified = {g.key: g.expires_at or "" for g in (uc.UCGrant.from_dict(d) for d in fresh["plan"]["grants"])}
+        ch = row.changes or {}
+        for d in (ch.get("add") or []) + (ch.get("update") or []):
+            g = uc.UCGrant.from_dict(d)
+            if justified.get(g.key) != (g.expires_at or ""):
+                raise AccessPolicyError("This provision is out of date: a grant it holds changed since it was prepared "
+                                        "(a prohibition, an expired dateTime or a new expiry). Discard it and create a "
+                                        "new release", 409, code="provision_out_of_date", params={})
+
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
         """A new version of a referenced Audience or Asset Collection changes the desired grants without
@@ -580,7 +621,8 @@ class PolicyReleaseManager:
         if row.release_kind != KIND_POLICY_RELEASE:
             return
         fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind, include_deprecated=True)
-        if self._desired(db, fresh["plan"]) != self._desired(db, row.plan):
+        fresh_side, reviewed_side = self._desired_pair(db, fresh["plan"], row.plan)
+        if fresh_side != reviewed_side:
             raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
                                     "compiled. Recompile it", 409, code="release_out_of_date")
         errors = [i for i in fresh["issues"] if i.get("severity") == "error"]
@@ -771,6 +813,11 @@ class PolicyReleaseManager:
             raise AccessPolicyError(f"Only approved, delivered or failed releases can be delivered; this one is '{row.status}'", 409,
                                     code="deliver_status", params={"status": row.status})
         self._require_live_agreements(db, row)
+        if resolve_object_kind is None:
+            # The same object kinds as an agreement release: the output ports first, then Unity Catalog (#1193).
+            from src.controller.access_agreements import object_kind_resolver
+            resolve_object_kind = object_kind_resolver(db, delivery_service)
+        self._refuse_if_provision_stale(db, row, resolve_object_kind)
         # Revocation / agreement releases are computed against the ledger at delivery time
         # (``_remaining``), so a moved ledger never makes them stale; policy releases are re-based.
         resolved = self.resolve(db, row.target, include_deprecated=True)
@@ -1060,9 +1107,36 @@ class PolicyReleaseManager:
                 db.flush()
             return row
 
+    def _orphaned_grants(self, db: Session, target: str) -> List[AccessGrantLedgerDb]:
+        """Ledger grants that only retired Agreements justify, that no live policy wants and that no open revocation
+        covers: what a lost revocation task (or a crash) left behind (#1193 review). A grant a policy also wants is left
+        alone: the fresh compile decides that, and a grant the ledger can't tie to a live source is only ever revoked
+        when nothing compiles it."""
+        retired = {uid for (uid,) in db.query(AccessPolicyDb.uid).filter(
+            AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_RETIRED)}
+        if not retired:
+            return []
+        candidates = [r for r in self.active_ledger(db, target)
+                      if r.sources and all(s.get("policy_uid") in retired for s in r.sources)]
+        if not candidates:
+            return []
+        resolved = self.resolve(db, target, include_deprecated=True)
+        wanted = {_settled(resolved, uc.UCGrant.from_dict(d)).key
+                  for d in self.compile(db, target, include_deprecated=True)["plan"]["grants"]}
+        return [r for r in candidates if _settled(resolved, _ledger_grant(r)).key not in wanted]
+
+    def _due_revocations(self, db: Session, target: str, now: datetime) -> List[AccessGrantLedgerDb]:
+        """Ledger grants to revoke: expired ones, and the orphans of ended Agreements (each grant once)."""
+        resolved = self.resolve(db, target, include_deprecated=True)
+        due = self.expired_grants(db, target, now)
+        seen = {_settled(resolved, _ledger_grant(r)).key for r in due}
+        return due + [r for r in self._orphaned_grants(db, target)
+                      if _settled(resolved, _ledger_grant(r)).key not in seen]
+
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
-        """Ship a revocation release for every expired ledger grant (auto-approved: revocation is mandatory).
+        """Ship a revocation release for every expired ledger grant, and for every grant an ended Agreement left behind
+        (auto-approved: revocation is mandatory).
 
         Also, each sweep: retries every open revocation (oldest first, failures isolated, capped) and
         re-delivers agreement provisions stuck in approved / failed (not in flight, Agreement still active).
@@ -1086,8 +1160,11 @@ class PolicyReleaseManager:
         # Each budget is its own: failing revocations must not starve stuck provision recovery.
         stuck = self._stuck_provisions(db, target, now)
         retries, stuck = retries[:SWEEP_RETRY_LIMIT], stuck[:SWEEP_RETRY_LIMIT]
-        expired = self.expired_grants(db, target, now)
-        if not (retries or stuck or expired):
+        # An Agreement whose grant ended but whose retirement failed is retired first: its grants are orphans below.
+        from src.controller.access_agreements import retire_ended_agreements
+        retire_ended_agreements(db, user)
+        due = self._due_revocations(db, target, now)
+        if not (retries or stuck or due):
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
         self._delivery_modes(delivery_service, None, resolved.delivery_modes, resolved.adapter)
@@ -1096,33 +1173,34 @@ class PolicyReleaseManager:
             last = self._attempt(db, r.id, user, delivery_service) or last
         for r in stuck:
             last = self._recover_provision(db, r, user, delivery_service) or last
-        expired = self.expired_grants(db, target, now)
-        if not expired:
+        due = self._due_revocations(db, target, now)
+        if not due:
             return last
         # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,
         # but grants that expired since get a release of their own.
         pending = {_settled(resolved, uc.UCGrant.from_dict(g)).key
                    for r in open_revocations
                    for g in (r.changes or {}).get("remove", []) + (r.changes or {}).get("untrack", [])}
-        expired = [r for r in expired if _settled(resolved, _ledger_grant(r)).key not in pending]
-        if not expired:
+        due = [r for r in due if _settled(resolved, _ledger_grant(r)).key not in pending]
+        if not due:
             return last or (open_revocations[-1] if open_revocations else None)
         tracked = [_settled(resolved, _ledger_grant(r)) for r in self.active_ledger(db, target)]
-        expired_keys = {_settled(resolved, _ledger_grant(r)).key for r in expired}
-        remaining = [g for g in tracked if g.key not in expired_keys]
-        gone = sorted((g for g in tracked if g.key in expired_keys), key=lambda g: g.key)
+        due_keys = {_settled(resolved, _ledger_grant(r)).key for r in due}
+        remaining = [g for g in tracked if g.key not in due_keys]
+        gone = sorted((g for g in tracked if g.key in due_keys), key=lambda g: g.key)
         diff = uc.GrantDiff(remove=[g for g in gone if not g.preexisting], untrack=[g for g in gone if g.preexisting])
         changes = diff.to_dict()
         changes["sql"] = resolved.adapter.render_sql(diff)
         row = AccessPolicyReleaseDb(
             target=target, release_kind=KIND_REVOCATION, status=R_APPROVED,
-            notes=f"Automatic revocation of {len(expired)} expired grant(s)",
+            notes=f"Automatic revocation of {len(due)} grant(s): expired, or left behind by an ended Agreement",
             plan={"grants": [g.to_dict() for g in remaining]}, changes=changes, issues=[],
             source_policies=[], ledger_fingerprint=self._fingerprint(db, target),
             created_by=user, submitted_by=user, approved_by=user,
         )
         self._insert(db, row)
-        self._log_timeline(db, row, f"Revocation release #{row.sequence} created for {len(expired)} expired grant(s)", user)
+        self._log_timeline(db, row, f"Revocation release #{row.sequence} created for {len(due)} grant(s) "
+                                    "(expired, or left behind by an ended Agreement)", user)
         return self._deliver_isolated(db, row.id, user, delivery_service)
 
     def _attempt(self, db: Session, release_id: str, user: Optional[str], delivery_service: Any) -> Optional[AccessPolicyReleaseDb]:

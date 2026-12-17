@@ -545,6 +545,8 @@
     "prohibition_scheduled": "{{rule}} takes effect at {{at}} — overlapping grants expire then",
     "prohibition_unconditional": "{{rule}}: its constraints can't be enforced statically — applied unconditionally",
     "prohibition_unenforceable": "{{rule}} only partly overlaps the grant {{grant}} ({{principal}} {{action}} on {{securable}}; overlap: {{overlap}}), and {{prohibited}} may belong to that audience. The platform has no DENY, so the prohibition can't be enforced on the overlap. To resolve: (1) make the audiences disjoint: take {{prohibited}} out of the grant's audience or out of any group it's in; (2) narrow the prohibition to principals the grant can't reach; (3) if {{prohibited}} should keep access, remove the prohibition.",
+    "provision_compile_error": "This provision can't ship: its policies now compile with errors. Discard it and create a new release",
+    "provision_out_of_date": "This provision is out of date: a grant it holds changed since it was prepared (a prohibition, an expired dateTime or a new expiry). Discard it and create a new release",
     "recompile_draft_only": "Only draft policy releases can be recompiled",
     "shacl_validation_failed": "The policy could not be validated against the SHACL shapes",
     "ref_not_active": "{{ref}} has no active version",

@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}}: '{{principal}}' no nombra ningún principal — indique el usuario o el grupo",
     "malformed_target": "{{rule}}: '{{target}}' no nombra ningún objeto protegible — indique cada parte completa",
     "connection_key_refused": "Los destinos de {{system}} no admiten la(s) configuración(es) de conexión {{keys}} (permitidas: {{allowed}}; los secretos van en la configuración de la app)",
-    "target_switch_tracked": "El destino '{{key}}' aún registra concesiones en {{system}}: una nueva versión no puede cambiar el sistema ni la clave mientras estén registradas (revóquelas primero)"
+    "target_switch_tracked": "El destino '{{key}}' aún registra concesiones en {{system}}: una nueva versión no puede cambiar el sistema ni la clave mientras estén registradas (revóquelas primero)",
+    "blank_name_ref": "{{kind}} '{{ref}}' no nombra nada — indique cada parte completa"
   },
   "profile": {
     "actions": {

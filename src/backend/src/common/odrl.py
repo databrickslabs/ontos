@@ -602,7 +602,8 @@ def _validate_ref(ref: Any, path: str, kind: str, issues: List[Issue],
         return
     if isinstance(ref, str):
         if blank_name_ref(ref):
-            issues.append(Issue("error", path, f"'{ref}' names nothing — name each part of the {kind} in full"))
+            issues.append(Issue("error", path, f"'{ref}' names nothing — name each part of the {kind} in full",
+                                 "blank_name_ref", {"kind": kind, "ref": ref}))
             return
         if known is not None and not known(ref):
             issues.append(Issue("error", path, f"Unknown {kind} reference '{ref}'", "unknown_reference", {"kind": kind, "ref": ref}))

@@ -37,6 +37,10 @@
     "sources"
   ],
   "audience_empty": [],
+  "blank_name_ref": [
+    "kind",
+    "ref"
+  ],
   "broad_grant": [
     "rule"
   ],

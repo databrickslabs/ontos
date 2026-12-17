@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}}: '{{principal}}' non indica alcun principal — indica l'utente o il gruppo",
     "malformed_target": "{{rule}}: '{{target}}' non indica alcun oggetto protetto — indica ogni parte per intero",
     "connection_key_refused": "I target {{system}} non accettano l'impostazione di connessione {{keys}} (consentite: {{allowed}}; i segreti vanno nella configurazione dell'app)",
-    "target_switch_tracked": "Il target '{{key}}' ha ancora grant tracciati su {{system}}: una nuova versione non può cambiare sistema o chiave finché sono tracciati (revocali prima)"
+    "target_switch_tracked": "Il target '{{key}}' ha ancora grant tracciati su {{system}}: una nuova versione non può cambiare sistema o chiave finché sono tracciati (revocali prima)",
+    "blank_name_ref": "{{kind}} '{{ref}}' non indica nulla — indica ogni parte per intero"
   },
   "profile": {
     "actions": {

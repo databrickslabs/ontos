@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}}: '{{principal}}' はプリンシパルを指定していません — ユーザーまたはグループを指定してください",
     "malformed_target": "{{rule}}: '{{target}}' はセキュラブルを指定していません — 各部分を省略せずに指定してください",
     "connection_key_refused": "{{system}} のターゲットは接続設定 {{keys}} を受け付けません（許可: {{allowed}}。シークレットはアプリの設定に置いてください）",
-    "target_switch_tracked": "ターゲット '{{key}}' は {{system}} で付与を追跡中です。追跡中は新しいバージョンでシステムやキーを変更できません（先に取り消してください）"
+    "target_switch_tracked": "ターゲット '{{key}}' は {{system}} で付与を追跡中です。追跡中は新しいバージョンでシステムやキーを変更できません（先に取り消してください）",
+    "blank_name_ref": "{{kind}} '{{ref}}' は何も指定していません — 各部分を省略せずに指定してください"
   },
   "profile": {
     "actions": {

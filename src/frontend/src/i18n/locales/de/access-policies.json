@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}}: '{{principal}}' benennt keinen Principal — nenne den Benutzer oder die Gruppe",
     "malformed_target": "{{rule}}: '{{target}}' benennt kein Securable — nenne jeden Teil vollständig",
     "connection_key_refused": "{{system}}-Ziele akzeptieren die Verbindungseinstellung(en) {{keys}} nicht (erlaubt: {{allowed}}; Geheimnisse gehören in die App-Konfiguration)",
-    "target_switch_tracked": "Ziel '{{key}}' verfolgt noch Berechtigungen unter {{system}} — eine neue Version kann System oder Schlüssel nicht ändern, solange diese erfasst sind (zuerst widerrufen)"
+    "target_switch_tracked": "Ziel '{{key}}' verfolgt noch Berechtigungen unter {{system}} — eine neue Version kann System oder Schlüssel nicht ändern, solange diese erfasst sind (zuerst widerrufen)",
+    "blank_name_ref": "{{kind}} '{{ref}}' benennt nichts — nenne jeden Teil vollständig"
   },
   "profile": {
     "actions": {

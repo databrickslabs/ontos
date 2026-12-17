@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}}: '{{principal}}' noemt geen principal — noem de gebruiker of groep",
     "malformed_target": "{{rule}}: '{{target}}' noemt geen securable — noem elk deel volledig",
     "connection_key_refused": "{{system}}-doelen accepteren de verbindingsinstelling(en) {{keys}} niet (toegestaan: {{allowed}}; geheimen horen in de app-configuratie)",
-    "target_switch_tracked": "Doel '{{key}}' houdt nog toekenningen bij onder {{system}} — een nieuwe versie kan het systeem of de sleutel niet wijzigen zolang ze worden bijgehouden (trek ze eerst in)"
+    "target_switch_tracked": "Doel '{{key}}' houdt nog toekenningen bij onder {{system}} — een nieuwe versie kan het systeem of de sleutel niet wijzigen zolang ze worden bijgehouden (trek ze eerst in)",
+    "blank_name_ref": "{{kind}} '{{ref}}' noemt niets — noem elk deel volledig"
   },
   "profile": {
     "actions": {

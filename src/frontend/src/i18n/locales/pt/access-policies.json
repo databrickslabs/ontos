@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}}: '{{principal}}' não nomeia nenhum principal — indique o usuário ou o grupo",
     "malformed_target": "{{rule}}: '{{target}}' não nomeia nenhum objeto protegível — indique cada parte por completo",
     "connection_key_refused": "Os destinos {{system}} não aceitam a(s) configuração(ões) de conexão {{keys}} (permitidas: {{allowed}}; segredos ficam na configuração do app)",
-    "target_switch_tracked": "O alvo '{{key}}' ainda rastreia concessões em {{system}} — uma nova versão não pode mudar o sistema ou a chave enquanto elas forem rastreadas (revogue-as primeiro)"
+    "target_switch_tracked": "O alvo '{{key}}' ainda rastreia concessões em {{system}} — uma nova versão não pode mudar o sistema ou a chave enquanto elas forem rastreadas (revogue-as primeiro)",
+    "blank_name_ref": "{{kind}} '{{ref}}' não nomeia nada — indique cada parte por completo"
   },
   "profile": {
     "actions": {

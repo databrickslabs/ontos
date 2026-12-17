@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}}: '{{principal}}' names no principal — name the user or group",
     "malformed_target": "{{rule}}: '{{target}}' names no securable — name each part in full",
     "connection_key_refused": "{{system}} targets don't take the connection setting(s) {{keys}} (allowed: {{allowed}}; secrets belong in the app configuration)",
-    "target_switch_tracked": "Target '{{key}}' still tracks grants under {{system}} — a new version can't change the system or key while they're tracked (revoke them first)"
+    "target_switch_tracked": "Target '{{key}}' still tracks grants under {{system}} — a new version can't change the system or key while they're tracked (revoke them first)",
+    "blank_name_ref": "{{kind}} '{{ref}}' names nothing — name each part in full"
   },
   "profile": {
     "actions": {

@@ -610,7 +610,8 @@
     "malformed_assignee": "{{rule}} : « {{principal}} » ne désigne aucun principal — indiquez l'utilisateur ou le groupe",
     "malformed_target": "{{rule}} : « {{target}} » ne désigne aucun objet sécurisable — indiquez chaque partie en entier",
     "connection_key_refused": "Les cibles {{system}} n'acceptent pas le(s) paramètre(s) de connexion {{keys}} (autorisés : {{allowed}} ; les secrets vont dans la configuration de l'application)",
-    "target_switch_tracked": "La cible '{{key}}' suit encore des droits sous {{system}} : une nouvelle version ne peut pas changer le système ou la clé tant qu'ils sont suivis (révoquez-les d'abord)"
+    "target_switch_tracked": "La cible '{{key}}' suit encore des droits sous {{system}} : une nouvelle version ne peut pas changer le système ou la clé tant qu'ils sont suivis (révoquez-les d'abord)",
+    "blank_name_ref": "{{kind}} « {{ref}} » ne désigne rien — indiquez chaque partie en entier"
   },
   "profile": {
     "actions": {

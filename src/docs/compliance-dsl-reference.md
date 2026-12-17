@@ -611,9 +611,12 @@ is on (a deployment setting, off by default). A bulk run reads each catalog's ch
 assets once per field group (`tags`, `column_tags`, lineage); a single evaluation reads each group
 it needs at most once. With the setting off, a gate that needs `column_tags` or lineage is not met (code
 `maturity_uc_data_disabled`), and `HAS_TAG` / `TAG` on an asset check its own tags only. With it on, `HAS_TAG` / `TAG` also check the table's tags, and the table's value wins
-on a name both have. Without a SQL warehouse a gate that needs these fields is not met (code
-`maturity_uc_data_no_warehouse`); a statement that failed leaves it not evaluated (code
-`maturity_uc_data_unavailable`), and a level that depends on it is not stored.
+on a name both have. Without a SQL warehouse, `HAS_TAG` / `TAG` on an asset check its own tags only (a notice says
+the table's tags weren't read), and a gate on column tags or lineage is not met (code
+`maturity_uc_data_no_warehouse`). A statement that failed leaves a gate not evaluated (code
+`maturity_uc_data_unavailable`), and a level that depends on it is not stored, except that a
+`HAS_TAG('k')` the asset's own tag `k` satisfies passes, and a `NOT HAS_TAG('k')` that tag fails,
+since the table's tags can't change either.
 
 Lineage counts only events of the last 90 days and only table-to-table lineage (rows whose
 source or target is a path, a notebook or a dashboard are not counted); a table with no event

@@ -569,3 +569,96 @@ def test_a_query_error_keeps_the_stored_level(db_session, uc_data_on):
                                                 'maturity_level_partial']
     latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
     assert latest.achieved_level_order == 1
+
+
+# --- Table tags that can't be read: the asset's own tags still decide what they can ------
+
+def test_no_warehouse_tag_gate_passes_on_the_asset_own_tag(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    gate = report.levels[0].gates[0]
+    assert (gate.passed, gate.evaluated) == (True, True)
+    assert report.achieved_level_order == 1
+    assert report.stored is True
+    # The table's tags weren't read: a notice says so, the level is not dropped for it
+    assert [n.code for n in report.notices] == ['maturity_uc_data_no_warehouse']
+    assert fake.statements == []
+
+
+def test_no_warehouse_tag_gate_without_the_asset_tag_is_not_met(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    gate = report.levels[0].gates[0]
+    assert (gate.passed, gate.evaluated) == (False, True)
+    assert report.achieved_level_order is None
+    assert report.stored is True
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order is None
+
+
+def test_a_failed_tag_read_passes_a_tag_the_asset_has(db_session, uc_data_on):
+    # Table tags only add to the asset's own tags, so a tag the asset has is certainly there
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    assert report.levels[0].gates[0].passed is True
+    assert report.achieved_level_order == 1
+    assert report.stored is True
+    assert [n.code for n in report.notices] == []
+
+
+def test_a_failed_tag_read_without_the_asset_tag_keeps_the_stored_level(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    # The table might carry the tag: uncertain, so not stored
+    assert report.stored is False
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable',
+                                                'maturity_level_partial']
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order == 1
+
+
+def test_a_failed_tag_read_decides_not_has_tag_on_the_asset_tag(db_session, uc_data_on):
+    # NOT HAS_TAG is false as soon as the asset has the tag, whatever the table holds
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Unowned', ["ASSERT NOT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    assert report.levels[0].gates[0].passed is False
+    assert report.levels[0].gates[0].evaluated is True
+    assert report.achieved_level_order is None
+    assert report.stored is True

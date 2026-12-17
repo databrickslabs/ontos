@@ -82,7 +82,7 @@ roles:
       teams: Read-only
       projects: Read-only
       business-glossary: Read/Write
-      compliance: Read-only
+      compliance: Read/Write
       access-policies: Read/Write
       data-asset-reviews: Read/Write
       catalog-commander: Read-only

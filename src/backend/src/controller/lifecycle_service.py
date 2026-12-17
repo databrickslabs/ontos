@@ -474,6 +474,15 @@ class LifecycleService:
             )
         return model
 
+    def mask_stale_draft_owner(self, model: Any, source: Any = None) -> Any:
+        """For contract API model validators: clear ``model.draftOwnerId`` outside the
+        first stage of its group. A stamp left on a contract that moved on is no
+        personal draft, and its owner's email isn't shown to readers (#2002)."""
+        if getattr(model, 'draftOwnerId', None) and not self.first_stage_of_row(
+                model, 'data_contract', db=row_session(source)):
+            model.draftOwnerId = None
+        return model
+
     def groups(self, db: Session, entity_type: Optional[str] = None) -> List[Group]:
         self._ensure(db)
         types = [entity_type] if entity_type else list(LIFECYCLE_ENTITY_TYPES)

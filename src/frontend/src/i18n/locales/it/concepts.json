@@ -105,7 +105,28 @@
       "drift": "Schema drift da risolvere",
       "openFull": "Apri la Review Board completa",
       "applying": "Applicazione in corso…",
-      "acceptApplyAll": "Accetta e applica tutte ({{count}})"
+      "acceptApplyAll": "Accetta e applica tutte ({{count}})",
+      "acceptApplySelected_one": "Accetta e applica {{count}}",
+      "acceptApplySelected_other": "Accetta e applica {{count}}",
+      "include": "Includi {{concept}} → {{target}}",
+      "lowLeftOut_one": "{{count}} corrispondenza a bassa confidenza è esclusa. Selezionala per includerla.",
+      "lowLeftOut_other": "{{count}} corrispondenze a bassa confidenza sono escluse. Selezionane una per includerla.",
+      "bucket": {
+        "high": "Alta",
+        "medium": "Media",
+        "low": "Bassa"
+      },
+      "confirm": {
+        "title_one": "Accettare {{count}} corrispondenza?",
+        "title_other": "Accettare {{count}} corrispondenze?",
+        "summary": "Alta: {{high}} · Media: {{medium}} · Bassa: {{low}}",
+        "lowIncluded_one": "È inclusa {{count}} corrispondenza a bassa confidenza. Controllala prima di accettare.",
+        "lowIncluded_other": "Sono incluse {{count}} corrispondenze a bassa confidenza. Controllale prima di accettare.",
+        "lowLeftOut_one": "{{count}} corrispondenza a bassa confidenza è esclusa e resta in sospeso.",
+        "lowLeftOut_other": "{{count}} corrispondenze a bassa confidenza sono escluse e restano in sospeso.",
+        "accept_one": "Accetta {{count}}",
+        "accept_other": "Accetta {{count}}"
+      }
     },
     "modes": {
       "direct": "Diretta",

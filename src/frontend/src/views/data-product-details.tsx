@@ -446,7 +446,7 @@ export function PortLinkedAssets(
             onClick={() => setIsAssetSelectorOpen(true)}
           >
             <Plus className="mr-1 h-3 w-3" />
-            Link Asset
+            {t('data-products:details.deliverables.linkAsset')}
           </Button>
           {linkTargetsFailed && (
             <p role="alert" className="text-xs text-destructive">

@@ -473,3 +473,129 @@ def test_a_failed_stash_store_still_fails_the_push_coded(tmp_path, run, monkeypa
 
     assert status.error_code == GIT_LEFTOVER_REBASE_CONFLICT
     assert status.error_params['snapshot']  # still named, as a commit
+
+
+# --- #2092 follow-up: a re-clone never deletes a kept leftover-rebase change -------
+
+def test_a_clone_is_refused_while_a_leftover_rebase_change_is_kept(tmp_path, run):
+    from src.common.git import GIT_CLONE_LEFTOVER_REBASE_KEPT, GIT_LEFTOVER_REBASE_CONFLICT
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    pushed = service.commit_and_push('Ontos change')
+    assert pushed.error_code == GIT_LEFTOVER_REBASE_CONFLICT
+    snapshot = pushed.error_params['snapshot']
+
+    status = service.clone()
+
+    assert status.error_code == GIT_CLONE_LEFTOVER_REBASE_KEPT, status.error_message
+    assert status.error_params == {'ref': 'stash@{0}'}
+    # The working copy is as it was: still cloned, the kept ref and the conflict there
+    assert status.clone_status.value == 'cloned' and service.is_cloned
+    assert run('rev-parse', 'stash@{0}', cwd=service.repo_dir).strip() == snapshot
+    assert 'version: 3' in run('show', f'{snapshot}:contracts/orders.yaml', cwd=service.repo_dir)
+    assert '<<<<<<<' in (service.repo_dir / 'contracts' / 'orders.yaml').read_text()
+    assert (service.repo_dir / '.git' / 'ontos-kept-snapshot').read_text().strip() == snapshot
+
+
+def test_a_clone_is_refused_after_a_restart_too(tmp_path, run):
+    """A new service (the app restarted) on the same working copy refuses as well."""
+    from src.common.git import GIT_CLONE_LEFTOVER_REBASE_KEPT
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    service.commit_and_push('Ontos change')
+
+    restarted = GitService(service._settings)
+    status = restarted.clone()
+
+    assert status.error_code == GIT_CLONE_LEFTOVER_REBASE_KEPT
+    assert run('stash', 'list', cwd=service.repo_dir).count('leftover rebase') == 1
+
+
+def test_a_clone_works_without_a_kept_ref(tmp_path, run):
+    bare = _remote(tmp_path, run)
+    service = _service(tmp_path, bare, run)
+    (service.repo_dir / 'stray.txt').write_text('local only\n')
+
+    status = service.clone()
+
+    assert status.clone_status.value == 'cloned' and status.error_code is None, status.error_message
+    assert not (service.repo_dir / 'stray.txt').exists()  # a fresh clone
+
+
+def test_a_clone_works_once_the_kept_change_is_discarded(tmp_path, run):
+    """Discarded in the repository: the stash entry dropped and the conflict reset."""
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    service.commit_and_push('Ontos change')
+    run('stash', 'drop', 'stash@{0}', cwd=service.repo_dir)
+    run('reset', '--hard', cwd=service.repo_dir)
+
+    status = service.clone()
+
+    assert status.clone_status.value == 'cloned' and status.error_code is None, status.error_message
+
+
+def test_a_clone_is_refused_while_the_conflict_is_there_even_with_the_entry_dropped(tmp_path, run):
+    from src.common.git import GIT_CLONE_LEFTOVER_REBASE_KEPT
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    snapshot = service.commit_and_push('Ontos change').error_params['snapshot']
+    run('stash', 'drop', 'stash@{0}', cwd=service.repo_dir)
+
+    status = service.clone()
+
+    assert status.error_code == GIT_CLONE_LEFTOVER_REBASE_KEPT
+    assert status.error_params == {'ref': snapshot}
+
+
+def test_the_clone_route_answers_400_with_the_coded_refusal(tmp_path, run):
+    import asyncio
+
+    from fastapi import BackgroundTasks, HTTPException
+
+    from src.common.git import GIT_CLONE_LEFTOVER_REBASE_KEPT
+    from src.routes import settings_routes
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    service.commit_and_push('Ontos change')
+    with patch('src.common.git.get_git_service', return_value=service), \
+            pytest.raises(HTTPException) as answered:
+        asyncio.run(settings_routes.clone_git_repository(
+            request=MagicMock(), background_tasks=BackgroundTasks(), db=MagicMock(),
+            audit_manager=MagicMock(),
+            current_user=SimpleNamespace(username='admin', email='admin@example.com'),
+            manager=MagicMock(), _=True,
+        ))
+
+    assert answered.value.status_code == 400
+    assert answered.value.detail['code'] == GIT_CLONE_LEFTOVER_REBASE_KEPT
+    assert answered.value.detail['params'] == {'ref': 'stash@{0}'}
+
+
+def test_the_clone_refusal_is_translated_in_every_locale():
+    import json
+
+    from src.common.git import GIT_CLONE_LEFTOVER_REBASE_KEPT
+
+    locales = Path(__file__).resolve().parents[4] / 'frontend' / 'src' / 'i18n' / 'locales'
+    files = sorted(locales.glob('*/settings.json'))
+    assert len(files) == 8
+    for path in files:
+        text = json.loads(path.read_text())['git']['errors'].get(GIT_CLONE_LEFTOVER_REBASE_KEPT, '')
+        assert '{{ref}}' in text and not text.startswith('__TODO__'), path
+
+
+def test_a_clone_is_refused_while_the_resolution_is_not_pushed(tmp_path, run):
+    """Isaac: the entry dropped and the conflict resolved and staged, not pushed yet."""
+    from src.common.git import GIT_CLONE_LEFTOVER_REBASE_KEPT
+
+    _bare, service = _leftover_rebase_with_a_clashing_delivery(tmp_path, run)
+    snapshot = service.commit_and_push('Ontos change').error_params['snapshot']
+    run('stash', 'drop', 'stash@{0}', cwd=service.repo_dir)
+    (service.repo_dir / 'contracts' / 'orders.yaml').write_text('version: 3\n')
+    run('add', 'contracts/orders.yaml', cwd=service.repo_dir)
+
+    status = service.clone()
+
+    assert status.error_code == GIT_CLONE_LEFTOVER_REBASE_KEPT
+    assert status.error_params == {'ref': snapshot}
+    assert (service.repo_dir / 'contracts' / 'orders.yaml').read_text() == 'version: 3\n'

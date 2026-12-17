@@ -417,8 +417,12 @@ def deliver_release(release_id: str, db: DBSessionDep, current_user: AuditCurren
     try:
         row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes,
                                resolve_object_kind=_kind_resolver(delivery_service, db))
-    except (AccessPolicyError, ValueError) as e:
-        raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(str(e)))
+    except AccessPolicyError as e:
+        raise _http(e)
+    except ValueError as e:
+        # Raw text stays in the log; the client gets a fixed message (#1247 review).
+        logger.warning("Release %s could not be delivered: %s", release_id, e)
+        raise HTTPException(status_code=400, detail="The release could not be delivered: check its target and delivery modes")
     return releases.to_read_dict(row)
 
 

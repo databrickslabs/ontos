@@ -707,7 +707,8 @@ class PolicyReleaseManager:
             try:
                 chosen = [DeliveryMode(m) for m in modes]
             except ValueError as e:
-                raise AccessPolicyError(str(e), 400) from e
+                logger.warning("Refused delivery modes %s: %s", modes, e)  # the enum's text stays server-side (#1247)
+                raise AccessPolicyError("Unknown delivery mode", 400) from e
             not_enabled = [m.value for m in chosen if m not in active]
             if not_enabled:
                 raise AccessPolicyError(f"Delivery mode(s) not enabled in Settings: {', '.join(not_enabled)}", 400)

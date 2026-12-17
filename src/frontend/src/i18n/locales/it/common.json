@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "Scegli un utente o un gruppo. I membri di un gruppo ne sono i proprietari. Per digitare un gruppo, scrivi group:<nome>.",
+    "groupBadge": "Gruppo",
     "title": "Assegna proprietario",
     "description": "Assegna un business owner con un ruolo specifico.",
     "emailLabel": "Utente",
@@ -408,6 +410,9 @@
     "errorAssigning": "Errore nell'assegnazione del proprietario",
     "ownerUserAria": "Utente proprietario",
     "errors": {
+      "owner_group_not_found": "Nessun gruppo dello spazio di lavoro chiamato '{{group}}'. Controlla il nome.",
+      "owner_group_ambiguous": "Più di un gruppo dello spazio di lavoro si chiama '{{group}}'.",
+      "owner_group_directory_unavailable": "Non è stato possibile interrogare lo spazio di lavoro per il gruppo '{{group}}'. Riprova.",
       "business_role_inactive": "Il ruolo di business '{{role}}' è deprecato. Scegli un ruolo attivo."
     }
   },

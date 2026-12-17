@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "Kies een gebruiker of een groep. De leden van een groep zijn de eigenaren. Om een groep te typen, schrijf je group:<naam>.",
+    "groupBadge": "Groep",
     "title": "Eigenaar toewijzen",
     "description": "Wijs een business-eigenaar toe met een specifieke rol.",
     "emailLabel": "Gebruiker",
@@ -408,6 +410,9 @@
     "errorAssigning": "Fout bij toewijzen eigenaar",
     "ownerUserAria": "Eigenaargebruiker",
     "errors": {
+      "owner_group_not_found": "Geen werkruimtegroep met de naam '{{group}}'. Controleer de naam.",
+      "owner_group_ambiguous": "Er is meer dan één werkruimtegroep met de naam '{{group}}'.",
+      "owner_group_directory_unavailable": "De werkruimte kon niet voor de groep '{{group}}' worden bevraagd. Probeer het opnieuw.",
       "business_role_inactive": "De bedrijfsrol '{{role}}' is verouderd. Kies een actieve rol."
     }
   },

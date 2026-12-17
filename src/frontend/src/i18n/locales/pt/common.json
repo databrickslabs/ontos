@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "Escolha um usuário ou um grupo. Os membros de um grupo são os seus proprietários. Para digitar um grupo, escreva group:<nome>.",
+    "groupBadge": "Grupo",
     "title": "Atribuir proprietário",
     "description": "Atribua um responsável pelo negócio com um papel específico.",
     "emailLabel": "Usuário",
@@ -408,6 +410,9 @@
     "errorAssigning": "Erro ao atribuir proprietário",
     "ownerUserAria": "Usuário proprietário",
     "errors": {
+      "owner_group_not_found": "Nenhum grupo do workspace chamado '{{group}}'. Verifique o nome.",
+      "owner_group_ambiguous": "Mais de um grupo do workspace se chama '{{group}}'.",
+      "owner_group_directory_unavailable": "Não foi possível consultar o workspace sobre o grupo '{{group}}'. Tente novamente.",
       "business_role_inactive": "A função de negócio '{{role}}' está obsoleta. Escolha uma função ativa."
     }
   },

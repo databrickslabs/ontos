@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "Choisissez un utilisateur ou un groupe. Les membres d'un groupe en sont les propriétaires. Pour saisir un groupe, écrivez group:<nom>.",
+    "groupBadge": "Groupe",
     "title": "Attribuer un propriétaire",
     "description": "Attribuez un propriétaire métier avec un rôle spécifique.",
     "emailLabel": "Utilisateur",
@@ -408,6 +410,9 @@
     "errorAssigning": "Erreur lors de l'attribution du propriétaire",
     "ownerUserAria": "Utilisateur propriétaire",
     "errors": {
+      "owner_group_not_found": "Aucun groupe de l'espace de travail nommé « {{group}} ». Vérifiez le nom.",
+      "owner_group_ambiguous": "Plusieurs groupes de l'espace de travail s'appellent « {{group}} ».",
+      "owner_group_directory_unavailable": "L'espace de travail n'a pas pu être interrogé pour le groupe « {{group}} ». Réessayez.",
       "business_role_inactive": "Le rôle métier « {{role}} » est obsolète. Choisissez un rôle actif."
     }
   },

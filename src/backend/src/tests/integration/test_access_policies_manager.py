@@ -708,3 +708,39 @@ def test_a_submitted_personal_draft_is_visible_to_its_reviewers(mgr, db_session:
     with pytest.raises(AccessPolicyError):
         mgr.require_visible(db_session, KIND_POLICY, p.id, other, False)
     assert mgr.require_visible(db_session, KIND_POLICY, p.id, USER, False).id == p.id
+
+
+# ------------------------------------- review states and inheritance cycles (#2098)
+
+@pytest.mark.parametrize("kind", [KIND_AUDIENCE, KIND_ASSET_COLLECTION])
+def test_in_use_audience_or_collection_cannot_move_to_needs_review(mgr, db_session: Session, kind):
+    if kind == KIND_AUDIENCE:
+        ref = _activate(mgr, db_session, kind, _audience(mgr, db_session))
+        rule = {"permission": [{"target": "uc:main", "action": "read", "assignee": ref.uid}]}
+    else:
+        ref = _activate(mgr, db_session, kind, mgr.create(
+            db_session, kind, CollectionCreate(name="Sales", members=["uc:main.sales"]), USER))
+        rule = {"permission": [{"target": ref.uid, "action": "read", "assignee": "everyone"}]}
+    policy = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, rule))
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
+    assert e.value.status_code == 409 and "Still used by active policies" in str(e.value)
+    assert ref.status == "active"
+    # Policies themselves stay free to be flagged; and a guard-free collection can be flagged.
+    assert _set_status(mgr, db_session, policy, "needs_review").status == "needs_review"
+    flagged = mgr.change_status(db_session, kind, ref.id, "needs_review", USER)
+    assert flagged.status == "needs_review"
+
+
+def test_activating_a_version_supersedes_its_needs_review_sibling(mgr, db_session: Session):
+    v1 = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Fam"))
+    _set_status(mgr, db_session, v1, "needs_review")
+    v2 = mgr.create_new_version(db_session, KIND_POLICY, v1.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, v2.id, AccessPolicyUpdate(rules=PERMIT_READ), USER)
+    _activate(mgr, db_session, KIND_POLICY, v2)
+    assert v1.status == "deprecated"
+    decision = _check(mgr, db_session)
+    assert decision["verdict"] == "allow"
+    assert [p["version"] for p in decision["evaluated_policies"]] == ["1.1.0"]
+    notes = [c.comment for c in _timeline(mgr, db_session, v1.id)]
+    assert any("superseded by version 1.1.0" in n for n in notes)

@@ -490,8 +490,12 @@ class AccessPoliciesManager:
             problems = self.activation_problems(db, kind, row)
             if problems:
                 raise AccessPolicyError("Not ready to activate: " + "; ".join(problems), 409, details=problems)
-        if new_status in (STATUS_DEPRECATED, STATUS_RETIRED) and kind != KIND_POLICY:
+        out_of_service = (STATUS_DEPRECATED, STATUS_RETIRED, STATUS_NEEDS_REVIEW)
+        if new_status in out_of_service and kind != KIND_POLICY:
             # Taking an audience/collection out of service silently disables every rule that uses it.
+            # Flagging it for review does too (live evaluation resolves only active ones), so it is
+            # refused alike rather than resolving the needs_review version: a review flag must not
+            # change live decisions.
             live = [p for p in self.policies_referencing(db, row.uid) if p.status == STATUS_ACTIVE]
             if live and not self._other_active_version(db, kind, row):
                 raise AccessPolicyError(
@@ -506,9 +510,10 @@ class AccessPoliciesManager:
             row.approved_by = current_user
         if new_status == STATUS_ACTIVE:
             row.draft_owner_id = None
-            # One active version per family: the previously active one is deprecated.
+            # One live version per family: a previously active or needs_review one is deprecated, so
+            # a flagged sibling no longer keeps being evaluated next to the new version.
             for v in repo_for(kind).get_family_versions(db, family_id=row.version_family_id):
-                if v.id != row.id and v.status == STATUS_ACTIVE:
+                if v.id != row.id and v.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW):
                     v.status = STATUS_DEPRECATED
                     db.add(v)
                     self._log_timeline(db, kind, v.id, f"Deprecated — superseded by version {row.version}.", current_user)

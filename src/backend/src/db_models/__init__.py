@@ -4,6 +4,7 @@
 
 from . import app_settings
 from . import access_grants
+from . import access_policies
 from . import agreement_wizard_sessions
 from . import agreements
 from . import audit_log
@@ -26,6 +27,7 @@ from . import mcp_tokens
 from . import mdm
 from . import metadata as metadata_db
 from . import notifications
+from . import notification_recipients
 from . import process_workflows
 from . import projects
 from . import quality

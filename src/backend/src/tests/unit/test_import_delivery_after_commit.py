@@ -27,7 +27,8 @@ def _results(*results: DeliveryResult) -> DeliveryResults:
 def _odps(name: str) -> dict:
     return {
         "apiVersion": "v1.0.0", "kind": "DataProduct", "name": name, "version": "1.0.0",
-        "status": "draft", "productType": "sourceAligned", "owner": "test@example.com",
+        # Published: an imported draft is its importer's personal draft, never delivered
+        "status": "active", "productType": "sourceAligned", "owner": "test@example.com",
     }
 
 

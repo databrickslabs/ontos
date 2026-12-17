@@ -89,6 +89,7 @@ describe('AssetDetailView description comparison', () => {
         return { data: { asset_id: 'a1', total: 0, items: [] } };
       }
       if (url.startsWith('/api/semantic-links')) return { data: [] };
+      if (url.startsWith('/api/lifecycle')) return { data: null, error: 'not found' };
       return { data: {} };
     });
     post.mockImplementation(async () => {

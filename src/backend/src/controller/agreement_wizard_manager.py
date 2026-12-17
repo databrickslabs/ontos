@@ -416,11 +416,15 @@ class AgreementWizardManager:
         payload: Dict[str, Any],
         *,
         created_by: Optional[str] = None,
+        caller_username: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Validate payload, append to step_results, advance to next step.
         Returns next step or { "complete": true, "agreement_id": ..., "pdf_storage_path": ... }.
         On complete: create agreement (todo 4), change log, optional PDF (todo 5); set session completed.
+        ``caller_username`` is the username of the caller whose email is
+        ``created_by``: the auto-subscribe treats a subscription stamped with
+        either as theirs (#2084).
         """
         session = agreement_wizard_sessions_repo.get(self._db, session_id)
         if not session or session.status != "in_progress":
@@ -518,13 +522,16 @@ class AgreementWizardManager:
 
         next_step_id = current.on_pass
         if not next_step_id:
-            return self._complete_session(session, created_by=created_by)
+            return self._complete_session(
+                session, created_by=created_by, caller_username=caller_username)
         next_idx = next((i for i, s in enumerate(steps) if s.step_id == next_step_id), None)
         if next_idx is None:
-            return self._complete_session(session, created_by=created_by)
+            return self._complete_session(
+                session, created_by=created_by, caller_username=caller_username)
         next_step = steps[next_idx]
         if next_step.step_type == StepType.PASS and not (next_step.on_pass or next_step.on_fail):
-            return self._complete_session(session, created_by=created_by)
+            return self._complete_session(
+                session, created_by=created_by, caller_username=caller_username)
         agreement_wizard_sessions_repo.set_current_step_index(self._db, session_id, next_idx)
         session = agreement_wizard_sessions_repo.get(self._db, session_id)
         return {
@@ -538,6 +545,7 @@ class AgreementWizardManager:
         session: Any,
         *,
         created_by: Optional[str] = None,
+        caller_username: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Create agreement record (unless persist_agreement already did), write
@@ -696,12 +704,17 @@ class AgreementWizardManager:
                         if obo_type and obo_value
                         else None
                     )
+                    # The caller's username too, so a subscription the
+                    # subscribe route stamped with it isn't added twice (#2084)
                     dp_manager.subscribe(
                         product_id=session.entity_id,
                         subscriber_email=subscriber_email,
                         reason=reason,
                         on_behalf_of=obo,
                         db=self._db,
+                        subscriber_identities=(
+                            [caller_username] if created_by and caller_username else None
+                        ),
                     )
                     logger.info(
                         "Subscription created for data_product %s via agreement wizard (on_behalf_of=%s)",

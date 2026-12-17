@@ -36,7 +36,7 @@ def upgrade() -> None:
     result = conn.execute(sa.text("""
         SELECT EXISTS (
             SELECT FROM information_schema.tables 
-            WHERE table_name = 'app_roles'
+            WHERE table_schema = current_schema() AND table_name = 'app_roles'
         )
     """))
     table_exists = result.scalar()
@@ -89,7 +89,7 @@ def downgrade() -> None:
     result = conn.execute(sa.text("""
         SELECT EXISTS (
             SELECT FROM information_schema.tables 
-            WHERE table_name = 'app_roles'
+            WHERE table_schema = current_schema() AND table_name = 'app_roles'
         )
     """))
     table_exists = result.scalar()

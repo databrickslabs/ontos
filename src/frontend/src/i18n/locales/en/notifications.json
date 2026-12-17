@@ -219,6 +219,10 @@
         "notify-approved": "The reviewer approved your generated descriptions; the accepted ones were applied to Unity Catalog.",
         "notify-rejected": "The reviewer rejected your generated descriptions. See the review for comments.",
         "notify-apply-failed": "The reviewer approved your generated descriptions, but they could not be applied to Unity Catalog. Apply them from the Generation Run page."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Your access policy review request has been submitted. A data steward will review it shortly.",
+        "notify-stewards": "An access policy entity was submitted for review. Open Access Policies to approve or send it back."
       }
     },
     "approval": {

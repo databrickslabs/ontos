@@ -8,7 +8,9 @@ from src.models.business_owners import (
     BusinessOwnerRemove, BusinessOwnerHistory,
     ImportFromTeamRequest, ImportFromTeamResponse,
 )
-from src.controller.business_owners_manager import business_owners_manager
+from src.controller.business_owners_manager import (
+    BusinessRoleInactiveError, business_owners_manager,
+)
 from src.common.authorization import PermissionChecker
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import (
@@ -62,6 +64,10 @@ def assign_owner(
         success = True
         created_id = str(result.id)
         return result
+    except BusinessRoleInactiveError as e:
+        # code + params: translated by the UI (common:assignOwner.errors.*)
+        details["exception"] = {"type": "BusinessRoleInactiveError", "message": str(e)}
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -206,6 +212,10 @@ def update_owner(
         result = manager.update_owner(db=db, owner_id=owner_id, owner_in=owner_in, current_user_id=current_user.email)
         success = True
         return result
+    except BusinessRoleInactiveError as e:
+        # code + params: translated by the UI (common:assignOwner.errors.*)
+        details["exception"] = {"type": "BusinessRoleInactiveError", "message": str(e)}
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -305,7 +315,7 @@ def import_from_team(
             created += 1
         except ConflictError:
             skipped += 1
-        except NotFoundError as e:
+        except (NotFoundError, BusinessRoleInactiveError) as e:
             errors.append(f"{member.username}: {str(e)}")
         except Exception as e:
             logger.warning("Failed to import team member %s: %s", member.username, str(e))

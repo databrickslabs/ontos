@@ -5,7 +5,7 @@ objects; its output is ingested as Description Suggestions which go through
 Asset Review before being applied to UC (PRD #1184).
 
 Revision ID: b8_metadata_generation
-Revises: v111_merge_t2_outbox
+Revises: ab4_consumer_semantic_read
 Create Date: 2026-10-23 10:00:00.000000
 
 """
@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import JSON
 
 
 revision: str = 'b8_metadata_generation'
-down_revision: Union[str, None] = 'v111_merge_t2_outbox'
+down_revision: Union[str, None] = 'ab4_consumer_semantic_read'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -29,13 +29,18 @@ def upgrade() -> None:
         sa.Column('user_id', sa.String(), nullable=False),
         sa.Column('status', sa.String(), nullable=False, server_default='pending'),
         sa.Column('progress_message', sa.String(), nullable=True),
+        sa.Column('progress_code', sa.String(), nullable=True),
         sa.Column('error', sa.Text(), nullable=True),
+        sa.Column('error_code', sa.String(), nullable=True),
+        sa.Column('error_params', JSON(), nullable=True),
         sa.Column('selection', JSON(), nullable=False),
+        sa.Column('readable_tables', JSON(), nullable=True),
         sa.Column('options', JSON(), nullable=True),
         sa.Column('job_run_id', sa.String(), nullable=True),
         sa.Column('token_usage', JSON(), nullable=True),
         sa.Column('suggestion_count', sa.Integer(), nullable=False, server_default='0'),
         sa.Column('ingest_attempts', sa.Integer(), nullable=False, server_default='0'),
+        sa.Column('ingest_claim', sa.String(), nullable=True),
         sa.Column('status_unavailable_since', sa.DateTime(timezone=True), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),

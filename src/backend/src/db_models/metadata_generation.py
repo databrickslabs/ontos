@@ -25,10 +25,19 @@ class MetadataGenerationRunDb(Base):
     # pending | running | ingesting | completed | failed | cancelled
     status = Column(String, nullable=False, default='pending')
     progress_message = Column(String, nullable=True)
+    # The UI translates progress_code and error_code (with error_params);
+    # progress_message and error are the English fallback
+    progress_code = Column(String, nullable=True)
     error = Column(Text, nullable=True)
+    error_code = Column(String, nullable=True)
+    error_params = Column(JSON, nullable=True)
 
     # What the user picked: [{"type": "catalog|schema|table", "fqn": "..."}]
     selection = Column(JSON, nullable=False)
+    # The selection's tables the user could read when starting the run: the job
+    # gets exactly these, and ingest keeps only their results (compared
+    # case-insensitively)
+    readable_tables = Column(JSON, nullable=True)
     # Run options: comment_style, model, allow_data, sample_size,
     # regenerate_existing, auto_submit
     options = Column(JSON, nullable=True)
@@ -40,6 +49,8 @@ class MetadataGenerationRunDb(Base):
     suggestion_count = Column(Integer, nullable=False, default=0)
     # Failed attempts at loading the job's results; retried up to a limit
     ingest_attempts = Column(Integer, nullable=False, default=0)
+    # Token of the worker holding the ingest claim (status ingesting)
+    ingest_claim = Column(String, nullable=True)
     # Since when the Jobs API has kept failing to report this run's job
     status_unavailable_since = Column(DateTime(timezone=True), nullable=True)
 

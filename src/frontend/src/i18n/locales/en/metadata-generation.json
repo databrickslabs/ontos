@@ -15,7 +15,8 @@
       "suggestions": "Suggestions",
       "startedBy": "Started by",
       "created": "Created"
-    }
+    },
+    "jobNotInstalled": "The Metadata Generation background job is not enabled. Ask an administrator to enable it under Settings > Jobs."
   },
   "newRun": {
     "title": "New Generation Run",
@@ -142,5 +143,34 @@
     "forceButton_other": "Force-apply {{count}} conflicts",
     "done_one": "{{count}} description applied to Unity Catalog",
     "done_other": "{{count}} descriptions applied to Unity Catalog"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "You already have a Generation Run in progress. Wait for it to finish or cancel it.",
+    "metadata_generation_invalid_selection": "'{{fqn}}' is not a valid catalog, schema or table name.",
+    "metadata_generation_llm_disabled": "LLM features are turned off, so no descriptions can be generated. Ask an administrator to turn them on.",
+    "metadata_generation_jobs_unavailable": "Background jobs aren't available: the app has no workspace connection.",
+    "metadata_generation_job_not_enabled": "The Metadata Generation background job is not enabled. Ask an administrator to enable it under Settings > Jobs.",
+    "metadata_generation_overlapping_run": "Another Generation Run is already describing some of the objects in {{fqn}}. Wait for it to finish, or pick other objects.",
+    "metadata_generation_overlapping_own_run": "Your Generation Run over {{fqn}} is already describing some of these objects. Wait for it to finish or cancel it.",
+    "metadata_generation_object_not_accessible": "You can't read {{fqn}} in Unity Catalog, or it doesn't exist.",
+    "metadata_generation_no_readable_tables": "The selection holds no table you can read in Unity Catalog.",
+    "metadata_generation_run_finished": "The run has already finished.",
+    "metadata_generation_run_ingesting": "The job has finished and its results are being loaded, so the run can't be cancelled any more.",
+    "metadata_generation_run_active": "Cancel the run before deleting it.",
+    "metadata_generation_run_in_review": "The run has suggestions in an open review, so it can't be deleted.",
+    "metadata_generation_too_many_tables": "The selection covers more than {{limit}} tables. Pick fewer schemas or tables.",
+    "metadata_generation_selection_too_large": "The selection names too many tables for one run. Pick fewer schemas or tables."
+  },
+  "runErrors": {
+    "job_launch_failed": "Failed to start the background job.",
+    "job_never_started": "The background job was never started.",
+    "job_status_unavailable": "The background job's status is unavailable.",
+    "job_ended": "The background job ended with {{state}}.",
+    "results_unreadable": "Failed to read the generated descriptions."
+  },
+  "progress": {
+    "generating": "Generating descriptions",
+    "loading": "Loading generated descriptions",
+    "retrying_load": "Retrying to load the generated descriptions"
   }
 }

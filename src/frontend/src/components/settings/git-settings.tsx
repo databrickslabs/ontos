@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   Clock,
   Save,
+  RefreshCcwDot,
 } from 'lucide-react';
 import { GitDiffModal } from './git-diff-modal';
 
@@ -46,6 +47,31 @@ interface GitStatus {
   volume_sync_error_code?: string | null;
   volume_sync_error_params?: Record<string, unknown> | null;
 }
+
+/** A coded line of a Sync All: a failed record, or what it left alone. */
+interface SyncItem {
+  code: string;
+  params?: Record<string, unknown>;
+}
+
+/** The answer of `POST /api/settings/git/sync`. */
+interface SyncAllResult {
+  written: number;
+  unchanged: number;
+  deleted: number;
+  errors: number;
+  unknown?: number;
+  error_details?: Array<{
+    code: string;
+    entity_type?: string | null;
+    entity_id?: string | null;
+    file?: string | null;
+  }>;
+  notices?: SyncItem[];
+}
+
+// The failed records and notices listed in the Sync All toast; the rest are counted
+const SYNC_ITEMS_SHOWN = 5;
 
 /** A clone error as the backend sends it: a string, or `{code, message, params}`. */
 type GitErrorDetail = string | { code?: string; message?: string; params?: Record<string, unknown> };
@@ -76,6 +102,7 @@ export default function GitSettings() {
   const [isSaving, setIsSaving] = useState(false);
   const [isCloning, setIsCloning] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [isPushing, setIsPushing] = useState(false);
   const [showDiffModal, setShowDiffModal] = useState(false);
 
@@ -93,6 +120,34 @@ export default function GitSettings() {
     if (!detail) return fallback;
     if (typeof detail === 'string') return detail;
     return gitErrorText(detail.code, detail.params, detail.message || fallback);
+  };
+
+  // The failed records and the coded notices of a Sync All, translated, at most
+  // SYNC_ITEMS_SHOWN of them
+  const syncItemLines = (data: SyncAllResult): string[] => {
+    const coded: SyncItem[] = [
+      ...(data.error_details ?? []).map((item) => ({
+        code: item.code,
+        params: {
+          entity_type: item.entity_type ?? '',
+          entity_id: item.entity_id ?? '',
+          file: item.file ?? '',
+        },
+      })),
+      ...(data.notices ?? []),
+    ];
+    const lines = coded.slice(0, SYNC_ITEMS_SHOWN).map(({ code, params }) =>
+      t(`settings:git.syncItems.${code}`, {
+        ...(params || {}),
+        defaultValue: code,
+      }),
+    );
+    if (coded.length > SYNC_ITEMS_SHOWN) {
+      lines.push(t('settings:git.syncItems.more', '…and {{count}} more', {
+        count: coded.length - SYNC_ITEMS_SHOWN,
+      }));
+    }
+    return lines;
   };
 
   // Fetch Git status
@@ -252,6 +307,52 @@ export default function GitSettings() {
     }
   };
 
+  // Sync All (#258): every record written to the working copy, orphans deleted
+  const handleSyncAll = async () => {
+    setIsSyncing(true);
+    try {
+      const response = await fetch('/api/settings/git/sync', { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(detailText(data.detail, 'Failed to sync'));
+      }
+      const summary = t(
+        'settings:git.messages.syncSummary',
+        '{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed',
+        {
+          written: data.written,
+          unchanged: data.unchanged,
+          deleted: data.deleted,
+          errors: data.errors,
+        },
+      );
+      const items = syncItemLines(data);
+      toast({
+        title: data.errors > 0
+          ? t('settings:git.messages.syncPartial', 'Sync finished with errors')
+          : t('settings:git.messages.syncSuccess', 'Sync complete'),
+        description: items.length ? (
+          <div className="space-y-1">
+            <p>{summary}</p>
+            <ul className="list-disc pl-4 space-y-0.5" data-testid="git-sync-items">
+              {items.map((line, index) => <li key={index}>{line}</li>)}
+            </ul>
+          </div>
+        ) : summary,
+        variant: data.errors > 0 ? 'destructive' : undefined,
+      });
+      await fetchStatus();
+    } catch (error: any) {
+      toast({
+        title: t('settings:git.messages.syncError', 'Failed to sync'),
+        description: error.message,
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const handlePush = async (commitMessage?: string) => {
     setIsPushing(true);
     try {
@@ -268,7 +369,7 @@ export default function GitSettings() {
         setShowDiffModal(false);
         await fetchStatus();
       } else {
-        throw new Error(data.detail || 'Failed to push changes');
+        throw new Error(detailText(data.detail, 'Failed to push changes'));
       }
     } catch (error: any) {
       toast({
@@ -516,6 +617,22 @@ export default function GitSettings() {
             )}
           </div>
           <div className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={handleSyncAll}
+              disabled={isSyncing || status?.clone_status !== 'cloned' || !hasWriteAccess}
+              title={t(
+                'settings:git.syncAllHint',
+                'Write every governance record to the working copy and delete orphaned files',
+              )}
+            >
+              {isSyncing ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCcwDot className="mr-2 h-4 w-4" />
+              )}
+              {t('settings:git.syncAllButton', 'Sync All')}
+            </Button>
             {status?.clone_status === 'cloned' ? (
               <>
                 <Button

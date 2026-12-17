@@ -15,7 +15,8 @@
       "suggestions": "Suggerimenti",
       "startedBy": "Avviata da",
       "created": "Creata"
-    }
+    },
+    "jobNotInstalled": "Il job in background di Generazione metadati non è abilitato. Chiedi a un amministratore di abilitarlo in Impostazioni > Job."
   },
   "newRun": {
     "title": "Nuova esecuzione di generazione",
@@ -142,5 +143,34 @@
     "forceButton_other": "Forza {{count}} conflitti",
     "done_one": "{{count}} descrizione applicata in Unity Catalog",
     "done_other": "{{count}} descrizioni applicate in Unity Catalog"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "Hai già un'esecuzione di generazione in corso. Attendi che finisca o annullala.",
+    "metadata_generation_invalid_selection": "'{{fqn}}' non è un nome valido di catalogo, schema o tabella.",
+    "metadata_generation_llm_disabled": "Le funzioni LLM sono disattivate, quindi non è possibile generare descrizioni. Chiedi a un amministratore di attivarle.",
+    "metadata_generation_jobs_unavailable": "I job in background non sono disponibili: l'app non ha una connessione al workspace.",
+    "metadata_generation_job_not_enabled": "Il job in background di Generazione metadati non è abilitato. Chiedi a un amministratore di abilitarlo in Impostazioni > Job.",
+    "metadata_generation_overlapping_run": "Un'altra esecuzione di generazione sta già descrivendo alcuni oggetti in {{fqn}}. Attendi che finisca o scegli altri oggetti.",
+    "metadata_generation_overlapping_own_run": "La tua esecuzione di generazione su {{fqn}} sta già descrivendo alcuni di questi oggetti. Attendi che finisca o annullala.",
+    "metadata_generation_object_not_accessible": "Non puoi leggere {{fqn}} in Unity Catalog, oppure non esiste.",
+    "metadata_generation_no_readable_tables": "La selezione non contiene alcuna tabella che puoi leggere in Unity Catalog.",
+    "metadata_generation_run_finished": "L'esecuzione è già terminata.",
+    "metadata_generation_run_ingesting": "Il job è terminato e i suoi risultati sono in caricamento, quindi l'esecuzione non può più essere annullata.",
+    "metadata_generation_run_active": "Annulla l'esecuzione prima di eliminarla.",
+    "metadata_generation_run_in_review": "L'esecuzione ha suggerimenti in una revisione aperta, quindi non può essere eliminata.",
+    "metadata_generation_too_many_tables": "La selezione comprende più di {{limit}} tabelle. Scegli meno schemi o tabelle.",
+    "metadata_generation_selection_too_large": "La selezione indica troppe tabelle per un'esecuzione. Scegli meno schemi o tabelle."
+  },
+  "runErrors": {
+    "job_launch_failed": "Impossibile avviare il job in background.",
+    "job_never_started": "Il job in background non è mai stato avviato.",
+    "job_status_unavailable": "Lo stato del job in background non è disponibile.",
+    "job_ended": "Il job in background è terminato con {{state}}.",
+    "results_unreadable": "Impossibile leggere le descrizioni generate."
+  },
+  "progress": {
+    "generating": "Generazione delle descrizioni",
+    "loading": "Caricamento delle descrizioni generate",
+    "retrying_load": "Nuovo tentativo di caricare le descrizioni generate"
   }
 }

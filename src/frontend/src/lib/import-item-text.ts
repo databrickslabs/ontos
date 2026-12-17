@@ -12,6 +12,7 @@ const IMPORT_CODES = new Set([
   'imported_status_mapped',
   'imported_legacy_status',
   'imported_certified_as_active',
+  'imported_lifecycle_group_unknown',
 ]);
 
 /** Codes of status checks an import can fail, with the keys the status change dialogs use. */
@@ -26,6 +27,57 @@ const DELIVERY_CODES = new Set([
   'delivery_entity_not_found',
   'delivery_failed',
 ]);
+
+/** Codes of the per-item batch import messages (`common:importItem.<code>`). */
+const ITEM_CODES = new Set([
+  'duplicate_id',
+  'id_not_adoptable',
+  'entity_not_mapping',
+  'file_unparseable',
+  'file_not_utf8',
+  'odcs_fields_not_exported',
+]);
+
+/**
+ * Codes whose sentence depends on an entity kind, with the param naming it
+ * (`common:importItem.<code>.<kind>`).
+ */
+const KIND_CODE_PARAMS: Record<string, string> = {
+  import_failed: 'expectedKind',
+  wrong_entity_kind: 'kind',
+  not_recognized: 'expectedKind',
+  file_empty: 'expectedKind',
+};
+
+const ENTITY_KINDS = new Set(['DataProduct', 'DataContract']);
+
+const ITEM_STATUSES = new Set(['created', 'skipped', 'failed']);
+
+/** The key of an item's coded batch import message, or null for another code. */
+function itemCodeKey(item: ImportItemResult): string | null {
+  if (!item.code) return null;
+  if (ITEM_CODES.has(item.code)) return `common:importItem.${item.code}`;
+  const param = KIND_CODE_PARAMS[item.code];
+  const kind = param ? item.params?.[param] : undefined;
+  if (typeof kind === 'string' && ENTITY_KINDS.has(kind)) {
+    return `common:importItem.${item.code}.${kind}`;
+  }
+  return null;
+}
+
+/** What an import report line names: the entity, else its id, else its file and position. */
+function itemName(item: ImportItemResult): string {
+  if (item.name || item.source_id) return (item.name || item.source_id) as string;
+  return item.source_file ? `${item.source_file} (#${item.index})` : `#${item.index}`;
+}
+
+/** An item's English message, else its status, translated when it's a known one. */
+function fallbackText(item: ImportItemResult, t: TFunction): string {
+  if (item.message) return item.message;
+  return ITEM_STATUSES.has(item.status)
+    ? t(`common:importItem.status.${item.status}`, { defaultValue: item.status })
+    : item.status;
+}
 
 /**
  * The items an import report lists: those not created, and created ones with a
@@ -51,23 +103,23 @@ function deliveryText(item: ImportItemResult, t: TFunction): string | null {
 export function importItemLine(item: ImportItemResult, t: TFunction): string {
   const delivery = deliveryText(item, t);
   if (delivery && !item.message) {
-    return `• ${item.name || item.source_id || `#${item.index}`}: ${delivery}`;
+    return `• ${itemName(item)}: ${delivery}`;
   }
   const line = noteLine(item, t);
   return delivery ? `${line} ${delivery}` : line;
 }
 
 function noteLine(item: ImportItemResult, t: TFunction): string {
-  const name = item.name || item.source_id || `#${item.index}`;
+  const name = itemName(item);
   const notes = item.notes ?? [];
-  if (notes.length && item.code && IMPORT_CODES.has(item.code)) {
+  if (notes.length && item.code && (IMPORT_CODES.has(item.code) || ITEM_CODES.has(item.code))) {
     // Several notes: each one translated on its own (the message joins their English texts)
     const texts = [{ code: item.code, params: item.params, message: null }, ...notes]
       .map((note) => noteText(note, t))
       .filter((text): text is string => !!text);
     if (texts.length === notes.length + 1) return `• ${name}: ${texts.join(' ')}`;
   }
-  const fallback = item.message ?? item.status;
+  const fallback = fallbackText(item, t);
   // Refused by a status check shared with the status change dialogs
   const statusKey = item.code ? STATUS_CODE_KEYS[item.code] : undefined;
   if (item.code === ODCS_API_VERSION_UNSUPPORTED) {
@@ -78,6 +130,10 @@ function noteLine(item: ImportItemResult, t: TFunction): string {
   }
   if (statusKey) {
     return `• ${name}: ${t(statusKey, { ...(item.params ?? {}), defaultValue: fallback })}`;
+  }
+  const itemKey = itemCodeKey(item);
+  if (itemKey) {
+    return `• ${name}: ${t(itemKey, { ...(item.params ?? {}), defaultValue: fallback })}`;
   }
   const text = item.code && IMPORT_CODES.has(item.code)
     ? t(`common:deprecation.import.${item.code}`, {
@@ -90,6 +146,11 @@ function noteLine(item: ImportItemResult, t: TFunction): string {
 type ImportNote = NonNullable<ImportItemResult['notes']>[number];
 
 function noteText(note: ImportNote, t: TFunction): string | null {
+  if (note.code && ITEM_CODES.has(note.code)) {
+    return t(`common:importItem.${note.code}`, {
+      ...(note.params ?? {}), defaultValue: note.message ?? '',
+    });
+  }
   if (note.code && IMPORT_CODES.has(note.code)) {
     return t(`common:deprecation.import.${note.code}`, {
       ...(note.params ?? {}), defaultValue: note.message ?? '',

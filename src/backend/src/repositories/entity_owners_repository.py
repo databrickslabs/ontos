@@ -1,5 +1,6 @@
 """Who owns a data product or data contract, as notification recipients."""
 from datetime import date
+from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -23,6 +24,16 @@ _OWNER_TEAM_ROLES = (
 # Business roles merged into the team as "owner" (see
 # DataProductsManager.BUSINESS_ROLE_TO_TEAM_ROLE).
 _OWNER_BUSINESS_ROLES = ('owner', 'data owner')
+
+
+def is_owner_business_role(role_name: Optional[str]) -> bool:
+    """Whether a Business Owner with this role counts as an owner of the entity.
+
+    The rule ``resolve_owner_emails`` applies in SQL (the role name lowercased is
+    one of ``_OWNER_BUSINESS_ROLES``): only such owners get owner-routed approvals
+    and owner notifications.
+    """
+    return (role_name or '').lower() in _OWNER_BUSINESS_ROLES
 
 
 def _as_date(value):
@@ -126,6 +137,36 @@ def resolve_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[
             kind, entity_id, owner_team_id or 'none', ', '.join(groups) or 'none',
         )
     return emails
+
+
+def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> list[str]:
+    """Names of the groups in the owner team of a data product or contract.
+
+    Only the groups listed directly in the team: a group nested in another group
+    is not expanded. Read-only; the caller resolves the members in the identity
+    provider (``resolve_owner_emails`` skips group members, #1784).
+    """
+    from src.db_models.data_contracts import DataContractDb
+    from src.db_models.data_products import DataProductDb
+    from src.db_models.teams import TeamMemberDb
+
+    raw_type = (entity_type or '').strip().lower()
+    kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
+    if kind not in ('data_product', 'data_contract'):
+        return []
+    model = DataProductDb if kind == 'data_product' else DataContractDb
+    owner_team_id = db.query(model.owner_team_id).filter(model.id == entity_id).scalar()
+    if not owner_team_id:
+        return []
+    rows = (
+        db.query(TeamMemberDb.member_identifier)
+        .filter(TeamMemberDb.team_id == owner_team_id)
+        .filter(TeamMemberDb.member_type == 'group')
+        .all()
+    )
+    return list(dict.fromkeys(
+        row[0].strip() for row in rows if row[0] and row[0].strip()
+    ))
 
 
 def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[str]:

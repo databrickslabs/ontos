@@ -1,10 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowRight, Check, CheckCircle2, ExternalLink, Loader2, X } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Dialog,
   DialogContent,
@@ -51,7 +62,14 @@ export interface LiveSchemeSuggestion {
   target: string;
   reason: string;
   confidence: number; // 0..1
+  /**
+   * Bucket from the backend scoring constants (controller/term_mapping/scoring.py:
+   * high >= AUTO_ACCEPT, low < LOW_CONFIDENCE). Falls back to the same cutoffs.
+   */
+  bucket?: ConfidenceBucket;
 }
+
+type ConfidenceBucket = 'high' | 'medium' | 'low';
 
 /** Inert sample rows shown when no live run context exists yet. */
 export interface PlaceholderSuggestion {
@@ -79,10 +97,12 @@ interface Props {
   /** Whether the current user may write (accept & apply). */
   canWrite?: boolean;
   /**
-   * Accept every live suggestion then apply the run(s). Must throw on failure.
-   * The dialog owns the submitting/done UI so the action can't be double-fired.
+   * Accept the given live suggestions then apply the run(s). Must throw on
+   * failure. Low-confidence suggestions are only passed when the user ticked
+   * them. The dialog owns the submitting/done UI so the action can't be
+   * double-fired.
    */
-  onAcceptAndApplyAll?: () => Promise<void>;
+  onAcceptAndApply?: (suggestionIds: string[]) => Promise<void>;
   /** Sample rows rendered when no live refs are available. */
   placeholders?: PlaceholderSuggestion[];
   /** Count of schema-drift items to resolve (placeholder metric). */
@@ -91,10 +111,16 @@ interface Props {
   reviewBoardHref?: string;
 }
 
-function confidenceBucket(c: number): PlaceholderSuggestion['confidence'] {
-  if (c >= 0.75) return 'high';
-  if (c >= 0.5) return 'medium';
-  return 'low';
+// Fallbacks for AUTO_ACCEPT / LOW_CONFIDENCE in controller/term_mapping/scoring.py,
+// used only when the API sends no bucket.
+const HIGH_CONFIDENCE_FALLBACK = 0.9;
+const LOW_CONFIDENCE_FALLBACK = 0.7;
+
+function liveBucket(s: LiveSchemeSuggestion): ConfidenceBucket {
+  if (s.bucket) return s.bucket;
+  if (s.confidence >= HIGH_CONFIDENCE_FALLBACK) return 'high';
+  if (s.confidence < LOW_CONFIDENCE_FALLBACK) return 'low';
+  return 'medium';
 }
 
 const CONF_CLASS: Record<PlaceholderSuggestion['confidence'], string> = {
@@ -111,7 +137,7 @@ export default function ReviewSuggestionsDialog({
   liveSuggestions,
   loading = false,
   canWrite = true,
-  onAcceptAndApplyAll,
+  onAcceptAndApply,
   placeholders = [],
   driftCount = 0,
   reviewBoardHref,
@@ -124,6 +150,11 @@ export default function ReviewSuggestionsDialog({
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
+  // Ids of the live suggestions the bulk accept will take. Low-confidence ones
+  // start out unticked: the user has to include them explicitly.
+  const [included, setIncluded] = useState<Set<string>>(new Set());
+  const [acceptedCount, setAcceptedCount] = useState(0);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Reset the accept-and-apply lifecycle whenever the dialog (re)opens so a
   // previous success/error state doesn't leak into a new scheme review.
@@ -132,27 +163,67 @@ export default function ReviewSuggestionsDialog({
       setSubmitting(false);
       setDone(false);
       setApplyError(null);
+      setConfirmOpen(false);
     }
   }, [open, schemeName]);
 
   const hasLive = Array.isArray(suggestionRefs) && suggestionRefs.length > 0;
   const liveRef = hasLive ? suggestionRefs![Math.min(activeIndex, suggestionRefs!.length - 1)] : null;
 
-  const scheme = Array.isArray(liveSuggestions) ? liveSuggestions : [];
+  const scheme = useMemo(
+    () => (Array.isArray(liveSuggestions) ? liveSuggestions : []),
+    [liveSuggestions],
+  );
   const hasScheme = scheme.length > 0;
+  const schemeKey = scheme.map((x) => x.id).join('|');
 
-  const handleAcceptApply = async () => {
-    if (!onAcceptAndApplyAll || submitting || done) return;
+  // Default selection: everything except the low-confidence matches. Reset when
+  // the dialog opens or the list changes.
+  useEffect(() => {
+    if (!open) return;
+    setIncluded(new Set(scheme.filter((x) => liveBucket(x) !== 'low').map((x) => x.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, schemeKey]);
+
+  const selected = scheme.filter((x) => included.has(x.id));
+  const counts = { high: 0, medium: 0, low: 0 };
+  for (const x of selected) counts[liveBucket(x)] += 1;
+  const lowTotal = scheme.filter((x) => liveBucket(x) === 'low').length;
+  const lowLeftOut = lowTotal - counts.low;
+
+  const toggleIncluded = (id: string) => {
+    setIncluded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const runAcceptApply = async () => {
+    if (!onAcceptAndApply || submitting || done || selected.length === 0) return;
+    const ids = selected.map((x) => x.id);
     setSubmitting(true);
     setApplyError(null);
     try {
-      await onAcceptAndApplyAll();
+      await onAcceptAndApply(ids);
+      setAcceptedCount(ids.length);
       setDone(true);
     } catch (e) {
       setApplyError(errorText(e));
     } finally {
       setSubmitting(false);
     }
+  };
+
+  // With low-confidence matches in the list, confirm first and say how many
+  // are included and how many stay pending.
+  const handleAcceptApply = () => {
+    if (lowTotal > 0) {
+      setConfirmOpen(true);
+      return;
+    }
+    void runAcceptApply();
   };
 
   return (
@@ -208,7 +279,7 @@ export default function ReviewSuggestionsDialog({
                 <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-900/30 dark:text-emerald-100">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   {t('enrich.review.applied', {
-                    count: scheme.length,
+                    count: acceptedCount,
                     defaultValue: 'Applied {{count}} match(es). They will sync on next delivery.',
                   })}
                 </div>
@@ -220,13 +291,32 @@ export default function ReviewSuggestionsDialog({
                   </div>
                 )
               )}
+              {!done && lowLeftOut > 0 && (
+                <p
+                  className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/30 dark:text-amber-100"
+                  data-testid="review-low-left-out"
+                >
+                  {t('concepts:enrich.review.lowLeftOut', { count: lowLeftOut })}
+                </p>
+              )}
               {scheme.map((s) => {
-                const conf = confidenceBucket(s.confidence);
+                const conf = liveBucket(s);
                 return (
                   <div
                     key={s.id}
                     className="flex items-center gap-3 rounded-md border px-3 py-2.5"
                   >
+                    {onAcceptAndApply && (
+                      <Checkbox
+                        checked={included.has(s.id)}
+                        onCheckedChange={() => toggleIncluded(s.id)}
+                        disabled={done || submitting || !canWrite}
+                        aria-label={t('concepts:enrich.review.include', {
+                          concept: s.concept,
+                          target: s.target,
+                        })}
+                      />
+                    )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 text-sm">
                         <span className="font-medium">{s.concept}</span>
@@ -238,9 +328,10 @@ export default function ReviewSuggestionsDialog({
                       <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">{s.reason}</p>
                     </div>
                     <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${CONF_CLASS[conf]}`}
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${CONF_CLASS[conf]}`}
+                      title={`${Math.round(s.confidence * 100)}%`}
                     >
-                      {conf}
+                      {t(`concepts:enrich.review.bucket.${conf}`)} · {Math.round(s.confidence * 100)}%
                     </span>
                   </div>
                 );
@@ -308,10 +399,10 @@ export default function ReviewSuggestionsDialog({
           ) : (
             <span className="mr-auto" />
           )}
-          {hasScheme && onAcceptAndApplyAll && !done && (
+          {hasScheme && onAcceptAndApply && !done && (
             <Button
               onClick={handleAcceptApply}
-              disabled={submitting || done || !canWrite}
+              disabled={submitting || done || !canWrite || selected.length === 0}
             >
               {submitting ? (
                 <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -320,10 +411,7 @@ export default function ReviewSuggestionsDialog({
               )}
               {submitting
                 ? t('enrich.review.applying', 'Applying…')
-                : t('enrich.review.acceptApplyAll', {
-                    count: scheme.length,
-                    defaultValue: 'Accept & apply all {{count}}',
-                  })}
+                : t('concepts:enrich.review.acceptApplySelected', { count: selected.length })}
             </Button>
           )}
           <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -333,6 +421,46 @@ export default function ReviewSuggestionsDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('concepts:enrich.review.confirm.title', { count: selected.length })}
+            </AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p data-testid="review-confirm-summary">
+                  {t('concepts:enrich.review.confirm.summary', {
+                    high: counts.high,
+                    medium: counts.medium,
+                    low: counts.low,
+                  })}
+                </p>
+                {counts.low > 0 && (
+                  <p className="font-medium text-rose-700 dark:text-rose-300">
+                    {t('concepts:enrich.review.confirm.lowIncluded', { count: counts.low })}
+                  </p>
+                )}
+                {lowLeftOut > 0 && (
+                  <p>{t('concepts:enrich.review.confirm.lowLeftOut', { count: lowLeftOut })}</p>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common:actions.cancel', 'Cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmOpen(false);
+                void runAcceptApply();
+              }}
+            >
+              {t('concepts:enrich.review.confirm.accept', { count: selected.length })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

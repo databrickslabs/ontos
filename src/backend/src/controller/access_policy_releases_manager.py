@@ -1070,6 +1070,15 @@ class PolicyReleaseManager:
         try:
             with db.begin_nested():
                 return self.deliver(db, release_id, user, delivery_service)
+        except ProvisionOutOfDateError as e:
+            # Out of date never clears on a retry: discarded, so it stops holding one of the sweep's retry slots (#1193).
+            logger.warning("Sweep discarded out-of-date release %s: %s", release_id, e)
+            row = db.get(AccessPolicyReleaseDb, release_id)
+            if row is not None and row.status in DELIVERABLE_STATUSES:
+                row.status = R_DISCARDED
+                self._log_timeline(db, row, f"Discarded: {e}", user)
+                db.flush()
+            return None
         except Exception as e:
             logger.warning("Sweep could not deliver release %s: %s", release_id, e)
             return None

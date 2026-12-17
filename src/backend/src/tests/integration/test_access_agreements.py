@@ -1559,3 +1559,18 @@ def test_a_provision_refused_as_out_of_date_is_discarded(product, db_session: Se
     access_agreements._deliver_one(db_session, row.id, ADMIN, _delivery(FakeGrants()))
     assert row.status == R_DISCARDED
 
+
+def test_an_out_of_date_stuck_provision_is_discarded_so_it_frees_its_retry_slot(product, db_session: Session, monkeypatch):
+    """#1193 note: refused provisions that stay approved fill the sweep's retry slots oldest first and starve the
+    genuinely stuck ones. An out-of-date provision is discarded by the sweep too."""
+    from src.controller.access_policy_releases_manager import KIND_AGREEMENT, R_APPROVED, R_DISCARDED, ProvisionOutOfDateError
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    row = _open_revocation(db_session, rm, R_APPROVED, kind=KIND_AGREEMENT, created_ago=600)
+    row.source_policies = [{"id": agreement.id, "uid": agreement.uid}]
+    db_session.flush()
+    _refuse_every_delivery(monkeypatch, ProvisionOutOfDateError("This provision is out of date", 409))
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_DISCARDED

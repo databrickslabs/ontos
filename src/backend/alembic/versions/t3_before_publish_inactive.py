@@ -7,7 +7,7 @@ stored ``before_publish`` workflow that is active is switched off (an admin
 switches it on again to use it as a gate). Data only.
 
 Revision ID: t3_before_publish_inactive
-Revises: t3_odcs_v320_context
+Revises: s5_legacy_business_term
 Create Date: 2026-12-12 00:00:00.000000
 
 """
@@ -20,7 +20,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = 't3_before_publish_inactive'
-down_revision: Union[str, Sequence[str], None] = 't3_odcs_v320_context'
+down_revision: Union[str, Sequence[str], None] = 's5_legacy_business_term'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

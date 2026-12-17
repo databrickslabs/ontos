@@ -38,7 +38,7 @@ def _active(conn):
 def test_upgrade_switches_off_the_active_before_publish_workflows_only():
     module = _migration()
     assert module.revision == 't3_before_publish_inactive'
-    assert module.down_revision == 't3_odcs_v320_context'
+    assert module.down_revision == 's5_legacy_business_term'
     assert len(module.revision) <= 32
 
     engine = sa.create_engine('sqlite://')

@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Voltar para conceitos",
+    "breadcrumbTitle": "Conceito: {{label}}",
     "edit": "Editar",
     "delete": "Excluir",
     "notFound": "Conceito não encontrado",
@@ -465,7 +466,14 @@
   },
   "linkedConcepts": {
     "empty": "Nenhum conceito de negócio vinculado",
-    "removeAria": "Remover vínculo do conceito"
+    "removeAria": "Remover vínculo do conceito",
+    "kinds": {
+      "class": "Classe",
+      "term": "Termo",
+      "concept": "Conceito",
+      "individual": "Indivíduo",
+      "property": "Propriedade"
+    }
   },
   "ontologyGenerator": {
     "title": "Gerador de ontologias",

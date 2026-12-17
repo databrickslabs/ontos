@@ -888,6 +888,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 except SQLAlchemyError:
                     logger.debug("Could not batch-resolve owner team names", exc_info=True)
 
+            project_names: dict[str, str] = {}
+            project_ids = {p.project_id for p in products_db if p.project_id}
+            if project_ids:
+                from src.repositories.projects_repository import project_repo
+
+                try:
+                    with self._db.begin_nested():
+                        project_names = project_repo.get_names_by_ids(self._db, ids=project_ids)
+                except SQLAlchemyError:
+                    logger.debug("Could not batch-resolve project names", exc_info=True)
+
             products_with_tags = []
             for product_db in products_db:
                 product_with_tags = self._load_product_with_tags(
@@ -895,6 +906,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     preloaded_domains=domains_map.get(str(product_db.id), []),
                     preloaded_contracts=contracts_map,
                     preloaded_owner_team_names=owner_team_names,
+                    preloaded_project_names=project_names,
                 )
                 fid = getattr(product_db, "version_family_id", None) or product_db.id
                 # Only emit a count on the collapsed view; on the expanded
@@ -4061,6 +4073,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self, db_obj, db: Optional[Session] = None, preloaded_domains=None,
         preloaded_contracts: Optional[Dict[str, Any]] = None,
         preloaded_owner_team_names: Optional[Dict[str, str]] = None,
+        preloaded_project_names: dict[str, str] | None = None,
     ) -> DataProductApi:
         """Helper to load an ODPS data product with its associated tags.
 
@@ -4073,6 +4086,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
         ``preloaded_owner_team_names`` suppresses per-row team/member loads, including
         for missing teams when the supplied map is empty. None retains single reads.
+
+        ``preloaded_project_names`` likewise suppresses per-row project/team loads.
+        None retains single reads; an empty map leaves project names unset.
         """
         try:
             product_api = self._attach_domains(
@@ -4110,9 +4126,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             # Resolve project name
             if product_api.project_id:
                 try:
-                    from src.repositories.projects_repository import project_repo
-                    project = project_repo.get(self._db, id=product_api.project_id)
-                    product_api.project_name = project.name if project else None
+                    if preloaded_project_names is not None:
+                        product_api.project_name = preloaded_project_names.get(product_api.project_id)
+                    else:
+                        from src.repositories.projects_repository import project_repo
+                        project = project_repo.get(self._db, id=product_api.project_id)
+                        product_api.project_name = project.name if project else None
                 except Exception as e:
                     logger.debug(f"Could not resolve project: {e}")
 

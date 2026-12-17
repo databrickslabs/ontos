@@ -93,6 +93,28 @@ class BusinessOwnerRepository(CRUDBase[BusinessOwnerDb, BusinessOwnerCreate, Bus
             db.rollback()
             raise
 
+    def find_existing_active_group(
+        self, db: Session, *, object_type: str, object_id: str, group_id: str, role_id: UUID
+    ) -> Optional[BusinessOwnerDb]:
+        """Checks if the group (by its workspace id, #1795) already holds the role on the object."""
+        try:
+            return (
+                db.query(self.model)
+                .filter(
+                    self.model.object_type == object_type,
+                    self.model.object_id == object_id,
+                    self.model.principal_type == 'group',
+                    self.model.group_id == group_id,
+                    self.model.role_id == role_id,
+                    self.model.is_active.is_(True),
+                )
+                .first()
+            )
+        except SQLAlchemyError as e:
+            logger.error(f"Database error checking existing group ownership: {e}", exc_info=True)
+            db.rollback()
+            raise
+
     def get_multi_filtered(
         self, db: Session, *, skip: int = 0, limit: Optional[int] = None,
         object_type: Optional[str] = None, role_id: Optional[UUID] = None,

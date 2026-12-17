@@ -1334,7 +1334,8 @@ def _group_member_user_names(
 def _with_group_owner_members(
     db: Session, entity_type: str, entity_id: str, emails: List[str],
 ) -> List[str]:
-    """``emails`` plus the members of the owner team's groups (#1784), at any depth (#1789).
+    """``emails`` plus the members of the owner team's groups (#1784), at any depth (#1789),
+    and the direct members of the groups that are the entity's Business Owners (#1795).
 
     A group is not a user: the approval addressed to it would reach nobody, and
     ``resolve_owner_emails`` skips it. Its members are the owners instead.
@@ -1344,23 +1345,121 @@ def _with_group_owner_members(
     couldn't be read stays name-only and is tried again after the back-off.
     """
     from src.repositories.entity_owners_repository import (
+        resolve_owner_group_ids,
         resolve_owner_group_names,
         store_owner_group_ids,
     )
 
     group_names = resolve_owner_group_names(db, entity_type, entity_id)
-    if not group_names:
+    group_ids = resolve_owner_group_ids(db, entity_type, entity_id)
+    if not group_names and not group_ids:
         return list(emails)
     resolved: List[Any] = []
+    names = (
+        _group_member_user_names(group_names, on_resolved=resolved.append) if group_names else []
+    )
+    if resolved:
+        store_owner_group_ids(db, entity_type, entity_id, resolved)
+    if group_ids:
+        names = names + _group_member_user_names_by_id(group_ids)
+    return _with_members(emails, names)
+
+
+def _with_members(emails: List[str], user_names: List[str]) -> List[str]:
+    """``emails`` plus the ``user_names`` not among them (case-insensitive)."""
     merged = list(emails)
     seen = {email.lower() for email in merged}
-    for user_name in _group_member_user_names(group_names, on_resolved=resolved.append):
+    for user_name in user_names:
         if user_name.lower() not in seen:
             seen.add(user_name.lower())
             merged.append(user_name)
-    if resolved:
-        store_owner_group_ids(db, entity_type, entity_id, resolved)
     return merged
+
+
+# After a failed business-owner group lookup (#1795), the workspace isn't asked again
+# for this long
+_GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
+# The whole expansion (every group and member) gives up after this long
+_GROUP_LOOKUP_DEADLINE_SECONDS = 15.0
+# time.monotonic() until which business-owner group lookups are skipped
+_group_lookup_down_until = 0.0
+
+
+def _reset_group_lookup_backoff() -> None:
+    """Forget an earlier failed lookup (tests)."""
+    global _group_lookup_down_until
+    _group_lookup_down_until = 0.0
+
+
+def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
+    """Back off after a failed lookup; the groups add nobody (``[]``)."""
+    global _group_lookup_down_until
+    _group_lookup_down_until = time.monotonic() + _GROUP_LOOKUP_BACKOFF_SECONDS
+    logger.warning(
+        "Owner groups %s not expanded: %s (not asked again for %ss)",
+        group_names, reason, _GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
+    )
+    return []
+
+
+def _group_member_user_names_by_id(group_ids: List[str]) -> List[str]:
+    """User names of the direct members of the groups with these workspace ids (#1795).
+
+    A group owner is stored by its id (``owner_groups``), so it is read by that id,
+    whatever its name now. The failure rules of ``_group_member_user_names`` apply:
+    a group that can't be read adds nobody, and the lookup is skipped for the back-off
+    period after a failure. A group the workspace no longer has (deleted) adds nobody.
+    """
+    from databricks.sdk.errors import NotFound
+
+    from src.common.workspace_client import get_directory_lookup_client
+
+    started = time.monotonic()
+    if started < _group_lookup_down_until:
+        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_ids)
+        return []
+    try:
+        ws = get_directory_lookup_client()
+    except Exception:
+        return _group_lookup_failed('no workspace client', group_ids)
+    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
+    user_names: List[str] = []
+    for group_id in group_ids:
+        try:
+            group = ws.groups.get(group_id)
+        except NotFound:
+            logger.warning("Owner group %s was deleted in the workspace: it adds nobody", group_id)
+            continue
+        except Exception:
+            return _group_lookup_failed('the group lookup failed', group_ids)
+        for member in getattr(group, 'members', None) or []:
+            member_id = getattr(member, 'value', None)
+            if not member_id:
+                continue
+            if time.monotonic() > deadline:
+                return _group_lookup_failed('the lookup ran out of time', group_ids)
+            try:
+                user = ws.users.get(member_id)
+            except NotFound:
+                logger.warning("A member of an owner group was not found")
+                continue
+            except Exception:
+                return _group_lookup_failed('a member lookup failed', group_ids)
+            if user and user.user_name:
+                user_names.append(user.user_name)
+    return user_names
+
+
+def _with_domain_group_owner_members(
+    db: Session, entity_type: str, entity_id: str, emails: List[str],
+) -> List[str]:
+    """``emails`` plus the members of the group owners of the entity's domain (#1795)."""
+    from src.repositories.entity_owners_repository import resolve_domain_owner_group_ids
+
+    group_ids = resolve_domain_owner_group_ids(db, entity_type, entity_id)
+    if not group_ids:
+        return list(emails)
+    return _with_members(emails, _group_member_user_names_by_id(group_ids))
 
 
 # Approver tokens used by the default workflows that have no app role in a
@@ -1403,7 +1502,9 @@ def _owner_approvers(
 
     entity_type, entity_id = _underlying_entity(context)
     if role_name == 'DomainOwner':
-        emails = resolve_domain_owner_emails(db, entity_type, entity_id)
+        emails = _with_domain_group_owner_members(
+            db, entity_type, entity_id, resolve_domain_owner_emails(db, entity_type, entity_id),
+        )
     else:
         emails = _with_group_owner_members(
             db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
@@ -1641,7 +1742,12 @@ def _resolve_role_to_users(
             )
             return []
 
-        return [(o.user_email, str(br.id)) for o in owners]
+        # A group owner (#1795) gives its members: they are the holders of the role
+        out = [(o.user_email, str(br.id)) for o in owners if o.principal_type != 'group']
+        group_ids = [o.group_id for o in owners if o.principal_type == 'group' and o.group_id]
+        if group_ids:
+            out += [(name, str(br.id)) for name in _group_member_user_names_by_id(group_ids)]
+        return out
 
     # App role UUID (preferred new format)
     role_by_id = db.query(AppRoleDb).filter(AppRoleDb.id == role_spec).first()

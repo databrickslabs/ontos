@@ -103,7 +103,10 @@ export default function SchemaFormDialog(
       return
     }
 
-    const propsToUse = propertyEditorRef.current?.getPropertiesForSubmit?.() ?? properties
+    const fromEditor = propertyEditorRef.current?.getPropertiesForSubmit?.()
+    // null: the column being edited can't be saved (the editor said why)
+    if (fromEditor === null) return
+    const propsToUse = fromEditor ?? properties
     if (propsToUse.length === 0) {
       toast({ title: t('data-contracts:schema.toast.validationError', 'Validation Error'), description: t('data-contracts:schema.toast.columnRequired', 'At least one column is required'), variant: 'destructive' })
       return

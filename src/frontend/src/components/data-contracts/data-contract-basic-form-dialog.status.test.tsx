@@ -83,4 +83,31 @@ describe('DataContractBasicFormDialog — status', () => {
     // A single group: no group picker
     expect(screen.queryByRole('combobox', { name: 'Lifecycle' })).not.toBeInTheDocument();
   });
+
+  // Moved from the deleted wizard's tests: the stage a new contract starts in
+  // is the initial stage of its group, not `draft`
+  it('starts a new contract in the first stage of its group once the stages arrive',
+    async () => {
+    global.fetch = vi.fn((url: string) =>
+      Promise.resolve({
+        ok: true,
+        headers: new Headers({ 'Content-Type': 'application/json' }),
+        json: () => Promise.resolve(url.startsWith('/api/lifecycle-stage-groups') ? [{
+          id: 'g', name: 'Intake first', entity_type: 'data_contract',
+          is_default_for_type: true, transitions: [],
+          stages: ['intake', 'live'].map((key, order) => ({
+            key, label: key, category: order ? 'active' : 'draft', color: null, order,
+            is_initial: order === 0,
+          })),
+        }] : []),
+      } as Response),
+    ) as any;
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    renderWithProviders(
+      <DataContractBasicFormDialog isOpen={true} onOpenChange={vi.fn()} onSubmit={onSubmit} />,
+    );
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /Status/ }))
+      .toHaveTextContent('intake'));
+  });
 });

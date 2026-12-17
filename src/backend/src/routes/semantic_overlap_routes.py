@@ -60,7 +60,8 @@ def _manager(request: Request, db: DBSessionDep) -> SemanticOverlapManager:
 
 
 def _http_error(error: CodedValueError) -> HTTPException:
-    return HTTPException(status_code=_STATUS.get(type(error), 400), detail=str(error))
+    code = next((_STATUS[c] for c in type(error).__mro__ if c in _STATUS), 400)
+    return HTTPException(status_code=code, detail=str(error))
 
 
 def _failed(what: str, *args) -> HTTPException:

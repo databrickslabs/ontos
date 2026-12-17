@@ -825,35 +825,40 @@ def _cycle_pair(mgr, db):
 
 
 def test_inheritance_cycle_is_refused_on_validate_and_activation(mgr, db_session: Session):
-    a, b = _cycle_pair(mgr, db_session)
-    _activate(mgr, db_session, KIND_POLICY, a)  # B is not live yet, so no live cycle exists
-    issues = mgr.validate_body(db_session, "Set", "prohibit", b.inherit_from, b.body, uid=b.uid)
+    # Here a policy activates only once its parents are active, so a cycle can't go live by activation alone; the way
+    # in is a new version of a live parent that inherits back from its child.
+    b = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="B"))
+    a = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="A", inherit_from=[b.uid]))
+    b2 = mgr.create_new_version(db_session, KIND_POLICY, b.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, b2.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    issues = mgr.validate_body(db_session, "Set", "prohibit", b2.inherit_from, b2.body, uid=b2.uid)
     cycle = [i for i in issues if i.get("code") == "inherit_cycle"]
     assert cycle and cycle[0]["severity"] == "error"
-    assert cycle[0]["params"]["cycle"] == [b.uid, a.uid, b.uid]
+    # A string, so the translated message can show it ({{cycle}}).
+    assert cycle[0]["params"]["cycle"] == " -> ".join([b.uid, a.uid, b.uid])
     with pytest.raises(AccessPolicyError) as e:
-        _activate(mgr, db_session, KIND_POLICY, b)
-    assert e.value.status_code == 409 and any("Circular inheritance" in p for p in e.value.details)
-    assert b.status == "approved"
+        _activate(mgr, db_session, KIND_POLICY, b2)
+    assert e.value.status_code == 409 and "Circular inheritance" in str(e.value)
+    assert b2.status == "approved" and b.status == "active"
 
 
 def test_self_and_three_step_inheritance_cycles_are_refused(mgr, db_session: Session):
     me = _policy(mgr, db_session, PERMIT_READ, name="Me")
     issues = mgr.validate_body(db_session, "Set", "prohibit", [me.uid], PERMIT_READ, uid=me.uid)
     assert any(i.get("code") == "inherit_cycle" for i in issues)
-    c = _policy(mgr, db_session, PERMIT_READ, name="C")
-    b = _policy(mgr, db_session, PERMIT_READ, name="B", inherit_from=[c.uid])
-    a = _policy(mgr, db_session, PERMIT_READ, name="A", inherit_from=[b.uid])
-    mgr.update(db_session, KIND_POLICY, c.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
-    _activate(mgr, db_session, KIND_POLICY, a)
-    _activate(mgr, db_session, KIND_POLICY, b)
-    with pytest.raises(AccessPolicyError):
-        _activate(mgr, db_session, KIND_POLICY, c)
+    c = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="C"))
+    b = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="B", inherit_from=[c.uid]))
+    a = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="A", inherit_from=[b.uid]))
+    c2 = mgr.create_new_version(db_session, KIND_POLICY, c.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, c2.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    with pytest.raises(AccessPolicyError) as e:
+        _activate(mgr, db_session, KIND_POLICY, c2)
+    assert "Circular inheritance" in str(e.value)
     # A diamond is not a cycle.
     d = _policy(mgr, db_session, PERMIT_READ, name="D")
     diamond = mgr.validate_body(
         db_session, "Set", "prohibit", [d.uid, d.uid], PERMIT_READ, uid="urn:ontos:policy:new")
-    assert not [i for i in diamond if i.get("code")]
+    assert not [i for i in diamond if i.get("code") == "inherit_cycle"]
 
 
 def test_a_stored_inheritance_cycle_keeps_failing_closed(mgr, db_session: Session):

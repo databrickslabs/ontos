@@ -76,5 +76,13 @@
       "confirm": "Deprecieer",
       "target": "Welke metric view is het duplicaat?"
     }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Deze beslissing heeft een metric view-asset gedeprecieerd. Maak dat eerst ongedaan en heropen daarna de kandidaat.",
+    "overlap_reopen_has_side_effects_link_concept": "Deze beslissing heeft de maten aan een concept gekoppeld. Verwijder die koppelingen eerst en heropen daarna de kandidaat.",
+    "overlap_decision_failed": "De beslissing kon niet worden toegepast. Ze is niet opgeslagen.",
+    "overlap_decision_not_allowed": "De kandidaat heeft een status waarin deze beslissing niet is toegestaan.",
+    "overlap_decision_invalid": "Er ontbreekt vereiste informatie bij de beslissing.",
+    "overlap_candidate_not_found": "De kandidaat bestaat niet meer."
   }
 }

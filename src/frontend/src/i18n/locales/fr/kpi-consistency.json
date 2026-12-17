@@ -76,5 +76,13 @@
       "confirm": "Déprécier",
       "target": "Quelle metric view est le doublon ?"
     }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Cette décision a déprécié un actif metric view. Annulez d'abord la dépréciation, puis rouvrez le candidat.",
+    "overlap_reopen_has_side_effects_link_concept": "Cette décision a lié les mesures à un concept. Supprimez d'abord ces liens, puis rouvrez le candidat.",
+    "overlap_decision_failed": "La décision n'a pas pu être appliquée. Elle n'a pas été enregistrée.",
+    "overlap_decision_not_allowed": "Le candidat n'est pas dans un état qui permet cette décision.",
+    "overlap_decision_invalid": "Il manque des informations requises à la décision.",
+    "overlap_candidate_not_found": "Le candidat n'existe plus."
   }
 }

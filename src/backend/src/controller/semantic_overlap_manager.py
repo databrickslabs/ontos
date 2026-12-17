@@ -71,6 +71,18 @@ class DecisionNotAllowedError(CodedValueError):
     code = 'overlap_decision_not_allowed'
 
 
+class DecisionFailedError(CodedValueError):
+    """An unexpected failure while applying a decision (the details are in the log)."""
+
+    code = 'overlap_decision_failed'
+
+
+class ReopenHasSideEffectsError(DecisionNotAllowedError):
+    """Reopening would leave what a link or deprecate decision did in place."""
+
+    code = 'overlap_reopen_has_side_effects'
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -354,6 +366,13 @@ class SemanticOverlapManager:
             except CodedValueError as e:
                 result.errors.append(DecisionError(
                     candidate_id=str(candidate_id), code=e.code, message=str(e), params=e.params))
+            except Exception:
+                # The candidate's savepoint is rolled back; the others still count
+                logger.exception("Decision on KPI consistency candidate %s failed", candidate_id)
+                result.errors.append(DecisionError(
+                    candidate_id=str(candidate_id), code=DecisionFailedError.code,
+                    message='The decision could not be applied.',
+                ))
         self._db.commit()
         self._after_commit()
         return result
@@ -376,6 +395,15 @@ class SemanticOverlapManager:
             if row.status == STATUS_PENDING:
                 raise DecisionNotAllowedError('The candidate is already pending.',
                                               candidateId=str(row.id), status=row.status)
+            if row.decision_action in ('deprecate', 'link_concept'):
+                # The asset stays deprecated and the links stay: undo them first
+                raise ReopenHasSideEffectsError(
+                    'This decision changed an asset or links; undo that before reopening.',
+                    candidateId=str(row.id), action=row.decision_action,
+                    undo='remove_concept_links' if row.decision_action == 'link_concept'
+                    else 'undeprecate_asset',
+                    entityIds=[row.subject_a_id, row.subject_b_id],
+                )
             self._clear_decision(row)
             self._audit(row, 'reopen', decided_by, {})
             return

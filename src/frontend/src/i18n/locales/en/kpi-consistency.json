@@ -76,5 +76,13 @@
       "confirm": "Deprecate",
       "target": "Which metric view is the duplicate?"
     }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "This decision deprecated a metric view asset. Un-deprecate it first, then reopen the candidate.",
+    "overlap_reopen_has_side_effects_link_concept": "This decision linked the measures to a concept. Remove those concept links first, then reopen the candidate.",
+    "overlap_decision_failed": "The decision could not be applied. It was not saved.",
+    "overlap_decision_not_allowed": "The candidate is not in a state that allows this decision.",
+    "overlap_decision_invalid": "The decision is missing required information.",
+    "overlap_candidate_not_found": "The candidate no longer exists."
   }
 }

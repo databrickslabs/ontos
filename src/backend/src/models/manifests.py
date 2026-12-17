@@ -75,6 +75,11 @@ class ContentDrift(BaseModel):
     reason: Optional[str] = None
 
 
+class AssetDrift(BaseModel):
+    changed: Optional[bool] = None
+    assets: List[Dict[str, str]] = []
+
+
 class VerifyResult(BaseModel):
     manifest_hash: str
     product_id: str
@@ -88,4 +93,8 @@ class VerifyResult(BaseModel):
     chain_complete: str
     is_head: bool
     live: bool
+    # Live checks (``live=true``): None when not run
     content_drift: Optional[ContentDrift] = None
+    data_drift: Optional[AssetDrift] = None
+    schema_drift: Optional[AssetDrift] = None
+    unavailable_assets: List[Dict[str, str]] = []

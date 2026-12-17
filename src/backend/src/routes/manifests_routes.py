@@ -11,7 +11,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from src.common.api_errors import CodedValueError
 from src.common.authorization import PermissionChecker
 from src.common.config import Settings, get_settings
-from src.common.dependencies import AuditCurrentUserDep, AuditManagerDep, CurrentUserDep, DBSessionDep
+from src.common.dependencies import (
+    AuditCurrentUserDep,
+    AuditManagerDep,
+    CurrentUserDep,
+    DBSessionDep,
+)
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.common.manager_dependencies import (

@@ -23,6 +23,7 @@ from src.common import manifest_envelope as env
 from src.common.api_errors import CodedValueError
 from src.common.config import Settings
 from src.common.logging import get_logger
+from src.common.manifest_assets import UnityCatalogAssetDigester, compare_assets
 from src.common.manifest_builder import (
     ManifestBuilder,
     ManifestDefinition,
@@ -91,6 +92,7 @@ class ManifestsManager:
         workspace_client_factory: Any = None,
         key_provider: Optional[SigningKeyProvider] = None,
         repo: ManifestsRepository = manifests_repo,
+        asset_digester: Optional[UnityCatalogAssetDigester] = None,
     ):
         self._db = db
         self._settings = settings
@@ -99,6 +101,7 @@ class ManifestsManager:
         self._ws_factory = workspace_client_factory
         self._provider = key_provider
         self._repo = repo
+        self._digester = asset_digester or UnityCatalogAssetDigester(workspace_client_factory)
 
     # -------------------------------------------------------------- guards
 
@@ -277,13 +280,8 @@ class ManifestsManager:
         }
 
     def _asset_evidence(self, product: Any) -> List[Dict[str, Any]]:
-        """One entry per output port. Recorded by reference until the Unity Catalog digests
-        (the asset digest slice) fill them in."""
-        return [
-            {'port': port.name or '', 'asset_identifier': port.assetIdentifier or '',
-             'asset_type': port.assetType or '', 'verifiable': False, 'reason': 'not_evaluated'}
-            for port in (product.outputPorts or [])
-        ]
+        """One entry per output port: a Unity Catalog digest, or the port by reference."""
+        return self._digester.digest_ports(product.outputPorts)
 
     # ---------------------------------------------------------------- seal
 
@@ -441,8 +439,10 @@ class ManifestsManager:
         """Independent flags (ADR Decision 9) for a stored manifest.
 
         The key comes from this instance's key list, so ``trust_anchor`` is ``instance``:
-        same-instance authenticity only. ``live`` re-reads the product and reports which
-        sections of its definition differ from the sealed ones (``content_drift``)."""
+        same-instance authenticity only. ``verified`` is about the stored evidence (signature,
+        hashes, chain, key not revoked). ``live`` re-reads the product and Unity Catalog and
+        reports, beside it, ``content_drift`` (sections of the definition that differ),
+        ``data_drift`` (table recreated, new Delta version) and ``schema_drift``."""
         row = self.get_manifest(manifest_hash)
         envelope = row.envelope
         key_id = (envelope.get('signature') or {}).get('key_id', '')
@@ -463,14 +463,24 @@ class ManifestsManager:
             'is_head': bool(chain) and chain[-1].manifest_hash == manifest_hash,
             'live': live,
             'content_drift': None,
+            'data_drift': None,
+            'schema_drift': None,
+            'unavailable_assets': [],
         }
         if live:
             result['content_drift'] = self._content_drift(row)
+            drift = compare_assets(
+                row.envelope['content']['evidence']['assets'],
+                lambda was: self._digester.digest(
+                    was['port'], was['asset_type'], was['asset_identifier']))
+            result['data_drift'] = drift['data_drift']
+            result['schema_drift'] = drift['schema_drift']
+            result['unavailable_assets'] = drift['unavailable']
+        # Whether the stored evidence is sound; the drift flags are reported beside it
         result['verified'] = (
             result['signature_valid'] and result['manifest_hash_valid']
             and result['content_hash_valid'] and result['chain_valid']
-            and result['key_status'] != 'revoked'
-            and not (result['content_drift'] or {}).get('modified', False))
+            and result['key_status'] != 'revoked')
         return result
 
     @staticmethod

@@ -252,6 +252,10 @@ def _is_revocation(row: AccessPolicyReleaseDb) -> bool:
     return not ch.get("add") and bool(ch.get("remove") or ch.get("untrack") or ch.get("update"))
 
 
+class ProvisionOutOfDateError(AccessPolicyError):
+    """A provision whose grants changed since it was prepared: it can't clear, so it is discarded, not retried."""
+
+
 class PolicyReleaseManager:
     def __init__(self, policies: Optional[AccessPoliciesManager] = None):
         self.policies = policies or AccessPoliciesManager()
@@ -608,9 +612,9 @@ class PolicyReleaseManager:
         for d in (ch.get("add") or []) + (ch.get("update") or []):
             g = uc.UCGrant.from_dict(d)
             if justified.get(g.key) != (g.expires_at or ""):
-                raise AccessPolicyError("This provision is out of date: a grant it holds changed since it was prepared "
-                                        "(a prohibition, an expired dateTime or a new expiry). Discard it and create a "
-                                        "new release", 409, code="provision_out_of_date", params={})
+                raise ProvisionOutOfDateError("This provision is out of date: a grant it holds changed since it was prepared "
+                                              "(a prohibition, an expired dateTime or a new expiry). Discard it and create a "
+                                              "new release", 409, code="provision_out_of_date", params={})
 
     def _refuse_if_out_of_date(self, db: Session, row: AccessPolicyReleaseDb,
                                resolve_object_kind: Optional[uc.ObjectKindResolver] = None) -> None:
@@ -787,7 +791,9 @@ class PolicyReleaseManager:
             try:
                 chosen = [DeliveryMode(m) for m in modes]
             except ValueError as e:
-                raise AccessPolicyError(str(e), 400, code="unknown_delivery_modes", params={"modes": ", ".join(modes)}) from e
+                logger.warning("Refused delivery modes %s: %s", modes, e)  # the enum's text stays server-side (#1247)
+                raise AccessPolicyError("Unknown delivery mode", 400, code="unknown_delivery_modes",
+                                        params={"modes": ", ".join(modes)}) from e
             not_enabled = [m.value for m in chosen if m not in active]
             if not_enabled:
                 raise AccessPolicyError(f"Delivery mode(s) not enabled in Settings: {', '.join(not_enabled)}", 400,
@@ -1107,7 +1113,7 @@ class PolicyReleaseManager:
                 db.flush()
             return row
 
-    def _orphaned_grants(self, db: Session, target: str) -> List[AccessGrantLedgerDb]:
+    def _orphaned_grants(self, db: Session, target: str, delivery_service: Any = None) -> List[AccessGrantLedgerDb]:
         """Ledger grants that only retired Agreements justify, that no live policy wants and that no open revocation
         covers: what a lost revocation task (or a crash) left behind (#1193 review). A grant a policy also wants is left
         alone: the fresh compile decides that, and a grant the ledger can't tie to a live source is only ever revoked
@@ -1120,18 +1126,26 @@ class PolicyReleaseManager:
                       if r.sources and all(s.get("policy_uid") in retired for s in r.sources)]
         if not candidates:
             return []
+        from src.controller.access_agreements import object_kind_resolver
         resolved = self.resolve(db, target, include_deprecated=True)
-        wanted = {_settled(resolved, uc.UCGrant.from_dict(d)).key
-                  for d in self.compile(db, target, include_deprecated=True)["plan"]["grants"]}
+        # Without the resolver a volume is keyed as a table here, never matches its ledger row, and gets revoked.
+        wanted = {_settled(resolved, uc.UCGrant.from_dict(d)).key for d in self.compile(
+            db, target, include_deprecated=True,
+            resolve_object_kind=object_kind_resolver(db, delivery_service))["plan"]["grants"]}
         return [r for r in candidates if _settled(resolved, _ledger_grant(r)).key not in wanted]
 
-    def _due_revocations(self, db: Session, target: str, now: datetime) -> List[AccessGrantLedgerDb]:
+    def _due_revocations(self, db: Session, target: str, now: datetime,
+                         delivery_service: Any = None) -> List[AccessGrantLedgerDb]:
         """Ledger grants to revoke: expired ones, and the orphans of ended Agreements (each grant once)."""
         resolved = self.resolve(db, target, include_deprecated=True)
         due = self.expired_grants(db, target, now)
         seen = {_settled(resolved, _ledger_grant(r)).key for r in due}
-        return due + [r for r in self._orphaned_grants(db, target)
-                      if _settled(resolved, _ledger_grant(r)).key not in seen]
+        try:
+            orphans = self._orphaned_grants(db, target, delivery_service)
+        except Exception:  # #1193 review: a failing orphan check must never skip the expiry revocations
+            logger.exception("Orphan check failed for target %s: skipping its orphans, expired grants still ship", target)
+            orphans = []
+        return due + [r for r in orphans if _settled(resolved, _ledger_grant(r)).key not in seen]
 
     def revoke_expired(self, db: Session, target: str, user: Optional[str], delivery_service: Any,
                        now: Optional[datetime] = None) -> Optional[AccessPolicyReleaseDb]:
@@ -1163,7 +1177,7 @@ class PolicyReleaseManager:
         # An Agreement whose grant ended but whose retirement failed is retired first: its grants are orphans below.
         from src.controller.access_agreements import retire_ended_agreements
         retire_ended_agreements(db, user)
-        due = self._due_revocations(db, target, now)
+        due = self._due_revocations(db, target, now, delivery_service)
         if not (retries or stuck or due):
             return None
         # Validate delivery before writing anything, so a misconfiguration leaves no orphaned release.
@@ -1173,7 +1187,7 @@ class PolicyReleaseManager:
             last = self._attempt(db, r.id, user, delivery_service) or last
         for r in stuck:
             last = self._recover_provision(db, r, user, delivery_service) or last
-        due = self._due_revocations(db, target, now)
+        due = self._due_revocations(db, target, now, delivery_service)
         if not due:
             return last
         # Grants already in a delivered revocation awaiting confirmation aren't shipped twice,
@@ -1208,6 +1222,15 @@ class PolicyReleaseManager:
         try:
             with db.begin_nested():
                 return self.deliver(db, release_id, user, delivery_service)
+        except ProvisionOutOfDateError as e:
+            # Out of date never clears on a retry: discarded, so it stops holding one of the sweep's retry slots (#1193).
+            logger.warning("Sweep discarded out-of-date release %s: %s", release_id, e)
+            row = db.get(AccessPolicyReleaseDb, release_id)
+            if row is not None and row.status in DELIVERABLE_STATUSES:
+                row.status = R_DISCARDED
+                self._log_timeline(db, row, f"Discarded: {e}", user)
+                db.flush()
+            return None
         except Exception as e:
             logger.warning("Sweep could not deliver release %s: %s", release_id, e)
             return None
@@ -1323,7 +1346,10 @@ class PolicyReleaseManager:
         if pt.CAP_READ_GRANTS not in resolved.adapter.capabilities or reader is None:
             raise AccessPolicyError(f"Live grants can't be read from {resolved.adapter.label} yet", 409,
                                     code="live_grants_unreadable", params={"system": resolved.adapter.label})
-        managed = [_ledger_grant(r) for r in self.active_ledger(db, target) if r.securable_type != uc.ABAC_POLICY]
+        ledger = self.active_ledger(db, target)
+        managed = [_ledger_grant(r) for r in ledger if r.securable_type != uc.ABAC_POLICY]
+        # ABAC rows aren't read back, so they are unchecked: never reported as in sync (#1247 review).
+        unchecked = len(ledger) - len(managed)
         securables = sorted({(g.securable_type, g.securable_name) for g in managed})
         live: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
         errors: List[str] = []
@@ -1338,16 +1364,17 @@ class PolicyReleaseManager:
         unmanaged = [u for u in diff["unmanaged"] if (u["securable_type"], u["securable_name"]) in leaves]
         truncated = len(securables) > max_securables
         report = {"missing": diff["missing"], "unmanaged": unmanaged, "securables_checked": len(live),
-                  "securables_tracked": len(securables), "truncated": truncated, "errors": errors[:50]}
+                  "securables_tracked": len(securables), "truncated": truncated, "errors": errors[:50],
+                  "unchecked": unchecked}
         report["fingerprint"] = hashlib.sha256(json.dumps(
             [diff["missing"], unmanaged], sort_keys=True).encode()).hexdigest()
         counts = {"missing": len(diff["missing"]), "unmanaged": len(unmanaged), "tracked": len(managed),
-                  "errors": len(errors)}
+                  "errors": len(errors), "unchecked": unchecked}
         if errors and not live:
             status = "error"
         elif counts["missing"] or counts["unmanaged"]:
             status = "drift"
-        elif errors or truncated:
+        elif errors or truncated or unchecked:
             status = "partial"
         else:
             status = "in_sync"

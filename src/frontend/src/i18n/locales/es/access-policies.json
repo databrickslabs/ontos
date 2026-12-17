@@ -486,7 +486,7 @@
     "cron_unsupported": "'{{expr}}' no es una expresión cron admitida ({{reason}})",
     "delete_status": "Solo se pueden eliminar las versiones en borrador o retiradas (esta está {{status}}).",
     "deliver_status": "Solo se pueden entregar los releases aprobados, entregados o fallidos; este está {{status}}",
-    "delivery_failed": "La entrega ha fallado: {{reason}}",
+    "delivery_failed": "No se pudo entregar el release: revise su destino y sus modos de entrega",
     "delivery_not_configured": "El servicio de entrega no está configurado",
     "denied_by_prohibition": "{{principal}} {{action}} {{securable}} eliminado por {{rule}}",
     "direct_unsupported": "Los destinos de {{system}} no admiten entrega directa; usa Indirecto o Manual",
@@ -610,7 +610,12 @@
     "system_disabled": "Los destinos de {{system}} son experimentales y están desactivados: un administrador debe habilitarlos para usarlos",
     "target_disabled": "Los destinos de {{system}} son experimentales y están desactivados; no compilados: {{refs}}",
     "user_name_collision": "Varios principales se convierten en el usuario de Snowflake {{user}}: {{principals}}",
-    "wildcard_target": "{{rule}}: {{target}} — los comodines no se admiten; nombra cada objeto"
+    "wildcard_target": "{{rule}}: {{target}} — los comodines no se admiten; nombra cada objeto",
+    "malformed_assignee": "{{rule}}: '{{principal}}' no nombra ningún principal — indique el usuario o el grupo",
+    "malformed_target": "{{rule}}: '{{target}}' no nombra ningún objeto protegible — indique cada parte completa",
+    "connection_key_refused": "Los destinos de {{system}} no admiten la(s) configuración(es) de conexión {{keys}} (permitidas: {{allowed}}; los secretos van en la configuración de la app)",
+    "target_switch_tracked": "El destino '{{key}}' aún registra concesiones en {{system}}: una nueva versión no puede cambiar el sistema ni la clave mientras estén registradas (revóquelas primero)",
+    "blank_name_ref": "{{kind}} '{{ref}}' no nombra nada — indique cada parte completa"
   },
   "profile": {
     "actions": {

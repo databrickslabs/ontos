@@ -486,7 +486,7 @@
     "cron_unsupported": "'{{expr}}' is geen ondersteunde cron-expressie ({{reason}})",
     "delete_status": "Alleen concept- of buiten gebruik gestelde versies kunnen worden verwijderd (deze is {{status}}).",
     "deliver_status": "Alleen goedgekeurde, geleverde of mislukte releases kunnen worden geleverd; deze is {{status}}",
-    "delivery_failed": "Levering mislukt: {{reason}}",
+    "delivery_failed": "De release kon niet worden geleverd: controleer het doel en de leveringsmodi",
     "delivery_not_configured": "De leveringsservice is niet geconfigureerd",
     "denied_by_prohibition": "{{principal}} {{action}} {{securable}} is verwijderd door {{rule}}",
     "direct_unsupported": "{{system}}-doelen kunnen niet direct worden geleverd — gebruik Indirect of Handmatig",
@@ -610,7 +610,12 @@
     "system_disabled": "{{system}}-targets zijn experimenteel en uitgeschakeld: een beheerder moet ze inschakelen om ze te gebruiken",
     "target_disabled": "{{system}}-targets zijn experimenteel en uitgeschakeld; niet gecompileerd: {{refs}}",
     "user_name_collision": "Meerdere principals worden de Snowflake-gebruiker {{user}}: {{principals}}",
-    "wildcard_target": "{{rule}}: {{target}} — wildcards worden niet ondersteund; noem elk object afzonderlijk"
+    "wildcard_target": "{{rule}}: {{target}} — wildcards worden niet ondersteund; noem elk object afzonderlijk",
+    "malformed_assignee": "{{rule}}: '{{principal}}' noemt geen principal — noem de gebruiker of groep",
+    "malformed_target": "{{rule}}: '{{target}}' noemt geen securable — noem elk deel volledig",
+    "connection_key_refused": "{{system}}-doelen accepteren de verbindingsinstelling(en) {{keys}} niet (toegestaan: {{allowed}}; geheimen horen in de app-configuratie)",
+    "target_switch_tracked": "Doel '{{key}}' houdt nog toekenningen bij onder {{system}} — een nieuwe versie kan het systeem of de sleutel niet wijzigen zolang ze worden bijgehouden (trek ze eerst in)",
+    "blank_name_ref": "{{kind}} '{{ref}}' noemt niets — noem elk deel volledig"
   },
   "profile": {
     "actions": {

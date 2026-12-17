@@ -30,7 +30,8 @@ NAME and grants it to the new one. The runbook names the ``SHOW USERS`` check fo
 grants to or revokes from.
 
 No Direct delivery: there's no Snowflake connection in Ontos yet, so releases ship
-Indirect (Git, for the customer's CI) or Manual (runbook).
+Indirect (Git, for the customer's CI) or Manual (runbook). The runbook needs a warehouse:
+whoever runs it needs USAGE on that warehouse, besides the grant privileges on the scopes.
 """
 from __future__ import annotations
 
@@ -140,6 +141,7 @@ class SnowflakeAdapter(TargetAdapter):
     asset_prefix = odrl.SNOWFLAKE_PREFIX
     capabilities = frozenset()  # no Direct apply / live read / ABAC yet
     implied_privileges = ("USAGE",)
+    connection_keys = frozenset({"user_names", "user_name_case", "views"})
 
     def scope_name(self, grant: uc.UCGrant) -> Optional[str]:
         # A membership in this target's own derived role belongs to this target.
@@ -252,7 +254,7 @@ class SnowflakeAdapter(TargetAdapter):
                        "(Snowflake applies only the schema-level ones there)", params={"count": copied})
 
     def validate_connection(self, connection: Dict[str, Any]) -> List[str]:
-        problems = []
+        problems = super().validate_connection(connection)
         names = connection.get("user_names")
         if names is not None and not (isinstance(names, dict) and all(
                 isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in names.items())):

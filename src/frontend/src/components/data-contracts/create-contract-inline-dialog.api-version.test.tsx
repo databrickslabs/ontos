@@ -38,7 +38,12 @@ describe('CreateContractInlineDialog', () => {
 
   beforeEach(() => {
     fetchMock.mockClear()
-    vi.stubGlobal('fetch', fetchMock)
+    // The lifecycle group reads of the status picker answer no groups; fetchMock sees the rest
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (
+      String(url).startsWith('/api/lifecycle')
+        ? Promise.resolve(new Response('[]', { status: 200 }))
+        : (fetchMock as unknown as typeof fetch)(url, init)
+    ))
   })
 
   afterEach(() => {
@@ -55,6 +60,6 @@ describe('CreateContractInlineDialog', () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('c-1'))
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('/api/data-contracts')
-    expect(JSON.parse(init.body as string).apiVersion).toBe('v3.1.0')
+    expect(JSON.parse(init.body as string).apiVersion).toBe('v3.2.0')
   })
 })

@@ -64,6 +64,11 @@ PART_OF: Set[Tuple[str, str]] = {
     ('data_contract_schema_objects', 'contract_id'),
     ('data_contract_comments', 'contract_id'),
     ('data_contract_team_metadata', 'contract_id'),
+    # ODCS v3.2.0 context: of a contract or a schema object, with its statements
+    ('data_contract_contexts', 'contract_id'),
+    ('data_contract_contexts', 'schema_object_id'),
+    ('data_contract_context_verified_statements', 'context_id'),
+    ('data_contract_context_constraints', 'context_id'),
     ('data_contract_validation_runs', 'contract_id'),
     ('data_contract_validation_results', 'run_id'),
     ('data_quality_check_runs', 'contract_id'),

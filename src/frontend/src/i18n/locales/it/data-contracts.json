@@ -396,7 +396,8 @@
     },
     "panels": {
       "importedContacts": "Contatti Importati",
-      "relatedEntities": "Entità Correlate"
+      "relatedEntities": "Entità Correlate",
+      "ratings": "Valutazioni e recensioni"
     },
     "common": {
       "yes": "Sì",
@@ -1027,7 +1028,8 @@
     },
     "toast": {
       "validationError": "Errore di Validazione",
-      "columnNameRequired": "Il nome della colonna è obbligatorio"
+      "columnNameRequired": "Il nome della colonna è obbligatorio",
+      "vectorDimensionsRequired": "Una colonna vettoriale richiede le sue dimensioni: un numero intero maggiore di 0"
     },
     "empty": "Nessuna colonna ancora aggiunta. Aggiungi almeno una colonna sopra.",
     "emptyReadOnly": "Nessuna colonna definita."
@@ -1284,7 +1286,8 @@
     "contractSuffix": " , contratto {{id}}",
     "working": "Elaborazione…",
     "errors": {
-      "createFailed": "Impossibile creare"
+      "createFailed": "Impossibile creare",
+      "bootstrapFailed": "Impossibile caricare il catalogo e lo schema predefiniti"
     }
   },
   "versioning": {
@@ -1408,7 +1411,11 @@
     "summaryPlaceholder": "Descrivi cosa è cambiato in questa versione...",
     "summaryHint": "Questo riepilogo aiuterà il tuo team a capire cosa è cambiato.",
     "committing": "Applicazione...",
-    "commitVersionButton": "Applica Versione {{version}}"
+    "commitVersionButton": "Applica Versione {{version}}",
+    "errors": {
+      "newVersionRequired": "È necessaria una versione per confermare la bozza.",
+      "changeSummaryRequired": "È necessario un riepilogo delle modifiche per confermare la bozza."
+    }
   },
   "diff": {
     "analyzeError": "Impossibile analizzare le modifiche del contratto",
@@ -1631,5 +1638,57 @@
     "currentDeliverables": "Deliverable attuali: {{total}} ({{available}} disponibili per il collegamento)",
     "linking": "Collegamento...",
     "linkButton": "Collega al Prodotto"
+  },
+  "context": {
+    "title": "Contesto — Indicazioni per IA / semantiche",
+    "hint": "Contesto ODCS v3.2.0: istruzioni, domande e risposte verificate e vincoli per LLM e strumenti di BI.",
+    "instructions": "Istruzioni",
+    "instructionsPlaceholder": "Indicazioni per consumatori / agenti IA che usano questo contratto...",
+    "verifiedStatements": "Affermazioni verificate (domande e risposte)",
+    "addVerifiedStatement": "Aggiungi un'affermazione verificata",
+    "question": "Domanda",
+    "answer": "Risposta",
+    "constraints": "Vincoli",
+    "constraint": "Vincolo",
+    "addConstraint": "Aggiungi un vincolo",
+    "constraintPlaceholder": "ad es. Non unire con marketing_events",
+    "add": "Aggiungi",
+    "remove": "Rimuovi"
+  },
+  "upgradeDialog": {
+    "title": "Aggiorna la versione ODCS",
+    "description": "Crea una nuova versione bozza di <name>{{name}}</name> su uno standard ODCS più recente. La bozza segue il consueto processo di revisione; il contratto esistente non cambia.",
+    "current": "Attuale",
+    "target": "Destinazione",
+    "unknown": "sconosciuta",
+    "upToDateTitle": "Già aggiornato",
+    "upToDate": "Questo contratto usa già l'ultima versione ODCS supportata.",
+    "targetLabel": "Versione ODCS di destinazione",
+    "selectVersion": "Seleziona versione",
+    "latest": "{{version}} (più recente)",
+    "bumpLabel": "Incremento di versione",
+    "bump": {
+      "major": "Major",
+      "minor": "Minor",
+      "patch": "Patch"
+    },
+    "summaryLabel": "Riepilogo delle modifiche (facoltativo)",
+    "summaryPlaceholder": "Aggiornamento a ODCS {{version}}...",
+    "errorTitle": "Errore",
+    "cancel": "Annulla",
+    "submit": "Crea bozza aggiornata",
+    "submitting": "Aggiornamento...",
+    "successTitle": "Contratto aggiornato",
+    "successDescription": "Creata una nuova bozza ({{version}}) su ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "Impossibile aggiornare il contratto.",
+      "contract_not_found": "Il contratto non esiste più.",
+      "odcs_version_unsupported": "Ontos non supporta ODCS {{targetVersion}} (supportate: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} non è più recente della versione {{currentVersion}} del contratto (destinazioni possibili: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Seleziona una versione ODCS di destinazione.",
+      "odcs_upgrade_invalid": "Non è stato creato nulla: il contratto aggiornato non sarebbe un documento ODCS {{targetVersion}} valido ({{count}} errori). Primo: {{firstError}}",
+      "invalid_version_format": "La nuova versione {{version}} deve avere la forma X.Y.Z.",
+      "odcs_upgrade_version_taken": "La versione {{version}} esiste già per questo contratto."
+    }
   }
 }

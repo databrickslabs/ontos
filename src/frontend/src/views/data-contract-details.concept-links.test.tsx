@@ -11,7 +11,10 @@ import DataContractDetails from './data-contract-details';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
-  get: vi.fn(async () => ({ data: [] })),
+  // The lifecycle reads of the status badge answer nothing here
+  get: vi.fn(async (url?: string) => (
+    url?.startsWith('/api/lifecycle') ? { data: null, error: 'not found' } : { data: [] }
+  )),
   permissions: { hasPermission: () => true, getPermissionLevel: () => 'Admin', isLoading: false, availableRoles: [], appliedRoleId: null },
 }));
 

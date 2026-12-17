@@ -1186,7 +1186,10 @@ class PolicyReleaseManager:
         reader = resolved.adapter.grant_reader(grant_manager)
         if pt.CAP_READ_GRANTS not in resolved.adapter.capabilities or reader is None:
             raise AccessPolicyError(f"Live grants can't be read from {resolved.adapter.label} yet", 409)
-        managed = [_ledger_grant(r) for r in self.active_ledger(db, target) if r.securable_type != uc.ABAC_POLICY]
+        ledger = self.active_ledger(db, target)
+        managed = [_ledger_grant(r) for r in ledger if r.securable_type != uc.ABAC_POLICY]
+        # ABAC rows aren't read back, so they are unchecked: never reported as in sync (#1247 review).
+        unchecked = len(ledger) - len(managed)
         securables = sorted({(g.securable_type, g.securable_name) for g in managed})
         live: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
         errors: List[str] = []
@@ -1201,16 +1204,17 @@ class PolicyReleaseManager:
         unmanaged = [u for u in diff["unmanaged"] if (u["securable_type"], u["securable_name"]) in leaves]
         truncated = len(securables) > max_securables
         report = {"missing": diff["missing"], "unmanaged": unmanaged, "securables_checked": len(live),
-                  "securables_tracked": len(securables), "truncated": truncated, "errors": errors[:50]}
+                  "securables_tracked": len(securables), "truncated": truncated, "errors": errors[:50],
+                  "unchecked": unchecked}
         report["fingerprint"] = hashlib.sha256(json.dumps(
             [diff["missing"], unmanaged], sort_keys=True).encode()).hexdigest()
         counts = {"missing": len(diff["missing"]), "unmanaged": len(unmanaged), "tracked": len(managed),
-                  "errors": len(errors)}
+                  "errors": len(errors), "unchecked": unchecked}
         if errors and not live:
             status = "error"
         elif counts["missing"] or counts["unmanaged"]:
             status = "drift"
-        elif errors or truncated:
+        elif errors or truncated or unchecked:
             status = "partial"
         else:
             status = "in_sync"

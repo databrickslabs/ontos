@@ -605,3 +605,15 @@ def test_a_switched_off_target_creates_no_provision_release(policies, rm, db_ses
     assert db_session.query(AccessPolicyReleaseDb).filter(AccessPolicyReleaseDb.target == "sf-prod").count() == 0
     notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == str(policy.id)).all()]
     assert any("Provisioning not shipped" in n for n in notes)
+
+
+def test_abac_rows_are_unchecked_so_an_all_abac_ledger_is_never_in_sync(policies, rm, db_session: Session):
+    """#1247 review: drift skipped ABAC rows silently, so a ledger of only ABAC rows reported in_sync."""
+    from src.common import uc_policy_adapter as uc
+    from src.db_models.access_policies import AccessGrantLedgerDb
+    db_session.add(AccessGrantLedgerDb(target="uc", principal="ana@example.com", securable_type=uc.ABAC_POLICY,
+                                       securable_name="main.sales", privilege="MASK", implied=False, sources=[],
+                                       status="active", preexisting=False))
+    db_session.flush()
+    report = rm.reconcile(db_session, "uc", _Live(IN_SYNC), ADMIN)
+    assert report.status == "partial" and report.counts["unchecked"] == 1

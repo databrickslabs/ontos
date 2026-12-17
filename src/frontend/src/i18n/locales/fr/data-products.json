@@ -1031,7 +1031,10 @@
     "maturity_uc_table_unreadable": "La table {{tableName}} ne peut pas être lue depuis Unity Catalog, ses champs sont donc manquants.",
     "maturity_uc_table_read_failed": "La table {{tableName}} n'a pas pu être lue depuis Unity Catalog, ses champs sont donc absents.",
     "maturity_gate_error": "Le gate {{gateName}} n'a pas pu être évalué. Les détails figurent dans le journal du serveur.",
-    "maturity_level_partial": "Le niveau ne compte que les contrôles qui n'ont pas besoin de la table {{tableName}} ; l'actif peut atteindre un niveau plus élevé."
+    "maturity_level_partial": "Le niveau ne compte que les contrôles qui n'ont pas besoin de la table {{tableName}} ; l'actif peut atteindre un niveau plus élevé.",
+    "maturity_uc_data_disabled": "Les tags, les tags de colonnes et le lignage de la table {{tableName}} ne sont pas lus pour les gates de maturité sur ce déploiement, donc le gate n'est pas évalué.",
+    "maturity_uc_data_no_warehouse": "Aucun SQL warehouse n'est configuré, donc les tags et le lignage de la table {{tableName}} ne peuvent pas être lus pour le gate.",
+    "maturity_uc_data_unavailable": "Les tags et le lignage de la table {{tableName}} n'ont pas pu être lus depuis Unity Catalog, donc le gate n'est pas évalué."
   },
   "maturityResult": {
     "notStored": "Calculé maintenant et non enregistré : l'historique montre les évaluations enregistrées. Réévaluez pour enregistrer ce résultat.",

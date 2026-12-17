@@ -20,6 +20,7 @@ class DataProductFileModel(FileModel[DataProductDb]):
     
     ENTITY_TYPE = "DataProduct"
     SUBDIRECTORY = "products"
+    LIFECYCLE_ENTITY_TYPE = "data_product"
     ONE_FILE_PER_RECORD = True
     
     @classmethod

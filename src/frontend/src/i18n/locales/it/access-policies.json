@@ -531,6 +531,8 @@
     "prohibition_scheduled": "{{rule}} entra in vigore alle {{at}} — le autorizzazioni sovrapposte scadono in quel momento",
     "prohibition_unconditional": "{{rule}}: i suoi vincoli non possono essere applicati staticamente — applicata senza condizioni",
     "prohibition_unenforceable": "{{rule}} si sovrappone solo in parte all'autorizzazione {{grant}} ({{principal}} {{action}} su {{securable}}; sovrapposizione: {{overlap}}), e {{prohibited}} può appartenere a quel pubblico. La piattaforma non ha DENY, quindi il divieto non può essere applicato alla sovrapposizione. Per risolvere: (1) rendere disgiunti i pubblici: togliere {{prohibited}} dal pubblico dell'autorizzazione o dai gruppi che lo contengono; (2) restringere il divieto ai principal che l'autorizzazione non raggiunge; (3) se {{prohibited}} deve mantenere l'accesso, eliminare il divieto.",
+    "provision_compile_error": "Questo provisioning non può essere distribuito: le sue policy ora compilano con errori. Scartalo e crea un nuovo rilascio",
+    "provision_out_of_date": "Questo provisioning non è aggiornato: un permesso che contiene è cambiato dalla preparazione (un divieto, una dateTime scaduta o una nuova scadenza). Scartalo e crea un nuovo rilascio",
     "recompile_draft_only": "Solo i rilasci di policy in bozza possono essere ricompilati",
     "shacl_validation_failed": "La policy non ha potuto essere validata con le forme SHACL",
     "ref_not_active": "{{ref}} non ha una versione attiva",

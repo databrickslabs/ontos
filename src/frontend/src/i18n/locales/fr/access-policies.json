@@ -531,6 +531,8 @@
     "prohibition_scheduled": "{{rule}} prend effet le {{at}} — les octrois qui se chevauchent expirent alors",
     "prohibition_unconditional": "{{rule}} : ses contraintes ne peuvent pas être appliquées statiquement — appliqué sans condition",
     "prohibition_unenforceable": "{{rule}} ne chevauche que partiellement la permission {{grant}} ({{principal}} {{action}} sur {{securable}} ; chevauchement : {{overlap}}), et {{prohibited}} peut appartenir à cette audience. La plateforme n'a pas de DENY, donc l'interdiction ne peut pas être appliquée sur le chevauchement. Pour résoudre : (1) rendre les audiences disjointes : retirer {{prohibited}} de l'audience de la permission ou des groupes qui la contiennent ; (2) restreindre l'interdiction aux principals que la permission n'atteint pas ; (3) si {{prohibited}} doit garder l'accès, supprimer l'interdiction.",
+    "provision_compile_error": "Cette provision ne peut pas être livrée : ses politiques se compilent désormais avec des erreurs. Rejetez-la et créez une nouvelle release",
+    "provision_out_of_date": "Cette provision est obsolète : un droit qu'elle contient a changé depuis sa préparation (une interdiction, une dateTime échue ou une nouvelle échéance). Rejetez-la et créez une nouvelle release",
     "recompile_draft_only": "Seules les releases de politique en brouillon peuvent être recompilées",
     "shacl_validation_failed": "La politique n'a pas pu être validée par rapport aux formes SHACL",
     "ref_not_active": "{{ref}} n'a aucune version active",

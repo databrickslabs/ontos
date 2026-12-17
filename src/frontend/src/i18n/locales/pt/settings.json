@@ -261,6 +261,8 @@
       "newFile": "Novo arquivo",
       "noChanges": "Nenhuma alteração pendente",
       "noDiff": "Nenhum diff disponível",
+      "orphaned": "Órfão",
+      "orphanedHint": "Nenhum registro tem mais este arquivo: Sincronizar tudo o excluiu",
       "title": "Alterações pendentes"
     },
     "errorTitle": "Erro",
@@ -270,6 +272,10 @@
       "cloneSuccess": "Repositório clonado com sucesso",
       "pullError": "Falha ao baixar as alterações",
       "pullSuccess": "Repositório atualizado",
+      "syncSuccess": "Sincronização concluída",
+      "syncPartial": "Sincronização concluída com erros",
+      "syncSummary": "{{written}} gravados, {{unchanged}} inalterados, {{deleted}} órfãos excluídos, {{errors}} com falha",
+      "syncError": "Falha ao sincronizar",
       "pushError": "Falha ao enviar as alterações",
       "pushSuccess": "Alterações enviadas com sucesso",
       "saveError": "Falha ao salvar as configurações do Git",
@@ -278,6 +284,18 @@
     },
     "pendingChanges": "Alterações pendentes",
     "pullButton": "Pull",
+    "syncAllButton": "Sincronizar tudo",
+    "syncAllHint": "Gravar todos os registros de governança na cópia de trabalho e excluir os arquivos órfãos",
+    "syncItems": {
+      "git_sync_read_failed": "Não foi possível ler os registros de {{entity_type}}; os arquivos em {{file}}/ ficam como estão.",
+      "git_sync_serialize_failed": "Não foi possível converter {{entity_type}} {{entity_id}} em YAML; o arquivo em {{file}}/ fica como está.",
+      "delivery_git_filename_taken": "{{file}} já é usado por outro registro ou por um arquivo que o aplicativo não gravou; {{entity_type}} {{entity_id}} não foi gravado.",
+      "delivery_git_write_failed": "Não foi possível gravar {{file}} ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Não foi possível excluir o arquivo órfão {{file}}.",
+      "git_sync_unknown_files_left": "{{count}} arquivo(s) sem registro não foram gravados pelo aplicativo e ficam como estão: {{files}}",
+      "git_sync_no_records_files_kept": "Nenhum registro de {{entity_type}} foi encontrado; os arquivos ficam como estão.",
+      "more": "…e mais {{count}}"
+    },
     "pushButton": "Push",
     "repoStatus": "Status do repositório",
     "saveButton": "Salvar configurações",
@@ -296,9 +314,12 @@
     "errors": {
       "git_volume_invalid": "A configuração de volume \"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume com o catálogo e o schema definidos nas configurações gerais.",
       "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
+      "git_sync_in_progress": "Já há uma sincronização em andamento. Aguarde a conclusão e tente novamente.",
+      "git_sync_unavailable": "Clone o repositório Git antes de sincronizar.",
       "git_push_conflict": "O branch remoto {{branch}} tem alterações que entram em conflito com as alterações locais em {{files}}. Nada foi enviado e as alterações continuam pendentes. Resolva o conflito no repositório remoto e envie novamente.",
       "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo.",
-      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente."
+      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente.",
+      "git_sync_failed": "Sincronizar tudo falhou. Nada foi enviado para commit; verifique os logs do aplicativo e tente novamente."
     },
     "removeTokenButton": "Remover token salvo"
   },
@@ -979,6 +1000,15 @@
     "selectOption": "Selecione uma opção",
     "noParameters": "Nenhum parâmetro configurável para este fluxo de trabalho.",
     "saveButton": "Salvar configuração",
+    "noTeam": "Nenhuma equipe",
+    "teamsUnavailable": "Não foi possível carregar as equipes",
+    "unknownTeam": "Equipe desconhecida ({{teamId}})",
+    "errors": {
+      "teamNotFound": "A equipe {{teamId}} não existe. Escolha uma equipe existente ou nenhuma equipe."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvo, mas o job instalado não pôde ser atualizado e ainda não passa {{arguments}}. Reinstale o job."
+    },
     "errorCodes": {
       "jobs_config_stale": "Outra pessoa salvou esta configuração depois que você a abriu, então suas alterações não foram salvas. Feche e reabra a caixa de diálogo para carregar a versão mais recente e faça suas alterações novamente.",
       "jobs_config_push_failed": "Não foi possível atualizar o job instalado com esta configuração, então o salvamento foi desfeito. Tente novamente.",
@@ -1703,6 +1733,13 @@
       "saveError": "Falha ao salvar",
       "clearTitleError": "Falha ao limpar o título",
       "clearError": "Falha ao limpar"
+    },
+    "system": {
+      "title": "Ontologias do sistema",
+      "description": "Ontologias fornecidas com o Ontos. Desative uma para excluir seus conceitos do navegador de conceitos, da pesquisa e do mapeamento de termos.",
+      "required": "Obrigatória",
+      "requiredTooltip": "O Ontos precisa desta ontologia (os tipos de ativo são definidos nela), portanto ela não pode ser desativada.",
+      "toggleLabel": "Ativar {{name}}"
     }
   },
   "notificationRecipients": {

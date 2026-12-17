@@ -105,7 +105,28 @@
       "drift": "Zu behebende Schemaabweichung",
       "openFull": "Vollständiges Review Board öffnen",
       "applying": "Wird übernommen…",
-      "acceptApplyAll": "Alle {{count}} akzeptieren & übernehmen"
+      "acceptApplyAll": "Alle {{count}} akzeptieren & übernehmen",
+      "acceptApplySelected_one": "{{count}} annehmen und anwenden",
+      "acceptApplySelected_other": "{{count}} annehmen und anwenden",
+      "include": "{{concept}} → {{target}} einbeziehen",
+      "lowLeftOut_one": "{{count}} Treffer mit geringer Konfidenz ist ausgenommen. Haken Sie ihn an, um ihn einzubeziehen.",
+      "lowLeftOut_other": "{{count}} Treffer mit geringer Konfidenz sind ausgenommen. Haken Sie einen an, um ihn einzubeziehen.",
+      "bucket": {
+        "high": "Hoch",
+        "medium": "Mittel",
+        "low": "Niedrig"
+      },
+      "confirm": {
+        "title_one": "{{count}} Treffer annehmen?",
+        "title_other": "{{count}} Treffer annehmen?",
+        "summary": "Hoch: {{high}} · Mittel: {{medium}} · Niedrig: {{low}}",
+        "lowIncluded_one": "{{count}} Treffer mit geringer Konfidenz ist enthalten. Prüfen Sie ihn vor dem Annehmen.",
+        "lowIncluded_other": "{{count}} Treffer mit geringer Konfidenz sind enthalten. Prüfen Sie sie vor dem Annehmen.",
+        "lowLeftOut_one": "{{count}} Treffer mit geringer Konfidenz ist ausgenommen und bleibt offen.",
+        "lowLeftOut_other": "{{count}} Treffer mit geringer Konfidenz sind ausgenommen und bleiben offen.",
+        "accept_one": "{{count}} annehmen",
+        "accept_other": "{{count}} annehmen"
+      }
     },
     "modes": {
       "direct": "Direkt",

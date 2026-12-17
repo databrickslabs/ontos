@@ -484,7 +484,7 @@
     "cron_unsupported": "'{{expr}}' is not a supported cron expression ({{reason}})",
     "delete_status": "Only draft or retired versions can be deleted (this one is {{status}}).",
     "deliver_status": "Only approved, delivered or failed releases can be delivered; this one is {{status}}",
-    "delivery_failed": "Delivery failed: {{reason}}",
+    "delivery_failed": "The release could not be delivered: check its target and delivery modes",
     "delivery_not_configured": "Delivery service is not configured",
     "denied_by_prohibition": "{{principal}} {{action}} {{securable}} removed by {{rule}}",
     "direct_unsupported": "{{system}} targets can't be delivered directly — use Indirect or Manual",
@@ -607,7 +607,12 @@
     "system_disabled": "{{system}} targets are experimental and off: an administrator must enable them to use them",
     "target_disabled": "{{system}} targets are experimental and off; not compiled: {{refs}}",
     "user_name_collision": "Several principals render to the Snowflake user {{user}}: {{principals}}",
-    "wildcard_target": "{{rule}}: {{target}} — wildcards are not supported; name each securable"
+    "wildcard_target": "{{rule}}: {{target}} — wildcards are not supported; name each securable",
+    "malformed_assignee": "{{rule}}: '{{principal}}' names no principal — name the user or group",
+    "malformed_target": "{{rule}}: '{{target}}' names no securable — name each part in full",
+    "connection_key_refused": "{{system}} targets don't take the connection setting(s) {{keys}} (allowed: {{allowed}}; secrets belong in the app configuration)",
+    "target_switch_tracked": "Target '{{key}}' still tracks grants under {{system}} — a new version can't change the system or key while they're tracked (revoke them first)",
+    "blank_name_ref": "{{kind}} '{{ref}}' names nothing — name each part in full"
   },
   "profile": {
     "actions": {

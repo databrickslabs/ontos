@@ -1655,3 +1655,117 @@ def test_an_orphan_on_a_deprecated_uc_target_is_revoked_by_the_sweep(product, db
     assert out is not None and out.release_kind == "revocation"
     assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
     assert _ana_ledger(db_session).status == "revoked"
+
+
+def test_orphan_sweep_keeps_a_volume_grant_a_live_policy_still_wants(product, db_session: Session):
+    """#1247 review: the orphan sweep compiled "wanted" without an object-kind resolver, so a volume was keyed as a
+    table, never matched the ledger's READ_VOLUME, and was revoked once its Agreement retired."""
+    from src.controller.access_policy_releases_manager import PolicyReleaseManager
+    db_session.add(OutputPortDb(product_id=product.id, name="raw", version="1.0.0", asset_type="volume",
+                                asset_identifier="main.files.raw", status="active"))
+    db_session.flush()
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    AgreementService(policies).deliver(db_session, [_agreement(db_session, grant)], ADMIN, _delivery(FakeGrants()))
+    live = AccessPolicyDb(name="Raw files", status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], {"permission": [
+                              {"target": "uc:main.files.raw", "action": "read", "assignee": f"user:{REQUESTER}"}]}))
+    db_session.add(live)
+    db_session.flush()
+    assert ("main.files.raw", "READ_VOLUME") in {(x["securable_name"], x["privilege"]) for x in rm.ledger(db_session, "uc")}
+    AgreementService(policies).retire_for_grant(db_session, grant.id, ADMIN, "revoked")
+    grants = FakeGrants()
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    assert not [c for c in grants.calls if c[0] == "revoke" and c[2] == "main.files.raw"]
+    assert ("main.files.raw", "READ_VOLUME") in {(x["securable_name"], x["privilege"]) for x in rm.ledger(db_session, "uc")}
+
+
+def test_a_failing_orphan_step_still_revokes_the_expired_grants(db_session: Session, monkeypatch):
+    """#1193 note: an orphan compile that raises must skip only the orphans, never the expiry revocations."""
+    from src.controller.access_policy_releases_manager import PolicyReleaseManager
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    _expired_ledger_grant(db_session)
+
+    def boom(self, db, target):
+        raise RuntimeError("orphan compile failed")
+    monkeypatch.setattr(PolicyReleaseManager, "_orphaned_grants", boom)
+    grants = FakeGrants()
+    out = rm.revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    assert out is not None and grants.calls == [("revoke", "ana@example.com", "main.sales.orders", ("SELECT",))]
+
+
+def _refuse_every_delivery(monkeypatch, exc):
+    def refuse(*a, **k):
+        raise exc
+    monkeypatch.setattr(PolicyReleaseManager, "deliver", refuse)
+
+
+def test_a_refused_revocation_is_marked_failed_so_the_sweep_retries_it(product, db_session: Session, monkeypatch):
+    """#1247 review: _deliver_one discarded any refused release, so a refused revocation left its grant active until
+    the next sweep re-created it. A refused revocation is failed and retried."""
+    from src.controller.access_policy_releases_manager import R_APPROVED, R_FAILED
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    row = _open_revocation(db_session, rm, R_APPROVED)
+    _refuse_every_delivery(monkeypatch, AccessPolicyError("Refused: a prohibition arrived", 409))
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    access_agreements._deliver_one(db_session, row.id, ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_FAILED
+
+
+def test_a_provision_refused_for_a_compile_error_is_failed_not_discarded(product, db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import KIND_AGREEMENT, R_APPROVED, R_FAILED
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    row = _open_revocation(db_session, rm, R_APPROVED, kind=KIND_AGREEMENT)
+    _refuse_every_delivery(monkeypatch, AccessPolicyError("This provision can't ship: its policies now compile with errors", 409))
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    access_agreements._deliver_one(db_session, row.id, ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_FAILED
+
+
+def test_a_provision_refused_as_out_of_date_is_discarded(product, db_session: Session, monkeypatch):
+    from src.controller.access_policy_releases_manager import (
+        KIND_AGREEMENT,
+        R_APPROVED,
+        R_DISCARDED,
+        ProvisionOutOfDateError,
+    )
+    rm = PolicyReleaseManager(AccessPoliciesManager(attribute_sources=[]))
+    row = _open_revocation(db_session, rm, R_APPROVED, kind=KIND_AGREEMENT)
+    _refuse_every_delivery(monkeypatch, ProvisionOutOfDateError("This provision is out of date", 409))
+    monkeypatch.setattr(db_session, "rollback", db_session.expire_all)
+    access_agreements._deliver_one(db_session, row.id, ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_DISCARDED
+
+
+def test_an_out_of_date_stuck_provision_is_discarded_so_it_frees_its_retry_slot(product, db_session: Session, monkeypatch):
+    """#1193 note: refused provisions that stay approved fill the sweep's retry slots oldest first and starve the
+    genuinely stuck ones. An out-of-date provision is discarded by the sweep too."""
+    from src.controller.access_policy_releases_manager import KIND_AGREEMENT, R_APPROVED, R_DISCARDED, ProvisionOutOfDateError
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    row = _open_revocation(db_session, rm, R_APPROVED, kind=KIND_AGREEMENT, created_ago=600)
+    row.source_policies = [{"id": agreement.id, "uid": agreement.uid}]
+    db_session.flush()
+    _refuse_every_delivery(monkeypatch, ProvisionOutOfDateError("This provision is out of date", 409))
+    rm.revoke_expired(db_session, "uc", ADMIN, _delivery(FakeGrants()))
+    assert row.status == R_DISCARDED
+
+
+def test_the_sweep_retires_only_the_agreements_of_ended_grants(product, db_session: Session):
+    """#1193 note: retire_ended_agreements joins the active Agreements to their ended grants in SQL, instead of loading
+    every ended grant id into an IN clause on each sweep. Behaviour: only an active Agreement of an ended grant retires."""
+    from src.controller.access_agreements import retire_ended_agreements
+    from src.db_models.access_grants import AccessGrantDb, AccessGrantStatus
+    _, ended = _approve(db_session, product)
+    _, live = _approve(db_session, product)
+    agreement_ended = _agreement(db_session, ended)
+    agreement_live = _agreement(db_session, live)
+    db_session.query(AccessGrantDb).filter(AccessGrantDb.id == ended.id).update(
+        {AccessGrantDb.status: AccessGrantStatus.REVOKED.value}, synchronize_session=False)
+    db_session.flush()
+    out = retire_ended_agreements(db_session, ADMIN)
+    assert [a.id for a in out] == [agreement_ended.id]
+    assert agreement_ended.status == "retired" and agreement_live.status == "active"

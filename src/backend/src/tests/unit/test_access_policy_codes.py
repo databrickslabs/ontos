@@ -67,7 +67,7 @@ def collect():
             elif name == "Problem" and len(a) >= 2:
                 add(kw["code"] if "code" in kw else a[1],
                     _params(kw.get("params") or (a[2] if len(a) > 2 else None)))
-            elif name == "AccessPolicyError" and "code" in kw:
+            elif name in ("AccessPolicyError", "ProvisionOutOfDateError") and "code" in kw:  # subclass emitters too
                 add(kw["code"], _params(kw.get("params")))
     out = dict.fromkeys(EXTRA)
     for code, sets in found.items():

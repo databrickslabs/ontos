@@ -1,14 +1,14 @@
 """Link Access Policy Agreements to the Access Grants they record
 
 Revision ID: v3_access_agreements
-Revises: v2_access_policy_releases
+Revises: ab4_consumer_semantic_read
 Create Date: 2026-10-24
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = 'v3_access_agreements'
-down_revision = 'v2_access_policy_releases'
+down_revision = 'ab4_consumer_semantic_read'
 branch_labels = None
 depends_on = None
 

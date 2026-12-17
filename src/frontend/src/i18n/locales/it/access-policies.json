@@ -484,7 +484,7 @@
     "cron_unsupported": "'{{expr}}' non è un'espressione cron supportata ({{reason}})",
     "delete_status": "Solo le versioni in bozza o ritirate possono essere eliminate (questa è {{status}}).",
     "deliver_status": "Solo i rilasci approvati, consegnati o non riusciti possono essere consegnati; questo è {{status}}",
-    "delivery_failed": "Consegna non riuscita: {{reason}}",
+    "delivery_failed": "Impossibile consegnare il rilascio: controlla la destinazione e le modalità di consegna",
     "delivery_not_configured": "Il servizio di consegna non è configurato",
     "denied_by_prohibition": "{{principal}} {{action}} {{securable}} rimosso da {{rule}}",
     "direct_unsupported": "Le destinazioni {{system}} non possono essere consegnate direttamente — usa Indiretta o Manuale",
@@ -607,7 +607,12 @@
     "system_disabled": "I target {{system}} sono sperimentali e disattivati: un amministratore deve abilitarli per usarli",
     "target_disabled": "I target {{system}} sono sperimentali e disattivati; non compilati: {{refs}}",
     "user_name_collision": "Più principal risultano nell'utente Snowflake {{user}}: {{principals}}",
-    "wildcard_target": "{{rule}}: {{target}} — i caratteri jolly non sono supportati; indica ogni oggetto"
+    "wildcard_target": "{{rule}}: {{target}} — i caratteri jolly non sono supportati; indica ogni oggetto",
+    "malformed_assignee": "{{rule}}: '{{principal}}' non indica alcun principal — indica l'utente o il gruppo",
+    "malformed_target": "{{rule}}: '{{target}}' non indica alcun oggetto protetto — indica ogni parte per intero",
+    "connection_key_refused": "I target {{system}} non accettano l'impostazione di connessione {{keys}} (consentite: {{allowed}}; i segreti vanno nella configurazione dell'app)",
+    "target_switch_tracked": "Il target '{{key}}' ha ancora grant tracciati su {{system}}: una nuova versione non può cambiare sistema o chiave finché sono tracciati (revocali prima)",
+    "blank_name_ref": "{{kind}} '{{ref}}' non indica nulla — indica ogni parte per intero"
   },
   "profile": {
     "actions": {

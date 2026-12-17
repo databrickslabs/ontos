@@ -26,7 +26,7 @@ import contextlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from sqlalchemy.orm import Session
 
@@ -525,20 +525,10 @@ class AgreementService:
             # A grant another policy or Agreement still wants stays, but the ledger must stop crediting the ended
             # Agreement: its expiry and provenance move to what still wants it (#1193 review) — otherwise the
             # other side's expiry or revocation would never find it, and the ended Agreement's longer expiry lived on.
-            from src.controller.access_policy_releases_manager import _ledger_grant
-
-            ledger = {_ledger_grant(r).key: r for r in rm.active_ledger(db, target.key)}
-            removed = {g.key for g in mine("remove") + mine("untrack")}
-
-            def credited(g: uc.UCGrant) -> bool:
-                r = ledger.get(g.key)
-                return r is not None and any(isinstance(x, dict) and x.get("policy_uid") in uids for x in r.sources or [])
-
-            resourced = [g for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"].get("grants") or [])
-                         if g.key not in removed and credited(g)
-                         and not any(x.get("policy_uid") in uids for x in g.sources or [])]
-            # Only a shorter expiry ships (fail closed): an extension waits for the next reviewed policy release.
-            resourced = [g for g in resourced if _is_shortening(g.expires_at, ledger[g.key].expires_at)]
+            removed = mine("remove") + mine("untrack")
+            resourced = self._revocation_resource(db, rm, target.key, uids,
+                                                  [uc.UCGrant.from_dict(d) for d in compiled["plan"].get("grants") or []],
+                                                  removed)
             scoped = uc.GrantDiff(remove=mine("remove"), untrack=mine("untrack"), update=resourced)
         else:
             scoped = self._provision_diff(db, rm, compiled)
@@ -577,6 +567,35 @@ class AgreementService:
         ))
         rm._log_timeline(db, row, f"Release #{row.sequence} created for {names}", user)
         return row
+
+    @staticmethod
+    def _revocation_resource(db: Session, rm: Any, target_key: str, uids: Set[str], wanted: List[uc.UCGrant],
+                             removed: List[uc.UCGrant]) -> List[uc.UCGrant]:
+        """The updates a revocation ships: grants the ended Agreements were credited with that something else still
+        wants, moved to its expiry and provenance — only when that is shorter (fail closed: an extension waits for
+        the next reviewed policy release).
+
+        Keyed as the ledger keys it, on both sides: a Snowflake membership carries the NAME it was rendered to, so the
+        raw key missed legacy rows and the longer expiry stayed (#1247 review).
+        """
+        from src.controller.access_policy_releases_manager import _ledger_grant, _settled
+
+        resolved = rm.resolve(db, target_key, include_deprecated=True)
+        ledger = {_settled(resolved, _ledger_grant(r)).key: r for r in rm.active_ledger(db, target_key)}
+        gone = {_settled(resolved, g).key for g in removed}
+        out = []
+        for g in wanted:
+            key = _settled(resolved, g).key
+            r = ledger.get(key)
+            if key in gone or r is None:
+                continue
+            if not any(isinstance(x, dict) and x.get("policy_uid") in uids for x in r.sources or []):
+                continue  # not credited to the ended Agreements
+            if any(x.get("policy_uid") in uids for x in g.sources or []):
+                continue  # still wanted by the ended Agreements themselves: nothing moves
+            if _is_shortening(g.expires_at, r.expires_at):
+                out.append(g)
+        return out
 
     @staticmethod
     def _provision_diff(db: Session, rm: Any, compiled: Dict[str, Any]) -> uc.GrantDiff:

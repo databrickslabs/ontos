@@ -291,8 +291,42 @@ class AccessPoliciesManager:
             return bool(repo.get_family_by_uid(db, ref))
         return known
 
+    def _inheritance_cycle(self, db: Session, uid: str,
+                           inherit_from: List[str]) -> Optional[List[str]]:
+        """The first inheritance cycle reachable from a policy, as a uid path (first == last).
+
+        The edited policy's own parents come from ``inherit_from``; every other family is read as a
+        live check resolves it (the best-ranked live version)."""
+        rank = {status: i for i, status in enumerate(INHERIT_ORDER_LIVE)}
+        edges: Dict[str, List[str]] = {uid: list(inherit_from or [])}
+
+        def parents(node: str) -> List[str]:
+            if node not in edges:
+                versions = repo_for(KIND_POLICY).get_family_by_uid(db, node)
+                live = [v for v in versions if v.status in rank]
+                best = min(live, key=lambda v: rank[v.status], default=None)
+                edges[node] = list(best.inherit_from or []) if best else []
+            return edges[node]
+
+        done: set = set()
+
+        def visit(node: str, path: List[str]) -> Optional[List[str]]:
+            if node in path:
+                return path[path.index(node):] + [node]
+            if node in done:
+                return None
+            for parent in parents(node):
+                found = visit(parent, path + [node])
+                if found:
+                    return found
+            done.add(node)
+            return None
+
+        return visit(uid, [])
+
     def validate_body(self, db: Session, policy_type: str, conflict: Optional[str],
-                      inherit_from: List[str], rules: Dict[str, Any]) -> List[Dict[str, str]]:
+                      inherit_from: List[str], rules: Dict[str, Any],
+                      uid: Optional[str] = None) -> List[Dict[str, Any]]:
         body = self._normalize_rules(policy_type, conflict, inherit_from, rules)
         doc = {"type": policy_type or "Set", "uid": "x", "profile": [odrl.ONTOS_PROFILE],
                "conflict": conflict, "inheritFrom": inherit_from or [], **body}
@@ -302,6 +336,12 @@ class AccessPoliciesManager:
             if not repo_for(KIND_POLICY).get_family_by_uid(db, parent):
                 issues.append({"severity": "error", "path": "inheritFrom", "message": f"Parent policy {parent} not found",
                                "code": "parent_not_found", "params": {"parent": parent}})
+        cycle = (self._inheritance_cycle(db, uid or doc["uid"], inherit_from)
+                 if inherit_from else None)
+        if cycle:
+            path = " -> ".join(cycle)
+            issues.append({"severity": "error", "path": "inheritFrom", "message": f"Circular inheritance: {path}",
+                           "code": "inherit_cycle", "params": {"cycle": path}})
         if conflict == odrl.SPEC_DEFAULT_CONFLICT:
             issues.append({"severity": "warning", "path": "conflict",
                            "message": "conflict=invalid voids the whole policy if any permission and prohibition clash",
@@ -644,9 +684,14 @@ class AccessPoliciesManager:
                 raise AccessPolicyError(f"Target '{row.key}' still tracks {tracked} grant(s) — revoke them or "
                                         "release them from tracking first", 409,
                                         code="target_tracks_grants", params={"key": row.key, "count": tracked})
-        if new_status in (STATUS_DEPRECATED, STATUS_RETIRED) and kind in COLLECTION_KINDS:
+        out_of_service = (STATUS_DEPRECATED, STATUS_RETIRED, STATUS_NEEDS_REVIEW)
+        if new_status in out_of_service and kind in COLLECTION_KINDS:
             # Taking an audience/collection out of service silently disables every rule that uses it.
-            live = [p for p in self.policies_referencing(db, row.uid) if p.status == STATUS_ACTIVE]
+            # Flagging it for review does too (live evaluation resolves only active ones), so it is
+            # refused alike rather than resolving the needs_review version: a review flag must not
+            # change live decisions.
+            live = [p for p in self.policies_referencing(db, row.uid)
+                    if p.status in LIVE_POLICY_STATUSES]
             if live and not self._other_active_version(db, kind, row):
                 raise AccessPolicyError(
                     "Still used by active policies (deprecate or re-point them first): "
@@ -661,9 +706,10 @@ class AccessPoliciesManager:
             row.approved_by = current_user
         if new_status == STATUS_ACTIVE:
             row.draft_owner_id = None
-            # One active version per family: the previously active one is deprecated.
+            # One live version per family: a previously active or needs_review one is deprecated, so
+            # a flagged sibling no longer keeps being evaluated next to the new version.
             for v in repo_for(kind).get_family_versions(db, family_id=row.version_family_id):
-                if v.id != row.id and v.status == STATUS_ACTIVE:
+                if v.id != row.id and v.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW):
                     v.status = STATUS_DEPRECATED
                     db.add(v)
                     self._log_timeline(db, kind, v.id, f"Deprecated — superseded by version {row.version}.", current_user)
@@ -765,7 +811,8 @@ class AccessPoliciesManager:
             return [odrl.Problem(i.message, i.code, i.params) for i in odrl.validate_refinement(row.refinement or [], subject)
                     if i.severity == "error"]
         problems = [odrl.Problem(i["message"], i.get("code") or "message", i.get("params")) for i in self.validate_body(
-            db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}) if i["severity"] == "error"]
+            db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}, uid=row.uid)
+            if i["severity"] == "error"]
         # An inherited parent counts only while it is active: a draft or retired parent is never applied (#1084 review).
         for parent in row.inherit_from or []:
             if not repo_for(KIND_POLICY).get_active_by_uid(db, parent):

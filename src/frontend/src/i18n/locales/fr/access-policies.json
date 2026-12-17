@@ -520,6 +520,7 @@
     "operand_subject_mismatch": "leftOperand '{{operand}}' décrit un(e) {{describes}}, pas un(e) {{expected}}",
     "outside_scope": "{{count}} droit(s) d'accès sont hors du périmètre de cette cible ({{scope}}) et sont livrés avec la cible qui les couvre",
     "parent_not_found": "Politique parente {{parent}} introuvable",
+    "inherit_cycle": "Héritage circulaire : {{cycle}}",
     "policy_conflict_invalid": "{{policy}} : permission et interdiction en conflit selon la stratégie 'invalid' — la politique est nulle : ses permissions sont écartées",
     "policy_void": "{{policy}} est nulle : sa permission {{principal}} {{action}} {{securable}} entre en conflit avec son interdiction {{rule}} selon la stratégie 'invalid' — ses permissions sont écartées, ses interdictions restent appliquées",
     "prohibition_inactive": "{{rule}} a pris fin le {{at}}",

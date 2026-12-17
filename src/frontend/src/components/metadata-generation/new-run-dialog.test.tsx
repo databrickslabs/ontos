@@ -96,4 +96,21 @@ describe('NewRunDialog', () => {
     expect(await screen.findByText('The Metadata Generation background job is not enabled.')).toBeInTheDocument();
     expect(onStarted).not.toHaveBeenCalled();
   });
+
+  it('shows a coded refusal in the user\'s words, with its parameters', async () => {
+    api.post.mockResolvedValue({
+      data: {},
+      error: "You can't read main in Unity Catalog, or it doesn't exist.",
+      errorCode: 'metadata_generation_object_not_accessible',
+      errorParams: { fqn: 'main', type: 'catalog' },
+      status: 403,
+    });
+    const onStarted = renderDialog();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'main' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    expect(await screen.findByText("You can't read main in Unity Catalog, or it doesn't exist.")).toBeInTheDocument();
+    expect(onStarted).not.toHaveBeenCalled();
+  });
 });

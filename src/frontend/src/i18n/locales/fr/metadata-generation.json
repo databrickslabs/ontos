@@ -15,7 +15,8 @@
       "suggestions": "Suggestions",
       "startedBy": "Lancée par",
       "created": "Créée"
-    }
+    },
+    "jobNotInstalled": "La tâche d'arrière-plan de génération de métadonnées n'est pas activée. Demandez à un administrateur de l'activer dans Paramètres > Tâches."
   },
   "newRun": {
     "title": "Nouvelle exécution de génération",
@@ -87,5 +88,32 @@
     "cancelFailed": "Échec de l'annulation de l'exécution",
     "deleteFailed": "Échec de la suppression de l'exécution",
     "deleted": "Exécution de génération supprimée"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "Vous avez déjà une exécution de génération en cours. Attendez qu'elle se termine ou annulez-la.",
+    "metadata_generation_invalid_selection": "« {{fqn}} » n'est pas un nom de catalogue, de schéma ou de table valide.",
+    "metadata_generation_llm_disabled": "Les fonctions LLM sont désactivées, aucune description ne peut donc être générée. Demandez à un administrateur de les activer.",
+    "metadata_generation_jobs_unavailable": "Les tâches d'arrière-plan ne sont pas disponibles : l'application n'a pas de connexion à l'espace de travail.",
+    "metadata_generation_job_not_enabled": "La tâche d'arrière-plan de génération de métadonnées n'est pas activée. Demandez à un administrateur de l'activer dans Paramètres > Tâches.",
+    "metadata_generation_overlapping_run": "Une autre exécution de génération décrit déjà certains des objets de {{fqn}}. Attendez qu'elle se termine ou choisissez d'autres objets.",
+    "metadata_generation_overlapping_own_run": "Votre exécution de génération sur {{fqn}} décrit déjà certains de ces objets. Attendez qu'elle se termine ou annulez-la.",
+    "metadata_generation_object_not_accessible": "Vous ne pouvez pas lire {{fqn}} dans Unity Catalog, ou cet objet n'existe pas.",
+    "metadata_generation_no_readable_tables": "La sélection ne contient aucune table que vous pouvez lire dans Unity Catalog.",
+    "metadata_generation_run_finished": "L'exécution est déjà terminée.",
+    "metadata_generation_run_ingesting": "La tâche est terminée et ses résultats sont en cours de chargement : l'exécution ne peut plus être annulée.",
+    "metadata_generation_run_active": "Annulez l'exécution avant de la supprimer.",
+    "metadata_generation_run_in_review": "L'exécution a des suggestions dans une revue ouverte, elle ne peut donc pas être supprimée."
+  },
+  "runErrors": {
+    "job_launch_failed": "Impossible de démarrer la tâche d'arrière-plan.",
+    "job_never_started": "La tâche d'arrière-plan n'a jamais démarré.",
+    "job_status_unavailable": "L'état de la tâche d'arrière-plan n'est pas disponible.",
+    "job_ended": "La tâche d'arrière-plan s'est terminée avec {{state}}.",
+    "results_unreadable": "Impossible de lire les descriptions générées."
+  },
+  "progress": {
+    "generating": "Génération des descriptions",
+    "loading": "Chargement des descriptions générées",
+    "retrying_load": "Nouvelle tentative de chargement des descriptions générées"
   }
 }

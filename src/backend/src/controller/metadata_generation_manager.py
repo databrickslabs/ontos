@@ -110,6 +110,12 @@ class OverlappingRunError(MetadataGenerationError):
     status_code = 409
 
 
+class OwnOverlappingRunError(OverlappingRunError):
+    """One of the caller's own active runs covers some of the selection's objects."""
+
+    code = "metadata_generation_overlapping_own_run"
+
+
 class ObjectNotAccessibleError(MetadataGenerationError):
     """The caller can't read a selected object in Unity Catalog."""
 
@@ -474,15 +480,15 @@ class MetadataGenerationManager:
                     if not selections_overlap(name, item.get("fqn", "")):
                         continue
                     if other.user_id == user_id:
-                        raise OverlappingRunError(
+                        raise OwnOverlappingRunError(
                             f"Your Generation Run over {item['fqn']} is already describing some of these objects. "
                             "Wait for it to finish or cancel it.",
-                            fqn=item["fqn"], own=True,
+                            fqn=item["fqn"],
                         )
                     raise OverlappingRunError(
                         f"Another Generation Run is already describing some of the objects in {name}. "
                         "Wait for it to finish, or pick other objects.",
-                        fqn=name, own=False,
+                        fqn=name,
                     )
 
     def cancel_run(self, db: Session, run: MetadataGenerationRunDb) -> MetadataGenerationRunDb:

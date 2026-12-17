@@ -471,7 +471,8 @@ def test_start_run_rejects_selection_overlapping_an_active_run(db_session, insta
     with pytest.raises(OverlappingRunError) as exc_info:
         manager.start_run(db_session, user_workspace_client=USER_UC, user_id="b@x.com", request=overlapping)
     # Another user's run isn't named: only the caller's own object is
-    assert exc_info.value.params == {"fqn": "main.sales.orders", "own": False}
+    assert exc_info.value.code == "metadata_generation_overlapping_run"
+    assert exc_info.value.params == {"fqn": "main.sales.orders"}
     # A disjoint selection is fine; a name sharing only a prefix is not an overlap
     disjoint = StartRunRequest(selection=[SelectionItem(type="schema", fqn="main.sales_eu")])
     manager.start_run(db_session, user_workspace_client=USER_UC, user_id="b@x.com", request=disjoint)

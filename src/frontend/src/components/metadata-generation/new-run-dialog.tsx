@@ -22,6 +22,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TreeView, type TreeViewHandle } from '@/components/ui/tree-view';
 import { useApi } from '@/hooks/use-api';
+import { metagenApiErrorText } from '@/lib/metadata-generation-errors';
 import type { CatalogItem } from '@/types/data-asset-review';
 import type {
   CommentStyle,
@@ -186,7 +187,7 @@ export default function NewRunDialog({ isOpen, onOpenChange, onStarted }: NewRun
     const res = await post<StartRunResponse>('/api/metadata-generation/runs', body);
     setIsSubmitting(false);
     if (res.error || !res.data?.run_id) {
-      setFormError(res.error || t('newRun.startFailed'));
+      setFormError(metagenApiErrorText(t, res, t('newRun.startFailed')));
       return;
     }
     onOpenChange(false);

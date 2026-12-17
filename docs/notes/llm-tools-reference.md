@@ -408,9 +408,11 @@ Search the knowledge graph for business concepts, terms, and definitions from on
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `term` | string | ✅ | Business term or concept to search for (e.g., 'Customer', 'Revenue') |
-| `domain` | string | ❌ | Optional taxonomy/domain filter |
+| `domain` | string | ❌ | Optional collection (taxonomy/glossary) name |
+| `limit` | integer | ❌ | Max terms (default 15, max 50) |
+| `fields` | string[] | ❌ | Keys to keep per hit ('iri' is always kept) |
 
-**Returns:** List of matching terms with IRI, name, definition, taxonomy, relevance score, and match type.
+**Returns:** Matching terms with IRI, name, definition, taxonomy, relevance score, match type, synonyms, status, collection and what matched. Synonyms (`skos:altLabel`) are matched too. Use `get_glossary_term` (parameters `iri`, `fields`, `visibility`) to read one term with its broader/narrower/related terms and the linked entities the caller may read.
 
 ---
 

@@ -228,6 +228,7 @@ def create_default_registry() -> ToolRegistry:
     )
     from src.tools.semantic_models import (
         SearchGlossaryTermsTool,
+        GetGlossaryTermTool,
         AddSemanticLinkTool,
         ListSemanticLinksTool,
         RemoveSemanticLinkTool,
@@ -342,6 +343,7 @@ def create_default_registry() -> ToolRegistry:
     
     # Semantic Models tools
     registry.register(SearchGlossaryTermsTool())
+    registry.register(GetGlossaryTermTool())
     registry.register(AddSemanticLinkTool())
     registry.register(ListSemanticLinksTool())
     registry.register(RemoveSemanticLinkTool())

@@ -236,7 +236,7 @@ from src.common.search_registry import searchable_asset
 from src.controller.notifications_manager import NotificationsManager
 from src.controller.tags_manager import TagsManager
 from src.repositories.tags_repository import entity_tag_repo
-from src.models.tags import AssignedTagCreate
+from src.models.tags import AssignedTag, AssignedTagCreate
 from src.common.logging import get_logger
 from src.common.database import get_session_factory
 from src.common import genie_client
@@ -899,6 +899,26 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         project_names = project_repo.get_names_by_ids(self._db, ids=project_ids)
                 except SQLAlchemyError:
                     logger.debug("Could not batch-resolve project names", exc_info=True)
+            # Keep each IN clause below database parameter limits. Only fetch tags
+            # for the visible page, and keep the existing single-read fallback for
+            # a failed chunk (including malformed legacy tag metadata).
+            tags_map: dict[str, list[AssignedTag]] = {}
+            if self._tags_manager:
+                product_ids = [str(p.id) for p in products_db]
+                for start in range(0, len(product_ids), 500):
+                    try:
+                        with self._db.begin_nested():
+                            chunk_tags = self._entity_tag_repo.get_assigned_tags_for_entities(
+                                db=self._db,
+                                entity_ids=product_ids[start : start + 500],
+                                entity_type="data_product",
+                            )
+                        tags_map.update(chunk_tags)
+                    except Exception:
+                        logger.warning(
+                            "Failed to batch-load product tags; falling back to single reads",
+                            exc_info=True,
+                        )
 
             products_with_tags = []
             for product_db in products_db:
@@ -908,6 +928,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     preloaded_contracts=contracts_map,
                     preloaded_owner_team_names=owner_team_names,
                     preloaded_project_names=project_names,
+                    preloaded_tags=tags_map.get(str(product_db.id)),
                 )
                 fid = getattr(product_db, "version_family_id", None) or product_db.id
                 # Only emit a count on the collapsed view; on the expanded
@@ -4106,6 +4127,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         preloaded_contracts: Optional[Dict[str, Any]] = None,
         preloaded_owner_team_names: Optional[Dict[str, str]] = None,
         preloaded_project_names: dict[str, str] | None = None,
+        preloaded_tags: list[AssignedTag] | None = None,
     ) -> DataProductApi:
         """Helper to load an ODPS data product with its associated tags.
 
@@ -4121,6 +4143,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
         ``preloaded_project_names`` likewise suppresses per-row project/team loads.
         None retains single reads; an empty map leaves project names unset.
+
+        ``preloaded_tags`` supplies the list path's complete tag metadata. An empty
+        list skips the tag query; None retains the single-product read and fallback.
         """
         try:
             product_api = self._attach_domains(
@@ -4130,10 +4155,14 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
             if self._tags_manager:
                 try:
-                    assigned_tags = self._entity_tag_repo.get_assigned_tags_for_entity(
-                        db=self._db,
-                        entity_id=db_obj.id,
-                        entity_type="data_product"
+                    assigned_tags = (
+                        preloaded_tags
+                        if preloaded_tags is not None
+                        else self._entity_tag_repo.get_assigned_tags_for_entity(
+                            db=self._db,
+                            entity_id=db_obj.id,
+                            entity_type="data_product",
+                        )
                     )
                     product_api.tags = assigned_tags
                 except Exception as e:

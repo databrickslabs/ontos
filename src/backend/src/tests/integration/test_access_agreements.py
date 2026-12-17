@@ -1180,3 +1180,52 @@ def test_a_retired_agreement_among_the_sources_still_stops_the_policy_release(pr
     with pytest.raises(AccessPolicyError) as e:
         rm.deliver(db_session, release.id, ADMIN, _delivery(FakeGrants()))
     assert e.value.status_code == 409 and "no longer active" in str(e.value)
+
+
+# ------------------------------------------------------------ round 7: the reviewed plan vs a fresh compile (#1193)
+
+ANA_DENIED = {"prohibition": [{"target": "uc:main.sales.orders", "action": "read", "assignee": f"user:{REQUESTER}"}]}
+
+
+def _set_policy(policies, name, rules):
+    return AccessPolicyDb(name=name, status="active", policy_type="Set", conflict="prohibit",
+                          body=policies._normalize_rules("Set", "prohibit", [], rules))
+
+
+def test_a_prohibition_after_review_makes_a_policy_release_out_of_date_when_it_removes_an_agreement_grant(
+        product, db_session: Session):
+    """Finding 1: the reviewed release holds an Agreement-only grant. A prohibition that arrives after review removes it
+    from the fresh compile, so the release is out of date and ships nothing for that user."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    _approve(db_session, product)  # no group policy here: its overlap would be a different (compile-error) refusal
+    release = _reviewed_policy_release(rm, db_session)
+    assert any(g["principal"] == "ana@example.com" for g in release.changes["add"])
+    db_session.add(_set_policy(policies, "Ana denied", ANA_DENIED))
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+    assert not [c for c in grants.calls if c[1] == "ana@example.com"]
+
+
+def test_an_expired_agreement_grant_makes_the_reviewed_policy_release_out_of_date(product, db_session: Session):
+    """Finding 1, second probe: the Agreement's dateTime passes after review. Its grant leaves the fresh compile."""
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    db_session.add(_analysts_read(policies))
+    db_session.flush()
+    _, grant = _approve(db_session, product)
+    agreement = _agreement(db_session, grant)
+    release = _reviewed_policy_release(rm, db_session)
+    assert any(g["principal"] == "ana@example.com" for g in release.changes["add"])
+    agreement.body = {**agreement.body, "permission": [
+        {**p, "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2000-01-01T00:00:00Z"}]}
+        for p in agreement.body["permission"]]}
+    db_session.flush()
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+    assert not [c for c in grants.calls if c[1] == "ana@example.com"]

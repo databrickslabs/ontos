@@ -323,14 +323,27 @@ class PolicyReleaseManager:
                                     "and would roll the Grant Ledger back. Discard it and create a new release", 409)
 
     @staticmethod
-    def _desired(db: Session, plan: Optional[Dict[str, Any]]) -> List[Tuple[Tuple[str, ...], str]]:
-        """The desired grants, except those only an Agreement justifies: an Agreement is approved on its own (and
-        retired with its grant), so its grant appearing or going must not make a reviewed policy release out of date
-        (#1193). A grant a policy also wants still counts."""
+    def _desired_pair(db: Session, fresh_plan: Optional[Dict[str, Any]],
+                      reviewed_plan: Optional[Dict[str, Any]]) -> Tuple[List[Tuple[Tuple[str, ...], str]], List[Tuple[Tuple[str, ...], str]]]:
+        """The desired grants of the fresh compile and of the reviewed plan, without those only an Agreement justifies.
+
+        An Agreement is approved on its own (and retired with its grant), so its grant appearing or going must not make
+        a reviewed policy release out of date (#1193). Only the FRESH plan decides what is Agreement-only, and a reviewed
+        grant is exempt only when the fresh plan has the same grant with the same expiry as Agreement-only. A reviewed
+        Agreement grant that is gone (a prohibition, an expired dateTime) or re-dated therefore counts as a change.
+        A grant a policy also wants still counts."""
         agreements = {uid for (uid,) in db.query(AccessPolicyDb.uid).filter(AccessPolicyDb.policy_type == "Agreement")}
-        grants = (uc.UCGrant.from_dict(d) for d in (plan or {}).get("grants") or [])
-        return sorted((g.key, g.expires_at or "") for g in grants
-                      if not (g.sources and all(s.get("policy_uid") in agreements for s in g.sources)))
+
+        def agreement_only(g: uc.UCGrant) -> bool:
+            return bool(g.sources) and all(s.get("policy_uid") in agreements for s in g.sources)
+
+        fresh = [uc.UCGrant.from_dict(d) for d in (fresh_plan or {}).get("grants") or []]
+        fresh_agreement_only = {(g.key, g.expires_at or ""): agreement_only(g) for g in fresh}
+        reviewed = [uc.UCGrant.from_dict(d) for d in (reviewed_plan or {}).get("grants") or []]
+        fresh_side = sorted((g.key, g.expires_at or "") for g in fresh if not agreement_only(g))
+        reviewed_side = sorted((g.key, g.expires_at or "") for g in reviewed
+                               if not fresh_agreement_only.get((g.key, g.expires_at or ""), False))
+        return fresh_side, reviewed_side
 
     @staticmethod
     def _is_revocation_only(row: AccessPolicyReleaseDb) -> bool:
@@ -347,7 +360,8 @@ class PolicyReleaseManager:
         if row.release_kind != KIND_POLICY_RELEASE:
             return
         fresh = self.compile(db, row.target, resolve_object_kind=resolve_object_kind)
-        if self._desired(db, fresh["plan"]) != self._desired(db, row.plan):
+        fresh_side, reviewed_side = self._desired_pair(db, fresh["plan"], row.plan)
+        if fresh_side != reviewed_side:
             raise AccessPolicyError("Policy release is out of date — its desired grants changed since it was "
                                     "compiled. Recompile it", 409)
         errors = [i for i in fresh["issues"] if i.get("severity") == "error"]

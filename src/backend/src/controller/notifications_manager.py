@@ -1,5 +1,7 @@
 import uuid
-from typing import Any, Callable, List, Optional, Dict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Iterator, List, Optional, Dict
 import json
 
 from sqlalchemy.orm import Session # Import Session for type hinting
@@ -52,6 +54,12 @@ def principal_identity(recipient: str) -> str:
     if value.startswith(USER_PRINCIPAL_PREFIX):
         value = value[len(USER_PRINCIPAL_PREFIX):].strip()
     return value.lower()
+
+
+# The app roles read in the current ``NotificationsManager.roles_read_once`` block,
+# by manager (None: outside a block, the roles are read for each check)
+_ROLES_READ_ONCE: ContextVar[Optional[Dict[int, tuple]]] = ContextVar(
+    'notification_roles_read_once', default=None)
 
 
 class _RecipientMembership:
@@ -331,10 +339,40 @@ class NotificationsManager:
         # Admins can access any notification
         return admin_fallback and membership.is_admin
 
+    @contextmanager
+    def roles_read_once(self) -> Iterator[None]:
+        """Within the block, the access and recipient checks read the app roles once.
+
+        A request that checks many notifications (the approvals queue, one approval
+        decision) reads the roles once instead of once per check (#1341). The roles
+        read are kept only for the block; a failed read is not kept (the next check
+        tries again, as without the block). Nested blocks share the outer one.
+        """
+        if _ROLES_READ_ONCE.get() is not None:
+            yield
+            return
+        token = _ROLES_READ_ONCE.set({})
+        try:
+            yield
+        finally:
+            _ROLES_READ_ONCE.reset(token)
+
+    def _app_roles(self) -> list:
+        """The app roles; once per ``roles_read_once`` block. Raises when they can't be read."""
+        scope = _ROLES_READ_ONCE.get()
+        entry = scope.get(id(self)) if scope is not None else None
+        # The manager is kept with its roles, so its id can't go to another one
+        if entry is not None and entry[0] is self:
+            return entry[1]
+        roles = list(self._settings_manager.list_app_roles())
+        if scope is not None:
+            scope[id(self)] = (self, roles)
+        return roles
+
     def _membership(self, user_info: UserInfo, purpose: str) -> _RecipientMembership:
         """The user's recipient membership, with the roles loaded once."""
         try:
-            roles = list(self._settings_manager.list_app_roles())
+            roles = self._app_roles()
         except Exception:
             logger.error("Failed to retrieve roles for %s", purpose, exc_info=True)
             return _RecipientMembership(user_info, [], roles_loaded=False)
@@ -693,6 +731,7 @@ class NotificationsManager:
                 'product_update': "Update Data Product",
                 'dataset_update': "Update Dataset",
                 'role_update': "Update Role Permissions",
+                'policy_release': "Apply Access Policy Release",
             }
             title = title_map.get(change_type, f"Action Required: {change_type}")
             
@@ -708,6 +747,13 @@ class NotificationsManager:
                 principal = data.get('principal', 'Unknown')
                 target = data.get('target', entity_id)
                 description_parts.append(f"Revoke access from {principal} on {target}")
+            elif change_type == 'policy_release':
+                if data.get('summary'):
+                    description_parts.append(data['summary'])
+                statements = data.get('sql') or []
+                if statements:
+                    description_parts.append("Run in a SQL warehouse, then mark the release as applied in Ontos:")
+                    description_parts.extend(statements)
             else:
                 description_parts.append(f"Change type: {change_type}")
             
@@ -735,13 +781,14 @@ class NotificationsManager:
                 can_delete=True,
             )
             
-            created = self._repo.create(db=db, obj_in=notification)
-            db.commit()
+            # Savepoint + flush: the caller (DeliveryService) owns the transaction, so a
+            # failure here must not commit or roll back the caller's pending work.
+            with db.begin_nested():
+                created = self._repo.create(db=db, obj_in=notification)
             return Notification.model_validate(created)
             
         except Exception as e:
             logger.error(f"Error creating delivery notification: {e}", exc_info=True)
-            db.rollback()
             return None
 
     def complete_delivery_notification(

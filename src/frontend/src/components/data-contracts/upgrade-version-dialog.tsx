@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
-import { ArrowUpCircle, AlertCircle } from 'lucide-react'
+import { ArrowUpCircle, AlertCircle, AlertTriangle } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -27,7 +27,7 @@ import {
   LATEST_ODCS_VERSION,
   odcsUpgradeTargets,
 } from '@/lib/odcs-versions'
-import { odcsUpgradeErrorText } from '@/lib/odcs-upgrade-error'
+import { odcsUpgradeErrorText, odcsUpgradeWarningTexts } from '@/lib/odcs-upgrade-error'
 
 type UpgradeVersionDialogProps = {
   isOpen: boolean
@@ -57,6 +57,9 @@ export default function UpgradeVersionDialog({
   const [changeSummary, setChangeSummary] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState('')
+  // An upgrade that succeeded with warnings: the new draft's id and the warnings,
+  // shown before the dialog moves on to the draft
+  const [created, setCreated] = useState<{ id: string; warnings: string[] } | null>(null)
 
   // On open, load the authoritative supported-versions list (falling back to the
   // constant) and initialize the form. All state updates happen inside the async
@@ -85,6 +88,7 @@ export default function UpgradeVersionDialog({
       setChangeSummary('')
       setVersionBump('minor')
       setError('')
+      setCreated(null)
     }
     void init()
     return () => {
@@ -119,6 +123,11 @@ export default function UpgradeVersionDialog({
             version: data.version, apiVersion: targetVersion,
           }),
         })
+        const warnings = odcsUpgradeWarningTexts(data, t)
+        if (warnings.length > 0) {
+          setCreated({ id: data.id, warnings })
+          return
+        }
         onOpenChange(false)
         onSuccess(data.id)
       } else {
@@ -135,8 +144,21 @@ export default function UpgradeVersionDialog({
 
   const noTargets = targets.length === 0
 
+  // Leaving the dialog after an upgrade with warnings opens the new draft
+  const openCreated = () => {
+    if (!created) return
+    const { id } = created
+    setCreated(null)
+    onOpenChange(false)
+    onSuccess(id)
+  }
+  const handleOpenChange = (open: boolean) => {
+    if (!open && created) openCreated()
+    else onOpenChange(open)
+  }
+
   return (
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
+    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -171,7 +193,15 @@ export default function UpgradeVersionDialog({
             </div>
           </div>
 
-          {noTargets ? (
+          {created ? (
+            <Alert className="border-amber-500/50 text-amber-900 dark:text-amber-200 [&>svg]:text-amber-600">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertTitle>{t('data-contracts:upgradeDialog.warningTitle')}</AlertTitle>
+              <AlertDescription>
+                {created.warnings.map((w, i) => <p key={i}>{w}</p>)}
+              </AlertDescription>
+            </Alert>
+          ) : noTargets ? (
             <Alert>
               <AlertCircle className="h-4 w-4" />
               <AlertTitle>{t('data-contracts:upgradeDialog.upToDateTitle')}</AlertTitle>
@@ -245,6 +275,9 @@ export default function UpgradeVersionDialog({
         </div>
 
         <DialogFooter>
+          {created ? (
+            <Button onClick={openCreated}>{t('data-contracts:upgradeDialog.openDraft')}</Button>
+          ) : (<>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('data-contracts:upgradeDialog.cancel')}
           </Button>
@@ -253,6 +286,7 @@ export default function UpgradeVersionDialog({
               ? t('data-contracts:upgradeDialog.submitting')
               : t('data-contracts:upgradeDialog.submit')}
           </Button>
+          </>)}
         </DialogFooter>
       </DialogContent>
     </Dialog>

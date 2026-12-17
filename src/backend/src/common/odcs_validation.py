@@ -9,8 +9,10 @@ v3.2.0 document as v3.2.0.
 """
 import json
 import os
+import re
+from collections import Counter
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 
 import jsonschema
 from jsonschema import ValidationError, Draft201909Validator
@@ -150,6 +152,100 @@ class ODCSValidator:
         except Exception as e:
             return [f"Validation error: {e}"]
 
+    def get_validation_issues(self, contract_data: Dict[str, Any],
+                              api_version: Optional[str] = None) -> List[Tuple[List[tuple], str]]:
+        """The schema errors of a contract as ``(keys, message)`` pairs.
+
+        The message is the one :meth:`get_validation_errors` gives. The keys
+        name the error independently of the schema version that found it and
+        of the order of the document's lists, so the errors of two versions of
+        a document can be compared (``issues_not_in``):
+
+        - the path names a list item by its ``name`` where it has one, else
+          by its index;
+        - ``required`` has a key per missing property, and
+          ``additionalProperties``/``unevaluatedProperties`` one per unexpected
+          property (the messages list them, and the allowed ones differ by
+          version);
+        - ``oneOf``/``anyOf``/``allOf`` are keyed by path and keyword only (the
+          branches differ by version, and the message repeats the whole value);
+        - any other keyword by the offending value, or the message when that
+          value is an object or a list (the messages of ``enum`` and the like
+          list the allowed values of the version).
+
+        A failure to validate at all gives a key no other check has.
+        """
+        version = api_version or contract_data.get('apiVersion')
+        try:
+            validator = self._get_validator(version)
+            errors = list(validator.iter_errors(contract_data))
+        except ODCSValidationError as e:
+            return [([('unvalidated', object())], e.message)]
+        except Exception as e:
+            return [([('unvalidated', object())], f"Validation error: {e}")]
+
+        issues: List[Tuple[List[tuple], str]] = []
+        for error in errors:
+            path = tuple(error.absolute_path)
+            shown = " → ".join(str(p) for p in path) if path else "root"
+            message = f"At '{shown}': {error.message}"
+            where = (_stable_path(contract_data, path), error.validator)
+            issues.append(([where + (detail,) for detail in _issue_details(error)], message))
+        return issues
+
+
+def _stable_path(document: Any, path: tuple) -> tuple:
+    """``path`` with each list index replaced by the item's name, if it has one."""
+    stable = []
+    node = document
+    for step in path:
+        try:
+            child = node[step]
+        except (KeyError, IndexError, TypeError):
+            child = None
+        if isinstance(step, int) and isinstance(child, dict) and isinstance(child.get('name'), str):
+            stable.append(('name', child['name']))
+        else:
+            stable.append(step)
+        node = child
+    return tuple(stable)
+
+
+_PROPERTY_LIST = re.compile(r"\((.*)\)")
+
+
+def _issue_details(error: ValidationError) -> List[str]:
+    """The version-independent details of an error (see ``get_validation_issues``)."""
+    instance = error.instance
+    if error.validator == 'required' and isinstance(instance, dict):
+        missing = [n for n in (error.validator_value or []) if n not in instance]
+        return [f"missing {n}" for n in missing] or [error.message]
+    if error.validator in ('additionalProperties', 'unevaluatedProperties'):
+        listed = _PROPERTY_LIST.search(error.message)
+        names = re.findall(r"'([^']*)'", listed.group(1)) if listed else []
+        return [f"unexpected {n}" for n in names] or [error.message]
+    if error.validator in ('oneOf', 'anyOf', 'allOf'):
+        return ['']
+    if isinstance(instance, (dict, list)):
+        return [error.message]
+    return [json.dumps(instance, sort_keys=True, default=str)]
+
+
+def issues_not_in(issues: List[Tuple[List[tuple], str]],
+                  baseline: List[Tuple[List[tuple], str]]) -> Tuple[List[str], List[str]]:
+    """Split ``issues`` into the messages of those ``baseline`` doesn't have
+    and of those it has. Counted: two errors match two baseline errors, not one."""
+    remaining = Counter(key for keys, _ in baseline for key in keys)
+    new, kept = [], []
+    for keys, message in issues:
+        if all(remaining[key] > 0 for key in keys):
+            for key in keys:
+                remaining[key] -= 1
+            kept.append(message)
+        else:
+            new.append(message)
+    return new, kept
+
 
 # Global validator instance
 _odcs_validator = None
@@ -194,3 +290,9 @@ def get_odcs_validation_errors(contract_data: Dict[str, Any],
     """
     validator = get_odcs_validator()
     return validator.get_validation_errors(contract_data, api_version=api_version)
+
+def get_odcs_validation_issues(contract_data: Dict[str, Any],
+                               api_version: Optional[str] = None) -> List[Tuple[List[tuple], str]]:
+    """The schema errors of a contract as ``(keys, message)`` pairs, whose keys
+    compare across schema versions (see ``ODCSValidator.get_validation_issues``)."""
+    return get_odcs_validator().get_validation_issues(contract_data, api_version=api_version)

@@ -1431,12 +1431,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             
             # Update status
             old_status = product_db.status
+            was_personal_draft = self._is_personal_draft(product_db)
             lifecycle_changes = apply_lifecycle_fields(
                 product_db, 'data_product', current_status, new_status_lower, deprecation
             )
             product_db.status = new_status_lower
             self._db.add(product_db)
             self._db.commit()
+            # A personal draft that left its first stage: delivered now (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                product_db, was_personal_draft, DeliveryChangeType.PRODUCT_UPDATE, user=current_user,
+            )
             
             logger.info(
                 f"Product {product_id} status transitioned: {old_status} → {new_status_lower}"
@@ -3346,6 +3352,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         if not owns_draft(draft, caller_identities(current_user, caller_email)):
             raise PermissionError("Not owner of this draft")
         
+        was_personal_draft = self._is_personal_draft(draft)
         try:
             # Update the draft to remove personal ownership (promote to tier 2)
             draft.version = new_version
@@ -3357,6 +3364,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             db.refresh(draft)
             
             logger.info(f"Committed personal draft {draft_id} as version {new_version}")
+            # Shared now: delivered (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                draft, was_personal_draft, DeliveryChangeType.PRODUCT_UPDATE, user=current_user,
+            )
             return _apply_product_type(
                 self._attach_domains(DataProductApi.model_validate(draft), db=db), draft
             )

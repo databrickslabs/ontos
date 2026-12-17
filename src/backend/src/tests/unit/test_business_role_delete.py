@@ -20,7 +20,7 @@ from src.db_models.process_workflows import ProcessWorkflowDb, WorkflowStepDb
 from src.models.process_workflows import ProcessWorkflowUpdate, StepType, WorkflowStepCreate
 from src.repositories.process_workflows_repository import (
     WorkflowBusinessRoleMissingError,
-    _business_role_refs,
+    business_role_refs,
     process_workflow_repo,
 )
 from src.routes import business_roles_routes
@@ -43,13 +43,13 @@ def _owner(db, role: BusinessRoleDb, *, is_active: bool = True) -> None:
     db.flush()
 
 
-def _workflow_referencing(db, role: BusinessRoleDb, *, name: str) -> ProcessWorkflowDb:
+def _workflow_referencing(db, role: BusinessRoleDb, *, name: str, token: str = None) -> ProcessWorkflowDb:
     wf = ProcessWorkflowDb(id=str(uuid.uuid4()), name=name, trigger_config="{}")
     db.add(wf)
     db.flush()
     db.add(WorkflowStepDb(
         id=str(uuid.uuid4()), workflow_id=wf.id, step_id="approve", step_type="approval",
-        config=json.dumps({"approvers": [f"business:{role.id}"]}), order=0,
+        config=json.dumps({"approvers": [token or f"business:{role.id}"]}), order=0,
     ))
     db.flush()
     return wf
@@ -95,6 +95,23 @@ class TestDeleteBusinessRoleManager:
         assert exc_info.value.params["owner_assignments"] == 0
         assert exc_info.value.params["workflows"] == [{"id": str(wf.id), "name": "Access approval"}]
         assert db_session.get(BusinessRoleDb, role.id) is not None
+
+    @pytest.mark.parametrize("form", ["Business: {ID}", "business:  {id}"])
+    def test_a_spaced_or_capitalised_reference_keeps_the_role(self, db_session, manager, form):
+        role = _role(db_session)
+        token = form.format(id=role.id, ID=str(role.id).upper())
+        wf = _workflow_referencing(db_session, role, name="Spaced", token=token)
+
+        with pytest.raises(BusinessRoleInUseError) as exc_info:
+            manager.delete_role(db_session, role_id=role.id)
+
+        assert exc_info.value.params["workflows"] == [{"id": str(wf.id), "name": "Spaced"}]
+
+    def test_the_id_inside_a_longer_token_is_no_usage(self, db_session, manager):
+        role = _role(db_session)
+        _workflow_referencing(db_session, role, name="Suffixed", token=f"business:{role.id}xyz")
+
+        assert manager.get_workflow_usage(db_session, role_id=role.id) == []
 
     def test_role_with_owners_and_workflows_reports_both(self, db_session, manager):
         role = _role(db_session)
@@ -171,14 +188,27 @@ class TestWorkflowSaveLocksBusinessRoles:
         role_id = uuid.uuid4()
         as_dict = {"recipients": [f"business:{role_id}"]}
 
-        assert _business_role_refs([as_dict]) == {role_id}
-        assert _business_role_refs([json.dumps(as_dict), None, {}]) == {role_id}
-        assert _business_role_refs([{"recipients": ["business:not-a-uuid"]}]) == set()
+        assert business_role_refs([as_dict]) == {role_id}
+        assert business_role_refs([json.dumps(as_dict), None, {}]) == {role_id}
+        assert business_role_refs([{"recipients": ["business:not-a-uuid"]}]) == set()
 
-    def test_existing_role_passes_and_is_locked_key_share(self, db_session):
+    def test_existing_role_passes(self, db_session):
+        # The lock itself is checked by test_lock_query_asks_for_key_share_in_id_order and on Postgres
         role = _role(db_session)
 
-        process_workflow_repo._lock_business_roles(db_session, {role.id})
+        assert process_workflow_repo._lock_business_roles(db_session, {role.id}) is None
+
+    @pytest.mark.parametrize("form", ["business:{id}", "Business:{ID}", "BUSINESS: {id}", "business:  {ID}"])
+    def test_every_form_the_resolvers_read_is_a_reference(self, form):
+        role_id = uuid.uuid4()
+        token = form.format(id=role_id, ID=str(role_id).upper())
+
+        assert business_role_refs([{"approvers": [token]}]) == {role_id}
+
+    def test_a_longer_suffix_is_no_reference(self):
+        # The executor resolves the whole suffix, which names no role
+        assert business_role_refs([{"approvers": [f"business:{uuid.uuid4()}xyz"]}]) == set()
+        assert business_role_refs([{"approvers": [f"business:{uuid.uuid4()}-1"]}]) == set()
 
     def test_new_reference_to_a_deleted_role_is_refused(self, db_session):
         missing = uuid.uuid4()
@@ -258,3 +288,43 @@ class TestDeleteBusinessRoleRoute:
         assert exc_info.value.status_code == 409
         assert isinstance(exc_info.value.__cause__, BusinessRoleInUseError)
         assert exc_info.value.detail == str(exc_info.value.__cause__)
+
+
+class TestWorkflowSaveRouteMapsOnlyTheMissingRole:
+    """Only a deleted business role becomes the save's 409; other coded errors aren't remapped."""
+
+    def _call(self, raised):
+        import asyncio
+        from src.common.api_errors import CodedValueError
+        from src.models.process_workflows import ProcessWorkflowCreate, TriggerType, WorkflowTrigger
+        from src.routes import workflows_routes
+
+        manager = MagicMock()
+        manager.validate_workflow.return_value = MagicMock(valid=True, errors=[])
+        manager.trigger_save_errors.return_value = []
+        manager.activation_conflicts_for.return_value = []
+        manager.create_workflow.side_effect = raised
+        workflow = ProcessWorkflowCreate(name="wf", trigger=WorkflowTrigger(type=TriggerType.ON_CREATE), steps=[])
+        with patch.object(workflows_routes, "_with_policy_errors", lambda m, v, *a: v), \
+             patch.object(workflows_routes, "_require_settings_write_for_maturity_steps", lambda *a: None):
+            return asyncio.run(workflows_routes.create_workflow(
+                request=MagicMock(), workflow=workflow, db=MagicMock(), audit_manager=MagicMock(),
+                current_user=MagicMock(email="a@x.com"), confirm_overlap=False, manager=manager,
+                auth_manager=MagicMock(), _=True,
+            ))
+
+    def test_a_deleted_role_is_409(self):
+        error = WorkflowBusinessRoleMissingError("gone", role_ids=["r"])
+        with pytest.raises(HTTPException) as exc_info:
+            self._call(error)
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.__cause__ is error
+
+    def test_another_coded_error_is_not_turned_into_409(self):
+        from src.common.api_errors import CodedValueError
+
+        class OtherError(CodedValueError):
+            code = "some_other_code"
+
+        with pytest.raises(OtherError):
+            self._call(OtherError("other"))

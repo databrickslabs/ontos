@@ -42,7 +42,11 @@ from src.controller.notifications_manager import NotificationsManager
 from src.common.workflow_executor import (
     ClarifyNotSupportedError, WorkflowExecutor, public_result_data,
 )
-from src.repositories.process_workflows_repository import process_workflow_repo, workflow_execution_repo
+from src.repositories.process_workflows_repository import (
+    WorkflowBusinessRoleMissingError,
+    process_workflow_repo,
+    workflow_execution_repo,
+)
 from src.controller.workflows_manager import is_maturity_step
 from src.db_models.compliance import CompliancePolicyDb
 from src.db_models.notifications import NotificationDb
@@ -951,8 +955,9 @@ async def create_workflow(
     
     try:
         result = manager.create_workflow(workflow, created_by=user_email)
-    except CodedValueError as e:
-        # A step's business role was deleted meanwhile: refused, the save is not written
+    except WorkflowBusinessRoleMissingError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written.
+        # Only this one: any other error of the save is answered as before.
         raise HTTPException(status_code=409, detail=str(e)) from e
     
     audit_manager.log_action(
@@ -1057,8 +1062,9 @@ async def update_workflow(
     
     try:
         result = manager.update_workflow(workflow_id, workflow, updated_by=user_email)
-    except CodedValueError as e:
-        # A step's business role was deleted meanwhile: refused, the save is not written
+    except WorkflowBusinessRoleMissingError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written.
+        # Only this one: any other error of the save is answered as before.
         raise HTTPException(status_code=409, detail=str(e)) from e
     if not result:
         raise HTTPException(status_code=404, detail="Workflow not found")

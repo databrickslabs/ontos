@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -91,24 +91,29 @@ class BusinessRolesManager:
             raise
 
     def get_workflow_usage(self, db: Session, *, role_id: UUID) -> List[dict]:
-        """Workflows with a step that references this business role (by its ``business:<id>`` token).
+        """Workflows with a step that references this business role (``business:<id>``).
 
-        Case-insensitive: a save accepts the id in upper-case hex too (it parses the token
-        with ``UUID()``), and Postgres LIKE is case-sensitive.
+        Every form a save accepts and the resolvers read counts: any case, blanks
+        after the colon (``business_role_refs``). Postgres LIKE is case-sensitive, so
+        the query finds the steps that hold the id in any case, and the token is
+        checked on those.
         """
         from sqlalchemy import func
         from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
+        from src.repositories.process_workflows_repository import business_role_refs
 
-        token = f"business:{role_id}".lower()
         rows = (
-            db.query(ProcessWorkflowDb.id, ProcessWorkflowDb.name)
+            db.query(ProcessWorkflowDb.id, ProcessWorkflowDb.name, WorkflowStepDb.config)
             .join(WorkflowStepDb, WorkflowStepDb.workflow_id == ProcessWorkflowDb.id)
-            .filter(func.lower(WorkflowStepDb.config).contains(token, autoescape=True))
-            .distinct()
+            .filter(func.lower(WorkflowStepDb.config).contains(str(role_id).lower(), autoescape=True))
             .order_by(ProcessWorkflowDb.name, ProcessWorkflowDb.id)
             .all()
         )
-        return [{"id": str(row.id), "name": row.name} for row in rows]
+        usage: Dict[str, str] = {}
+        for row in rows:
+            if role_id in business_role_refs([row.config]):
+                usage.setdefault(str(row.id), row.name)
+        return [{"id": wf_id, "name": name} for wf_id, name in usage.items()]
 
     def _lock_role(self, db: Session, role_id: UUID) -> Optional[BusinessRoleDb]:
         """The role row, locked (SELECT ... FOR UPDATE) until the transaction ends.

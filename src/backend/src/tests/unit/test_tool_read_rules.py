@@ -435,6 +435,12 @@ class _Graph:
                  for i in self._concepts]
         return SimpleNamespace(concept=c, ancestors=[], descendants=nodes, siblings=nodes)
 
+    def get_concept_details(self, iri):
+        return SimpleNamespace(
+            iri=iri, label='Customer', comment='A buyer', concept_type='term',
+            source_context='Sales', synonyms=['Client'], status='approved', version='1.0',
+            parent_concepts=list(self._concepts), child_concepts=[], related_concepts=[])
+
     def search_ontology_concepts(self, term, limit=20):
         return [SimpleNamespace(concept=SimpleNamespace(iri=i, label=i, comment=None,
                                                         source_context='urn:app-entities'),
@@ -516,6 +522,43 @@ class TestGraphNodes:
         res = _run(create_default_registry().execute(
             'search_glossary_terms', _graph_ctx(world, OWNER, graph), {'term': 'p'}))
         assert {t['iri'] for t in res.data['terms']} == {nodes['published'], nodes['own_draft']}
+
+
+class TestGlossaryTerm:
+    def test_linked_entities_follow_the_read_rule(self, world):
+        draft, pub = world.c['other_draft'].id, world.c['published'].id
+        for eid in (draft, pub):
+            world.db.add(EntitySemanticLinkDb(id=uuid.uuid4(), entity_id=eid,
+                                              entity_type='data_contract', iri=IRI,
+                                              label='Customer', created_by='x'))
+        world.db.commit()
+        nodes = {k: _graph_iri('data_product', r.id) for k, r in world.p.items()}
+        graph = _Graph([], concepts=[nodes['published'], nodes['own_draft']])
+
+        def _get(caller, **args):
+            return _run(create_default_registry().execute(
+                'get_glossary_term', _graph_ctx(world, caller, graph), {'iri': IRI, **args}))
+
+        res = _get(CONSUMER)
+        term = res.data['term']
+        assert {e['entity_id'] for e in term['linked_entities']} == {pub}
+        assert [b['iri'] for b in term['broader']] == [nodes['published']]
+        assert term['synonyms'] == ['Client'] and term['status'] == 'approved'
+        assert res.denied_reason == NOT_READABLE
+        res = _get(ADMIN)
+        assert {e['entity_id'] for e in res.data['term']['linked_entities']} == {pub, draft}
+        assert res.denied_reason is None
+        res = _get(ADMIN, fields=['synonyms'])
+        assert set(res.data['term']) == {'iri', 'synonyms'}
+        res = _get(ADMIN, fields=['nope'])
+        assert res.success is False and res.error_code == 'unknown_fields'
+
+    def test_an_unreadable_node_is_answered_like_a_missing_term(self, world):
+        node = _graph_iri('data_product', world.p['other_draft'].id)
+        res = _run(create_default_registry().execute(
+            'get_glossary_term', _graph_ctx(world, CONSUMER, _Graph([])), {'iri': node}))
+        assert res.success is False and res.error_code == 'glossary_term_not_found'
+        assert res.denied_reason == NOT_READABLE
 
 
 class TestDerivedEntities:

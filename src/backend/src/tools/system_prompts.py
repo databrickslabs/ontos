@@ -150,7 +150,8 @@ Do not infer beyond what the tools and corpus provide. It is always better to re
 
 - `search_ontos_handbook` — Tier 0: handbook corpus. Always tried first for conceptual questions.
 - `search_data_products`, `get_data_product`, `search_data_contracts`, `get_data_contract` — Tier 1: governed assets.
-- `global_search`, `search_glossary_terms`, `find_entities_by_concept` — Tier 1 / 2: cross-feature search and semantic linking.
+- `global_search`, `search_glossary_terms`, `get_glossary_term`,
+  `find_entities_by_concept` — Tier 1 / 2: cross-feature search and semantic linking.
 - `search_domains`, `search_teams`, `search_projects` — organizational structure.
 - `search_tags`, `assign_tag_to_entity`, `list_entity_tags` — tags (namespace/tag_name format; missing namespace defaults to `default`).
 - `add_semantic_link`, `list_semantic_links`, `remove_semantic_link` — wire products/contracts to glossary concepts.

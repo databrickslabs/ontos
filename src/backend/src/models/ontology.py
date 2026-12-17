@@ -232,7 +232,7 @@ class ConceptHierarchy(BaseModel):
 class ConceptSearchResult(BaseModel):
     concept: OntologyConcept
     relevance_score: float = 0.0
-    match_type: str = "label"  # 'label' | 'comment' | 'iri'
+    match_type: str = "label"  # 'label' | 'synonym' | 'comment' | 'iri'
 
 
 class TaxonomyStats(BaseModel):

@@ -73,6 +73,7 @@ from src.connectors.snowflake import SnowflakeConnector
 from src.connectors.kafka import KafkaConnector
 from src.connectors.powerbi import PowerBIConnector
 from src.connectors.bigquery import BigQueryConnector
+from src.connectors.odf import OdfConnector
 
 logger = get_logger(__name__)
 
@@ -451,6 +452,9 @@ def initialize_managers(app: FastAPI):
             registry.register_class("kafka", KafkaConnector)
             registry.register_class("powerbi", PowerBIConnector)
             logger.info("Registered connectors: bigquery, snowflake, kafka, powerbi")
+            if settings.ODF_ADAPTER_ENABLED:
+                registry.register_class("odf", OdfConnector)
+                logger.info("Registered experimental connector: odf")
             
             logger.info(f"Connector registry initialized with {len(registry.list_registered())} connectors")
         except Exception as e:

@@ -890,6 +890,15 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "experimental",
+      "configTitle": "Configuración de Open Data Fabric",
+      "experimentalNotice": "Experimental y de solo lectura. Registra un conjunto de datos y valida los hashes de su cadena de metadatos; no prueba quién escribió los datos.",
+      "repositoryUrl": "URL del repositorio del conjunto de datos",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "Ubicación HTTP(S) que sirve refs/head y blocks/ de un conjunto de datos."
+    },
     "snowflake": {
       "configTitle": "Configuración de Snowflake",
       "account": "Identificador de cuenta",

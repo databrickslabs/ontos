@@ -890,6 +890,15 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "実験的",
+      "configTitle": "Open Data Fabric の設定",
+      "experimentalNotice": "実験的機能で、読み取り専用です。1 つのデータセットを登録し、そのメタデータチェーンのハッシュを検証します。データの作成者を証明するものではありません。",
+      "repositoryUrl": "データセットのリポジトリ URL",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "1 つのデータセットの refs/head と blocks/ を提供する HTTP(S) の場所。"
+    },
     "snowflake": {
       "configTitle": "Snowflake 設定",
       "account": "アカウント識別子",

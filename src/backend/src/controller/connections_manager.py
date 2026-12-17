@@ -33,11 +33,13 @@ def _get_config_classes() -> Dict[str, Any]:
         from src.connectors.snowflake import SnowflakeConnectorConfig
         from src.connectors.kafka import KafkaConnectorConfig
         from src.connectors.powerbi import PowerBIConnectorConfig
+        from src.connectors.odf import OdfConnectorConfig
         _CONFIG_CLASSES = {
             "bigquery": BigQueryConnectorConfig,
             "snowflake": SnowflakeConnectorConfig,
             "kafka": KafkaConnectorConfig,
             "powerbi": PowerBIConnectorConfig,
+            "odf": OdfConnectorConfig,
         }
     return _CONFIG_CLASSES
 

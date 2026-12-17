@@ -499,10 +499,11 @@ class TestAuditAndCaller:
         assert 'deprecation_reason' not in details
 
     def test_any_other_status_change_is_audited_as_change_status(self, world, run):
-        world.row.status = 'deprecated'
+        world.row.status = 'draft'
+        world.row.draft_owner_id = SUE.email
         world.db.commit()
         res = run(_ctx(world), 'update_data_contract',
-                  {'contract_id': world.row.id, 'status': 'active'})
+                  {'contract_id': world.row.id, 'status': 'proposed'})
         assert res.success is True, res.error
         assert _actions(world) == [('CHANGE_STATUS', True)]
 
@@ -529,3 +530,154 @@ def test_the_update_schema_lists_retired_as_a_status():
     status = create_default_registry().get('update_data_contract').parameters['status']
     assert 'enum' not in status  # any stage key of the group (#1213)
     assert 'retired' in status['description']
+
+
+class TestARefusedStatusChangeNamesTheNextMove:
+    """A status change the contract lifecycle doesn't allow is refused with a coded
+    error that names the move starting a legal path, and the attempt is audited."""
+
+    def test_a_draft_contract_to_active_is_refused_and_names_the_review_move(self, world, run):
+        draft = DataContractDb(id=str(uuid.uuid4()), name='Draft contract', version='0.1.0',
+                               status='draft', draft_owner_id=SUE.email)
+        world.db.add(draft)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': draft.id, 'status': 'active'})
+        assert res.success is False
+        assert res.error_code == 'agent_status_change_requires_ui'
+        assert "set status 'proposed' (the submit_review action)" in res.error
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, draft.id).status == 'draft'
+        assert _actions(world) == [('CHANGE_STATUS', False)]
+        assert world.audit[0]['username'] == SUE.email
+        assert world.audit[0]['details']['contract_id'] == draft.id
+
+    def test_an_agent_approves_a_contract_but_does_not_publish_it(self, world, run):
+        """A move into an active-category stage is the UI's (#1121)."""
+        review = DataContractDb(id=str(uuid.uuid4()), name='Review contract', version='0.1.0',
+                                status='under_review', draft_owner_id=SUE.email)
+        world.db.add(review)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': review.id, 'status': 'approved'})
+        assert res.success is True, res.error
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': review.id, 'status': 'active'})
+        assert res.success is False
+        assert res.error_code == 'agent_status_change_requires_ui'
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, review.id).status == 'approved'
+        assert _actions(world) == [('CHANGE_STATUS', True), ('CHANGE_STATUS', False)]
+
+    def test_a_field_update_of_a_contract_leaves_its_status_alone(self, world, run):
+        draft = DataContractDb(id=str(uuid.uuid4()), name='Draft contract', version='0.1.0',
+                               status='draft', draft_owner_id=SUE.email)
+        world.db.add(draft)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': draft.id, 'domain': 'Finance'})
+        assert res.success is True, res.error
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, draft.id).status == 'draft'
+        assert _actions(world) == [('UPDATE', True)]
+
+    def test_a_refused_move_into_a_custom_deprecated_stage_is_audited_as_deprecate(
+            self, world, run):
+        """The audit action follows the target's Stage Category, as transition_status."""
+        from src.controller.lifecycle_service import lifecycle_service
+
+        def stage(key, category, order):
+            return {'key': key, 'label': key.title(), 'category': category, 'color': None,
+                    'order': order, 'is_initial': order == 0}
+
+        keys = [('draft', 'draft'), ('live', 'active'), ('sunset', 'deprecated'),
+                ('gone', 'retired')]
+        lifecycle_service.invalidate()
+        try:
+            group = lifecycle_service.save_group(world.db, {
+                'name': 'Sunset', 'description': None, 'entity_type': 'data_contract',
+                'is_default_for_type': False,
+                'stages': [stage(k, c, i) for i, (k, c) in enumerate(keys)],
+                'transitions': [{'from_key': a, 'to_key': b} for a, b in
+                                [('draft', 'live'), ('live', 'sunset'), ('sunset', 'gone')]],
+            }, 'admin')
+            draft = DataContractDb(id=str(uuid.uuid4()), name='Custom', version='0.1.0',
+                                   status='draft', draft_owner_id=SUE.email,
+                                   lifecycle_stage_group_id=group.id)
+            world.db.add(draft)
+            world.db.commit()
+            res = run(_ctx(world), 'update_data_contract',
+                      {'contract_id': draft.id, 'status': 'sunset'})
+            assert res.error_code == 'invalid_status_transition'
+            assert _actions(world) == [('DEPRECATE', False)]
+        finally:
+            lifecycle_service.invalidate()
+
+    @pytest.mark.parametrize('target', ['live', 'live_eu'])
+    def test_an_agent_cannot_move_a_contract_into_any_active_stage(self, world, run, target):
+        """Every active-category stage is refused, not only the first (#1121): with
+        ``rev -> live`` and ``rev -> live_eu``, both are the UI's."""
+        from src.controller.lifecycle_service import lifecycle_service
+
+        def stage(key, category, order):
+            return {'key': key, 'label': key.title(), 'category': category, 'color': None,
+                    'order': order, 'is_initial': order == 0}
+
+        keys = [('draft', 'draft'), ('rev', 'review'), ('live', 'active'),
+                ('live_eu', 'active'), ('gone', 'retired')]
+        moves = [('draft', 'rev'), ('rev', 'live'), ('rev', 'live_eu'), ('live', 'gone'),
+                 ('live_eu', 'gone')]
+        lifecycle_service.invalidate()
+        try:
+            group = lifecycle_service.save_group(world.db, {
+                'name': 'Two release stages', 'description': None,
+                'entity_type': 'data_contract', 'is_default_for_type': False,
+                'stages': [stage(k, c, i) for i, (k, c) in enumerate(keys)],
+                'transitions': [{'from_key': a, 'to_key': b} for a, b in moves],
+            }, 'admin')
+            contract = DataContractDb(id=str(uuid.uuid4()), name='Custom', version='0.1.0',
+                                      status='rev', draft_owner_id=SUE.email,
+                                      lifecycle_stage_group_id=group.id)
+            world.db.add(contract)
+            world.db.commit()
+            res = run(_ctx(world), 'update_data_contract',
+                      {'contract_id': contract.id, 'status': target})
+            assert res.success is False
+            assert res.error_code == 'agent_status_change_requires_ui'
+            world.db.expire_all()
+            assert world.db.get(DataContractDb, contract.id).status == 'rev'
+            assert _actions(world) == [('CHANGE_STATUS', False)]
+        finally:
+            lifecycle_service.invalidate()
+
+    def test_an_agent_cannot_reactivate_a_deprecated_contract(self, world, run):
+        deprecated = DataContractDb(id=str(uuid.uuid4()), name='Old contract', version='1.0.0',
+                                    status='deprecated')
+        world.db.add(deprecated)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': deprecated.id, 'status': 'active'})
+        assert res.success is False
+        assert res.error_code == 'agent_status_change_requires_ui'
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, deprecated.id).status == 'deprecated'
+        assert _actions(world) == [('CHANGE_STATUS', False)]
+
+    def test_a_target_no_path_leads_to_is_an_invalid_transition(self, world, run):
+        retired = DataContractDb(id=str(uuid.uuid4()), name='Gone', version='1.0.0',
+                                 status='retired', draft_owner_id=SUE.email)
+        world.db.add(retired)
+        world.db.commit()
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': retired.id, 'status': 'active'})
+        assert res.success is False
+        assert res.error_code == 'invalid_status_transition'
+        assert "No allowed path leads from 'retired' to 'active'." in res.error
+
+    def test_a_padded_status_equal_to_the_current_one_is_no_change(self, world, run):
+        res = run(_ctx(world), 'update_data_contract',
+                  {'contract_id': world.row.id, 'status': ' active ', 'domain': 'Finance'})
+        assert res.success is True, res.error
+        world.db.expire_all()
+        assert world.db.get(DataContractDb, world.row.id).status == 'active'
+        assert _actions(world) == [('UPDATE', True)]

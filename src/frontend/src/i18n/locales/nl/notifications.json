@@ -219,6 +219,10 @@
         "notify-approved": "De beoordelaar heeft je gegenereerde beschrijvingen goedgekeurd; de geaccepteerde zijn toegepast in Unity Catalog.",
         "notify-rejected": "De beoordelaar heeft uw gegenereerde beschrijvingen afgewezen. Zie de beoordeling voor opmerkingen.",
         "notify-apply-failed": "De beoordelaar heeft je gegenereerde beschrijvingen goedgekeurd, maar ze konden niet in Unity Catalog worden toegepast. Pas ze toe vanaf de pagina van de generatierun."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Uw beoordelingsverzoek voor het toegangsbeleid is ingediend. Een data steward beoordeelt het binnenkort.",
+        "notify-stewards": "Er is een toegangsbeleid-item ter beoordeling ingediend. Open Toegangsbeleid om het goed te keuren of terug te sturen."
       }
     },
     "approval": {

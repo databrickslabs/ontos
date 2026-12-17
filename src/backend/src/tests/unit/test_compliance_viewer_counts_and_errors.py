@@ -23,11 +23,20 @@ from src.controller.compliance_manager import ComplianceManager, viewer_run_fiel
 from src.db_models.compliance import CompliancePolicyDb, ComplianceResultDb, ComplianceRunDb
 
 
+
+def _sees_every_app_entity():
+    """App-entity checks of a compliance admin: these tests are about UC results."""
+    from src.common.compliance_result_visibility import AppEntityReadChecks
+
+    return AppEntityReadChecks(
+        None, None, sees_all=True, readable_features=set(), admin_features=set(),
+    )
+
 def _checks(readable_tables):
     """A viewer who lists only ``readable_tables`` in main.sales."""
     ws = MagicMock()
     ws.tables.list.return_value = [SimpleNamespace(name=n) for n in readable_tables]
-    return ViewerReadChecks(lambda: ws), ws
+    return ViewerReadChecks(lambda: ws, _sees_every_app_entity()), ws
 
 
 def _policy(db, rule="MATCH (p:data_product) ASSERT p.name != ''"):

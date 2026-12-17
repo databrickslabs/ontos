@@ -219,6 +219,10 @@
         "notify-approved": "Le réviseur a approuvé vos descriptions générées ; celles acceptées ont été appliquées dans Unity Catalog.",
         "notify-rejected": "Le réviseur a rejeté vos descriptions générées. Consultez la revue pour voir les commentaires.",
         "notify-apply-failed": "Le réviseur a approuvé vos descriptions générées, mais elles n'ont pas pu être appliquées dans Unity Catalog. Appliquez-les depuis la page de l'exécution de génération."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Votre demande de revue de la politique d'accès a été soumise. Un data steward l'examinera prochainement.",
+        "notify-stewards": "Un élément des politiques d'accès a été soumis pour revue. Ouvrez Politiques d'accès pour l'approuver ou le renvoyer."
       }
     },
     "approval": {

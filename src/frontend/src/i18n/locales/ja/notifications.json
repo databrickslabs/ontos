@@ -219,6 +219,10 @@
         "notify-approved": "レビュー担当者が生成された説明を承認しました。承認された説明は Unity Catalog に適用されました。",
         "notify-rejected": "レビュー担当者が生成された説明を却下しました。コメントはレビューで確認してください。",
         "notify-apply-failed": "レビュー担当者が生成された説明を承認しましたが、Unity Catalog に適用できませんでした。生成実行のページから適用してください。"
+      },
+      "access-policy-review-request": {
+        "notify-requester": "アクセスポリシーのレビュー依頼を送信しました。データスチュワードがまもなく確認します。",
+        "notify-stewards": "アクセスポリシーの項目がレビューに提出されました。アクセスポリシーを開いて承認するか差し戻してください。"
       }
     },
     "approval": {

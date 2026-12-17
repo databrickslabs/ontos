@@ -379,6 +379,12 @@
       "addServer": "Añadir servidor",
       "noServers": "No hay configuraciones de servidor definidas."
     },
+    "context": {
+      "edit": "Editar contexto",
+      "none": "No hay contexto definido.",
+      "noAnswer": "No hay respuesta registrada.",
+      "notExported": "Se guarda con el contrato, pero su exportación ODCS {{apiVersion}} lo omite. Actualice el contrato a {{version}} para exportarlo."
+    },
     "accessControl": {
       "classification": "Clasificación",
       "containsPii": "Contiene PII"
@@ -396,7 +402,8 @@
     },
     "panels": {
       "importedContacts": "Contactos importados",
-      "relatedEntities": "Entidades relacionadas"
+      "relatedEntities": "Entidades relacionadas",
+      "ratings": "Valoraciones y reseñas"
     },
     "common": {
       "yes": "Sí",
@@ -574,315 +581,6 @@
     "continueEditing": "Seguir editando",
     "discardChanges": "Descartar cambios"
   },
-  "wizard": {
-    "title": "Asistente de contratos de datos",
-    "titleWithName": "Asistente de contratos de datos: {{name}}",
-    "description": "Crea un contrato de forma incremental según ODCS v3.1.0",
-    "progress": {
-      "step": "Paso {{step}} de {{total}}",
-      "percentComplete": "{{percent}} % completado"
-    },
-    "steps": {
-      "fundamentals": {
-        "tab": "Fundamentos",
-        "title": "Fundamentos del contrato",
-        "descriptionSection": "Descripción del contrato"
-      },
-      "schema": {
-        "tab": "Esquema",
-        "title": "Definición del esquema de datos",
-        "subtitle": "Define la estructura de tus datos",
-        "subtitleHint": "Añade objetos de esquema que representen tablas, vistas o activos de datos",
-        "emptyTitle": "Aún no hay objetos de esquema definidos",
-        "emptyHint": "Empieza añadiendo un objeto de esquema o infiriéndolo de un activo existente",
-        "objectLabel": "Objeto de esquema {{index}}",
-        "noColumns": "No hay columnas definidas"
-      },
-      "quality": {
-        "tab": "Calidad",
-        "title": "Calidad y validación de datos",
-        "frameworkTitle": "Marco de calidad de ODCS",
-        "frameworkHint": "Define reglas de calidad usando las dimensiones y tipos de ODCS v3.1.0",
-        "emptyTitle": "Aún no hay reglas de calidad definidas",
-        "emptyHint": "Empieza añadiendo reglas de calidad para garantizar la integridad de los datos",
-        "ruleLabel": "Regla de calidad {{index}}"
-      },
-      "team": {
-        "tab": "Equipo y roles",
-        "title": "Equipo y control de acceso",
-        "teamMembers": "Miembros del equipo",
-        "dataStewards": "Administradores de datos",
-        "ownerBadge": "Propietario",
-        "dataConsumers": "Consumidores de datos",
-        "consumersPlaceholder": "consumer-team@company.com",
-        "consumersHint": "Partes interesadas que consumirán estos datos.",
-        "subjectMatterExperts": "Expertos en la materia",
-        "smePlaceholder": "expert@company.com",
-        "smeHint": "Expertos del dominio para el contexto de negocio y la validación.",
-        "accessControl": "Control de acceso y permisos",
-        "readAccess": "Acceso de lectura",
-        "readGroupsPlaceholder": "data-consumers-group",
-        "readGroupsAria": "Grupos con acceso de lectura",
-        "writeAccess": "Acceso de escritura",
-        "writeGroupsPlaceholder": "data-engineers-group",
-        "writeGroupsAria": "Grupos con acceso de escritura",
-        "adminAccess": "Acceso de administrador",
-        "securityClassifications": "Clasificaciones de seguridad",
-        "containsPii": "Contiene PII (información de identificación personal)",
-        "requiresEncryption": "Requiere cifrado en reposo",
-        "regulatoryCompliance": "Sujeto a cumplimiento normativo (RGPD, HIPAA, etc.)",
-        "supportChannels": "Canales de soporte y comunicación"
-      },
-      "sla": {
-        "tab": "SLA e infraestructura",
-        "title": "Acuerdo de nivel de servicio e infraestructura",
-        "slaSection": "Acuerdo de nivel de servicio",
-        "availabilityRequirements": "Requisitos de disponibilidad",
-        "performanceRequirements": "Requisitos de rendimiento",
-        "supportResponseTimes": "Tiempos de respuesta del soporte",
-        "serverConfig": "Configuración de servidor de ODCS",
-        "emptyServersTitle": "Aún no hay servidores configurados",
-        "emptyServersHint": "Añade configuraciones de servidor para definir los orígenes de datos",
-        "serverLabel": "Servidor {{index}}",
-        "infrastructureManagement": "Gestión de la infraestructura",
-        "backupRecovery": "Copia de seguridad y recuperación",
-        "costPricing": "Coste y precios"
-      }
-    },
-    "actions": {
-      "inferFromAsset": "Inferir desde el activo",
-      "addSchemaObject": "Añadir objeto de esquema",
-      "removeObject": "Eliminar objeto",
-      "addColumn": "Añadir columna",
-      "addQualityRule": "Añadir regla de calidad",
-      "removeRule": "Eliminar regla",
-      "add": "+ Añadir",
-      "addServer": "Añadir servidor",
-      "saveDraft": "Guardar borrador",
-      "saveContract": "Guardar contrato"
-    },
-    "validation": {
-      "title": "Error de validación",
-      "nameRequired": "El nombre del contrato es obligatorio",
-      "versionRequired": "La versión es obligatoria",
-      "statusRequired": "El estado es obligatorio",
-      "nameRequiredDraft": "El nombre del contrato es obligatorio para guardar un borrador",
-      "versionRequiredDraft": "La versión es obligatoria para guardar un borrador",
-      "statusRequiredDraft": "El estado es obligatorio para guardar un borrador"
-    },
-    "toast": {
-      "domainError": {
-        "title": "Error de dominio",
-        "description": "El dominio seleccionado ya no está disponible. Selecciona un dominio diferente."
-      },
-      "domainsUpdated": {
-        "title": "Dominios actualizados",
-        "description": "Los dominios disponibles se han actualizado. Selecciona un dominio de nuevo."
-      },
-      "schemaInferred": {
-        "title": "Esquema inferido correctamente",
-        "description_one": "Se añadió {{count}} esquema con {{columnCount}} columnas",
-        "description_other": "Se añadieron {{count}} esquemas con {{columnCount}} columnas"
-      },
-      "submissionError": {
-        "title": "Error de envío",
-        "description": "Error al guardar el contrato. Inténtalo de nuevo."
-      },
-      "saveError": {
-        "title": "Error al guardar",
-        "description": "Error al guardar el borrador. Inténtalo de nuevo."
-      }
-    },
-    "fields": {
-      "contractName": "Nombre del contrato *",
-      "contractNamePlaceholder": "p. ej., Contrato de Datos de Clientes",
-      "version": "Versión *",
-      "versionPlaceholder": "p. ej., v1.0",
-      "status": "Estado *",
-      "contractOwner": "Propietario del contrato",
-      "contractOwnerPlaceholder": "p. ej., data-team@company.com",
-      "domains": "Dominios",
-      "domainsPlaceholder": "Selecciona dominios de datos",
-      "tenant": "Inquilino",
-      "tenantPlaceholder": "p. ej., production, staging",
-      "dataProduct": "Producto de datos",
-      "dataProductPlaceholder": "Nombre del producto de datos asociado",
-      "usage": "Uso",
-      "usagePlaceholder": "Describe cómo se deben usar estos datos...",
-      "purpose": "Propósito",
-      "purposePlaceholder": "Describe el propósito y los objetivos de negocio...",
-      "limitations": "Limitaciones",
-      "limitationsPlaceholder": "Describe cualquier limitación o restricción...",
-      "businessConceptsHint": "Vincula conceptos de negocio a este contrato de datos para mejorar la detectabilidad y el contexto",
-      "logicalName": "Nombre lógico *",
-      "logicalNamePlaceholder": "p. ej., customers, orders",
-      "physicalName": "Nombre físico (opcional)",
-      "physicalNamePlaceholder": "p. ej., catalog.schema.table_name",
-      "businessNameOdcs": "Nombre de negocio (ODCS)",
-      "businessNamePlaceholder": "Nombre orientado al negocio",
-      "physicalTypeOdcs": "Tipo físico (ODCS)",
-      "selectPhysicalType": "Selecciona el tipo físico",
-      "schemaDescriptionOdcs": "Descripción del esquema (ODCS)",
-      "schemaDescriptionPlaceholder": "Describe este objeto de esquema...",
-      "dataGranularityOdcs": "Descripción de la granularidad de datos (ODCS)",
-      "dataGranularityPlaceholder": "p. ej., Una fila por cliente y día",
-      "columnsCount": "Columnas ({{count}})",
-      "columnName": "Nombre de columna *",
-      "columnNamePlaceholder": "column_name",
-      "physicalTypeShort": "Tipo físico",
-      "columnPhysicalTypePlaceholder": "p. ej., VARCHAR(255), BIGINT",
-      "logicalType": "Tipo lógico *",
-      "columnDescription": "Descripción",
-      "columnDescriptionPlaceholder": "Descripción de la columna...",
-      "required": "Obligatorio",
-      "unique": "Único",
-      "primaryKey": "Clave primaria",
-      "advanced": "Avanzado",
-      "classification": "Clasificación",
-      "classificationPlaceholder": "confidential, pii, internal",
-      "partition": "Partición",
-      "partitionKey": "Clave de partición",
-      "examples": "Ejemplos (separados por comas)",
-      "examplesPlaceholder": "123, 456, 789",
-      "encryptedNameOdcs": "Nombre cifrado (ODCS)",
-      "encryptedNamePlaceholder": "Nombre del campo cifrado",
-      "criticalDataElement": "Elemento de datos crítico",
-      "isCriticalDataElement": "Es un elemento de datos crítico",
-      "transformLogicOdcs": "Lógica de transformación (ODCS)",
-      "transformLogicPlaceholder": "SQL o lógica de transformación",
-      "transformSourceObjectsOdcs": "Objetos de origen de la transformación (ODCS)",
-      "transformSourceObjectsPlaceholder": "Referencias a tablas/columnas de origen",
-      "ruleName": "Nombre de la regla *",
-      "ruleNamePlaceholder": "p. ej., Validación del formato de correo",
-      "qualityDimension": "Dimensión de calidad *",
-      "selectDimension": "Selecciona la dimensión",
-      "ruleType": "Tipo de regla *",
-      "severity": "Severidad *",
-      "businessImpact": "Impacto en el negocio *",
-      "selectImpact": "Selecciona el impacto",
-      "description": "Descripción",
-      "ruleDescriptionPlaceholder": "Describe la regla de calidad...",
-      "libraryRule": "Regla de biblioteca *",
-      "libraryRulePlaceholder": "p. ej., not_null, unique, range_check",
-      "libraryRuleHint": "Nombre o identificador de la regla definida en la biblioteca",
-      "sqlQuery": "Consulta SQL *",
-      "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE condition...",
-      "sqlQueryHint": "La consulta SQL debe devolver un resultado numérico para la validación",
-      "engine": "Motor *",
-      "enginePlaceholder": "p. ej., great_expectations, deequ, pydantic",
-      "engineHint": "Nombre del motor o framework de calidad personalizado",
-      "implementation": "Implementación",
-      "implementationPlaceholder": "Detalles de implementación (configuración JSON, código, etc.)",
-      "implementationHint": "Configuración o código de implementación específicos del motor",
-      "validationCriteria": "Criterios de validación (opcional)",
-      "mustBe": "Debe ser",
-      "mustBePlaceholder": "Valor esperado",
-      "mustNotBe": "No debe ser",
-      "mustNotBePlaceholder": "Valor prohibido",
-      "mustBeGt": "Debe ser mayor que",
-      "mustBeGtPlaceholder": "Valor mínimo",
-      "mustBeLt": "Debe ser menor que",
-      "mustBeLtPlaceholder": "Valor máximo",
-      "rangeMin": "Rango mínimo",
-      "rangeMinPlaceholder": "Mínimo del rango",
-      "rangeMax": "Rango máximo",
-      "rangeMaxPlaceholder": "Máximo del rango",
-      "dataClassification": "Clasificación de datos",
-      "selectClassification": "Selecciona la clasificación",
-      "primarySupportEmail": "Correo de soporte principal",
-      "primarySupportEmailPlaceholder": "data-support@company.com",
-      "slackChannel": "Canal de Slack",
-      "slackChannelPlaceholder": "#data-contracts-support",
-      "documentationUrl": "URL de documentación",
-      "documentationUrlPlaceholder": "https://company.com/data-docs",
-      "uptimeTarget": "Objetivo de disponibilidad",
-      "maxDowntime": "Tiempo de inactividad máximo por mes",
-      "queryResponseTime": "Tiempo de respuesta de consultas (P95)",
-      "dataFreshness": "Actualidad de los datos",
-      "criticalIssues": "Incidencias críticas",
-      "standardIssues": "Incidencias estándar",
-      "serverIdentifier": "Identificador del servidor *",
-      "serverIdentifierPlaceholder": "p. ej., production-db, analytics-warehouse",
-      "serverType": "Tipo de servidor *",
-      "selectServerType": "Selecciona el tipo de servidor",
-      "environment": "Entorno *",
-      "selectEnvironment": "Selecciona el entorno",
-      "serverDescriptionPlaceholder": "Describe este servidor...",
-      "host": "Host",
-      "hostPlaceholder": "server.example.com",
-      "database": "Base de datos",
-      "databasePlaceholder": "database_name",
-      "apiLocation": "Ubicación de la API",
-      "apiLocationPlaceholder": "https://api.example.com/v1",
-      "s3Location": "Ubicación S3",
-      "s3LocationPlaceholder": "s3://bucket-name/path/*.json",
-      "backupFrequency": "Frecuencia de copia de seguridad",
-      "selectFrequency": "Selecciona la frecuencia",
-      "retentionPeriod": "Período de retención",
-      "pricingModel": "Modelo de precios",
-      "selectPricingModel": "Selecciona el modelo de precios",
-      "costCenter": "Centro de costes / Código de presupuesto",
-      "costCenterPlaceholder": "DEPT-DATA-001"
-    },
-    "constraints": {
-      "string": "Restricciones de cadena",
-      "minLength": "Longitud mínima",
-      "maxLength": "Longitud máxima",
-      "pattern": "Patrón (regex)",
-      "number": "Restricciones numéricas",
-      "minimum": "Mínimo",
-      "maximum": "Máximo",
-      "multipleOf": "Múltiplo de",
-      "precision": "Precisión",
-      "integer": "Restricciones de entero",
-      "date": "Restricciones de fecha",
-      "format": "Formato",
-      "dateFormats": {
-        "dateYmd": "AAAA-MM-DD",
-        "iso8601": "ISO 8601",
-        "timeHms": "HH:MM:SS",
-        "unixTimestamp": "Marca de tiempo Unix"
-      },
-      "timezone": "Zona horaria",
-      "timezonePlaceholder": "UTC, America/New_York",
-      "customFormat": "Formato personalizado",
-      "customFormatPlaceholder": "%Y-%m-%d %H:%M:%S",
-      "array": "Restricciones de array",
-      "itemType": "Tipo de elemento",
-      "selectItemType": "Selecciona el tipo de elemento",
-      "minItems": "Elementos mínimos",
-      "maxItems": "Elementos máximos"
-    },
-    "classifications": {
-      "public": "Público",
-      "internal": "Interno",
-      "confidential": "Confidencial",
-      "restricted": "Restringido"
-    },
-    "units": {
-      "percentAvailability": "% de disponibilidad",
-      "minutes": "minutos",
-      "ms": "ms",
-      "seconds": "segundos",
-      "hours": "horas",
-      "days": "días",
-      "months": "meses",
-      "years": "años"
-    },
-    "frequencies": {
-      "realtime": "En tiempo real",
-      "hourly": "Cada hora",
-      "daily": "Diaria",
-      "weekly": "Semanal"
-    },
-    "pricingModels": {
-      "free": "Gratis",
-      "perQuery": "Por consulta",
-      "perUser": "Por usuario",
-      "perGb": "Por GB",
-      "monthly": "Suscripción mensual"
-    }
-  },
   "schema": {
     "addTitle": "Añadir nuevo esquema",
     "editTitle": "Editar esquema",
@@ -1027,7 +725,8 @@
     },
     "toast": {
       "validationError": "Error de validación",
-      "columnNameRequired": "El nombre de la columna es obligatorio"
+      "columnNameRequired": "El nombre de la columna es obligatorio",
+      "vectorDimensionsRequired": "Una columna vectorial necesita sus dimensiones: un número entero mayor que 0"
     },
     "empty": "Aún no se han añadido columnas. Añade al menos una columna arriba.",
     "emptyReadOnly": "No hay columnas definidas."
@@ -1284,7 +983,8 @@
     "contractSuffix": ", contrato {{id}}",
     "working": "Trabajando…",
     "errors": {
-      "createFailed": "Error al crear"
+      "createFailed": "Error al crear",
+      "bootstrapFailed": "No se pudieron cargar el catálogo y el esquema predeterminados"
     }
   },
   "versioning": {
@@ -1408,7 +1108,11 @@
     "summaryPlaceholder": "Describe qué cambió en esta versión...",
     "summaryHint": "Este resumen ayudará a tu equipo a entender qué cambió.",
     "committing": "Confirmando...",
-    "commitVersionButton": "Confirmar la versión {{version}}"
+    "commitVersionButton": "Confirmar la versión {{version}}",
+    "errors": {
+      "newVersionRequired": "Se requiere una versión para confirmar el borrador.",
+      "changeSummaryRequired": "Se requiere un resumen de cambios para confirmar el borrador."
+    }
   },
   "diff": {
     "analyzeError": "Error al analizar los cambios del contrato",
@@ -1631,5 +1335,70 @@
     "currentDeliverables": "Entregables actuales: {{total}} ({{available}} disponibles para vincular)",
     "linking": "Vinculando...",
     "linkButton": "Vincular al producto"
+  },
+  "context": {
+    "title": "Contexto — Orientación para IA / semántica",
+    "hint": "Contexto de ODCS v3.2.0: instrucciones, preguntas y respuestas verificadas y restricciones para LLM y herramientas de BI.",
+    "instructions": "Instrucciones",
+    "instructionsPlaceholder": "Orientación para consumidores / agentes de IA que usan este contrato...",
+    "verifiedStatements": "Afirmaciones verificadas (preguntas y respuestas)",
+    "addVerifiedStatement": "Añadir una afirmación verificada",
+    "question": "Pregunta",
+    "answer": "Respuesta",
+    "constraints": "Restricciones",
+    "constraint": "Restricción",
+    "addConstraint": "Añadir una restricción",
+    "constraintPlaceholder": "p. ej. No combinar con marketing_events",
+    "add": "Añadir",
+    "remove": "Quitar"
+  },
+  "contextDialog": {
+    "title": "Editar contexto",
+    "save": "Guardar",
+    "saving": "Guardando...",
+    "cancel": "Cancelar"
+  },
+  "upgradeDialog": {
+    "title": "Actualizar la versión de ODCS",
+    "description": "Crea una nueva versión en borrador de <name>{{name}}</name> con un estándar ODCS más reciente. El borrador pasa por el proceso de revisión habitual; el contrato actual no cambia.",
+    "current": "Actual",
+    "target": "Destino",
+    "unknown": "desconocida",
+    "upToDateTitle": "Ya está actualizado",
+    "upToDate": "Este contrato ya usa la última versión de ODCS admitida.",
+    "targetLabel": "Versión de ODCS de destino",
+    "selectVersion": "Seleccionar versión",
+    "latest": "{{version}} (la más reciente)",
+    "bumpLabel": "Incremento de versión",
+    "bump": {
+      "major": "Mayor",
+      "minor": "Menor",
+      "patch": "Parche"
+    },
+    "summaryLabel": "Resumen de cambios (opcional)",
+    "summaryPlaceholder": "Actualización a ODCS {{version}}...",
+    "errorTitle": "Error",
+    "cancel": "Cancelar",
+    "submit": "Crear borrador actualizado",
+    "submitting": "Actualizando...",
+    "successTitle": "Contrato actualizado",
+    "successDescription": "Se creó un nuevo borrador ({{version}}) con ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "No se pudo actualizar el contrato.",
+      "contract_not_found": "El contrato ya no existe.",
+      "odcs_version_unsupported": "Ontos no admite ODCS {{targetVersion}} (admitidas: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} no es más reciente que la versión {{currentVersion}} del contrato (destinos posibles: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Seleccione una versión de ODCS de destino.",
+      "odcs_upgrade_invalid_one": "No se creó nada: la actualización a ODCS {{targetVersion}} añadiría {{count}} error de esquema que el documento actual del contrato no tiene. El error: {{firstError}}",
+      "odcs_upgrade_invalid_other": "No se creó nada: la actualización a ODCS {{targetVersion}} añadiría {{count}} errores de esquema que el documento actual del contrato no tiene. Primero: {{firstError}}",
+      "invalid_version_format": "La nueva versión {{version}} debe tener la forma X.Y.Z.",
+      "odcs_upgrade_version_taken": "La versión {{version}} ya existe para este contrato."
+    },
+    "warningTitle": "Borrador creado con una advertencia",
+    "openDraft": "Abrir el nuevo borrador",
+    "warnings": {
+      "odcs_upgrade_preexisting_errors_one": "El contrato ya tenía {{count}} error de esquema en su documento ODCS {{currentVersion}}; el nuevo borrador ODCS {{targetVersion}} lo conserva. Corríjalo en el borrador. El error: {{firstError}}",
+      "odcs_upgrade_preexisting_errors_other": "El contrato ya tenía {{count}} errores de esquema en su documento ODCS {{currentVersion}}; el nuevo borrador ODCS {{targetVersion}} los conserva. Corríjalos en el borrador. Primero: {{firstError}}"
+    }
   }
 }

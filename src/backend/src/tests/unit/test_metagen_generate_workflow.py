@@ -105,6 +105,21 @@ def test_describe_table_stops_at_partition_section(job):
     assert (object_type, table_comment, columns) == ("table", None, {"id": None})
 
 
+def test_describe_table_ignores_a_partition_column_named_comment(job):
+    spark = FakeSpark([("DESCRIBE TABLE EXTENDED", [
+        Row(col_name="Comment", data_type="string", comment=None),
+        Row(col_name="# Partition Information", data_type="", comment=""),
+        Row(col_name="# col_name", data_type="data_type", comment="comment"),
+        Row(col_name="Comment", data_type="string", comment=None),
+        Row(col_name="", data_type="", comment=""),
+        Row(col_name="# Detailed Table Information", data_type="", comment=""),
+        Row(col_name="Type", data_type="MANAGED", comment=""),
+    ])])
+    object_type, table_comment, columns = job.describe_table(spark, "main.sales.orders")
+    # The partition listing's "Comment" row is the column, not the table's comment
+    assert (object_type, table_comment, columns) == ("table", None, {"Comment": None})
+
+
 def test_is_fully_described(job):
     assert job.is_fully_described("T", {"a": "x"})
     assert not job.is_fully_described(None, {"a": "x"})
@@ -226,6 +241,27 @@ def test_main_generates_only_for_undescribed_objects_and_writes_normalized_rows(
         (RUN_ID, "column", "main.sales.orders", "id", None, "Order id."),
         (RUN_ID, "view", "main.sales.revenue", None, None, "Revenue by country."),
     ]  # 'ghost' isn't a column of orders and is dropped
+
+
+def test_main_matches_columns_case_insensitively_and_quotes_the_results_table(job, monkeypatch):
+    spark = _main_spark()
+    log = next(rows for needle, rows in spark.responses if needle == "metadata_generation_log")
+    log.append(Row(table="main.sales.orders", catalog="main", schema="sales", table_name="orders",
+                   ddl_type="column", column_name="AMOUNT", column_content="Amount in EUR.", model="m", _created_at=5))
+    saved = []
+    original = spark.createDataFrame
+
+    def create(rows, schema):
+        frame = original(rows, schema)
+        frame.write.mode.return_value.saveAsTable.side_effect = saved.append
+        return frame
+
+    spark.createDataFrame = create
+    _run_main(job, monkeypatch, spark)
+
+    rows = spark.written[-1]
+    assert (RUN_ID, "column", "main.sales.orders", "amount") in [(r[0], r[1], r[2], r[3]) for r in rows]
+    assert saved and all(name == "`app`.`ontos`.`metagen_results`" for name in saved)
 
 
 def test_main_regenerate_existing_includes_described_tables(job, monkeypatch):

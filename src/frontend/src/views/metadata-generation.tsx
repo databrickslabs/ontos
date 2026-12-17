@@ -14,6 +14,7 @@ import RunStatusBadge from '@/components/metadata-generation/run-status-badge';
 import SettingsDialog from '@/components/metadata-generation/settings-dialog';
 import { useApi } from '@/hooks/use-api';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
+import { useJobCapabilitiesStore } from '@/stores/job-capabilities-store';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import type { GenerationRunSummary } from '@/types/metadata-generation';
@@ -27,6 +28,9 @@ export default function MetadataGenerationView() {
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission(FEATURE_ID, FeatureAccessLevel.READ_WRITE);
   const isAdmin = hasPermission(FEATURE_ID, FeatureAccessLevel.ADMIN);
+  // The runs need the metagen_generate job: without it "New run" is off instead of failing with a 409
+  const fetchJobCapabilities = useJobCapabilitiesStore((s) => s.fetchCapabilities);
+  const isJobInstalled = useJobCapabilitiesStore((s) => s.isWorkflowInstalled('metagen_generate'));
   const setStaticSegments = useBreadcrumbStore((s) => s.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((s) => s.setDynamicTitle);
 
@@ -57,6 +61,10 @@ export default function MetadataGenerationView() {
     void fetchRuns();
   }, [fetchRuns]);
 
+  useEffect(() => {
+    void fetchJobCapabilities();
+  }, [fetchJobCapabilities]);
+
   const describeSelection = (run: GenerationRunSummary) => {
     const [first, ...rest] = run.selection;
     if (!first) return '';
@@ -82,12 +90,19 @@ export default function MetadataGenerationView() {
             </Button>
           )}
           {canWrite && (
-            <Button size="sm" onClick={() => setIsNewRunOpen(true)}>
+            <Button size="sm" onClick={() => setIsNewRunOpen(true)} disabled={!isJobInstalled}>
               <Plus className="h-4 w-4 mr-1" /> {t('actions.newRun')}
             </Button>
           )}
         </div>
       </div>
+
+      {canWrite && !isJobInstalled && (
+        <Alert>
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>{t('list.jobNotInstalled')}</AlertDescription>
+        </Alert>
+      )}
 
       {error && (
         <Alert variant="destructive">

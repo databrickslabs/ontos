@@ -53,6 +53,7 @@ def _poll_once(life_cycle_state, result_state, *, notified_at=None, cycle_handle
         inst_repo.get_all_installed.return_value = [installation]
         run_repo.upsert_run.return_value = SimpleNamespace(notified_at=notified_at)
         mgr._poll_job_states(interval_seconds=0)
+    handler.run_repo = run_repo  # what the poll did to the run records
     return handler, session
 
 
@@ -180,3 +181,19 @@ def test_run_terminated_handlers_get_their_own_session_after_the_commit():
     poll_session, handler_session = sessions
     run_handler.assert_called_once_with(handler_session, 9, "SUCCESS")
     assert [name for name, s in events if s is poll_session] == ["commit", "close"]
+
+
+@pytest.mark.parametrize("state", [RunLifeCycleState.SKIPPED, RunLifeCycleState.INTERNAL_ERROR])
+def test_runs_without_result_state_are_marked_once_handed_over(state):
+    # Otherwise the next poll hands them to the handlers again, and every poll after it
+    handler, _ = _poll_once(state, None)
+    handler.run_repo.mark_as_notified.assert_called_once()
+    assert handler.run_repo.mark_as_notified.call_args.kwargs["run_id"] == 777
+
+
+def test_a_failing_progress_notification_still_returns_the_started_run():
+    # The job runs once run_now returns; losing its id would leave it untracked
+    mgr = JobsManager(db=MagicMock(), ws_client=MagicMock(), notifications_manager=MagicMock())
+    mgr._client.jobs.run_now.return_value = SimpleNamespace(run_id=4242)
+    with patch.object(mgr, "_create_job_progress_notification", side_effect=RuntimeError("notifications down")):
+        assert mgr.run_job(job_id=1, job_name="Metadata Generation") == 4242

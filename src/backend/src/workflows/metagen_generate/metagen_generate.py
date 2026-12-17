@@ -80,13 +80,24 @@ def describe_table(spark: SparkSession, fqn: str) -> Tuple[str, Optional[str], D
     table_comment: Optional[str] = None
     object_type = "table"
     in_columns = True
+    # Only "# Detailed Table Information" holds the table's own Comment and Type;
+    # the partition and clustering listings repeat column names (a column may be
+    # called "Comment")
+    in_details = False
     for row in rows:
         col_name = (row["col_name"] or "").strip()
         if in_columns:
             if not col_name or col_name.startswith("#"):
                 in_columns = False
+                # A blank row leads to the details; a section header says which section follows
+                in_details = not col_name or col_name.lower() == "# detailed table information"
                 continue
             columns[col_name] = row["comment"] or None
+            continue
+        if col_name.startswith("#"):
+            in_details = col_name.lower() == "# detailed table information"
+            continue
+        if not in_details:
             continue
         if col_name == "Comment":
             table_comment = row["data_type"] or None
@@ -191,7 +202,7 @@ def main():
         print(f"{len(targets)} table(s) need descriptions")
 
         results_table = f"{output_prefix}.{RESULTS_TABLE}"
-        spark.createDataFrame([], RESULTS_SCHEMA).write.mode("append").saveAsTable(results_table)
+        spark.createDataFrame([], RESULTS_SCHEMA).write.mode("append").saveAsTable(quote_fqn(results_table))
         # Re-running the job for the same Ontos run replaces its rows
         spark.sql(f"DELETE FROM {quote_fqn(results_table)} WHERE ontos_run_id = '{run_id}'")
 
@@ -233,11 +244,16 @@ def main():
             object_type, table_comment, columns = described[fqn]
             if column is None:
                 rows.append((run_id, object_type, fqn, None, table_comment, text, model, created_at))
-            elif column in columns:
-                rows.append((run_id, "column", fqn, column, columns[column], text, model, created_at))
+                continue
+            # UC column names are case-insensitive; keep the name as DESCRIBE has it
+            described_name = {name.lower(): name for name in columns}.get(column.lower())
+            if described_name is not None:
+                rows.append((run_id, "column", fqn, described_name, columns[described_name], text, model, created_at))
+            else:
+                print(f"Skipping a description for unknown column {fqn}.{column}")
 
         if rows:
-            spark.createDataFrame(rows, RESULTS_SCHEMA).write.mode("append").saveAsTable(results_table)
+            spark.createDataFrame(rows, RESULTS_SCHEMA).write.mode("append").saveAsTable(quote_fqn(results_table))
         print(f"\nWrote {len(rows)} suggestion row(s) to {results_table}")
 
     except Exception as e:

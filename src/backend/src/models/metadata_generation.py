@@ -116,7 +116,11 @@ class GenerationRunSummary(BaseModel):
     user_id: str
     status: GenerationRunStatus
     progress_message: Optional[str] = None
+    # Translated by the UI; progress_message and error are the English fallback
+    progress_code: Optional[str] = None
     error: Optional[str] = None
+    error_code: Optional[str] = None
+    error_params: Optional[Dict] = None
     selection: List[SelectionItem]
     options: Dict = Field(default_factory=dict)
     job_run_id: Optional[str] = None

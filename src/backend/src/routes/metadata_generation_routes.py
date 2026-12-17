@@ -26,7 +26,8 @@ from src.common.authorization import PermissionChecker, is_user_feature_admin
 from src.common.dependencies import AuditCurrentUserDep, AuditManagerDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
-from src.controller.metadata_generation_manager import ActiveRunLimitError, MetadataGenerationManager
+from src.common.workspace_client import get_obo_workspace_client
+from src.controller.metadata_generation_manager import MetadataGenerationError, MetadataGenerationManager
 from src.models.metadata_generation import (
     ApplyRequest,
     ApplyResult,
@@ -63,6 +64,11 @@ def _get_manager(request: Request) -> MetadataGenerationManager:
     return manager
 
 
+def _coded_http_error(e: MetadataGenerationError) -> HTTPException:
+    """The HTTP error for a coded refusal; raise it ``from e`` so the code reaches the UI."""
+    return HTTPException(status_code=e.status_code, detail=str(e))
+
+
 def _user_id(current_user) -> str:
     return current_user.email or current_user.username or "unknown"
 
@@ -73,7 +79,10 @@ def _to_summary(run) -> GenerationRunSummary:
         user_id=run.user_id,
         status=GenerationRunStatus(run.status),
         progress_message=run.progress_message,
+        progress_code=run.progress_code,
         error=run.error,
+        error_code=run.error_code,
+        error_params=run.error_params,
         selection=[SelectionItem(**item) for item in (run.selection or [])],
         options=run.options or {},
         job_run_id=run.job_run_id,
@@ -170,19 +179,23 @@ def start_run(
             db,
             user_id=_user_id(current_user),
             request=body,
-            # Finished runs found on the way are ingested after the response
-            defer_ingest=manager.make_deferrer(background_tasks.add_task),
+            # The selection is checked with the caller's own UC access
+            user_workspace_client=get_obo_workspace_client(request),
+            # Finished runs found on the way are ingested on the manager's executor:
+            # a refused start runs no background tasks, which would strand them
+            defer_ingest=manager.submit_ingest,
         )
         success = True
         details["run_id"] = run.id
         return StartRunResponse(run_id=run.id, status=GenerationRunStatus(run.status))
     except HTTPException:
-        # Includes ConflictError when the background job is not enabled
+        # Includes user_token_required without the caller's token
         raise
-    except ActiveRunLimitError as e:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
+    except MetadataGenerationError as e:
+        details["error_code"] = e.code
+        raise _coded_http_error(e) from e
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to start metadata generation run")
         details["exception"] = {"type": type(e).__name__}
@@ -300,8 +313,10 @@ async def cancel_run(
         run = await run_in_threadpool(manager.cancel_run, db, run)
         success = True
         return _to_summary(run)
+    except MetadataGenerationError as e:
+        raise _coded_http_error(e) from e
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except Exception:
         logger.exception("Failed to cancel metadata generation run %s", run_id)
         raise HTTPException(status_code=500, detail="Failed to cancel the Generation Run")
@@ -326,6 +341,7 @@ async def cancel_run(
 async def delete_run(
     run_id: str,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: DBSessionDep = None,
     audit_manager: AuditManagerDep = None,
     current_user: AuditCurrentUserDep = None,
@@ -336,8 +352,12 @@ async def delete_run(
     try:
         manager.delete_run(db, run)
         success = True
+        # Its rows in the metagen_results Delta table go after the response
+        background_tasks.add_task(manager.purge_results, run_id)
+    except MetadataGenerationError as e:
+        raise _coded_http_error(e) from e
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=str(e)) from e
     finally:
         audit_manager.log_action(
             db=db,

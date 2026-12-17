@@ -38,12 +38,24 @@ SP = "8f1c-app-sp"
 
 def _settings():
     return SimpleNamespace(
+        LLM_ENABLED=True,
         LLM_ENDPOINT="my-endpoint",
         DATABRICKS_CATALOG="app_ontos",
         DATABRICKS_SCHEMA="app_ontos",
         DATABRICKS_WAREHOUSE_ID="wh-1",
         DATABRICKS_VOLUME=None,
     )
+
+
+def _all_seeing_caller():
+    """The caller's own UC client, reading every selected object (one table per schema)."""
+    caller = MagicMock()
+    caller.tables.list.side_effect = lambda catalog_name, schema_name: [SimpleNamespace(name="t1")]
+    caller.schemas.list.side_effect = lambda catalog_name: [SimpleNamespace(name="s1")]
+    return caller
+
+
+CALLER = _all_seeing_caller()
 
 
 def _jobs():
@@ -160,9 +172,9 @@ def test_settings_reject_invalid_endpoint_names(name):
 def test_start_run_rejects_endpoints_outside_the_allow_list(db_session, installation):
     manager = _manager()
     with pytest.raises(ValueError, match="not allowed"):
-        manager.start_run(db_session, user_id="a@x.com", request=_request(model="rogue-endpoint"))
+        manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request(model="rogue-endpoint"))
     _save(db_session, allowed_endpoints=["rogue-endpoint"])
-    run = manager.start_run(db_session, user_id="a@x.com", request=_request(model="rogue-endpoint"))
+    run = manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request(model="rogue-endpoint"))
     assert run.options["model"] == "rogue-endpoint"
 
 
@@ -170,11 +182,11 @@ def test_data_sampling_needs_the_admin_setting(db_session, installation):
     jobs = _jobs()
     manager = _manager(jobs=jobs)
     with pytest.raises(ValueError, match="sample data"):
-        manager.start_run(db_session, user_id="a@x.com", request=_request(allow_data=True))
+        manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request(allow_data=True))
     jobs.run_job.assert_not_called()
 
     _save(db_session, allow_data_sampling=True, sample_size=7, send_column_metadata=False, max_tables_per_run=30)
-    run = manager.start_run(db_session, user_id="a@x.com", request=_request(allow_data=True))
+    run = manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request(allow_data=True))
     params = jobs.run_job.call_args.kwargs["job_parameters"]
     assert (params["allow_data"], params["sample_size"]) == ("true", "7")
     assert (params["add_metadata"], params["max_tables"]) == ("false", "30")
@@ -185,7 +197,7 @@ def test_data_sampling_needs_the_admin_setting(db_session, installation):
 def test_runs_without_sampling_send_no_samples_even_when_permitted(db_session, installation):
     jobs = _jobs()
     _save(db_session, allow_data_sampling=True, sample_size=7)
-    _manager(jobs=jobs).start_run(db_session, user_id="a@x.com", request=_request())
+    _manager(jobs=jobs).start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request())
     params = jobs.run_job.call_args.kwargs["job_parameters"]
     assert (params["allow_data"], params["sample_size"], params["add_metadata"]) == ("false", "0", "true")
 
@@ -193,10 +205,10 @@ def test_runs_without_sampling_send_no_samples_even_when_permitted(db_session, i
 def test_active_run_limit_comes_from_the_settings(db_session, installation):
     _save(db_session, max_active_runs_per_user=2)
     manager = _manager()
-    manager.start_run(db_session, user_id="a@x.com", request=_request("main.a"))
-    manager.start_run(db_session, user_id="a@x.com", request=_request("main.b"))
+    manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request("main.a"))
+    manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request("main.b"))
     with pytest.raises(ActiveRunLimitError, match="2 Generation Runs"):
-        manager.start_run(db_session, user_id="a@x.com", request=_request("main.c"))
+        manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request("main.c"))
 
 
 def test_table_limit_counts_schemas_catalogs_and_tables(db_session, installation):
@@ -213,7 +225,7 @@ def test_table_limit_counts_schemas_catalogs_and_tables(db_session, installation
 
     _save(db_session, max_tables_per_run=3)
     selection = [SelectionItem(type="catalog", fqn="main"), SelectionItem(type="table", fqn="main.sales.orders")]
-    run = manager.start_run(db_session, user_id="a@x.com", request=StartRunRequest(selection=selection))
+    run = manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=StartRunRequest(selection=selection))
     assert run.status == "running"
     with pytest.raises(ValueError, match="more than 2 tables"):
         manager._check_table_limit(["main"], 2)
@@ -225,7 +237,7 @@ def test_table_limit_rejects_before_creating_a_run(db_session, installation):
     jobs = _jobs()
     manager = _manager(ws=ws, jobs=jobs)
     with pytest.raises(ValueError, match="more than 2 tables"):
-        manager.start_run(db_session, user_id="a@x.com", request=_request())
+        manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request())
     jobs.run_job.assert_not_called()
     assert manager.list_runs(db_session, "a@x.com") == []
 
@@ -234,7 +246,7 @@ def test_table_limit_leaves_it_to_the_job_when_uc_cant_be_listed(db_session, ins
     ws = _uc()
     ws.tables.list.side_effect = RuntimeError("UC down")
     _save(db_session, max_tables_per_run=2)
-    run = _manager(ws=ws).start_run(db_session, user_id="a@x.com", request=_request())
+    run = _manager(ws=ws).start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request())
     assert run.status == "running"
 
 
@@ -246,13 +258,13 @@ def test_start_run_refuses_a_job_installed_from_an_older_definition(db_session, 
     }
     manager = _manager(jobs=jobs)
     with pytest.raises(ConflictError, match="outdated"):
-        manager.start_run(db_session, user_id="a@x.com", request=_request())
+        manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request())
     jobs.run_job.assert_not_called()
     jobs.get_job_parameter_names.assert_called_once_with(42)
     assert manager.list_runs(db_session, "a@x.com") == []  # no run left behind
 
     jobs.get_job_parameter_names.return_value |= {"add_metadata", "max_tables"}
-    assert manager.start_run(db_session, user_id="a@x.com", request=_request("main.hr")).status == "running"
+    assert manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request("main.hr")).status == "running"
     # The list matches what is actually passed
     assert set(jobs.run_job.call_args.kwargs["job_parameters"]) == set(JOB_PARAMETERS)
 
@@ -323,7 +335,11 @@ def test_ingest_marks_suggestions_of_unwritable_tables_not_applicable(db_session
         views=("main.sales.revenue",),
     )
     manager = _manager(ws=ws)
-    run = manager.start_run(db_session, user_id="a@x.com", request=_request())
+    caller = _all_seeing_caller()  # reads both tables of the schema
+    caller.tables.list.side_effect = lambda catalog_name, schema_name: [
+        SimpleNamespace(name="orders"), SimpleNamespace(name="revenue"),
+    ]
+    run = manager.start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=_request())
     manager.ingest_results(db_session, run)
 
     by_table = {(s.table_fqn, s.column_name): s for s in manager.list_suggestions(db_session, run.id)}

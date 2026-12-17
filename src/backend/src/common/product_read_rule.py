@@ -10,6 +10,13 @@ from typing import Any, Iterable, List, Optional, Set
 
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
+# The caller-identity helpers are shared with contracts; re-exported here
+from src.common.version_visibility import (  # noqa: F401
+    caller_identities,
+    draft_owner_clause,
+    identity_clause,
+    owns_draft,
+)
 
 logger = get_logger(__name__)
 
@@ -106,8 +113,12 @@ def caller_owns_product(
     caller_groups: Iterable[str],
     caller_team_ids: Optional[Set[str]] = None,
     caller_project_ids: Any = LOOKUP,
+    caller_username: Optional[str] = None,
 ) -> bool:
     """Whether the caller owns *this* product: draft owner, owning team or project member.
+
+    The draft owner is the caller's email or ``caller_username``
+    (:func:`owns_draft`); team and project membership go by the email.
 
     Membership is resolved against the product only, never through a broad
     listing scope (ONT-NEG-011). ``caller_team_ids`` is looked up when not given;
@@ -117,13 +128,11 @@ def caller_owns_product(
     transaction for the checks after it (e.g. the reviewer check of the read
     gate, the next row of the approvals queue).
     """
+    if owns_draft(product, caller_identities(caller_email, caller_username)):
+        return True
     if not caller_email:
         return False
     groups: List[str] = list(caller_groups or [])
-
-    owner_email = getattr(product, "draft_owner_id", None)
-    if owner_email and str(owner_email).lower() == str(caller_email).lower():
-        return True
 
     product_team_id = getattr(product, "owner_team_id", None)
     if product_team_id:
@@ -175,6 +184,7 @@ def can_read_product(
     caller_groups: Iterable[str],
     caller_team_ids: Optional[Set[str]] = None,
     caller_project_ids: Any = LOOKUP,
+    caller_username: Optional[str] = None,
 ) -> bool:
     """The read rule for one product, with the caller's facts resolved by the caller."""
     if is_published_product(product) or is_admin:
@@ -182,5 +192,5 @@ def can_read_product(
     return caller_owns_product(
         db, product,
         caller_email=caller_email, caller_groups=caller_groups, caller_team_ids=caller_team_ids,
-        caller_project_ids=caller_project_ids,
+        caller_project_ids=caller_project_ids, caller_username=caller_username,
     )

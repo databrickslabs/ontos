@@ -24,7 +24,9 @@ import type { LineageDetail } from './layout';
 
 /** "All" runs each chain to its end (backend cap) */
 export const DEPTH_ALL = 10;
-const DEPTHS = [1, 2, 3, 4, 5, DEPTH_ALL];
+/** Depths the toolbar offers; stored choices are checked against these. */
+export const LINEAGE_DEPTHS: readonly number[] = [1, 2, 3, 4, 5, DEPTH_ALL];
+const DEPTHS = LINEAGE_DEPTHS;
 
 export type LineageDirection = 'upstream' | 'downstream' | 'both';
 

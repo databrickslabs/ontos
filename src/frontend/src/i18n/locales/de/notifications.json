@@ -219,6 +219,10 @@
         "notify-approved": "Der Prüfer hat Ihre generierten Beschreibungen genehmigt; die akzeptierten wurden in Unity Catalog übernommen.",
         "notify-rejected": "Der Prüfer hat Ihre generierten Beschreibungen abgelehnt. Die Kommentare finden Sie in der Prüfung.",
         "notify-apply-failed": "Der Prüfer hat Ihre generierten Beschreibungen genehmigt, sie konnten aber nicht in Unity Catalog übernommen werden. Wenden Sie sie auf der Seite des Generierungslaufs an."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Ihre Prüfanfrage für die Zugriffsrichtlinie wurde eingereicht. Ein Data Steward wird sie in Kürze prüfen.",
+        "notify-stewards": "Ein Element der Zugriffsrichtlinien wurde zur Prüfung eingereicht. Öffnen Sie Zugriffsrichtlinien, um es zu genehmigen oder zurückzusenden."
       }
     },
     "approval": {

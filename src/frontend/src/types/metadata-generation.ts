@@ -55,7 +55,12 @@ export interface GenerationRunSummary {
   user_id: string;
   status: GenerationRunStatus;
   progress_message?: string | null;
+  /** Translated under metadata-generation:progress; progress_message is the English fallback. */
+  progress_code?: string | null;
   error?: string | null;
+  /** Translated under metadata-generation:runErrors (with error_params); error is the English fallback. */
+  error_code?: string | null;
+  error_params?: Record<string, unknown> | null;
   selection: SelectionItem[];
   options: {
     comment_style?: CommentStyle;

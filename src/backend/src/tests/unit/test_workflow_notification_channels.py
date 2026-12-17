@@ -317,7 +317,7 @@ class TestNotificationStepHandlerChannels:
 
     @patch('src.repositories.notification_repository.notification_repo')
     def test_email_channel_sends_when_configured(self, mock_repo, db_session):
-        """Email channel with a configured service should attempt send."""
+        """v1 strips the email channel, even with email configured: no send, in-app only."""
         mock_repo.create.return_value = MagicMock()
 
         # Set up email config in DB
@@ -342,14 +342,18 @@ class TestNotificationStepHandlerChannels:
             },
         )
 
-        with patch.object(EmailService, 'send', return_value=True) as mock_send:
+        with patch.object(EmailService, 'from_settings') as mock_from_settings, \
+                patch.object(EmailService, 'send', return_value=True) as mock_send:
             result = handler.execute(_make_context())
 
         assert result.passed is True
+        # "email channel is not supported in v1": the handler strips it
+        assert result.data['channels'] == ['in_app']
         assert result.data['created_count'] >= 1
-        # Email should have been attempted for user@example.com
-        assert result.data['email_count'] == 1
-        mock_send.assert_called_once()
+        assert mock_repo.create.call_count == result.data['created_count']
+        assert result.data['email_count'] == 0
+        mock_from_settings.assert_not_called()
+        mock_send.assert_not_called()
 
 
 # =========================================================================

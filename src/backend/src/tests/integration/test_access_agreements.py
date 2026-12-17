@@ -1453,3 +1453,27 @@ def test_an_expired_agreement_grant_makes_the_reviewed_policy_release_out_of_dat
         rm.deliver(db_session, release.id, ADMIN, _delivery(grants))
     assert e.value.status_code == 409 and "out of date" in str(e.value)
     assert not [c for c in grants.calls if c[1] == "ana@example.com"]
+
+
+def test_an_orphan_on_a_deprecated_uc_target_is_revoked_by_the_sweep(product, db_session: Session, monkeypatch):
+    """Port of bbc493f44 to the per-target sweep: the orphan's "wanted" compile must include deprecated targets, as the
+    rest of the sweep does. A deprecated target still owns its grants; without it the sweep raised 'Unknown target' and
+    the orphan stayed in UC until its expiry."""
+    from src.db_models.access_grants import AccessGrantDb
+    from src.models.access_policies import TargetCreate
+    from src.controller.access_policies_manager import KIND_TARGET
+    monkeypatch.setattr(AccessGrantDb, "days_until_expiry", property(lambda self: None))
+    policies = AccessPoliciesManager(attribute_sources=[])
+    grant, agreement = _provisioned_grant(product, db_session, policies)
+    monkeypatch.setattr(access_agreements, "deliver_after_commit", lambda *a, **k: None)
+    AccessGrantsManager().revoke_grant(db_session, grant.id, ADMIN, "no longer needed")
+    target = policies.create(db_session, KIND_TARGET, TargetCreate(name="UC", key="uc"), ADMIN)
+    for status, who in (("under_review", ADMIN), ("approved", "approver@example.com"),
+                        ("active", "approver@example.com"), ("deprecated", ADMIN)):
+        policies.change_status(db_session, KIND_TARGET, target.id, status, who)
+
+    grants = FakeGrants()
+    out = PolicyReleaseManager(policies).revoke_expired(db_session, "uc", ADMIN, _delivery(grants))
+    assert out is not None and out.release_kind == "revocation"
+    assert ("revoke", "ana@example.com", "main.sales.orders", ("SELECT",)) in grants.calls
+    assert _ana_ledger(db_session).status == "revoked"

@@ -908,7 +908,8 @@ class PolicyReleaseManager:
                       if r.sources and all(s.get("policy_uid") in retired for s in r.sources)]
         if not candidates:
             return []
-        wanted = {g.key for g in (uc.UCGrant.from_dict(d) for d in self.compile(db, target)["plan"]["grants"])}
+        wanted = {g.key for g in (uc.UCGrant.from_dict(d)
+                              for d in self.compile(db, target, include_deprecated=True)["plan"]["grants"])}
         return [r for r in candidates if _key(r) not in wanted]
 
     def _due_revocations(self, db: Session, target: str, now: datetime) -> List[AccessGrantLedgerDb]:

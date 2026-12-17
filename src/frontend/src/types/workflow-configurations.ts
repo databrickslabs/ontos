@@ -37,7 +37,9 @@ export interface EntityPatternConfig {
 }
 
 export interface TagSyncConfig {
-  entity_type: 'semantic_assignment' | 'data_domain' | 'data_contract' | 'data_product' | 'asset' | 'certification';
+  entity_type:
+    | 'semantic_assignment' | 'data_domain' | 'data_contract' | 'data_product' | 'asset'
+    | 'certification';
   enabled: boolean;
   tag_key_format: string;    // Format string with {VARIABLE} placeholders
   tag_value_format: string;  // Format string with {VARIABLE} placeholders

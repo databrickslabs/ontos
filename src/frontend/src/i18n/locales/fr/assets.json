@@ -382,7 +382,8 @@
           "metric_view_delivery_direct_unavailable": "La livraison directe n'est pas disponible.",
           "metric_view_delivery_no_warehouse": "Aucun SQL warehouse n'est configuré pour la livraison directe.",
           "metric_view_delivery_statement_failed": "L'instruction n'a pas pu être exécutée sur le SQL warehouse.",
-          "metric_view_direct_not_owner": "La livraison directe s'exécute en tant qu'application, qui n'est pas propriétaire de cette metric view ({{owner}}) et n'est pas dans son groupe propriétaire ; l'instruction peut donc être refusée."
+          "metric_view_direct_not_owner": "La livraison directe s'exécute en tant qu'application, qui n'est pas propriétaire de cette metric view ({{owner}}) et n'est pas dans son groupe propriétaire ; l'instruction peut donc être refusée.",
+          "metric_view_delivery_base_unreadable": "La définition actuelle n'a pas pu être lue ; rien n'a été appliqué."
         }
       }
     }

@@ -382,7 +382,8 @@
           "metric_view_delivery_direct_unavailable": "A entrega direta não está disponível.",
           "metric_view_delivery_no_warehouse": "Nenhum SQL warehouse está configurado para a entrega direta.",
           "metric_view_delivery_statement_failed": "Não foi possível executar a instrução no SQL warehouse.",
-          "metric_view_direct_not_owner": "A entrega direta roda como o app, que não é dono desta metric view ({{owner}}) nem está no grupo dono, então a instrução pode ser recusada."
+          "metric_view_direct_not_owner": "A entrega direta roda como o app, que não é dono desta metric view ({{owner}}) nem está no grupo dono, então a instrução pode ser recusada.",
+          "metric_view_delivery_base_unreadable": "Não foi possível ler a definição atual, então nada foi aplicado."
         }
       }
     }

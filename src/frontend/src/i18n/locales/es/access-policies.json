@@ -521,6 +521,7 @@
     "operand_subject_mismatch": "leftOperand '{{operand}}' describe un {{describes}}, no un {{expected}}",
     "outside_scope": "{{count}} derecho(s) quedan fuera del alcance de este destino ({{scope}}) y se envían con el destino que los cubre",
     "parent_not_found": "Política padre {{parent}} no encontrada",
+    "inherit_cycle": "Herencia circular: {{cycle}}",
     "policy_conflict_invalid": "{{policy}}: permiso y prohibición en conflicto bajo la estrategia 'invalid' — la política es nula: sus permisos se descartan",
     "policy_void": "{{policy}} es nula: su permiso {{principal}} {{action}} {{securable}} entra en conflicto con su prohibición {{rule}} bajo la estrategia 'invalid' — sus permisos se descartan, sus prohibiciones siguen aplicándose",
     "prohibition_inactive": "{{rule}} terminó a las {{at}}",

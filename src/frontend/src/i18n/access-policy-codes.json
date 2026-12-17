@@ -54,6 +54,11 @@
   ],
   "confirm_status": [],
   "conflict_invalid_voids": [],
+  "connection_key_refused": [
+    "allowed",
+    "keys",
+    "system"
+  ],
   "connection_user_name_case": [
     "allowed"
   ],
@@ -79,9 +84,7 @@
   "deliver_status": [
     "status"
   ],
-  "delivery_failed": [
-    "reason"
-  ],
+  "delivery_failed": [],
   "delivery_not_configured": [],
   "denied_by_prohibition": [
     "action",
@@ -134,6 +137,14 @@
   ],
   "logical_empty": [
     "operator"
+  ],
+  "malformed_assignee": [
+    "principal",
+    "rule"
+  ],
+  "malformed_target": [
+    "rule",
+    "target"
   ],
   "manage_grant": [
     "rule"
@@ -345,6 +356,10 @@
   "target_key_locked": [],
   "target_key_taken": [
     "key"
+  ],
+  "target_switch_tracked": [
+    "key",
+    "system"
   ],
   "target_tracks_grants": [
     "count",

@@ -507,6 +507,14 @@ class AgreementService:
                     f"({', '.join(codes)}) — the grant waits for a reviewed policy release", user)
             db.flush()
             return None
+        if not revoke and not pt.adapter_enabled(target.adapter.system):
+            # A switched-off target withholds its new grants, and the diff below would still store them with their SQL:
+            # no release at all, with the reason on the record (#1247 review). Revocations still ship.
+            reason = pt.disabled_reason(target.adapter.system) or f"{target.adapter.label} targets are off"
+            for a in agreements:
+                self.policies._log_timeline(db, KIND_POLICY, a.id, f"Provisioning not shipped: {reason}", user)
+            db.flush()
+            return None
 
         def mine(cat: str) -> List[uc.UCGrant]:
             return [g for g in (uc.UCGrant.from_dict(d) for d in changes.get(cat) or [])
@@ -578,11 +586,14 @@ class AgreementService:
         extended, never shortened (mirrors the revocation's shrink-only rule, inverted): a reviewed source's longer
         or no expiry stays. An extension keeps the ledger's reviewed sources and adds this Agreement.
         """
-        held = {(r.principal, r.securable_type, r.securable_name, r.privilege): r
-                for r in rm.active_ledger(db, compiled["target"])}
+        from src.controller.access_policy_releases_manager import _ledger_grant, _settled
+
+        # Keyed as the ledger keys it: a Snowflake membership carries the NAME it was rendered to (#1247 review).
+        resolved = rm.resolve(db, compiled["target"], include_deprecated=True)
+        held = {_settled(resolved, _ledger_grant(r)).key: r for r in rm.active_ledger(db, compiled["target"])}
         out = uc.GrantDiff()
         for g in (uc.UCGrant.from_dict(d) for d in compiled["plan"]["grants"]):
-            row = held.get(g.key)
+            row = held.get(_settled(resolved, g).key)
             if row is None:
                 out.add.append(g)
             elif row.expires_at != g.expires_at and not _is_shortening(g.expires_at, row.expires_at):
@@ -838,15 +849,24 @@ def retire_ended_agreements(db: Session, user: Optional[str]) -> List[AccessPoli
     """The sweep's catch-up for a retirement that failed (#1193 review): an active Agreement whose Access Grant has ended
     (revoked or expired) is retired now, with a timeline note. The grant's own revoke is never aborted for this (that
     would keep the access): the grant stays ended, and the sweep revokes the grants its Agreement left behind."""
+    import uuid
+
     from src.db_models.access_grants import AccessGrantDb, AccessGrantStatus
 
-    ended = [str(g.id) for g in db.query(AccessGrantDb.id).filter(AccessGrantDb.status.in_(
-        (AccessGrantStatus.REVOKED.value, AccessGrantStatus.EXPIRED.value))).all()]
-    if not ended:
+    # Bounded by the live Agreements, not by the grant history: the IN list holds only their grants (#1193 note).
+    live = {a.access_grant_id for a in db.query(AccessPolicyDb).filter(
+        AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_ACTIVE).all() if a.access_grant_id}
+    live_ids = []
+    for gid in live:
+        try:
+            live_ids.append(uuid.UUID(gid))
+        except ValueError:
+            logger.warning("Agreement names an unreadable Access Grant id %s: not retired by the sweep", gid)
+    if not live_ids:
         return []
-    grant_ids = sorted({a.access_grant_id for a in db.query(AccessPolicyDb).filter(
-        AccessPolicyDb.policy_type == "Agreement", AccessPolicyDb.status == STATUS_ACTIVE,
-        AccessPolicyDb.access_grant_id.in_(ended)).all()})
+    grant_ids = sorted(str(g) for (g,) in db.query(AccessGrantDb.id).filter(
+        AccessGrantDb.id.in_(live_ids), AccessGrantDb.status.in_(
+            (AccessGrantStatus.REVOKED.value, AccessGrantStatus.EXPIRED.value))).all())
     out: List[AccessPolicyDb] = []
     for grant_id in grant_ids:
         try:
@@ -1018,20 +1038,27 @@ def _ship_agreement_release(db: Session, agreements: List[AccessPolicyDb], user:
 
 
 def _deliver_one(db: Session, release_id: str, user: Optional[str], service: Any) -> None:
-    from src.controller.access_policy_releases_manager import R_DISCARDED, R_FAILED, PolicyReleaseManager
+    from src.controller.access_policy_releases_manager import (
+        R_DISCARDED,
+        R_FAILED,
+        PolicyReleaseManager,
+        ProvisionOutOfDateError,
+    )
 
     try:
         PolicyReleaseManager().deliver(db, release_id, user, service)
         db.commit()
     except AccessPolicyError as e:
-        # Refused before anything reached the platform (e.g. a prohibition arrived after it was prepared). It is
-        # discarded on the record: marking it failed would invite a retry that is refused the same way.
+        # Refused before anything reached the platform. An out-of-date provision never clears, so it is discarded on
+        # the record. Anything else (a refused revocation, a compile error) is failed: the sweep retries it, and a
+        # revocation left unshipped would keep its grant active (#1247 review).
+        discard = isinstance(e, ProvisionOutOfDateError)
         db.rollback()
         logger.warning("Agreement release %s refused at delivery: %s", release_id, e)
         with contextlib.suppress(Exception):
             refused = db.get(AccessPolicyReleaseDb, release_id)
             if refused is not None:
-                refused.status = R_DISCARDED
+                refused.status = R_DISCARDED if discard else R_FAILED
                 PolicyReleaseManager()._log_timeline(db, refused, f"Not shipped: {e}", user)
                 db.commit()
     except Exception as e:

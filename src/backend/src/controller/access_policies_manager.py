@@ -506,7 +506,7 @@ class AccessPoliciesManager:
                 self._log_timeline(db, kind, row.id, "The terms changed: earlier duty fulfilments and acceptances "
                                                      "no longer count — the parties have to fulfil them again", current_user)
         elif kind == KIND_TARGET:
-            changes = target_fields(data, partial=True)
+            changes = target_fields(data, partial=True, current_system=row.system)
             if "key" in changes and changes["key"] != row.key and len(
                     repo_for(kind).get_family_versions(db, family_id=row.version_family_id)) > 1:
                 # Releases and the Grant Ledger reference the key: renaming it would orphan tracked grants.
@@ -723,6 +723,15 @@ class AccessPoliciesManager:
                                          "drift_policy_unsupported", {"policy": row.drift_policy}))
         if (cron := targets_mod.cron_problem(row.reconcile_schedule)):
             problems.append(cron)
+        # The ledger is keyed by the target key and rendered by the system's adapter: a version that switches either
+        # while the family still tracks grants would orphan them (the next compile or revoke raises or misses them).
+        for prev in repo_for(KIND_TARGET).get_family_versions(db, family_id=row.version_family_id or row.id):
+            if prev.id != row.id and prev.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED) \
+                    and (prev.system != row.system or prev.key != row.key) and self.tracked_grants(db, prev.key):
+                problems.append(odrl.Problem(f"Target '{prev.key}' still tracks grants under {prev.system} — a new version can't "
+                                             "change the system or key while they're tracked (revoke them first)",
+                                             "target_switch_tracked", {"key": prev.key, "system": prev.system}))
+                break
         # Deprecated targets still deliver pending releases and revoke what they track: they count.
         others = [t for t in repo_for(KIND_TARGET).list_all(db) if t.version_family_id != row.version_family_id
                   and t.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED)]
@@ -1042,6 +1051,8 @@ class AccessPoliciesManager:
         elif kind == KIND_TARGET:
             out.update({f: getattr(row, f) for f in TARGET_FIELDS})
             adapter = targets_mod.get_adapter(row.system or "")
+            # Only allow-listed settings leave the server: rows saved before the allow-list may hold secrets.
+            out["connection"] = adapter.public_connection(row.connection or {}) if adapter else {}
             out["system_label"] = adapter.label if adapter else row.system
             out["capabilities"] = sorted(adapter.capabilities) if adapter else []
             cached = getattr(row, "_tracked_grants", None)  # set in bulk by list views
@@ -1053,7 +1064,7 @@ class AccessPoliciesManager:
         return out
 
 
-def target_fields(data: Dict[str, Any], *, partial: bool) -> Dict[str, Any]:
+def target_fields(data: Dict[str, Any], *, partial: bool, current_system: Optional[str] = None) -> Dict[str, Any]:
     """Validate + normalize the target fields present in ``data`` (all of them on create)."""
     out: Dict[str, Any] = {}
     if not partial or "key" in data:
@@ -1070,6 +1081,9 @@ def target_fields(data: Dict[str, Any], *, partial: bool) -> Dict[str, Any]:
         out["system"] = system
     if not partial or "connection" in data:
         out["connection"] = dict(data.get("connection") or {})
+        adapter = targets_mod.get_adapter(out.get("system", current_system) or "")
+        if adapter and (problems := adapter.connection_key_problems(out["connection"])):
+            raise AccessPolicyError(str(problems[0]), code=problems[0].code, params=problems[0].params)
     if not partial or "scope" in data:
         out["scope"] = targets_mod.normalize_scope(data.get("scope"))
     if not partial or "delivery_modes" in data:

@@ -484,7 +484,7 @@
     "cron_unsupported": "'{{expr}}' n'est pas une expression cron prise en charge ({{reason}})",
     "delete_status": "Seules les versions en brouillon ou retirées peuvent être supprimées (celle-ci est {{status}}).",
     "deliver_status": "Seules les releases approuvées, livrées ou échouées peuvent être livrées ; celle-ci est {{status}}",
-    "delivery_failed": "Échec de la livraison : {{reason}}",
+    "delivery_failed": "La release n'a pas pu être livrée : vérifiez sa cible et ses modes de livraison",
     "delivery_not_configured": "Le service de livraison n'est pas configuré",
     "denied_by_prohibition": "{{principal}} {{action}} {{securable}} supprimé par {{rule}}",
     "direct_unsupported": "Les cibles {{system}} ne peuvent pas être livrées en mode direct — utilisez Indirecte ou Manuelle",
@@ -606,7 +606,11 @@
     "system_disabled": "Les cibles {{system}} sont expérimentales et désactivées : un administrateur doit les activer pour les utiliser",
     "target_disabled": "Les cibles {{system}} sont expérimentales et désactivées ; non compilées : {{refs}}",
     "user_name_collision": "Plusieurs principaux correspondent à l'utilisateur Snowflake {{user}} : {{principals}}",
-    "wildcard_target": "{{rule}} : {{target}} — les caractères génériques ne sont pas pris en charge ; nommez chaque objet"
+    "wildcard_target": "{{rule}} : {{target}} — les caractères génériques ne sont pas pris en charge ; nommez chaque objet",
+    "malformed_assignee": "{{rule}} : « {{principal}} » ne désigne aucun principal — indiquez l'utilisateur ou le groupe",
+    "malformed_target": "{{rule}} : « {{target}} » ne désigne aucun objet sécurisable — indiquez chaque partie en entier",
+    "connection_key_refused": "Les cibles {{system}} n'acceptent pas le(s) paramètre(s) de connexion {{keys}} (autorisés : {{allowed}} ; les secrets vont dans la configuration de l'application)",
+    "target_switch_tracked": "La cible '{{key}}' suit encore des droits sous {{system}} : une nouvelle version ne peut pas changer le système ou la clé tant qu'ils sont suivis (révoquez-les d'abord)"
   },
   "profile": {
     "actions": {

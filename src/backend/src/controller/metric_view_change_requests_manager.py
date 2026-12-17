@@ -720,6 +720,9 @@ class MetricViewChangeRequestsManager:
             applied = bool(details.get('direct')) and not details['direct']['dry_run']
             row.status = 'failed'
             row.delivery_mode = ','.join(modes)
+            if applied:
+                # The view has the definition: the drift check adopts it as the baseline
+                row.delivered_at = _now()
             # Undone: the savepoint dropped the notifications and Indirect put its
             # files back (its error names any it could not). A statement Direct
             # already ran can't be: it stays on record, and the next drift check
@@ -732,6 +735,8 @@ class MetricViewChangeRequestsManager:
             _audit('METRIC_VIEW_CHANGE_REQUEST_DELIVERY_FAILED', row, row.decided_by,
                    success=False, delivery_mode=row.delivery_mode, error_code=e.code,
                    applied_directly=applied)
+            if applied:
+                self._record_baseline(row, read_back)
             self._notify_failed(row)
             return
         dry_run = bool(details.get('direct', {}).get('dry_run'))
@@ -792,7 +797,8 @@ class MetricViewChangeRequestsManager:
         results = service.deliver(DeliveryPayload(
             change_type=DeliveryChangeType.METRIC_VIEW_UPDATE, entity_type='MetricView',
             entity_id=row.metric_view_fqn, user=row.requested_by,
-            data={'request_id': str(row.id), 'fqn': row.metric_view_fqn, 'ddl': ddl},
+            data={'request_id': str(row.id), 'fqn': row.metric_view_fqn, 'ddl': ddl,
+                  'definition': row.proposed_definition},
         ), modes=[DeliveryMode.DIRECT]).results
         result = results[0] if results else None
         if result is None or not result.success:

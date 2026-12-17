@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Label } from '@/components/ui/label';
 import {
@@ -48,15 +48,28 @@ export default function LifecycleGroupPicker({
   const { t } = useTranslation(['lifecycle']);
   const fallback = selectedGroup(groups, null);
 
+  // A pick made before the preselecting effect below has run (it can still be
+  // pending when the groups render) must not be overwritten by the default: the
+  // effect's `value` is then stale, so the pick is also tracked in a ref
+  const picked = useRef(false);
+  const pick = useCallback((groupId: string) => {
+    picked.current = true;
+    onChange(groupId);
+  }, [onChange]);
+
   useEffect(() => {
-    if (!value && fallback?.id) onChange(fallback.id);
+    if (value) {
+      picked.current = false;
+    } else if (fallback?.id && !picked.current) {
+      onChange(fallback.id);
+    }
   }, [value, fallback?.id, onChange]);
 
   if (groups.filter((g) => g.id).length <= 1) return null;
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{t('lifecycle:picker.label')}</Label>
-      <Select value={value ?? fallback?.id ?? ''} onValueChange={onChange} disabled={disabled}>
+      <Select value={value ?? fallback?.id ?? ''} onValueChange={pick} disabled={disabled}>
         <SelectTrigger id={id} aria-label={t('lifecycle:picker.label')}>
           <SelectValue />
         </SelectTrigger>

@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Terug naar Concepten",
+    "breadcrumbTitle": "Concept: {{label}}",
     "edit": "Bewerken",
     "delete": "Verwijderen",
     "notFound": "Concept niet gevonden",
@@ -465,7 +466,14 @@
   },
   "linkedConcepts": {
     "empty": "Geen businessconcepten gekoppeld",
-    "removeAria": "Conceptkoppeling verwijderen"
+    "removeAria": "Conceptkoppeling verwijderen",
+    "kinds": {
+      "class": "Klasse",
+      "term": "Term",
+      "concept": "Concept",
+      "individual": "Individu",
+      "property": "Eigenschap"
+    }
   },
   "ontologyGenerator": {
     "title": "Ontologiegenerator",

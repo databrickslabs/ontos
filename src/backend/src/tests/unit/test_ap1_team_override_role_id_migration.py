@@ -51,7 +51,7 @@ def _ids(conn):
 
 def test_revision_chains_onto_the_development_head(migration):
     assert migration.revision == _NAME
-    assert migration.down_revision == 'v111_merge_t2_outbox'
+    assert migration.down_revision == 'ab4_consumer_semantic_read'
     assert len(migration.revision) <= 32
 
 
@@ -157,3 +157,29 @@ def test_upgrade_keeps_a_padded_identifier_that_would_duplicate_an_entry(tmp_pat
         assert 'm-twin' in caplog.text
         # In another team there is no twin, so it is trimmed
         assert identifiers['m-other-team'] == 'a@example.com'
+
+        # Both of t1's entries for the user still grant their roles: m-padded (Data
+        # Steward) and the padded twin m-twin (Admin), as before the upgrade, when the
+        # resolver trimmed whole teams' entries. The lookup is the resolver's own.
+        assert _override_role_ids(conn, 'A@Example.com') == ['role-steward', 'role-admin']
+
+
+def _override_role_ids(conn, user):
+    """Role ids the resolver grants *user* through t1's entries on the migrated table."""
+    from src.common.team_role_override import team_role_overrides
+    from src.db_models.teams import member_identifier_key
+
+    members = sa.table(
+        'team_members', sa.column('id'), sa.column('team_id'), sa.column('member_type'),
+        sa.column('member_identifier'), sa.column('app_role_override_id'),
+    )
+    rows = conn.execute(
+        sa.select(members.c.member_type, members.c.member_identifier, members.c.app_role_override_id)
+        .where(
+            members.c.team_id == 't1',
+            members.c.app_role_override_id.isnot(None),
+            member_identifier_key(members.c.member_identifier).in_([user.strip().lower()]),
+        )
+        .order_by(members.c.id)
+    ).all()
+    return team_role_overrides(rows, user, [])

@@ -565,7 +565,14 @@
   },
   "linkedConcepts": {
     "empty": "No business concepts linked",
-    "removeAria": "Remove concept link"
+    "removeAria": "Remove concept link",
+    "kinds": {
+      "class": "Class",
+      "term": "Term",
+      "concept": "Concept",
+      "individual": "Individual",
+      "property": "Property"
+    }
   },
   "ontologyGenerator": {
     "title": "Ontology Generator",

@@ -565,7 +565,14 @@
   },
   "linkedConcepts": {
     "empty": "リンクされたビジネスコンセプトはありません",
-    "removeAria": "コンセプトのリンクを削除"
+    "removeAria": "コンセプトのリンクを削除",
+    "kinds": {
+      "class": "クラス",
+      "term": "用語",
+      "concept": "概念",
+      "individual": "個体",
+      "property": "プロパティ"
+    }
   },
   "ontologyGenerator": {
     "title": "オントロジージェネレーター",

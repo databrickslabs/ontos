@@ -18,6 +18,11 @@ import {
 } from './odcs-logical-types'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups'
+import {
+  contextPayloadForSave, contextStateFrom,
+  type ContextConstraintState, type ContextVerifiedStatementState,
+} from './contract-context'
+import ContractContextEditor from './contract-context-editor'
 
 type WizardProps = {
   isOpen: boolean
@@ -137,6 +142,26 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
   const [descriptionUsage, setDescriptionUsage] = useState(initial?.descriptionUsage || '')
   const [descriptionPurpose, setDescriptionPurpose] = useState(initial?.descriptionPurpose || '')
   const [descriptionLimitations, setDescriptionLimitations] = useState(initial?.descriptionLimitations || '')
+
+  // ODCS v3.2.0 contract-level context (RFC-0038): AI/semantic guidance.
+  // Read from the contract's `context` block (string shorthand or object), which
+  // is what the API returns — so editing an existing contract prefills it.
+  const initialContext = contextStateFrom((initial as { context?: unknown } | undefined)?.context)
+  const [contextInstructions, setContextInstructions] =
+    useState<string>(initialContext.instructions)
+  const [contextVerifiedStatements, setContextVerifiedStatements] =
+    useState<ContextVerifiedStatementState[]>(
+      initialContext.verifiedStatements,
+    )
+  const [contextConstraints, setContextConstraints] =
+    useState<ContextConstraintState[]>(initialContext.constraints)
+  // Every open reads the context afresh: of the new contract (none) or of `initial`
+  const resetContext = (context: unknown) => {
+    const next = contextStateFrom(context)
+    setContextInstructions(next.instructions)
+    setContextVerifiedStatements(next.verifiedStatements)
+    setContextConstraints(next.constraints)
+  }
 
   // Stakeholders / access groups / support contacts wired up in Phase 4
   // (PRD #335). Previously these step-4 fields rendered but their values
@@ -282,6 +307,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         setDescriptionUsage('')
         setDescriptionPurpose('')
         setDescriptionLimitations('')
+        resetContext(undefined)
         setSchemaObjects([])
         setQualityRules([])
         setServerConfigs([])
@@ -308,6 +334,7 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         setDescriptionUsage(initial.descriptionUsage || '')
         setDescriptionPurpose(initial.descriptionPurpose || '')
         setDescriptionLimitations(initial.descriptionLimitations || '')
+        resetContext((initial as { context?: unknown }).context)
         setSchemaObjects(initial.schemaObjects || [])
         setQualityRules(initial.qualityRules || [])
         setServerConfigs(initial.serverConfigs || [])
@@ -453,6 +480,14 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
+        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted when
+        // empty so older-version contracts stay clean; `{}` when the user
+        // cleared the contract's stored context, so the save removes it.
+        context: contextPayloadForSave({
+          instructions: contextInstructions,
+          verifiedStatements: contextVerifiedStatements,
+          constraints: contextConstraints,
+        }, (initial as { context?: unknown } | undefined)?.context),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,
@@ -542,6 +577,14 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
         tenant,
         dataProduct,
         description: { usage: descriptionUsage, purpose: descriptionPurpose, limitations: descriptionLimitations },
+        // ODCS v3.2.0 contract-level context block (RFC-0038). Omitted when
+        // empty so older-version contracts stay clean; `{}` when the user
+        // cleared the contract's stored context, so the save removes it.
+        context: contextPayloadForSave({
+          instructions: contextInstructions,
+          verifiedStatements: contextVerifiedStatements,
+          constraints: contextConstraints,
+        }, (initial as { context?: unknown } | undefined)?.context),
         // Phase 4 stakeholder / access / support fields — previously
         // rendered but unwired in the wizard.
         consumers,
@@ -777,6 +820,16 @@ export default function DataContractWizardDialog({ isOpen, onOpenChange, onSubmi
                 </div>
               </div>
             </div>
+
+            {/* ODCS v3.2.0 Context (RFC-0038): AI / semantic guidance */}
+            <ContractContextEditor
+              instructions={contextInstructions}
+              onInstructionsChange={setContextInstructions}
+              verifiedStatements={contextVerifiedStatements}
+              onVerifiedStatementsChange={setContextVerifiedStatements}
+              constraints={contextConstraints}
+              onConstraintsChange={setContextConstraints}
+            />
 
             {/* Contract-Level Business Concepts */}
             <div className="border-t pt-6">

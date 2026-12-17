@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import {
   Dialog,
   DialogContent,
@@ -34,12 +35,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { AuditLog, PaginatedAuditLogResponse, AuditLogFilters } from '@/types/audit-log';
+import { AuditLog, AuditActionType, PaginatedAuditLogResponse, AuditLogFilters } from '@/types/audit-log';
 import { Search, Download, ChevronLeft, ChevronRight, ScrollText } from 'lucide-react';
 import SettingsPageWrapper from '@/components/settings/settings-page-wrapper';
 import { TableSkeleton } from '@/components/common/list-view-skeleton';
 
 const ITEMS_PER_PAGE = 50;
+
+const ACTION_TYPES: AuditActionType[] = ['create', 'update', 'approve', 'delete'];
+const ALL = 'all';
 
 export default function AuditTrail() {
   const { t } = useTranslation(['audit-trail', 'common']);
@@ -56,9 +60,11 @@ export default function AuditTrail() {
     limit: ITEMS_PER_PAGE,
   });
   const [searchUsername, setSearchUsername] = useState('');
-  const [searchFeature, setSearchFeature] = useState('');
-  const [searchAction, setSearchAction] = useState('');
-  const [successFilter, setSuccessFilter] = useState<string>('all');
+  const [featureFilter, setFeatureFilter] = useState<string>(ALL);
+  const [actionTypeFilter, setActionTypeFilter] = useState<string>(ALL);
+  const [includeReads, setIncludeReads] = useState(false);
+  const [successFilter, setSuccessFilter] = useState<string>(ALL);
+  const [featureOptions, setFeatureOptions] = useState<string[]>([]);
 
   const currentPage = Math.floor((filters.skip || 0) / ITEMS_PER_PAGE) + 1;
   const totalPages = Math.ceil(total / ITEMS_PER_PAGE);
@@ -66,6 +72,13 @@ export default function AuditTrail() {
   useEffect(() => {
     fetchAuditLogs();
   }, [filters]);
+
+  useEffect(() => {
+    fetch('/api/audit/features')
+      .then((response) => (response.ok ? response.json() : []))
+      .then((data: string[]) => setFeatureOptions(data))
+      .catch((error) => console.error('Error fetching audit features:', error));
+  }, []);
 
   const fetchAuditLogs = async () => {
     setLoading(true);
@@ -77,6 +90,8 @@ export default function AuditTrail() {
       if (filters.username) params.append('username', filters.username);
       if (filters.feature) params.append('feature', filters.feature);
       if (filters.action) params.append('action', filters.action);
+      if (filters.action_type) params.append('action_type', filters.action_type);
+      params.append('include_reads', String(filters.include_reads ?? false));
       if (filters.success !== undefined) params.append('success', filters.success.toString());
       if (filters.start_time) params.append('start_time', filters.start_time);
       if (filters.end_time) params.append('end_time', filters.end_time);
@@ -102,25 +117,47 @@ export default function AuditTrail() {
     }
   };
 
+  const buildFilters = (overrides: Partial<AuditLogFilters> = {}): AuditLogFilters => ({
+    skip: 0, // Reset to first page when filters change
+    limit: ITEMS_PER_PAGE,
+    username: searchUsername || undefined,
+    feature: featureFilter === ALL ? undefined : featureFilter,
+    action_type: actionTypeFilter === ALL ? undefined : (actionTypeFilter as AuditActionType),
+    include_reads: includeReads,
+    success: successFilter === ALL ? undefined : successFilter === 'true',
+    ...overrides,
+  });
+
   const handleApplyFilters = () => {
-    setFilters({
-      ...filters,
-      skip: 0, // Reset to first page when filters change
-      username: searchUsername || undefined,
-      feature: searchFeature || undefined,
-      action: searchAction || undefined,
-      success: successFilter === 'all' ? undefined : successFilter === 'true',
-    });
+    setFilters(buildFilters());
+  };
+
+  // Selects and the reads switch apply right away; the username box waits for Apply.
+  const handleFeatureChange = (value: string) => {
+    setFeatureFilter(value);
+    setFilters(buildFilters({ feature: value === ALL ? undefined : value }));
+  };
+
+  const handleActionTypeChange = (value: string) => {
+    setActionTypeFilter(value);
+    setFilters(buildFilters({ action_type: value === ALL ? undefined : (value as AuditActionType) }));
+  };
+
+  const handleIncludeReadsChange = (checked: boolean) => {
+    setIncludeReads(checked);
+    setFilters(buildFilters({ include_reads: checked }));
   };
 
   const handleClearFilters = () => {
     setSearchUsername('');
-    setSearchFeature('');
-    setSearchAction('');
-    setSuccessFilter('all');
+    setFeatureFilter(ALL);
+    setActionTypeFilter(ALL);
+    setIncludeReads(false);
+    setSuccessFilter(ALL);
     setFilters({
       skip: 0,
       limit: ITEMS_PER_PAGE,
+      include_reads: false,
     });
   };
 
@@ -197,23 +234,36 @@ export default function AuditTrail() {
                 placeholder={t('filters.usernamePlaceholder')}
                 value={searchUsername}
                 onChange={(e) => setSearchUsername(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleApplyFilters(); }}
               />
             </div>
             <div>
               <label className="text-sm font-medium mb-2 block">{t('filters.feature')}</label>
-              <Input
-                placeholder={t('filters.featurePlaceholder')}
-                value={searchFeature}
-                onChange={(e) => setSearchFeature(e.target.value)}
-              />
+              <Select value={featureFilter} onValueChange={handleFeatureChange}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>{t('filters.allFeatures')}</SelectItem>
+                  {featureOptions.map((feature) => (
+                    <SelectItem key={feature} value={feature}>{feature}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <label className="text-sm font-medium mb-2 block">{t('filters.action')}</label>
-              <Input
-                placeholder={t('filters.actionPlaceholder')}
-                value={searchAction}
-                onChange={(e) => setSearchAction(e.target.value)}
-              />
+              <Select value={actionTypeFilter} onValueChange={handleActionTypeChange}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>{t('filters.actionOptions.all')}</SelectItem>
+                  {ACTION_TYPES.map((type) => (
+                    <SelectItem key={type} value={type}>{t(`filters.actionOptions.${type}`)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <label className="text-sm font-medium mb-2 block">{t('filters.success')}</label>
@@ -222,12 +272,22 @@ export default function AuditTrail() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">{t('filters.successOptions.all')}</SelectItem>
+                  <SelectItem value={ALL}>{t('filters.successOptions.all')}</SelectItem>
                   <SelectItem value="true">{t('filters.successOptions.successOnly')}</SelectItem>
                   <SelectItem value="false">{t('filters.successOptions.failuresOnly')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Switch
+              id="audit-include-reads"
+              checked={includeReads}
+              onCheckedChange={handleIncludeReadsChange}
+            />
+            <label htmlFor="audit-include-reads" className="text-sm">
+              {t('filters.includeReads')}
+            </label>
           </div>
           <div className="flex gap-2">
             <Button onClick={handleApplyFilters} className="gap-2">

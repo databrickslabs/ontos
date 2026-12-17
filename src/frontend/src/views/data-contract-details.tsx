@@ -8,7 +8,10 @@ import type { TFunction } from 'i18next'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus, Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2 } from 'lucide-react'
+import {
+  AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus,
+  Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2, ArrowUpCircle,
+} from 'lucide-react'
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
@@ -36,6 +39,7 @@ import { MaturityInline } from '@/components/common/maturity-inline'
 import { CommentSidebar } from '@/components/comments'
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog'
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips'
+import ConceptLink from '@/components/semantic/concept-link'
 import TagChip from '@/components/ui/tag-chip'
 import { useDomains } from '@/hooks/use-domains'
 import { usePermissions } from '@/stores/permissions-store'
@@ -66,6 +70,8 @@ import LinkProductToContractDialog from '@/components/data-contracts/link-produc
 import VersioningRecommendationDialog from '@/components/common/versioning-recommendation-dialog'
 import CustomPropertyFormDialog from '@/components/data-contracts/custom-property-form-dialog'
 import CommitDraftDialog from '@/components/data-contracts/commit-draft-dialog'
+import UpgradeVersionDialog from '@/components/data-contracts/upgrade-version-dialog'
+import { canUpgradeOdcsVersion } from '@/lib/odcs-versions'
 import VersionNavigator from '@/components/common/version-navigator'
 import { contractActionErrorText } from '@/lib/contract-action-error'
 import type { DataProduct } from '@/types/data-product'
@@ -83,7 +89,7 @@ import {
 import { useLifecycleStageGroups } from '@/hooks/use-lifecycle-stage-groups'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
-import { contractActionVisibility } from '@/lib/action-visibility'
+import { contractActionVisibility, isContractPersonalDraft, isDraftOwner } from '@/lib/action-visibility'
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
@@ -120,7 +126,6 @@ const createSchemaPropertyColumns = (
       const propertyKey = `${schemaName}#${property.name}`
       const links = propertyLinks[propertyKey] || []
 
-      const getLabel = (iri: string, label?: string) => (label && !/^https?:\/\//.test(label) && !/^urn:/.test(label)) ? label : (iri.split(/[\/#]/).pop() || iri)
       return (
         <div>
           <span className="font-mono font-medium">{property.name}</span>
@@ -129,21 +134,12 @@ const createSchemaPropertyColumns = (
           )}
           {links.length > 0 && (
             <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-              {links.map((link, idx) => {
-                const displayLabel = getLabel(link.iri, link.label)
-                return (
-                  <span key={idx} className="inline-flex items-center gap-1">
-                    <Columns2 className="h-3 w-3" />
-                    <span
-                      className="cursor-pointer hover:underline"
-                      onClick={() => window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')}
-                      title={link.iri}
-                    >
-                      {displayLabel}
-                    </span>
-                  </span>
-                )
-              })}
+              {links.map((link, idx) => (
+                <span key={idx} className="inline-flex items-center gap-1">
+                  <Columns2 className="h-3 w-3" />
+                  <ConceptLink iri={link.iri} label={link.label} />
+                </span>
+              ))}
             </div>
           )}
         </div>
@@ -311,6 +307,7 @@ export default function DataContractDetails() {
 
   // Commit draft dialog state
   const [isCommitDraftDialogOpen, setIsCommitDraftDialogOpen] = useState(false)
+  const [isUpgradeDialogOpen, setIsUpgradeDialogOpen] = useState(false)
 
   const [certificationLevels, setCertificationLevels] = useState<CertificationLevel[]>([])
   const [certifyDialogOpen, setCertifyDialogOpen] = useState(false)
@@ -341,8 +338,9 @@ export default function DataContractDetails() {
   const { groups: contractGroups } = useLifecycleStageGroups('data_contract')
   const canEditInPlace = isContractAdmin
     || !!(contract?.status && contractEditableInPlace(contract, contractGroups))
-  // Personal drafts are editable since they have draft status
-  const isPersonalDraft = contract?.draftOwnerId != null
+  // A personal draft: an owner stamp in the draft stage, not a stale stamp on a
+  // contract that moved on (#2002)
+  const isPersonalDraft = isContractPersonalDraft(contract)
   // Contract is read-only if it's not editable and not a personal draft
   const isReadOnly = !canEditInPlace
   // Header actions: status AND the caller's permission (#1730)
@@ -352,6 +350,8 @@ export default function DataContractDetails() {
     canApprove: canApproveContractLifecycle,
     canEditInPlace,
     isPersonalDraft,
+    isDraftOwner: isDraftOwner(contract?.draftOwnerId, userInfo),
+    statusCategory: contract?.status_category,
     awaitingReview: contract ? awaitsReviewDecision(contract, contractGroups) : false,
   })
 
@@ -1822,8 +1822,8 @@ export default function DataContractDetails() {
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
           />
-          {/* Personal draft actions */}
-          {isPersonalDraft && (
+          {/* Personal draft actions (the owner's) */}
+          {contractActions.commitDiscard && (
             <>
               <Button variant="default" onClick={() => setIsCommitDraftDialogOpen(true)} size="sm">
                 <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.commitChanges', 'Commit Changes')}
@@ -1843,6 +1843,16 @@ export default function DataContractDetails() {
           {contractActions.newVersion && (
             <Button variant="outline" onClick={handleCreateNewVersion} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.createNewVersion', 'Create New Version')}
+            </Button>
+          )}
+          {/* Upgrade ODCS version (when a newer standard is available) */}
+          {/* Only once the contract has loaded: the header renders before it (#1661),
+              and an empty apiVersion would otherwise read as upgradable. */}
+          {contract && contractActions.newVersion && !isPersonalDraft
+            && canUpgradeOdcsVersion(contract.apiVersion) && (
+            <Button variant="outline" onClick={() => setIsUpgradeDialogOpen(true)} size="sm">
+              <ArrowUpCircle className="mr-2 h-4 w-4" />
+              {t('data-contracts:upgradeDialog.title')}
             </Button>
           )}
           {/* Edit metadata only if editable */}
@@ -2295,16 +2305,7 @@ export default function DataContractDetails() {
                             {schemaLinks[contract.schema[0].name].map((link, idx) => (
                               <span key={idx} className="inline-flex items-center gap-1">
                                 <Shapes className="h-3 w-3" />
-                                <span
-                                  className="cursor-pointer hover:underline"
-                                  onClick={() => {
-                                    const displayLabel = (link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)
-                                    window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')
-                                  }}
-                                  title={link.iri}
-                                >
-                                  {(link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)}
-                                </span>
+                                <ConceptLink iri={link.iri} label={link.label} />
                               </span>
                             ))}
                           </div>
@@ -2439,16 +2440,7 @@ export default function DataContractDetails() {
                               {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
                                 <span key={idx} className="inline-flex items-center gap-1">
                                   <Shapes className="h-3 w-3" />
-                                  <span
-                                    className="cursor-pointer hover:underline"
-                                    onClick={() => {
-                                      const displayLabel = (link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)
-                                      window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')
-                                    }}
-                                    title={link.iri}
-                                  >
-                                    {(link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)}
-                                  </span>
+                                  <ConceptLink iri={link.iri} label={link.label} />
                                 </span>
                               ))}
                             </div>
@@ -2589,16 +2581,7 @@ export default function DataContractDetails() {
                               {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
                                 <span key={idx} className="inline-flex items-center gap-1">
                                   <Shapes className="h-3 w-3" />
-                                  <span
-                                    className="cursor-pointer hover:underline"
-                                    onClick={() => {
-                                      const displayLabel = (link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)
-                                      window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')
-                                    }}
-                                    title={link.iri}
-                                  >
-                                    {(link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)}
-                                  </span>
+                                  <ConceptLink iri={link.iri} label={link.label} />
                                 </span>
                               ))}
                             </div>
@@ -3507,6 +3490,16 @@ export default function DataContractDetails() {
         contractId={contractId!}
         contractName={contract?.name || t('data-contracts:detailsView.common.thisContract', 'this contract')}
         onSuccess={handleCommitSuccess}
+      />
+
+      {/* Upgrade ODCS Version Dialog */}
+      <UpgradeVersionDialog
+        isOpen={isUpgradeDialogOpen}
+        onOpenChange={setIsUpgradeDialogOpen}
+        contractId={contractId!}
+        contractName={contract?.name || 'this contract'}
+        currentApiVersion={contract?.apiVersion || ''}
+        onSuccess={(newId) => navigate(`${listPath}/${newId}`)}
       />
 
       <DirectCertifyDialog

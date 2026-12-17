@@ -12,6 +12,7 @@ from src.controller.data_contracts_manager import (
     DataContractsManager,
     DeployRequestAlreadyDecidedError,
     DeployRequestOwnRequestError,
+    ContractNotFoundError,
     InvalidVersionFormatError,
     OVERRIDE_SELF_APPROVAL,
 )
@@ -56,7 +57,7 @@ from src.models.data_contracts_api import (
     DataContractCommentCreate,
     DataContractCommentRead,
 )
-from src.common.api_errors import CodedValueError, InvalidStatusTransitionError
+from src.common.api_errors import CodedValueError, InvalidStatusTransitionError, PersonalDraftNotInDraftError
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import has_feature_permission, can_waive_separation_of_duties
@@ -2198,6 +2199,7 @@ async def get_schema_properties(
                 pass
         item = {
             "name": p.name,
+            "stableId": p.stable_id,
             "logicalType": p.logical_type or "string",
             "physicalType": p.physical_type,
             "required": p.required,
@@ -2218,9 +2220,16 @@ async def get_schema_properties(
             "transformDescription": p.transform_description,
             "tags": decode_value(p.tags) if p.tags else None,
             "encryptedName": p.encrypted_name,
+            # ODCS v3.2.0 semanticType (column|measure|dimension)
+            "semanticType": p.semantic_type,
             "customProperties": custom_props.get(p.id, {}),
         }
+        # Keep flat option keys (existing string/number/date constraint editors
+        # read them at the top level) AND expose the nested logicalTypeOptions
+        # object (the v3.2.0 vector/map editors read prop.logicalTypeOptions.*).
         item.update(options)
+        if options:
+            item["logicalTypeOptions"] = options
         items.append(item)
 
     return {"items": items, "total": total, "skip": skip, "limit": limit}
@@ -4058,7 +4067,7 @@ async def get_contract_versions(
                 "parentContractId": c.parent_contract_id,
                 "baseName": c.base_name,
                 "changeSummary": c.change_summary,
-                "draftOwnerId": c.draft_owner_id,
+                "draftOwnerId": DataContractsManager.personal_draft_owner(c),
                 "publicationScope": getattr(c, "publication_scope", None) or "none",
                 "createdAt": c.created_at.isoformat() if c.created_at else None,
                 "updatedAt": c.updated_at.isoformat() if c.updated_at else None,
@@ -4102,7 +4111,7 @@ async def get_contract_family_latest(
         "versionFamilyId": c.version_family_id,
         "parentContractId": c.parent_contract_id,
         "changeSummary": c.change_summary,
-        "draftOwnerId": c.draft_owner_id,
+        "draftOwnerId": DataContractsManager.personal_draft_owner(c),
         "publicationScope": getattr(c, "publication_scope", None) or "none",
         "createdAt": c.created_at.isoformat() if c.created_at else None,
         "updatedAt": c.updated_at.isoformat() if c.updated_at else None,
@@ -4200,6 +4209,99 @@ async def clone_contract_for_new_version(
     except Exception as e:
         logger.error("Error cloning contract %s", contract_id, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to clone contract")
+
+
+@router.get('/data-contracts/meta/odcs-versions', response_model=dict)
+async def get_odcs_versions(
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY))
+):
+    """List supported ODCS apiVersions plus the latest/default (for the UI)."""
+    from src.common import odcs_versions
+    return {
+        "supported": odcs_versions.SUPPORTED_ODCS_VERSIONS,
+        "latest": odcs_versions.LATEST_ODCS_VERSION,
+        "default": odcs_versions.DEFAULT_ODCS_VERSION,
+    }
+
+
+@router.post('/data-contracts/{contract_id}/upgrade', response_model=dict, status_code=201)
+async def upgrade_contract_version(
+    contract_id: str,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    body: dict = Body(...),
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    scope: dict = Depends(contract_read_scope),
+):
+    """Upgrade a contract to a newer ODCS apiVersion as a new draft version.
+
+    The source passes the read gate of ``GET /data-contracts/{id}``: one the
+    caller can't read is answered as a missing one (``contract_not_found``, 404).
+
+    Body: {targetApiVersion (required), changeSummary?, versionBump? (major|minor|patch),
+    newVersion?}. The new draft enters the normal review lifecycle.
+    """
+    target_api_version = body.get('targetApiVersion') or body.get('target_api_version')
+    if not target_api_version:
+        raise HTTPException(status_code=400, detail={
+            'code': 'odcs_upgrade_target_required',
+            'message': "targetApiVersion is required", 'params': {},
+        })
+    change_summary = body.get('changeSummary') or body.get('change_summary')
+    version_bump = body.get('versionBump') or body.get('version_bump') or 'minor'
+    new_version = body.get('newVersion') or body.get('new_version')
+
+    try:
+        source = data_contract_repo.get(db, id=contract_id)
+        if source is None or not manager.can_read_contract(db, source, **scope):
+            raise ContractNotFoundError(contract_id)
+        new_contract = manager.upgrade_contract_version(
+            db=db,
+            contract_id=contract_id,
+            target_api_version=target_api_version,
+            change_summary=change_summary,
+            current_user=current_user.username if current_user else None,
+            version_bump=version_bump,
+            new_version=new_version,
+        )
+
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else "anonymous",
+            ip_address=request.client.host if request.client else None,
+            feature="data-contracts",
+            action="UPGRADE_ODCS_VERSION",
+            success=True,
+            details={
+                "source_contract_id": contract_id,
+                "new_contract_id": new_contract.id,
+                "target_api_version": target_api_version,
+                "new_version": new_contract.version,
+            }
+        )
+
+        from src.models.data_contracts_api import DataContractRead
+        return DataContractRead.model_validate(new_contract, from_attributes=True).model_dump()
+
+    except CodedValueError as e:
+        # Its code and parameters, so the dialog says it in the user's language
+        logger.info("Refused upgrade of contract %s: %s", contract_id, e)
+        status = 404 if isinstance(e, ContractNotFoundError) else 400
+        raise HTTPException(status_code=status, detail={
+            'code': e.code, 'message': str(e), 'params': e.params,
+        }) from e
+    except ValueError:
+        # Any other refusal: logged, never sent (its text may hold stored data)
+        logger.warning("Validation error upgrading contract %s", contract_id, exc_info=True)
+        raise HTTPException(status_code=400, detail="Failed to upgrade contract")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error("Error upgrading contract %s", contract_id, exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to upgrade contract")
 
 
 @router.post('/data-contracts/compare', response_model=dict)
@@ -4487,6 +4589,9 @@ async def commit_personal_draft(
         
     except HTTPException:
         raise
+    except PersonalDraftNotInDraftError as e:
+        # A stamped contract that left draft (#2002): coded, nothing changed
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
@@ -4533,6 +4638,9 @@ async def discard_personal_draft(
         success = True
         return {"message": "Personal draft discarded successfully"}
         
+    except PersonalDraftNotInDraftError as e:
+        # A stamped contract that left draft (#2002): coded, nothing changed
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:

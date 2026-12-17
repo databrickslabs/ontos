@@ -229,7 +229,7 @@ export default function DataContractBasicFormDialog({ isOpen, onOpenChange, onSu
         project_id: projectId && projectId !== '__none__' ? projectId : undefined,
         kind: 'DataContract',
         // A new contract only: editing keeps the stored ODCS version (v3.0.x stays v3.0.x)
-        ...(isEdit ? {} : { apiVersion: 'v3.1.0' }),
+        ...(isEdit ? {} : { apiVersion: 'v3.2.0' }),
         // On edit, the domain assignment is sent only when it was changed, so a
         // dialog opened with a partial assignment can't overwrite the stored one.
         ...(!isEdit || domainsChanged

@@ -890,6 +890,28 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "errors": {
+      "odf_repository_url_missing": "Geben Sie die Repository-URL des Datensatzes ein.",
+      "odf_repository_url_invalid": "Die Repository-URL muss http(s) sein, ohne Zugangsdaten, Query oder Fragment und keine Link-Local-Adresse.",
+      "odf_repository_unreachable": "Das Repository ist nicht erreichbar.",
+      "odf_object_not_found": "Ein erforderliches Objekt wurde im Repository nicht gefunden.",
+      "odf_object_too_large": "Ein Repository-Objekt überschreitet die zulässige Größe.",
+      "odf_block_hash_invalid": "Der Head-Hash des Repositorys ist kein gültiger Hash.",
+      "odf_block_hash_mismatch": "Ein Block passt nicht zu seinem Hash: Die Kette wurde verändert oder ist beschädigt.",
+      "odf_hash_algorithm_unsupported": "Die Kette verwendet einen anderen Hash-Algorithmus als SHA3-256.",
+      "odf_block_undecodable": "Ein Block konnte nicht dekodiert werden.",
+      "odf_block_malformed": "Ein Block ist fehlerhaft aufgebaut.",
+      "odf_sequence_mismatch": "Die Sequenznummern der Blöcke sind nicht aufeinanderfolgend.",
+      "odf_seed_missing": "Die Kette beginnt nicht mit einem Seed-Block.",
+      "odf_seed_repeated": "Die Kette enthält mehr als einen Seed-Block.",
+      "odf_seed_missing_id": "Der Seed-Block hat keine gültige Datensatz-ID (did:odf).",
+      "odf_dataset_kind_invalid": "Die Datensatzart im Seed-Block ist weder Root noch Derivative.",
+      "odf_event_kind_mismatch": "Ein Block enthält ein Ereignis, das seine Datensatzart nicht erlaubt.",
+      "odf_chain_cycle": "Die Kette verweist auf sich selbst zurück.",
+      "odf_chain_too_long": "Die Kette hat mehr Blöcke als das konfigurierte Limit.",
+      "odf_chain_limit_invalid": "Das Blocklimit ist ungültig.",
+      "odf_dataset_id_mismatch": "Die Datensatz-ID weicht von der im Repository ab."
+    },
     "odf": {
       "name": "Open Data Fabric",
       "experimental": "experimentell",

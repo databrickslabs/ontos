@@ -370,3 +370,36 @@ def test_ontology_seeds_the_odf_dataset_asset_type(db_session):
     OntologySchemaManager(SimpleNamespace(_graph=graph)).sync_asset_types(db_session)
     row = db_session.query(AssetTypeDb).filter_by(name="ODF Dataset").one()
     assert row.category == "data" and "Experimental" in row.description
+
+
+# ------------------------------------------------------- config validation on save
+
+from src.controller.connections_manager import ConnectionConfigError, ConnectionsManager
+from src.models.connections import ConnectionCreate, ConnectionUpdate
+
+
+def _create(manager, url, name="odf-1"):
+    return manager.create_connection(ConnectionCreate(
+        name=name, connector_type="odf", config={"repository_url": url} if url else {}))
+
+
+@pytest.mark.parametrize("url,code", [
+    ("ftp://x", "odf_repository_url_invalid"),
+    ("https://u:p@host/repo", "odf_repository_url_invalid"),
+    (None, "odf_repository_url_missing"),
+])
+def test_invalid_odf_config_is_refused_on_create(db_session, url, code):
+    with pytest.raises(ConnectionConfigError) as e:
+        _create(ConnectionsManager(db_session), url)
+    assert e.value.code == code
+    assert ConnectionsManager(db_session).list_connections(connector_type="odf") == []
+
+
+def test_odf_config_is_validated_on_update_too(db_session):
+    manager = ConnectionsManager(db_session)
+    created = _create(manager, "https://odf.example.org/ds")
+    with pytest.raises(ConnectionConfigError):
+        manager.update_connection(
+            created.id, ConnectionUpdate(config={"repository_url": "file:///etc"}))
+    ok = manager.update_connection(created.id, ConnectionUpdate(description="x"))
+    assert ok.config["repository_url"] == "https://odf.example.org/ds"

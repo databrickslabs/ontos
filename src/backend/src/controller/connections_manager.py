@@ -48,6 +48,25 @@ def _get_config_classes() -> Dict[str, Any]:
 _INTERNAL_FIELDS = {"workspace_client", "credentials"}
 
 
+class ConnectionConfigError(ValueError):
+    """A connection config that is refused on save; ``code`` is stable and safe to return."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+def _validate_config(connector_type: str, config: Dict[str, Any]) -> None:
+    """Refuse a config the connector could never use, at save time."""
+    if connector_type == "odf":
+        from src.connectors.base import ConnectorError
+        from src.connectors.odf import validate_repository_url
+        try:
+            validate_repository_url(config.get("repository_url"))
+        except ConnectorError as exc:
+            raise ConnectionConfigError(str(exc).split("] ", 1)[-1]) from exc
+
+
 class ConnectionsManager:
     """Manages external connection records and connector instantiation."""
 
@@ -82,6 +101,7 @@ class ConnectionsManager:
 
         # Strip internal fields from config before persisting
         clean_config = {k: v for k, v in data.config.items() if k not in _INTERNAL_FIELDS}
+        _validate_config(data.connector_type, clean_config)
         db_obj = ConnectionDb(
             name=data.name,
             connector_type=data.connector_type,
@@ -107,13 +127,14 @@ class ConnectionsManager:
 
         update_data = data.model_dump(exclude_unset=True)
 
-        if update_data.get("is_default"):
-            connections_repo.clear_default_for_type(self._db, db_obj.connector_type)
-
         if "config" in update_data and update_data["config"] is not None:
             update_data["config"] = {
                 k: v for k, v in update_data["config"].items() if k not in _INTERNAL_FIELDS
             }
+            _validate_config(db_obj.connector_type, update_data["config"])
+
+        if update_data.get("is_default"):
+            connections_repo.clear_default_for_type(self._db, db_obj.connector_type)
 
         for field, value in update_data.items():
             setattr(db_obj, field, value)

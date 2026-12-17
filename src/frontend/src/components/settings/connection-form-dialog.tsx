@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/select';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { connectorErrorText } from '@/lib/connector-error-text';
 import { Connection, ConnectorTypeInfo } from '@/types/connections';
 
 interface ConnectionFormDialogProps {
@@ -212,7 +213,11 @@ export function ConnectionFormDialog({
         response = await api.post('/api/connections', payload);
       }
       if (response.error) {
-        toast({ title: t('common:status.error'), description: response.error, variant: 'destructive' });
+        toast({
+          title: t('common:status.error'),
+          description: connectorErrorText(response.errorCode) ?? response.error,
+          variant: 'destructive',
+        });
       } else {
         toast({ title: t('settings:connectors.messages.saveSuccess', 'Connection saved') });
         onSubmitSuccess();
@@ -239,7 +244,7 @@ export function ConnectionFormDialog({
       } else {
         toast({
           title: t('settings:connectors.messages.testFailed', 'Connection failed'),
-          description: result.error || t('common:errors.unknownError'),
+          description: connectorErrorText(result.error) || t('common:errors.unknownError'),
           variant: 'destructive',
         });
       }

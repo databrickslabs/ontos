@@ -173,6 +173,8 @@ def _manager(db_session):
     manager = JobsManager(db=db_session, ws_client=MagicMock())
     manager.sync_installed_workflow = MagicMock(return_value=None)
     manager.refresh_installed_job_parameters = MagicMock(return_value=False)
+    # An installed job whose parameters the save changes (no installation exists here)
+    manager._job_parameters_changed = MagicMock(return_value=True)
     return manager
 
 
@@ -221,6 +223,16 @@ def test_saving_gives_an_installed_job_the_owner_team_argument(db_session):
     manager.sync_installed_workflow.assert_called_once_with(
         'uc_bulk_import', required_arguments=['--owner_team_id'])
     manager.refresh_installed_job_parameters.assert_not_called()
+
+
+def test_a_save_that_changes_no_job_parameter_makes_no_job_call(db_session):
+    manager = _manager(db_session)
+    manager._job_parameters_changed = MagicMock(return_value=False)
+
+    saved = manager.update_workflow_configuration('uc_bulk_import', {'conflict_strategy': 'update'})
+
+    manager.sync_installed_workflow.assert_not_called()
+    assert saved.warnings == []
 
 
 def test_other_workflows_get_no_task_arguments(db_session):

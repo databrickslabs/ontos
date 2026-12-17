@@ -891,11 +891,13 @@ class JobsManager(ThreadBoundDb):
                 raise  # its message says what is missing; nothing was pushed
             raise WorkflowConfigPushError() from e
 
-        # A job installed before the definition added task arguments gets them now. The
-        # configuration is saved either way: a job that can't be updated is a warning.
+        # A job installed before the definition added task arguments gets them now, when
+        # the save changed the job's parameters (so a save that changes nothing still
+        # makes no job call). The configuration is saved either way: a job that can't be
+        # updated is a warning.
         warnings = []
         required_arguments = CONFIGURATION_TASK_ARGUMENTS.get(workflow_id)
-        if required_arguments:
+        if required_arguments and push_parameters:
             warning = self._give_installed_job_arguments(workflow_id, required_arguments)
             if warning:
                 warnings.append(warning)

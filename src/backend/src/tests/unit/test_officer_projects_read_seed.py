@@ -15,7 +15,7 @@ import pytest
 import yaml
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from src.common.features import ACCESS_LEVEL_ORDER, FeatureAccessLevel, get_feature_config
 from src.controller.settings_manager import DEFAULT_ROLE_PERMISSIONS
@@ -230,6 +230,14 @@ def test_a_legacy_security_feature_id_is_compared_under_its_current_name():
     assert _migration().matches_seeded_definition(row)
 
 
+@pytest.mark.parametrize('legacy, current, matches', [
+    ('Admin', 'Admin', True), ('Read-only', 'Admin', False), ('Admin', 'Read-only', False),
+])
+def test_a_row_with_both_security_ids_matches_only_when_they_agree(legacy, current, matches):
+    row = {**_yaml_seeded_row(), 'security': legacy, 'security-features': current}
+    assert _migration().matches_seeded_definition(row) is matches
+
+
 def test_unreadable_permissions_do_not_parse():
     mig = _migration()
     assert mig._parse('not json') is None
@@ -379,6 +387,33 @@ def test_upgrade_without_the_roles_table_does_nothing():
     with engine.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
             _migration().upgrade()
+        assert inspect(conn).get_table_names() == []
+
+
+def test_upgrade_stamps_updated_at_on_a_granted_row_only():
+    engine = create_engine('sqlite://')
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE app_roles (id TEXT PRIMARY KEY, name TEXT, "
+                          "feature_permissions TEXT, updated_at TEXT)"))
+        for role_id, fp in (('a', _yaml_seeded_row()), ('b', {**_yaml_seeded_row(), 'compliance': 'Admin'})):
+            conn.execute(text("INSERT INTO app_roles VALUES (:id, :name, :fp, 'old')"),
+                         {'id': role_id, 'name': ROLE, 'fp': json.dumps(fp)})
+        with Operations.context(MigrationContext.configure(conn)):
+            _migration().upgrade()
+        stamped = dict(conn.execute(text("SELECT id, updated_at FROM app_roles")).fetchall())
+    assert stamped['a'] != 'old'
+    assert stamped['b'] == 'old'
+
+
+def test_v1_always_runs_before_this_revision():
+    # v1's matcher doesn't know ab5's grants; that's fine only because v1 is an ancestor
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    cfg = Config()
+    cfg.set_main_option('script_location', str(BACKEND / 'alembic'))
+    script = ScriptDirectory.from_config(cfg)
+    ancestors = {rev.revision for rev in script.iterate_revisions(_migration().revision, 'base')}
+    assert 'v1_access_policies' in ancestors
 
 
 def test_downgrade_is_a_no_op():

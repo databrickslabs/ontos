@@ -21,14 +21,17 @@ compared, and a row seeded before 4849ee91 may hold 'None' for process-workflows
 access-grants (see _HISTORIC_NONE). An empty or partial row (one missing a _CORE_FEATURES
 entry) is never taken as seeded, and a granted feature whose value isn't an access level is
 reported as unrecognized, not granted over. The keys other 1.2 migrations and seeds own
-(_OWNED_ELSEWHERE) aren't compared either: v1_access_policies grants access-policies, ARF's
-ak4_authority_resolution_grants adds authority-resolution; each only at the level it gives
-the role. Alembic may apply those before or after this one, so the outcome doesn't depend
-on the order. ODRL retires entitlements and entitlements-sync: a row without them isn't
-compared on them, and one that still holds them must hold the seeded level. A legacy feature
-id the app renames on read (security -> security-features) is compared under its current
-name. A feature a row already has at the granted level or above is left alone, and a row
-with nothing left to grant is not reported.
+(_OWNED_ELSEWHERE) aren't compared either, each only at the level it gives the role:
+v1_access_policies grants access-policies (v1 is an ancestor of this revision, so it always
+runs first; a row it skipped as changed keeps access-policies at 'None' and still differs
+from the seed elsewhere), and ARF's ak4_authority_resolution_grants adds authority-resolution
+(not merged yet, so Alembic may apply it before or after this one). ODRL retires
+entitlements and entitlements-sync: a row without them isn't compared on them, and one that
+still holds them must hold the seeded level. A legacy feature id the app renames on read
+(security -> security-features) is compared under its current name; a row holding both ids
+at different levels isn't taken as seeded. A feature a row already has at the granted level
+or above is left alone, and a row with nothing left to grant is not reported. A granted row
+gets updated_at stamped, like a role edit.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
 
@@ -102,6 +105,8 @@ SEEDED_DEFINITIONS: Tuple[Dict[str, str], ...] = (_as_seeded(_SEED_CODE), _as_se
 # Keys that other 1.2 migrations or seeds write, so a row holding them is still a seeded
 # one: feature -> the levels they set ('None' is no access). access-policies at
 # v1_access_policies' Admin, authority-resolution at the level ARF's ak4 gives the role.
+# ak4 (ARF, unmerged) compares the Security Officer row too: if it lands after this
+# revision, its own list must allow projects and data-domains at Read-only.
 _OWNED_ELSEWHERE: Dict[str, frozenset] = {
     'access-policies': frozenset({'Admin', 'None'}),
     'authority-resolution': frozenset({'Read-only', 'None'}),
@@ -146,6 +151,9 @@ def matches_seeded_definition(row: Dict[str, object]) -> bool:
     The row must hold every core feature (so an empty or partial row never matches:
     the seeder writes every known feature), and every feature it holds must match.
     """
+    for legacy, current in _LEGACY_FEATURE_IDS.items():
+        if legacy in row and current in row and row[legacy] != row[current]:
+            return False
     row = {_LEGACY_FEATURE_IDS.get(feature, feature): level for feature, level in row.items()}
     return (all(feature in row for feature in _CORE_FEATURES)
             and any(_levels_equal(row, seed) for seed in SEEDED_DEFINITIONS))
@@ -187,8 +195,12 @@ def _describe(grants: Dict[str, str]) -> str:
 
 def upgrade() -> None:
     conn = op.get_bind()
-    if not sa.inspect(conn).has_table('app_roles'):
+    inspector = sa.inspect(conn)
+    if not inspector.has_table('app_roles'):
         return
+    # Stamp the change like a role edit (the column's onupdate doesn't fire for raw SQL)
+    touch = ", updated_at = CURRENT_TIMESTAMP" if any(
+        c['name'] == 'updated_at' for c in inspector.get_columns('app_roles')) else ""
     rows = conn.execute(
         sa.text("SELECT id, feature_permissions FROM app_roles WHERE name = :name"),
         {'name': ROLE},
@@ -221,7 +233,7 @@ def upgrade() -> None:
             )
             continue
         conn.execute(
-            sa.text("UPDATE app_roles SET feature_permissions = :fp WHERE id = :id"),
+            sa.text(f"UPDATE app_roles SET feature_permissions = :fp{touch} WHERE id = :id"),
             {'fp': json.dumps(granted(current)), 'id': role_id},
         )
 

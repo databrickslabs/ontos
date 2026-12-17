@@ -418,6 +418,23 @@ def test_revoking_a_key_is_admin_only_and_makes_its_manifests_fail(client, enabl
         '/api/manifests/keys/ed25519:unknown/revoke', json={'reason': 'x'}).status_code == 404
 
 
+def test_the_key_list_still_shows_a_revocation_when_no_key_can_sign(client, enabled, provider):
+    key_id = _seal(client, _product(client)).json()['manifest']['key_id']
+    client.post(f'/api/manifests/keys/{key_id}/revoke', json={'reason': 'compromised'})
+
+    response = client.get('/api/manifests/keys')
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [(k['key_id'], k['status']) for k in body['keys']] == [(key_id, 'revoked')]
+    assert body['signature'] is None and body['signature_error'] == 'signing_key_revoked'
+    # A new key signs it again
+    provider.rotate()
+    signed = client.get('/api/manifests/keys').json()
+    assert signed['signature'] and 'signature_error' not in signed
+    assert {k['status'] for k in signed['keys']} == {'revoked', 'active'}
+
+
 def test_sealing_stops_when_the_active_key_is_revoked(client, enabled, provider):
     product_id = _product(client)
     key_id = _seal(client, product_id).json()['manifest']['key_id']

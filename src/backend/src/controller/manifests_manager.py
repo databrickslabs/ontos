@@ -183,14 +183,24 @@ class ManifestsManager:
         }
 
     def get_key_list(self) -> Dict[str, Any]:
-        """The signed key list (Decision 7). Signing it registers the current key."""
+        """The key list (Decision 7), signed with the current key, which it registers.
+
+        When no key can sign (the provider's key was revoked, or the provider is down) the
+        list is still served, unsigned, with ``signature_error`` naming why: it is where a
+        verifier learns that a key was revoked, so it must not disappear with the key.
+        """
         self.require_enabled()
-        key = self._signing_key()
-        self._db.commit()
+        try:
+            key = self._signing_key()
+            self._db.commit()
+        except KeyProviderError as e:
+            logger.warning('Key list not signed: %s', e.code)
+            key, error = None, e.code
         keys = sorted(self._key_states().values(), key=lambda k: k['key_id'])
-        return env.sign_document(
-            {'keylist_version': env.KEYLIST_VERSION, 'keys': keys, 'issued_at': _now()},
-            env.PREFIX_KEYLIST, key)
+        doc = {'keylist_version': env.KEYLIST_VERSION, 'keys': keys, 'issued_at': _now()}
+        if key is None:
+            return {**doc, 'signature': None, 'signature_error': error}
+        return env.sign_document(doc, env.PREFIX_KEYLIST, key)
 
     def revoke_key(self, key_id: str, reason: str, revoked_by: Optional[str]) -> Dict[str, Any]:
         """Append a ``revoked`` event for a known key; revoking twice is refused."""

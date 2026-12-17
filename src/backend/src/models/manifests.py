@@ -61,7 +61,9 @@ class KeyList(BaseModel):
     keylist_version: str
     keys: List[Dict[str, Any]]
     issued_at: str
-    signature: Dict[str, str]
+    # None when no key could sign the list; ``signature_error`` then holds the code
+    signature: Optional[Dict[str, str]] = None
+    signature_error: Optional[str] = None
 
 
 class RevokeKeyRequest(BaseModel):

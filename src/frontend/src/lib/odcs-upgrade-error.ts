@@ -24,7 +24,34 @@ export function odcsUpgradeErrorText(body: unknown, t: TFunction): string {
   if (code && UPGRADE_CODES.has(code)) {
     const params = detail?.params && typeof detail.params === 'object'
       ? detail.params as Record<string, unknown> : {};
-    return t(`data-contracts:upgradeDialog.errors.${code}`, params);
+    // A count that isn't a number finds no plural form: the generic message
+    return t(`data-contracts:upgradeDialog.errors.${code}`, {
+      ...params, defaultValue: t('data-contracts:upgradeDialog.errors.failed') });
   }
   return t('data-contracts:upgradeDialog.errors.failed');
+}
+
+/** Codes of the warnings of a successful upgrade (`upgradeWarnings`). */
+const UPGRADE_WARNING_CODES = new Set([
+  'odcs_upgrade_preexisting_errors',
+]);
+
+/**
+ * The warnings of a successful ODCS upgrade, from the response's
+ * `upgradeWarnings`, each in the user's language with its parameters. A code
+ * the UI doesn't know is left out.
+ */
+export function odcsUpgradeWarningTexts(body: unknown, t: TFunction): string[] {
+  const warnings = (body as { upgradeWarnings?: unknown } | null)?.upgradeWarnings;
+  if (!Array.isArray(warnings)) return [];
+  return warnings.flatMap((warning) => {
+    const coded = warning as CodedDetail | null;
+    const code = typeof coded?.code === 'string' ? coded.code : null;
+    if (!code || !UPGRADE_WARNING_CODES.has(code)) return [];
+    const params = coded?.params && typeof coded.params === 'object'
+      ? coded.params as Record<string, unknown> : {};
+    // A count that isn't a number finds no plural form: left out
+    const text = t(`data-contracts:upgradeDialog.warnings.${code}`, { ...params, defaultValue: '' });
+    return text ? [text] : [];
+  });
 }

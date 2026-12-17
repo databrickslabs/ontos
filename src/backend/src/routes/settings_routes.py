@@ -1349,7 +1349,8 @@ async def clone_git_repository(
         result, migrated = await run_in_threadpool(
             _working_copy_locked, _clone_or_pull_and_migrate, git_service, db, git_service.clone)
         
-        if result.clone_status.value == "cloned":
+        # A refused clone leaves the working copy (still cloned) as it was
+        if result.clone_status.value == "cloned" and not result.error_code:
             success = True
             details["volume_path"] = result.volume_path
             return migrated if migrated is not None else result.to_dict()

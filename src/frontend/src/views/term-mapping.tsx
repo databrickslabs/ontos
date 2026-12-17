@@ -80,12 +80,14 @@ export default function TermMappingView() {
   const isAdmin = hasPermission(FEATURE_ID, FeatureAccessLevel.ADMIN);
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [runsLoading, setRunsLoading] = useState(false);
+  // Starts loading, so the "no runs" hint doesn't flash before the first fetch
+  const [runsLoading, setRunsLoading] = useState(true);
   const [runsError, setRunsError] = useState<string | null>(null);
 
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
   const [runDetailLoading, setRunDetailLoading] = useState(false);
+  const [runDetailError, setRunDetailError] = useState<string | null>(null);
 
   const [isNewRunOpen, setIsNewRunOpen] = useState(false);
   const [isReviewOpen, setIsReviewOpen] = useState(false);
@@ -108,17 +110,21 @@ export default function TermMappingView() {
   const fetchRunDetail = useCallback(
     async (runId: string) => {
       setRunDetailLoading(true);
+      setRunDetailError(null);
       try {
         const res = await get<Run>(`/api/term-mappings/runs/${runId}`);
         if (res.error) throw new Error(res.error);
-        setSelectedRun(res.data ?? null);
+        if (!res.data) throw new Error(t('toast.unknownError'));
+        setSelectedRun(res.data);
       } catch (e) {
+        const message = e instanceof Error ? e.message : t('toast.unknownError');
         toast({
           title: t('toast.loadRunFailed'),
-          description: e instanceof Error ? e.message : t('toast.unknownError'),
+          description: message,
           variant: 'destructive',
         });
         setSelectedRun(null);
+        setRunDetailError(message);
       } finally {
         setRunDetailLoading(false);
       }
@@ -132,7 +138,10 @@ export default function TermMappingView() {
 
   useEffect(() => {
     if (selectedRunId) void fetchRunDetail(selectedRunId);
-    else setSelectedRun(null);
+    else {
+      setSelectedRun(null);
+      setRunDetailError(null);
+    }
   }, [selectedRunId, fetchRunDetail]);
 
   const handleRunCreated = useCallback(
@@ -236,6 +245,24 @@ export default function TermMappingView() {
           <CardContent className="text-center py-12 text-muted-foreground">
             <Inbox className="h-10 w-10 mx-auto mb-3 opacity-40" />
             <p>{t('actions.selectRunHint')}</p>
+          </CardContent>
+        </Card>
+      );
+    }
+    // A failed load gets an error with a retry, not a skeleton that never resolves
+    if (runDetailError && !runDetailLoading && !selectedRun) {
+      return (
+        <Card className="h-full flex items-center justify-center">
+          <CardContent className="text-center py-12 space-y-3">
+            <Alert variant="destructive" className="text-left">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>
+                {t('toast.loadRunFailed')}: {runDetailError}
+              </AlertDescription>
+            </Alert>
+            <Button variant="outline" size="sm" onClick={() => void fetchRunDetail(selectedRunId)}>
+              <RefreshCw className="h-4 w-4 mr-1" /> {t('common:retry')}
+            </Button>
           </CardContent>
         </Card>
       );
@@ -350,7 +377,7 @@ export default function TermMappingView() {
         </div>
       </ContentSkeleton>
     );
-  }, [selectedRunId, selectedRun, runDetailLoading, actionPending, canWrite, isAdmin, fetchRunDetail, t]);
+  }, [selectedRunId, selectedRun, runDetailLoading, runDetailError, actionPending, canWrite, isAdmin, fetchRunDetail, t]);
 
   return (
     <div className="space-y-4">

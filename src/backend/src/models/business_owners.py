@@ -3,7 +3,7 @@ from typing import List, Optional
 from uuid import UUID
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class OwnerObjectType(str, Enum):
@@ -21,17 +21,43 @@ class OwnerObjectType(str, Enum):
     ACCESS_TARGET = "access_target"
 
 
+class OwnerPrincipalType(str, Enum):
+    """Who holds an owner role: one user, or every member of a workspace group (#1795)."""
+    USER = "user"
+    GROUP = "group"
+
+
 # --- Business Owner Models ---
 class BusinessOwnerBase(BaseModel):
     object_type: OwnerObjectType = Field(..., description="Type of the owned object")
     object_id: str = Field(..., description="ID of the owned object")
-    user_email: str = Field(..., description="Owner's email / identifier")
-    user_name: Optional[str] = Field(None, description="Cached display name")
+    principal_type: OwnerPrincipalType = Field(
+        OwnerPrincipalType.USER, description="'user' (user_email) or 'group' (a workspace group)",
+    )
+    user_email: Optional[str] = Field(None, description="Owner's email / identifier (users only)")
+    user_name: Optional[str] = Field(
+        None, description="Cached display name (a group's display name)",
+    )
     role_id: UUID = Field(..., description="Business role ID")
 
 
 class BusinessOwnerCreate(BusinessOwnerBase):
-    pass
+    group_name: Optional[str] = Field(
+        None,
+        description=(
+            "Display name of the workspace group (principal_type 'group'). Its workspace id "
+            "is looked up when the owner is saved and stored; matching uses the id."
+        ),
+    )
+
+    @model_validator(mode='after')
+    def _principal_fields(self):
+        if self.principal_type == OwnerPrincipalType.USER:
+            if not (self.user_email or '').strip():
+                raise ValueError("user_email is required for a user owner")
+        elif not (self.group_name or '').strip():
+            raise ValueError("group_name is required for a group owner")
+        return self
 
 
 class BusinessOwnerUpdate(BaseModel):
@@ -49,6 +75,7 @@ class BusinessOwnerRemove(BaseModel):
 
 class BusinessOwnerRead(BusinessOwnerBase):
     id: UUID
+    group_id: Optional[str] = Field(None, description="Workspace id of a group owner")
     is_active: bool = True
     role_name: Optional[str] = Field(None, description="Resolved business role name")
     is_owner_role: bool = Field(

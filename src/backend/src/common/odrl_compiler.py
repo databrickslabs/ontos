@@ -243,6 +243,9 @@ class _Parties:
                                     missing_matches)
         if not isinstance(ref, str):
             return PartySet(inexact=f"unsupported party reference {ref!r}")
+        if ref.strip().lower() == odrl.EVERYONE_REF:
+            # Every party, not a group named 'everyone' (#1085 review); a deny on it covers every grant.
+            return PartySet(everyone=True)
         if ref in self.audiences:
             aud = self.audiences[ref]
             return self._collection(list(aud.members), list(aud.refinement), f"audience '{aud.name}'", missing_matches)

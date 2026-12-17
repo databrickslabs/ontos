@@ -13,6 +13,15 @@ import EntityPatternsField from './entity-patterns-field';
 import TagSyncConfigsField from './tag-sync-configs-field';
 import { WorkflowParameterDefinition, EntityPatternConfig, TagSyncConfig } from '@/types/workflow-configurations';
 
+// Radix Select cannot use '' as an item value
+const NO_TEAM = '__no_team__';
+
+interface TeamOption {
+  id: string;
+  name: string;
+  title?: string | null;
+}
+
 interface WorkflowConfigurationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,6 +45,9 @@ export default function WorkflowConfigurationDialog({
   const [configVersion, setConfigVersion] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Teams for `team` parameters: null until loaded, 'failed' when the list is denied
+  const [teams, setTeams] = useState<TeamOption[] | 'failed' | null>(null);
+  const hasTeamParameter = parameterDefs.some(def => def.type === 'team');
   // The saved configuration couldn't be read: saving would overwrite it with defaults.
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -57,8 +69,20 @@ export default function WorkflowConfigurationDialog({
     }
   }, [open, workflowId]);
 
+  useEffect(() => {
+    if (!open || !hasTeamParameter) return;
+    let cancelled = false;
+    get<TeamOption[]>('/api/teams').then(response => {
+      if (cancelled) return;
+      setTeams(response.error || !Array.isArray(response.data) ? 'failed' : response.data);
+    });
+    return () => { cancelled = true; };
+  }, [open, hasTeamParameter, get]);
+
   const loadConfiguration = async () => {
     setLoading(true);
+    // Each open loads the teams again: an earlier list or failure isn't shown
+    setTeams(null);
     setLoadFailed(false);
     // Never carry another workflow's (or an earlier load's) version into a save.
     setConfigVersion(0);
@@ -113,14 +137,16 @@ export default function WorkflowConfigurationDialog({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const result = await put(
+      const result = await put<{ warnings?: { code: string; params?: Record<string, unknown>; message?: string }[] }>(
         `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`,
         { configuration, version: configVersion }
       );
       if (result.error) {
-        // Nothing was kept (stale version, rolled-back job update, invalid schedule):
-        // stay open with the edits so the admin can act on the message.
-        showError(errorText(result, 'settings:workflowConfig.saveError'));
+        // Nothing was kept (stale version, rolled-back job update, invalid schedule,
+        // unknown team): stay open with the edits so the admin can act on the message.
+        showError(result.errorCode === 'team_not_found'
+          ? t('settings:workflowConfig.errors.teamNotFound', { teamId: result.errorParams?.team_id ?? '' })
+          : errorText(result, 'settings:workflowConfig.saveError'));
         return;
       }
 
@@ -128,6 +154,17 @@ export default function WorkflowConfigurationDialog({
         title: t('common:status.success'),
         description: t('settings:workflowConfig.saveSuccess')
       });
+      // Saved, but the installed job couldn't be given new arguments
+      for (const warning of result.data?.warnings ?? []) {
+        toast({
+          title: t('common:status.warning'),
+          description: warning.code === 'job_arguments_not_updated'
+            ? t('settings:workflowConfig.warnings.jobArgumentsNotUpdated', {
+              arguments: ((warning.params?.arguments as string[] | undefined) ?? []).join(', '),
+            })
+            : warning.message ?? warning.code,
+        });
+      }
 
       onOpenChange(false);
     } catch (error: any) {
@@ -226,6 +263,50 @@ export default function WorkflowConfigurationDialog({
           </div>
         );
       
+      case 'team': {
+        const teamList = Array.isArray(teams) ? teams : [];
+        const selected = typeof value === 'string' && value ? value : '';
+        // A saved team that no longer exists stays visible, so it can be cleared.
+        // Until the list loads (or when it can't), the saved id is shown as it is.
+        const loaded = Array.isArray(teams);
+        const missing = selected && loaded && !teamList.some(team => team.id === selected);
+        return (
+          <div key={paramDef.name} className="space-y-2">
+            <Label htmlFor={paramDef.name}>
+              {paramDef.name}
+              {paramDef.required && <span className="text-red-500 ml-1">*</span>}
+            </Label>
+            {paramDef.description && (
+              <p className="text-sm text-muted-foreground">{paramDef.description}</p>
+            )}
+            <Select
+              value={selected || NO_TEAM}
+              onValueChange={(val) => setConfiguration({ ...configuration, [paramDef.name]: val === NO_TEAM ? null : val })}
+              disabled={teams === 'failed'}
+            >
+              <SelectTrigger id={paramDef.name}>
+                <SelectValue placeholder={t('settings:workflowConfig.noTeam')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_TEAM}>{t('settings:workflowConfig.noTeam')}</SelectItem>
+                {missing && (
+                  <SelectItem value={selected}>{t('settings:workflowConfig.unknownTeam', { teamId: selected })}</SelectItem>
+                )}
+                {selected && !loaded && <SelectItem value={selected}>{selected}</SelectItem>}
+                {teamList.map(team => (
+                  <SelectItem key={team.id} value={team.id}>
+                    {team.title || team.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {teams === 'failed' && (
+              <p className="text-sm text-destructive">{t('settings:workflowConfig.teamsUnavailable')}</p>
+            )}
+          </div>
+        );
+      }
+
       case 'entity_patterns':
         return (
           <div key={paramDef.name} className="space-y-2">

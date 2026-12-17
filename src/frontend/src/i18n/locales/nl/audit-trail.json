@@ -7,9 +7,8 @@
     "username": "Gebruikersnaam",
     "usernamePlaceholder": "Filter op gebruikersnaam",
     "feature": "Functie",
-    "featurePlaceholder": "Filter op functie",
+    "allFeatures": "Alle functies",
     "action": "Actie",
-    "actionPlaceholder": "Filter op actie",
     "success": "Succes",
     "successOptions": {
       "all": "Alles",
@@ -18,7 +17,15 @@
     },
     "applyButton": "Filters Toepassen",
     "clearButton": "Filters Wissen",
-    "exportButton": "Exporteer CSV"
+    "exportButton": "Exporteer CSV",
+    "includeReads": "Leesacties opnemen",
+    "actionOptions": {
+      "all": "Alle acties",
+      "create": "Aanmaken",
+      "update": "Bijwerken",
+      "approve": "Goedkeuren",
+      "delete": "Verwijderen"
+    }
   },
   "results": {
     "title": "Auditlogs",

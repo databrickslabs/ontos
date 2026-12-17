@@ -12,10 +12,16 @@ import uuid
 
 from src.repositories.audit_log_repository import AuditLogRepository
 from src.db_models.audit_log import AuditLogDb
+from src.tests.helpers import start_from_empty_tables
 
 
 class TestAuditLogRepository:
     """Test suite for AuditLogRepository"""
+
+    @pytest.fixture
+    def no_other_logs(self, db_session):
+        """get_multi lists the whole table: start from an empty one."""
+        start_from_empty_tables(db_session, AuditLogDb)
 
     @pytest.fixture
     def repository(self):
@@ -61,6 +67,7 @@ class TestAuditLogRepository:
         assert result is not None
         assert result.id == log_db.id
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_empty(self, repository, db_session):
         """Test listing audit logs when none exist."""
         # Act
@@ -69,6 +76,7 @@ class TestAuditLogRepository:
         # Assert
         assert len(result) == 0
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_logs(self, repository, db_session):
         """Test listing multiple audit logs."""
         # Arrange
@@ -89,6 +97,7 @@ class TestAuditLogRepository:
         # Assert
         assert len(result) == 3
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_filter_by_username(self, repository, db_session):
         """Test filtering logs by username."""
         # Arrange
@@ -110,6 +119,7 @@ class TestAuditLogRepository:
         assert len(result) == 1
         assert result[0].username == "target-user"
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_filter_by_feature(self, repository, db_session):
         """Test filtering logs by feature."""
         # Arrange
@@ -137,6 +147,7 @@ class TestAuditLogRepository:
         assert len(result) == 1
         assert result[0].feature == "data_products"
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_filter_by_action(self, repository, db_session):
         """Test filtering logs by action."""
         # Arrange
@@ -164,6 +175,7 @@ class TestAuditLogRepository:
         assert len(result) == 1
         assert result[0].action == "create"
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_filter_by_success(self, repository, db_session):
         """Test filtering logs by success status."""
         # Arrange
@@ -191,6 +203,7 @@ class TestAuditLogRepository:
         assert len(result) == 1
         assert result[0].success is False
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_pagination(self, repository, db_session):
         """Test pagination for listing audit logs."""
         # Arrange
@@ -211,6 +224,7 @@ class TestAuditLogRepository:
         # Assert
         assert len(result) == 5
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_count(self, repository, db_session):
         """Test counting audit logs."""
         # Arrange
@@ -231,6 +245,7 @@ class TestAuditLogRepository:
         # Assert
         assert count == 7
 
+    @pytest.mark.usefixtures("no_other_logs")
     def test_get_multi_count_with_filters(self, repository, db_session):
         """Test counting audit logs with filters."""
         # Arrange

@@ -1,10 +1,26 @@
 """File model for Access Policy releases (Indirect delivery writes Ontos YAML)."""
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from src.db_models.access_policies import AccessPolicyReleaseDb
 
-from .base import FileModel, register_file_model
+from .base import FileModel, FileModelRegistry, register_file_model
+
+
+def _git_delivered(entry: Dict[str, Any]) -> bool:
+    return any(r.get("mode") == "indirect" and r.get("success") for r in entry.get("results") or [])
+
+
+def releases_in_git(db: Any) -> List[AccessPolicyReleaseDb]:
+    """The Sync All fetcher (#258): every release an Indirect delivery wrote to Git.
+
+    Never a release that wasn't delivered to Git: a draft, an unapproved release or one shipped only Direct / Manual
+    must not reach the CI that applies the repository.
+    """
+    rows = (db.query(AccessPolicyReleaseDb)
+            .filter(AccessPolicyReleaseDb.delivery_results.isnot(None))
+            .order_by(AccessPolicyReleaseDb.target, AccessPolicyReleaseDb.sequence).all())
+    return [r for r in rows if any(isinstance(e, dict) and _git_delivered(e) for e in r.delivery_results or [])]
 
 
 @register_file_model
@@ -52,3 +68,8 @@ class AccessPolicyReleaseFileModel(FileModel[AccessPolicyReleaseDb]):
         if entity.notes:
             result['notes'] = entity.notes
         return result
+
+
+# The fetcher registry comes with Git Sync All (#258); before it, there's nothing to register.
+if hasattr(FileModelRegistry, "register_fetcher"):
+    FileModelRegistry.register_fetcher(AccessPolicyReleaseFileModel.ENTITY_TYPE, releases_in_git)

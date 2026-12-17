@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "コンセプト一覧に戻る",
+    "breadcrumbTitle": "コンセプト: {{label}}",
     "edit": "編集",
     "delete": "削除",
     "notFound": "コンセプトが見つかりません",
@@ -565,7 +566,14 @@
   },
   "linkedConcepts": {
     "empty": "リンクされたビジネスコンセプトはありません",
-    "removeAria": "コンセプトのリンクを削除"
+    "removeAria": "コンセプトのリンクを削除",
+    "kinds": {
+      "class": "クラス",
+      "term": "用語",
+      "concept": "概念",
+      "individual": "個体",
+      "property": "プロパティ"
+    }
   },
   "ontologyGenerator": {
     "title": "オントロジージェネレーター",

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
 
@@ -25,6 +25,10 @@ async def get_audit_trail(
     feature: Optional[str] = Query(None, description="Filter logs by feature name"),
     action: Optional[str] = Query(None, description="Filter logs by action type (e.g., CREATE, UPDATE, DELETE)"),
     success: Optional[bool] = Query(None, description="Filter logs by success status"),
+    action_type: Optional[Literal["create", "update", "approve", "delete"]] = Query(
+        None, description="Filter by action bucket (create, update, approve, delete)"
+    ),
+    include_reads: bool = Query(True, description="Include read events (GET/LIST/VIEW); false hides them"),
     _: bool = Depends(PermissionChecker('audit', FeatureAccessLevel.READ_ONLY))
 ):
     """Retrieve audit log entries with optional filtering and pagination."""
@@ -38,8 +42,23 @@ async def get_audit_trail(
         feature=feature,
         action=action,
         success=success,
+        action_type=action_type,
+        include_reads=include_reads,
     )
     return PaginatedAuditLogResponse(total=total, items=logs)
+
+
+@router.get(
+    "/features",
+    response_model=List[str],
+)
+async def get_audit_features(
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    _: bool = Depends(PermissionChecker('audit', FeatureAccessLevel.READ_ONLY))
+):
+    """List the feature ids that appear in the audit trail, for filter options."""
+    return await audit_manager.get_audit_features(db)
 
 # --- Register Routes --- #
 def register_routes(app: APIRouter):

@@ -261,6 +261,8 @@
       "newFile": "Nieuw bestand",
       "noChanges": "Geen openstaande wijzigingen",
       "noDiff": "Geen diff beschikbaar",
+      "orphaned": "Verweesd",
+      "orphanedHint": "Geen record heeft dit bestand nog: Alles synchroniseren heeft het verwijderd",
       "title": "Openstaande Wijzigingen"
     },
     "errorTitle": "Fout",
@@ -270,6 +272,10 @@
       "cloneSuccess": "Repository succesvol gekloond",
       "pullError": "Kon wijzigingen niet pullen",
       "pullSuccess": "Repository bijgewerkt",
+      "syncSuccess": "Synchronisatie voltooid",
+      "syncPartial": "Synchronisatie voltooid met fouten",
+      "syncSummary": "{{written}} geschreven, {{unchanged}} ongewijzigd, {{deleted}} verweesde verwijderd, {{errors}} mislukt",
+      "syncError": "Synchroniseren mislukt",
       "pushError": "Kon wijzigingen niet pushen",
       "pushSuccess": "Wijzigingen succesvol gepusht",
       "saveError": "Kon Git-instellingen niet opslaan",
@@ -278,6 +284,18 @@
     },
     "pendingChanges": "Openstaande Wijzigingen",
     "pullButton": "Pullen",
+    "syncAllButton": "Alles synchroniseren",
+    "syncAllHint": "Alle governance-records naar de werkkopie schrijven en verweesde bestanden verwijderen",
+    "syncItems": {
+      "git_sync_read_failed": "De {{entity_type}}-records konden niet worden gelezen; hun bestanden in {{file}}/ blijven ongewijzigd.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} kon niet naar YAML worden omgezet; het bestand in {{file}}/ blijft ongewijzigd.",
+      "delivery_git_filename_taken": "{{file}} is al in gebruik door een ander record of door een bestand dat de app niet heeft geschreven; {{entity_type}} {{entity_id}} is niet geschreven.",
+      "delivery_git_write_failed": "{{file}} kon niet worden geschreven ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Het verweesde bestand {{file}} kon niet worden verwijderd.",
+      "git_sync_unknown_files_left": "{{count}} bestand(en) zonder record zijn niet door de app geschreven en blijven ongewijzigd: {{files}}",
+      "git_sync_no_records_files_kept": "Er zijn geen {{entity_type}}-records gevonden; hun bestanden blijven ongewijzigd.",
+      "more": "…en nog {{count}}"
+    },
     "pushButton": "Pushen",
     "repoStatus": "Repositorystatus",
     "saveButton": "Instellingen Opslaan",
@@ -296,9 +314,12 @@
     "errors": {
       "git_volume_invalid": "De volume-instelling \"{{value}}\" verwijst niet naar een Unity Catalog-volume. Gebruik /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> of een volumenaam met de catalogus en het schema uit de algemene instellingen.",
       "git_volume_sync_failed": "{{path}} kon niet naar het volume worden geschreven. De wijziging staat in de repository en wordt zoals gewoonlijk gepusht; controleer of de app naar het volume mag schrijven (WRITE VOLUME).",
+      "git_sync_in_progress": "Er loopt al een synchronisatie. Wacht tot die klaar is en probeer het opnieuw.",
+      "git_sync_unavailable": "Kloon de Git-repository voordat u synchroniseert.",
       "git_push_conflict": "De externe branch {{branch}} bevat wijzigingen die conflicteren met de lokale wijzigingen in {{files}}. Er is niets gepusht en de wijzigingen staan nog open. Los het conflict op in de externe repository en push daarna opnieuw.",
       "git_push_rejected": "De externe repository heeft de push naar {{branch}} geweigerd. De wijzigingen staan nog open; controleer of de branch pushes van de app accepteert.",
-      "git_leftover_rebase_conflict": "Wijzigingen die tijdens een onderbroken rebase in de werkkopie zijn geschreven, conflicteren met {{branch}} in {{files}}. Er is niets gepusht; de wijzigingen blijven bewaard in de werkkopie en in de stash-commit {{snapshot}}. Los het conflict op in de werkkopie en push daarna opnieuw."
+      "git_leftover_rebase_conflict": "Wijzigingen die tijdens een onderbroken rebase in de werkkopie zijn geschreven, conflicteren met {{branch}} in {{files}}. Er is niets gepusht; de wijzigingen blijven bewaard in de werkkopie en in de stash-commit {{snapshot}}. Los het conflict op in de werkkopie en push daarna opnieuw.",
+      "git_sync_failed": "Alles synchroniseren is mislukt. Er is niets gecommit; controleer de app-logs en probeer het opnieuw."
     },
     "removeTokenButton": "Opgeslagen token verwijderen"
   },
@@ -979,6 +1000,15 @@
     "selectOption": "Selecteer een optie",
     "noParameters": "Geen configureerbare parameters voor deze workflow.",
     "saveButton": "Configuratie Opslaan",
+    "noTeam": "Geen team",
+    "teamsUnavailable": "Teams konden niet worden geladen",
+    "unknownTeam": "Onbekend team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Team {{teamId}} bestaat niet. Kies een bestaand team of geen team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Opgeslagen, maar de geïnstalleerde job kon niet worden bijgewerkt en geeft {{arguments}} dus nog niet door. Installeer de job opnieuw."
+    },
     "errorCodes": {
       "jobs_config_stale": "Iemand anders heeft deze configuratie opgeslagen nadat u die opende, dus uw wijzigingen zijn niet opgeslagen. Sluit het dialoogvenster en open het opnieuw om de nieuwste versie te laden, en breng uw wijzigingen daarna opnieuw aan.",
       "jobs_config_push_failed": "De geïnstalleerde job kon niet worden bijgewerkt met deze configuratie, dus het opslaan is ongedaan gemaakt. Probeer het opnieuw.",
@@ -1703,6 +1733,13 @@
       "saveError": "Kon niet opslaan",
       "clearTitleError": "Kon titel niet wissen",
       "clearError": "Kon niet wissen"
+    },
+    "system": {
+      "title": "Systeemontologieën",
+      "description": "Ontologieën die met Ontos worden meegeleverd. Zet er een uit om de concepten ervan weg te laten uit de conceptbrowser, het zoeken en de termkoppeling.",
+      "required": "Vereist",
+      "requiredTooltip": "Ontos heeft deze ontologie nodig (de assettypen zijn erin gedefinieerd), dus die kan niet worden uitgezet.",
+      "toggleLabel": "{{name}} inschakelen"
     }
   },
   "notificationRecipients": {

@@ -650,6 +650,14 @@ class AccessPoliciesManager:
             problems.append(f"Drift policy '{row.drift_policy}' is not supported (report only)")
         if (cron := targets_mod.cron_problem(row.reconcile_schedule)):
             problems.append(cron)
+        # The ledger is keyed by the target key and rendered by the system's adapter: a version that switches either
+        # while the family still tracks grants would orphan them (the next compile or revoke raises or misses them).
+        for prev in repo_for(KIND_TARGET).get_family_versions(db, family_id=row.version_family_id or row.id):
+            if prev.id != row.id and prev.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED) \
+                    and (prev.system != row.system or prev.key != row.key) and self.tracked_grants(db, prev.key):
+                problems.append(f"Target '{prev.key}' still tracks grants under {prev.system} — a new version can't "
+                                f"change the system or key while they're tracked (revoke them first)")
+                break
         # Deprecated targets still deliver pending releases and revoke what they track: they count.
         others = [t for t in repo_for(KIND_TARGET).list_all(db) if t.version_family_id != row.version_family_id
                   and t.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED)]

@@ -171,6 +171,19 @@ def test_target_with_tracked_grants_cannot_be_retired(policies, rm, db_session: 
     assert "tracks" in str(e.value)
 
 
+def test_new_version_cannot_switch_the_system_of_tracked_grants(policies, rm, db_session: Session, snowflake_on):
+    _policy(policies, db_session, SALES, "Sales")
+    target = _target(policies, db_session, "uc")
+    _ship(rm, db_session, "uc", Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert policies.tracked_grants(db_session, "uc")
+    v2 = policies.create_new_version(db_session, KIND_TARGET, target.id, "2.0.0", None, AUTHOR)
+    policies.update(db_session, KIND_TARGET, v2.id, TargetUpdate(system="snowflake"), AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        _activate(policies, db_session, KIND_TARGET, v2)
+    assert "tracks" in str(e.value)
+    assert target.status == "active" and v2.status != "active"
+
+
 def test_key_is_fixed_once_versioned(policies, db_session: Session):
     target = _target(policies, db_session, "uc")
     v2 = policies.create_new_version(db_session, KIND_TARGET, target.id, "2.0.0", None, AUTHOR)

@@ -1610,6 +1610,9 @@ def test_a_rebase_keeps_the_recorded_recompiler(policies, rm, db_session: Sessio
     approved = rm.change_status(db_session, r.id, "approved", APPROVER)
     assert not any(g["principal"] == "ana@example.com" for g in approved.changes["add"])  # it was re-based
     assert approved.plan["recompiled_by"] == EDITOR
+    # Delivery's separation of duties reads it (#1775): it doesn't depend on the editable timeline.
+    db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).delete()
+    assert EDITOR in rm.release_authors(db_session, approved)
 
 
 def test_v10_backfills_what_a_release_was_approved_with(tmp_path):

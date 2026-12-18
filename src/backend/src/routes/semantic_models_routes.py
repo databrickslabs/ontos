@@ -1906,12 +1906,16 @@ async def _submit_concept_for_review_payload(
             data = {}
         # The reviewer decides the review, so it can't be the author asking for
         # it (#1895 review): the username or email, trimmed, any case.
-        if names_one_of(
-            data.get('reviewer_email'), identity_keys(submitted_by, submitter_username)
-        ):
+        reviewer = data.get('reviewer_email')
+        if names_one_of(reviewer, identity_keys(submitted_by, submitter_username)):
             raise HTTPException(
                 status_code=400,
-                detail="You can't pick yourself as the reviewer; pick someone else or leave it empty.",
+                # code: translated by the UI (semantic-models:submitReview.errors.*)
+                detail={
+                    'code': 'self_review_reviewer',
+                    'message': "You can't pick yourself as the reviewer; pick someone else or leave it empty.",
+                    'params': {'reviewer': str(reviewer).strip()},
+                },
             )
         # Real submission: computes the diff, fires the governance trigger,
         # opens a backing DataAssetReview (when a reviewer is supplied and the

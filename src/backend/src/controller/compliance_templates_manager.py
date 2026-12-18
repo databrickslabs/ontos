@@ -91,13 +91,36 @@ def _parse_field_update(payload: dict) -> ComplianceFieldUpdate:
         raise ComplianceTemplateError(f"Invalid value for '{name}': {problem.get('msg', 'invalid')}.")
 
 
-def _assert_vocabulary_fits_type(value_type: str, vocabulary: list[str] | None) -> None:
-    """An enum or multi_enum field needs allowed values; no other type takes them."""
-    if ComplianceValueType(value_type) in _VOCABULARY_TYPES:
+class ComplianceVocabularyRequiredError(ComplianceTemplateError, CodedValueError):
+    """An enum or multi_enum field without allowed values (HTTP 400)."""
+
+    code = 'compliance_field_vocabulary_required'
+
+
+class ComplianceVocabularyNotAllowedError(ComplianceTemplateError, CodedValueError):
+    """Allowed values on a field whose type takes none (HTTP 400)."""
+
+    code = 'compliance_field_vocabulary_not_allowed'
+
+
+def _assert_vocabulary_fits_type(value_type: str, vocabulary: list[str] | None, label: str) -> None:
+    """An enum or multi_enum field needs allowed values; no other type takes them.
+
+    Run on create, add_field and update_field alike: an enum without values would make
+    every value write fail, and a mandatory one would block every publish.
+    """
+    kind = ComplianceValueType(value_type)
+    if kind in _VOCABULARY_TYPES:
         if not vocabulary:
-            raise ComplianceTemplateError(f"{value_type} fields need at least one allowed value (possible_values).")
+            raise ComplianceVocabularyRequiredError(
+                f"{label}: {kind.value} fields need at least one allowed value (possible_values).",
+                label=label, valueType=kind.value,
+            )
     elif vocabulary:
-        raise ComplianceTemplateError("Only enum and multi_enum fields take possible_values.")
+        raise ComplianceVocabularyNotAllowedError(
+            f"{label}: only enum and multi_enum fields take possible_values.",
+            label=label, valueType=kind.value,
+        )
 
 
 def _validate_reference_id(reference_id: str) -> None:
@@ -134,6 +157,8 @@ class ComplianceTemplatesManager:
     def create_template(self, db: Session, *, payload: ComplianceTemplateCreate, user_email: str | None) -> ComplianceTemplateRead:
         _assert_known_entity_type(payload.entity_type)
         _assert_unique_reference_ids(payload.fields)
+        for f in payload.fields:
+            _assert_vocabulary_fits_type(f.value_type, f.possible_values, f.label)
         template = compliance_templates_repo.create_template(
             db,
             name=payload.name,
@@ -219,6 +244,7 @@ class ComplianceTemplatesManager:
                 raise ComplianceTemplateError(f"Duplicate reference id '{payload.reference_id}' within template.")
             if f.key == payload.key:
                 raise ComplianceTemplateError(f"Duplicate field key '{payload.key}' within template.")
+        _assert_vocabulary_fits_type(payload.value_type, payload.possible_values, payload.label)
 
         # Coerce default against type + vocabulary
         try:
@@ -290,6 +316,7 @@ class ComplianceTemplatesManager:
             _assert_vocabulary_fits_type(
                 changes.get("value_type", field.value_type),
                 changes.get("possible_values", field.possible_values),
+                changes.get("label", field.label),
             )
 
         # Re-coerce default if value_type or possible_values changed

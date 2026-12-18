@@ -153,3 +153,67 @@ def test_a_field_is_not_reached_through_another_templates_url(client, template):
     deleted = client.delete(f"{TEMPLATE_URL}/{other.json()['id']}/fields/{field['id']}")
     assert deleted.status_code == 404, deleted.text
     assert _stored_field(client, template["id"], field["id"])["label"] == "Tier"
+
+
+# --- The vocabulary must fit the value type on create and add_field too -------------
+
+def _field(**overrides):
+    return {"label": "Tier", "key": "tier", "reference_id": "tier", "value_type": "string", **overrides}
+
+
+@pytest.mark.parametrize("field, code", [
+    (_field(value_type="enum"), "compliance_field_vocabulary_required"),
+    (_field(value_type="enum", possible_values=[]), "compliance_field_vocabulary_required"),
+    (_field(value_type="multi_enum", possible_values=None), "compliance_field_vocabulary_required"),
+    (_field(value_type="string", possible_values=["a"]), "compliance_field_vocabulary_not_allowed"),
+])
+def test_create_refuses_a_vocabulary_that_does_not_fit_the_type(client, db_session, field, code):
+    db_session.connection().begin_nested()
+    body = dict(NEW_TEMPLATE, name="Bad vocabulary", fields=[field])
+
+    response = client.post(TEMPLATE_URL, json=body)
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == code
+    assert detail["params"]["label"] == "Tier"
+    assert all(t["name"] != "Bad vocabulary" for t in client.get(TEMPLATE_URL).json())
+
+
+@pytest.mark.parametrize("field, code", [
+    (_field(key="level", reference_id="level", value_type="enum"), "compliance_field_vocabulary_required"),
+    (_field(key="level", reference_id="level", value_type="multi_enum", possible_values=[]),
+     "compliance_field_vocabulary_required"),
+    (_field(key="level", reference_id="level", value_type="numeric", possible_values=["1"]),
+     "compliance_field_vocabulary_not_allowed"),
+])
+def test_add_field_refuses_a_vocabulary_that_does_not_fit_the_type(client, template, field, code):
+    response = client.post(f"{TEMPLATE_URL}/{template['id']}/fields", json=field)
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == code
+    listed = client.get(TEMPLATE_URL, params={"entity_type": "data_product"}).json()
+    stored = next(t for t in listed if t["id"] == template["id"])
+    assert [f["key"] for f in stored["fields"]] == ["tier"]
+
+
+def test_create_and_add_field_accept_an_enum_with_values(client, db_session):
+    db_session.connection().begin_nested()
+    body = dict(NEW_TEMPLATE, name="Good vocabulary",
+                fields=[_field(value_type="enum", possible_values=["gold", "silver"])])
+    created = client.post(TEMPLATE_URL, json=body)
+    assert created.status_code == 201, created.text
+
+    added = client.post(f"{TEMPLATE_URL}/{created.json()['id']}/fields",
+                        json=_field(key="pii", reference_id="pii", value_type="multi_enum",
+                                    possible_values=["email", "phone"]))
+    assert added.status_code == 201, added.text
+
+
+def test_update_field_answers_the_same_code(client, template):
+    field = template["fields"][0]
+
+    response = client.put(f"{TEMPLATE_URL}/{template['id']}/fields/{field['id']}", json={"value_type": "enum"})
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == "compliance_field_vocabulary_required"

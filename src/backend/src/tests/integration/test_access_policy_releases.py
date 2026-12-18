@@ -1115,6 +1115,57 @@ def test_rebase_after_a_moved_ledger_with_an_unchanged_plan_still_succeeds(polic
     assert out.status == "applied"
 
 
+def test_a_rebase_keeps_the_recorded_recompiler(policies, rm, db_session: Session):
+    """#1904 review: the re-base replaces the plan; the recompiler it records (separation of duties reads it)
+    must survive, not fall back to the editable timeline."""
+    _active_policy(policies, db_session, SALES)
+    agreement = _active_agreement(policies, db_session)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    r = rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    _deliver_agreement(policies, db_session, agreement)  # the ledger moves: approval re-bases the release
+    approved = rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert not any(g["principal"] == "ana@example.com" for g in approved.changes["add"])  # it was re-based
+    assert approved.plan["recompiled_by"] == EDITOR
+
+
+def test_v10_backfills_what_a_release_was_approved_with(tmp_path):
+    """#1904 review: a policy release approved, failed or delivered before v10 has no approved_changes, and
+    delivery refuses it (failed and delivered ones can't go back to draft). v10 records its changes as approved;
+    drafts, releases under review and grant (Agreement) releases are left alone."""
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, text
+
+    path = Path(__file__).resolve().parents[3] / "alembic" / "versions" / "v10_release_approved_changes.py"
+    spec = importlib.util.spec_from_file_location("v10_release_approved_changes", path)
+    v10 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v10)
+    changes = {"add": [{"principal": "ana@example.com", "securable": "main.sales", "privilege": "SELECT"}],
+               "remove": [], "summary": "1 add"}
+    rows = [("a", "policy", "approved"), ("f", "policy", "failed"), ("d", "policy", "delivered"),
+            ("p", "policy", "applied"), ("r", "policy", "draft"), ("u", "policy", "under_review"),
+            ("g", "agreement", "approved")]
+    engine = create_engine(f"sqlite:///{tmp_path / 'v10.db'}")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE access_policy_releases (id VARCHAR PRIMARY KEY, release_kind VARCHAR, "
+                          "status VARCHAR, changes JSON)"))
+        for rid, kind, status in rows:
+            conn.execute(text("INSERT INTO access_policy_releases VALUES (:i, :k, :s, :c)"),
+                         {"i": rid, "k": kind, "s": status, "c": json.dumps(changes)})
+        with Operations.context(MigrationContext.configure(conn)):
+            v10.upgrade()
+        got = {i: (json.loads(c) if c else None) for i, c in conn.execute(
+            text("SELECT id, approved_changes FROM access_policy_releases"))}
+    approved = {"add": changes["add"], "remove": []}
+    # An applied release is never delivered again: it keeps no approval record.
+    assert got == {"a": approved, "f": approved, "d": approved, "p": None, "r": None, "u": None, "g": None}
+
+
 # ------------------------------------------------------------ a release ships only if its fresh compile is clean
 
 def _analysts_audience(policies, db):

@@ -5,7 +5,7 @@ This module implements the repository layer for ODPS v1.0.0 Data Products.
 Handles mapping between API models (Pydantic) and DB models (SQLAlchemy).
 """
 
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, joinedload
 from sqlalchemy import select, distinct, or_, and_
 from typing import Iterable, List, Optional, Any, Dict, Set, Tuple, Union
 import json
@@ -673,7 +673,7 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
         )
         try:
             query = db.query(self.model).options(
-                selectinload(self.model.description),
+                joinedload(self.model.description),
                 selectinload(self.model.authoritative_definitions),
                 selectinload(self.model.custom_properties),
                 selectinload(self.model.input_ports),
@@ -681,7 +681,7 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                 selectinload(self.model.output_ports).selectinload(OutputPortDb.input_contracts),
                 selectinload(self.model.management_ports),
                 selectinload(self.model.support_channels),
-                selectinload(self.model.team).selectinload(DataProductTeamDb.members)
+                joinedload(self.model.team).selectinload(DataProductTeamDb.members)
             )
 
             if not is_admin:

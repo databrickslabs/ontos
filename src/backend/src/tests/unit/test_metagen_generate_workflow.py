@@ -65,17 +65,18 @@ class FakeSpark:
         raise AssertionError(f"unexpected query: {query}")
 
 
-def test_expand_selection_expands_and_dedupes(job):
-    spark = FakeSpark([
-        ("SHOW SCHEMAS IN `main`", [Row(databaseName="sales"), Row(databaseName="information_schema")]),
-        ("SHOW TABLES IN `main`.`sales`", [
-            Row(database="sales", tableName="orders", isTemporary=False),
-            Row(database="sales", tableName="tmp", isTemporary=True),
-        ]),
-    ])
-    tables = job.expand_selection(spark, ["main", "MAIN.sales.orders", "main.sales.customers"])
-    assert tables == ["main.sales.orders", "main.sales.customers"]
-    assert not any("information_schema" in q for q in spark.queries)
+def test_parse_table_names_takes_only_three_part_entries_from_a_json_array(job):
+    names = job.parse_table_names(
+        '["main.sales.orders", "MAIN.sales.orders", "main.sales.x,hr", "hr", "main.sales", "a.b.c.d", 7, ""]'
+    )
+    # A comma stays in its table's name; 1- and 2-part names are never expanded
+    assert names == ["main.sales.orders", "main.sales.x,hr"]
+
+
+@pytest.mark.parametrize("raw", ["main.sales.orders,hr", '{"a": 1}', '"main.sales.orders"', ""])
+def test_parse_table_names_refuses_anything_but_a_json_array(job, raw):
+    with pytest.raises(ValueError):
+        job.parse_table_names(raw)
 
 
 def test_describe_table_reads_comments_and_view_type(job):
@@ -178,13 +179,11 @@ def _describe(rows):
     return [Row(col_name=c, data_type="string", comment=comment) for c, comment in rows]
 
 
+SALES_TABLES = '["main.sales.orders", "main.sales.customers", "main.sales.revenue"]'
+
+
 def _main_spark():
     return MainFakeSpark([
-        ("SHOW TABLES IN `main`.`sales`", [
-            Row(database="sales", tableName="orders", isTemporary=False),
-            Row(database="sales", tableName="customers", isTemporary=False),
-            Row(database="sales", tableName="revenue", isTemporary=False),
-        ]),
         ("DESCRIBE TABLE EXTENDED `main`.`sales`.`orders`",
          _describe([("id", None), ("amount", "Total amount")]) + [Row(col_name="Type", data_type="MANAGED", comment="")]),
         ("DESCRIBE TABLE EXTENDED `main`.`sales`.`customers`",
@@ -206,7 +205,7 @@ def _main_spark():
     ])
 
 
-def _run_main(job, monkeypatch, spark, *extra_args):
+def _run_main(job, monkeypatch, spark, *extra_args, table_names=SALES_TABLES):
     calls = []
     dbxmetagen_main_module = ModuleType("dbxmetagen.main")
     dbxmetagen_main_module.main = calls.append
@@ -216,7 +215,7 @@ def _run_main(job, monkeypatch, spark, *extra_args):
     session.builder.getOrCreate.return_value = spark
     monkeypatch.setattr(job, "SparkSession", session)
     monkeypatch.setattr(sys, "argv", [
-        "metagen_generate.py", "--ontos_run_id", RUN_ID, "--table_names", "main.sales",
+        "metagen_generate.py", "--ontos_run_id", RUN_ID, "--table_names", table_names,
         "--output_catalog", "app", "--output_schema", "ontos", "--model", "endpoint-x", *extra_args,
     ])
     job.main()
@@ -270,8 +269,38 @@ def test_main_regenerate_existing_includes_described_tables(job, monkeypatch):
 
 def test_main_rejects_a_non_uuid_run_id(job, monkeypatch):
     monkeypatch.setattr(sys, "argv", [
-        "metagen_generate.py", "--ontos_run_id", "x' OR '1'='1", "--table_names", "main.sales",
+        "metagen_generate.py", "--ontos_run_id", "x' OR '1'='1", "--table_names", SALES_TABLES,
         "--output_catalog", "app", "--output_schema", "ontos", "--model", "m",
     ])
     with pytest.raises(ValueError):
         job.main()
+
+
+def test_main_never_expands_a_name_split_at_a_comma(job, monkeypatch):
+    # A caller-readable table `x,hr` must not make the job read catalog `hr`
+    spark = MainFakeSpark([
+        ("DESCRIBE TABLE EXTENDED `main`.`sales`.`x,hr`", _describe([("id", None)])),
+        ("metadata_generation_log", []),
+    ])
+    calls = _run_main(job, monkeypatch, spark, table_names='["main.sales.x,hr"]')
+
+    assert not any("SHOW" in q for q in spark.queries)
+    assert not any("`hr`" in q and "`x,hr`" not in q for q in spark.queries)
+    # dbxmetagen takes a comma-joined list, so a name with a comma can't be passed to it
+    assert calls == []
+
+
+def test_main_passes_only_comma_free_names_to_dbxmetagen(job, monkeypatch):
+    spark = MainFakeSpark([
+        ("DESCRIBE TABLE EXTENDED `main`.`sales`.`x,hr`", _describe([("id", None)])),
+        ("DESCRIBE TABLE EXTENDED `main`.`sales`.`orders`", _describe([("id", None)])),
+        ("metadata_generation_log", []),
+    ])
+    calls = _run_main(job, monkeypatch, spark, table_names='["main.sales.x,hr", "main.sales.orders"]')
+
+    assert [c["table_names"] for c in calls] == ["main.sales.orders"]
+
+
+def test_main_fails_on_a_comma_joined_table_list(job, monkeypatch):
+    with pytest.raises(SystemExit):
+        _run_main(job, monkeypatch, MainFakeSpark([]), table_names="main.sales.orders,hr")

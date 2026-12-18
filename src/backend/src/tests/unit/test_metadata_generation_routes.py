@@ -406,3 +406,27 @@ def test_the_generation_job_gates_the_new_run_button():
     from src.routes.jobs_routes import FEATURE_GATING_WORKFLOW_IDS
 
     assert "metagen_generate" in FEATURE_GATING_WORKFLOW_IDS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", ["list", "suggestions", "delete"])
+async def test_database_reads_run_off_the_event_loop(call):
+    manager = _manager()
+    manager.list_runs.return_value = []
+    offloaded = []
+
+    async def fake_threadpool(fn, *args, **kwargs):
+        offloaded.append(getattr(fn, "_mock_name", None) or getattr(fn, "__name__", ""))
+        return fn(*args, **kwargs)
+
+    request, db = _request(manager), MagicMock()
+    with _admin(False), patch.object(routes, "run_in_threadpool", fake_threadpool):
+        if call == "list":
+            await routes.list_runs(request, db=db, current_user=OWNER, limit=50)
+            assert "list_runs" in offloaded
+        elif call == "suggestions":
+            await routes.list_suggestions("run-1", request, db=db, current_user=OWNER, status_filter=None, limit=10, skip=0)
+            assert "list_suggestions" in offloaded
+        else:
+            await routes.delete_run("run-1", request, MagicMock(), db=db, audit_manager=MagicMock(), current_user=OWNER)
+            assert "delete_run" in offloaded

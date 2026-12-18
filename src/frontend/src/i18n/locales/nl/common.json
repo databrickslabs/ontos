@@ -326,6 +326,7 @@
       "on_certify": "Bij Certificeren",
       "on_decertify": "Bij Decertificeren",
       "before_status_change": "Voor Status Wijziging",
+      "before_publish": "Voor publicatie",
       "on_publish": "Bij Publiceren",
       "on_unpublish": "Bij Depubliceren",
       "on_job_success": "Job Succes",

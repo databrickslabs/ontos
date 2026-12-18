@@ -139,7 +139,9 @@ class GetAccessPolicyTool(BaseTool):
             row = mgr.require_visible(ctx.db, KIND_POLICY, policy_id, viewer, is_admin)
         except AccessPolicyError:
             return ToolResult(success=False, error=f"Access Policy {policy_id} not found")
-        issues = mgr.validate_body(ctx.db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {})
+        issues = mgr.validate_body(
+            ctx.db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {},
+            uid=row.uid)
         return ToolResult(success=True, data={
             "id": row.id, "status": row.status, "version": row.version,
             "document": mgr.to_jsonld(ctx.db, row), "issues": issues,

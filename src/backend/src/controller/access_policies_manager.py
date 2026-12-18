@@ -17,6 +17,7 @@ Design notes:
   policy keeps pointing at "the Analysts audience" across audience versions;
   evaluation resolves each IRI to the family's active version.
 """
+import copy
 import re
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -512,6 +513,7 @@ class AccessPoliciesManager:
         data = payload.model_dump(exclude_unset=True) if hasattr(payload, "model_dump") else dict(payload)
         content_keys = {"rules", "policy_type", "conflict", "inherit_from", "members", "refinement",
                         "subject_entity_type", "subject_entity_id", *TARGET_FIELDS}
+        content_before = self._content_snapshot(kind, row)
         if content_keys & set(data) and row.status not in EDITABLE_STATUSES:
             raise AccessPolicyError(
                 f"A {row.status} {self.spec(kind).label.lower()} can't be edited — create a new version instead.", 409,
@@ -594,13 +596,23 @@ class AccessPoliciesManager:
             if "refinement" in data and data["refinement"] is not None:
                 row.refinement = [odrl.normalize_constraint(c) for c in data["refinement"]]
         row.updated_by = current_user
-        row.content_updated_by = current_user
+        if self._content_snapshot(kind, row) != content_before:
+            # Separation of duties counts whoever changed the content, not a tag, name or description edit
+            # (#1904 review), nor a save that sends the content back unchanged.
+            row.content_updated_by = current_user
         if "domain_ids" in data:
             self._set_domains(db, kind, row.id, data.get("domain_ids") or [], data.get("primary_domain_id"), current_user)
         self._set_tags(db, kind, row.id, data.get("tags"), current_user)
         db.add(row)
         db.flush()
         return row
+
+    @staticmethod
+    def _content_snapshot(kind: str, row: Any) -> Dict[str, Any]:
+        """The version's content (what an approver reviews): the kind's own fields, without the grant link and
+        the recorded fulfilments."""
+        return copy.deepcopy({f: getattr(row, f, None) for f in _KIND_COPY[kind]
+                              if f not in ("access_grant_id", "fulfilled_duties")})
 
     def delete(self, db: Session, kind: str, entity_id: str, current_user: Optional[str]) -> None:
         row = self.require(db, kind, entity_id)
@@ -938,6 +950,27 @@ class AccessPoliciesManager:
             raise AccessPolicyError(first.message, 400,
                                     code="party_duty_needs_user",
                                     params={"action": first.params["action"], "assignee": first.params["assignee"]})
+
+    def stamp_legacy_fulfilments(self, db: Session) -> int:
+        """Key the duty fulfilments recorded before acceptance was keyed to the terms (no ``terms_hash``) to the
+        terms in force now; returns how many policy versions it stamped (#1904 review).
+
+        Such a record counted on development; unkeyed it counts for nothing (:func:`odrl.valid_fulfilments`):
+        each live Agreement's grants would compile as gated and the next release would revoke them. Run at
+        startup, so it stamps them once, at the upgrade; from then on an edit of the terms voids them like any
+        other. Idempotent: a stamped record, or one keyed to other terms, is left as it is."""
+        def unkeyed(rec: Any) -> bool:
+            return isinstance(rec, dict) and bool(rec.get("action")) and not rec.get("terms_hash")
+
+        stamped = 0
+        for row in db.query(AccessPolicyDb).filter(AccessPolicyDb.fulfilled_duties.isnot(None)).all():
+            if not any(unkeyed(r) for r in row.fulfilled_duties or []):
+                continue
+            current = odrl.terms_hash(self._terms_doc(db, row)[0])
+            row.fulfilled_duties = [{**r, "terms_hash": current} if unkeyed(r) else r for r in row.fulfilled_duties]
+            stamped += 1
+        db.flush()
+        return stamped
 
     def _terms_doc(self, db: Session, policy: AccessPolicyDb, *, what_if: bool = False,
                    viewer: Optional[str] = None, is_admin: bool = True) -> Tuple[Dict[str, Any], List[str]]:

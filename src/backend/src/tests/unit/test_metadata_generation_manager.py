@@ -1580,3 +1580,76 @@ def test_cancel_of_a_running_job_still_cancels_it(db_session, installation):
 
     jobs.cancel_run.assert_called_once_with(111)
     assert run.status == "cancelled"
+
+
+# --- #1222 Isaac review (2026-12-18) -------------------------------------------
+
+def test_an_installation_that_is_not_installed_is_refused_as_not_enabled(db_session, installation):
+    installation.status = "pending"
+    db_session.flush()
+    jobs = _jobs()
+
+    with pytest.raises(JobNotEnabledError):
+        _manager(jobs=jobs).start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+
+    jobs.run_job.assert_not_called()
+
+
+def test_the_table_limit_fits_the_parameter_cap():
+    import json
+    import src.controller.metadata_generation_manager as mgm
+
+    longest = "c" * 15 + "." + "s" * 15 + "." + "t" * 15  # the longest realistic name, 47 characters
+    assert len(longest) == mgm.REALISTIC_TABLE_NAME_CHARS == 47
+    assert mgm.MAX_TABLES_PER_RUN == 199
+    fits = json.dumps([longest] * mgm.MAX_TABLES_PER_RUN, separators=(",", ":"))
+    assert len(fits) <= mgm.MAX_TABLE_NAMES_CHARS
+    assert len(json.dumps([longest] * (mgm.MAX_TABLES_PER_RUN + 1), separators=(",", ":"))) > mgm.MAX_TABLE_NAMES_CHARS
+
+
+def test_a_job_that_succeeds_while_its_cancel_is_sent_is_not_marked_cancelled(db_session, installation):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    # Running when checked; finished successfully by the time the (accepted) cancel lands
+    jobs.get_job_status.side_effect = [
+        {"life_cycle_state": "RUNNING", "result_state": None},
+        {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS"},
+    ]
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.cancel_run(db_session, run)
+
+    assert _code(exc_info.value) == "metadata_generation_run_ingesting"
+    jobs.cancel_run.assert_called_once_with(111)
+    assert run.status == "running"
+
+
+def test_time_in_the_job_queue_does_not_count_towards_giving_up(db_session, installation):
+    from datetime import datetime, timedelta, timezone
+    from src.db_models.metadata_generation import MetadataGenerationRunDb
+
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=5)
+    db_session.query(MetadataGenerationRunDb).filter_by(id=run.id).update(
+        {"started_at": long_ago, "created_at": long_ago}, synchronize_session=False,
+    )
+    db_session.commit()
+    db_session.refresh(run)
+    # The job waited in the queue (max_concurrent_runs reached) until now
+    jobs.get_job_status.return_value = {"life_cycle_state": "QUEUED", "result_state": None}
+    manager.refresh_run(db_session, run)
+    # Then status reads fail for a sustained while
+    jobs.get_job_status.return_value = None
+    manager.refresh_run(db_session, run)
+    db_session.query(MetadataGenerationRunDb).filter_by(id=run.id).update(
+        {"status_unavailable_since": datetime.now(timezone.utc) - timedelta(hours=1)}, synchronize_session=False,
+    )
+    db_session.commit()
+    db_session.refresh(run)
+
+    manager.refresh_run(db_session, run)
+
+    assert run.status == "running"

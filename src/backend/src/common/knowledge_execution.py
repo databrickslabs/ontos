@@ -101,21 +101,36 @@ def _live_source_context(db, client, actor, config, *, subject_context=None):
     from src.controller.settings_manager import SettingsManager
     from src.models.users import UserInfo
 
-    try:
-        principal = resolve_actor(client, actor, **(subject_context or {}))
-    except ActorIdentityError as exc:
-        raise ExecutionRefused("actor_identity_unavailable") from exc
-    user = UserInfo(
-        email=primary_email(principal),
-        username=principal.user_name,
-        user=principal.display_name,
-        ip=None,
-        groups=[group.display for group in principal.groups],
-    )
-    settings_manager = SettingsManager(db, get_settings(), client)
+    service_revision = (subject_context or {}).get("service_revision")
+    if service_revision is not None:
+        from src.common.knowledge_service_context import (
+            DirectPublisherAuthorization,
+            DirectPublisherSettings,
+            authorize_receipt,
+            service_user,
+        )
+
+        subject, _, _ = authorize_receipt(db, client, service_revision)
+        user = service_user(subject)
+        settings_manager = DirectPublisherSettings(db, get_settings(), client)
+        authorization = DirectPublisherAuthorization(settings_manager)
+    else:
+        try:
+            principal = resolve_actor(client, actor, **(subject_context or {}))
+        except ActorIdentityError as exc:
+            raise ExecutionRefused("actor_identity_unavailable") from exc
+        user = UserInfo(
+            email=primary_email(principal),
+            username=principal.user_name,
+            user=principal.display_name,
+            ip=None,
+            groups=[group.display for group in principal.groups],
+        )
+        settings_manager = SettingsManager(db, get_settings(), client)
+        authorization = AuthorizationManager(settings_manager)
     state = SimpleNamespace(
         settings_manager=settings_manager,
-        authorization_manager=AuthorizationManager(settings_manager),
+        authorization_manager=authorization,
     )
     kinds = {ref.entity_type for ref in config.sources}
     if kinds & {"asset", "data_product"}:
@@ -169,11 +184,19 @@ def _live_plan(db, client, actor, config, *, remote_exists=False, subject_contex
     )
     plan["target_identities"] = canonical_target_identities(
         _authorized_job_links(
-            db, client, actor, config, plan["links"], subject_context=subject_context
+            db,
+            client,
+            actor,
+            config,
+            plan["links"],
+            subject_context=subject_context,
+            source_versions=plan["source_versions"],
         )
     )
     plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
-    return plan
+    from src.common.knowledge_service_context import bind_service_policy
+
+    return bind_service_policy(db, plan)
 
 
 def _publication_settings(db):
@@ -182,7 +205,21 @@ def _publication_settings(db):
     return publication_settings(db)
 
 
-def _subject_context(revision):
+def _writer_identity(db, client, revision):
+    from src.common.knowledge_service_context import authorize_receipt
+
+    return authorize_receipt(db, client, revision)[2]
+
+
+def _managed_page_guard(db, client, row, revision):
+    from src.common.knowledge_service_context import authorize_receipt, require_managed_page
+
+    if row.remote_name:
+        _, policy, writer = authorize_receipt(db, client, revision)
+        require_managed_page(db, row, policy, writer)
+
+
+def _subject_context(revision, db=None, client=None):
     from src.common.knowledge_actor import ActorIdentityError
     from src.common.knowledge_subjects import validate_subject_binding
 
@@ -207,6 +244,11 @@ def _subject_context(revision):
         )
     except ActorIdentityError as exc:
         raise ExecutionRefused("actor_reconfirmation_required") from exc
+    if db is not None:
+        from src.common.knowledge_service_context import authorize_receipt
+
+        authorize_receipt(db, client, revision)
+        return {"service_revision": revision}
     return context
 
 
@@ -239,7 +281,8 @@ def _validate(db, row, revision, client):
         != revision.plan_hash
     ):
         raise ExecutionRefused("publication_plan_corrupt")
-    subject_context = _subject_context(revision)
+    subject_context = _subject_context(revision, db, client)
+    _managed_page_guard(db, client, row, revision)
     action = (
         "adopt"
         if config.operation == "adopt"
@@ -346,7 +389,9 @@ def _record(row, revision):
     }
 
 
-def _authorized_job_links(db, client, actor, config, planned_links, *, subject_context=None):
+def _authorized_job_links(
+    db, client, actor, config, planned_links, *, subject_context=None, source_versions=None
+):
     """Reauthorize exact metadata targets before any Page or Asset Link write."""
     from fastapi import HTTPException
 
@@ -358,6 +403,42 @@ def _authorized_job_links(db, client, actor, config, planned_links, *, subject_c
 
     if not planned_links:
         return []
+    if (subject_context or {}).get("service_revision") is not None:
+        from src.common.knowledge_service_context import service_target_descriptors
+        from src.models.knowledge_publications import SourceRef
+
+        expected_versions = source_versions or {}
+        refs = [
+            SourceRef(entity_type=key.split(":", 1)[0], entity_id=key.split(":", 1)[1])
+            for key in expected_versions
+        ]
+        expanded = config.model_copy(update={"sources": refs or config.sources})
+
+        def collect(source_config):
+            return _live_sources(db, client, actor, source_config, subject_context=subject_context)
+
+        def authorize():
+            db.expire_all()
+            sources = collect(expanded)
+            if (
+                expected_versions
+                and {source.ref.key: source.version for source in sources} != expected_versions
+            ):
+                raise ExecutionRefused("publication_sources_changed")
+
+        descriptors = service_target_descriptors(
+            db,
+            client,
+            config,
+            planned_links,
+            collect(expanded),
+            authorize=authorize,
+            load_sources=collect,
+        )
+        return [
+            (item["category"], {key: value for key, value in item.items() if key != "category"})
+            for item in descriptors
+        ]
     from src.db_models.knowledge_publications import KnowledgePublicationDb
     from src.models.knowledge_publications import PublicationLink
 
@@ -487,7 +568,12 @@ def execute_queued(db, publication_id, client):
         revision.attempt += 1
         revision.error_code = None
         db.commit()
-        remote = KnowledgeRemote(client)
+
+        def authorize_remote():
+            latest, rev = current()
+            _validate(db, latest, rev, client)
+
+        remote = KnowledgeRemote(client, authorize=authorize_remote)
         remote_started = False
         try:
             row, revision = current()
@@ -503,7 +589,8 @@ def execute_queued(db, publication_id, client):
                     revision.confirmed_by,
                     config,
                     revision.plan["links"],
-                    subject_context=_subject_context(revision),
+                    subject_context=_subject_context(revision, db, client),
+                    source_versions=revision.plan["source_versions"],
                 )
                 _check_frozen_targets(
                     revision.plan, canonical_target_identities(fresh_links), revision.plan["links"]
@@ -558,7 +645,7 @@ def execute_queued(db, publication_id, client):
                         if (
                             not update.get("intent")
                             or update.get("ack")
-                            or event.get("reason") != "drift"
+                            or event.get("reason") not in {"drift", "revalidation_failed"}
                         ):
                             raise ExecutionRefused("update_checkpoint_invalid")
                         update["aborted"] = deepcopy(event)
@@ -598,10 +685,7 @@ def execute_queued(db, publication_id, client):
                 return _record(row, revision)
             # request_id is account+caller scoped: changing the job principal
             # on a retry could otherwise create a duplicate Page.
-            principal_id = client.current_user.me().id
-            if not isinstance(principal_id, str) or not principal_id:
-                raise ExecutionRefused("writer_identity_unavailable")
-            writer = {"principal_id": principal_id, "account_id": row.account_id}
+            writer = _writer_identity(db, client, revision)
             progress = deepcopy(revision.checkpoint or {})
             if progress.get("writer") not in (None, writer):
                 raise ExecutionRefused("writer_identity_changed")
@@ -646,6 +730,7 @@ def execute_queued(db, publication_id, client):
                         {**update["baseline"], "name": row.remote_name},
                         allow_nonatomic=True,
                         checkpoint=checkpoint,
+                        before_write=authorize_remote,
                     )
                 row, revision = current()
             else:
@@ -883,6 +968,7 @@ def export_manifest(db, publication_id, client, *, actor, plan_hash):
 
     Reads only a previously durable exported manifest; the route owns HTTP headers.
     """
+    db.expire_all()  # Read-only entry: discard earlier request authorization/source snapshots.
     row = repo.get(db, publication_id)
     if row is None or row.created_by != actor:
         raise ExecutionRefused("publication_not_found")

@@ -188,6 +188,7 @@ def load_service_policy(db) -> ServicePolicy:
         row = (
             db.query(WorkflowConfigurationDb)
             .filter_by(workflow_id="knowledge_page_sync")
+            .populate_existing()
             .one_or_none()
         )
         config = _json(row.configuration) if row is not None else {}

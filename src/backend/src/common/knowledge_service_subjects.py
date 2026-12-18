@@ -19,6 +19,30 @@ from src.controller.authorization_manager import normalize_email, user_identifie
 from src.models.users import UserInfo
 
 
+def authenticated_service_identity(obo_client, user):
+    """A request-local identity snapshot, deliberately not a confirmation receipt."""
+    if (
+        not isinstance(user, UserInfo)
+        or not _identity_text(user.username)
+        or not _identity_text(user.email)
+    ):
+        raise ActorIdentityError("actor_subject_invalid")
+    principal = obo_client.current_user.me()
+    email = _current_identity(principal, principal.id)
+    if principal.active is not True:
+        raise ActorIdentityError("actor_identity_unavailable")
+    if normalize_email(principal.user_name) != normalize_email(user.username) or normalize_email(
+        user.email
+    ) not in user_identifiers(email, principal.user_name):
+        raise ActorIdentityError("actor_subject_mismatch")
+    return {
+        "id": principal.id,
+        "user_name": principal.user_name,
+        "email": email,
+        "actor": user.email,
+    }
+
+
 def capture_service_subject(
     obo_client,
     user,
@@ -48,19 +72,9 @@ def capture_service_subject(
             or not _identity_text(policy_fingerprint)
         ):
             raise ActorIdentityError("actor_subject_invalid")
-        principal = obo_client.current_user.me()
-        email = _current_identity(principal, principal.id)
-        if principal.active is not True:
-            raise ActorIdentityError("actor_identity_unavailable")
-        if normalize_email(principal.user_name) != normalize_email(
-            user.username
-        ) or normalize_email(user.email) not in user_identifiers(email, principal.user_name):
-            raise ActorIdentityError("actor_subject_mismatch")
+        identity = authenticated_service_identity(obo_client, user)
         marker = {
-            "id": principal.id,
-            "user_name": principal.user_name,
-            "email": email,
-            "actor": user.email,
+            **identity,
             "plan_hash": plan_hash,
             "revision_id": revision_id,
             "revision": revision,

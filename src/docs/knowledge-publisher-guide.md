@@ -62,11 +62,40 @@ Knowledge reconciliation runs separately from Unity Catalog bulk import.
 In Settings > Jobs, configure Knowledge Page Sync with an account ID and an
 explicit allow-list of full domain resource names. Save configuration before
 installing or running the job. The application and job read the same saved policy;
-ad-hoc job parameters do not override it. Install the job under a principal with
-the required source, actor-directory, and Knowledge permissions. Test those
-permissions without granting workspace administrator solely to make publication
-work. Native target links need current actor authorization or an exact authorized
-source metadata association; a job service principal lookup alone is insufficient.
+ad-hoc job parameters do not override it.
+
+Publishing requires the explicit `publisher_service` authorization mode. Pin the
+publisher's principal and client IDs, HTTPS workspace host, workspace ID, account
+and allowed domains. Configure each sync manager with the authenticated subject
+ID, canonical username and primary email, then assign the necessary direct Ontos
+roles. A manager binding alone grants no source access. Workspace groups, team
+role overrides and the role switcher cannot authorize service publication. Both
+the app and job verify the actual service identity and fresh workspace/account
+mapping; saved configuration values alone provide no proof.
+
+The human requester approves the exact plan; the configured service principal
+executes it using its own Knowledge permissions. This mode does not reproduce the
+requester's native Page permissions. Platform user deactivation alone does not
+cancel approved queued service work. Remove the Ontos manager binding or direct
+role, or disable the service policy, to revoke that work. The job checks current
+bindings, direct roles, source access and policy again before remote operations.
+Concurrent revocation after the final check still has a small race window.
+
+Enable managed Page reads and inbound adoption separately when needed. Only the
+durable original create ledger establishes managed Page ownership; a Page name,
+owner field, deduplication result or native link does not. Reads and adoption
+require current source access, and adoption also requires source write permission.
+Publication history remains scoped to its creator; this checkpoint does not offer
+shared editing across sync managers.
+
+Install the job under the configured service principal with existing Knowledge
+permissions. No directory-read or workspace-administrator grant is necessary for
+requester verification: confirmation uses the signed-in user's OBO self response,
+and the job uses the bound receipt plus current Ontos authorization. Native target
+links require an exact authorized source metadata association. They do not grant
+permission to open or execute that native asset. Unrelated native targets remain
+unavailable. User-delegated Page reads remain unavailable in this configuration;
+the service mode never silently substitutes for delegated authorization.
 
 Administrator defaults and named templates supply field rules and optional body
 sections. Publication rules override templates, which override workspace defaults.
@@ -76,10 +105,14 @@ aliases block publication. Changing a saved recipe invalidates earlier plans.
 
 ## Current validation gates
 
-Remote update, unpublish, unlink, and delete remain separate operations. This
-implementation checkpoint refuses Page overwrites because testing found no atomic
-conditional-write guarantee. A fresh read alone cannot prevent an intervening
-external edit. The non-atomic-update setting does not bypass this refusal.
+Remote update, unpublish, unlink, and delete remain separate operations. An
+administrator can enable reviewed non-atomic updates, default off. The requester
+reviews the selected field differences and explicitly acknowledges the race
+window. The job reads the Page again, compares the exact reviewed owned fields,
+then revalidates authorization before one PATCH attempt. Drift stops the write.
+A fresh read cannot prevent an intervening external edit; this policy provides
+no atomic conditional-write guarantee. An uncertain PATCH outcome requires
+read-only recovery, never an automatic repeat write.
 Destructive operations and account-wide discovery remain unavailable until their
 operation-specific policy and acceptance gates pass. The wizard exposes capability
 reasons rather than treating unsupported operations as success.

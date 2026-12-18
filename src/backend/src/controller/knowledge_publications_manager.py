@@ -153,6 +153,7 @@ class KnowledgePublicationsManager:
         *,
         resolved_plan=None,
         actor_subject_factory=None,
+        service_receipt_factory=None,
     ):
         row = self.get(publication_id, lock=True)
         if row.status not in ("draft", "confirmed", "awaiting_approval", "failed", "partial"):
@@ -187,8 +188,13 @@ class KnowledgePublicationsManager:
         revision.policy_fingerprint = self.policy.fingerprint(action, row.domain)
         progress = dict(revision.checkpoint or {})
         progress.pop("actor_subject", None)
+        progress.pop("publisher_service", None)
         if actor_subject_factory is not None:
             progress["actor_subject"] = actor_subject_factory(revision)
+        if service_receipt_factory is not None:
+            progress["publisher_service"] = service_receipt_factory(
+                revision, progress["actor_subject"]
+            )
         revision.checkpoint = progress
         if not revision.workflow_execution_ids:
             revision.workflow_execution_ids = self.policy.request(
@@ -212,6 +218,11 @@ class KnowledgePublicationsManager:
             self.actor,
             plan_hash=revision.plan_hash,
             workflows=revision.workflow_execution_ids,
+            authorization_mode=(progress.get("publisher_service") or {}).get("mode"),
+            requester_subject_id=(progress.get("actor_subject") or {}).get("id"),
+            executing_principal_id=(
+                (progress.get("publisher_service") or {}).get("writer") or {}
+            ).get("principal_id"),
         )
         self.db.flush()
         return self.read(row)

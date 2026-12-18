@@ -397,6 +397,9 @@ def validate_source_linked_job_targets(
     sources,
     *,
     expected_target_identities=None,
+    verified_workspace_id=None,
+    verified_account_id=None,
+    authorize=None,
 ) -> list[dict]:
     """Authorize *metadata links* derived exactly from freshly authorized Assets.
 
@@ -469,6 +472,8 @@ def validate_source_linked_job_targets(
     workspace_scope = None
     metastore_scope = None
     for link in links:
+        if authorize is not None:
+            authorize()
         kind, target, scope = link.target_type, link.target, link.asset_scope_id
         if kind != "external_url":
             if (kind, scope, _source_identity(kind, target)) not in bindings:
@@ -476,7 +481,11 @@ def validate_source_linked_job_targets(
             try:
                 if kind in _WORKSPACE:
                     if workspace_scope is None:
-                        workspace_scope = str(client.get_workspace_id())
+                        workspace_scope = (
+                            str(verified_workspace_id)
+                            if verified_workspace_id is not None
+                            else str(client.get_workspace_id())
+                        )
                     if scope != workspace_scope:
                         _deny("target_workspace_mismatch")
                 elif kind == "table":
@@ -484,7 +493,15 @@ def validate_source_linked_job_targets(
                         metastore_scope = client.metastores.current().metastore_id
                     if scope != metastore_scope:
                         _deny("target_metastore_mismatch")
-                elif kind == "page" and client.config.account_id != account_id:
+                elif (
+                    kind == "page"
+                    and (
+                        verified_account_id
+                        if verified_account_id is not None
+                        else client.config.account_id
+                    )
+                    != account_id
+                ):
                     _deny("target_account_unverified")
             except HTTPException:
                 raise

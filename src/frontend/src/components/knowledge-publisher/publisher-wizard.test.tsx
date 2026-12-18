@@ -895,4 +895,57 @@ describe('Knowledge Publisher HTTP user journeys', () => {
       expect.objectContaining({ method: 'PUT' })
     );
   });
+  it('refreshes Page-create/link-failure progress and retries the same partial publication without creating a new row', async () => {
+    const user = await review();
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    await screen.findByText(/Queue acceptance is not publication success/);
+    listedStatus = 'partial';
+    checkpoint = {
+      page: { name: 'pages/stable-page' },
+      links: {},
+      modes: { direct: { status: 'partial', remote_applied: true } },
+      error_code: 'link_create_failed',
+    };
+    await user.click(screen.getByRole('button', { name: 'Refresh publication status' }));
+    expect(await screen.findByText('pub-1 — Partial completion')).toBeInTheDocument();
+    expect(screen.getAllByText(/link_create_failed/).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Review and confirm' }));
+    expect(screen.getByText('pub-1: Partial completion')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm reviewed drafts' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Queue confirmed plans' })).toBeEnabled();
+    const draftsBeforeRetry = calls.filter(
+      (call) => call.path === '/publications' && call.body.sources
+    ).length;
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(
+      calls.filter((call) => call.path === '/publications/pub-1/queue').map((call) => call.body)
+    ).toEqual([{ plan_hash: 'plan-1' }, { plan_hash: 'plan-1' }]);
+    expect(draftsBeforeRetry).toBe(1);
+    expect(calls.filter((call) => call.path === '/publications' && call.body.sources)).toHaveLength(
+      draftsBeforeRetry
+    );
+    expect(calls.some((call) => call.path === '/batch/queue')).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  });
+  it('resumes a persisted partial publication and requeues its reviewed revision without a new draft', async () => {
+    listedStatus = 'partial';
+    checkpoint = { page: { name: 'pages/stable-page' }, modes: { direct: { status: 'partial' } } };
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Resume or retry reviewed publication' })
+    );
+    expect(screen.getByRole('button', { name: 'Queue confirmed plans' })).toBeDisabled();
+    await acknowledge(user);
+    expect(screen.getByRole('button', { name: 'Confirm reviewed drafts' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(calls.find((call) => call.path === '/publications/pub-1/queue')?.body).toEqual({
+      plan_hash: 'plan-1',
+    });
+    expect(calls.some((call) => call.path === '/publications' && call.body.sources)).toBe(false);
+  });
 });

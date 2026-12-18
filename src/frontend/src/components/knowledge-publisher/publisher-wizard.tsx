@@ -350,7 +350,7 @@ export function PublisherWizard({
         continue;
       if (
         action === 'confirm' &&
-        !['draft', 'confirmed', 'awaiting_approval', 'failed'].includes(record.status)
+        !['draft', 'confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status)
       )
         continue;
       try {
@@ -441,9 +441,9 @@ export function PublisherWizard({
       })
     );
   };
-  // The server rechecks approval evidence for awaiting/failed records; the client never approves them.
+  // The server rechecks approval evidence for awaiting/failed/partial records; the client never approves them.
   const queueable = (record: Publication) =>
-    ['confirmed', 'awaiting_approval', 'failed'].includes(record.status) &&
+    ['confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status) &&
     !/rejected|stale|policy_changed|confirmation_required/i.test(String(record.error_code || ''));
   const resume = (record: Publication) => {
     setSelected(record.config.sources);
@@ -1458,7 +1458,7 @@ export function PublisherWizard({
                   (i) =>
                     !!i.record &&
                     !i.dirty &&
-                    ['draft', 'confirmed', 'awaiting_approval', 'failed'].includes(
+                    ['draft', 'confirmed', 'awaiting_approval', 'failed', 'partial'].includes(
                       i.record.status
                     ) &&
                     i.record.plan.plan_hash === i.plan?.plan_hash

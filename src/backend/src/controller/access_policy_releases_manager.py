@@ -994,7 +994,10 @@ class PolicyReleaseManager:
                                     code="ledger_changed")
         if _change_keys(new) == _change_keys(row.changes or {}) and row.ledger_fingerprint == compiled["ledger_fingerprint"]:
             return
-        row.plan, row.changes = compiled["plan"], new
+        # The re-base doesn't recompile: whoever last recompiled the draft stays on record (separation of duties).
+        recompiler = (row.plan or {}).get("recompiled_by")
+        row.plan = {**compiled["plan"], **({"recompiled_by": recompiler} if recompiler else {})}
+        row.changes = new
         row.issues, row.source_policies = compiled["issues"], compiled["source_policies"]
         row.ledger_fingerprint = compiled["ledger_fingerprint"]
         self._log_timeline(db, row, f"Re-based onto the current policies and Grant Ledger (a subset of the approved "

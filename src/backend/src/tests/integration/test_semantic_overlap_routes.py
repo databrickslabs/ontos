@@ -153,3 +153,35 @@ def test_every_route_needs_semantic_models_access(client, views, user_ws, mock_t
 
     assert client.get(f'{BASE}/candidates', headers=TOKEN).status_code == 403
     assert client.post(f'{BASE}/runs', json={}, headers=TOKEN).status_code == 403
+
+
+@pytest.mark.parametrize('single', [True, False])
+def test_decisions_run_off_the_event_loop(client, views, user_ws, monkeypatch, single):
+    import asyncio
+
+    from src.controller.semantic_overlap_manager import SemanticOverlapManager
+
+    _run(client)
+    [item] = _candidates(client)['items']
+    seen = {}
+    real = SemanticOverlapManager.decide_batch if not single else SemanticOverlapManager.decide
+
+    def spy(self, *args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            seen['on_loop'] = True
+        except RuntimeError:
+            seen['on_loop'] = False
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(SemanticOverlapManager, 'decide' if single else 'decide_batch', spy)
+
+    if single:
+        response = client.post(f"{BASE}/candidates/{item['id']}/decision",
+                               json={'action': 'dismiss'}, headers=TOKEN)
+    else:
+        response = client.post(f'{BASE}/candidates/decisions', headers=TOKEN, json={
+            'action': 'dismiss', 'candidate_ids': [item['id']]})
+
+    assert response.status_code == 200, response.text
+    assert seen == {'on_loop': False}

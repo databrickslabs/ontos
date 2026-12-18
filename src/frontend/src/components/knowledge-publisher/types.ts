@@ -94,7 +94,7 @@ export const sourceKey = (ref: SourceRef) => `${ref.entity_type}:${ref.entity_id
 export interface Capabilities {
   operations: Record<Operation, { available: boolean; reason: string | null }>;
   delivery_modes: Record<DeliveryMode, { available: boolean; reason: string | null }>;
-  workflow: { optional: true; configured: boolean };
+  workflow: { optional: true; configured: boolean | null };
   audience_warning: string;
   discovery: { available: boolean; reason: string | null };
 }

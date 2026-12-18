@@ -1,3 +1,4 @@
+import { readScopes, writeScopes, type SavedScope } from './saved-scopes';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApi, type ApiResponse } from '@/hooks/use-api';
@@ -35,7 +36,7 @@ function Json({ value }: { value: unknown }) {
   );
 }
 function valueOf<T>(response: ApiResponse<T>): T {
-  if (response.error) throw new Error(response.error);
+  if (response.error) throw Object.assign(new Error(response.error), { code: response.errorCode });
   return response.data;
 }
 
@@ -55,6 +56,11 @@ export function PublisherWizard({
   const [configInvalid, setConfigInvalid] = useState(false);
   const [step, setStep] = useState(0);
   const [query, setQuery] = useState('');
+  const [savedScopes, setSavedScopes] = useState<SavedScope[]>([]);
+  const [scopeName, setScopeName] = useState('');
+  const [savedScopeIndex, setSavedScopeIndex] = useState('');
+  const [localScopeAck, setLocalScopeAck] = useState(false);
+  const [scopeError, setScopeError] = useState(false);
   const [results, setResults] = useState<SourceSnapshot[]>([]);
   const [selected, setSelected] = useState<SourceRef[]>(initialSource ? [initialSource] : []);
   const [excluded, setExcluded] = useState<SourceRef[]>([]);
@@ -96,6 +102,11 @@ export function PublisherWizard({
   };
   useEffect(() => {
     let mounted = true;
+    try {
+      setSavedScopes(readScopes());
+    } catch {
+      setScopeError(true);
+    }
     void get<Capabilities>(`${base}/capabilities`).then((r) => {
       if (mounted) {
         if (r.error) setError(r.error);
@@ -107,6 +118,9 @@ export function PublisherWizard({
       searchSequence.current++;
     };
   }, [get]);
+  useEffect(() => {
+    setLocalScopeAck(false);
+  }, [selected]);
   const search = async () => {
     const sequence = ++searchSequence.current;
     const sources = valueOf(
@@ -210,9 +224,12 @@ export function PublisherWizard({
         item.plan.issues.some((issue) => issue.blocking)
       )
         continue;
-      if (action === 'queue' && (!available(item.config) || record.status !== 'confirmed'))
+      if (action === 'queue' && (!available(item.config) || !queueable(record))) continue;
+      if (
+        action === 'confirm' &&
+        !['draft', 'confirmed', 'awaiting_approval', 'failed'].includes(record.status)
+      )
         continue;
-      if (action === 'confirm' && record.status !== 'draft') continue;
       try {
         const body =
           action === 'confirm'
@@ -231,13 +248,56 @@ export function PublisherWizard({
         if (!updated.id || !updated.plan?.plan_hash) throw new Error(t('invalidResponse'));
         next[i] = { ...item, record: updated, error: undefined };
       } catch (e) {
-        next[i] = { ...item, error: (e as Error).message };
+        next[i] = {
+          ...item,
+          error: (e as Error).message,
+          record: {
+            ...record,
+            error_code: (e as Error & { code?: string }).code || record.error_code,
+          },
+        };
       }
     }
     setItems(next);
     if (action === 'queue') setStep(3);
   };
-  const refresh = async () => setHistory(valueOf(await get<Publication[]>(`${base}/publications`)));
+  const refresh = async () => {
+    const records = valueOf(await get<Publication[]>(`${base}/publications`));
+    setHistory(records);
+    const byId = new Map(records.map((record) => [record.id, record]));
+    const changed = items.some(
+      (item) =>
+        item.record &&
+        byId.has(item.record.id) &&
+        byId.get(item.record.id)?.plan?.plan_hash !== item.plan?.plan_hash
+    );
+    if (changed) {
+      setScopeAck(false);
+      setAudienceAck(false);
+      setDestructiveAck(false);
+    }
+    setItems((old) =>
+      old.map((item) => {
+        const record = item.record && byId.get(item.record.id);
+        return record
+          ? { config: record.config, plan: record.plan, record, error: undefined }
+          : item;
+      })
+    );
+  };
+  // The server rechecks approval evidence for awaiting/failed records; the client never approves them.
+  const queueable = (record: Publication) =>
+    ['confirmed', 'awaiting_approval', 'failed'].includes(record.status) &&
+    !/rejected|stale|policy_changed|confirmation_required/i.test(String(record.error_code || ''));
+  const resume = (record: Publication) => {
+    setItems([{ config: record.config, plan: record.plan, record }]);
+    setActive(0);
+    setStep(2);
+    setScopeAck(false);
+    setAudienceAck(false);
+    setDestructiveAck(false);
+    setReviewedLlm(true);
+  };
   const current = items[active];
   const field = (name: string, rule: FieldRule) =>
     current && update({ ...current.config, fields: { ...current.config.fields, [name]: rule } });
@@ -310,6 +370,109 @@ export function PublisherWizard({
         </details>
         {step === 0 && (
           <fieldset disabled={busy} className="space-y-3">
+            <fieldset className="border p-3 space-y-2">
+              <legend>{t('savedScopes')}</legend>
+              <p>{t('localScopeHelp')}</p>
+              {scopeError && <p role="alert">{t('scopeStorageError')}</p>}
+              <label className="block">
+                {t('scopeName')}
+                <Input
+                  value={scopeName}
+                  onChange={(e) => {
+                    setScopeName(e.target.value);
+                    setLocalScopeAck(false);
+                  }}
+                />
+              </label>
+              <label className="flex gap-2">
+                <input
+                  type="checkbox"
+                  checked={localScopeAck}
+                  onChange={(e) => setLocalScopeAck(e.target.checked)}
+                />
+                {t('localScopeAck')}
+              </label>
+              <Button
+                variant="outline"
+                disabled={
+                  !selected.length || !scopeName.trim() || !localScopeAck || selected.length > 1000
+                }
+                onClick={() => {
+                  try {
+                    const next = [
+                      ...savedScopes.filter((scope) => scope.name !== scopeName.trim()),
+                      { name: scopeName.trim(), refs: selected },
+                    ].slice(-20);
+                    writeScopes(next);
+                    setSavedScopes(next);
+                    setScopeError(false);
+                    setLocalScopeAck(false);
+                  } catch {
+                    setScopeError(true);
+                  }
+                }}
+              >
+                {t('saveScope')}
+              </Button>
+              <label className="block">
+                {t('savedScopes')}{' '}
+                <select
+                  value={savedScopeIndex}
+                  onChange={(e) => {
+                    setSavedScopeIndex(e.target.value);
+                    setLocalScopeAck(false);
+                  }}
+                >
+                  <option value="">{t('chooseScope')}</option>
+                  {savedScopes.map((scope, index) => (
+                    <option key={scope.name} value={index}>
+                      {scope.name} ({scope.refs.length})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {savedScopeIndex !== '' && savedScopes[Number(savedScopeIndex)] && (
+                <>
+                  <Json value={savedScopes[Number(savedScopeIndex)].refs} />
+                  <Button
+                    variant="outline"
+                    disabled={!localScopeAck}
+                    onClick={() => {
+                      setSelected(savedScopes[Number(savedScopeIndex)].refs);
+                      setExcluded([]);
+                      setGroups({});
+                      setItems([]);
+                      setProposal(undefined);
+                      setReviewedLlm(true);
+                      setScopeAck(false);
+                      setAudienceAck(false);
+                      setDestructiveAck(false);
+                      setLocalScopeAck(false);
+                    }}
+                  >
+                    {t('applyScope')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      try {
+                        const next = savedScopes.filter(
+                          (_, index) => index !== Number(savedScopeIndex)
+                        );
+                        writeScopes(next);
+                        setSavedScopes(next);
+                        setSavedScopeIndex('');
+                        setScopeError(false);
+                      } catch {
+                        setScopeError(true);
+                      }
+                    }}
+                  >
+                    {t('removeScope')}
+                  </Button>
+                </>
+              )}
+            </fieldset>
             <label className="block">
               {t('search')}
               <Input
@@ -1124,7 +1287,11 @@ export function PublisherWizard({
                 !reviewed ||
                 !items.some(
                   (i) =>
-                    i.record?.status === 'draft' && i.record.plan.plan_hash === i.plan?.plan_hash
+                    !!i.record &&
+                    ['draft', 'confirmed', 'awaiting_approval', 'failed'].includes(
+                      i.record.status
+                    ) &&
+                    i.record.plan.plan_hash === i.plan?.plan_hash
                 )
               }
               onClick={() => void run(() => transition('confirm'))}
@@ -1135,15 +1302,22 @@ export function PublisherWizard({
               disabled={
                 !editable ||
                 !reviewed ||
-                !items.some((i) => i.record?.status === 'confirmed' && available(i.config))
+                !items.some((i) => !!i.record && queueable(i.record) && available(i.config))
               }
               onClick={() => void run(() => transition('queue'))}
             >
               {t('queue')}
             </Button>
+            <Button variant="outline" disabled={busy} onClick={() => void run(refresh)}>
+              {t('refresh')}
+            </Button>
             <p>{t('workflow')}</p>
             <p>
-              {capabilities?.workflow?.configured ? t('workflowConfigured') : t('workflowDefault')}
+              {capabilities?.workflow?.configured === true
+                ? t('workflowConfigured')
+                : capabilities?.workflow?.configured === false
+                  ? t('workflowDefault')
+                  : t('workflowUnknown')}
             </p>
           </section>
         )}
@@ -1176,6 +1350,9 @@ export function PublisherWizard({
                     {record.id} — {t(`statuses.${record.status}`, { defaultValue: record.status })}
                   </h3>
                   <Json value={record} />
+                  <Button variant="outline" disabled={busy} onClick={() => resume(record)}>
+                    {t('resume')}
+                  </Button>
                   <Button
                     variant="outline"
                     disabled={busy}

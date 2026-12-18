@@ -175,5 +175,16 @@
   "workflowConfigured": "Workflow hardening is configured. Server approval evidence is required.",
   "workflowDefault": "No configured workflow is reported. Mandatory human review still applies.",
   "useDefault": "Apply workspace / preset default",
-  "excludedScope": "Explicitly excluded sources: {{count}}"
+  "excludedScope": "Explicitly excluded sources: {{count}}",
+  "resume": "Resume or retry reviewed publication",
+  "savedScopes": "Saved source selections (this browser)",
+  "scopeName": "Selection name",
+  "localScopeHelp": "Stored only in this browser as entity type and ID references. No metadata, authorization or confirmation is saved. Restored sources require fresh server authorization, preview and confirmation.",
+  "localScopeAck": "I reviewed these exact references for saving or restoring this local selection.",
+  "scopeStorageError": "Browser storage could not be read or written. Continue with manual selection.",
+  "saveScope": "Save confirmed reference selection",
+  "chooseScope": "Choose a saved selection",
+  "applyScope": "Restore reviewed references",
+  "removeScope": "Remove saved selection",
+  "workflowUnknown": "Workflow configuration is unknown. The server must check all applicable approvals."
 }

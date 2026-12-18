@@ -1,3 +1,4 @@
+import i18n from '@/i18n/config';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,10 +31,28 @@ let holdSearch: (() => void) | undefined;
 let searchPending: boolean;
 let verified: boolean;
 let allowDestructive: boolean;
+let confirmationStatus: string;
+let listedStatus: string;
+let currentConfig: PublicationConfig;
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 beforeEach(() => {
+  i18n.changeLanguage('en');
+  localStorage.clear();
+  confirmationStatus = 'confirmed';
+  listedStatus = 'partial';
+  currentConfig = {
+    preset: 'custom',
+    destination: { account_id: 'account-1', domain: 'domains/domain-1' },
+    sources: [sources[0].ref],
+    fields: {},
+    body_sections: [],
+    links: [],
+    grouping: 'individual',
+    delivery_modes: ['direct'],
+    operation: 'create_or_update',
+  };
   verified = true;
   allowDestructive = false;
   calls = [];
@@ -87,31 +106,33 @@ beforeEach(() => {
               rationale: 'Use source identity',
               warnings: ['Review title'],
             });
-      if (path === '/publications' && init?.method === 'POST')
+      if (path === '/publications' && init?.method === 'POST') {
+        currentConfig = body;
         return respond({
           id: `pub-${calls.filter((c) => c.path === '/publications').length}`,
           config: body,
           plan: staleSave ? { ...plan, plan_hash: 'new-hash' } : plan,
           status: 'draft',
         });
+      }
       if (path.endsWith('/confirm'))
         return respond({
           id: path.split('/')[2],
-          config: {} as PublicationConfig,
+          config: currentConfig,
           plan,
-          status: 'confirmed',
+          status: confirmationStatus,
         });
       if (path.endsWith('/queue'))
         return queueFailure
           ? respond({ detail: 'Workflow approval is stale' }, 409)
-          : respond({ id: path.split('/')[2], config: {}, plan, status: 'queued' });
+          : respond({ id: path.split('/')[2], config: currentConfig, plan, status: 'queued' });
       if (path === '/publications')
         return respond([
           {
             id: 'pub-1',
-            config: {},
+            config: currentConfig,
             plan,
-            status: 'partial',
+            status: listedStatus,
             mode_results: { direct: 'links_failed', indirect: 'exported' },
           },
         ]);
@@ -162,7 +183,7 @@ describe('Knowledge Publisher HTTP user journeys', () => {
     expect(JSON.stringify(config)).not.toContain('attributes');
     await user.click(screen.getByRole('button', { name: 'Refresh publication status' }));
     expect(await screen.findByText('pub-1 — Partial completion')).toBeInTheDocument();
-    expect(screen.getByText(/links_failed/)).toBeInTheDocument();
+    expect(screen.getAllByText(/links_failed/).length).toBeGreaterThan(0);
   });
   it('shows loading while HTTP is pending and permits explicit bulk merge or exclusion', async () => {
     searchPending = true;
@@ -315,4 +336,93 @@ describe('Knowledge Publisher HTTP user journeys', () => {
     expect(await screen.findByText('pub-1 — Partial completion')).toBeInTheDocument();
     expect(calls.some((c) => c.path === '/preview')).toBe(false);
   });
+  it('refreshes an awaiting workflow into the active item and queues the same reviewed revision', async () => {
+    confirmationStatus = 'awaiting_approval';
+    listedStatus = 'confirmed';
+    const user = await review();
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    expect(await screen.findByText('pub-1: Waiting for approval')).toBeInTheDocument();
+    queueFailure = true;
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'Review and confirm' }));
+    queueFailure = false;
+    await user.click(screen.getByRole('button', { name: 'Refresh publication status' }));
+    expect(await screen.findByText('pub-1: Confirmed')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(calls.filter((c) => c.path === '/publications/pub-1/queue')).toHaveLength(2);
+    expect(calls.filter((c) => c.path === '/publications' && c.body.sources)).toHaveLength(1);
+  });
+  it('resumes failed history with its original record and retries without creating another draft', async () => {
+    listedStatus = 'failed';
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Resume or retry reviewed publication' })
+    );
+    expect(screen.getByRole('button', { name: 'Queue confirmed plans' })).toBeDisabled();
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(calls.find((c) => c.path === '/publications/pub-1/queue')?.body).toEqual({
+      plan_hash: 'plan-1',
+    });
+    expect(calls.some((c) => c.path === '/publications' && c.body.sources)).toBe(false);
+  });
+  it.each(['rejected', 'stale'])('does not queue %s history', async (status) => {
+    listedStatus = status;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Resume or retry reviewed publication' })
+    );
+    await acknowledge(user);
+    expect(screen.getByRole('button', { name: 'Queue confirmed plans' })).toBeDisabled();
+  });
+  it('saves only confirmed references and restores them without reusing publication approval', async () => {
+    const user = userEvent.setup();
+    const rendered = render(<PublisherWizard initialSource={sources[0].ref} onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText('Selection name'), 'Asset selection');
+    expect(
+      screen.getByRole('button', { name: 'Save confirmed reference selection' })
+    ).toBeDisabled();
+    await user.click(screen.getByLabelText(/I reviewed these exact references/));
+    await user.click(screen.getByRole('button', { name: 'Save confirmed reference selection' }));
+    const stored = localStorage.getItem('ontos:knowledge-publisher:source-scopes:v1');
+    expect(JSON.parse(stored!)).toEqual([{ name: 'Asset selection', refs: [sources[0].ref] }]);
+    rendered.unmount();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.selectOptions(
+      screen.getByLabelText('Saved source selections (this browser)', { selector: 'select' }),
+      '0'
+    );
+    expect(screen.getByRole('button', { name: 'Restore reviewed references' })).toBeDisabled();
+    await user.click(screen.getByLabelText(/I reviewed these exact references/));
+    await user.click(screen.getByRole('button', { name: 'Restore reviewed references' }));
+    expect(screen.getByText('Selected sources: 1')).toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith('/confirm') || c.path.endsWith('/queue'))).toBe(false);
+  });
+  it.each(['de', 'es', 'fr', 'it', 'ja', 'nl', 'pt'])(
+    'renders translated audience and acknowledgment copy in %s',
+    async (locale) => {
+      await i18n.changeLanguage(locale);
+      const t = i18n.getFixedT(locale, 'publisher');
+      const user = userEvent.setup();
+      render(<PublisherWizard initialSource={sources[0].ref} onClose={vi.fn()} />);
+      await user.type(screen.getByLabelText(t('account')), 'account-1');
+      await user.type(screen.getByLabelText(t('domain')), 'domains/domain-1');
+      await user.click(screen.getAllByRole('button', { name: t('configure') })[1]);
+      await user.click(screen.getByRole('button', { name: t('preview') }));
+      expect(await screen.findByText(t('audienceWarning'))).toBeInTheDocument();
+      expect(screen.getByLabelText(t('scopeAck'))).toBeInTheDocument();
+      expect(screen.getByLabelText(t('audienceAck'))).toBeInTheDocument();
+      expect(
+        screen.queryByText(i18n.getFixedT('en', 'publisher')('audienceWarning'))
+      ).not.toBeInTheDocument();
+      await i18n.changeLanguage('en');
+    }
+  );
 });

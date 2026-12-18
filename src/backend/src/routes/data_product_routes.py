@@ -7,8 +7,8 @@ from typing import List, Dict, Any, Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Body, Depends, Request, BackgroundTasks, Query
-from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError, TypeAdapter
 import json
 import uuid
 from sqlalchemy.orm import Session
@@ -1629,6 +1629,9 @@ async def upload_data_products(
             details=details_for_audit,
         )
 
+_PRODUCT_LIST_ADAPTER = TypeAdapter(List[DataProduct])
+
+
 @lru_cache(maxsize=1)
 def _product_list_slots():
     # Full lists materialize many rows. Queue them before checkout, reserving
@@ -1753,7 +1756,12 @@ def get_data_products(
             f"Retrieved {len(products)} data products "
             f"(include_history={include_history})"
         )
-        return [p.model_dump() for p in products]
+        # Serialize the validated models directly in this worker. Avoid building
+        # dictionaries only for FastAPI to walk them again on the event loop.
+        return Response(
+            content=_PRODUCT_LIST_ADAPTER.dump_json(products, by_alias=False),
+            media_type="application/json",
+        )
     except Exception as e:
         error_msg = f"Error retrieving data products: {e!s}"
         logger.exception(error_msg)

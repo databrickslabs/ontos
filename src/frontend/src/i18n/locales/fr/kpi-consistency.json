@@ -35,9 +35,10 @@
   },
   "batch": {
     "label": "Revue par lot",
-    "selected": "{{count}} sélectionnés",
     "selectAll": "Tout sélectionner",
-    "select": "Sélectionner {{a}} et {{b}}"
+    "select": "Sélectionner {{a}} et {{b}}",
+    "selected_one": "{{count}} sélectionné",
+    "selected_other": "{{count}} sélectionnés"
   },
   "column": {
     "verdict": "Verdict",
@@ -49,26 +50,31 @@
   "toggleDetails": "Afficher les détails",
   "paging": "{{from}}-{{to}} sur {{total}}",
   "toast": {
-    "runDone": "Détection terminée : {{count}} nouveaux candidats",
     "runFailed": "La détection a échoué",
-    "decided": "{{count}} décidés",
-    "failed": "{{count}} n'ont pas pu être décidés"
+    "runDone_one": "Détection terminée : {{count}} nouveau candidat",
+    "runDone_other": "Détection terminée : {{count}} nouveaux candidats",
+    "decided_one": "{{count}} décidé",
+    "decided_other": "{{count}} décidés",
+    "failed_one": "{{count}} n'a pas pu être décidé",
+    "failed_other": "{{count}} n'ont pas pu être décidés"
   },
   "dialog": {
     "reasonRequired": "Motif (obligatoire)",
     "reasonOptional": "Motif (facultatif)",
     "mark_distinct": {
-      "title": "Marquer {{count}} comme distincts",
       "description": "Ils restent hors de la liste jusqu'à ce qu'une définition change.",
       "confirm": "Marquer comme distinct",
       "reasonCode": "Pourquoi sont-ils distincts ?",
-      "reasonPlaceholder": "Choisissez un motif"
+      "reasonPlaceholder": "Choisissez un motif",
+      "title_one": "Marquer {{count}} comme distinct",
+      "title_other": "Marquer {{count}} comme distincts"
     },
     "link_concept": {
-      "title": "Lier {{count}} à un concept",
       "description": "Les deux mesures de chaque paire sont liées au concept canonique.",
       "confirm": "Lier",
-      "iri": "IRI du concept canonique"
+      "iri": "IRI du concept canonique",
+      "title_one": "Lier {{count}} à un concept",
+      "title_other": "Lier {{count}} à un concept"
     },
     "deprecate": {
       "title": "Déprécier un doublon",

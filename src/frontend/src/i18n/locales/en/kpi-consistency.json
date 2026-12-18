@@ -35,9 +35,10 @@
   },
   "batch": {
     "label": "Batch review",
-    "selected": "{{count}} selected",
     "selectAll": "Select all",
-    "select": "Select {{a}} and {{b}}"
+    "select": "Select {{a}} and {{b}}",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected"
   },
   "column": {
     "verdict": "Verdict",
@@ -49,26 +50,31 @@
   "toggleDetails": "Show details",
   "paging": "{{from}}-{{to}} of {{total}}",
   "toast": {
-    "runDone": "Detection finished: {{count}} new candidates",
     "runFailed": "The detection failed",
-    "decided": "{{count}} decided",
-    "failed": "{{count}} could not be decided"
+    "runDone_one": "Detection finished: {{count}} new candidate",
+    "runDone_other": "Detection finished: {{count}} new candidates",
+    "decided_one": "{{count}} decided",
+    "decided_other": "{{count}} decided",
+    "failed_one": "{{count}} could not be decided",
+    "failed_other": "{{count}} could not be decided"
   },
   "dialog": {
     "reasonRequired": "Reason (required)",
     "reasonOptional": "Reason (optional)",
     "mark_distinct": {
-      "title": "Mark {{count}} as distinct",
       "description": "They stay out of the worklist until a definition changes.",
       "confirm": "Mark as distinct",
       "reasonCode": "Why are they distinct?",
-      "reasonPlaceholder": "Choose a reason"
+      "reasonPlaceholder": "Choose a reason",
+      "title_one": "Mark {{count}} as distinct",
+      "title_other": "Mark {{count}} as distinct"
     },
     "link_concept": {
-      "title": "Link {{count}} to a concept",
       "description": "Both measures of each pair are linked to the canonical concept.",
       "confirm": "Link",
-      "iri": "Canonical concept IRI"
+      "iri": "Canonical concept IRI",
+      "title_one": "Link {{count}} to a concept",
+      "title_other": "Link {{count}} to a concept"
     },
     "deprecate": {
       "title": "Deprecate a duplicate",

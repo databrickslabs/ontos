@@ -39,6 +39,17 @@ const VERDICTS: MeasureVerdict[] = [
 ];
 const ALL = 'all';
 
+/** A name that may break only after a `.` or `_`, never inside a word. */
+function Breakable({ text }: { text: string }) {
+    return (
+        <>
+            {text.split(/(?<=[._])/).map((part, i) => (
+                <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>
+            ))}
+        </>
+    );
+}
+
 function Side({ side }: { side: CandidateSide }) {
     const { t } = useTranslation('kpi-consistency');
     const { measure } = side;
@@ -47,12 +58,14 @@ function Side({ side }: { side: CandidateSide }) {
             {measure.asset_id ? (
                 <Link
                     to={`/assets/${measure.asset_id}`}
-                    className="font-mono text-xs text-primary hover:underline break-all"
+                    className="font-mono text-xs text-primary hover:underline break-normal"
                 >
-                    {measureLabel(measure)}
+                    <Breakable text={measureLabel(measure)} />
                 </Link>
             ) : (
-                <span className="font-mono text-xs break-all">{measureLabel(measure)}</span>
+                <span className="font-mono text-xs break-normal">
+                    <Breakable text={measureLabel(measure)} />
+                </span>
             )}
             {measure.concepts.length > 0 && (
                 <div className="text-xs text-muted-foreground">
@@ -198,7 +211,7 @@ export default function KpiConsistencyView() {
     const lastRun = page?.last_run;
 
     return (
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h1 className="text-xl font-semibold">{t('title')}</h1>
@@ -351,16 +364,16 @@ export default function KpiConsistencyView() {
                                     </TableCell>
                                     <TableCell><VerdictBadge verdict={c.verdict} /></TableCell>
                                     <TableCell>
-                                        <div className="grid gap-2 md:grid-cols-2">
+                                        <div className="flex min-w-[11rem] flex-col gap-2">
                                             <Side side={c.a} />
                                             <Side side={c.b} />
                                         </div>
                                     </TableCell>
-                                    <TableCell className="text-xs">
+                                    <TableCell className="text-xs whitespace-nowrap">
                                         {c.score !== null ? `${Math.round(c.score * 100)}%` : ''}
                                     </TableCell>
                                     <TableCell>
-                                        <div className="flex items-center gap-1">
+                                        <div className="flex items-center gap-1 whitespace-nowrap">
                                             <Badge
                                                 variant={
                                                     c.status === 'pending' ? 'default' : 'outline'

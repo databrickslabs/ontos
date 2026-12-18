@@ -1,0 +1,157 @@
+# On demand only. Durable manager owns retries, locks and checkpoint commits.
+name: Knowledge Page Sync
+description: Execute an explicitly selected batch of confirmed Knowledge publications
+format: MULTI_TASK
+deploy_backend_source: true
+environments:
+- environment_key: knowledge-page-sync-env
+  spec:
+    dependencies:
+    - databricks-sdk>=0.81.0
+    - databricks-sql-connector
+    - alembic
+    - fastapi
+    - gitpython
+    - pydantic[email]
+    - pydantic-settings
+    - pyyaml
+    - sqlalchemy
+    - psycopg2-binary
+    - bleach
+    - rdflib
+    - cachetools
+    - python-multipart
+    - croniter
+    - jsonschema
+    - filelock
+    - openai
+    - ruamel.yaml
+tasks:
+- task_key: knowledge_page_sync
+  spark_python_task:
+    python_file: knowledge_page_sync.py
+    parameters:
+    - --publication_id
+    - '{{job.parameters.publication_id}}'
+    - --publication_ids
+    - '{{job.parameters.publication_ids}}'
+    - --backend_source_path
+    - '{{job.parameters.backend_source_path}}'
+    - --lakebase_instance_name
+    - '{{job.parameters.lakebase_instance_name}}'
+    - --postgres_host
+    - '{{job.parameters.postgres_host}}'
+    - --postgres_db
+    - '{{job.parameters.postgres_db}}'
+    - --postgres_port
+    - '{{job.parameters.postgres_port}}'
+    - --postgres_schema
+    - '{{job.parameters.postgres_schema}}'
+    - --product_name
+    - '{{job.parameters.product_name}}'
+    - --product_version
+    - '{{job.parameters.product_version}}'
+    - --knowledge_enabled
+    - '{{job.parameters.knowledge_enabled}}'
+    - --knowledge_account_id
+    - '{{job.parameters.knowledge_account_id}}'
+    - --knowledge_allowed_domains
+    - '{{job.parameters.knowledge_allowed_domains}}'
+    - --knowledge_allow_nonatomic_updates
+    - '{{job.parameters.knowledge_allow_nonatomic_updates}}'
+  environment_key: knowledge-page-sync-env
+  max_retries: 0
+parameters:
+  publication_id: ''
+  publication_ids: ''
+  backend_source_path: ''
+  lakebase_instance_name: ''
+  postgres_host: ''
+  postgres_db: ''
+  postgres_port: '5432'
+  postgres_schema: public
+  product_name: ontos
+  product_version: 0.0.0
+  knowledge_enabled: 'false'
+  knowledge_account_id: ''
+  knowledge_allowed_domains: '[]'
+  knowledge_allow_nonatomic_updates: 'false'
+configurable_parameters:
+- name: knowledge_authorization_mode
+  type: string
+  pattern: '^(disabled|publisher_service)$'
+  description: 'Authorization mode: disabled or publisher_service. Publisher service requires explicit saved writer, workspace and manager bindings plus normal current AppRole/source authorization. Run parameters never authorize it.'
+  required: true
+  default: disabled
+- name: knowledge_publisher_principal_id
+  type: string
+  pattern: '^(|[1-9][0-9]{0,63})$'
+  description: Expected numeric SCIM ID of the publisher service principal; requires independent live writer verification
+  required: false
+  default: ''
+- name: knowledge_publisher_client_id
+  type: string
+  description: Expected publisher service principal application client UUID
+  required: false
+  default: ''
+- name: knowledge_workspace_id
+  type: string
+  pattern: '^(|[1-9][0-9]{0,63})$'
+  description: Expected numeric workspace ID; configuration alone is not live workspace or account proof
+  required: false
+  default: ''
+- name: knowledge_workspace_host
+  type: string
+  description: Canonical HTTPS Databricks workspace origin without a path, query, fragment or credentials; required for publisher_service and fresh live authority proof
+  required: false
+  default: ''
+- name: knowledge_sync_managers
+  type: string
+  description: 'Exact manager bindings as a JSON array of {"subject_id":"numeric SCIM ID","user_name":"canonical UPN","email":"primary email"}. Unique identities only; no groups, roles, booleans or credentials. A binding does not grant an AppRole.'
+  required: false
+  default: '[]'
+- name: knowledge_service_reads
+  type: boolean
+  description: Explicitly allow service read operations subject to current capability and authorization checks
+  required: true
+  default: false
+- name: knowledge_service_adoption
+  type: boolean
+  description: Explicitly allow service adoption subject to current capability, authorization and human review checks
+  required: true
+  default: false
+- name: knowledge_default_fields
+  type: string
+  description: 'Workspace field rules as a JSON object keyed by native Page field (for example {"display_name":{"source":"asset.name"}}). Administrator policy is read from the saved configuration, never run parameters.'
+  required: false
+  default: '{}'
+- name: knowledge_templates
+  type: string
+  description: 'Named recipes as a JSON object keyed by template ID. Each recipe accepts fields and optional body_sections (for example {"asset_overview":{"fields":{"description":{"source":"asset.description"}}}}). Use only literal text and {value} formatting.'
+  required: false
+  default: '{}'
+- name: knowledge_enabled
+  type: boolean
+  description: Enable Knowledge publication for the configured destination
+  required: true
+  default: false
+- name: knowledge_account_id
+  type: string
+  description: Databricks account ID for publication
+  required: false
+  default: ''
+- name: knowledge_allowed_domains
+  type: string
+  description: Allowed domain resource names as a JSON array
+  required: false
+  default: '[]'
+- name: knowledge_allow_nonatomic_updates
+  type: boolean
+  description: Allow reviewed updates after a drift check despite concurrent external editing risk
+  required: true
+  default: false
+timeout_seconds: 900
+max_concurrent_runs: 1
+tags:
+  owner: ontos
+  workflow_type: knowledge_publication

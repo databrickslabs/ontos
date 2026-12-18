@@ -61,6 +61,12 @@ def running_on_databricks_app() -> Optional[str]:
 class Settings(BaseSettings):
     """Application settings."""
 
+    # Explicit account destination and reviewed external-write capabilities.
+    KNOWLEDGE_PUBLISHING_ENABLED: bool = False
+    KNOWLEDGE_ACCOUNT_ID: Optional[str] = None
+    KNOWLEDGE_ALLOWED_DOMAINS: List[str] = Field(default_factory=list)
+    KNOWLEDGE_ALLOW_NONATOMIC_UPDATES: bool = False
+
     # Database settings
     DATABASE_URL: Optional[str] = Field(None, env='DATABASE_URL')
 

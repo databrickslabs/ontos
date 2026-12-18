@@ -38,6 +38,7 @@ class ApprovalEntity(str, Enum):
     PRODUCTS = "PRODUCTS"
     BUSINESS_TERMS = "BUSINESS_TERMS"
     ASSET_REVIEWS = "ASSET_REVIEWS"
+    KNOWLEDGE_PUBLICATIONS = "KNOWLEDGE_PUBLICATIONS"
 
 # Deployment policy for catalog/schema restrictions
 class DeploymentPolicy(BaseModel):

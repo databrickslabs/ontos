@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from src.common.database import create_dedicated_session_factory, get_db, get_session_factory
-from src.common.dependencies import DBSessionDep, AuditManagerDep, AuditCurrentUserDep, get_notifications_manager
+from src.common.dependencies import DBSessionDep, AuditManagerDep, AuditCurrentUserDep, get_notifications_manager, get_settings_manager
 from src.common.api_errors import CodedValueError
 from src.common.authorization import (
     PermissionChecker,
@@ -31,6 +31,7 @@ from src.common.manager_dependencies import get_auth_manager
 from src.controller import access_agreements
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.users import UserInfo
+from src.models.settings import ApprovalEntity
 from src.models.notifications import Notification
 from src.common.workflow_approvals import (
     add_decided_by_users, execution_approvals, has_decided, is_handled, open_approval_ids,
@@ -259,8 +260,8 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     # maturity_evaluator; table, view and metric view assets fire as their UC type
     "on_maturity_change": ["data_contract", "data_product", "table", "view", "metric_view"],
     # Validation gates
-    "before_create": ["catalog", "schema", "table"],
-    "before_update": ["data_contract"],
+    "before_create": ["catalog", "schema", "table", "knowledge_publication"],
+    "before_update": ["data_contract", "knowledge_publication"],
     "before_status_change": ["data_contract", "data_product"],
     "before_publish": ["data_contract", "data_product"],
     # Request flow — process side
@@ -486,12 +487,17 @@ async def list_compliance_policies_for_workflows(
 @router.get("/roles")
 async def list_roles_for_workflows(
     db: DBSessionDep,
+    approval_entity: Optional[ApprovalEntity] = Query(None),
+    settings_manager=Depends(get_settings_manager),
     _: bool = Depends(PermissionChecker('settings-workflows', FeatureAccessLevel.READ_ONLY)),
 ) -> List[Dict[str, Any]]:
     """List roles available for workflow approver/recipient selection.
 
     Returns both app roles (RBAC) and business roles (governance) that are
-    marked as approvers. Each role includes a 'source' field to distinguish
+    marked as approvers. When approval_entity is supplied, app roles must
+    carry that explicit approval privilege; business approver roles keep their
+    existing entity-assignment semantics. Without it, the role list is unchanged.
+    Each role includes a 'source' field to distinguish
     between app and business roles.
     """
     from src.db_models.settings import AppRoleDb
@@ -499,6 +505,12 @@ async def list_roles_for_workflows(
 
     # App roles (RBAC)
     app_roles = db.query(AppRoleDb).order_by(AppRoleDb.name).all()
+    if approval_entity is not None:
+        eligible_ids = {
+            str(role.id)
+            for role in settings_manager.list_app_roles_for_approval(approval_entity.value)
+        }
+        app_roles = [role for role in app_roles if str(role.id) in eligible_ids]
 
     # Business roles marked as approvers
     business_roles = (

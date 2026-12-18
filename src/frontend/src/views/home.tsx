@@ -1,3 +1,4 @@
+import { PublisherEntry } from '@/components/knowledge-publisher/publisher-entry';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import SearchBar from '@/components/ui/search-bar';
@@ -89,6 +90,7 @@ export default function Home() {
 
   return (
     <div className="container mx-auto px-4 py-8">
+      <PublisherEntry />
       {!permissionsLoading && hasAnyAccess && journeyHome && (
         <>
           <EssentialsHome />

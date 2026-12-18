@@ -361,6 +361,7 @@
       "job": "Job",
       "subscription": "Abonnement",
       "user": "Gebruiker",
+      "knowledge_publication": "Kennispublicatie",
       "ontology_concept": "Concept",
       "ontology_collection": "Collectie",
       "concept_changeset": "Concept-wijzigingsset",

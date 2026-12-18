@@ -63,3 +63,5 @@ from . import metric_view_baselines
 from . import metric_view_change_requests
 from . import uc_bulk_import_sources
 
+
+from . import knowledge_publications

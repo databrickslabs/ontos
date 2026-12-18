@@ -1,3 +1,4 @@
+import { PublisherEntry } from '@/components/knowledge-publisher/publisher-entry';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
 import { contractDomainErrorText } from '@/lib/contract-domain-error'
@@ -1742,6 +1743,7 @@ export default function DataContractDetails() {
 
   return (
     <div className="py-6 space-y-6">
+      <PublisherEntry source={{ entity_type: 'data_contract', entity_id: contractId! }} />
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <Button variant="outline" onClick={() => navigate(listPath)} size="sm">

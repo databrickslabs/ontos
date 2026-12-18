@@ -435,7 +435,7 @@ def test_blocked_literals_incl_ipv4_mapped_are_refused_on_save(url):
 
 @pytest.mark.parametrize("addrs", [
     ["169.254.169.254"], ["93.184.216.34", "169.254.169.254"], ["::ffff:169.254.169.254"],
-    ["fe80::1"], ["0.0.0.0"], [], ["64:ff9b::a9fe:a9fe"], ["2002:a9fe:a9fe::"],
+    ["fe80::1"], ["0.0.0.0"], ["64:ff9b::a9fe:a9fe"], ["2002:a9fe:a9fe::"],
     ["::169.254.169.254"],
 ])
 def test_host_resolving_to_a_blocked_address_is_refused(monkeypatch, addrs):
@@ -449,11 +449,20 @@ def test_host_resolving_to_a_blocked_address_is_refused(monkeypatch, addrs):
     assert requests == []
 
 
-def test_unresolvable_host_is_refused(monkeypatch):
+@pytest.mark.parametrize("failure", ["raises", "empty"])
+def test_unresolvable_host_is_unreachable_not_an_invalid_url(monkeypatch, failure):
     def fail(*a, **k):
-        raise OSError("no such host")
+        if failure == "raises":
+            raise OSError("no such host")
+        return []
     monkeypatch.setattr("src.connectors.odf.socket.getaddrinfo", fail)
-    assert make_connector(root_chain()).health_check()["error"] == "odf_repository_url_invalid"
+    requests = []
+    reader = OdfRepositoryReader(REPO, client=httpx.Client(transport=httpx.MockTransport(
+        lambda r: requests.append(r) or httpx.Response(200, text="x"))))
+    with pytest.raises(ConnectorError) as e:
+        reader.read_head()
+    assert "odf_repository_unreachable" in str(e.value) and requests == []
+    assert make_connector(root_chain()).health_check()["error"] == "odf_repository_unreachable"
 
 
 def test_public_and_private_resolutions_still_pass(monkeypatch):

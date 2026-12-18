@@ -96,16 +96,13 @@ def is_blocked_address(ip: "ipaddress.IPv4Address | ipaddress.IPv6Address") -> b
     return False
 
 
-def _host_is_blocked_or_unresolved(host: str, port: Optional[int]) -> bool:
-    """True if the host does not resolve or any address it resolves to is blocked."""
+def _resolved_addresses(host: str, port: Optional[int]) -> list:
+    """Addresses the host resolves to; an empty list when it does not resolve."""
     try:
         infos = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
-        return not infos or any(
-            is_blocked_address(ipaddress.ip_address(info[4][0].split("%", 1)[0]))
-            for info in infos
-        )
+        return [ipaddress.ip_address(i[4][0].split("%", 1)[0]) for i in infos]
     except (OSError, ValueError):
-        return True
+        return []
 
 
 def validate_repository_url(url: Optional[str]) -> str:
@@ -140,8 +137,9 @@ class OdfRepositoryReader:
     followed, responses are size-capped and any failure is a coded error.
 
     Before every request the host is resolved and the request is refused
-    (``odf_repository_url_invalid``) if it does not resolve or any resolved
-    address is link-local, unspecified or multicast. Remaining gap: the client
+    (``odf_repository_unreachable`` if it does not resolve,
+    ``odf_repository_url_invalid`` if any resolved address is link-local,
+    unspecified or multicast). Remaining gap: the client
     resolves the name again when it connects, so a DNS answer that changes
     between the check and the connection (DNS rebinding) is not caught; private
     ranges are allowed on purpose, since a node may run on an internal network."""
@@ -157,7 +155,12 @@ class OdfRepositoryReader:
 
     def _check_host(self) -> None:
         parts = urlsplit(self._base)
-        if not parts.hostname or _host_is_blocked_or_unresolved(parts.hostname, parts.port):
+        if not parts.hostname:
+            raise ConnectorError("odf_repository_url_invalid", "odf")
+        addresses = _resolved_addresses(parts.hostname, parts.port)
+        if not addresses:
+            raise ConnectorConnectionError("odf_repository_unreachable", "odf")
+        if any(is_blocked_address(a) for a in addresses):
             raise ConnectorError("odf_repository_url_invalid", "odf")
 
     def _get(self, path: str) -> bytes:

@@ -287,7 +287,8 @@ def test_helper_keeps_single_reads_and_treats_empty_map_as_authoritative(
     assert get.call_count == gets
 
 
-def test_batch_sql_failure_preserves_products_and_outer_transaction(db_session):
+@pytest.mark.parametrize("kind", ["sql", "unexpected"])
+def test_batch_sql_failure_preserves_products_and_outer_transaction(db_session, kind):
     project_id = add_project(db_session)
     rows = [
         add_product(db_session, project=project, age=i)
@@ -298,6 +299,8 @@ def test_batch_sql_failure_preserves_products_and_outer_transaction(db_session):
     def fail_batch(db, *, ids):
         assert set(ids) == {row.project_id for row in rows if row.project_id}
         assert db.in_nested_transaction()
+        if kind == "unexpected":
+            raise RuntimeError("controlled project batch failure")
         db.execute(text("SELECT * FROM synthetic_missing_project_name_batch_table"))
         pytest.fail("The missing table must raise a database error")
 
@@ -308,10 +311,12 @@ def test_batch_sql_failure_preserves_products_and_outer_transaction(db_session):
     ):
         listed = DataProductsManager(db_session).list_products(is_admin=True)
     batch.assert_called_once()
-    get.assert_not_called()
+    assert get.call_count == 3
     rollback.assert_not_called()
     assert {p.id: p.project_id for p in listed} == {row.id: row.project_id for row in rows}
-    assert all(p.project_name is None for p in listed)
+    assert {p.id: p.project_name for p in listed} == {
+        row.id: ("Operations" if row.project_id == project_id else None) for row in rows
+    }
     assert db_session.get_transaction() is outer_transaction
     assert outer_transaction.is_active
     assert not db_session.in_nested_transaction()

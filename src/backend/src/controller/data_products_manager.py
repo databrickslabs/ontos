@@ -895,7 +895,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 except SQLAlchemyError:
                     logger.debug("Could not batch-resolve owner team names", exc_info=True)
 
-            project_names: dict[str, str] = {}
+            project_names: Optional[dict[str, str]] = {}
             project_ids = {p.project_id for p in products_db if p.project_id}
             if project_ids:
                 from src.repositories.projects_repository import project_repo
@@ -903,8 +903,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 try:
                     with self._db.begin_nested():
                         project_names = project_repo.get_names_by_ids(self._db, ids=project_ids)
-                except SQLAlchemyError:
-                    logger.debug("Could not batch-resolve project names", exc_info=True)
+                except Exception:
+                    project_names = None
+                    logger.debug("Could not batch-resolve project names; using single reads", exc_info=True)
             # Keep each IN clause below database parameter limits. Only fetch tags
             # for the visible page, and keep the existing single-read fallback for
             # a failed chunk (including malformed legacy tag metadata).

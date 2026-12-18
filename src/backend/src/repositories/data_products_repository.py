@@ -672,15 +672,18 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             f"projects: {len(caller_project_ids) if caller_project_ids else 0})"
         )
         try:
+            # A LIMIT/OFFSET without unique ordering can select different parents
+            # in subquery eager loads. Keep ID-based select-in loading for pages.
+            collection_loader = subqueryload if not skip and limit is None else selectinload
             query = db.query(self.model).options(
                 joinedload(self.model.description),
-                subqueryload(self.model.authoritative_definitions),
-                subqueryload(self.model.custom_properties),
-                subqueryload(self.model.input_ports),
-                subqueryload(self.model.output_ports).selectinload(OutputPortDb.sbom),
-                subqueryload(self.model.output_ports).selectinload(OutputPortDb.input_contracts),
-                subqueryload(self.model.management_ports),
-                subqueryload(self.model.support_channels),
+                collection_loader(self.model.authoritative_definitions),
+                collection_loader(self.model.custom_properties),
+                collection_loader(self.model.input_ports),
+                collection_loader(self.model.output_ports).selectinload(OutputPortDb.sbom),
+                collection_loader(self.model.output_ports).selectinload(OutputPortDb.input_contracts),
+                collection_loader(self.model.management_ports),
+                collection_loader(self.model.support_channels),
                 joinedload(self.model.team).selectinload(DataProductTeamDb.members)
             )
 

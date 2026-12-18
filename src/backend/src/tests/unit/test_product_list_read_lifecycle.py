@@ -97,7 +97,52 @@ def test_concurrent_first_reads_share_one_admission_gate(monkeypatch):
     assert len({id(gate) for gate in gates}) == 1
     assert len(calls) == 1
     gate = gates[0]
-    assert all(gate.acquire(blocking=False) for _ in range(10))
-    assert not gate.acquire(blocking=False)
-    for _ in range(10):
-        gate.release()
+    acquired = 0
+    try:
+        for _ in range(10):
+            assert gate.acquire(blocking=False)
+            acquired += 1
+        assert not gate.acquire(blocking=False)
+    finally:
+        for _ in range(acquired):
+            gate.release()
+
+
+@pytest.mark.parametrize("pool,overflow,expected", [
+    (5, 10, 10), (5, 0, 3), (5, 1, 4), (1, 0, 1), (2, 0, 1),
+    (5, -1, 10), (1, -1, 2), (0, 10, 2),
+])
+def test_admission_capacity_reserves_finite_pool_headroom(monkeypatch, pool, overflow, expected):
+    from src.common import config
+    import src.routes.data_product_routes as routes
+    monkeypatch.setattr(routes, "_PRODUCT_LIST_SLOTS", None)
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(DB_POOL_SIZE=pool, DB_MAX_OVERFLOW=overflow))
+    gate = routes._product_list_slots()
+    acquired = 0
+    try:
+        for _ in range(expected):
+            assert gate.acquire(blocking=False)
+            acquired += 1
+        assert not gate.acquire(blocking=False)
+    finally:
+        for _ in range(acquired):
+            gate.release()
+
+
+@pytest.mark.asyncio
+async def test_disconnected_waiter_does_not_enter_the_handler_or_consume_a_slot(monkeypatch):
+    import threading
+    from fastapi import HTTPException, Request
+    import src.routes.data_product_routes as routes
+
+    gate = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(routes, "_PRODUCT_LIST_SLOTS", gate)
+    async def disconnected():
+        return {"type": "http.disconnect"}
+    request = Request({"type": "http"}, receive=disconnected)
+    admission = routes._product_list_read_slot(request)
+    with pytest.raises(HTTPException) as error:
+        await anext(admission)
+    assert error.value.status_code == 499
+    assert gate.acquire(blocking=False)
+    gate.release()

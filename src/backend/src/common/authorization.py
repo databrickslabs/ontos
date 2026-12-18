@@ -3,7 +3,7 @@ from typing import Any, Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
-from starlette.concurrency import run_in_threadpool
+from src.common.async_work import run_request_worker
 
 from src.controller.authorization_manager import (
     AuthorizationManager, normalize_email, role_matches,
@@ -82,8 +82,8 @@ async def resolve_effective_permissions(
     """
     # Role and team lookups use synchronous SQLAlchemy sessions. Keep their
     # request context (including ManagerSession's scope) in the worker thread.
-    return await run_in_threadpool(
-        effective_permissions_for_request, request, user_email, user_groups, auth_manager,
+    return await run_request_worker(
+        _effective_permissions_read, request, user_email, user_groups, auth_manager,
         user_username=user_username,
     )
 
@@ -97,8 +97,8 @@ async def is_user_feature_admin(
     user_username: Optional[str] = None,
 ) -> bool:
     """Async form of :func:`is_user_feature_admin_sync`, with DB work off the event loop."""
-    return await run_in_threadpool(
-        is_user_feature_admin_sync, user_email, user_groups, feature_id, request,
+    return await run_request_worker(
+        _feature_admin_read, user_email, user_groups, feature_id, request,
         user_username=user_username,
     )
 
@@ -362,8 +362,8 @@ async def get_user_details_from_sdk(
     if obo_token:
         logger.info("Using OBO token with current_user.me() for user lookup (no admin permissions required).")
         try:
-            obo_client = await run_in_threadpool(get_obo_workspace_client, request, settings)
-            user_info_response = await run_in_threadpool(
+            obo_client = await run_request_worker(get_obo_workspace_client, request, settings)
+            user_info_response = await run_request_worker(
                 manager.get_current_user, obo_client=obo_client, real_ip=real_ip,
             )
             return user_info_response
@@ -392,7 +392,7 @@ async def get_user_details_from_sdk(
 
     try:
         # Call the manager method (fallback, requires admin permissions)
-        user_info_response = await run_in_threadpool(
+        user_info_response = await run_request_worker(
             manager.get_user_details_by_email, user_email=user_email, real_ip=real_ip,
         )
         return user_info_response
@@ -597,7 +597,6 @@ def applied_role_for(user: Any, settings_manager: Any) -> Optional[AppRole]:
 _PERMISSIONS_CACHE_ATTR = "_ontos_effective_permissions"
 
 
-@manager_session_scope(independent=True)
 def effective_permissions_for_request(
     request: Request,
     user_email: Optional[str],
@@ -640,6 +639,17 @@ def effective_permissions_for_request(
     )
     cache[key] = permissions
     return permissions
+
+
+@manager_session_scope(independent=True)
+def _effective_permissions_read(*args, **kwargs):
+    """Async entry points own a short-lived read scope in their worker thread."""
+    return effective_permissions_for_request(*args, **kwargs)
+
+
+@manager_session_scope(independent=True)
+def _feature_admin_read(*args, **kwargs):
+    return is_user_feature_admin_sync(*args, **kwargs)
 
 
 async def check_user_project_access(user_identifier: str, user_groups: List[str], project_id: str, request: Request) -> bool:

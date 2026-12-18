@@ -391,3 +391,212 @@ async def test_unrelated_request_finishes_while_database_call_waits(world, stage
         response = await task
     assert response.status_code == 200
     assert_closed(world)
+
+
+@pytest.mark.asyncio
+async def test_waiting_lists_leave_worker_capacity_and_cancel_without_auth(world, monkeypatch):
+    import anyio
+    import src.routes.data_product_routes as routes
+
+    gate = threading.BoundedSemaphore(1)
+    gate.acquire()
+    monkeypatch.setattr(routes, "_PRODUCT_LIST_SLOTS", gate)
+    limiter = anyio.to_thread.current_default_thread_limiter()
+    previous = limiter.total_tokens
+    limiter.total_tokens = 2
+    released = threading.Event()
+    lock = threading.Lock()
+
+    def release():
+        with lock:
+            if not released.is_set():
+                released.set()
+                gate.release()
+
+    @world.app.get("/needs-worker")
+    def needs_worker():
+        return {"ok": True}
+
+    watchdog = threading.Timer(3, release)
+    watchdog.start()
+    tasks = [asyncio.create_task(get(world)) for _ in range(6)]
+    try:
+        await asyncio.sleep(.05)
+        response = await get(world, "/needs-worker")
+        assert response.status_code == 200
+        assert not released.is_set(), "queued list requests consumed every worker"
+        assert not world.calls, "admission must precede auth and DB dependencies"
+        for task in tasks:
+            task.cancel()
+        cancelled = await asyncio.gather(*tasks, return_exceptions=True)
+        assert all(isinstance(result, asyncio.CancelledError) for result in cancelled)
+        assert not world.list_calls
+        assert not world.opened
+        assert world.engine.pool.checkedout() == 0
+    finally:
+        release()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        limiter.total_tokens = previous
+        watchdog.cancel()
+        watchdog.join()
+    assert (await get(world)).status_code == 200
+    assert_closed(world)
+    assert gate.acquire(blocking=False)
+    gate.release()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["roles", "ownership_teams", "products"])
+async def test_cancelled_admitted_worker_keeps_slot_until_session_cleanup(world, monkeypatch, stage):
+    import src.routes.data_product_routes as routes
+
+    gate = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(routes, "_PRODUCT_LIST_SLOTS", gate)
+    world.gate.stage = stage
+    task = asyncio.create_task(get(world))
+    watchdog = threading.Timer(3, world.gate.release.set)
+    watchdog.start()
+    try:
+        while not world.gate.entered.is_set():
+            assert not task.done()
+            await asyncio.sleep(.001)
+        request_db = world.opened[0]
+        closes_before = request_db.ends["close"]
+        task.cancel()
+        await asyncio.sleep(.02)
+        assert request_db.ends["close"] == closes_before
+        available = gate.acquire(blocking=False)
+        if available:
+            gate.release()
+        assert not available, "cancellation released an active worker's slot"
+        assert world.engine.pool.checkedout() == 1
+        assert not world.gate.release.is_set()
+    finally:
+        world.gate.release.set()
+        cancelled = (await asyncio.gather(task, return_exceptions=True))[0]
+        watchdog.cancel()
+        watchdog.join()
+    assert isinstance(cancelled, asyncio.CancelledError)
+    assert_closed(world)
+    assert gate.acquire(blocking=False)
+    gate.release()
+
+
+def test_sync_permissions_reuse_outer_session_and_uncommitted_writes(world, monkeypatch):
+    from fastapi import Request
+    from src.common.database import manager_session_scope
+
+    with manager_session_scope():
+        session = world.manager_db.current()
+        session.execute(text("CREATE TABLE review_permission_marker (value INTEGER)"))
+        session.execute(text("INSERT INTO review_permission_marker VALUES (42)"))
+        original = world.app.state.settings_manager.list_app_roles
+
+        def roles():
+            assert world.manager_db.current() is session
+            assert session.execute(text("SELECT value FROM review_permission_marker")).scalar() == 42
+            return original()
+
+        monkeypatch.setattr(world.app.state.settings_manager, "list_app_roles", roles)
+        request = Request({"type": "http", "app": world.app})
+        result = authorization.effective_permissions_for_request(
+            request, world.user.email, world.user.groups, user_username=world.user.username,
+        )
+        assert result[FEATURE] == RO
+    assert_closed(world)
+
+
+@pytest.mark.asyncio
+async def test_worker_json_uses_pydantic_utc_and_nonfinite_encoding(world):
+    from datetime import datetime, timezone
+    from src.models.data_products import CustomProperty
+    world.products[0].created_at = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    world.products[0].customProperties = [CustomProperty(property="nonfinite", value=float("nan"))]
+    response = await get(world)
+    assert response.status_code == 200
+    body = response.json()[0]
+    assert body["created_at"] == "2026-12-18T00:00:00Z"
+    assert body["customProperties"][0]["value"] is None
+    assert b'NaN' not in response.content
+    assert_closed(world)
+
+
+def test_admission_capacity_is_shared_by_two_asgi_event_loops(world, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import src.routes.data_product_routes as routes
+
+    real_gate = threading.BoundedSemaphore(1)
+    attempted_twice, entered, release = threading.Event(), threading.Event(), threading.Event()
+    lock = threading.Lock()
+    state = {"attempts": 0, "active": 0, "peak": 0}
+
+    class Gate:
+        def acquire(self, **kwargs):
+            with lock:
+                state["attempts"] += 1
+                if state["attempts"] >= 2:
+                    attempted_twice.set()
+            return real_gate.acquire(**kwargs)
+        def release(self):
+            real_gate.release()
+
+    def products(**kwargs):
+        with lock:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        entered.set()
+        try:
+            assert release.wait(5)
+            return world.products
+        finally:
+            with lock:
+                state["active"] -= 1
+
+    monkeypatch.setattr(routes, "_PRODUCT_LIST_SLOTS", Gate())
+    monkeypatch.setattr(world.app.state.data_products_manager, "list_products", products)
+    with ThreadPoolExecutor(2) as workers:
+        futures = [workers.submit(asyncio.run, get(world)) for _ in range(2)]
+        try:
+            assert entered.wait(3)
+            assert attempted_twice.wait(3)
+            assert state["peak"] == 1
+        finally:
+            release.set()
+        assert all(future.result(timeout=5).status_code == 200 for future in futures)
+    assert state["active"] == 0 and state["peak"] == 1
+    assert_closed(world)
+
+
+def test_sync_permissions_see_uncommitted_role_edit(world, monkeypatch):
+    import json
+    from fastapi import Request
+    from src.common.database import manager_session_scope
+    from src.db_models.settings import AppRoleDb
+
+    AppRoleDb.__table__.create(world.engine)
+    with world.engine.begin() as connection:
+        connection.execute(AppRoleDb.__table__.insert().values(
+            id=str(world.roles[0].id), name="Reader", assigned_groups='["readers"]',
+            feature_permissions=json.dumps({FEATURE: RO.value}),
+        ))
+    def roles():
+        return [AppRole(
+            id=row.id, name=row.name, assigned_groups=json.loads(row.assigned_groups),
+            feature_permissions=json.loads(row.feature_permissions),
+        ) for row in world.manager_db.current().query(AppRoleDb).all()]
+    monkeypatch.setattr(world.app.state.settings_manager, "list_app_roles", roles)
+    with manager_session_scope():
+        session = world.manager_db.current()
+        session.execute(text("UPDATE app_roles SET feature_permissions=:permissions"),
+                        {"permissions": json.dumps({FEATURE: ADMIN.value})})
+        result = authorization.effective_permissions_for_request(
+            Request({"type": "http", "app": world.app}), world.user.email,
+            world.user.groups, user_username=world.user.username,
+        )
+        assert result[FEATURE] == ADMIN
+    with world.engine.connect() as connection:
+        assert json.loads(connection.execute(text("SELECT feature_permissions FROM app_roles")).scalar())[FEATURE] == RO.value
+    assert_closed(world)

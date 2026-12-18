@@ -338,3 +338,33 @@ def test_reconcile_on_a_product_with_a_user_value_leaves_it_alone(client, db_ses
     assert _values(client) == {"tier": "silver", "level": "low"}
     level_url = f"{TEMPLATE_URL}/{defaulted['id']}/fields/{fields['level']['id']}"
     assert client.delete(level_url).status_code == 204
+
+
+# --- A deleted entity's values go with it --------------------------------------------
+# compliance_template_values has no foreign key to the entity: the shared delete cleanup
+# removes them. Left behind, a deleted product's values would lock the field and the
+# template (409) for good.
+
+def test_a_deleted_products_values_no_longer_lock_the_field_or_template(client, db_session, defaulted):
+    from src.db_models.compliance_templates import ComplianceTemplateValueDb
+
+    fields = _fields_by_key(defaulted)
+    saved = client.put(f"{TEMPLATE_URL}/entities/data_product/{PRODUCT_ID}/values", json={"values": [
+        {"field_id": fields["tier"]["id"], "value": "silver"},
+        {"field_id": fields["level"]["id"], "value": "high"},
+    ]})
+    assert saved.status_code == 200, saved.text
+    tier_url = f"{TEMPLATE_URL}/{defaulted['id']}/fields/{fields['tier']['id']}"
+    assert client.delete(tier_url).status_code == 409  # a user's value locks it
+
+    deleted = client.delete(f"/api/data-products/{PRODUCT_ID}")
+    assert deleted.status_code == 204, deleted.text
+
+    assert db_session.query(ComplianceTemplateValueDb).filter(
+        ComplianceTemplateValueDb.entity_type == "data_product",
+        ComplianceTemplateValueDb.entity_id == PRODUCT_ID).count() == 0
+    level_url = f"{TEMPLATE_URL}/{defaulted['id']}/fields/{fields['level']['id']}"
+    assert client.put(level_url, json={"possible_values": ["low"], "default_value": "low"}).status_code == 200
+    assert client.delete(tier_url).status_code == 204
+    assert client.post(f"{TEMPLATE_URL}/{defaulted['id']}/deactivate").status_code == 200
+    assert client.delete(f"{TEMPLATE_URL}/{defaulted['id']}").status_code == 204

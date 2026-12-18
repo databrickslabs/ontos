@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
@@ -257,11 +257,14 @@ class SemanticOverlapManager:
                 SemanticOverlapCandidateDb.subject_b_id.like(needle),
             ))
         total = query.count()
-        rows = query.all()
-        rows.sort(key=lambda r: (_VERDICT_ORDER.get(r.verdict, 99), -(r.score or 0),
-                                 r.subject_a_id, r.subject_b_id))
-        page = rows[offset:offset + limit]
-        index = self._measure_index()
+        # Verdict rank (unknown last), score high first (no score = 0), then the ids
+        rank = case(_VERDICT_ORDER, value=SemanticOverlapCandidateDb.verdict, else_=99)
+        page = (query.order_by(
+            rank, func.coalesce(SemanticOverlapCandidateDb.score, 0).desc(),
+            SemanticOverlapCandidateDb.subject_a_id, SemanticOverlapCandidateDb.subject_b_id,
+        ).offset(offset).limit(limit).all())
+        # Only the views of the measures on this page are indexed
+        index = self._measure_index(page)
         cached = _CachedReadable(readable)
         last = (self._db.query(SemanticOverlapRunDb)
                 .order_by(SemanticOverlapRunDb.created_at.desc()).first())
@@ -275,7 +278,7 @@ class SemanticOverlapManager:
 
     def get_candidate(self, candidate_id: UUID, readable: Readable) -> CandidateRead:
         row = self._candidate(candidate_id)
-        return self._to_read(row, self._measure_index(), _CachedReadable(readable))
+        return self._to_read(row, self._measure_index([row]), _CachedReadable(readable))
 
     def _candidate(self, candidate_id: Any) -> SemanticOverlapCandidateDb:
         try:
@@ -295,8 +298,19 @@ class SemanticOverlapManager:
             return None
         return metric_view_entity_id('.'.join(parts))
 
-    def _measure_index(self) -> Dict[str, _Measure]:
-        return {m.entity_id.lower(): m for m in MetricViewConsistencyManager(self._db)._index()}
+    def _measure_index(
+        self, rows: Optional[List[SemanticOverlapCandidateDb]] = None,
+        subject_ids: Optional[List[str]] = None,
+    ) -> Dict[str, _Measure]:
+        """The measures by lower-case entity id: of the views the ``rows`` or ``subject_ids``
+        name, or of every stored view when neither is given."""
+        views = None
+        if rows is not None or subject_ids is not None:
+            ids = list(subject_ids or []) + [
+                i for r in rows or [] for i in (r.subject_a_id, r.subject_b_id)]
+            views = {'.'.join(i.split('.')[:3]) for i in ids}
+        return {m.entity_id.lower(): m
+                for m in MetricViewConsistencyManager(self._db)._index(views)}
 
     def _side(
         self, entity_id: str, fingerprint: Optional[str], index: Dict[str, _Measure],
@@ -352,7 +366,7 @@ class SemanticOverlapManager:
             self._db.commit()
             self._after_commit()
             self._db.refresh(row)
-        return self._to_read(row, self._measure_index(), _CachedReadable(readable))
+        return self._to_read(row, self._measure_index([row]), _CachedReadable(readable))
 
     def decide_batch(
         self, request: BatchDecisionRequest, decided_by: Optional[str], readable: Readable,
@@ -461,7 +475,7 @@ class SemanticOverlapManager:
             )
         if row.decision_action == 'deprecate':
             subject = (row.signals or {}).get('deprecated_subject')
-            measure = self._measure_index().get(subject) if subject else None
+            measure = self._measure_index(subject_ids=[subject]).get(subject) if subject else None
             return measure is not None and measure.deprecated
         return False
 
@@ -476,12 +490,12 @@ class SemanticOverlapManager:
 
     def _display_ids(self, row: SemanticOverlapCandidateDb) -> List[str]:
         """The measures' ids with their stored case (the candidate keeps them lowercased)."""
-        index = self._measure_index()
+        index = self._measure_index([row])
         return [index[i].entity_id if i in index else i
                 for i in (row.subject_a_id, row.subject_b_id)]
 
     def _deprecate(self, subject_id: str, user: Optional[str]) -> str:
-        m = self._measure_index().get(subject_id)
+        m = self._measure_index(subject_ids=[subject_id]).get(subject_id)
         if m is None or m.asset_id is None:
             raise DecisionNotAllowedError(
                 'The metric view asset of this measure is not known.', entityId=subject_id)

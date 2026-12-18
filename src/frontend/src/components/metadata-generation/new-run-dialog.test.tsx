@@ -180,7 +180,7 @@ describe('NewRunDialog', () => {
   });
 
   it('encodes catalog and schema names from the node data, not by splitting the id', async () => {
-    const children: Record<string, unknown[]> = {
+    const children: Record<string, unknown> = {
       '/api/catalogs': [{ id: 'sales eu', name: 'sales eu', type: 'catalog', hasChildren: true }],
       '/api/catalogs/sales%20eu/schemas': [{ id: 'sales eu.raw.v2', name: 'raw.v2', type: 'schema', hasChildren: true }],
       '/api/metadata-generation/settings': SETTINGS,

@@ -40,7 +40,7 @@ Stewards start a **Generation Run** over a selection of UC catalogs, schemas or 
 - Data sampling (`allow_data`) is off by default. A per-run toggle is only offered when an admin setting permits it; it sends sample rows and column min/max values.
 - Even without sampling, dbxmetagen sends aggregate column statistics (null and distinct counts, value lengths), tags and constraints to the LLM. An admin setting (on by default) can turn these off (dbxmetagen `add_metadata`).
 - Serving endpoint: the app's `LLM_ENDPOINT` plus an admin allow-list; a run can pick only those.
-- Limits (admin-configurable): 500 tables per run (checked at start against what the app SP can list, and again by the job), 1 active run per user. The job's `max_concurrent_runs: 3` is part of its definition.
+- Limits (admin-configurable): up to 199 tables per run (what fits the job parameter, see the decision record; checked at start against the tables the caller can read, and again by the job), 1 active run per user. The job's `max_concurrent_runs: 3`, with queueing, is part of its definition.
 - The admin settings are stored in `app_settings` (`METADATA_GENERATION_SETTINGS`) and edited from the runs page by feature admins.
 - Token usage is not recorded: dbxmetagen only logs it through its MLflow benchmarking, which the job turns off.
 
@@ -69,7 +69,7 @@ Stewards start a **Generation Run** over a selection of UC catalogs, schemas or 
 - `metagen_suggestions`: run, kind, object type, FQN, column, base/proposed/edited text, status (`pending | accepted | rejected | applied | conflict | not_applicable | superseded`), review back-pointers, applied by/at, before/after.
 
 **Permissions** — new feature `metadata-generation` (BUILD group):
-- Read-only: view runs.
+- Read-only: view their own runs and those runs' suggestions (v1.2; a feature admin sees every run). Showing other users' runs, with each viewer's suggestions filtered by their own UC access, is planned for v1.3.
 - Read/Write: start runs and submit for review.
 - Admin: settings, force-apply, delete any run.
 

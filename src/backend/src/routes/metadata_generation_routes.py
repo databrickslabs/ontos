@@ -226,7 +226,7 @@ async def list_runs(
 ):
     manager = _get_manager(request)
     is_admin = await is_user_feature_admin(current_user.email, current_user.groups, FEATURE_ID, request)
-    runs = manager.list_runs(db, None if is_admin else _user_id(current_user), limit=limit)
+    runs = await run_in_threadpool(manager.list_runs, db, None if is_admin else _user_id(current_user), limit=limit)
     return RunListResponse(runs=[_to_summary(r) for r in runs])
 
 
@@ -286,10 +286,11 @@ async def list_suggestions(
     manager = _get_manager(request)
     run = await _get_visible_run(request, db, current_user, manager, run_id)
     status_value = status_filter.value if status_filter else None
-    rows = manager.list_suggestions(db, run.id, status=status_value, limit=limit, skip=skip)
+    rows = await run_in_threadpool(manager.list_suggestions, db, run.id, status=status_value, limit=limit, skip=skip)
+    total = await run_in_threadpool(manager.count_suggestions, db, run.id, status=status_value)
     return SuggestionListResponse(
         suggestions=[DescriptionSuggestion.model_validate(r) for r in rows],
-        total=manager.count_suggestions(db, run.id, status=status_value),
+        total=total,
     )
 
 
@@ -350,7 +351,7 @@ async def delete_run(
     run = await _get_visible_run(request, db, current_user, manager, run_id)
     success = False
     try:
-        manager.delete_run(db, run)
+        await run_in_threadpool(manager.delete_run, db, run)
         success = True
         # Its rows in the metagen_results Delta table go after the response
         background_tasks.add_task(manager.purge_results, run_id)

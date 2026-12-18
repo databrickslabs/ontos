@@ -83,14 +83,16 @@ RESULTS_PAGE_SIZE = 2000
 DEFAULT_MODEL = "databricks-claude-sonnet-4-6"
 # app_settings key of the admin settings (MetadataGenerationSettings as JSON)
 SETTINGS_KEY = "METADATA_GENERATION_SETTINGS"
-# Schemas the job skips when expanding a catalog
-SKIP_SCHEMAS = {"information_schema"}
-# Default of how many tables the caller's selection is listed up to (the admin
-# setting max_tables_per_run decides per run)
-MAX_TABLES_PER_RUN = 500
-# The job gets the run's tables by name in one job parameter; kept well below the
-# Jobs API's parameter size limits
+# The job gets the run's tables as a JSON array in one job parameter; kept well
+# below the Jobs API's parameter size limits
 MAX_TABLE_NAMES_CHARS = 10_000
+# The longest realistic table name: three 15-character parts and two dots
+REALISTIC_TABLE_NAME_CHARS = 47
+# Tables one run may cover: as many such names as fit the parameter. Each takes
+# its length plus 3 (quotes and a comma) and the array 2 brackets less one comma:
+# (10,000 - 1) // 50 = 199. Longer names may hit MAX_TABLE_NAMES_CHARS first,
+# refused with its own code.
+MAX_TABLES_PER_RUN = (MAX_TABLE_NAMES_CHARS - 1) // (REALISTIC_TABLE_NAME_CHARS + 3)
 # An ingest claim older than this is treated as abandoned (e.g. the app restarted)
 STALE_INGEST_CLAIM = timedelta(minutes=15)
 # Loading a successful job's results is retried this often before the run fails
@@ -464,10 +466,11 @@ class MetadataGenerationManager:
         if not raw:
             return MetadataGenerationSettings()
         try:
-            return MetadataGenerationSettings.model_validate(json.loads(raw))
+            settings = MetadataGenerationSettings.model_validate(json.loads(raw))
         except Exception:
             logger.warning("Invalid %s in app settings; using the defaults", SETTINGS_KEY, exc_info=True)
             return MetadataGenerationSettings()
+        return settings
 
     def update_feature_settings(
         self, db: Session, settings: MetadataGenerationSettings
@@ -527,12 +530,10 @@ class MetadataGenerationManager:
         if request.allow_data and not settings.allow_data_sampling:
             raise ValueError("Sending sample data to the LLM is turned off for Metadata Generation")
 
-        self._check_no_overlapping_run(db, active, table_names, user_id=user_id)
-        self._check_table_limit(table_names, settings.max_tables_per_run)
-
         from src.repositories.workflow_installations_repository import workflow_installation_repo
         installation = workflow_installation_repo.get_by_workflow_id(db=db, workflow_id=WORKFLOW_ID)
-        if not installation:
+        # A pending or failed install has no job to run yet
+        if not installation or installation.status != "installed":
             raise JobNotEnabledError(
                 "The Metadata Generation background job is not enabled. "
                 "Ask an administrator to enable it under Settings > Jobs."
@@ -543,12 +544,20 @@ class MetadataGenerationManager:
         if request.auto_submit and request.reviewer_email and request.reviewer_email.lower() == user_id.lower():
             raise ValueError("You can't review your own Generation Run; pick another reviewer")
 
+        # The caller's UC access is checked first, so a refusal over another run
+        # never tells them about an object they can't read
         readable = readable_tables(user_workspace_client, selection, limit=settings.max_tables_per_run)
         if not readable:
             raise NoReadableTablesError("The selection holds no table you can read in Unity Catalog.")
-        job_table_names = ",".join(readable)
+        # A JSON array of catalog.schema.table names: UC names may hold commas, so a
+        # joined string could be split into other (1- or 2-part) names by the job
+        job_table_names = json.dumps(readable, separators=(",", ":"))
         if len(job_table_names) > MAX_TABLE_NAMES_CHARS:
-            raise SelectionTooLargeError("The selection names too many tables for one run. Pick fewer schemas or tables.")
+            raise SelectionTooLargeError(
+                "The selection names too many tables for one run. Pick fewer schemas or tables.",
+                limit=MAX_TABLE_NAMES_CHARS,
+            )
+        self._check_no_overlapping_run(db, active, table_names, user_id=user_id)
 
         sample_size = settings.sample_size if request.allow_data else 0
         options = {
@@ -752,51 +761,6 @@ class MetadataGenerationManager:
                 "turn it off and on again under Settings > Jobs."
             )
 
-    def _check_table_limit(self, table_names: List[str], limit: int) -> None:
-        """Reject a selection that covers more than ``limit`` tables.
-
-        Counts what the app's service principal (which the job runs as) can
-        list, stopping as soon as the limit is passed. If UC can't be listed
-        the job enforces the limit itself.
-        """
-        try:
-            count = self._count_tables(self._workspace(), table_names, stop_after=limit)
-        except Exception:
-            logger.warning("Failed to count the tables of a Generation Run selection", exc_info=True)
-            return
-        if count > limit:
-            raise ValueError(
-                f"The selection covers more than {limit} tables. "
-                "Pick fewer schemas or tables, or ask an administrator to raise the limit."
-            )
-
-    @staticmethod
-    def _count_tables(ws: Any, table_names: List[str], *, stop_after: int) -> int:
-        seen: set = set()
-        schemas: List[Tuple[str, str]] = []
-        for name in table_names:
-            parts = name.split(".")
-            if len(parts) == 3:
-                seen.add(name.lower())
-            elif len(parts) == 2:
-                schemas.append((parts[0], parts[1]))
-            elif len(parts) == 1:
-                schemas.extend(
-                    (parts[0], schema.name)
-                    for schema in ws.schemas.list(catalog_name=parts[0])
-                    if schema.name and schema.name.lower() not in SKIP_SCHEMAS
-                )
-            # Any other name is no UC object (the job skips it): not a whole catalog
-        for catalog, schema in schemas:
-            if len(seen) > stop_after:
-                break
-            # Only these two arguments: the app's CachingWorkspaceClient wraps tables.list
-            for table in ws.tables.list(catalog_name=catalog, schema_name=schema):
-                seen.add(f"{catalog}.{schema}.{table.name}".lower())
-                if len(seen) > stop_after:
-                    break
-        return len(seen)
-
     def cancel_run(self, db: Session, run: MetadataGenerationRunDb) -> MetadataGenerationRunDb:
         """Cancel an active run.
 
@@ -805,6 +769,7 @@ class MetadataGenerationManager:
         cancelled with its suggestions in place.
         """
         self._check_cancellable(run)
+        self._check_not_generated(run)
         if run.job_run_id and self._jobs:
             try:
                 self._jobs.cancel_run(int(run.job_run_id))
@@ -820,6 +785,10 @@ class MetadataGenerationManager:
                     # Too late to cancel: the descriptions are generated, and the next
                     # refresh loads them
                     raise RunIngestingError("The job has finished and its results are being loaded") from e
+            else:
+                # The job may have succeeded between the check and the cancel, which
+                # the Jobs API then accepts: its descriptions are loaded, not dropped
+                self._check_not_generated(run)
         cancelled = (
             db.query(MetadataGenerationRunDb)
             .filter(
@@ -844,6 +813,23 @@ class MetadataGenerationManager:
         if cancelled != 1:
             self._check_cancellable(run)
         return run
+
+    def _check_not_generated(self, run: MetadataGenerationRunDb) -> None:
+        """Refuse to cancel a run whose job already succeeded, before any Jobs API cancel.
+
+        The Jobs API may accept a cancel of a finished job, and the run would then be
+        marked cancelled with its generated descriptions discarded. A run with a
+        failed ingest attempt (``ingest_attempts > 0``) is past its job too.
+        """
+        if (run.ingest_attempts or 0) > 0:
+            raise RunIngestingError("The job has finished and its results are being loaded")
+        status = self._job_status(run)
+        if (
+            status
+            and status.get("life_cycle_state") in _TERMINAL_LIFE_CYCLE_STATES
+            and status.get("result_state") == "SUCCESS"
+        ):
+            raise RunIngestingError("The job has finished and its results are being loaded")
 
     @staticmethod
     def _check_cancellable(run: MetadataGenerationRunDb) -> None:
@@ -937,6 +923,12 @@ class MetadataGenerationManager:
         if run.status_unavailable_since is not None:
             run.status_unavailable_since = None
             db.commit()
+        if status.get("life_cycle_state") == "QUEUED":
+            # Waiting in the job queue (max_concurrent_runs reached): the job hasn't
+            # started, so the give-up clock (JOB_STATUS_GIVE_UP) starts later
+            run.started_at = _now()
+            db.commit()
+            return run
         if status.get("life_cycle_state") in _TERMINAL_LIFE_CYCLE_STATES:
             # SKIPPED / INTERNAL_ERROR runs have no result state
             result_state = status.get("result_state") or status.get("life_cycle_state")

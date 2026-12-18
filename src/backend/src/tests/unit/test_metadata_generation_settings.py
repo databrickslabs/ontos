@@ -211,43 +211,18 @@ def test_active_run_limit_comes_from_the_settings(db_session, installation):
         manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request("main.c"))
 
 
-def test_table_limit_counts_schemas_catalogs_and_tables(db_session, installation):
-    ws = _uc(
-        schemas={"main": ["sales", "hr", "information_schema"]},
-        tables={"main.sales": ["orders", "customers"], "main.hr": ["people"], "main.information_schema": ["t1", "t2"]},
-    )
-    manager = _manager(ws=ws)
-    # information_schema is skipped and a table inside a picked schema counts once
-    assert manager._count_tables(ws, ["main", "main.sales.orders"], stop_after=100) == 3
-    assert manager._count_tables(ws, ["main.sales", "main.sales.orders", "x.y.z"], stop_after=100) == 3
-    # A name of 4+ parts is no UC object: not counted, and not read as its catalog
-    assert manager._count_tables(ws, ["main.sales.orders.extra"], stop_after=100) == 0
-
-    _save(db_session, max_tables_per_run=3)
-    selection = [SelectionItem(type="catalog", fqn="main"), SelectionItem(type="table", fqn="main.sales.orders")]
-    run = manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=StartRunRequest(selection=selection))
-    assert run.status == "running"
-    with pytest.raises(ValueError, match="more than 2 tables"):
-        manager._check_table_limit(["main"], 2)
-
-
-def test_table_limit_rejects_before_creating_a_run(db_session, installation):
-    ws = _uc(tables={"main.sales": ["a", "b", "c"]})
+def test_table_limit_counts_the_tables_the_caller_can_read_and_refuses_before_creating_a_run(db_session, installation):
     _save(db_session, max_tables_per_run=2)
+    caller = MagicMock()
+    caller.tables.list.side_effect = lambda catalog_name, schema_name: [SimpleNamespace(name=t) for t in ("a", "b", "c")]
     jobs = _jobs()
-    manager = _manager(ws=ws, jobs=jobs)
-    with pytest.raises(ValueError, match="more than 2 tables"):
-        manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request())
+    manager = _manager(jobs=jobs)
+    with pytest.raises(ValueError) as exc_info:
+        manager.start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=_request())
+    assert getattr(exc_info.value, "code", None) == "metadata_generation_too_many_tables"
+    assert exc_info.value.params == {"limit": 2}
     jobs.run_job.assert_not_called()
     assert manager.list_runs(db_session, "a@x.com") == []
-
-
-def test_table_limit_leaves_it_to_the_job_when_uc_cant_be_listed(db_session, installation):
-    ws = _uc()
-    ws.tables.list.side_effect = RuntimeError("UC down")
-    _save(db_session, max_tables_per_run=2)
-    run = _manager(ws=ws).start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request())
-    assert run.status == "running"
 
 
 def test_start_run_refuses_a_job_installed_from_an_older_definition(db_session, installation):

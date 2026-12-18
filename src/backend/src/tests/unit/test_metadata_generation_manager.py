@@ -208,7 +208,7 @@ def test_start_run_launches_job_with_app_schema_and_default_model(db_session, in
     params = jobs.run_job.call_args.kwargs["job_parameters"]
     assert params["ontos_run_id"] == run.id
     # Exactly the caller's tables, not the schema the app's service principal would expand
-    assert params["table_names"] == "main.sales.order,main.sales.orders"
+    assert params["table_names"] == '["main.sales.order","main.sales.orders"]'
     assert params["output_catalog"] == "app_ontos"
     assert params["comment_style"] == "concise"
     assert params["allow_data"] == "false"
@@ -1328,7 +1328,7 @@ def test_the_job_gets_only_the_callers_tables(db_session, installation):
 
     manager.start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=_request())
 
-    assert jobs.run_job.call_args.kwargs["job_parameters"]["table_names"] == "main.sales.orders"
+    assert jobs.run_job.call_args.kwargs["job_parameters"]["table_names"] == '["main.sales.orders"]'
 
 
 def test_listing_stops_and_refuses_past_the_table_limit(db_session, installation, monkeypatch):
@@ -1346,7 +1346,6 @@ def test_listing_stops_and_refuses_past_the_table_limit(db_session, installation
 
     manager = _manager(jobs=jobs)
     monkeypatch.setattr(manager, "get_feature_settings", lambda db: MetadataGenerationSettings(max_tables_per_run=3))
-    monkeypatch.setattr(manager, "_check_table_limit", lambda names, limit: None)  # the app SP's count
     with pytest.raises(ValueError) as exc_info:
         manager.start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=big)
 
@@ -1521,3 +1520,164 @@ def test_supersession_compares_object_names_case_insensitively(db_session, insta
 
     old_sug = db_session.query(DescriptionSuggestionDb).filter_by(run_id=older.id).one()
     assert old_sug.status == SuggestionStatus.SUPERSEDED.value
+
+
+# --- #1222 review (2026-12-17) -------------------------------------------------
+
+def test_the_job_gets_the_tables_as_a_json_array_and_a_comma_stays_in_its_name(db_session, installation):
+    import json
+
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    # UC allows commas in names: `x,hr` must not become `main.sales.x` plus a catalog `hr`
+    caller = FakeUserUC(["main.sales.x,hr", "main.sales.orders"])
+
+    run = manager.start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=_request())
+
+    names = json.loads(jobs.run_job.call_args.kwargs["job_parameters"]["table_names"])
+    assert names == ["main.sales.orders", "main.sales.x,hr"]
+    assert all(name.count(".") == 2 for name in names)
+    assert sorted(run.readable_tables) == ["main.sales.orders", "main.sales.x,hr"]
+
+
+def test_the_json_table_list_is_held_to_the_parameter_cap(db_session, installation, monkeypatch):
+    import json
+    import src.controller.metadata_generation_manager as mgm
+
+    caller = FakeUserUC(["main.sales.orders"])
+    # The comma-joined form would fit; the JSON array (quotes, brackets) doesn't
+    monkeypatch.setattr(mgm, "MAX_TABLE_NAMES_CHARS", len(json.dumps(["main.sales.orders"])) - 1)
+    jobs = _jobs()
+
+    with pytest.raises(ValueError) as exc_info:
+        _manager(jobs=jobs).start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=_request())
+
+    assert _code(exc_info.value) == "metadata_generation_selection_too_large"
+    assert exc_info.value.params == {"limit": mgm.MAX_TABLE_NAMES_CHARS}
+    jobs.run_job.assert_not_called()
+
+
+def test_an_unreadable_object_is_refused_before_the_overlap_check(db_session, installation):
+    # a's run covers main.sales; b can't read main.sales.payroll and must not learn a run covers it
+    manager = _manager()
+    manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    payroll = StartRunRequest(selection=[SelectionItem(type="table", fqn="main.sales.payroll")])
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.start_run(db_session, user_workspace_client=USER_UC, user_id="b@x.com", request=payroll)
+
+    assert _code(exc_info.value) == "metadata_generation_object_not_accessible"
+
+
+def test_cancel_after_the_job_succeeded_is_refused_without_calling_the_jobs_api(db_session, installation):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    jobs.get_job_status.return_value = {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS"}
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.cancel_run(db_session, run)
+
+    assert _code(exc_info.value) == "metadata_generation_run_ingesting"
+    jobs.cancel_run.assert_not_called()
+    assert run.status == "running"
+
+
+def test_cancel_of_a_run_backing_off_its_ingest_is_refused(db_session, installation):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    run.ingest_attempts = 1  # the job succeeded; the first load failed and is retried later
+    db_session.commit()
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.cancel_run(db_session, run)
+
+    assert _code(exc_info.value) == "metadata_generation_run_ingesting"
+    jobs.cancel_run.assert_not_called()
+    jobs.get_job_status.assert_not_called()
+
+
+def test_cancel_of_a_running_job_still_cancels_it(db_session, installation):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    jobs.get_job_status.return_value = {"life_cycle_state": "RUNNING", "result_state": None}
+
+    manager.cancel_run(db_session, run)
+
+    jobs.cancel_run.assert_called_once_with(111)
+    assert run.status == "cancelled"
+
+
+# --- #1222 Isaac review (2026-12-18) -------------------------------------------
+
+def test_an_installation_that_is_not_installed_is_refused_as_not_enabled(db_session, installation):
+    installation.status = "pending"
+    db_session.flush()
+    jobs = _jobs()
+
+    with pytest.raises(JobNotEnabledError):
+        _manager(jobs=jobs).start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+
+    jobs.run_job.assert_not_called()
+
+
+def test_the_table_limit_fits_the_parameter_cap():
+    import json
+    import src.controller.metadata_generation_manager as mgm
+
+    longest = "c" * 15 + "." + "s" * 15 + "." + "t" * 15  # the longest realistic name, 47 characters
+    assert len(longest) == mgm.REALISTIC_TABLE_NAME_CHARS == 47
+    assert mgm.MAX_TABLES_PER_RUN == 199
+    fits = json.dumps([longest] * mgm.MAX_TABLES_PER_RUN, separators=(",", ":"))
+    assert len(fits) <= mgm.MAX_TABLE_NAMES_CHARS
+    assert len(json.dumps([longest] * (mgm.MAX_TABLES_PER_RUN + 1), separators=(",", ":"))) > mgm.MAX_TABLE_NAMES_CHARS
+
+
+def test_a_job_that_succeeds_while_its_cancel_is_sent_is_not_marked_cancelled(db_session, installation):
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    # Running when checked; finished successfully by the time the (accepted) cancel lands
+    jobs.get_job_status.side_effect = [
+        {"life_cycle_state": "RUNNING", "result_state": None},
+        {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS"},
+    ]
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.cancel_run(db_session, run)
+
+    assert _code(exc_info.value) == "metadata_generation_run_ingesting"
+    jobs.cancel_run.assert_called_once_with(111)
+    assert run.status == "running"
+
+
+def test_time_in_the_job_queue_does_not_count_towards_giving_up(db_session, installation):
+    from datetime import datetime, timedelta, timezone
+    from src.db_models.metadata_generation import MetadataGenerationRunDb
+
+    jobs = _jobs()
+    manager = _manager(jobs=jobs)
+    run = manager.start_run(db_session, user_workspace_client=USER_UC, user_id="a@x.com", request=_request())
+    long_ago = datetime.now(timezone.utc) - timedelta(hours=5)
+    db_session.query(MetadataGenerationRunDb).filter_by(id=run.id).update(
+        {"started_at": long_ago, "created_at": long_ago}, synchronize_session=False,
+    )
+    db_session.commit()
+    db_session.refresh(run)
+    # The job waited in the queue (max_concurrent_runs reached) until now
+    jobs.get_job_status.return_value = {"life_cycle_state": "QUEUED", "result_state": None}
+    manager.refresh_run(db_session, run)
+    # Then status reads fail for a sustained while
+    jobs.get_job_status.return_value = None
+    manager.refresh_run(db_session, run)
+    db_session.query(MetadataGenerationRunDb).filter_by(id=run.id).update(
+        {"status_unavailable_since": datetime.now(timezone.utc) - timedelta(hours=1)}, synchronize_session=False,
+    )
+    db_session.commit()
+    db_session.refresh(run)
+
+    manager.refresh_run(db_session, run)
+
+    assert run.status == "running"

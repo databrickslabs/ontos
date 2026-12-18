@@ -5,7 +5,7 @@ objects; its output is ingested as Description Suggestions which go through
 Asset Review before being applied to UC (PRD #1184).
 
 Revision ID: b8_metadata_generation
-Revises: t4_gate_open_run_unique
+Revises: v81_drop_retired_entitlements
 Create Date: 2026-10-23 10:00:00.000000
 
 """
@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import JSON
 
 
 revision: str = 'b8_metadata_generation'
-down_revision: Union[str, None] = 't4_gate_open_run_unique'
+down_revision: Union[str, None] = 'v81_drop_retired_entitlements'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

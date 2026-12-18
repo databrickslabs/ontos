@@ -58,7 +58,7 @@ def test_every_governed_table_maps_the_column():
 
 
 def test_upgrade_adds_the_column_to_every_governed_table_and_downgrade_removes_it(tmp_path, migration):
-    assert migration.down_revision == 'v81_drop_retired_entitlements'
+    assert migration.down_revision == 'b8_metadata_generation'
     engine = create_engine(f"sqlite:///{tmp_path / 'v9.db'}")
     with engine.begin() as conn:
         _predecessor(conn)

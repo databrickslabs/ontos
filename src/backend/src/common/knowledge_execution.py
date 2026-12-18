@@ -260,7 +260,9 @@ def _validate(db, row, revision, client):
     )
     from src.common.knowledge_updates import bind_reviewed_update, update_review_evidence
 
-    fresh = bind_reviewed_update(db, row, fresh, operation=config.operation)
+    fresh = bind_reviewed_update(
+        db, row, fresh, operation=config.operation, existing_revision=revision
+    )
     _check_frozen_targets(stored, fresh.get("target_identities"), fresh["links"])
     if _canonical_plan(stored) != _canonical_plan(fresh):
         raise ExecutionRefused("publication_sources_changed")

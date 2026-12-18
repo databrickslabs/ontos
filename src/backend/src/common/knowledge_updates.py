@@ -77,17 +77,57 @@ def update_review_evidence(actor: str, plan: dict) -> dict:
     }
 
 
-def bind_reviewed_update(db, row, plan: dict, *, operation="create_or_update") -> dict:
+def bind_reviewed_update(
+    db, row, plan: dict, *, operation="create_or_update", existing_revision=None
+) -> dict:
     """Return a new deterministic plan with exact owned old/new field review.
 
     An ongoing original-create retry retains its original plan/hash. A succeeded
     Page always represents a new update intent, even for identical content.
+    Only validation of an explicit current committed revision may reuse its
+    frozen review envelope; fresh source/configuration/target projections remain
+    untouched and must still compare equal in the executor.
     """
     result = deepcopy(plan)
     if row is None or not row.remote_name or operation != "create_or_update":
         return result
     revisions = _revisions(db, row)
     current = next((r for r in revisions if r.revision == row.current_revision), None)
+    if (
+        existing_revision is not None
+        and current is not None
+        and existing_revision.id == current.id
+        and existing_revision.publication_id == row.id
+        and existing_revision.revision == row.current_revision
+        and (current.plan or {}).get("config_hash") == result.get("config_hash")
+    ):
+        frozen = current.plan or {}
+        update = frozen.get("remote_update")
+        if isinstance(update, dict) and update.get("remote_name") == row.remote_name:
+            # Baseline advancement after an observed write cannot rewrite the
+            # already confirmed revision used by its artifacts or recovery.
+            # Never restore frozen page/source/configuration/target values.
+            result["remote_update"] = deepcopy(update)
+            result["issues"] = [
+                issue for issue in result.get("issues", []) if issue["code"] not in UPDATE_ISSUES
+            ] + [
+                deepcopy(issue)
+                for issue in frozen.get("issues", [])
+                if issue["code"] in UPDATE_ISSUES
+            ]
+            result["plan_hash"] = canonical_hash(
+                {key: value for key, value in result.items() if key != "plan_hash"}
+            )
+            return result
+        page_checkpoint = (current.checkpoint or {}).get("page")
+        if isinstance(page_checkpoint, dict):
+            checkpoint_name = page_checkpoint.get("name") or (
+                page_checkpoint.get("page") or {}
+            ).get("name")
+            if not update and checkpoint_name == row.remote_name:
+                # A verified checkpoint binds the original create identity even
+                # once its direct mode completed and artifacts remain readable.
+                return result
     if (
         current is not None
         and row.status in ("queued", "running", "failed", "partial")

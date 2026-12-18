@@ -86,7 +86,7 @@ def test_invalid_resource_never_sent(remote, name):
     remote.client.api_client.do.assert_not_called()
 
 
-@pytest.mark.parametrize('token', ['', str(uuid4()).replace('-', ''), '00000000-0000-1000-8000-000000000000'])
+@pytest.mark.parametrize('token', ['', PAGE.removeprefix('pages/').replace('-', ''), '00000000-0000-1000-8000-000000000000'])
 def test_create_requires_persisted_uuid4(remote, token):
     with pytest.raises(ValueError):
         remote.create_page(dict(domain=DOMAIN, display_name='Revenue'), token)
@@ -393,7 +393,7 @@ def test_destructive_plan_requires_explicit_scope_even_for_adopted_identity():
 
 @pytest.mark.parametrize('other_parent', [
     PARENT.replace('RELATED_ASSETS', 'SOURCE'),
-    PARENT.replace(PAGE, 'pages/' + str(uuid4())),
+    PARENT.replace(PAGE, 'pages/3f2b8c1e-7a4d-4e6b-9c2f-1d5e8a7b6c92'),
 ])
 def test_reconciliation_never_crosses_page_or_category(other_parent):
     adopted = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')

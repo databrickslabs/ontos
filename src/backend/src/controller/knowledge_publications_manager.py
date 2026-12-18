@@ -44,6 +44,7 @@ class KnowledgePublicationsManager:
             "plan": revision.plan,
             "remote_name": row.remote_name,
             "error_code": revision.error_code,
+            "checkpoint": revision.checkpoint,
             "run_id": revision.run_id,
             "workflow_execution_ids": revision.workflow_execution_ids,
         }
@@ -165,7 +166,17 @@ class KnowledgePublicationsManager:
         revision = repo.revision(self.db, row)
         return three_way_diff(row.baseline or {}, revision.plan["page"], remote)
 
-    def resolve(self, publication_id: str, field: str, action: str, remote: dict, sources):
+    def resolve(
+        self,
+        publication_id: str,
+        field: str,
+        action: str,
+        remote: dict,
+        sources,
+        *,
+        target_source=None,
+        target_field=None,
+    ):
         row = self.get(publication_id, lock=True)
         if row.status in ("queued", "running"):
             raise PublicationError("publication_busy", "Wait for the current execution to finish")
@@ -175,10 +186,28 @@ class KnowledgePublicationsManager:
             raise PublicationError("remote_field_missing", "The remote field no longer exists")
         from src.models.knowledge_publications import FieldRule
 
-        if action in ("adopt", "keep_external"):
-            # Adoption intentionally targets a publication override. Source-entity
-            # changes require that entity's normal versioned update path.
+        if action == "keep_external":
             config.fields[field] = FieldRule(value=remote[field])
+        elif action == "adopt":
+            from src.common.knowledge_adoption import AdoptionTarget
+            from src.models.knowledge_publications import AdoptionMapping
+
+            if target_source is None or target_field is None:
+                raise PublicationError(
+                    "adoption_target_required", "Choose an explicit source field for adoption", 422
+                )
+            target = AdoptionTarget(source=target_source, field=target_field)
+            if target.source not in config.sources:
+                raise PublicationError(
+                    "adoption_target_invalid", "Select a contributing source", 422
+                )
+            payload = config.model_dump(mode="json")
+            payload["operation"] = "adopt"
+            payload["adoption_target"] = AdoptionMapping(
+                source=target.source, field=target.field, remote_field=field
+            ).model_dump(mode="json")
+            payload["fields"][field] = FieldRule(value=remote[field]).model_dump(mode="json")
+            config = PublicationConfig.model_validate(payload)
         elif action != "restore":
             raise PublicationError("resolution_invalid", "Choose a supported resolution", 422)
         row.current_revision += 1

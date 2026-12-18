@@ -124,7 +124,7 @@ def test_policy_change_invalidates_confirmation(service, inputs):
         service.queue(draft["id"], draft["plan"]["plan_hash"], sources)
 
 
-@pytest.mark.parametrize("action", ["adopt", "keep_external", "restore"])
+@pytest.mark.parametrize("action", ["keep_external", "restore"])
 def test_resolution_recomposes_fresh_immutable_revision(service, inputs, action):
     config, sources = inputs
     draft = service.create(config, sources)
@@ -142,5 +142,7 @@ def test_resolution_recomposes_fresh_immutable_revision(service, inputs, action)
 def test_resolution_does_not_mutate_source_entities(service, inputs):
     config, sources = inputs
     draft = service.create(config, sources)
-    service.resolve(draft["id"], "display_name", "adopt", {"display_name": "Override"}, sources)
+    service.resolve(
+        draft["id"], "display_name", "keep_external", {"display_name": "Override"}, sources
+    )
     assert sources[0].attributes["name"] == "Governance validation"

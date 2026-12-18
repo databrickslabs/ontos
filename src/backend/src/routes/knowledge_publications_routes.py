@@ -1,6 +1,7 @@
 """Authenticated publication planning and durable confirmation endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from src.common.authorization import PermissionChecker
@@ -10,6 +11,7 @@ from src.common.dependencies import CurrentUserDep
 from src.common.features import FeatureAccessLevel
 from src.common.knowledge_composer import compose
 from src.common.knowledge_proposals import suggest_configuration
+from src.common.knowledge_settings import publication_settings
 from src.common.knowledge_sources import compose_authorized_sources, load_source, search_sources
 from src.common.logging import get_logger
 from src.controller.knowledge_publications_manager import (
@@ -42,8 +44,14 @@ async def snapshots(request, db, user, config):
 
 async def resolved_plan(request, db, user, config, data):
     if config.relation_rules:
-        return await compose_authorized_sources(request, db, user, config)
-    return compose(config, data)
+        plan = await compose_authorized_sources(request, db, user, config)
+    else:
+        plan = compose(config, data)
+    if plan["links"]:
+        from src.common.knowledge_targets import validate_targets
+
+        validate_targets(request, user, plan["links"], config.destination.account_id)
+    return plan
 
 
 def raise_publication(exc):
@@ -61,8 +69,8 @@ async def sources(
 
 
 @router.get("/capabilities")
-def capabilities(request: Request, user: CurrentUserDep):
-    settings = get_settings()
+def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(get_db)):
+    settings = publication_settings(db, base=get_settings())
     enabled = settings.KNOWLEDGE_PUBLISHING_ENABLED
 
     def available(ok, reason):
@@ -134,16 +142,31 @@ async def create(
 
 
 @router.get("/publications")
-def publications(user: CurrentUserDep, db: Session = Depends(get_db)):
+async def publications(request: Request, user: CurrentUserDep, db: Session = Depends(get_db)):
     service = manager(db, user)
-    return [service.read(row) for row in repo.list_for_actor(db, user.email)]
+    result = []
+    for row in repo.list_for_actor(db, user.email):
+        config = PublicationConfig.model_validate(repo.revision(db, row).config)
+        try:
+            await snapshots(request, db, user, config)
+        except HTTPException as exc:
+            if exc.status_code in (403, 404, 422):
+                continue
+            raise
+        result.append(service.read(row))
+    return result
 
 
 @router.get("/publications/{publication_id}")
-def publication(publication_id: str, user: CurrentUserDep, db: Session = Depends(get_db)):
+async def publication(
+    publication_id: str, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
+):
     try:
         service = manager(db, user)
-        return service.read(service.get(publication_id))
+        row = service.get(publication_id)
+        config = PublicationConfig.model_validate(repo.revision(db, row).config)
+        await snapshots(request, db, user, config)
+        return service.read(row)
     except PublicationError as exc:
         raise_publication(exc)
 
@@ -179,7 +202,7 @@ async def queue(
         service = manager(db, user)
         row = service.get(publication_id)
         config = PublicationConfig.model_validate(repo.revision(db, row).config)
-        caps = capabilities(request, user)
+        caps = capabilities(request, user, db)
         operation = config.operation
         if not caps["operations"][operation]["available"] or any(
             not caps["delivery_modes"][mode]["available"] for mode in config.delivery_modes
@@ -188,7 +211,7 @@ async def queue(
         jobs = getattr(request.app.state, "jobs_manager", None)
         if jobs is None:
             raise HTTPException(503, "Background Jobs service unavailable")
-        settings = get_settings()
+        settings = publication_settings(db, base=get_settings())
         if (
             config.destination.account_id != settings.KNOWLEDGE_ACCOUNT_ID
             or config.destination.domain not in settings.KNOWLEDGE_ALLOWED_DOMAINS
@@ -236,6 +259,94 @@ def remote_client(request):
     return KnowledgeRemote(get_obo_workspace_client(request))
 
 
+class BatchQueueItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    publication_id: str
+    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class BatchQueue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[BatchQueueItem] = Field(min_length=1, max_length=100)
+
+
+@router.post("/batch/queue")
+async def queue_batch(
+    payload: BatchQueue, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
+):
+    """Validate each confirmed revision; dispatch one explicit list of durable IDs."""
+    import json
+
+    from src.repositories.workflow_installations_repository import workflow_installation_repo
+
+    if len({item.publication_id for item in payload.items}) != len(payload.items):
+        raise HTTPException(422, "Select each publication once")
+    jobs = getattr(request.app.state, "jobs_manager", None)
+    installation = workflow_installation_repo.get_by_workflow_id(
+        db=db, workflow_id="knowledge_page_sync"
+    )
+    if jobs is None or installation is None:
+        raise HTTPException(
+            409, "Install Knowledge Page Sync in Settings > Jobs before queuing a batch"
+        )
+    settings = publication_settings(db, base=get_settings())
+    caps = capabilities(request, user, db)
+    service = manager(db, user)
+    results, dispatch_ids = [], []
+    for item in payload.items:
+        try:
+            with db.begin_nested():
+                row = service.get(item.publication_id, lock=True)
+                config = PublicationConfig.model_validate(repo.revision(db, row).config)
+                if not caps["operations"][config.operation]["available"] or any(
+                    not caps["delivery_modes"][mode]["available"] for mode in config.delivery_modes
+                ):
+                    raise PublicationError(
+                        "capability_unavailable", "Selected publication capability is unavailable"
+                    )
+                if (
+                    config.destination.account_id != settings.KNOWLEDGE_ACCOUNT_ID
+                    or config.destination.domain not in settings.KNOWLEDGE_ALLOWED_DOMAINS
+                ):
+                    raise PublicationError(
+                        "destination_denied", "Destination is outside the configured scope", 403
+                    )
+                if row.remote_name and not settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES:
+                    raise PublicationError(
+                        "concurrency_policy_required",
+                        "Updates require a configured concurrency policy",
+                    )
+                data = await snapshots(request, db, user, config)
+                plan = await resolved_plan(request, db, user, config, data)
+                record = service.queue(row.id, item.plan_hash, data, resolved_plan=plan)
+                if repo.revision(db, row).run_id is None:
+                    dispatch_ids.append(row.id)
+                results.append({"publication_id": row.id, "record": record})
+        except (PublicationError, HTTPException):
+            # No raw policy/entity errors or private source metadata in batch diagnostics.
+            results.append(
+                {
+                    "publication_id": item.publication_id,
+                    "error": "Review this publication, permissions, and current policy before retrying",
+                }
+            )
+    db.commit()
+    run_id = None
+    if dispatch_ids:
+        run_id = str(
+            jobs.run_job(
+                int(installation.job_id),
+                workflow_id="knowledge_page_sync",
+                job_parameters={"publication_ids": json.dumps(dispatch_ids)},
+            )
+        )
+        for publication_id in dispatch_ids:
+            row = service.get(publication_id, lock=True)
+            repo.revision(db, row).run_id = run_id
+        db.commit()
+    return {"items": results, "run_id": run_id}
+
+
 @router.post("/publications/{publication_id}/reconcile")
 def reconcile(
     publication_id: str, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
@@ -265,10 +376,135 @@ async def resolve(
         remote = remote_client(request).get_page(row.remote_name)
         config = PublicationConfig.model_validate(repo.revision(db, row).config)
         data = await snapshots(request, db, user, config)
-        return service.resolve(publication_id, payload.field, payload.action, remote, data)
+        return service.resolve(
+            publication_id,
+            payload.field,
+            payload.action,
+            remote,
+            data,
+            target_source=payload.target_source,
+            target_field=payload.target_field,
+        )
     except PublicationError as exc:
         raise_publication(exc)
 
 
 def register_routes(app):
     app.include_router(router)
+
+
+class ManualAcknowledgment(PublicationQueue):
+    notification_id: str
+
+
+@router.get("/publications/{publication_id}/manifest")
+def manifest(
+    publication_id: str,
+    request: Request,
+    user: CurrentUserDep,
+    plan_hash: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
+    db: Session = Depends(get_db),
+):
+    from src.common.knowledge_execution import export_manifest
+
+    service = manager(db, user)
+    row = service.get(publication_id)
+    config = PublicationConfig.model_validate(repo.revision(db, row).config)
+    import asyncio
+
+    asyncio.run(snapshots(request, db, user, config))
+    return export_manifest(
+        db,
+        publication_id,
+        request.app.state.workspace_client,
+        actor=user.email,
+        plan_hash=plan_hash,
+    )
+
+
+@router.post("/publications/{publication_id}/acknowledge")
+def acknowledge(
+    publication_id: str,
+    payload: ManualAcknowledgment,
+    request: Request,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+):
+    from src.common.knowledge_execution import acknowledge_manual
+
+    service = manager(db, user)
+    row = service.get(publication_id)
+    config = PublicationConfig.model_validate(repo.revision(db, row).config)
+    import asyncio
+
+    asyncio.run(snapshots(request, db, user, config))
+    return acknowledge_manual(
+        db,
+        publication_id,
+        request.app.state.workspace_client,
+        actor=user.email,
+        plan_hash=payload.plan_hash,
+        notification_id=payload.notification_id,
+    )
+
+
+@router.post("/publications/{publication_id}/apply-adoption")
+async def apply_adoption(
+    publication_id: str,
+    payload: PublicationQueue,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+):
+    """Apply the reviewed inbound value through the named entity's ordinary write path."""
+    from src.common.knowledge_adoption import adopt_source_field
+
+    try:
+        service = manager(db, user)
+        row = service.get(publication_id, lock=True)
+        revision = repo.revision(db, row)
+        config = PublicationConfig.model_validate(revision.config)
+        mapping = config.adoption_target
+        if config.operation != "adopt" or mapping is None or not row.remote_name:
+            raise HTTPException(409, "This revision has no explicit inbound adoption target")
+        if row.status == "succeeded" and revision.confirmed_hash == payload.plan_hash:
+            return service.read(row)
+        settings = publication_settings(db, base=get_settings())
+        if (
+            not settings.KNOWLEDGE_PUBLISHING_ENABLED
+            or row.account_id != settings.KNOWLEDGE_ACCOUNT_ID
+            or row.domain not in settings.KNOWLEDGE_ALLOWED_DOMAINS
+        ):
+            raise HTTPException(403, "Destination is outside the configured publication scope")
+        data = await snapshots(request, db, user, config)
+        plan = await resolved_plan(request, db, user, config, data)
+        remote = remote_client(request).get_page(row.remote_name)
+        expected = revision.plan["page"][mapping.remote_field]
+        if remote.get(mapping.remote_field) != expected:
+            raise HTTPException(409, "Remote value changed; review a new adoption plan")
+        service.queue(publication_id, payload.plan_hash, data, resolved_plan=plan)
+        await adopt_source_field(
+            request,
+            db,
+            user,
+            mapping.source,
+            mapping.field,
+            expected,
+            background_tasks=background_tasks,
+        )
+        row.status = revision.status = "succeeded"
+        repo.event(
+            db,
+            row,
+            "source_field_adopted",
+            user.email,
+            source=mapping.source.model_dump(),
+            field=mapping.field,
+            remote_field=mapping.remote_field,
+            remote_written=False,
+        )
+        db.flush()
+        return service.read(row)
+    except PublicationError as exc:
+        raise_publication(exc)

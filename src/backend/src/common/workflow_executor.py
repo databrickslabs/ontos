@@ -1451,6 +1451,8 @@ def _resolve_role_to_users(
 
     Then:
     - 'requester' / 'trigger_user' → original user email
+    - 'reviewer' → the ``reviewer_email`` the request names (its trigger's
+      ``entity_data``), else as below
     - 'entity_owner' → owners of the trigger entity (``resolve_owner_emails``)
     - 'owner' → ``owner`` field of the trigger entity, else as 'entity_owner'
     - 'reviewer' → entity reviewer_email (else the domain owners, else the Data Stewards and admins)
@@ -1529,6 +1531,15 @@ def _resolve_role_to_users(
         requester = _requester_email(context)
         return [(requester, None)] if requester else []
 
+    if role_spec == 'reviewer':
+        # The reviewer the request names (e.g. a Generation Run's review
+        # assignee). Without one, the entity's reviewer below, else the
+        # fallback there (#1895's rule, for every request)
+        tc = getattr(context, 'trigger_context', None)
+        reviewer = (getattr(tc, 'entity_data', None) or {}).get('reviewer_email')
+        if reviewer:
+            return [(reviewer, None)]
+
     if role_spec == 'entity_owner':
         return [(email, None) for email in _entity_owner_emails(db, context)]
 
@@ -1546,8 +1557,8 @@ def _resolve_role_to_users(
 
     if role_spec == 'reviewer':
         # Reviewer chosen by the requester (e.g. concept submit-for-review puts
-        # it on entity_data.reviewer_email). Without one, fall back to the
-        # Admin role so the approval is never left without an approver.
+        # it on entity_data.reviewer_email). Without one, the fallback below,
+        # so the approval is never left without an approver.
         reviewer = context.entity.get('reviewer_email') if context.entity else None
         if reviewer:
             return [(reviewer, None)]
@@ -1622,6 +1633,7 @@ _ENTITY_TYPE_LABELS: Dict[str, str] = {
     "data_contract": "Data Contract",
     "data_domain": "Data Domain",
     "data_asset_review": "Data Asset Review",
+    "metadata_generation_run": "Generation Run",
     "access_grant": "Access Grant",
     "asset": "Asset",
     "ontology_concept": "Concept",
@@ -3171,6 +3183,27 @@ class CreateAssetReviewStepHandler(StepHandler):
             logger.exception(f"Failed to resolve reviewer from role: {e}")
             return None
 
+
+
+def resolve_reviewer_email(
+    db: Session, reviewer_role: str, requester_email: str,
+    *, entity_type: str = '', entity_id: str = '',
+) -> Optional[str]:
+    """The reviewer a ``create_asset_review`` step would assign for ``reviewer_role``:
+    someone other than ``requester_email``, else None. ``entity_type`` / ``entity_id``
+    name the entity the review is for (its domain, for the 'DomainOwner' token)."""
+    # The requester named in a trigger context, as in a workflow run: the owner and
+    # role lookups leave them out without falling back to the acting user
+    trigger_context = TriggerContext(
+        entity_type=entity_type or 'unknown', entity_id=entity_id or '',
+        trigger_type=TriggerType.ON_REQUEST_REVIEW, user_email=requester_email,
+    )
+    context = StepContext(
+        entity={}, entity_type=entity_type, entity_id=entity_id, entity_name=None,
+        user_email=requester_email, trigger_context=trigger_context, execution_id='',
+        workflow_id='', workflow_name='', step_results={},
+    )
+    return CreateAssetReviewStepHandler(db, {})._resolve_reviewer(reviewer_role, context, requester_email)
 
 class WebhookStepHandler(StepHandler):
     """Handler for webhook steps - calls external HTTP endpoints.

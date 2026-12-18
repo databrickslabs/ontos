@@ -74,7 +74,8 @@ export type EntityType =
   | 'ontology_concept'
   | 'ontology_collection'
   | 'concept_changeset'
-  | 'metric_view';
+  | 'metric_view'
+  | 'metadata_generation_run';
 
 export type ScopeType = 'all' | 'project' | 'catalog' | 'domain';
 

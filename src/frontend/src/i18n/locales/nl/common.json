@@ -365,7 +365,8 @@
       "ontology_concept": "Concept",
       "ontology_collection": "Collectie",
       "concept_changeset": "Concept-wijzigingsset",
-      "metric_view": "Metric View"
+      "metric_view": "Metric View",
+      "metadata_generation_run": "Generatierun"
     },
     "stepTypes": {
       "validation": "Validatie",

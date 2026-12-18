@@ -365,7 +365,8 @@
       "metric_view": "Metric View",
       "ontology_concept": "Concetto",
       "ontology_collection": "Raccolta",
-      "concept_changeset": "Set di modifiche ai concetti"
+      "concept_changeset": "Set di modifiche ai concetti",
+      "metadata_generation_run": "Esecuzione di generazione"
     },
     "stepTypes": {
       "validation": "Validazione",

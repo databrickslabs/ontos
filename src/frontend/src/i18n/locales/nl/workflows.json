@@ -457,7 +457,8 @@
       "access_grant": "Toegangsverlening",
       "asset": "Asset",
       "ontology_concept": "Concept",
-      "concept": "Concept"
+      "concept": "Concept",
+      "metadata_generation_run": "Generatierun"
     },
     "fields": {
       "product_id": "Product-ID",

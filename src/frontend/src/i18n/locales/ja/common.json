@@ -365,7 +365,8 @@
       "metric_view": "メトリックビュー",
       "ontology_concept": "コンセプト",
       "ontology_collection": "コレクション",
-      "concept_changeset": "コンセプト変更セット"
+      "concept_changeset": "コンセプト変更セット",
+      "metadata_generation_run": "生成実行"
     },
     "stepTypes": {
       "validation": "検証",

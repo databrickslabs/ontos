@@ -361,6 +361,7 @@
       "job": "Job",
       "subscription": "Subscription",
       "user": "User",
+      "knowledge_publication": "Knowledge publication",
       "ontology_concept": "Concept",
       "ontology_collection": "Collection",
       "concept_changeset": "Concept Changeset",

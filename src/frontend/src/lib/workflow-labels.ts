@@ -318,6 +318,7 @@ export const ALL_ENTITY_TYPES: EntityType[] = [
   'ontology_collection',
   'concept_changeset',
   'metric_view',
+  'knowledge_publication',
 ];
 
 /**
@@ -331,6 +332,7 @@ export const ENTITY_TYPE_TO_APPROVAL_ENTITY: Partial<Record<EntityType, string>>
   data_product: 'PRODUCTS',
   domain: 'DOMAINS',
   data_asset_review: 'ASSET_REVIEWS',
+  knowledge_publication: 'KNOWLEDGE_PUBLICATIONS',
 };
 
 /**
@@ -386,8 +388,8 @@ export const SUPPORTED_TRIGGER_ENTITY_MAP: Record<string, string[]> = {
   on_create: ['catalog', 'schema', 'table', 'data_contract', 'data_product', 'domain'],
   on_update: ['data_contract', 'data_product', 'domain'],
   on_delete: ['data_contract', 'data_product', 'domain'],
-  before_create: ['catalog', 'schema', 'table'],
-  before_update: ['data_contract'],
+  before_create: ['catalog', 'schema', 'table', 'knowledge_publication'],
+  before_update: ['data_contract', 'knowledge_publication'],
   // Status & lifecycle
   before_status_change: ['data_contract', 'data_product'],
   before_publish: ['data_contract', 'data_product'],

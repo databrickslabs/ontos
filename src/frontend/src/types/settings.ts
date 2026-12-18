@@ -69,6 +69,7 @@ export enum ApprovalEntity {
     PRODUCTS = 'PRODUCTS',
     BUSINESS_TERMS = 'BUSINESS_TERMS',
     ASSET_REVIEWS = 'ASSET_REVIEWS',
+    KNOWLEDGE_PUBLICATIONS = 'KNOWLEDGE_PUBLICATIONS',
 }
 
 export type ApprovalPrivileges = Partial<Record<ApprovalEntity, boolean>>;

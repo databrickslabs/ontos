@@ -362,6 +362,7 @@
       "subscription": "Abonnement",
       "user": "Utilisateur",
       "metric_view": "Metric View",
+      "knowledge_publication": "Publication de connaissances",
       "ontology_concept": "Concept",
       "ontology_collection": "Collection",
       "concept_changeset": "Ensemble de modifications de concepts"

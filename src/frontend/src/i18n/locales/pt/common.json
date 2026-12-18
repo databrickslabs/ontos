@@ -361,6 +361,7 @@
       "job": "Job",
       "subscription": "Assinatura",
       "user": "Usuário",
+      "knowledge_publication": "Publicação de conhecimento",
       "ontology_concept": "Conceito",
       "ontology_collection": "Esquema de conceitos",
       "concept_changeset": "Conjunto de alterações de conceitos",

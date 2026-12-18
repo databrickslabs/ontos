@@ -193,6 +193,32 @@ class TestAccessRequestWorkflowDecision:
         assert grant.permission_level == 'MANAGE'
         assert _days(grant) in (6, 7)
 
+    def test_workflow_approval_records_and_delivers_the_agreement(
+        self, client, as_user, db_session, access_workflow,
+    ):
+        """#1772 part 1: an approval through the workflow path records its Agreement and delivers it,
+        after the commit, as a direct approval does."""
+        from src.controller import access_agreements
+        from src.db_models.access_policies import AccessPolicyDb
+
+        request_id = _request_access(client, as_user, permission='READ', days=30)
+        execution_id = _execution_of(db_session, access_workflow, request_id)
+
+        delivered = []
+
+        def record(db, agreements, user, **kwargs):
+            # Read the ids here: the route's session is closed once the response is out.
+            delivered.extend(a.id for a in agreements)
+
+        with patch.object(access_agreements, 'auto_deliver', side_effect=record):
+            response = _decide(client, as_user, execution_id, True)
+
+        assert response.status_code == 200, response.text
+        [grant] = _grants(db_session, request_id)
+        agreement = db_session.query(AccessPolicyDb).filter(
+            AccessPolicyDb.access_grant_id == str(grant.id)).one()
+        assert delivered == [agreement.id]
+
     def test_rejection_denies_the_request_whatever_its_terms(
         self, client, as_user, db_session, access_workflow,
     ):

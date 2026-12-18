@@ -128,3 +128,78 @@ def test_postgres_advisory_lock_survives_commits_and_supports_connection_bound_s
                 assert blocked is None
         with _publication_lock(second, key) as acquired:
             assert acquired is not None
+
+
+def _upgrade_feature_branch(connection, target):
+    from alembic.config import Config
+    from alembic.runtime.environment import EnvironmentContext
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).resolve().parents[3] / "alembic"))
+    script = ScriptDirectory.from_config(config)
+    with EnvironmentContext(
+        config, script, fn=lambda revisions, context: script._upgrade_revs(target, revisions)
+    ) as environment:
+        environment.configure(connection=connection, transactional_ddl=True)
+        with environment.begin_transaction():
+            environment.run_migrations()
+    connection.commit()
+    return script
+
+
+@pytest.mark.parametrize("existing_head", ["kp1_knowledge_publications", "b8_metadata_generation"])
+def test_independent_feature_heads_upgrade_to_one_head_and_preserve_data(postgres, existing_head):
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    _, connection, _ = postgres
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).resolve().parents[3] / "alembic"))
+    script = ScriptDirectory.from_config(config)
+    # Both new branches add independent tables without prior-table foreign keys.
+    # Stamp their common parent in a disposable schema; this is not a claim
+    # about executing the complete historical migration chain from an empty DB.
+    MigrationContext.configure(connection).stamp(script, "v81_drop_retired_entitlements")
+    connection.commit()
+    _upgrade_feature_branch(connection, existing_head)
+    if existing_head == "kp1_knowledge_publications":
+        connection.execute(
+            text(
+                "INSERT INTO knowledge_publications "
+                "(id, account_id, domain, created_by, current_revision, status, owned_links) "
+                "VALUES ('retained-publication', 'account', 'domains/test', 'reviewer@example.org', "
+                "1, 'draft', '{}')"
+            )
+        )
+        table, identity = "knowledge_publications", "retained-publication"
+    else:
+        connection.execute(
+            text(
+                "INSERT INTO metagen_runs (id, user_id, selection, options) "
+                "VALUES ('retained-generation', 'reviewer@example.org', '{}', '{}')"
+            )
+        )
+        table, identity = "metagen_runs", "retained-generation"
+    connection.commit()
+    script = _upgrade_feature_branch(connection, "head")
+    assert script.get_heads() == ["kp2_merge_metagen_publications"]
+    assert MigrationContext.configure(connection).get_current_heads() == (
+        "kp2_merge_metagen_publications",
+    )
+    assert {"knowledge_publications", "metagen_runs"} <= set(inspect(connection).get_table_names())
+    assert (
+        connection.execute(
+            text(f"SELECT count(*) FROM {table} WHERE id = :id"), {"id": identity}
+        ).scalar()
+        == 1
+    )
+    connection.commit()
+    # Repeating the upgrade does not replay either table-creation migration.
+    _upgrade_feature_branch(connection, "head")
+    assert (
+        connection.execute(
+            text(f"SELECT count(*) FROM {table} WHERE id = :id"), {"id": identity}
+        ).scalar()
+        == 1
+    )

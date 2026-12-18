@@ -253,3 +253,103 @@ def test_backend_archive_without_namespace_directory_entries(tmp_path):
         sys.path[:] = original
         if root:
             shutil.rmtree(root)
+
+
+def test_live_general_domain_is_accepted(remote):
+    domain = 'domains/system-general-domain-05d08df7-ae03-43ad-bbae-14babb530ec0'
+    remote.client.api_client.do.return_value = {'name': PAGE, 'domain': domain}
+    remote.create_page({'domain': domain, 'display_name': 'Governance'}, str(uuid4()))
+    assert remote.client.api_client.do.call_args.kwargs['body']['domain'] == domain
+
+
+def test_delete_requires_stable_owned_identity_and_durable_intent(remote):
+    owned = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    remote.client.api_client.do.side_effect = [dict(owned), {}]
+    events = []
+    def checkpoint(event):
+        if event['status'] == 'delete_intent':
+            assert remote.client.api_client.do.call_count == 1
+        events.append(event)
+    result = remote.delete_link(LINK, owned_link=owned, checkpoint=checkpoint)
+    assert result == dict(operation='delete_link', name=LINK, status='delete_acknowledged', observation='unverified')
+    assert remote.client.api_client.do.call_args.args == ('DELETE', '/api/2.0/knowledge/' + LINK)
+    assert [event['status'] for event in events] == ['delete_intent', 'delete_acknowledged']
+
+
+@pytest.mark.parametrize('change', [{'ownership': 'unknown'}, {'name': LINK + 'bad'}, {'create_time': ''}])
+def test_unknown_link_ownership_never_deleted(remote, change):
+    owned = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    owned.update(change)
+    with pytest.raises(KnowledgeCapabilityUnavailable):
+        remote.delete_link(LINK, owned_link=owned, checkpoint=Mock())
+    remote.client.api_client.do.assert_not_called()
+
+
+def test_changed_owned_link_identity_never_deleted(remote):
+    owned = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    remote.client.api_client.do.return_value = dict(owned, asset_id='external.target')
+    with pytest.raises(KnowledgeDriftError):
+        remote.delete_link(LINK, owned_link=owned, checkpoint=Mock())
+    assert remote.client.api_client.do.call_count == 1
+
+
+def test_delete_checkpoint_failure_prevents_remote_delete(remote):
+    owned = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    remote.client.api_client.do.return_value = dict(owned)
+    with pytest.raises(OSError):
+        remote.delete_link(LINK, owned_link=owned, checkpoint=Mock(side_effect=OSError('db unavailable')))
+    assert remote.client.api_client.do.call_count == 1
+
+
+def test_job_deploys_full_backend_and_imports_from_archive_in_clean_process(tmp_path):
+    """Real packaging and imports; mocked transport does not prove remote runtime."""
+    import base64
+    import os
+    from pathlib import Path
+    import subprocess
+    from src.controller.jobs_manager import JobsManager
+    from src.utils.workspace_deployer import WorkspaceDeployer
+    client = Mock()
+    deployer = WorkspaceDeployer(client, '/Workspace/ontos-validation')
+    from types import SimpleNamespace
+    settings = SimpleNamespace(WORKSPACE_DEPLOYMENT_PATH='/Workspace/ontos-validation')
+    jobs = JobsManager(Mock(), client, workspace_deployer=deployer, settings=settings)
+    definition = jobs._get_workflow_definition('knowledge_page_sync', job_cluster_id=None)
+    assert definition['parameters']['backend_source_path'] == (
+        '/Workspace/ontos-validation/knowledge_page_sync/backend_src.zip'
+    )
+    assert definition['tasks'][0]['spark_python_task']['python_file'] == (
+        '/Workspace/ontos-validation/knowledge_page_sync/knowledge_page_sync.py'
+    )
+    jobs._deploy_workflow_code('knowledge_page_sync', definition)
+    uploads = {call.kwargs['path']: base64.b64decode(call.kwargs['content'])
+               for call in client.workspace.import_.call_args_list}
+    base = '/Workspace/ontos-validation/knowledge_page_sync/'
+    archive = tmp_path / 'backend_src.zip'
+    archive.write_bytes(uploads[base + archive.name])
+    entry = tmp_path / 'knowledge_page_sync.py'
+    entry.write_bytes(uploads[base + entry.name])
+    script = '''
+import pathlib, runpy, sys
+entry, archive = sys.argv[1:]
+assert not any('ontos-913-executor' in item for item in sys.path)
+namespace = runpy.run_path(entry, run_name='runner_packaging_test')
+root = pathlib.Path(namespace['_backend_path'](archive)).resolve()
+from src.controller import jobs_manager, delivery_outbox_manager
+from src.common import knowledge_remote
+from src.workflows.compliance_checks import compliance_checks
+modules = [jobs_manager, delivery_outbox_manager, knowledge_remote, compliance_checks]
+assert all(pathlib.Path(module.__file__).resolve().is_relative_to(root) for module in modules)
+assert callable(compliance_checks.create_engine_from_params)
+assert callable(compliance_checks._initialize_application_config)
+assert callable(compliance_checks.check_schema_revision)
+assert (root / 'alembic' / 'versions').is_dir()
+import shutil
+shutil.rmtree(root)
+print('4 real packaged imports and schema scripts verified')
+'''
+    env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
+    result = subprocess.run([sys.executable, '-I', '-c', script, str(entry), str(archive)],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '4 real packaged imports and schema scripts verified' in result.stdout

@@ -57,7 +57,7 @@ def _validate_page(page: Mapping[str, Any], *, updating: bool = False) -> None:
     if not updating and not {"domain", "display_name"} <= page.keys():
         raise ValueError("Page create requires domain and display_name")
     if "domain" in page:
-        _resource(page["domain"], rf"domains/{_UUID}")
+        _resource(page["domain"], rf"domains/(?:system-general-domain-)?{_UUID}")
     if "display_name" in page and (
         not isinstance(page["display_name"], str) or not 1 <= len(page["display_name"]) <= 200
     ):
@@ -130,7 +130,7 @@ class KnowledgeRemote:
     @staticmethod
     def capabilities() -> dict[str, bool]:
         return {"get_page": True, "create_page": True, "get_link": True, "create_link": True,
-                "update_page": False, "conditional_update": False, "delete_link": False, "list_links": False,
+                "update_page": False, "conditional_update": False, "delete_link": True, "list_links": False,
                 "reconcile_links": False, "delete_page": False}
 
     def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
@@ -205,9 +205,33 @@ class KnowledgeRemote:
             checkpoint({"operation": "create_link", "link": deepcopy(result), "ownership": "unknown"})
         return result
 
-    def delete_link(self, name: str) -> None:
+    def delete_link(self, name: str, *, owned_link: Optional[Mapping[str, Any]] = None,
+                    checkpoint: Optional[Checkpoint] = None) -> dict[str, Any]:
+        """Delete only an explicitly owned, immutable, durably identified link.
+
+        owned_link is a manager-trusted durable snapshot, never browser input.
+        It must include ownership='owned', name, create_time and all target fields.
+        A create response alone cannot establish ownership (remote deduplication
+        can return somebody else's link). Checkpoints must commit before return.
+        HTTP success is an acknowledgment, not proof of immediate absence: the
+        live target demonstrated eventual reads after deletion. NOT_FOUND may
+        mean an unresolved target and is never silently converted to success.
+        """
         _resource(name, _LINK)
-        raise KnowledgeCapabilityUnavailable("Link deletion requires verified ownership and concurrency policy")
+        required = LINK_FIELDS | {"name", "create_time"}
+        if (owned_link is None or owned_link.get("ownership") != "owned"
+                or not required <= owned_link.keys() or owned_link.get("name") != name
+                or not owned_link.get("create_time") or checkpoint is None):
+            raise KnowledgeCapabilityUnavailable("Link deletion requires a durable owned identity and checkpoint")
+        remote = self.get_link(name)
+        if any(remote.get(field) != owned_link[field] for field in required):
+            raise KnowledgeDriftError("Owned link identity changed; deletion refused")
+        checkpoint({"operation": "delete_link", "name": name, "status": "delete_intent"})
+        self._call("DELETE", name)
+        result = {"operation": "delete_link", "name": name,
+                  "status": "delete_acknowledged", "observation": "unverified"}
+        checkpoint(deepcopy(result))
+        return result
 
     def delete_page(self, name: str) -> None:
         _resource(name, _PAGE)

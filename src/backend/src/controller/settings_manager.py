@@ -2697,6 +2697,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
             # Its Git file name, read while the role is there
             delivery_snapshot = self._delivery_snapshot(role_db)
+            # Remove request/approval rules involving this role first. Rows where the
+            # role is the requester have no FK, and SQLite does not enforce the
+            # CASCADE; expire so the role's rule collections reload empty (#1787).
+            role_hierarchy_repo.delete_role_hierarchy_for_role(self._db, role_id)
+            self._db.expire(role_db)
+
             self.app_role_repo.remove(db=self._db, id=role_id)
             # The file goes once the delete is committed
             from src.controller.delivery_service import DeliveryChangeType

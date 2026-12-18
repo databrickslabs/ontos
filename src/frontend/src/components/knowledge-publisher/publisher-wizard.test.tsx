@@ -417,6 +417,56 @@ async function acknowledge(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Knowledge Publisher HTTP user journeys', () => {
+  it('explicitly resumes a queued durable intent without a run through the same queue endpoint once', async () => {
+    listedStatus = 'queued';
+    publicationRunId = undefined;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Resume or retry reviewed publication' })
+    );
+    await screen.findByText('Resolved Page content');
+    expect(screen.queryByRole('button', { name: 'Retry failed job' })).not.toBeInTheDocument();
+    expect(calls.some((call) => /\/(queue|retry)$/.test(call.path))).toBe(false);
+    expect(screen.getByRole('button', { name: 'Queue confirmed plans' })).toBeDisabled();
+    await acknowledge(user);
+    const queueButton = screen.getByRole('button', { name: 'Queue confirmed plans' });
+    expect(queueButton).toBeEnabled();
+    const originalFetch = globalThis.fetch;
+    let releaseQueue!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    let attempts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (...args: Parameters<typeof fetch>) => {
+        if (String(args[0]).endsWith('/queue')) {
+          attempts++;
+          await pending;
+        }
+        return originalFetch(...args);
+      })
+    );
+    fireEvent.click(queueButton);
+    fireEvent.click(queueButton);
+    await waitFor(() => expect(attempts).toBe(1));
+    expect(queueButton).toBeDisabled();
+    await act(async () => {
+      releaseQueue();
+    });
+    await screen.findByText(i18n.t('publisher:queuedNotice'));
+    const queued = calls.filter((call) => call.path.endsWith('/queue'));
+    expect(queued).toEqual([{ path: '/publications/pub-1/queue', body: { plan_hash: 'plan-1' } }]);
+    expect(attempts).toBe(1);
+    expect(calls.some((call) => call.path.endsWith('/retry'))).toBe(false);
+    expect(calls.some((call) => call.path === '/batch/queue')).toBe(false);
+    expect(
+      calls.filter((call) => call.path === '/publications' && Object.keys(call.body).length)
+    ).toHaveLength(0);
+  });
+
   it('returns a verified legacy failed dispatch to explicit review without an automatic job', async () => {
     listedStatus = 'queued';
     publicationRunId = 'run-failed';

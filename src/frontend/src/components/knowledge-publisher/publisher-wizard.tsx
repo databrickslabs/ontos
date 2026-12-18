@@ -396,7 +396,13 @@ export function PublisherWizard({
               next[index] = { ...item, error: t('invalidResponse') };
               continue;
             }
-            next[index] = { ...item, record: outcome.record, error: undefined };
+            // The batch response can snapshot records before assigning their run IDs.
+            // Retain its explicit shared job ID so already dispatched items use verified retry.
+            const record =
+              outcome.record.status === 'queued' && !outcome.record.run_id && result.run_id
+                ? { ...outcome.record, run_id: result.run_id }
+                : outcome.record;
+            next[index] = { ...item, record, error: undefined };
           }
           setBatchRunId(result.run_id || undefined);
         } catch (e) {
@@ -568,9 +574,11 @@ export function PublisherWizard({
         </Button>
       </div>
     ) : null;
-  // The server rechecks approval evidence for awaiting/failed/partial records; the client never approves them.
+  // A durable intent without a run can resume through /queue. Existing runs use verified retry.
+  // The server rechecks all source, policy and approval evidence; the client never approves it.
   const queueable = (record: Publication) =>
-    ['confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status) &&
+    (['confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status) ||
+      (record.status === 'queued' && !record.run_id)) &&
     !/rejected|stale|policy_changed|confirmation_required/i.test(String(record.error_code || ''));
   const resume = (record: Publication) => {
     destinationEdited.current = { account: true, domain: true };

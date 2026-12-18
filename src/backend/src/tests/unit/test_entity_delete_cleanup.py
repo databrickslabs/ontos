@@ -718,17 +718,20 @@ def _compliance_values(db, entity_id: str) -> list:
 class TestComplianceValues:
     def test_a_product_delete_takes_its_values_and_unlocks_the_field(self, db_session, no_file_deletes):
         from src.controller.compliance_templates_manager import ComplianceTemplatesManager
+        from src.db_models.compliance_templates import ComplianceTemplateValueDb
         pid, other = str(uuid.uuid4()), str(uuid.uuid4())
         db_session.add(DataProductDb(id=pid, status="draft", name="P"))
         db_session.commit()
         field = _compliance_value(db_session, "data_product", pid)
+        _compliance_value(db_session, "data_product", other, field=field, value="silver")  # another product's
         _compliance_value(db_session, "data_contract", pid)  # another kind with the same id stays
 
         assert DataProductsManager(db=db_session).delete_product(pid, user="u") is True
 
         assert _compliance_values(db_session, pid) == [("data_contract", "gold")]
+        assert _compliance_values(db_session, other) == [("data_product", "silver")]
+        db_session.query(ComplianceTemplateValueDb).filter(ComplianceTemplateValueDb.entity_id == other).delete()
         ComplianceTemplatesManager().delete_field(db_session, field_id=field.id)  # no 409 any more
-        assert _compliance_values(db_session, other) == []
 
     def test_a_contract_delete_takes_its_values(self, db_session, no_file_deletes):
         cid = str(uuid.uuid4())
@@ -780,7 +783,7 @@ class TestComplianceValues:
         old, new = "http://example.com/c#old", "http://example.com/c#new"
         tier = _compliance_value(db_session, "ontology_concept", old, value="from-old")
         _compliance_value(db_session, "ontology_concept", new, field=tier, value="target's")  # same field
-        level = _compliance_value(db_session, "ontology_concept", old, value="moved")  # another field
+        _compliance_value(db_session, "ontology_concept", old, value="moved")  # another field
 
         moved = move_entity_data(db_session, entity_type="concept", from_id=old, to_id=new)
         db_session.commit()
@@ -789,4 +792,3 @@ class TestComplianceValues:
         assert _compliance_values(db_session, old) == []
         assert sorted(_compliance_values(db_session, new)) == [("ontology_concept", "moved"),
                                                                ("ontology_concept", "target's")]
-        assert level is not tier

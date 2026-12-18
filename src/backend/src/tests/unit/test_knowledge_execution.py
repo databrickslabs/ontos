@@ -73,6 +73,7 @@ def context(monkeypatch):
     # Live receipt, writer attestation and managed-page authority have HTTP coverage.
     monkeypatch.setattr(execution, "_subject_context", lambda revision, db=None, client=None: {})
     monkeypatch.setattr(execution, "_managed_page_guard", Mock(return_value=None))
+    monkeypatch.setattr(execution, "_observe_managed_page_scope", Mock(return_value=None))
 
     def writer_identity(db, client, revision):
         return {

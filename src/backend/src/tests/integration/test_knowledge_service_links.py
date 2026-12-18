@@ -7,8 +7,10 @@ import pytest
 
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.tests.knowledge_service_fixtures import (
+    ACCOUNT,
     BASE,
     WORKSPACE_ID,
+    change_policy,
     config_for,
     create_confirm,
     execute,
@@ -101,3 +103,96 @@ def test_native_source_identity_change_after_confirmation_stops_dispatch(service
     assert refused.status_code in (403, 409), refused.text
     ctx.jobs.run_job.assert_not_called()
     assert ctx.transport.writes == []
+
+
+def test_domain_move_blocks_link_checkpoint_retry_before_any_new_link(service_context):
+    ctx = service_context
+    config = notebook_config(ctx)
+    config["links"].append(
+        {
+            "category": "RELATED_ASSETS",
+            "target_type": "external_url",
+            "target": "https://example.org/governance",
+            "asset_scope_id": ACCOUNT,
+        }
+    )
+    original = ctx.transport.sdk_do
+    calls = []
+
+    def sdk_do(method, path, **kwargs):
+        if path.endswith("/asset-links"):
+            assert method == "POST"
+            calls.append(deepcopy(kwargs["body"]))
+            if len(calls) == 2:
+                raise RuntimeError("Synthetic link transport failure")
+            return {
+                **deepcopy(kwargs["body"]),
+                "name": path.removeprefix("/api/2.0/knowledge/")
+                + "/998020d2-ef6f-4f43-abd7-781f4c3da4cb",
+            }
+        return original(method, path, **kwargs)
+
+    ctx.sp.api_client.do.side_effect = sdk_do
+    record = create_confirm(ctx, config)
+    queue(ctx, record)
+    partial = execute(ctx, record)
+    assert partial["status"] == "partial", partial
+    assert len(calls) == 2 and len(partial["checkpoint"]["links"]) == 1
+    next(iter(ctx.transport.pages.values()))["domain"] = "domains/unapproved"
+    refused = execute(ctx, record)
+    assert refused["status"] == "partial", refused
+    assert refused["error_code"] == "managed_page_scope_changed"
+    assert len(calls) == 2
+    assert [item[0] for item in ctx.transport.writes] == ["POST"]
+
+
+def test_linked_managed_page_domain_move_blocks_job_before_creating_page(service_context):
+    ctx = service_context
+    target = create_confirm(ctx)
+    queue(ctx, target)
+    assert execute(ctx, target)["status"] == "succeeded"
+    name = next(iter(ctx.transport.pages))
+    config = config_for(ctx)
+    config["links"] = [
+        {
+            "category": "RELATED_ASSETS",
+            "target_type": "page",
+            "target": name.split("/", 1)[1],
+            "asset_scope_id": ACCOUNT,
+        }
+    ]
+    record = create_confirm(ctx, config)
+    queue(ctx, record)
+    ctx.transport.pages[name]["domain"] = "domains/unapproved"
+    preview = ctx.client.post(BASE + "/preview", json=config)
+    assert preview.status_code == 403, preview.text
+    result = execute(ctx, record)
+    assert result["status"] == "failed", result
+    assert result["error_code"] == "managed_page_scope_changed"
+    assert [item[0] for item in ctx.transport.writes] == ["POST"]
+
+
+def test_managed_target_read_opt_out_refuses_preview_before_fetch_or_create(service_context):
+    ctx = service_context
+    target = create_confirm(ctx)
+    queue(ctx, target)
+    assert execute(ctx, target)["status"] == "succeeded"
+    name = next(iter(ctx.transport.pages))
+    config = config_for(ctx)
+    config["links"] = [
+        {
+            "category": "RELATED_ASSETS",
+            "target_type": "page",
+            "target": name.split("/", 1)[1],
+            "asset_scope_id": ACCOUNT,
+        }
+    ]
+    assert ctx.client.post(BASE + "/preview", json=config).status_code == 200
+    change_policy(ctx, knowledge_service_reads=False)
+    before = len(ctx.transport.reads)
+    for route in ("/preview", "/publications"):
+        refused = ctx.client.post(BASE + route, json=config)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"]["code"] == "managed_page_read_disabled"
+    assert len(ctx.transport.reads) == before
+    assert [item[0] for item in ctx.transport.writes] == ["POST"]

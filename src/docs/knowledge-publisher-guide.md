@@ -85,6 +85,11 @@ Enable managed Page reads and inbound adoption separately when needed. Only the
 durable original create ledger establishes managed Page ownership; a Page name,
 owner field, deduplication result or native link does not. Reads and adoption
 require current source access, and adoption also requires source write permission.
+Current remote placement must match the recorded domain, including when field
+rules preserve domain. An external move requires review even if the new domain
+also appears in the allow-list. Missing or changed placement blocks content
+return and subsequent writes. Managed Page link targets require enabled managed
+reads and current source access before publication can proceed.
 Publication history remains scoped to its creator; this checkpoint does not offer
 shared editing across sync managers.
 

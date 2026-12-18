@@ -209,7 +209,9 @@ def test_reviewed_managed_update_uses_real_final_get_and_single_patch(service_co
     assert result["status"] == "succeeded", result
     assert [write[0] for write in ctx.transport.writes] == ["POST", "PATCH"]
     name = next(iter(ctx.transport.pages))
-    assert ctx.transport.page_calls[-3:] == [("GET", name), ("PATCH", name), ("GET", name)]
+    patch_index = ctx.transport.page_calls.index(("PATCH", name))
+    assert ctx.transport.page_calls[patch_index - 1] == ("GET", name)
+    assert ctx.transport.page_calls[patch_index + 1 :] == [("GET", name), ("GET", name)]
     assert ctx.transport.pages[name]["description"] == "Explicitly reviewed service update"
     assert len(ctx.transport.reads) >= 2
     assert_no_directory(ctx)

@@ -219,6 +219,15 @@ def _managed_page_guard(db, client, row, revision):
         require_managed_page(db, row, policy, writer)
 
 
+def _observe_managed_page_scope(db, client, row):
+    from src.common.knowledge_service_context import require_managed_page_scope, require_policy
+
+    # The caller already verified source and ledger authority. An unwrapped
+    # GET prevents the outer remote authorization callback from recursing.
+    page = KnowledgeRemote(client).get_page(row.remote_name)
+    require_managed_page_scope(page, row, require_policy(db))
+
+
 def _subject_context(revision, db=None, client=None):
     from src.common.knowledge_actor import ActorIdentityError
     from src.common.knowledge_subjects import validate_subject_binding
@@ -572,6 +581,10 @@ def execute_queued(db, publication_id, client):
         def authorize_remote():
             latest, rev = current()
             _validate(db, latest, rev, client)
+            if latest.remote_name:
+                _observe_managed_page_scope(db, client, latest)
+                latest, rev = current()
+                _validate(db, latest, rev, client)
 
         remote = KnowledgeRemote(client, authorize=authorize_remote)
         remote_started = False

@@ -239,6 +239,17 @@ def require_managed_page(db, row, policy, writer):
     raise PublisherServiceError("managed_page_required")
 
 
+def require_managed_page_scope(page, row, policy):
+    """A create ledger never authorizes a subsequently moved Page."""
+    if (
+        not isinstance(page, dict)
+        or page.get("name") != row.remote_name
+        or page.get("domain") != row.domain
+        or row.domain not in policy.domains
+    ):
+        raise PublisherServiceError("managed_page_scope_changed")
+
+
 def read_managed_page(request, db, user, row, client, *, adoption=False):
     """Managed Page read under explicit service authority, never OBO fallback."""
     import asyncio
@@ -287,9 +298,8 @@ def read_managed_page(request, db, user, row, client, *, adoption=False):
     remote = KnowledgeRemote(client, authorize=authorize)
     page = remote.get_page(expected[2])
     writer = authorize()  # A revoked read never returns its body to the caller.
-    if page.get("name") != expected[2]:
-        raise PublisherServiceError("managed_page_identity_changed")
     current = repo.get(db, expected[0], lock=True)
+    require_managed_page_scope(page, current, require_policy(db))
     repo.event(
         db,
         current,
@@ -308,6 +318,7 @@ def read_managed_page(request, db, user, row, client, *, adoption=False):
 
 def service_target_descriptors(db, client, config, links, sources, *, authorize, load_sources):
     """Metadata-only native links need exact source proof; Pages need our ledger."""
+    from src.common.knowledge_remote import KnowledgeRemote
     from src.common.knowledge_targets import validate_source_linked_job_targets
     from src.db_models.knowledge_publications import KnowledgePublicationDb
     from src.models.knowledge_publications import PublicationConfig
@@ -339,6 +350,13 @@ def service_target_descriptors(db, client, config, links, sources, *, authorize,
             raise PublisherServiceError("managed_page_required")
         require_managed_page(db, known, policy, writer)
         load_sources(PublicationConfig.model_validate(repo.revision(db, known).config))
+        if not policy.allow_read:
+            raise PublisherServiceError("managed_page_read_disabled")
+        page = KnowledgeRemote(client, authorize=authorize).get_page(known.remote_name)
+        authorize()
+        require_managed_page(db, known, require_policy(db), writer)
+        load_sources(PublicationConfig.model_validate(repo.revision(db, known).config))
+        require_managed_page_scope(page, known, require_policy(db))
         managed.append(
             {
                 "category": link["category"],

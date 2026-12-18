@@ -264,11 +264,49 @@ def _authorized_job_links(db, client, actor, config, planned_links):
 
     if not planned_links:
         return []
+    from src.db_models.knowledge_publications import KnowledgePublicationDb
+    from src.models.knowledge_publications import PublicationLink
+
+    links = [PublicationLink.model_validate(item).model_dump(mode="json") for item in planned_links]
+    known_pages, other_links = [], []
+    for link in links:
+        if link["target_type"] != "page":
+            other_links.append(link)
+            continue
+        if link["asset_scope_id"] != config.destination.account_id:
+            raise ExecutionRefused("link_scope_mismatch")
+        known = (
+            db.query(KnowledgePublicationDb)
+            .filter_by(
+                account_id=config.destination.account_id,
+                created_by=actor,
+                remote_name="pages/" + link["target"],
+            )
+            .one_or_none()
+        )
+        if known is None:
+            # Custom account Pages still need independently verified actor ACLs.
+            other_links.append(link)
+            continue
+        target_revision = repo.revision(db, known)
+        target_config = PublicationConfig.model_validate(target_revision.config)
+        _live_sources(db, client, actor, target_config)
+        # This proves access to a known managed metadata association, never
+        # native Page body access or UC data grants. The Page API resolves the
+        # immutable target again; no remote body is copied under the job SP.
+        known_pages.append(
+            {
+                "category": link["category"],
+                "asset_type": "ASSET_TYPE_ACCOUNT_PAGE",
+                "asset_scope_id": link["asset_scope_id"],
+                "asset_id": link["target"],
+            }
+        )
     sources = _live_sources(db, client, actor, config)
     try:
         descriptors = validate_source_linked_job_targets(
             client,
-            planned_links,
+            other_links,
             config.destination.account_id,
             sources,
         )
@@ -282,10 +320,11 @@ def _authorized_job_links(db, client, actor, config, planned_links):
         # metadata lookup with the job SP alone never authorizes the actor.
         descriptors = validate_job_targets(
             client,
-            planned_links,
+            other_links,
             config.destination.account_id,
             TargetActorContext(actor=actor),
         )
+    descriptors += known_pages
     return [
         (item["category"], {key: value for key, value in item.items() if key != "category"})
         for item in descriptors

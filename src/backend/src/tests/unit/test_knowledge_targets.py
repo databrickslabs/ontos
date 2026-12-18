@@ -165,33 +165,6 @@ def test_job_rechecks_current_user_target_access(case):
         validate_job_targets(case.client, [link()], ACCOUNT, context)
 
 
-@pytest.mark.parametrize(
-    "enabled,delegate,passes",
-    [
-        (False, "sp-1", False),
-        (True, None, False),
-        (True, "wrong", False),
-        (True, "sp-1", True),
-    ],
-)
-def test_job_sp_requires_explicit_config_and_exact_delegated_principal(
-    case, enabled, delegate, passes
-):
-    case.client.current_user.me.return_value = NS(
-        id="sp-1", user_name="app-sp", active=True, groups=[]
-    )
-    context = TargetActorContext(ACTOR, delegated_principal_id=delegate)
-    with patch(
-        "src.common.knowledge_targets.get_settings", return_value=NS(OBO_ALLOW_SP_FALLBACK=enabled)
-    ):
-        if passes:
-            assert validate_job_targets(case.client, [link()], ACCOUNT, context)
-        else:
-            with pytest.raises(HTTPException):
-                validate_job_targets(case.client, [link()], ACCOUNT, context)
-            case.client.tables.get.assert_not_called()
-
-
 def test_external_url_is_not_fetched(case):
     case.request.headers = {}
     result = request_check(case, [link("external_url", "https://docs.example.invalid", ACCOUNT)])
@@ -205,20 +178,6 @@ def test_page_requires_verified_account_binding(case):
     with pytest.raises(HTTPException):
         request_check(case, [link("page", ID, ACCOUNT)])
     case.client.api_client.do.assert_not_called()
-
-
-def test_delegated_notebook_uses_actor_acl_not_sp_acl(case):
-    case.client.current_user.me.return_value = NS(
-        id="sp-1", user_name="app-sp", active=True, groups=[]
-    )
-    context = TargetActorContext(ACTOR, delegated_principal_id="sp-1")
-    with patch(
-        "src.common.knowledge_targets.get_settings", return_value=NS(OBO_ALLOW_SP_FALLBACK=True)
-    ):
-        assert validate_job_targets(case.client, [link("notebook", "456", "123")], ACCOUNT, context)
-        case.client.permissions.get.return_value.access_control_list[0].user_name = "app-sp"
-        with pytest.raises(HTTPException):
-            validate_job_targets(case.client, [link("notebook", "456", "123")], ACCOUNT, context)
 
 
 def test_denied_job_batch_never_returns_partial_descriptors(case):
@@ -251,3 +210,153 @@ def test_bounded_batch_and_no_trusted_actor_fail_before_native_calls(case):
     with pytest.raises(HTTPException):
         validate_job_targets(case.client, [link()], ACCOUNT, {"actor": ACTOR})
     case.client.tables.get.assert_not_called()
+
+
+def use_sp(case, allowed=True):
+    case.client.current_user.me.return_value = NS(
+        id="sp-1", user_name="app-sp", active=True, groups=[]
+    )
+    case.client.users.list.return_value = iter([NS(id="actor-1")])
+    case.client.users.get.return_value = NS(
+        id="actor-1", user_name=ACTOR, active=True, groups=[NS(display="stewards")]
+    )
+    name = ACTOR if allowed else "app-sp"
+    case.client.permissions.get.return_value = NS(
+        access_control_list=[
+            NS(user_name=name, group_name=None, all_permissions=[NS(permission_level="CAN_MANAGE")])
+        ]
+    )
+    case.client.apps.get_permissions.return_value = case.client.permissions.get.return_value
+    case.client.catalogs.get.return_value = NS(owner="other")
+    case.client.schemas.get.return_value = NS(owner="other")
+    case.client.tables.get.return_value.owner = "other"
+    case.client.grants.get_effective.side_effect = lambda kind, name_, **kw: NS(
+        next_page_token=None,
+        privilege_assignments=[
+            NS(
+                principal=name,
+                privileges=[
+                    NS(
+                        privilege={
+                            "catalog": "USE_CATALOG",
+                            "schema": "USE_SCHEMA",
+                            "table": "SELECT",
+                        }[kind]
+                    )
+                ],
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "kind,target,scope",
+    [
+        ("table", "catalog.schema.inventory", META),
+        ("dashboard", ID, "123"),
+        ("notebook", "456", "123"),
+        ("app", "inventory-app", "123"),
+        ("query", ID, "123"),
+        ("genie_space", "a" * 32, "123"),
+    ],
+)
+@pytest.mark.parametrize("allowed", [False, True])
+def test_sp_read_is_not_actor_permission(case, kind, target, scope, allowed):
+    use_sp(case, allowed)
+    context = TargetActorContext(ACTOR, delegated_principal_id="sp-1", actor_groups=("admins",))
+    if allowed:
+        assert validate_job_targets(case.client, [link(kind, target, scope)], ACCOUNT, context)
+    else:
+        with pytest.raises(HTTPException):
+            validate_job_targets(case.client, [link(kind, target, scope)], ACCOUNT, context)
+    case.client.users.get.assert_called_once_with("actor-1")
+
+
+def test_sp_page_requires_explicit_product_gate(case):
+    use_sp(case)
+    with pytest.raises(HTTPException) as exc:
+        validate_job_targets(
+            case.client, [link("page", ID, ACCOUNT)], ACCOUNT, TargetActorContext(ACTOR)
+        )
+    assert exc.value.detail["code"] == "target_page_actor_authorization_unavailable"
+    case.client.api_client.do.assert_not_called()
+
+
+def test_actual_group_membership_required(case):
+    use_sp(case)
+    acl = case.client.permissions.get.return_value.access_control_list[0]
+    acl.user_name = None
+    acl.group_name = "stewards"
+    assert validate_job_targets(
+        case.client, [link("dashboard", ID, "123")], ACCOUNT, TargetActorContext(ACTOR)
+    )
+    use_sp(case)
+    acl = case.client.permissions.get.return_value.access_control_list[0]
+    acl.user_name = None
+    acl.group_name = "admins"
+    with pytest.raises(HTTPException):
+        validate_job_targets(
+            case.client,
+            [link("dashboard", ID, "123")],
+            ACCOUNT,
+            TargetActorContext(ACTOR, actor_groups=("admins",)),
+        )
+
+
+def test_table_select_does_not_imply_use_catalog_or_schema(case):
+    use_sp(case)
+    case.client.grants.get_effective.side_effect = lambda *a, **kw: NS(
+        next_page_token=None,
+        privilege_assignments=[NS(principal=ACTOR, privileges=[NS(privilege="SELECT")])],
+    )
+    with pytest.raises(HTTPException):
+        validate_job_targets(case.client, [link()], ACCOUNT, TargetActorContext(ACTOR))
+
+
+def test_incomplete_grants_fail_closed(case):
+    use_sp(case)
+    case.client.grants.get_effective.side_effect = None
+    case.client.grants.get_effective.return_value = NS(
+        next_page_token="repeat", privilege_assignments=[]
+    )
+    with pytest.raises(HTTPException) as exc:
+        validate_job_targets(case.client, [link()], ACCOUNT, TargetActorContext(ACTOR))
+    assert exc.value.detail["code"] == "target_grants_incomplete"
+
+
+def test_inactive_actor_is_denied_before_target_reads(case):
+    use_sp(case)
+    case.client.users.get.return_value.active = False
+    with pytest.raises(HTTPException):
+        validate_job_targets(case.client, [link()], ACCOUNT, TargetActorContext(ACTOR))
+    case.client.tables.get.assert_not_called()
+
+
+def test_effective_inherited_group_grants_and_empty_pages(case):
+    use_sp(case)
+
+    def grants(kind, name, **kwargs):
+        if kwargs["page_token"] is None:
+            return NS(next_page_token="next", privilege_assignments=[])
+        required = {"catalog": "USE_CATALOG", "schema": "USE_SCHEMA", "table": "SELECT"}[kind]
+        return NS(
+            next_page_token=None,
+            privilege_assignments=[NS(principal="stewards", privileges=[NS(privilege=required)])],
+        )
+
+    case.client.grants.get_effective.side_effect = grants
+    assert validate_job_targets(case.client, [link()], ACCOUNT, TargetActorContext(ACTOR))
+    assert case.client.grants.get_effective.call_count == 6
+
+
+def test_native_acl_lookup_error_never_dispatches(case):
+    use_sp(case)
+    case.client.permissions.get.side_effect = RuntimeError("SECRET")
+    dispatch = MagicMock()
+    with pytest.raises(HTTPException) as exc:
+        descriptors = validate_job_targets(
+            case.client, [link("dashboard", ID, "123")], ACCOUNT, TargetActorContext(ACTOR)
+        )
+        dispatch(descriptors)
+    assert "SECRET" not in str(exc.value.detail)
+    dispatch.assert_not_called()

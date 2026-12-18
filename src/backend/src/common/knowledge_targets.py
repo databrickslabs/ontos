@@ -3,19 +3,19 @@
 Descriptors contain only category and the three documented immutable AssetLink
 fields. Callers must discard the entire batch on failure and repeat validation at
 execution. Job identity context must come from the durable actor/server config,
-never from browser input. OBO_ALLOW_SP_FALLBACK is the existing explicit opt-in
-for delegated SP access; local development mode alone does not authorize jobs.
+never from browser input. Job SP metadata visibility never establishes actor
+access: current actor/group ACLs and Unity Catalog grants are mandatory.
+Account Page authorization under an SP has no verified actor ACL API and fails closed.
 """
 
 import re
 from dataclasses import dataclass
-from types import SimpleNamespace
+from itertools import islice
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import HTTPException
 
-from src.common.config import get_settings
 from src.common.workspace_client import get_obo_workspace_client
 from src.models.knowledge_publications import PublicationLink
 
@@ -36,8 +36,8 @@ _WORKSPACE = {"dashboard", "notebook", "app", "query", "genie_space"}
 @dataclass(frozen=True)
 class TargetActorContext:
     actor: str
-    # Must be explicitly supplied from trusted job configuration when delegation
-    # is enabled. Exact current principal ID, not an asserted actor email.
+    # Backward-compatible context fields; neither grants authorization.
+    # The current actor and groups are always reloaded when using an SP.
     delegated_principal_id: str | None = None
     # Fresh actor groups resolved by the executor, not the job SP groups.
     actor_groups: tuple[str, ...] = ()
@@ -108,37 +108,102 @@ def _principal(client):
         _deny("target_identity_unavailable")
 
 
-def _notebook_readable(client, target, principal):
-    # Workspace get-status takes a PATH, not a notebook ID. The documented
-    # permissions endpoint accepts the bare notebook object ID and includes
-    # inherited permissions. Never invent a path or infer access from existence.
-    permissions = client.permissions.get("notebooks", target)
+def _acl_readable(permissions, principal, levels):
     groups = {g.display for g in (principal.groups or []) if g.display}
     for acl in permissions.access_control_list or []:
         if acl.user_name != principal.user_name and acl.group_name not in groups:
             continue
         if any(
-            getattr(p.permission_level, "value", p.permission_level)
-            in {
-                "CAN_READ",
-                "CAN_RUN",
-                "CAN_EDIT",
-                "CAN_MANAGE",
-                "IS_OWNER",
-            }
+            getattr(p.permission_level, "value", p.permission_level) in levels
             for p in (acl.all_permissions or [])
         ):
             return
     _deny("target_access_denied")
 
 
-def _validate(client, links, account_id, principal):
+def _notebook_readable(client, target, principal):
+    # get-status requires a path, while this documented API accepts object IDs.
+    _acl_readable(
+        client.permissions.get("notebooks", target),
+        principal,
+        {"CAN_READ", "CAN_RUN", "CAN_EDIT", "CAN_MANAGE", "IS_OWNER"},
+    )
+
+
+def _table_actor_readable(client, target, principal, table):
+    principals = {principal.user_name, *(g.display for g in principal.groups or [] if g.display)}
+    catalog, schema, _ = target.split(".")
+    checks = [
+        ("catalog", catalog, "USE_CATALOG", client.catalogs.get(name=catalog)),
+        (
+            "schema",
+            catalog + "." + schema,
+            "USE_SCHEMA",
+            client.schemas.get(full_name=catalog + "." + schema),
+        ),
+        ("table", target, "SELECT", table),
+    ]
+    for kind, name, required, metadata in checks:
+        if getattr(metadata, "owner", None) in principals:
+            continue
+        token = None
+        seen = set()
+        granted = False
+        for _ in range(5):
+            response = client.grants.get_effective(kind, name, max_results=150, page_token=token)
+            for assignment in response.privilege_assignments or []:
+                if assignment.principal not in principals:
+                    continue
+                privileges = {
+                    getattr(p.privilege, "value", p.privilege) for p in assignment.privileges or []
+                }
+                granted = granted or bool({required, "ALL_PRIVILEGES"} & privileges)
+            token = response.next_page_token
+            if not token:
+                break
+            if token in seen:
+                _deny("target_grants_incomplete")
+            seen.add(token)
+        else:
+            _deny("target_grants_incomplete")
+        if not granted:
+            _deny("target_access_denied")
+
+
+def _live_actor(client, actor):
+    # Same exact-filter + live get pattern as knowledge_execution._live_sources.
+    if not isinstance(actor, str) or not actor or any(c in actor for c in '\\"\r\n'):
+        _deny("target_actor_context_required")
+    matches = list(
+        islice(
+            client.users.list(
+                filter=f'userName eq "{actor}"', attributes="id,userName,groups,active", count=2
+            ),
+            2,
+        )
+    )
+    if len(matches) != 1 or not matches[0].id:
+        _deny("target_identity_unavailable")
+    user = client.users.get(matches[0].id)
+    if (
+        user.active is not True
+        or user.user_name != actor
+        or user.groups is None
+        or any(not g.display for g in user.groups)
+    ):
+        _deny("target_identity_unavailable")
+    return user
+
+
+def _validate(client, links, account_id, principal, *, actor_acl=False):
     descriptors = []
     workspace_id = None
     metastore_id = None
     for link in links:
         kind, target, scope = link.target_type, link.target, link.asset_scope_id
         try:
+            if actor_acl and kind == "page":
+                _deny("target_page_actor_authorization_unavailable")
             if kind in _WORKSPACE:
                 if workspace_id is None:
                     workspace_id = str(client.get_workspace_id())
@@ -152,6 +217,8 @@ def _validate(client, links, account_id, principal):
                 value = client.tables.get(full_name=target, include_browse=False)
                 if value.full_name != target:
                     _deny("target_identity_mismatch")
+                if actor_acl:
+                    _table_actor_readable(client, target, principal, value)
             elif kind == "dashboard":
                 value = client.lakeview.get(dashboard_id=target)
                 if value.dashboard_id != target:
@@ -179,6 +246,21 @@ def _validate(client, links, account_id, principal):
                 )
                 if not isinstance(value, dict) or value.get("name") != "pages/" + target:
                     _deny("target_identity_mismatch")
+            if actor_acl and kind in {"dashboard", "query", "genie_space", "app"}:
+                if kind == "app":
+                    permissions = client.apps.get_permissions(app_name=link.target)
+                    levels = {"CAN_USE", "CAN_MANAGE", "IS_OWNER"}
+                else:
+                    object_type = {
+                        "dashboard": "dashboards",
+                        "query": "queries",
+                        "genie_space": "genie",
+                    }[kind]
+                    permissions = client.permissions.get(object_type, target)
+                    levels = {"CAN_READ", "CAN_RUN", "CAN_EDIT", "CAN_MANAGE", "IS_OWNER"}
+                    if kind == "genie_space":
+                        levels.add("CAN_VIEW")
+                _acl_readable(permissions, principal, levels)
             descriptors.append(
                 {
                     "category": link.category,
@@ -221,11 +303,11 @@ def validate_targets(request, user, links, account_id) -> list[dict]:
 def validate_job_targets(
     client, links, account_id, actor_identity_context: TargetActorContext
 ) -> list[dict]:
-    """Recheck known targets; a job SP must have explicit configured delegation.
+    """Recheck the current actor's grants/ACLs, even when the job runs as an SP.
 
-    The executor must independently revalidate the durable actor's current Ontos
-    eligibility. A principal lookup or historical request approval alone is not
-    proof that the job's SP can act for that person.
+    No fallback flag or delegation assertion substitutes for actor authorization.
+    Account Pages remain unavailable under an SP until an actor permission API
+    is verified. Supplying an actual user client preserves the OBO Page path.
     """
     links = _links(links, account_id)
     if (
@@ -237,17 +319,13 @@ def validate_job_targets(
         return []
     if all(link.target_type == "external_url" for link in links):
         return _validate(None, links, account_id, None)
-    principal = _principal(client)
-    if principal.user_name.casefold() != actor_identity_context.actor.casefold():
-        if (
-            get_settings().OBO_ALLOW_SP_FALLBACK is not True
-            or actor_identity_context.delegated_principal_id != principal.id
-        ):
-            _deny("target_delegation_required")
-        # Notebook permissions name the original actor; SP ACLs are not proof
-        # of their access. Groups must come from the executor's live actor lookup.
-        principal = SimpleNamespace(
-            user_name=actor_identity_context.actor,
-            groups=[SimpleNamespace(display=name) for name in actor_identity_context.actor_groups],
-        )
-    return _validate(client, links, account_id, principal)
+    try:
+        principal = _principal(client)
+        if principal.user_name.casefold() == actor_identity_context.actor.casefold():
+            return _validate(client, links, account_id, principal)
+        actor = _live_actor(client, actor_identity_context.actor)
+        return _validate(client, links, account_id, actor, actor_acl=True)
+    except HTTPException:
+        raise
+    except Exception:
+        _deny("target_access_denied")

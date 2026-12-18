@@ -390,7 +390,7 @@ def _guard(monkeypatch, admin: bool):
     async def is_admin(*a, **k):
         return admin
     monkeypatch.setattr(routes, "_is_admin", is_admin)
-    return asyncio.run(routes._subject_guard(SimpleNamespace(), None, SimpleNamespace(email=OWNER, groups=[])))
+    return asyncio.run(routes._subject_guard(SimpleNamespace(), None, SimpleNamespace(email=OWNER, username=None, groups=[])))
 
 
 def test_a_non_admin_cannot_unlink_an_offer_whose_product_is_gone(policies, product, db_session: Session, monkeypatch):

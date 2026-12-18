@@ -24,7 +24,7 @@ def test_deliver_never_returns_a_raw_value_error_to_the_client(monkeypatch):
     monkeypatch.setattr(routes, "_kind_resolver", lambda *a, **k: None)
     with pytest.raises(HTTPException) as e:
         asyncio.run(routes.deliver_release("rel-1", request=SimpleNamespace(), db=None,
-                                           current_user=SimpleNamespace(email="a@x.com"),
+                                           current_user=SimpleNamespace(email="a@x.com", username=None),
                                            payload=routes.ReleaseDeliverRequest(), delivery_service=None))
     assert e.value.status_code == 400
     assert "SENSITIVE-MARKER" not in str(e.value.detail)

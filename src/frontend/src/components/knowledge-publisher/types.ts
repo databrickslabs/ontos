@@ -59,7 +59,16 @@ export interface PublicationConfig {
     missing: 'omit' | 'external_url' | 'review_candidate';
   }[];
 }
+export interface RemoteUpdate {
+  remote_name: string;
+  baseline: Record<string, unknown>;
+  patch: Record<string, unknown>;
+  update_mask: string[];
+  diff: { field: string; before: unknown; after: unknown; changed: boolean }[];
+  concurrency: 'reviewed_nonatomic';
+}
 export interface Plan {
+  remote_update?: RemoteUpdate;
   page: Record<string, unknown>;
   update_mask: string[];
   links: unknown[];
@@ -72,6 +81,8 @@ export interface Plan {
 }
 export interface Publication {
   id: string;
+  revision?: number;
+  remote_name?: string | null;
   config: PublicationConfig;
   plan: Plan;
   status: string;
@@ -110,6 +121,12 @@ export const fields = [
 export const sourceKey = (ref: SourceRef) => `${ref.entity_type}:${ref.entity_id}`;
 
 export interface Capabilities {
+  update_policy?: {
+    enabled: boolean;
+    kind: 'reviewed_nonatomic';
+    atomic: false;
+    requires_human_confirmation: true;
+  };
   destination?: { account_id: string | null; domains: string[] };
   templates?: { id: string; label?: string }[];
   operations: Record<Operation, { available: boolean; reason: string | null }>;

@@ -226,5 +226,21 @@
   "destinationHelp": "Scegli un dominio configurato per le nuove pubblicazioni. Le destinazioni esistenti o modificate vengono conservate per la revisione e convalidate dal server.",
   "retryJob": "Riprova job non riuscito",
   "retryJobHelp": "Usa questa azione se il job precedente è fallito prima di elaborare questa pubblicazione. Il server verifica il fallimento, il piano, le origini, l’ambito e le approvazioni prima di un nuovo tentativo.",
-  "retryJobFailed": "Impossibile completare il nuovo tentativo: {{reason}}. Aggiorna lo stato e rivedi il piano prima di riprovare."
+  "retryJobFailed": "Impossibile completare il nuovo tentativo: {{reason}}. Aggiorna lo stato e rivedi il piano prima di riprovare.",
+  "updates": {
+    "title": "Esamina l’aggiornamento di una pagina esistente",
+    "pageId": "ID pagina",
+    "ownedOnly": "Sono mostrati solo i campi gestiti in precedenza. Il contenuto non gestito non viene letto né incluso.",
+    "diff": "Modifiche esatte ai campi gestiti",
+    "field": "Campo",
+    "before": "Valore di riferimento salvato",
+    "after": "Valore esaminato",
+    "change": "Modifica",
+    "changed": "Modificato",
+    "unchanged": "Invariato",
+    "race": "Subito prima della scrittura, il processo rilegge i campi selezionati e si arresta se differiscono dai valori di riferimento. La scrittura non è atomica: le modifiche successive a quest’ultima lettura possono ancora essere sovrascritte dai valori esaminati.",
+    "policyDisabled": "Un amministratore deve abilitare gli aggiornamenti non atomici esaminati prima della conferma. Le nuove pagine non sono interessate.",
+    "saveFirst": "Salva questa revisione esatta prima di accettarne l’aggiornamento.",
+    "ack": "Ho esaminato queste modifiche esatte e accetto il rischio residuo di sovrascrittura non atomica per questa pagina."
+  }
 }

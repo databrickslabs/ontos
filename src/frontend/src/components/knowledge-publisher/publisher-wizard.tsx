@@ -40,6 +40,21 @@ type Item = {
   dirty?: boolean;
   forceRevision?: boolean;
 };
+const updateReviewKey = (item: Item) =>
+  item.record &&
+  Number.isInteger(item.record.revision) &&
+  (item.record.revision ?? 0) > 0 &&
+  item.plan?.remote_update &&
+  !item.dirty &&
+  item.record.plan.plan_hash === item.plan.plan_hash
+    ? JSON.stringify([
+        item.record.id,
+        item.record.revision ?? null,
+        item.plan.plan_hash,
+        item.plan.config_hash,
+        item.config,
+      ])
+    : undefined;
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 function Json({ value }: { value: unknown }) {
   return (
@@ -87,6 +102,7 @@ export function PublisherWizard({
   const [reviewedLlm, setReviewedLlm] = useState(true);
   const [scopeAck, setScopeAck] = useState(false);
   const [audienceAck, setAudienceAck] = useState(false);
+  const [updateAcknowledgements, setUpdateAcknowledgements] = useState<Record<string, boolean>>({});
   const [destructiveAck, setDestructiveAck] = useState(false);
   const [capabilities, setCapabilities] = useState<Capabilities>();
   const [history, setHistory] = useState<Publication[]>([]);
@@ -164,6 +180,7 @@ export function PublisherWizard({
     setProposal(undefined);
     setScopeAck(false);
     setAudienceAck(false);
+    setUpdateAcknowledgements({});
     setDestructiveAck(false);
     setConfigInvalid(false);
     setError('');
@@ -224,6 +241,7 @@ export function PublisherWizard({
     setReviewedLlm(true);
     setScopeAck(false);
     setAudienceAck(false);
+    setUpdateAcknowledgements({});
     setDestructiveAck(false);
     setStep(1);
   };
@@ -253,6 +271,7 @@ export function PublisherWizard({
     setItems(next);
     setScopeAck(false);
     setAudienceAck(false);
+    setUpdateAcknowledgements({});
     setDestructiveAck(false);
     setStep(2);
   };
@@ -369,7 +388,8 @@ export function PublisherWizard({
         continue;
       if (
         action === 'confirm' &&
-        !['draft', 'confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status)
+        (!updateReviewed(item) ||
+          !['draft', 'confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status))
       )
         continue;
       try {
@@ -379,6 +399,7 @@ export function PublisherWizard({
                 plan_hash: item.plan.plan_hash,
                 acknowledge_audience: true,
                 reviewed_llm: reviewedLlm,
+                ...(item.plan.remote_update ? { acknowledge_nonatomic_update: true } : {}),
               }
             : { plan_hash: item.plan.plan_hash };
         const updated = valueOf(
@@ -447,6 +468,7 @@ export function PublisherWizard({
     if (changed) {
       setScopeAck(false);
       setAudienceAck(false);
+      setUpdateAcknowledgements({});
       setDestructiveAck(false);
     }
     setItems((old) =>
@@ -519,8 +541,19 @@ export function PublisherWizard({
     setStep(2);
     setScopeAck(false);
     setAudienceAck(false);
+    setUpdateAcknowledgements({});
     setDestructiveAck(false);
     setReviewedLlm(true);
+  };
+  const updateIdentities = JSON.stringify(items.map(updateReviewKey));
+  useEffect(() => {
+    setUpdateAcknowledgements({});
+  }, [updateIdentities]);
+  const updatePolicyEnabled = capabilities?.update_policy?.enabled === true;
+  const updateReviewed = (item: Item) => {
+    if (!item.plan?.remote_update) return true;
+    const key = updateReviewKey(item);
+    return updatePolicyEnabled && !!key && updateAcknowledgements[key] === true;
   };
   const current = items[active];
   const field = (name: string, rule: FieldRule) =>
@@ -672,6 +705,7 @@ export function PublisherWizard({
                       setReviewedLlm(true);
                       setScopeAck(false);
                       setAudienceAck(false);
+                      setUpdateAcknowledgements({});
                       setDestructiveAck(false);
                       setLocalScopeAck(false);
                     }}
@@ -1488,6 +1522,84 @@ export function PublisherWizard({
                         <Json value={{ config: item.config, plan: item.plan }} />
                       </>
                     )}
+                    {item.plan.remote_update && (
+                      <section
+                        aria-label={t('updates.title')}
+                        className="rounded border p-3 space-y-3"
+                      >
+                        <h4 className="font-medium">{t('updates.title')}</h4>
+                        <p>
+                          {t('updates.pageId')}:{' '}
+                          <code className="break-all">{item.plan.remote_update.remote_name}</code>
+                        </p>
+                        <p className="text-sm">{t('updates.ownedOnly')}</p>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <caption className="text-left font-medium">{t('updates.diff')}</caption>
+                            <thead>
+                              <tr>
+                                <th scope="col" className="p-2 text-left">
+                                  {t('updates.field')}
+                                </th>
+                                <th scope="col" className="p-2 text-left">
+                                  {t('updates.before')}
+                                </th>
+                                <th scope="col" className="p-2 text-left">
+                                  {t('updates.after')}
+                                </th>
+                                <th scope="col" className="p-2 text-left">
+                                  {t('updates.change')}
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {item.plan.remote_update.diff.map((entry) => (
+                                <tr key={entry.field}>
+                                  <th scope="row" className="p-2 text-left">
+                                    {t(`fields.${entry.field}`, { defaultValue: entry.field })}
+                                  </th>
+                                  <td className="p-2 align-top">
+                                    <Json value={entry.before} />
+                                  </td>
+                                  <td className="p-2 align-top">
+                                    <Json value={entry.after} />
+                                  </td>
+                                  <td className="p-2 align-top">
+                                    {t(entry.changed ? 'updates.changed' : 'updates.unchanged')}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <p>{t('updates.race')}</p>
+                        {!updatePolicyEnabled && <p role="alert">{t('updates.policyDisabled')}</p>}
+                        {!updateReviewKey(item) && (
+                          <p className="text-sm">{t('updates.saveFirst')}</p>
+                        )}
+                        <label className="flex gap-2">
+                          <input
+                            type="checkbox"
+                            disabled={
+                              busy || !canWrite || !updatePolicyEnabled || !updateReviewKey(item)
+                            }
+                            checked={
+                              !!updateReviewKey(item) &&
+                              updateAcknowledgements[updateReviewKey(item)!] === true
+                            }
+                            onChange={(event) => {
+                              const key = updateReviewKey(item);
+                              if (key)
+                                setUpdateAcknowledgements((old) => ({
+                                  ...old,
+                                  [key]: event.target.checked,
+                                }));
+                            }}
+                          />
+                          {t('updates.ack')}
+                        </label>
+                      </section>
+                    )}
                     <h4>{t('page')}</h4>
                     <Json value={item.plan.page} />
                     <h4>{t('provenance')}</h4>
@@ -1536,6 +1648,7 @@ export function PublisherWizard({
                     setItems((old) => old.filter((_, index) => index !== i));
                     setScopeAck(false);
                     setAudienceAck(false);
+                    setUpdateAcknowledgements({});
                     setDestructiveAck(false);
                   }}
                 >
@@ -1588,6 +1701,7 @@ export function PublisherWizard({
                   (i) =>
                     !!i.record &&
                     !i.dirty &&
+                    updateReviewed(i) &&
                     ['draft', 'confirmed', 'awaiting_approval', 'failed', 'partial'].includes(
                       i.record.status
                     ) &&
@@ -1732,6 +1846,7 @@ export function PublisherWizard({
                       setStep(1);
                       setScopeAck(false);
                       setAudienceAck(false);
+                      setUpdateAcknowledgements({});
                       setDestructiveAck(false);
                     }}
                   >
@@ -1785,6 +1900,7 @@ export function PublisherWizard({
                               setStep(2);
                               setScopeAck(false);
                               setAudienceAck(false);
+                              setUpdateAcknowledgements({});
                               setDestructiveAck(false);
                               setReviewedLlm(true);
                             })

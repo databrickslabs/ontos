@@ -226,5 +226,21 @@
   "destinationHelp": "Wählen Sie für neue Veröffentlichungen eine konfigurierte Domain. Bestehende oder bearbeitete Ziele bleiben zur Prüfung erhalten und werden vom Server validiert.",
   "retryJob": "Fehlgeschlagenen Job erneut starten",
   "retryJobHelp": "Verwenden Sie dies, wenn der vorherige Job vor der Verarbeitung dieser Veröffentlichung fehlgeschlagen ist. Der Server prüft den Jobfehler sowie Plan, Quellen, Umfang und Genehmigungen vor einem neuen Lauf.",
-  "retryJobFailed": "Jobwiederholung nicht abgeschlossen: {{reason}}. Aktualisieren Sie den Status und prüfen Sie den aktuellen Plan vor einem neuen Versuch."
+  "retryJobFailed": "Jobwiederholung nicht abgeschlossen: {{reason}}. Aktualisieren Sie den Status und prüfen Sie den aktuellen Plan vor einem neuen Versuch.",
+  "updates": {
+    "title": "Änderung einer vorhandenen Seite prüfen",
+    "pageId": "Seiten-ID",
+    "ownedOnly": "Nur zuvor verwaltete Felder werden angezeigt. Nicht verwaltete Seiteninhalte werden weder gelesen noch aufgenommen.",
+    "diff": "Genaue Änderungen verwalteter Felder",
+    "field": "Feld",
+    "before": "Gespeicherter Ausgangswert",
+    "after": "Geprüfter Wert",
+    "change": "Änderung",
+    "changed": "Geändert",
+    "unchanged": "Unverändert",
+    "race": "Unmittelbar vor dem Schreiben liest der Job die ausgewählten Felder erneut und stoppt bei Abweichungen. Der Schreibvorgang ist nicht atomar: Änderungen nach diesem letzten Lesen können weiterhin durch Ihre geprüften Werte überschrieben werden.",
+    "policyDisabled": "Ein Administrator muss geprüfte nicht atomare Updates aktivieren, bevor Sie diese Änderung bestätigen können. Neue Seiten sind nicht betroffen.",
+    "saveFirst": "Speichern Sie diese genaue Revision, bevor Sie die Änderung bestätigen.",
+    "ack": "Ich habe diese genauen Feldänderungen geprüft und akzeptiere das verbleibende Risiko nicht atomarer Überschreibungen für diese Seite."
+  }
 }

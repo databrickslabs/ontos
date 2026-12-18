@@ -226,5 +226,21 @@
   "destinationHelp": "Kies een ingesteld domein voor nieuwe publicaties. Bestaande of bewerkte bestemmingen blijven bewaard voor beoordeling en worden door de server gevalideerd.",
   "retryJob": "Mislukte job opnieuw proberen",
   "retryJobHelp": "Gebruik dit als de vorige job mislukte voordat deze publicatie werd verwerkt. De server controleert de mislukking, het plan, de bronnen, de reikwijdte en goedkeuringen vóór een nieuwe uitvoering.",
-  "retryJobFailed": "Opnieuw proberen niet voltooid: {{reason}}. Vernieuw de status en beoordeel het huidige plan voordat u opnieuw probeert."
+  "retryJobFailed": "Opnieuw proberen niet voltooid: {{reason}}. Vernieuw de status en beoordeel het huidige plan voordat u opnieuw probeert.",
+  "updates": {
+    "title": "Bestaande paginawijziging beoordelen",
+    "pageId": "Pagina-ID",
+    "ownedOnly": "Alleen eerder beheerde velden worden getoond. Niet-beheerde pagina-inhoud wordt niet gelezen of opgenomen.",
+    "diff": "Exacte wijzigingen in beheerde velden",
+    "field": "Veld",
+    "before": "Opgeslagen uitgangswaarde",
+    "after": "Beoordeelde waarde",
+    "change": "Wijziging",
+    "changed": "Gewijzigd",
+    "unchanged": "Ongewijzigd",
+    "race": "Vlak voor het schrijven leest de taak de geselecteerde velden opnieuw en stopt bij afwijkingen van deze uitgangswaarden. De schrijfactie is niet atomair: wijzigingen na die laatste leesactie kunnen nog steeds door uw beoordeelde waarden worden overschreven.",
+    "policyDisabled": "Een beheerder moet beoordeelde niet-atomaire updates inschakelen voordat u deze paginawijziging kunt bevestigen. Nieuwe pagina’s worden niet beïnvloed.",
+    "saveFirst": "Sla deze exacte revisie op voordat u de wijziging erkent.",
+    "ack": "Ik heb deze exacte veldwijzigingen beoordeeld en accepteer het resterende risico op niet-atomair overschrijven voor deze pagina."
+  }
 }

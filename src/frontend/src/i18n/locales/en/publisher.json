@@ -226,5 +226,21 @@
   "destinationHelp": "Choose a configured domain for new publications. Existing or edited destinations are retained for review and validated by the server.",
   "retryJob": "Retry failed job",
   "retryJobHelp": "Use this if the previous job failed before processing this publication. The server verifies job failure and the current plan, sources, scope, and approvals before starting another run.",
-  "retryJobFailed": "Job retry could not complete: {{reason}}. Refresh status and review the current plan before trying again."
+  "retryJobFailed": "Job retry could not complete: {{reason}}. Refresh status and review the current plan before trying again.",
+  "updates": {
+    "title": "Review existing Page update",
+    "pageId": "Page ID",
+    "ownedOnly": "Only previously owned fields are shown. Unmanaged Page content is not read or included.",
+    "diff": "Exact owned-field changes",
+    "field": "Field",
+    "before": "Stored baseline",
+    "after": "Reviewed value",
+    "change": "Change",
+    "changed": "Changed",
+    "unchanged": "Unchanged",
+    "race": "Immediately before writing, the job reads the selected fields again and stops if they differ from this baseline. This is not an atomic write: changes made after that final read can still be overwritten by your reviewed values.",
+    "policyDisabled": "An administrator must enable reviewed non-atomic updates before you can confirm this Page update. New Pages are unaffected.",
+    "saveFirst": "Save this exact revision before acknowledging its update.",
+    "ack": "I reviewed these exact field changes and accept the remaining non-atomic overwrite risk for this Page."
+  }
 }

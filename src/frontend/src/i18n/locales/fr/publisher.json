@@ -226,5 +226,21 @@
   "destinationHelp": "Choisissez un domaine configuré pour les nouvelles publications. Les destinations existantes ou modifiées sont conservées pour examen et validées par le serveur.",
   "retryJob": "Relancer le job en échec",
   "retryJobHelp": "Utilisez cette action si le job précédent a échoué avant de traiter cette publication. Le serveur vérifie l’échec, le plan, les sources, le périmètre et les approbations avant une nouvelle exécution.",
-  "retryJobFailed": "La relance n’a pas abouti : {{reason}}. Actualisez le statut et vérifiez le plan avant de réessayer."
+  "retryJobFailed": "La relance n’a pas abouti : {{reason}}. Actualisez le statut et vérifiez le plan avant de réessayer.",
+  "updates": {
+    "title": "Vérifier la modification de la page existante",
+    "pageId": "Identifiant de la page",
+    "ownedOnly": "Seuls les champs précédemment gérés sont affichés. Le contenu non géré de la page n’est ni lu ni inclus.",
+    "diff": "Modifications exactes des champs gérés",
+    "field": "Champ",
+    "before": "Valeur de référence enregistrée",
+    "after": "Valeur vérifiée",
+    "change": "Modification",
+    "changed": "Modifié",
+    "unchanged": "Inchangé",
+    "race": "Juste avant l’écriture, la tâche relit les champs sélectionnés et s’arrête s’ils diffèrent des valeurs de référence. L’écriture n’est pas atomique : les modifications après cette dernière lecture peuvent encore être écrasées par vos valeurs vérifiées.",
+    "policyDisabled": "Un administrateur doit activer les mises à jour non atomiques vérifiées avant cette confirmation. Les nouvelles pages ne sont pas concernées.",
+    "saveFirst": "Enregistrez cette révision exacte avant d’accepter sa modification.",
+    "ack": "J’ai vérifié ces modifications exactes et j’accepte le risque résiduel d’écrasement non atomique pour cette page."
+  }
 }

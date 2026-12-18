@@ -226,5 +226,21 @@
   "destinationHelp": "Escolha um domínio configurado para novas publicações. Os destinos existentes ou editados são mantidos para revisão e validados pelo servidor.",
   "retryJob": "Repetir job com falha",
   "retryJobHelp": "Use esta ação se o job anterior falhou antes de processar esta publicação. O servidor verifica a falha, o plano, as fontes, o escopo e as aprovações antes de iniciar outra execução.",
-  "retryJobFailed": "Não foi possível concluir a nova tentativa: {{reason}}. Atualize o status e revise o plano antes de tentar novamente."
+  "retryJobFailed": "Não foi possível concluir a nova tentativa: {{reason}}. Atualize o status e revise o plano antes de tentar novamente.",
+  "updates": {
+    "title": "Rever a atualização da página existente",
+    "pageId": "ID da página",
+    "ownedOnly": "São apresentados apenas os campos anteriormente geridos. O conteúdo não gerido não é lido nem incluído.",
+    "diff": "Alterações exatas aos campos geridos",
+    "field": "Campo",
+    "before": "Valor de referência guardado",
+    "after": "Valor revisto",
+    "change": "Alteração",
+    "changed": "Alterado",
+    "unchanged": "Sem alterações",
+    "race": "Imediatamente antes de escrever, a tarefa relê os campos selecionados e para se diferirem dos valores de referência. A escrita não é atómica: as alterações posteriores a essa leitura final ainda podem ser substituídas pelos valores revistos.",
+    "policyDisabled": "Um administrador tem de ativar as atualizações não atómicas revistas antes da confirmação. As páginas novas não são afetadas.",
+    "saveFirst": "Guarde esta revisão exata antes de aceitar a atualização.",
+    "ack": "Revi estas alterações exatas e aceito o risco restante de substituição não atómica para esta página."
+  }
 }

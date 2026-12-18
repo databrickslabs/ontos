@@ -125,34 +125,52 @@ async def test_real_asset_product_visibility_guard(context, monkeypatch):
 @pytest.mark.parametrize(
     "payload",
     [
-        {"classification": "restricted"},
-        {"classification": "internal"},
-        {"classification": "unknown"},
-        {"nested": {"sensitivity": "confidential"}},
-        {"contains_pii": True},
-        {"tags": ["pii"]},
-        {"tags": '["restricted"]'},
-        {"securityClassification": "confidential"},
+        {"publication_content_classification": "restricted"},
+        {"publicationContentClassification": "internal"},
+        {"publication_content": {"classification": "confidential"}},
+        {"tags": ["publication-content-classification:restricted"]},
     ],
 )
-def test_metadata_classifications_fail_closed(payload):
+def test_explicit_publication_content_restrictions(payload):
     with pytest.raises(HTTPException) as exc:
         sources._eligible(payload)
     assert exc.value.status_code == 422
-    sources._eligible({"classification": "public", "contains_pii": False})
+    assert exc.value.detail == {"code": "publication_content_ineligible"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"classification": "restricted"},
+        {"contains_pii": True},
+        {"synonyms": ["PII classification", "Sensitive personal information"]},
+        {"tags": ["pii", "restricted", "sensitive"]},
+        {"publication_content_classification": "public", "definition": "Restricted datasets"},
+    ],
+)
+def test_source_sensitivity_and_prose_are_not_publication_classifications(payload):
+    sources._eligible(payload)
 
 
 @pytest.mark.asyncio
-async def test_product_pii_port_is_blocked(context):
+async def test_public_concept_about_pii_is_eligible(context):
     request, db, user = context
-    product = DataProductDb(id="one", name="Operations", status="active")
-    product.output_ports = [OutputPortDb(name="Sensitive", contains_pii=True)]
-    db.get.return_value = product
+    manager = request.app.state.semantic_models_manager
+    manager.get_concept.return_value = {
+        "label": "PII classification",
+        "comment": "Describes restricted datasets",
+        "synonyms": ["Sensitive personal data"],
+        "publication_content_classification": "public",
+    }
+    manager.get_resource_description.return_value = {"triples": []}
+    ref = SourceRef(entity_type="ontology_concept", entity_id="urn:pii")
+    result = await sources.load_source(request, db, user, ref)
+    assert result.name == "PII classification"
+    assert result.attributes["definition"] == "Describes restricted datasets"
+    manager.get_concept.return_value["publication_content_classification"] = "restricted"
     with pytest.raises(HTTPException) as exc:
-        await sources.load_source(
-            request, db, user, SourceRef(entity_type="data_product", entity_id="one")
-        )
-    assert exc.value.detail == {"code": "source_metadata_ineligible"}
+        await sources.load_source(request, db, user, ref)
+    assert exc.value.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -188,7 +206,7 @@ async def test_rdf_graph_wired_and_issues_hashed(context):
     result = await sources.compose_authorized_sources(request, db, user, config)
     assert result["provenance"]["relation_rules.0"]["visited"] == ["ontology_concept:urn:b"]
     assert result["ignored_candidates"]["relation_rules.0"][0]["ref"]["entity_id"] == "urn:b"
-    assert any(i["code"] == "audience_eligibility_requires_review" for i in result["issues"])
+    assert result["source_versions"]["ontology_concept:urn:b"]
     assert result["plan_hash"] == sources.canonical_hash(
         {k: v for k, v in result.items() if k != "plan_hash"}
     )
@@ -225,7 +243,7 @@ async def test_real_rdf_triple_shape_equivalence_and_classification(context):
     manager.get_resource_description.return_value = {
         "triples": [
             {
-                "predicate": "http://ontos.app/ontology#classification",
+                "predicate": "http://ontos.app/ontology#publicationContentClassification",
                 "object": "restricted",
                 "objectType": "literal",
             }

@@ -47,58 +47,40 @@ def _issue(code, field, blocking=True):
 
 
 def _eligible(value, depth=0):
-    """Conservative classification/PII gate, independent of ordinary read permission.
+    """Apply only an explicitly designated publication-content restriction.
 
-    Only explicit public classifications pass. Unclassified allow-listed metadata
-    still requires destination/audience review; it is never inferred public.
+    Default: absent publication classification adds no local eligibility gate;
+    caller-owned destination/audience authorization still applies. Dataset PII,
+    ordinary security classifications and prose describe the source, not the
+    publication content. Accepted declarations are publication_content_classification
+    (camelCase also), publication_content.classification, and exact namespaced
+    tags publication-content-classification:<value>. Only declared public passes;
+    other nonempty declarations require a scoped policy decision, so fail closed.
+    No recursive inspection of arbitrary lists, synonyms, examples or free text.
     """
-    if depth > 12:
-        raise HTTPException(422, {"code": "metadata_policy_depth_exceeded"})
-    if isinstance(value, dict):
-        for key, item in value.items():
-            normalized = key.casefold().replace("-", "_")
-            if normalized == "tags" and isinstance(item, str):
-                try:
-                    _eligible(json.loads(item), depth + 1)
-                except json.JSONDecodeError:
-                    _eligible([item], depth + 1)
-            if (
-                normalized
-                in (
-                    "classification",
-                    "security_classification",
-                    "securityclassification",
-                    "dataclassification",
-                    "sensitivity",
-                )
-                and item
-                and (not isinstance(item, str) or item.casefold().strip() != "public")
-            ):
-                raise HTTPException(422, {"code": "source_metadata_ineligible"})
-            if normalized in ("contains_pii", "pii", "sensitive") and item not in (
-                None,
-                False,
-                "",
-                "false",
-            ):
-                raise HTTPException(422, {"code": "source_metadata_ineligible"})
-            if isinstance(item, (dict, list)):
-                _eligible(item, depth + 1)
-    elif isinstance(value, list):
-        for item in value:
-            if isinstance(item, str) and any(
-                token in item.casefold()
-                for token in (
-                    "confidential",
-                    "restricted",
-                    "sensitive",
-                    "pii",
-                    "classification:internal",
-                )
-            ):
-                raise HTTPException(422, {"code": "source_metadata_ineligible"})
-            if isinstance(item, (dict, list)):
-                _eligible(item, depth + 1)
+    if not isinstance(value, dict):
+        return
+    declarations = []
+    for key in ("publication_content_classification", "publicationContentClassification"):
+        if value.get(key) is not None:
+            declarations.append(value[key])
+    block = value.get("publication_content")
+    if isinstance(block, dict) and block.get("classification") is not None:
+        declarations.append(block["classification"])
+    tags = value.get("tags", [])
+    if isinstance(tags, str):
+        try:
+            tags = json.loads(tags)
+        except json.JSONDecodeError:
+            tags = [tags]
+    if isinstance(tags, list):
+        prefix = "publication-content-classification:"
+        for tag in tags:
+            if isinstance(tag, str) and tag.casefold().startswith(prefix):
+                declarations.append(tag[len(prefix) :])
+    for classification in declarations:
+        if not isinstance(classification, str) or classification.strip().casefold() != "public":
+            raise HTTPException(422, {"code": "publication_content_ineligible"})
 
 
 async def load_source(request, db, user, ref: SourceRef, *, expand_related=True) -> SourceSnapshot:
@@ -179,6 +161,7 @@ async def load_source(request, db, user, ref: SourceRef, *, expand_related=True)
             scope = await contract_read_scope(request, db, user)
             if not manager or not manager.can_read_contract(db, row, **scope):
                 raise HTTPException(404, "Source not found")
+        _eligible(_get(row, "properties"))
         _eligible(
             {
                 "properties": _get(row, "properties"),
@@ -330,7 +313,6 @@ async def load_source(request, db, user, ref: SourceRef, *, expand_related=True)
     elif ref.entity_type != "ontology_concept":
         issues.append(_issue("relationship_service_unavailable", "relations"))
     # Reading source metadata does not establish account-level publication eligibility.
-    issues.append(_issue("audience_eligibility_requires_review", "sources"))
     if attributes.get("owners") or attributes.get("owner_team_id"):
         issues.append(_issue("owner_principal_resolution_required", "owners"))
     authorized_relations = []

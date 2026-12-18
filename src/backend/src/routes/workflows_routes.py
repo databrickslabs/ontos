@@ -197,6 +197,7 @@ _TRIGGER_LABELS: Dict[str, str] = {
     "before_create": "Before entity is created (validation)",
     "before_update": "Before entity is updated (validation)",
     "before_status_change": "Before status changes (validation)",
+    "before_publish": "Before entity is published (gate)",
     "on_create": "After entity is created",
     "on_update": "After entity is updated",
     "on_delete": "After entity is deleted",
@@ -236,7 +237,7 @@ _TRIGGER_GROUPS_LIFECYCLE = {
     "on_certify", "on_decertify",
 }
 _TRIGGER_GROUPS_VALIDATION = {
-    "before_create", "before_update", "before_status_change",
+    "before_create", "before_update", "before_status_change", "before_publish",
 }
 _TRIGGER_GROUPS_SYSTEM_SCHEDULED = {
     "on_job_success", "on_job_failure", "scheduled", "manual",
@@ -261,6 +262,7 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     "before_create": ["catalog", "schema", "table"],
     "before_update": ["data_contract"],
     "before_status_change": ["data_contract", "data_product"],
+    "before_publish": ["data_contract", "data_product"],
     # Request flow — process side
     "on_request_review": ["data_contract", "data_product", "data_asset_review", "access_policy"],
     "on_request_access": ["access_grant", "project", "role"],
@@ -2994,6 +2996,14 @@ async def retry_execution(
     Resets the execution state and re-runs all steps.
     """
     stored = workflow_execution_repo.get(db, execution_id)
+    if getattr(stored, "gate_key", None) is not None:
+        # A before_publish gate run (#996) is for one entity version and gate definition,
+        # and one may be open per version: publishing again starts the new run
+        raise HTTPException(status_code=409, detail={
+            'code': 'publish_gate_run_retry',
+            'message': "A before_publish gate run isn't retried: publish the entity again "
+                       "to start a new run.",
+        })
     stored_workflow = process_workflow_repo.get(db, stored.workflow_id) if stored else None
     if stored_workflow is not None:
         _require_settings_write_for_maturity_steps(

@@ -284,3 +284,21 @@ it('a newly previewed policy hash clears standard review acknowledgments', async
   expect(screen.getByLabelText(/I acknowledge the external/)).not.toBeChecked();
   expect(screen.getByRole('button', { name: 'Create drafts' })).toBeDisabled();
 });
+
+it.each(['disabled', 'false', 'unset', 'planned_disabled'] as const)(
+  'cannot queue with %s authorization even when operation capabilities permit it',
+  async (mode) => {
+    if (mode === 'disabled') caps.authorization!.mode = 'disabled';
+    if (mode === 'false') caps.authorization!.enabled = false;
+    if (mode === 'unset') caps.authorization = undefined;
+    if (mode === 'planned_disabled') plan.authorization!.enabled = false;
+    const user = await review();
+    await user.click(screen.getByLabelText(/I reviewed the exact/));
+    await user.click(screen.getByLabelText(/I acknowledge the external/));
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await screen.findByText(/pub-1:/);
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    expect(screen.getByRole('button', { name: i18n.t('publisher:queue') })).toBeDisabled();
+    expect(requests.some((path) => path.endsWith('/queue'))).toBe(false);
+  }
+);

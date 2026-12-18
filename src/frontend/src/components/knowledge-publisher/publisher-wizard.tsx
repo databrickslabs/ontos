@@ -577,6 +577,10 @@ export function PublisherWizard({
   // A durable intent without a run can resume through /queue. Existing runs use verified retry.
   // The server rechecks all source, policy and approval evidence; the client never approves it.
   const queueable = (record: Publication) =>
+    capabilities?.authorization?.mode === 'publisher_service' &&
+    capabilities.authorization.enabled === true &&
+    record.plan.authorization?.mode === 'publisher_service' &&
+    record.plan.authorization.enabled === true &&
     (['confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status) ||
       (record.status === 'queued' && !record.run_id)) &&
     !/rejected|stale|policy_changed|confirmation_required/i.test(String(record.error_code || ''));

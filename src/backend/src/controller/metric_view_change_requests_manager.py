@@ -61,7 +61,7 @@ from src.models.metric_view_change_requests import (
 )
 from src.models.notifications import Notification, NotificationType
 from src.repositories.assets_repository import asset_repo
-from src.repositories.entity_owners_repository import resolve_owner_emails
+from src.common.owner_groups import owner_notification_emails
 from src.repositories.metric_view_change_requests_repository import (
     metric_view_change_requests_repo,
 )
@@ -719,7 +719,7 @@ class MetricViewChangeRequestsManager:
 
     def _deliver_manual(self, row: MetricViewChangeRequestDb, ddl: str) -> List[str]:
         """A notification with the DDL to the asset's owners (else to the approver)."""
-        recipients = resolve_owner_emails(self._db, 'asset', str(row.asset_id)) \
+        recipients = owner_notification_emails(self._db, 'asset', str(row.asset_id)) \
             or [r for r in [row.decided_by] if r]
         if not recipients:
             raise _DeliveryError('metric_view_delivery_no_recipient',

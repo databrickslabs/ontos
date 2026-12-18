@@ -257,7 +257,7 @@ def test_publication_step_refuses_product_with_unset_mandatory_compliance_field(
 
     assert result.passed is False
     assert result.data['error_code'] == 'compliance_incomplete'
-    assert result.data['error_params'] == {'missing': 'Data Owner'}
+    assert result.data['error_params'] == {'missing': 'Data Owner', 'action': 'publish'}
     assert 'Data Owner' in result.error
     assert entity.publication_scope == 'none'
     assert entity.published_at is None

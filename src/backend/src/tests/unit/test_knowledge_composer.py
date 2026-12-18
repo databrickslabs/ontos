@@ -599,3 +599,51 @@ def test_adopt_rejects_unrelated_target_and_missing_target():
     # Revalidate even an in-memory model mutated after initial validation.
     with pytest.raises(ValidationError):
         compose(cfg, [snapshot()])
+
+
+@pytest.mark.parametrize("field", ["display_name", "domain"])
+def test_preserving_required_field_blocks_create_but_allows_existing_page(field):
+    fields = title_fields()
+    fields[field] = FieldRule(mode="preserve")
+    cfg = config(fields=fields)
+    create = compose(cfg, [snapshot()])
+    failures = [i for i in create["issues"] if i["field"] == field and i["blocking"]]
+    assert len(failures) == 1
+    assert failures[0]["code"] == "required_field"
+    assert "new Page has no remote value to preserve" in failures[0]["message"]
+    assert field not in create["page"]
+    assert field not in create["update_mask"]
+    assert create == compose(cfg, [snapshot()], remote_exists=False)
+
+    update = compose(cfg, [snapshot()], remote_exists=True)
+    assert not any(i["blocking"] for i in update["issues"])
+    assert field not in update["page"]
+    assert field not in update["update_mask"]
+    assert update["provenance"][field]["mode"] == "preserve"
+    assert create["plan_hash"] != update["plan_hash"]
+    assert create["config_hash"] == update["config_hash"]
+
+
+def test_existing_page_still_requires_resolved_values_when_not_preserved():
+    for mode in ("omit", "clear"):
+        cfg = config(fields={"display_name": FieldRule(mode=mode)})
+        result = compose(cfg, [snapshot()], remote_exists=True)
+        assert any(i["field"] == "display_name" and i["blocking"] for i in result["issues"])
+
+
+@pytest.mark.parametrize("remote_exists", [False, True])
+def test_adoption_does_not_require_title_with_remote_existence_context(remote_exists):
+    from src.models.knowledge_publications import AdoptionMapping
+
+    ref = SourceRef(entity_type="data_product", entity_id="one")
+    cfg = config(
+        operation="adopt",
+        adoption_target=AdoptionMapping(
+            source=ref, field="description.purpose", remote_field="description"
+        ),
+        fields={"description": FieldRule(value="Reviewed remote description")},
+    )
+    result = compose(cfg, [snapshot()], remote_exists=remote_exists)
+    assert result["page"] == {"description": "Reviewed remote description"}
+    assert not any(i["blocking"] for i in result["issues"])
+    assert result["update_mask"] == []

@@ -72,6 +72,7 @@ def compose(
     config: PublicationConfig,
     sources: list[SourceSnapshot],
     *,
+    remote_exists: bool = False,
     relation_edges: list[RelationEdge] | None = None,
     relation_pages: dict[str, PublicationLink] | None = None,
     relation_external_links: dict[str, PublicationLink] | None = None,
@@ -79,7 +80,9 @@ def compose(
     """Resolve reviewed mappings into a deterministic preview and explicit patch mask.
 
     ``clear`` writes null (or [] for list fields); preserve and omit never enter
-    the mask. Missing optional mappings also never clear remote values. Source
+    the mask. Required fields can be preserved only when the caller has verified
+    an existing remote Page (remote_exists=True); create plans must resolve them.
+    Missing optional mappings also never clear remote values. Source
     keys use ``entity_type:entity_id.attribute``; nested attributes are traversed
     through dictionaries only. Formats accept literal text and ``{value}`` only.
     """
@@ -304,6 +307,13 @@ def compose(
     for field in () if adopting else ("display_name", "domain"):
         rule = fields.get(field)
         if rule and rule.mode == "preserve":
+            if remote_exists is True:
+                continue
+            issue(
+                "required_field",
+                field,
+                "A new Page has no remote value to preserve. Resolve a nonempty value or select an existing Page.",
+            )
             continue
         if not isinstance(page.get(field), str) or not page[field].strip():
             issue("required_field", field, "Resolve a nonempty value before publication.")

@@ -1,4 +1,7 @@
 import os
+import threading
+from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -1627,7 +1630,22 @@ async def upload_data_products(
             details=details_for_audit,
         )
 
+@lru_cache(maxsize=1)
+def _product_list_slots():
+    # Full lists materialize many rows. Queue them before checkout, reserving
+    # overflow connections for permission checks and the small metadata reads.
+    from src.common.config import get_settings
+    return threading.BoundedSemaphore(max(1, get_settings().DB_POOL_SIZE))
+
+
+@contextmanager
+def _product_list_read_slot():
+    with _product_list_slots():
+        yield
+
+
 @router.get('/data-products', response_model=Any)
+@_product_list_read_slot()
 @manager_session_scope(independent=True)
 def get_data_products(
     request: Request,

@@ -37,6 +37,7 @@ const UPDATE_GATE_ERROR_KEYS: Record<string, string> = {
 const GATE_BLOCKED_KEYS: Record<string, string> = {
   create_blocked: 'workflow-gates:createBlocked',
   update_blocked: 'workflow-gates:updateBlocked',
+  publish_blocked: 'workflow-gates:publishBlocked',
 };
 
 /** Codes of the deprecation checks (`common:deprecation.errors.<code>`). */
@@ -75,7 +76,8 @@ function reasonText(reason: BlockedReason, t: TFunction): string {
  * that isn't a lifecycle one (`certified_is_not_a_status`, `invalid_status`)
  * are translated too, and so is a `fail_closed` gate that couldn't be evaluated
  * (`status_change_gate_error`), and so are the refusals of a contract update by
- * its before_update gates (`UPDATE_GATE_ERROR_KEYS`). Any other error is the
+ * its before_update gates (`UPDATE_GATE_ERROR_KEYS`) and of a publication by its
+ * before_publish gates (`publish_blocked`, `publish_gate_error`). Any other error is the
  * English `error` the API sent.
  *
  * A deprecation the details don't allow (no reason, a past sunset date, an
@@ -156,7 +158,8 @@ export function statusChangeErrorText(
       defaultValue: error,
     });
   }
-  // A creation or an update refused by its before_create / before_update gates (#1158)
+  // A creation or an update refused by its before_create / before_update gates (#1158), or a
+  // publication its before_publish gates blocked (#996)
   const gateBlockedKey = GATE_BLOCKED_KEYS[response.errorCode ?? ''];
   if (gateBlockedKey && params) {
     const reasons = Array.isArray(params.reasons) ? (params.reasons as BlockedReason[]) : [];
@@ -164,6 +167,13 @@ export function statusChangeErrorText(
       reasons: reasons.length
         ? reasons.map(reason => reasonText(reason, t)).join('; ')
         : t('workflow-gates:reasons.validationFailed'),
+      defaultValue: error,
+    });
+  }
+  if (response.errorCode === 'publish_gate_error') {
+    const workflows = Array.isArray(params?.workflows) ? params.workflows.map(String) : [];
+    return t(workflows.length ? 'workflow-gates:publishGateError' : 'workflow-gates:publishGateErrorUnnamed', {
+      workflows: workflows.join(', '),
       defaultValue: error,
     });
   }

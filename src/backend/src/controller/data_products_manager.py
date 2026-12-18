@@ -1415,6 +1415,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 self._db, 'data_product', product_db, new_status
             )
 
+            # A product deprecated while published keeps its scope, so making it active
+            # again re-publishes it: the publish paths' compliance check applies, before
+            # the gates (#731)
+            if ((product_db.publication_scope or 'none').lower() != 'none'
+                    and lifecycle_service.category_of(self._db, 'data_product', product_db) != 'active'
+                    and lifecycle_service.group_for(self._db, 'data_product', product_db)
+                    .category(new_status_lower) == 'active'):
+                raise_if_incomplete(compliance_templates_manager.check_completeness(
+                    self._db, entity_type="data_product", entity_id=product_id
+                ))
+
             # Run before_status_change workflows (gating)
             # (a gate that errors refuses the transition when it is fail_closed, #1103);
             # the deprecation fields are checked after the certified guard, before the gates

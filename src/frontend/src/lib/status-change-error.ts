@@ -103,6 +103,14 @@ export function statusChangeErrorText(
       defaultValue: error,
     });
   }
+  // Mandatory compliance fields missing: a publish, or re-activating a product that is
+  // still published (#731)
+  if (response.errorCode === 'compliance_incomplete') {
+    return t('data-products:details.errors.complianceIncomplete', {
+      missing: String(params?.missing ?? ''),
+      defaultValue: error,
+    });
+  }
   const statusLabel = (status: unknown) =>
     t(`${statusNamespace}:status.${String(status ?? '')}`, { defaultValue: String(status ?? '') });
   // The lifecycle status checks of src.common.lifecycle_status

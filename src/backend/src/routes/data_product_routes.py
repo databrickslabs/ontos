@@ -52,7 +52,7 @@ from src.models.notifications import NotificationType
 from src.models.import_results import BatchImportResult
 from src.common.upload_limits import read_uploads_capped
 from src.common.dependencies import NotificationsManagerDep, CurrentUserDep, DBSessionDep
-from src.controller.compliance_templates_manager import compliance_templates_manager
+from src.controller.compliance_templates_manager import ComplianceIncompleteError, compliance_templates_manager
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -2895,6 +2895,10 @@ async def change_product_status(
         )
         return {"message": f"Status changed to {payload.new_status}", "product": updated_product}
         
+    except ComplianceIncompleteError as e:
+        # Re-activating a published product: refused like a publish (409, coded)
+        logger.info("Refused status change for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         logger.error(f"Error changing status for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))

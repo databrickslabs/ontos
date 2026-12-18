@@ -62,13 +62,38 @@ class OdfConnectorConfig(ConnectorConfig):
     model_config = {"from_attributes": True}
 
 
+_NAT64_PREFIX = 0x0064FF9B << 96 >> 32  # 64:ff9b::/96 (well-known NAT64), upper 96 bits
+
+
+def _embedded_ipv4(ip: "ipaddress.IPv6Address") -> list:
+    """IPv4 addresses an IPv6 address carries: IPv4-mapped (::ffff:a.b.c.d),
+    IPv4-compatible (::a.b.c.d, ::/96 without :: and ::1), NAT64 (64:ff9b::/96),
+    6to4 (2002::/16) and Teredo (server and client)."""
+    found = []
+    value = int(ip)
+    if ip.ipv4_mapped is not None:
+        found.append(ip.ipv4_mapped)
+    elif 2 <= value < 2**32:
+        found.append(ipaddress.IPv4Address(value))
+    elif value >> 32 == _NAT64_PREFIX:
+        found.append(ipaddress.IPv4Address(value & 0xFFFFFFFF))
+    if ip.sixtofour is not None:
+        found.append(ip.sixtofour)
+    if ip.teredo is not None:
+        found.extend(ip.teredo)
+    return found
+
+
 def is_blocked_address(ip: "ipaddress.IPv4Address | ipaddress.IPv6Address") -> bool:
     """Link-local (cloud metadata, 169.254.0.0/16 and fe80::/10), unspecified and
-    multicast addresses. An IPv4-mapped IPv6 address is judged by its IPv4 part."""
-    mapped = getattr(ip, "ipv4_mapped", None)
-    if mapped is not None:
-        ip = mapped
-    return ip.is_link_local or ip.is_unspecified or ip.is_multicast
+    multicast addresses. An IPv6 address that carries an IPv4 one (mapped,
+    compatible, NAT64, 6to4, Teredo) is also blocked when that IPv4 is. Loopback,
+    private, reserved and broadcast addresses are allowed."""
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address):
+        return any(is_blocked_address(v4) for v4 in _embedded_ipv4(ip))
+    return False
 
 
 def _host_is_blocked_or_unresolved(host: str, port: Optional[int]) -> bool:

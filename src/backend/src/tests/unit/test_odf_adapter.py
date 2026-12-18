@@ -422,6 +422,11 @@ def test_odf_config_is_validated_on_update_too(db_session):
 @pytest.mark.parametrize("url", [
     "http://[::ffff:169.254.169.254]/x", "http://[::ffff:a9fe:a9fe]/x", "http://[fe80::1]/x",
     "http://[::]/x", "http://224.0.0.1/x",
+    "http://[::169.254.169.254]/x",          # IPv4-compatible
+    "http://[64:ff9b::a9fe:a9fe]/x",         # NAT64
+    "http://[2002:a9fe:a9fe::]/x",           # 6to4
+    "http://[2001:0:a9fe:a9fe:0:0:a247:27dd]/x",  # Teredo server 169.254.169.254
+    "http://[2001:0:4136:e378:8000:63bf:5601:5601]/x",  # Teredo client 169.254.169.254
 ])
 def test_blocked_literals_incl_ipv4_mapped_are_refused_on_save(url):
     with pytest.raises(ConnectorError):
@@ -430,7 +435,8 @@ def test_blocked_literals_incl_ipv4_mapped_are_refused_on_save(url):
 
 @pytest.mark.parametrize("addrs", [
     ["169.254.169.254"], ["93.184.216.34", "169.254.169.254"], ["::ffff:169.254.169.254"],
-    ["fe80::1"], ["0.0.0.0"], [],
+    ["fe80::1"], ["0.0.0.0"], [], ["64:ff9b::a9fe:a9fe"], ["2002:a9fe:a9fe::"],
+    ["::169.254.169.254"],
 ])
 def test_host_resolving_to_a_blocked_address_is_refused(monkeypatch, addrs):
     _resolve_to(monkeypatch, *addrs)
@@ -454,3 +460,11 @@ def test_public_and_private_resolutions_still_pass(monkeypatch):
     assert make_connector(root_chain()).health_check()["healthy"] is True
     _resolve_to(monkeypatch, "10.1.2.3")  # internal node: allowed on purpose
     assert make_connector(root_chain()).health_check()["healthy"] is True
+
+
+@pytest.mark.parametrize("ok", [
+    "http://[::1]/x", "http://[64:ff9b::5db8:d822]/x", "http://[2002:5db8:d822::]/x",
+    "http://[::ffff:93.184.216.34]/x", "http://10.0.0.5/x", "http://255.255.255.255/x",
+])
+def test_loopback_public_embedded_and_broadcast_literals_pass(ok):
+    assert validate_repository_url(ok) == ok

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Ban, Columns3, Layout, Table as TableIcon, Trash2 } from 'lucide-react';
+import { AlertCircle, Ban, ClipboardCheck, Columns3, ExternalLink, Layout, MessageSquare, Table as TableIcon, Trash2 } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { DetailViewSkeleton, ListItemSkeleton } from '@/components/common/list-view-skeleton';
 import { RelativeDate } from '@/components/common/relative-date';
 import RunStatusBadge from '@/components/metadata-generation/run-status-badge';
+import SubmitReviewDialog from '@/components/metadata-generation/submit-review-dialog';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { metagenApiErrorText, metagenProgressText, metagenRunErrorText } from '@/lib/metadata-generation-errors';
@@ -21,6 +22,7 @@ import {
   TERMINAL_RUN_STATUSES,
   type DescriptionSuggestion,
   type GenerationRunDetail,
+  type SubmitReviewResponse,
   type SuggestionListResponse,
   type SuggestionStatus,
 } from '@/types/metadata-generation';
@@ -55,6 +57,7 @@ export default function MetadataGenerationRunDetails() {
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<SuggestionStatus | 'all'>('all');
   const [actionPending, setActionPending] = useState(false);
+  const [submitOpen, setSubmitOpen] = useState(false);
 
   const isActive = run ? !TERMINAL_RUN_STATUSES.includes(run.status) : false;
 
@@ -176,6 +179,15 @@ export default function MetadataGenerationRunDetails() {
     navigate('/metadata-generation');
   };
 
+  const handleSubmitted = (result: SubmitReviewResponse) => {
+    toast({
+      title: t('review.toast.submitted', { count: result.suggestion_count }),
+      description: t('review.toast.submittedTo', { reviewer: result.reviewer_email }),
+    });
+    void fetchRun();
+    void fetchSuggestions();
+  };
+
   if (error && !run) {
     return (
       <Alert variant="destructive">
@@ -207,6 +219,11 @@ export default function MetadataGenerationRunDetails() {
             </div>
             {canWrite && (
               <div className="flex items-center gap-2">
+                {run.status === 'completed' && (run.unsubmitted ?? 0) > 0 && (
+                  <Button size="sm" onClick={() => setSubmitOpen(true)} disabled={actionPending}>
+                    <ClipboardCheck className="h-4 w-4 mr-1" /> {t('review.submitButton', { count: run.unsubmitted })}
+                  </Button>
+                )}
                 {isActive ? (
                   <Button variant="outline" size="sm" onClick={() => void handleCancel()} disabled={actionPending}>
                     <Ban className="h-4 w-4 mr-1" /> {t('actions.cancelRun')}
@@ -253,8 +270,29 @@ export default function MetadataGenerationRunDetails() {
               </Badge>
             ))}
           </div>
+          {(run.review_request_ids ?? []).length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">{t('review.reviews')}</span>
+              {(run.review_request_ids ?? []).map((id, index) => (
+                <Button key={id} variant="link" size="sm" className="h-auto p-0" asChild>
+                  <Link to={`/data-asset-reviews/${id}`}>
+                    {t('review.openReview', { number: index + 1 })}
+                    <ExternalLink className="h-3 w-3 ml-1" />
+                  </Link>
+                </Button>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      <SubmitReviewDialog
+        runId={run.run_id}
+        count={run.unsubmitted ?? 0}
+        isOpen={submitOpen}
+        onOpenChange={setSubmitOpen}
+        onSubmitted={handleSubmitted}
+      />
 
       {run.status === 'completed' && (
         <Card>
@@ -329,7 +367,12 @@ function SuggestionRow({ suggestion }: { suggestion: DescriptionSuggestion }) {
             <span>{t(`objectType.${suggestion.object_type}`)}</span>
           )}
         </div>
-        <Badge variant="outline">{t(`suggestionStatus.${suggestion.status}`)}</Badge>
+        <div className="flex items-center gap-1">
+          {suggestion.review_request_id && suggestion.status === 'pending' && (
+            <Badge variant="secondary">{t('review.inReview')}</Badge>
+          )}
+          <Badge variant="outline">{t(`suggestionStatus.${suggestion.status}`)}</Badge>
+        </div>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
         <div>
@@ -339,10 +382,22 @@ function SuggestionRow({ suggestion }: { suggestion: DescriptionSuggestion }) {
           </p>
         </div>
         <div>
-          <div className="text-xs text-muted-foreground">{t('detail.proposed')}</div>
+          <div className="text-xs text-muted-foreground">
+            {t('detail.proposed')}
+            {suggestion.edited_text && <span className="ml-2 text-amber-600">{t('review.editedByReviewer')}</span>}
+          </div>
           <p>{suggestion.edited_text || suggestion.proposed_text}</p>
         </div>
       </div>
+      {suggestion.review_comment && (
+        <p className="text-xs text-muted-foreground flex items-start gap-1">
+          <MessageSquare className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+          <span>
+            {suggestion.decided_by ? `${suggestion.decided_by}: ` : ''}
+            {suggestion.review_comment}
+          </span>
+        </p>
+      )}
     </div>
   );
 }

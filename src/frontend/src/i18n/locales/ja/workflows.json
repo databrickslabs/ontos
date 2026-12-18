@@ -457,7 +457,8 @@
       "access_grant": "アクセス付与",
       "asset": "資産",
       "ontology_concept": "コンセプト",
-      "concept": "コンセプト"
+      "concept": "コンセプト",
+      "metadata_generation_run": "生成実行"
     },
     "fields": {
       "product_id": "製品 ID",

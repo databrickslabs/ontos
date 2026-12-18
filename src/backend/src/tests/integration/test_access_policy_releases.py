@@ -517,7 +517,7 @@ def _sod_request(monkeypatch, *, groups, feature_admin, direct=False):
     from src.routes import access_policies_routes as routes
     monkeypatch.setattr(routes, "is_user_feature_admin", AsyncMock(return_value=feature_admin))
     request = MagicMock()
-    request.app.state.authorization_manager.is_user_ontos_admin = lambda groups, email=None: direct
+    request.app.state.authorization_manager.is_user_ontos_admin = lambda groups, email=None, username=None: direct  # as #1890 calls it
     request.app.state.settings_manager.get_applied_role_override_for_user.return_value = None
     return request
 

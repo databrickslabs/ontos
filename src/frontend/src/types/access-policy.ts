@@ -1,11 +1,11 @@
 /**
- * Access Policies (W3C ODRL 2.2) — policies, audiences (odrl:PartyCollection)
- * and asset collections (odrl:AssetCollection).
+ * Access Policies (W3C ODRL 2.2) — policies, audiences (odrl:PartyCollection),
+ * asset collections (odrl:AssetCollection) and targets (where releases ship).
  */
 import type { AssignedTag } from '@/components/ui/tag-chip';
 
-export type AccessKind = 'policy' | 'audience' | 'asset_collection';
-export type AccessEntityType = 'access_policy' | 'access_audience' | 'access_asset_collection';
+export type AccessKind = 'policy' | 'audience' | 'asset_collection' | 'target';
+export type AccessEntityType = 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target';
 export type AccessStatus =
   | 'draft'
   | 'under_review'
@@ -92,6 +92,12 @@ export interface AccessPolicy extends AccessEntityBase {
   inherit_from: string[];
   rules: OdrlRules;
   rule_counts: Record<RuleKind, number>;
+  /** Agreements: the approved Access Grant this odrl:Agreement records. */
+  access_grant_id?: string | null;
+  /** The entity the policy is about, e.g. the Data Product an Offer states the terms for. */
+  subject_entity_type?: 'data_product' | null;
+  subject_entity_id?: string | null;
+  subject_name?: string | null;
 }
 
 export interface UsedByRef {
@@ -108,7 +114,22 @@ export interface AccessCollection extends AccessEntityBase {
   used_by: UsedByRef[];
 }
 
-export type AccessEntity = AccessPolicy | AccessCollection;
+/** A compile + delivery target (Phase 4). */
+export interface AccessTarget extends AccessEntityBase {
+  kind: 'target';
+  key: string;
+  system: string;
+  system_label: string;
+  capabilities: string[];
+  connection: Record<string, unknown>;
+  scope: string[];
+  delivery_modes: DeliveryModeKey[];
+  reconcile_schedule: string | null;
+  drift_policy: 'report';
+  tracked_grants: number;
+}
+
+export type AccessEntity = AccessPolicy | AccessCollection | AccessTarget;
 
 export interface VersionRow {
   id: string;
@@ -131,6 +152,12 @@ export interface PolicyValidation {
   valid: boolean;
   issues: ValidationIssue[];
   activation_problems?: string[];
+}
+
+/** pySHACL report of the policy's JSON-LD export against the Ontos ODRL shapes. */
+export interface ShaclReport {
+  conforms: boolean;
+  results: { severity: string; message: string | null; focus: string | null; path: string | null; shape: string | null }[];
 }
 
 export interface ProfileAction {
@@ -193,19 +220,241 @@ export const KIND_SEGMENT: Record<AccessKind, string> = {
   policy: 'policies',
   audience: 'audiences',
   asset_collection: 'asset-collections',
+  target: 'targets',
 };
 
 export const SEGMENT_KIND: Record<string, AccessKind> = {
   policies: 'policy',
   audiences: 'audience',
   'asset-collections': 'asset_collection',
+  targets: 'target',
 };
 
 export const KIND_ENTITY_TYPE: Record<AccessKind, AccessEntityType> = {
   policy: 'access_policy',
   audience: 'access_audience',
   asset_collection: 'access_asset_collection',
+  target: 'access_target',
 };
 
 export const AUDIENCE_IRI_PREFIX = 'urn:ontos:audience:';
 export const ASSET_COLLECTION_IRI_PREFIX = 'urn:ontos:asset-collection:';
+
+// ------------------------------------------------------------ releases (Phase 2)
+
+export type ReleaseStatus =
+  | 'draft'
+  | 'under_review'
+  | 'approved'
+  | 'delivered'
+  | 'applied'
+  | 'failed'
+  | 'superseded'
+  | 'discarded';
+
+export type DeliveryModeKey = 'direct' | 'indirect' | 'manual';
+
+export interface RuleSource {
+  policy_uid: string;
+  policy_id?: string;
+  policy_name: string;
+  policy_version?: string;
+  rule_kind: RuleKind;
+  rule_index: number;
+  rule_uid?: string;
+}
+
+export interface UcGrant {
+  principal: string;
+  securable_type: string;
+  securable_name: string;
+  privilege: string;
+  expires_at?: string | null;
+  implied?: boolean;
+  preexisting?: boolean;
+  sources?: RuleSource[];
+  /** ABAC policies (securable_type 'abac_policy'): the UC row filter / column mask definition. */
+  spec?: {
+    kind: 'column_mask' | 'row_filter';
+    name: string;
+    on_securable_type: string;
+    on_securable_fullname: string;
+    to_principals: string[];
+    function_name: string;
+    match_condition: string;
+    using?: { alias?: string; constant?: string }[];
+  } | null;
+}
+
+export interface CompileIssue {
+  severity: 'error' | 'warning' | 'info';
+  code: string;
+  message: string;
+  source?: RuleSource;
+}
+
+export interface GatedRule {
+  source: RuleSource;
+  gate: 'workflow' | 'abac' | 'unsupported';
+  reason: string;
+}
+
+export interface ReleaseChanges {
+  add: UcGrant[];
+  remove: UcGrant[];
+  update: UcGrant[];
+  /** Pre-existing platform grants no longer desired: dropped from the ledger, never revoked. */
+  untrack: UcGrant[];
+  unchanged: number;
+  sql: string[];
+}
+
+export interface DeliveryAttempt {
+  at: string;
+  by?: string;
+  results: { success: boolean; mode: DeliveryModeKey; message?: string; error?: string; details?: Record<string, any> }[];
+}
+
+export interface LiveDiffReport {
+  missing: UcGrant[];
+  unmanaged: UcGrant[];
+  stale: UcGrant[];
+  in_sync: boolean;
+  checked_at: string;
+  securables_checked: number;
+  truncated: boolean;
+  errors: string[];
+}
+
+export interface AccessRelease {
+  id: string;
+  entity_type: 'access_policy_release';
+  target: string;
+  sequence: number;
+  name: string;
+  release_kind: 'policy' | 'revocation' | 'agreement';
+  status: ReleaseStatus;
+  notes?: string | null;
+  allowed_transitions: ReleaseStatus[];
+  deliverable: boolean;
+  confirmable: boolean;
+  counts: {
+    add: number;
+    remove: number;
+    update: number;
+    untrack: number;
+    unchanged: number;
+    grants: number;
+    gated: number;
+    errors: number;
+    warnings: number;
+  };
+  plan: { grants?: UcGrant[]; gated?: GatedRule[]; obligations?: { source: RuleSource; action: string }[]; compiled_at?: string };
+  changes: ReleaseChanges;
+  issues: CompileIssue[];
+  source_policies: { id: string; uid: string; name: string; version: string }[];
+  delivery_modes: DeliveryModeKey[];
+  delivery_results: DeliveryAttempt[];
+  live_diff?: LiveDiffReport | null;
+  created_by?: string;
+  submitted_by?: string;
+  approved_by?: string;
+  delivered_by?: string;
+  delivered_at?: string;
+  applied_by?: string;
+  applied_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LedgerEntry extends UcGrant {
+  id: string;
+  target: string;
+  expired: boolean;
+  legal_basis?: string | null;
+  status: 'active' | 'revoked' | 'released';
+  granted_release_id?: string | null;
+  revoked_release_id?: string | null;
+  granted_at: string;
+  revoked_at?: string | null;
+}
+
+export interface CompileTarget {
+  key: string;
+  label: string;
+  system: string;
+  system_label: string;
+  scope: string[];
+  delivery_modes: DeliveryModeKey[];
+  reconcile_schedule: string | null;
+  drift_policy: string;
+  entity_id: string | null;
+  builtin: boolean;
+  capabilities: string[];
+}
+
+export interface TargetSystem {
+  system: string;
+  label: string;
+  asset_prefix: string;
+  capabilities: string[];
+}
+
+export interface ReleaseTargets {
+  targets: CompileTarget[];
+  systems: TargetSystem[];
+  delivery_modes: DeliveryModeKey[];
+}
+
+// ------------------------------------------------------------ duties (Phase 3)
+
+export interface DutyStatus {
+  action: string;
+  /** Profile label, resolved server-side (consumers may not read the profile endpoint). */
+  label: string;
+  fulfilled: boolean;
+  fulfilled_by?: string | null;
+  fulfilled_at?: string | null;
+  note?: string | null;
+  can_fulfill: boolean;
+  fulfilled_by_assignee_only: boolean;
+}
+
+export interface AgreementForParty {
+  id: string;
+  name: string;
+  description?: string | null;
+  status: AccessStatus;
+  policy_type: OdrlPolicyType;
+  access_grant_id?: string | null;
+  permissions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  prohibitions: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  obligations: { action: string; target: OdrlRef; constraint: OdrlConstraint[] }[];
+  duties: DutyStatus[];
+}
+
+// ------------------------------------------------------------ drift (Phase 4)
+
+export interface DriftGrant {
+  principal: string;
+  securable_type: string;
+  securable_name: string;
+  privilege: string;
+}
+
+export interface DriftReport {
+  id: string;
+  target: string;
+  status: 'in_sync' | 'drift' | 'partial' | 'error';
+  checked_at: string;
+  checked_by: string | null;
+  counts: { missing?: number; unmanaged?: number; tracked?: number; errors?: number };
+  report?: {
+    missing: DriftGrant[];
+    unmanaged: DriftGrant[];
+    errors: string[];
+    securables_checked: number;
+    securables_tracked: number;
+    truncated: boolean;
+  };
+}

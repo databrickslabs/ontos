@@ -28,9 +28,7 @@
     "searchGraph": "Rechercher le graphe",
     "assetTypes": "Types d'actifs",
     "tags": "Étiquettes",
-    "entitlements": "Droits d'accès",
     "securityFeatures": "Fonctionnalités de sécurité",
-    "entitlementsSync": "Synchronisation des droits",
     "general": "Général",
     "uiCustomization": "Personnalisation de l'interface",
     "connectors": "Connecteurs",
@@ -314,6 +312,7 @@
       "git_push_conflict": "La branche distante {{branch}} contient des modifications en conflit avec les modifications locales de {{files}}. Rien n'a été poussé et les modifications sont toujours en attente. Résolvez le conflit dans le dépôt distant, puis poussez à nouveau.",
       "git_push_rejected": "Le dépôt distant a refusé le push vers {{branch}}. Les modifications sont toujours en attente ; vérifiez que la branche accepte les pushs de l'application.",
       "git_leftover_rebase_conflict": "Des modifications écrites dans la copie de travail pendant un rebase interrompu sont en conflit avec {{branch}} dans {{files}}. Rien n'a été poussé ; les modifications sont conservées dans la copie de travail et dans le commit de stash {{snapshot}}. Résolvez le conflit dans la copie de travail, puis poussez à nouveau.",
+      "git_clone_leftover_rebase_kept": "Une modification d'un rebase interrompu est conservée dans la copie de travail Git sous {{ref}}. Résolvez-la (puis poussez) ou abandonnez-la d'abord dans le dépôt : un nouveau clonage la supprimerait.",
       "git_sync_failed": "La synchronisation complète a échoué. Rien n'a été validé ; consultez les journaux de l'application, puis réessayez."
     },
     "removeTokenButton": "Supprimer le jeton enregistré"

@@ -36,10 +36,9 @@ import EstateManager from './views/estate-manager';
 import EstateDetailsView from './views/estate-details';
 import MasterDataManagement from './views/master-data-management';
 import SecurityFeatures from './views/security-features';
-import Entitlements from './views/entitlements';
 import AccessPolicies from './views/access-policies';
 import AccessPolicyDetails from './views/access-policy-details';
-import EntitlementsSync from './views/entitlements-sync';
+import AccessPolicyReleaseDetails from './views/access-policy-release-details';
 import DataAssetReviews from './views/data-asset-reviews';
 import DataAssetReviewDetails from './views/data-asset-review-details';
 import DataCatalog from './views/data-catalog';
@@ -70,6 +69,7 @@ import DeliveryMethodsView from './views/delivery-methods';
 import BusinessOwnersView from './views/business-owners';
 import MyProducts from './views/my-products';
 import MyRequests from './views/my-requests';
+import AccessTerms from './views/access-terms';
 import OntologySearchView from './views/ontology-search';
 import CollectionsView from './views/collections';
 import HierarchyBrowserView from './views/hierarchy-browser';
@@ -190,6 +190,7 @@ export default function App() {
               <Route path="/my-products" element={<MyProducts />} />
               <Route path="/my-products/:productId" element={<DataProductDetails />} />
               <Route path="/my-requests" element={<MyRequests />} />
+              <Route path="/access-terms/:agreementId" element={<AccessTerms />} />
               <Route path="/marketplace" element={<MarketplaceView />} />
               <Route path="/owner-consumers" element={<OwnerConsumersView />} />
               <Route path="/teams" element={<Navigate to="/settings/teams" replace />} />
@@ -258,9 +259,11 @@ export default function App() {
               {/* Security */}
               <Route path="/security-features" element={<SecurityFeatures />} />
               <Route path="/access-policies" element={<AccessPolicies />} />
+              <Route path="/access-policies/releases/:releaseId" element={<AccessPolicyReleaseDetails />} />
               <Route path="/access-policies/:segment/:entityId" element={<AccessPolicyDetails />} />
-              <Route path="/entitlements" element={<Entitlements />} />
-              <Route path="/entitlements-sync" element={<EntitlementsSync />} />
+              {/* Retired mockups: Access Policies (audiences, targets) replace them. */}
+              <Route path="/entitlements" element={<Navigate to="/access-policies?tab=audiences" replace />} />
+              <Route path="/entitlements-sync" element={<Navigate to="/access-policies?tab=targets" replace />} />
 
               {/* Settings - sidebar layout with nested routes */}
               <Route path="/settings" element={<SettingsLayout />}>

@@ -25,7 +25,7 @@ import { previewDocuments, rewriteImageLinks } from '@/lib/metadata-image-links'
 import { ContentSkeleton } from '@/components/common/content-skeleton';
 import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 
-export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'concept' | 'collection' | 'compliance_policy' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'asset';
+export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'concept' | 'collection' | 'compliance_policy' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target' | 'access_policy_release' | 'asset';
 
 // Stand in for the notes, links and documents while they load (see ContentSkeleton)
 const SAMPLE_BASE = { entity_id: 'sample', entity_type: 'data_product' as EntityKind, short_description: 'Sample description', level: 50, created_at: '2026-01-01T00:00:00Z' };

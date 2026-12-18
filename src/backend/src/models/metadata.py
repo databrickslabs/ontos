@@ -27,6 +27,7 @@ METADATA_ENTITY_FEATURES = {
     "access_policy": "access-policies",
     "access_audience": "access-policies",
     "access_asset_collection": "access-policies",
+    "access_policy_release": "access-policies",
 }
 METADATA_ENTITY_TYPES = tuple(METADATA_ENTITY_FEATURES)
 ENTITY_TYPE_PATTERN = rf"^({'|'.join(METADATA_ENTITY_TYPES)})$"

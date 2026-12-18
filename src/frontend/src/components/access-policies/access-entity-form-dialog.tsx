@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
+import { PrincipalPicker } from '@/components/common/principal-picker';
 import TagSelector, { toTagPayload, toTagSelections, type TagSelection } from '@/components/ui/tag-selector';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
@@ -22,10 +23,14 @@ import type {
   AccessEntity,
   AccessKind,
   AccessPolicy,
+  AccessTarget,
+  DeliveryModeKey,
   OdrlConflict,
   OdrlPolicyType,
   OdrlRules,
   PolicyValidation,
+  ReleaseTargets,
+  TargetSystem,
 } from '@/types/access-policy';
 import { KIND_SEGMENT } from '@/types/access-policy';
 import ConstraintEditor from './constraint-editor';
@@ -42,6 +47,31 @@ interface Props {
 }
 
 const NONE = '__none__';
+
+/** Audience members are typed refs (group:x / user:x / sp:x); the pickers hold bare identifiers.
+ *  Prefixes are case-insensitive, as on the backend. */
+function splitPrincipals(members: string[]) {
+  const groups: string[] = [];
+  const users: string[] = [];
+  const other: string[] = [];
+  for (const m of members) {
+    const [prefix, ...rest] = m.split(':');
+    const value = rest.join(':');
+    const p = prefix.toLowerCase();
+    if (p === 'group' && value) groups.push(value);
+    else if ((p === 'user' || p === 'mailto') && value) users.push(value);
+    else other.push(m);
+  }
+  return { groups, users, other };
+}
+
+/** Typed ref for a picker value; a prefix typed into the picker (manual entry) isn't doubled. */
+function typedPrincipal(type: 'group' | 'user', value: string) {
+  const prefixes = type === 'group' ? ['group:'] : ['user:', 'mailto:'];
+  const bare = prefixes.reduce((v, p) => (v.toLowerCase().startsWith(p) ? v.slice(p.length) : v), value.trim());
+  return `${type}:${bare}`;
+}
+const DELIVERY_MODES: DeliveryModeKey[] = ['direct', 'indirect', 'manual'];
 
 export default function AccessEntityFormDialog({ kind, open, onOpenChange, entity, onSaved }: Props) {
   const { t } = useTranslation(['access-policies', 'common']);
@@ -68,6 +98,9 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
   const [conflict, setConflict] = useState<OdrlConflict>('prohibit');
   // The full parent list: the field edits the first entry, the rest are kept as they are and sent back.
   const [inheritFrom, setInheritFrom] = useState<string[]>([]);
+  // Offers: the Data Product whose terms of use this policy states.
+  const [subjectProductId, setSubjectProductId] = useState('');
+  const [products, setProducts] = useState<{ id: string; name: string }[]>([]);
   const [rules, setRules] = useState<FormRule[]>([]);
   const [rulesTab, setRulesTab] = useState<'builder' | 'json'>('builder');
   const [rulesJson, setRulesJson] = useState('{}');
@@ -75,9 +108,34 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
   const [validation, setValidation] = useState<PolicyValidation | null>(null);
   // Collections
   const [members, setMembers] = useState('');
+  // Audiences: directory principals (Entra ID search when configured, typed badges otherwise).
+  const [groups, setGroups] = useState<string[]>([]);
+  const [users, setUsers] = useState<string[]>([]);
+  const [otherPrincipals, setOtherPrincipals] = useState('');
   const [refinement, setRefinement] = useState<FormConstraint[]>([]);
   const [refinementUnsupported, setRefinementUnsupported] = useState(false);
+  // Targets
+  const [targetKey, setTargetKey] = useState('');
+  const [system, setSystem] = useState('uc');
+  const [systems, setSystems] = useState<TargetSystem[]>([]);
+  const [scope, setScope] = useState('');
+  const [deliveryModes, setDeliveryModes] = useState<DeliveryModeKey[]>([]);
+  const [schedule, setSchedule] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open || kind !== 'target' || systems.length) return;
+    get<ReleaseTargets>('/api/access-policies/compile-targets').then((res) => {
+      if (res.data?.systems) setSystems(res.data.systems);
+    });
+  }, [open, kind, systems.length, get]);
+
+  useEffect(() => {
+    if (!open || kind !== 'policy' || policyType !== 'Offer' || products.length) return;
+    get<{ id: string; name: string }[]>('/api/data-products').then((res) => {
+      if (Array.isArray(res.data)) setProducts(res.data.map((p) => ({ id: p.id, name: p.name })));
+    });
+  }, [open, kind, policyType, products.length, get]);
 
   useEffect(() => {
     if (!open) return;
@@ -98,14 +156,30 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
       setPolicyType(p?.policy_type || 'Set');
       setConflict(p?.conflict || 'prohibit');
       setInheritFrom(p?.inherit_from || []);
+      setSubjectProductId(p?.subject_entity_type === 'data_product' ? p.subject_entity_id || '' : '');
       const stored: OdrlRules = p?.rules || {};
       const form = rulesToForm(stored);
       setRules(form ?? []);
       setRulesJson(JSON.stringify(stored, null, 2));
       setRulesTab(form === null ? 'json' : 'builder');
+    } else if (kind === 'target') {
+      const tg = entity as AccessTarget | undefined;
+      setTargetKey(tg?.key || '');
+      setSystem(tg?.system || 'uc');
+      setScope((tg?.scope || []).join('\n'));
+      setDeliveryModes(tg?.delivery_modes || []);
+      setSchedule(tg?.reconcile_schedule || '');
     } else {
       const c = entity as AccessCollection | undefined;
-      setMembers((c?.members || []).join('\n'));
+      if (kind === 'audience') {
+        const split = splitPrincipals(c?.members || []);
+        setGroups(split.groups);
+        setUsers(split.users);
+        // A single-line input: newlines would be stripped and merge the refs.
+        setOtherPrincipals(split.other.join(', '));
+      } else {
+        setMembers((c?.members || []).join('\n'));
+      }
       const forms = (c?.refinement || []).map(constraintToForm);
       setRefinementUnsupported(forms.some((f) => f === null));
       setRefinement(forms.filter((f): f is FormConstraint => !!f));
@@ -191,14 +265,36 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
         }
         const r = currentRules();
         if (!r) return;
-        Object.assign(base, { policy_type: policyType, conflict, inherit_from: parentRefs(), rules: r });
+        Object.assign(base, {
+          policy_type: policyType,
+          conflict,
+          inherit_from: parentRefs(),
+          rules: r,
+          subject_entity_type: policyType === 'Offer' && subjectProductId ? 'data_product' : null,
+          subject_entity_id: policyType === 'Offer' && subjectProductId ? subjectProductId : null,
+        });
+      } else if (kind === 'target') {
+        Object.assign(base, {
+          key: targetKey.trim(),
+          system,
+          scope: scope.split(/[\n,]/).map((x) => x.trim()).filter(Boolean),
+          delivery_modes: deliveryModes,
+          reconcile_schedule: schedule.trim() || null,
+        });
       } else {
         if (refinementUnsupported) {
           // Keep the stored (logical) refinement untouched; only members are editable in the form.
         } else {
           base.refinement = refinement.filter((c) => c.leftOperand && c.value.trim()).map(formToConstraint);
         }
-        base.members = members.split(/[\n,]/).map((m) => m.trim()).filter(Boolean);
+        base.members =
+          kind === 'audience'
+            ? [
+                ...groups.filter((g) => g.trim()).map((g) => typedPrincipal('group', g)),
+                ...users.filter((u) => u.trim()).map((u) => typedPrincipal('user', u)),
+                ...otherPrincipals.split(/[\n,]/).map((m) => m.trim()).filter(Boolean),
+              ]
+            : members.split(/[\n,]/).map((m) => m.trim()).filter(Boolean);
       }
     }
     setSaving(true);
@@ -229,7 +325,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
         <div className="space-y-5">
           {contentLocked && (
             <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-              {t('access-policies:form.contentLocked', { status: entity!.status })}
+              {t('access-policies:form.contentLocked', { status: t(`access-policies:status.${entity!.status}`) })}
             </p>
           )}
           <div className="grid gap-4 md:grid-cols-2">
@@ -354,6 +450,30 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
                 </div>
               </div>
 
+              {policyType === 'Offer' && (
+                <div className="space-y-1">
+                  <Label>{t('access-policies:form.offerFor')}</Label>
+                  <Select
+                    value={subjectProductId || '__none__'}
+                    disabled={contentLocked}
+                    onValueChange={(v) => setSubjectProductId(v === '__none__' ? '' : v)}
+                  >
+                    <SelectTrigger aria-label={t('access-policies:form.offerFor')}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">{t('access-policies:form.offerForNone')}</SelectItem>
+                      {products.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">{t('access-policies:form.offerForHint')}</p>
+                </div>
+              )}
+
               <Tabs value={rulesTab} onValueChange={switchTab}>
                 <div className="flex items-center justify-between">
                   <TabsList>
@@ -404,25 +524,137 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
                 </div>
               )}
             </div>
-          ) : (
+          ) : kind === 'target' ? (
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-1">
-                <Label htmlFor="ap-members">
-                  {kind === 'audience' ? t('access-policies:form.principals') : t('access-policies:form.assets')}
-                </Label>
+                <Label htmlFor="ap-target-key">{t('access-policies:targets.key')}</Label>
+                <Input
+                  id="ap-target-key"
+                  value={targetKey}
+                  disabled={contentLocked}
+                  placeholder="uc-prod"
+                  className="font-mono"
+                  onChange={(e) => setTargetKey(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">{t('access-policies:targets.keyHint')}</p>
+              </div>
+              <div className="space-y-1">
+                <Label>{t('access-policies:targets.system')}</Label>
+                <Select value={system} disabled={contentLocked} onValueChange={setSystem}>
+                  <SelectTrigger aria-label={t('access-policies:targets.system')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(systems.length ? systems : [{ system: 'uc', label: 'Unity Catalog' } as TargetSystem]).map((sy) => (
+                      <SelectItem key={sy.system} value={sy.system}>
+                        {sy.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="ap-target-scope">{t('access-policies:targets.scope')}</Label>
                 <Textarea
-                  id="ap-members"
-                  rows={6}
+                  id="ap-target-scope"
+                  rows={4}
                   disabled={contentLocked}
                   className="font-mono text-xs"
-                  placeholder={kind === 'audience' ? 'group:sales-analysts\nuser:jane@example.com' : 'uc:main.sales\nuc:main.finance.*'}
-                  value={members}
-                  onChange={(e) => setMembers(e.target.value)}
+                  placeholder={'main.sales\nfinance'}
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value)}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {kind === 'audience' ? t('access-policies:form.principalsHint') : t('access-policies:form.assetsHint')}
-                </p>
+                <p className="text-xs text-muted-foreground">{t('access-policies:targets.scopeHint')}</p>
               </div>
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <Label>{t('access-policies:targets.deliveryModes')}</Label>
+                  <div className="flex flex-wrap gap-4">
+                    {DELIVERY_MODES.map((m) => (
+                      <label key={m} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={deliveryModes.includes(m)}
+                          disabled={contentLocked}
+                          onCheckedChange={(v) =>
+                            setDeliveryModes((cur) => (v ? [...cur, m] : cur.filter((x) => x !== m)))
+                          }
+                        />
+                        {t(`access-policies:releases.modes.${m}`)}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t('access-policies:targets.deliveryModesHint')}</p>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="ap-target-schedule">{t('access-policies:targets.schedule')}</Label>
+                  <Input
+                    id="ap-target-schedule"
+                    value={schedule}
+                    disabled={contentLocked}
+                    placeholder="0 0 6 * * ?"
+                    className="font-mono"
+                    onChange={(e) => setSchedule(e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">{t('access-policies:targets.scheduleHint')}</p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {kind === 'audience' ? (
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="ap-groups">{t('access-policies:form.groups')}</Label>
+                    <PrincipalPicker
+                      id="ap-groups"
+                      multiple
+                      accepts={['group']}
+                      disabled={contentLocked}
+                      value={groups}
+                      onChange={setGroups}
+                      placeholder={t('access-policies:form.groupsPlaceholder')}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ap-users">{t('access-policies:form.users')}</Label>
+                    <PrincipalPicker
+                      id="ap-users"
+                      multiple
+                      accepts={['user']}
+                      disabled={contentLocked}
+                      value={users}
+                      onChange={setUsers}
+                      placeholder={t('access-policies:form.usersPlaceholder')}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="ap-other-principals">{t('access-policies:form.servicePrincipals')}</Label>
+                    <Input
+                      id="ap-other-principals"
+                      disabled={contentLocked}
+                      className="font-mono text-xs"
+                      placeholder="sp:00000000-0000-0000-0000-000000000000"
+                      value={otherPrincipals}
+                      onChange={(e) => setOtherPrincipals(e.target.value)}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t('access-policies:form.principalsHint')}</p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <Label htmlFor="ap-members">{t('access-policies:form.assets')}</Label>
+                  <Textarea
+                    id="ap-members"
+                    rows={6}
+                    disabled={contentLocked}
+                    className="font-mono text-xs"
+                    placeholder={'uc:main.sales\nuc:main.finance.*'}
+                    value={members}
+                    onChange={(e) => setMembers(e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">{t('access-policies:form.assetsHint')}</p>
+                </div>
+              )}
               <div className="space-y-1">
                 <Label>{t('access-policies:form.refinement')}</Label>
                 <p className="text-xs text-muted-foreground">

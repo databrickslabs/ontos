@@ -18,19 +18,21 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
-import { AssetRead, AssetCreate, AssetUpdate, AssetUpdateResult } from '@/types/asset';
+import { AssetRead, AssetCreate, AssetUpdate, AssetUpdateResult, AssetTypeRead } from '@/types/asset';
 import { descriptionSyncText } from '@/components/assets/description-sync-notice';
 import { EntityFieldDefinition, EntityTypeSchema } from '@/types/ontology-schema';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { assetSaveErrorText } from '@/lib/asset-type-error';
+import { fieldsFromAssetType } from '@/lib/asset-type-fields';
 import { useFormatLabel } from '@/lib/format-label';
 import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { editedProperties, newAssetProperties } from './asset-form-properties';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
 import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
-import { lifecycleErrorText, stageLabel } from '@/lib/lifecycle-stages';
+import { stageLabel } from '@/lib/lifecycle-stages';
 
 interface AssetFormDialogProps {
   isOpen: boolean;
@@ -85,7 +87,8 @@ export function AssetFormDialog({
   isOpen, onOpenChange, onSuccess,
   assetTypeId, assetTypeName, assetTypeIri, asset,
 }: AssetFormDialogProps) {
-  const [schema, setSchema] = useState<EntityTypeSchema | null>(null);
+  // Ontology fields, or for an archived type (no IRI) the schema kept on the asset type
+  const [schema, setSchema] = useState<Pick<EntityTypeSchema, 'fields'> | null>(null);
   const [schemaLoading, setSchemaLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -166,11 +169,33 @@ export function AssetFormDialog({
     }
   }, [assetTypeIri, apiGet, i18n.language]);
 
-  useEffect(() => {
-    if (isOpen && assetTypeIri) {
-      fetchSchema();
+  // Archived types (#970) have no ontology IRI: edit reads the schema the type row kept.
+  // Create has no fields for them, and the backend refuses new assets of a retired type.
+  const fetchPreservedSchema = useCallback(async () => {
+    setSchemaLoading(true);
+    try {
+      const response = await apiGet<AssetTypeRead>(`/api/asset-types/${assetTypeId}`);
+      if (response.error) throw new Error(response.error);
+      // Only an archived type keeps a schema for edit; other IRI-less types show no fields
+      const retired = response.data?.status === 'retired';
+      setSchema(retired && response.data ? { fields: fieldsFromAssetType(response.data) } : null);
+    } catch {
+      setSchema(null);
+    } finally {
+      setSchemaLoading(false);
     }
-  }, [isOpen, assetTypeIri, fetchSchema]);
+  }, [assetTypeId, apiGet]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (assetTypeIri) {
+      fetchSchema();
+    } else if (isEdit) {
+      fetchPreservedSchema();
+    } else {
+      setSchema(null);
+    }
+  }, [isOpen, assetTypeIri, isEdit, fetchSchema, fetchPreservedSchema]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -240,7 +265,7 @@ export function AssetFormDialog({
           ...(properties === undefined ? {} : { properties, properties_mode: 'merge' as const }),
         };
         const response = await apiPut<AssetUpdateResult>(`/api/assets/${asset.id}`, payload);
-        if (response.error) throw new Error(lifecycleErrorText(response, t));
+        if (response.error) throw new Error(assetSaveErrorText(response, t));
         // Saved, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {
@@ -267,7 +292,7 @@ export function AssetFormDialog({
           properties: Object.keys(properties).length > 0 ? properties : null,
         };
         const response = await apiPost<AssetUpdateResult>('/api/assets', payload);
-        if (response.error) throw new Error(lifecycleErrorText(response, t));
+        if (response.error) throw new Error(assetSaveErrorText(response, t));
         // Created, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {

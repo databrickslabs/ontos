@@ -1,0 +1,1084 @@
+"""DB-backed tests for policy releases: compile → review → deliver (Delivery Modes) → Grant Ledger."""
+import asyncio
+import json
+import logging
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import yaml
+from sqlalchemy import event
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from src.controller.access_agreements import AgreementService
+from src.common.uc_policy_adapter import TARGET_UC
+from src.controller.access_policies_manager import (
+    KIND_AUDIENCE,
+    KIND_POLICY,
+    AccessPoliciesManager,
+    AccessPolicyError,
+    PrincipalAttributeSource,
+)
+from src.controller.access_policy_releases_manager import (
+    KIND_REVOCATION,
+    R_APPLIED,
+    PolicyReleaseManager,
+)
+from src.controller.delivery_service import DeliveryMode, DeliveryService
+from src.db_models.access_policies import AccessGrantLedgerDb, AccessPolicyDb, AccessPolicyReleaseDb
+from src.db_models.comments import CommentDb
+from src.db_models.notifications import NotificationDb
+from src.models.access_policies import AccessPolicyCreate, CheckAccessRequest, CollectionCreate
+from src.tools.access_policies import ListAccessGrantsTool
+from src.tools.base import ToolContext
+
+AUTHOR = "author@example.com"
+APPROVER = "approver@example.com"
+ADMIN = "admin@example.com"
+
+
+class FakeGrants:
+    def __init__(self, fail_on=None):
+        self.calls = []
+        self.fail_on = fail_on or set()
+
+    def apply_grant(self, data, dry_run=False):
+        self.calls.append(("grant", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        if data["securable_name"] in self.fail_on:
+            return {"success": False, "error": "PERMISSION_DENIED"}
+        return {"success": True}
+
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        return {"success": True}
+
+
+class FakeGit:
+    """The GitService calls of a delivery, on a dict of files (as the per-record Git delivery reads them)."""
+    is_cloned = True
+
+    def __init__(self):
+        self.saved = []
+        self.files = {}
+
+    def save_yaml(self, filename, data, subdir=None, record_id=None):
+        self.saved.append((subdir, filename, data))
+        self.files[(subdir, filename)] = data
+        return True
+
+    def load_text(self, filename, subdir=None):
+        data = self.files.get((subdir, filename))
+        return None if data is None else yaml.safe_dump(data)
+
+    def has_file(self, filename, subdir=None):
+        return (subdir, filename) in self.files
+
+    def delete_file(self, filename, subdir=None):
+        return self.files.pop((subdir, filename), None) is not None
+
+    def list_files(self, pattern="*.yaml", subdir=None):
+        return [name for (directory, name) in self.files if directory == subdir]
+
+
+class Delivery(DeliveryService):
+    def __init__(self, modes, grants=None, git=None):
+        super().__init__(settings=SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=False), git_service=git, grant_manager=grants)
+        self.modes = modes
+
+    def get_active_modes(self):
+        return list(self.modes)
+
+
+@pytest.fixture
+def policies():
+    return AccessPoliciesManager(attribute_sources=[])
+
+
+@pytest.fixture
+def rm(policies):
+    return PolicyReleaseManager(policies)
+
+
+class BrokenRoles(PrincipalAttributeSource):
+    name = "role_service"
+
+    def attributes(self, db, principal):
+        raise RuntimeError("role service unavailable")
+
+    def all_attributes(self, db):
+        raise RuntimeError("role service unavailable")
+
+
+def test_failing_attribute_source_blocks_the_compile(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[BrokenRoles()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    plan = PolicyReleaseManager(policies).compile(db_session, TARGET_UC)
+    assert plan["has_errors"]
+    assert any(i["code"] == "attribute_source_failed" and i["severity"] == "error" and "role_service" in i["message"]
+               for i in plan["issues"])
+
+
+
+class LeakyRoles(BrokenRoles):
+    def all_attributes(self, db):
+        raise RuntimeError("could not connect to db.internal: SENSITIVE-DETAIL")
+
+
+def test_failing_attribute_source_names_it_without_the_exception_detail(db_session: Session):
+    """The compile result goes back to the client: name the source once, keep the exception in the log."""
+    policies = AccessPoliciesManager(attribute_sources=[LeakyRoles()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read", "assignee": "group:analysts"}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    plan = PolicyReleaseManager(policies).compile(db_session, TARGET_UC)
+    issue = next(i for i in plan["issues"] if i["code"] == "attribute_source_failed")
+    assert plan["has_errors"]
+    assert issue["message"].count("role_service") == 1
+    assert "SENSITIVE-DETAIL" not in repr(plan) and "db.internal" not in repr(plan)
+
+class RolesSource(PrincipalAttributeSource):
+    name = "roles"
+    roles = {"ana@example.com": ["Analyst"], "bob@example.com": ["Steward"]}
+
+    def attributes(self, db, principal):
+        return {"ontos:businessRole": self.roles.get(principal, [])}
+
+    def all_attributes(self, db):
+        return {p: {"ontos:businessRole": r} for p, r in self.roles.items()}
+
+
+def test_direct_grant_without_role_is_denied_by_refined_prohibition_in_compile_and_check_access(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[RolesSource()])
+    aud = policies.create(db_session, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db_session, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:main.sales", "action": "read",
+                        "assignee": {"members": ["dan@example.com", "bob@example.com"]}}],
+        "prohibition": [{"target": "uc:main.sales", "action": "read", "assignee": aud.uid}]})
+    granted = {e["principal"] for e in PolicyReleaseManager(policies).compile(db_session, TARGET_UC)["plan"]["entitlements"]}
+    assert granted == {"user:bob@example.com"}  # dan has no role: denied; bob's role doesn't match: granted
+    dan = policies.check_access(db_session, CheckAccessRequest(principal="dan@example.com", action="read",
+                                                              asset="uc:main.sales.orders"))
+    assert dan["verdict"] == "deny" and "ontos:businessRole" in dan["missing_operands"]
+    bob = policies.check_access(db_session, CheckAccessRequest(principal="bob@example.com", action="read",
+                                                              asset="uc:main.sales.orders"))
+    assert bob["verdict"] == "allow"
+
+
+def _active_policy(policies, db, rules, name="Sales read"):
+    p = policies.create(db, KIND_POLICY, AccessPolicyCreate(name=name, rules=rules), AUTHOR)
+    policies.change_status(db, KIND_POLICY, p.id, "under_review", AUTHOR)
+    policies.change_status(db, KIND_POLICY, p.id, "approved", APPROVER)
+    return policies.change_status(db, KIND_POLICY, p.id, "active", APPROVER)
+
+
+def _approved_release(rm, db):
+    r = rm.create_release(db, "uc", AUTHOR)
+    rm.change_status(db, r.id, "under_review", AUTHOR)
+    return rm.change_status(db, r.id, "approved", APPROVER)
+
+
+SALES = {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}
+
+
+def test_compile_creates_draft_with_diff_and_runbook(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    d = rm.to_read_dict(r)
+    assert d["status"] == "draft" and d["sequence"] == 1 and d["counts"]["add"] == 3
+    assert "GRANT SELECT ON TABLE `main`.`sales`.`orders` TO `analysts`;" in r.changes["sql"]
+    assert d["source_policies"][0]["name"] == "Sales read"
+
+
+def test_separation_of_duties_and_error_gate(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", AUTHOR)
+    assert e.value.status_code == 403
+    assert rm.change_status(db_session, r.id, "approved", APPROVER).approved_by == APPROVER
+
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:hr", "action": "read", "assignee": "group:all"}],
+        "prohibition": [{"target": "uc:hr.salaries", "action": "read", "assignee": "group:all"}]}, name="Bad")
+    bad = rm.create_release(db_session, "uc", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, bad.id, "under_review", AUTHOR)
+    assert "compile errors" in str(e.value)
+
+
+def test_approval_without_an_identifiable_user_is_refused(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    for nobody in (None, ""):
+        with pytest.raises(AccessPolicyError) as e:
+            rm.change_status(db_session, r.id, "approved", nobody)
+        assert e.value.status_code == 403
+        with pytest.raises(AccessPolicyError) as e:
+            rm.change_status(db_session, r.id, "approved", nobody, may_waive_sod=True)
+        assert e.value.status_code == 403
+    assert rm.require(db_session, r.id).status == "under_review"
+    assert rm.require(db_session, r.id).approved_by is None
+
+
+def test_direct_delivery_applies_and_tracks_in_ledger(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    grants = FakeGrants()
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert r.status == "applied" and r.applied_by == ADMIN
+    assert {c[2] for c in grants.calls} == {"main", "main.sales", "main.sales.orders"}
+    ledger = rm.ledger(db_session, "uc")
+    assert {(x["securable_name"], x["privilege"]) for x in ledger} == {
+        ("main", "USE_CATALOG"), ("main.sales", "USE_SCHEMA"), ("main.sales.orders", "SELECT")}
+    # Nothing changed since: the next release is empty and can't be submitted.
+    nxt = rm.create_release(db_session, "uc", AUTHOR)
+    with pytest.raises(AccessPolicyError):
+        rm.change_status(db_session, nxt.id, "under_review", AUTHOR)
+
+
+def test_indirect_writes_ontos_yaml_and_waits_for_confirmation(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    git = FakeGit()
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
+    assert r.status == "delivered" and rm.ledger(db_session, "uc") == []
+    subdir, filename, doc = git.saved[0]
+    assert subdir == "access-policies/releases" and filename == "uc-release-00001.yaml"
+    assert doc["kind"] == "AccessPolicyRelease" and len(doc["spec"]["changes"]["grant"]) == 3 and doc["spec"]["sql"]
+    r = rm.confirm_applied(db_session, r.id, ADMIN, "merged PR #42")
+    assert r.status == "applied" and len(rm.ledger(db_session, "uc")) == 3
+
+
+def test_deprecating_policy_revokes_only_managed_grants(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    grants = FakeGrants()
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants.calls.clear()
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    # Live state unreadable (fake has no get_grants): implied USE grants are treated as pre-existing.
+    assert r.status == "applied" and grants.calls == [("revoke", "analysts", "main.sales.orders", ("SELECT",))]
+    assert rm.ledger(db_session, "uc") == []
+    assert len(rm.ledger(db_session, "uc", status="revoked")) == 1
+    assert len(rm.ledger(db_session, "uc", status="released")) == 2
+
+
+def test_partial_direct_failure_then_redeliver_remaining(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
+                   Delivery([DeliveryMode.DIRECT], FakeGrants(fail_on={"main.sales.orders"})))
+    assert r.status == "failed" and len(rm.ledger(db_session, "uc")) == 2
+    retry = FakeGrants()
+    r = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], retry))
+    assert r.status == "applied" and [c[2] for c in retry.calls] == ["main.sales.orders"]
+
+
+def test_mode_must_be_enabled_and_stale_release_superseded(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    a = _approved_release(rm, db_session)
+    with pytest.raises(AccessPolicyError):
+        rm.deliver(db_session, a.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()), modes=["direct"])
+    b = rm.create_release(db_session, "uc", AUTHOR)
+    rm.deliver(db_session, a.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    db_session.refresh(b)
+    assert b.status == "superseded"
+
+
+def test_expired_grants_are_revoked_through_a_revocation_release(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "user:temp@example.com",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert {x["expires_at"] for x in rm.ledger(db_session, "uc")} == {"2099-01-01T00:00:00Z"}
+    assert rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants())) is None
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    grants = FakeGrants()
+    rev = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], grants), now=later)
+    assert rev.release_kind == "revocation" and rev.status == "applied"
+    assert {c[0] for c in grants.calls} == {"revoke"} and rm.ledger(db_session, "uc") == []
+
+
+def test_live_diff_reports_drift(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    live = {("table", "main.sales.orders"): [{"principal": "analysts", "privileges": ["SELECT"]},
+                                             {"principal": "someone", "privileges": ["MODIFY"]}]}
+    report = rm.live_diff(db_session, r.id, lambda t, n: {"success": True, "grants": live.get((t, n), [])})
+    assert {m["privilege"] for m in report["missing"]} == {"USE_CATALOG", "USE_SCHEMA"}
+    assert report["unmanaged"] == [{"principal": "someone", "securable_type": "table",
+                                    "securable_name": "main.sales.orders", "privilege": "MODIFY"}]
+
+
+# ------------------------------------------------------------ review findings
+
+class LiveGrants(FakeGrants):
+    """Fake with readable live state: ``live[(type, name)] = [{"principal", "privileges"}]``."""
+
+    def __init__(self, live):
+        super().__init__()
+        self.live = live
+
+    def get_grants(self, securable_type, securable_name):
+        return {"success": True, "grants": self.live.get((securable_type, securable_name), [])}
+
+
+def test_grants_that_existed_before_ontos_are_never_revoked(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "everyone"}]})
+    grants = LiveGrants({("catalog", "main"): [{"principal": "account users", "privileges": ["USE_CATALOG"]}],
+                         ("schema", "main.sales"): [], ("table", "main.sales.orders"): []})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    flags = {x["privilege"]: x["preexisting"] for x in rm.ledger(db_session, "uc")}
+    assert flags == {"USE_CATALOG": True, "USE_SCHEMA": False, "SELECT": False}
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants.calls.clear()
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert {c[3][0] for c in grants.calls} == {"USE_SCHEMA", "SELECT"}  # USE CATALOG left alone
+
+
+def test_redelivery_does_not_mark_grants_ci_applied_as_preexisting(policies, rm, db_session: Session):
+    # Indirect ships the YAML; CI applies it, so the platform already holds the grants when Direct re-delivers.
+    p = _active_policy(policies, db_session, SALES)
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
+                   Delivery([DeliveryMode.INDIRECT], LiveGrants({}), git=FakeGit()))
+    grants = LiveGrants({("catalog", "main"): [{"principal": "analysts", "privileges": ["USE_CATALOG"]}],
+                         ("schema", "main.sales"): [{"principal": "analysts", "privileges": ["USE_SCHEMA"]}],
+                         ("table", "main.sales.orders"): [{"principal": "analysts", "privileges": ["SELECT"]}]})
+    r = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert r.status == "applied"
+    assert {x["privilege"]: x["preexisting"] for x in rm.ledger(db_session, "uc")} == {
+        "USE_CATALOG": False, "USE_SCHEMA": False, "SELECT": False}
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants.calls.clear()
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert ("revoke", "analysts", "main.sales.orders", ("SELECT",)) in grants.calls
+
+
+def test_revoke_expired_writes_nothing_when_delivery_is_unavailable_and_never_stacks(policies, rm, db_session: Session):
+    from src.db_models.access_policies import AccessPolicyReleaseDb
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "group:temps",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    before = db_session.query(AccessPolicyReleaseDb).count()
+    with pytest.raises(AccessPolicyError):
+        rm.revoke_expired(db_session, "uc", "system", Delivery([]), now=later)
+    assert db_session.query(AccessPolicyReleaseDb).count() == before
+    git = FakeGit()
+    first = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.INDIRECT], git=git), now=later)
+    second = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.INDIRECT], git=git), now=later)
+    assert first.id == second.id and first.status == "delivered" and len(git.saved) == 1
+
+
+def test_delivered_release_can_be_discarded(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert rm.change_status(db_session, r.id, "discarded", ADMIN).status == "discarded"
+
+
+def test_indirect_redelivery_ships_only_remaining_changes(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
+                   Delivery([DeliveryMode.DIRECT], FakeGrants(fail_on={"main.sales.orders"})))
+    git = FakeGit()
+    rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
+    spec = git.saved[0][2]["spec"]
+    assert [g["securable_name"] for g in spec["changes"]["grant"]] == ["main.sales.orders"]
+    assert spec["sql"] == ["GRANT SELECT ON TABLE `main`.`sales`.`orders` TO `analysts`;"]
+
+
+def test_ledger_principal_filter_is_exact(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [
+        {"target": "uc:main.s.t", "action": "read", "assignee": "group:data_eng"},
+        {"target": "uc:main.s.t", "action": "read", "assignee": "group:dataXeng"}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert {x["principal"] for x in rm.ledger(db_session, "uc", principal="DATA_ENG")} == {"data_eng"}
+    assert rm.ledger(db_session, "uc", principal="%") == []
+
+
+def test_timeline_logging_does_not_commit(policies, rm, db_session: Session, monkeypatch):
+    _active_policy(policies, db_session, SALES)
+    commits = []
+    monkeypatch.setattr(db_session, "commit", lambda: commits.append(1))
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    assert commits == []
+    from src.db_models.comments import CommentDb
+    assert db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).count() == 1
+
+
+# ------------------------------------------------------------ /review findings (2nd pass)
+
+def test_applying_a_release_keeps_delivered_releases_confirmable(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    git = FakeGit()
+    delivered = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
+    _active_policy(policies, db_session, {"permission": [{"target": "uc:other", "action": "read", "assignee": "group:x"}]}, name="Other")
+    draft = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, draft.id, "under_review", AUTHOR)
+    rm.change_status(db_session, draft.id, "approved", APPROVER)
+    rm.deliver(db_session, draft.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    db_session.refresh(delivered)
+    assert delivered.status == "delivered"
+    # Its artifact may still be applied (CI, runbook): confirming it stays allowed, without rolling the ledger back.
+    assert rm.confirm_applied(db_session, delivered.id, ADMIN).status == "applied"
+
+
+def test_revoke_expired_ships_newly_expired_grants_despite_pending_delivered_revocation(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [
+        {"target": "uc:main.a", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2098-01-01T00:00:00Z"}]},
+        {"target": "uc:other.b", "action": "read", "assignee": "group:t",
+         "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    git = FakeGit()
+    first = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.INDIRECT], git=git),
+                              now=datetime(2098, 1, 2, tzinfo=timezone.utc))
+    second = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.INDIRECT], git=git),
+                               now=datetime(2099, 1, 2, tzinfo=timezone.utc))
+    assert first.id != second.id and first.status == second.status == "delivered"
+    first_keys = {g["securable_name"] for g in first.changes["remove"] + first.changes["untrack"]}
+    second_keys = {g["securable_name"] for g in second.changes["remove"] + second.changes["untrack"]}
+    assert "other.b" in second_keys and not (first_keys & second_keys)
+
+
+def test_manual_delivery_does_not_commit_the_request(policies, rm, db_session: Session, monkeypatch):
+    from src.controller.notifications_manager import NotificationsManager
+    _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+    commits = []
+    monkeypatch.setattr(db_session, "commit", lambda: commits.append(1))
+    svc = Delivery([DeliveryMode.MANUAL])
+    svc.set_notifications_manager(NotificationsManager(settings_manager=None))
+    r = rm.deliver(db_session, release.id, ADMIN, svc)
+    assert r.status == "delivered" and commits == []
+    assert r.delivery_results[-1]["results"][0]["success"] is True
+
+
+# ------------------------------------------------------------ UC ABAC (P3d)
+
+class AbacGrants(FakeGrants):
+    def apply_abac_policy(self, spec, dry_run=False):
+        self.calls.append(("abac_create", spec["name"], spec["on_securable_fullname"], ()))
+        return {"success": True}
+
+    def drop_abac_policy(self, ref, dry_run=False):
+        self.calls.append(("abac_drop", ref["name"], ref["on_securable_fullname"], ()))
+        return {"success": True}
+
+
+def test_abac_policies_are_delivered_tracked_and_dropped(policies, rm, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    st = get_settings()
+    monkeypatch.setattr(st, "ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION", "gov.abac.region_eq", raising=False)
+    import src.controller.access_policy_releases_manager as arm
+    monkeypatch.setattr(arm, "column_tag_checker", lambda settings: (lambda table, tag: True))
+    p = _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales.orders", "action": "read", "assignee": "group:eu",
+        "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]}]})
+    grants = AbacGrants()
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert r.status == "applied" and grants.calls[0][0] == "abac_create"
+    abac_rows = [x for x in rm.ledger(db_session, "uc") if x["securable_type"] == "abac_policy"]
+    assert abac_rows
+    assert "ABAC policies to create" in rm._summary(r)
+    assert any(s.startswith("CREATE POLICY") for s in r.changes["sql"])
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    grants.calls.clear()
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert grants.calls[-1][0] == "abac_drop" and rm.ledger(db_session, "uc") == []
+
+
+def test_live_diff_reports_an_abac_policy_dropped_outside_ontos(policies, rm, db_session: Session, monkeypatch):
+    from src.common.config import get_settings
+    monkeypatch.setattr(get_settings(), "ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION", "gov.abac.region_eq", raising=False)
+    import src.controller.access_policy_releases_manager as arm
+    monkeypatch.setattr(arm, "column_tag_checker", lambda settings: (lambda table, tag: True))
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales.orders", "action": "read", "assignee": "group:eu",
+        "constraint": [{"leftOperand": "spatial", "operator": "eq", "rightOperand": "EU"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], AbacGrants()))
+    rel = rm.create_release(db_session, "uc", AUTHOR)
+    grants = {"success": True, "grants": []}
+    dropped = rm.live_diff(db_session, rel.id, lambda t, n: grants, lambda t, n: {"success": True, "policies": []})
+    [missing] = dropped["abac_missing"]
+    assert missing["on_securable_fullname"] == "main.sales.orders" and dropped["in_sync"] is False
+    kept = rm.live_diff(db_session, rel.id, lambda t, n: grants,
+                        lambda t, n: {"success": True, "policies": [missing["name"]]})
+    assert kept["abac_missing"] == [] and kept["errors"] == []
+    unread = rm.live_diff(db_session, rel.id, lambda t, n: grants, lambda t, n: {"success": False, "error": "x"})
+    assert unread["abac_missing"] == [] and unread["errors"]
+    assert unread["in_sync"] is False  # an unverified ABAC row is not "in sync"
+
+def test_failed_notification_insert_keeps_the_release_and_its_ledger_rows(policies, rm, db_session: Session, caplog):
+    from src.controller.notifications_manager import NotificationsManager
+    _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+
+    def fail_notification_insert(session, flush_context, instances):
+        if any(isinstance(o, NotificationDb) for o in session.new):
+            raise SQLAlchemyError("notification insert failed")  # a DB error: the repository's create rolls back
+
+    event.listen(db_session, "before_flush", fail_notification_insert)
+    try:
+        svc = Delivery([DeliveryMode.DIRECT, DeliveryMode.MANUAL], FakeGrants())
+        svc.set_notifications_manager(NotificationsManager(settings_manager=None))
+        with caplog.at_level(logging.ERROR):
+            r = rm.deliver(db_session, release.id, ADMIN, svc)
+    finally:
+        event.remove(db_session, "before_flush", fail_notification_insert)
+    assert r.status == R_APPLIED
+    assert db_session.get(AccessPolicyReleaseDb, release.id) is not None
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.target == "uc").count() > 0
+    assert db_session.query(NotificationDb).filter(NotificationDb.action_type == "delivery_manual").count() == 0
+    assert "Error creating delivery notification" in caplog.text
+
+
+def test_failed_timeline_insert_keeps_the_delivery_and_its_ledger_rows(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    release = _approved_release(rm, db_session)
+
+    def fail_comment_insert(session, flush_context, instances):
+        if any(isinstance(o, CommentDb) for o in session.new):
+            raise SQLAlchemyError("comment insert failed")  # a DB error: the comments repository's create rolls back
+
+    event.listen(db_session, "before_flush", fail_comment_insert)
+    try:
+        r = rm.deliver(db_session, release.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    finally:
+        event.remove(db_session, "before_flush", fail_comment_insert)
+    assert r.status == R_APPLIED
+    assert db_session.query(AccessGrantLedgerDb).filter(AccessGrantLedgerDb.target == "uc").count() > 0
+
+
+# ------------------------------------------------------------ stale sources, SoD on the last editor, ledger order
+
+EDITOR = "editor@example.com"
+OTHER_RULE = {"permission": [{"target": "uc:other", "action": "read", "assignee": "group:x"}]}
+
+
+def test_stale_source_policy_blocks_approval(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "no longer active" in str(e.value)
+
+
+def test_stale_source_policy_blocks_first_and_re_delivery(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    approved = _approved_release(rm, db_session)
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409 and approved.status == "approved"
+
+    # Re-delivery: a release delivered while its source was still in force is refused once it isn't.
+    policies.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER)
+    git = FakeGit()
+    delivered = rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=git))
+    assert delivered.status == "delivered"
+    policies.change_status(db_session, KIND_POLICY, p.id, "deprecated", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, delivered.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409 and len(git.saved) == 1
+
+
+def test_last_recompiler_cannot_approve_but_an_admin_may(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+    assert rm.change_status(db_session, r.id, "approved", EDITOR, may_waive_sod=True).approved_by == EDITOR
+
+
+def test_overtaken_release_confirms_without_refreshing_its_stale_snapshot(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    old = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    _active_policy(policies, db_session, OTHER_RULE, name="Other")
+    newer = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, newer.id, "under_review", AUTHOR)
+    rm.change_status(db_session, newer.id, "approved", APPROVER)
+    rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    # Its artifact may really be applied in UC: confirming applies its adds to the ledger...
+    assert rm.confirm_applied(db_session, old.id, ADMIN).status == "applied"
+    assert {x["securable_name"] for x in rm.ledger(db_session, "uc")} >= {"other", "main.sales.orders"}
+    # ...but a stale delivery is still refused, so it can't ship a rollback to UC.
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, old.id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    assert e.value.status_code == 409
+
+
+def test_applied_revocation_does_not_block_confirming_an_older_policy_release(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    old = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    rm._insert(db_session, AccessPolicyReleaseDb(
+        target="uc", release_kind=KIND_REVOCATION, status=R_APPLIED, plan={"grants": []}, changes={}, issues=[],
+        source_policies=[], ledger_fingerprint="x"))
+    assert rm.confirm_applied(db_session, old.id, ADMIN).status == "applied"
+
+
+class RefusedRevokes(FakeGrants):
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data["principal"], data["securable_name"], tuple(data["privileges"])))
+        return {"success": False, "error": "PERMISSION_DENIED"}
+
+
+def test_overtaken_failed_revocation_does_not_block_the_expiry_sweep(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "group:temps",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    broken = RefusedRevokes()
+    failed = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], broken), now=later)
+    assert failed.status == "failed"
+    _active_policy(policies, db_session, OTHER_RULE, name="Other")
+    newer = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, newer.id, "under_review", AUTHOR)
+    rm.change_status(db_session, newer.id, "approved", APPROVER)
+    rm.deliver(db_session, newer.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    db_session.refresh(failed)
+    assert failed.status == "failed"
+    # The overtaken failed revocation is never retried (a re-granted grant must not be revoked by it); the sweep
+    # ships a fresh revocation for the still-expired grants instead.
+    sweep = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], FakeGrants()), now=later)
+    assert sweep.id != failed.id and sweep.status == "applied"
+
+
+def test_pre_upgrade_draft_without_recorded_recompiler_still_blocks_its_editor(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    # A draft recompiled before the plan carried 'recompiled_by': only the timeline records the editor.
+    r.plan = {k: v for k, v in r.plan.items() if k != "recompiled_by"}
+    db_session.flush()
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+
+
+def test_recompiler_is_recorded_in_the_plan_not_the_timeline(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.recompile(db_session, r.id, EDITOR)
+    assert r.plan["recompiled_by"] == EDITOR
+    # Timeline comments are editable and can be lost: the SoD record must not depend on them.
+    db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).delete()
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", EDITOR)
+    assert e.value.status_code == 403
+
+
+def test_fresh_recompile_that_differs_from_the_reviewed_plan_blocks_approval(policies, rm, db_session: Session, monkeypatch):
+    _active_policy(policies, db_session, SALES)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    original = rm.compile
+
+    def drifted(db, target, **kw):
+        out = original(db, target, **kw)
+        extra = dict(out["plan"]["grants"][0], principal="user:new@example.com")
+        out["plan"] = {**out["plan"], "grants": out["plan"]["grants"] + [extra]}
+        return out
+
+    monkeypatch.setattr(rm, "compile", drifted)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+
+
+# ------------------------------------------------------------ lifecycle: a deny never drops out silently
+
+# A child needs a rule of its own to be activatable; this one touches no grant under test.
+CHILD_RULES = {"prohibition": [{"target": "uc:main.hr", "action": "read", "assignee": "group:hr"}]}
+DENY_ANALYSTS = {"prohibition": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}
+
+
+def _live(policies, db, data):
+    p = policies.create(db, KIND_POLICY, data, AUTHOR)
+    policies.change_status(db, KIND_POLICY, p.id, "under_review", AUTHOR)
+    policies.change_status(db, KIND_POLICY, p.id, "approved", APPROVER)
+    return policies.change_status(db, KIND_POLICY, p.id, "active", APPROVER)
+
+
+def _entitlements(rm, db):
+    return [(e["principal"], e["action"]) for e in rm.compile(db, "uc")["plan"]["entitlements"]]
+
+
+def test_needs_review_keeps_its_prohibition_denying(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    assert _entitlements(rm, db_session) == []
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    assert _entitlements(rm, db_session) == []
+
+
+def test_needs_review_policy_grants_nothing(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, SALES)
+    policies.change_status(db_session, KIND_POLICY, p.id, "needs_review", AUTHOR)
+    assert _entitlements(rm, db_session) == []
+
+
+def test_deprecated_prohibition_stops_denying(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    assert _entitlements(rm, db_session) == [("group:analysts", "read")]
+
+
+def test_child_keeps_parent_prohibition_while_parent_needs_review_or_deprecated(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[block.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    assert _entitlements(rm, db_session) == [] and not rm.compile(db_session, "uc")["has_errors"]
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    plan = rm.compile(db_session, "uc")
+    assert plan["plan"]["entitlements"] == [] and not plan["has_errors"]
+
+
+def test_inherited_permission_from_needs_review_parent_is_not_granted(policies, rm, db_session: Session):
+    parent = _active_policy(policies, db_session, SALES)
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[parent.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, parent.id, "needs_review", AUTHOR)
+    plan = rm.compile(db_session, "uc")
+    assert plan["plan"]["entitlements"] == [] and not plan["has_errors"]
+
+
+def test_child_of_a_retired_parent_is_a_compile_error(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[block.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, block.id, "retired", AUTHOR)
+    plan = rm.compile(db_session, "uc")
+    assert plan["has_errors"]
+    assert any(i["severity"] == "error" and i["code"] == "inheritance" for i in plan["issues"])
+
+
+def test_check_access_denies_for_a_needs_review_prohibition(policies, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    d = policies.check_access(db_session, CheckAccessRequest(
+        principal="ana@example.com", action="read", asset="uc:main.sales.orders", principal_groups=["analysts"]))
+    assert d["verdict"] == "deny" and not d["allowed"]
+
+
+def test_check_access_fails_closed_when_an_inherited_parent_is_retired(policies, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    _live(policies, db_session, AccessPolicyCreate(name="Child", inherit_from=[block.uid], rules=CHILD_RULES))
+    policies.change_status(db_session, KIND_POLICY, block.id, "deprecated", AUTHOR)
+    policies.change_status(db_session, KIND_POLICY, block.id, "retired", AUTHOR)
+    d = policies.check_access(db_session, CheckAccessRequest(
+        principal="ana@example.com", action="read", asset="uc:main.sales.orders", principal_groups=["analysts"]))
+    assert d["verdict"] == "deny" and not d["allowed"]
+    assert any("fails closed" in x for x in d["explanation"])
+
+
+def test_release_compiled_while_a_source_needs_review_can_still_ship(policies, rm, db_session: Session):
+    block = _active_policy(policies, db_session, DENY_ANALYSTS, name="Block")
+    policies.change_status(db_session, KIND_POLICY, block.id, "needs_review", AUTHOR)
+    _active_policy(policies, db_session, {"permission": [{"target": "uc:main.hr", "action": "read", "assignee": "group:hr"}]},
+                   name="HR read")
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert r.status == "applied"
+
+
+# ------------------------------------------------------------ separation of duties: the waiver, not the feature admin
+
+def _submitted_release(rm, db):
+    r = rm.create_release(db, "uc", AUTHOR)
+    return rm.change_status(db, r.id, "under_review", AUTHOR)
+
+
+def test_feature_admin_who_created_or_submitted_the_release_cannot_approve_it(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", AUTHOR, may_waive_sod=False)
+    assert e.value.status_code == 403 and r.status == "under_review"
+
+
+def test_workspace_admin_may_waive_release_sod_and_the_waiver_is_logged(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    assert rm.change_status(db_session, r.id, "approved", AUTHOR, may_waive_sod=True).approved_by == AUTHOR
+    waived = db_session.query(CommentDb).filter(CommentDb.entity_id == r.id, CommentDb.comment.like(
+        "Separation of duties waived: approved by " + AUTHOR + "%")).count()
+    assert waived == 1
+
+
+# ------------------------------------------------------------ re-base vs out-of-date: expiry drift (#1193 review)
+
+HR_UNTIL = {"permission": [{"target": "uc:hr.people.t", "action": "read", "assignee": "group:hr",
+                            "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]}
+HR_OPEN = {"permission": [{"target": "uc:hr.people.t", "action": "read", "assignee": "group:hr"}]}
+
+
+def _active_agreement(policies, db):
+    body = policies._normalize_rules("Agreement", "prohibit", [], {"permission": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": "user:ana@example.com"}]})
+    row = AccessPolicyDb(name="Agreement: ana", status="active", policy_type="Agreement", conflict="prohibit",
+                         inherit_from=[], body=body)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _deliver_agreement(policies, db, agreement):
+    return AgreementService(policies).deliver(db, [agreement], ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+
+
+def _hr_ledger(rm, db):
+    return [x for x in rm.ledger(db, "uc") if x["securable_name"] == "hr.people.t"]
+
+
+def _new_active_version(policies, db, p, rules, version):
+    v2 = policies.create_new_version(db, KIND_POLICY, p.id, version, None, AUTHOR)
+    v2.body = policies._normalize_rules(p.policy_type, p.conflict, [], rules)
+    db.flush()
+    policies.change_status(db, KIND_POLICY, v2.id, "under_review", AUTHOR)
+    policies.change_status(db, KIND_POLICY, v2.id, "approved", APPROVER)
+    return policies.change_status(db, KIND_POLICY, v2.id, "active", APPROVER)
+
+
+def test_new_version_dropping_the_expiry_is_refused_at_approval(policies, rm, db_session: Session):
+    # Reviewer's scenario. Activating a new version deprecates its source, so the stale-source guard refuses first.
+    p = _active_policy(policies, db_session, HR_UNTIL, name="HR read")
+    agreement = _active_agreement(policies, db_session)
+    r = _submitted_release(rm, db_session)
+    hr_adds = [g for g in r.changes["add"] if g["securable_name"] == "hr.people.t"]
+    assert len(hr_adds) == 1 and hr_adds[0]["expires_at"]
+    _deliver_agreement(policies, db_session, agreement)  # the ledger moves while the release is under review
+    assert any(x["principal"] == "ana@example.com" for x in rm.ledger(db_session, "uc"))
+    _new_active_version(policies, db_session, p, HR_OPEN, "1.1.0")
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409
+    assert rm.require(db_session, r.id).status == "under_review"
+    assert _hr_ledger(rm, db_session) == []
+
+
+def test_new_version_dropping_the_expiry_is_refused_at_delivery(policies, rm, db_session: Session):
+    p = _active_policy(policies, db_session, HR_UNTIL, name="HR read")
+    agreement = _active_agreement(policies, db_session)
+    approved = _approved_release(rm, db_session)
+    _deliver_agreement(policies, db_session, agreement)
+    _new_active_version(policies, db_session, p, HR_OPEN, "1.1.0")
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert e.value.status_code == 409
+    assert rm.require(db_session, approved.id).status == "approved"
+    assert _hr_ledger(rm, db_session) == []
+
+
+def test_drifted_plan_is_refused_as_out_of_date_at_approval_when_the_ledger_moved(policies, rm, db_session: Session):
+    # A second live source drops the expiry: no source is superseded, so only the desired-grant check can refuse.
+    _active_policy(policies, db_session, HR_UNTIL, name="HR read")
+    agreement = _active_agreement(policies, db_session)
+    r = _submitted_release(rm, db_session)
+    _deliver_agreement(policies, db_session, agreement)
+    _active_policy(policies, db_session, HR_OPEN, name="HR open")
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "out of date" in str(e.value) and "Recompile it" in str(e.value)
+    assert rm.require(db_session, r.id).status == "under_review"
+    assert _hr_ledger(rm, db_session) == []
+
+
+def test_drifted_plan_is_refused_as_out_of_date_at_delivery_when_the_ledger_moved(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, HR_UNTIL, name="HR read")
+    agreement = _active_agreement(policies, db_session)
+    approved = _approved_release(rm, db_session)
+    _deliver_agreement(policies, db_session, agreement)
+    _active_policy(policies, db_session, HR_OPEN, name="HR open")
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, approved.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert e.value.status_code == 409 and "out of date" in str(e.value)
+    assert rm.require(db_session, approved.id).status == "approved"
+    assert _hr_ledger(rm, db_session) == []
+
+
+def test_rebase_after_a_moved_ledger_with_an_unchanged_plan_still_succeeds(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    agreement = _active_agreement(policies, db_session)
+    r = _submitted_release(rm, db_session)
+    assert any(g["principal"] == "ana@example.com" for g in r.changes["add"])
+    _deliver_agreement(policies, db_session, agreement)
+    assert any(x["principal"] == "ana@example.com" for x in rm.ledger(db_session, "uc"))
+    approved = rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert approved.status == "approved" and approved.approved_by == APPROVER
+    assert not any(g["principal"] == "ana@example.com" for g in approved.changes["add"])
+    out = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    assert out.status == "applied"
+
+
+# ------------------------------------------------------------ a release ships only if its fresh compile is clean
+
+def _analysts_audience(policies, db):
+    aud = policies.create(db, KIND_AUDIENCE, CollectionCreate(name="Analysts", members=[], refinement=[
+        {"leftOperand": "ontos:businessRole", "operator": "eq", "rightOperand": "Analyst"}]), AUTHOR)
+    policies.change_status(db, KIND_AUDIENCE, aud.id, "under_review", AUTHOR)
+    policies.change_status(db, KIND_AUDIENCE, aud.id, "approved", APPROVER)
+    policies.change_status(db, KIND_AUDIENCE, aud.id, "active", APPROVER)
+    return aud
+
+
+def _deny_analysts_by_role(policies, db, aud):
+    # Overlaps the analysts group grant, and the role refinement can't be decided for it: prohibition_inexact.
+    return _active_policy(policies, db, {"prohibition": [
+        {"target": "uc:main.sales.orders", "action": "read", "assignee": aud.uid}]}, name="Analysts denied")
+
+
+def test_approval_refuses_a_release_whose_fresh_compile_has_errors(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[RolesSource()])
+    rm = PolicyReleaseManager(policies)
+    aud = _analysts_audience(policies, db_session)
+    _active_policy(policies, db_session, SALES)
+    r = _submitted_release(rm, db_session)
+    _deny_analysts_by_role(policies, db_session, aud)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.change_status(db_session, r.id, "approved", APPROVER)
+    assert e.value.status_code == 409 and "prohibition_inexact" in str(e.value)
+    assert r.status == "under_review"
+
+
+def test_delivery_refuses_an_approved_release_whose_fresh_compile_has_errors(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[RolesSource()])
+    rm = PolicyReleaseManager(policies)
+    aud = _analysts_audience(policies, db_session)
+    _active_policy(policies, db_session, SALES)
+    r = _approved_release(rm, db_session)
+    _deny_analysts_by_role(policies, db_session, aud)
+    grants = FakeGrants()
+    with pytest.raises(AccessPolicyError) as e:
+        rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert e.value.status_code == 409 and "prohibition_inexact" in str(e.value)
+    assert grants.calls == [] and rm.ledger(db_session, "uc") == []
+
+
+def test_revocation_only_release_still_ships_when_the_fresh_compile_has_errors(db_session: Session):
+    policies = AccessPoliciesManager(attribute_sources=[])
+    rm = PolicyReleaseManager(policies)
+    sales = _active_policy(policies, db_session, SALES)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    policies.change_status(db_session, KIND_POLICY, sales.id, "deprecated", AUTHOR)
+    r = rm.create_release(db_session, "uc", AUTHOR)
+    rm.change_status(db_session, r.id, "under_review", AUTHOR)
+    assert r.changes["add"] == [] and r.changes["remove"]
+    _active_policy(policies, db_session, {
+        "permission": [{"target": "uc:hr", "action": "read", "assignee": "group:all"}],
+        "prohibition": [{"target": "uc:hr.salaries", "action": "read", "assignee": "group:all"}]}, name="Bad")
+    assert rm.change_status(db_session, r.id, "approved", APPROVER).status == "approved"
+    grants = FakeGrants()
+    r = rm.deliver(db_session, r.id, ADMIN, Delivery([DeliveryMode.DIRECT], grants))
+    assert r.status == "applied" and grants.calls and {c[0] for c in grants.calls} == {"revoke"}
+    assert rm.ledger(db_session, "uc") == []
+
+
+# ------------------------------------------------------------ a Direct dry run applies nothing
+
+class DryRunDelivery(Delivery):
+    def __init__(self, grants):
+        super().__init__([DeliveryMode.DIRECT], grants)
+        self._settings = SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=True)
+
+
+def test_direct_dry_run_keeps_the_release_approved_and_the_ledger_untouched(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, SALES)
+    grants = FakeGrants()
+    r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, DryRunDelivery(grants))
+    assert grants.calls and r.status == "approved" and r.applied_at is None
+    assert rm.ledger(db_session, "uc") == []
+    assert r.delivery_results[-1]["results"][0]["details"]["dry_run"] is True
+    notes = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == r.id)]
+    assert any("dry run" in n.lower() for n in notes)
+    with pytest.raises(AccessPolicyError) as e:
+        rm.confirm_applied(db_session, r.id, ADMIN)
+    assert e.value.status_code == 409 and rm.ledger(db_session, "uc") == []
+
+
+def test_dry_run_revoke_expired_neither_revokes_nor_stacks_and_a_real_run_still_revokes(policies, rm, db_session: Session):
+    _active_policy(policies, db_session, {"permission": [{
+        "target": "uc:main.sales", "action": "read", "assignee": "user:temp@example.com",
+        "constraint": [{"leftOperand": "dateTime", "operator": "lteq", "rightOperand": "2099-01-01T00:00:00Z"}]}]})
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    later = datetime(2099, 1, 2, tzinfo=timezone.utc)
+    before = rm.ledger(db_session, "uc")
+    rev = rm.revoke_expired(db_session, "uc", "system", DryRunDelivery(FakeGrants()), now=later)
+    assert rev.status == "approved" and rm.ledger(db_session, "uc") == before
+    again = rm.revoke_expired(db_session, "uc", "system", DryRunDelivery(FakeGrants()), now=later)
+    assert again.id == rev.id and rm.ledger(db_session, "uc") == before
+    grants = FakeGrants()
+    rev = rm.revoke_expired(db_session, "uc", "system", Delivery([DeliveryMode.DIRECT], grants), now=later)
+    assert rev.id == again.id and rev.status == "applied" and rm.ledger(db_session, "uc") == []
+
+
+# ------------------------------------------------------------ the agent tools return JSON-safe payloads
+
+def test_list_access_grants_tool_output_survives_json_dumps(policies, rm, db_session: Session):
+    sales = _active_policy(policies, db_session, SALES)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    ctx = ToolContext(db=db_session, settings=MagicMock())
+    out = asyncio.run(ListAccessGrantsTool().execute(ctx, target="uc"))
+    assert out.success and out.data["count"] == 3
+    body = json.loads(json.dumps(out.data))
+    assert all(isinstance(g["granted_at"], str) and g["revoked_at"] is None for g in body["grants"])
+    policies.change_status(db_session, KIND_POLICY, sales.id, "deprecated", AUTHOR)
+    rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.DIRECT], FakeGrants()))
+    revoked = asyncio.run(ListAccessGrantsTool().execute(ctx, target="uc", status="revoked"))
+    assert revoked.success and revoked.data["count"] >= 1
+    body = json.loads(json.dumps(revoked.data))
+    assert all(isinstance(g["revoked_at"], str) for g in body["grants"])
+
+
+def test_sync_all_writes_only_the_releases_an_indirect_delivery_wrote(policies, rm, db_session: Session):
+    """Git Sync All (#258) needs a fetcher for every file model. For releases it is the ones an Indirect delivery wrote:
+    a release only approved, or shipped Direct only, must never reach the CI that applies the repository."""
+    from src.file_models import FileModelRegistry
+    from src.file_models.access_policies import AccessPolicyReleaseFileModel
+
+    fetch = FileModelRegistry.get_fetcher(AccessPolicyReleaseFileModel.ENTITY_TYPE)
+    assert fetch is not None
+    _active_policy(policies, db_session, SALES)
+    assert fetch(db_session) == []
+    written = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN,
+                         Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
+    _approved_release(rm, db_session)  # approved, never delivered
+    assert [r.id for r in fetch(db_session)] == [written.id]
+    # A discarded or superseded release leaves Git (its file goes as an orphan): a CI that applies the repository
+    # must not apply it again (#1085 review).
+    for status in ("discarded", "superseded"):
+        written.status = status
+        db_session.flush()
+        assert fetch(db_session) == []
+    written.status = "applied"
+    db_session.flush()
+    assert [r.id for r in fetch(db_session)] == [written.id]

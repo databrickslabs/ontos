@@ -426,6 +426,9 @@ UPDATE_GATE_REFUSED_STEP_TYPES = (
     'entity_action', 'delivery', 'create_asset_review', 'grant_permissions',
 )
 UPDATE_GATE_STEP_NOT_ALLOWED = 'update_gate_step_not_allowed'
+# A before_publish gate can't publish or unpublish: it would wait for its own run (#996)
+PUBLISH_GATE_STEP_NOT_ALLOWED = 'publish_gate_step_not_allowed'
+PUBLICATION_ENTITY_ACTIONS = ('publish', 'set_publication_scope', 'unpublish')
 
 
 def update_gate_step_refusal(step_type: Any, context: 'StepContext') -> Optional['StepResult']:
@@ -1377,7 +1380,7 @@ def _resolve_role_to_users(
     - 'requester' / 'trigger_user' → original user email
     - 'entity_owner' → owners of the trigger entity (``resolve_owner_emails``)
     - 'owner' → ``owner`` field of the trigger entity, else as 'entity_owner'
-    - 'reviewer' → entity reviewer_email (falls back to the Admin role)
+    - 'reviewer' → entity reviewer_email (else the domain owners, else the Data Stewards and admins)
     - 'domain_owners' / 'DomainOwner' / 'ContractApprover' → see ``_owner_approvers``
     - 'business:<uuid>' → business role → look up entity owners from business_owners table
     - Legacy aliases like 'data_stewards', 'admins', etc.
@@ -1475,7 +1478,10 @@ def _resolve_role_to_users(
         reviewer = context.entity.get('reviewer_email') if context.entity else None
         if reviewer:
             return [(reviewer, None)]
-        return _resolve_role_to_users(db, 'admins', context)
+        # No reviewer was picked (#1783): the owners of the entity's domain, else
+        # the Data Stewards and admins (_owner_approvers), so the approval reaches
+        # someone who can decide it
+        return _owner_approvers(db, 'DomainOwner', context)
 
     if role_spec in role_aliases:
         role_name = role_aliases[role_spec]
@@ -3683,6 +3689,10 @@ class EntityActionStepHandler(StepHandler):
             except CodedValueError as e:
                 return _rule_step_error(e)
         was_published = (getattr(db_entity, 'publication_scope', None) or 'none').lower() != 'none'
+        if scope != 'none' and not was_published:
+            blocked = self._publish_gates_refusal(resolved_type, entity_id, db_entity, context)
+            if blocked is not None:
+                return blocked
         db_entity.publication_scope = scope
         if scope == 'none':
             # Unpublishing: clear the publication metadata, as unpublish does
@@ -3706,6 +3716,42 @@ class EntityActionStepHandler(StepHandler):
             message += f"; the {failed_trigger} workflows did not run"
             data['trigger_failed'] = failed_trigger
         return StepResult(passed=True, message=message, data=data)
+
+    def _publish_gates_refusal(
+        self, entity_type: str, entity_id: str, db_entity: Any, context: StepContext,
+    ) -> Optional[StepResult]:
+        """A failed step when the ``before_publish`` gates (#996) refuse the publication.
+
+        The same gates as every other publish path, so a Publication Request Review
+        that is approved still waits for them: the step fails with their reasons
+        (``publish_blocked``, e.g. a gate's approval still open), nothing is written.
+        """
+        from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+        from src.models.process_workflows import EntityType as WFEntityType
+
+        if _trigger_type(context) == TriggerType.BEFORE_PUBLISH.value:
+            # Saving such a gate is refused; this stops one stored before that rule
+            return StepResult(
+                passed=False,
+                error="A before_publish gate can't publish: it would wait for its own run",
+                data={'error_code': PUBLISH_GATE_STEP_NOT_ALLOWED, 'error_params': {}},
+            )
+        wf_type = {
+            'data_product': WFEntityType.DATA_PRODUCT,
+            'data_contract': WFEntityType.DATA_CONTRACT,
+        }.get(entity_type)
+        if wf_type is None:
+            return None
+        inputs = {**publish_gate_inputs(db_entity), 'entity_id': str(entity_id)}
+        # For the requester (#996): after an approval, resume_workflow puts the
+        # approver in ``context.user_email``; the trigger keeps who asked
+        trigger = getattr(context, 'trigger_context', None)
+        requester = getattr(trigger, 'user_email', None) or context.user_email
+        try:
+            run_publish_gates(self._db, entity_type=wf_type, user_email=requester, **inputs)
+        except ValueError as e:
+            return _rule_step_error(e)
+        return None
 
     def _fire_publication_trigger(
         self, entity_type: str, entity_id: str, db_entity: Any, scope: str,
@@ -3892,7 +3938,9 @@ class GrantPermissionsStepHandler(StepHandler):
             # reliably across all SDK versions.
             import urllib.parse
 
-            securable_lower = securable_type_str.lower()  # e.g. "table", "schema"
+            from src.controller.grant_manager import permissions_securable_type
+
+            securable_lower = permissions_securable_type(securable_type_str)  # e.g. "table", "schema"
             encoded_name = urllib.parse.quote(target_full_name, safe='')
             path = f"/api/2.1/unity-catalog/permissions/{securable_lower}/{encoded_name}"
 

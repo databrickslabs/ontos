@@ -9,6 +9,11 @@ class FeatureAccessLevel(str, Enum):
     FULL = "Full"           # Full access within the feature scope (potentially includes config)
     ADMIN = "Admin"         # Full access + administrative actions (e.g., delete glossary, manage feature settings)
 
+# Retired features (#1206): their stored role grants are dropped, deliberately not mapped. The
+# Entitlements mockups never granted anything; Access Policies push real grants, so inheriting
+# their Admin level would escalate. The v81 migration keeps its own frozen copy of these ids.
+RETIRED_FEATURE_IDS = frozenset({'entitlements', 'entitlements-sync'})
+
 # Define the order of access levels from lowest to highest
 ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, int] = {
     FeatureAccessLevel.NONE: 0,
@@ -134,16 +139,6 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     'access-policies': {
         'name': 'Access Policies',
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ODRL policies, audiences, asset collections
-        'group': GROUP_GOVERN,
-    },
-    'entitlements': {
-        'name': 'Entitlements',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages personas/groups
-        'group': GROUP_GOVERN,
-    },
-    'entitlements-sync': {
-        'name': 'Entitlements Sync',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages sync jobs
         'group': GROUP_GOVERN,
     },
     'process-workflows': {
@@ -459,8 +454,6 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'data-asset-reviews': 'data-asset-reviews',
     'security-features': 'security-features',
     'access-policies': 'access-policies',
-    'entitlements': 'entitlements',
-    'entitlements-sync': 'entitlements-sync',
     'estate-manager': 'estate-manager',
     'catalog-commander': 'catalog-commander',
 }

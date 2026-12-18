@@ -28,6 +28,7 @@ from src.common.authorization import (
 )
 from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_auth_manager
+from src.controller import access_agreements
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.users import UserInfo
 from src.models.notifications import Notification
@@ -196,6 +197,7 @@ _TRIGGER_LABELS: Dict[str, str] = {
     "before_create": "Before entity is created (validation)",
     "before_update": "Before entity is updated (validation)",
     "before_status_change": "Before status changes (validation)",
+    "before_publish": "Before entity is published (gate)",
     "on_create": "After entity is created",
     "on_update": "After entity is updated",
     "on_delete": "After entity is deleted",
@@ -235,7 +237,7 @@ _TRIGGER_GROUPS_LIFECYCLE = {
     "on_certify", "on_decertify",
 }
 _TRIGGER_GROUPS_VALIDATION = {
-    "before_create", "before_update", "before_status_change",
+    "before_create", "before_update", "before_status_change", "before_publish",
 }
 _TRIGGER_GROUPS_SYSTEM_SCHEDULED = {
     "on_job_success", "on_job_failure", "scheduled", "manual",
@@ -260,6 +262,7 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     "before_create": ["catalog", "schema", "table"],
     "before_update": ["data_contract"],
     "before_status_change": ["data_contract", "data_product"],
+    "before_publish": ["data_contract", "data_product"],
     # Request flow — process side
     "on_request_review": ["data_contract", "data_product", "data_asset_review", "access_policy"],
     "on_request_access": ["access_grant", "project", "role"],
@@ -1903,20 +1906,71 @@ def _is_own_owner_approval(
     admins, roles the requester may hold. Their own decision is refused there.
     """
     from src.common.workflow_executor import _OWNER_APPROVER_TOKENS
-    from src.db_models.process_workflows import WorkflowExecutionDb, WorkflowStepDb
+    from src.db_models.process_workflows import WorkflowExecutionDb
 
     execution = db.get(WorkflowExecutionDb, execution_id)
     if execution is None or not step_id or not execution.trigger_context:
         return False
     try:
-        requester = (json.loads(execution.trigger_context) or {}).get('user_email')
+        trigger = json.loads(execution.trigger_context) or {}
     except (TypeError, ValueError):
         return False
+    requester = trigger.get('user_email') if isinstance(trigger, dict) else None
     caller = {(user_info.email or '').lower(), (user_info.username or '').lower()} - {''}
     if not requester or requester.lower() not in caller:
         return False
+    # A 'reviewer' step with no reviewer picked falls back to the domain owners,
+    # else the stewards and admins (#1783): an owner approval, so the requester
+    # can't decide it
+    entity_data = trigger.get('entity_data') if isinstance(trigger.get('entity_data'), dict) else {}
+    reviewer_picked = bool((entity_data or {}).get('reviewer_email'))
+    return any(
+        t.lower().replace(' ', '').replace('_', '') in _OWNER_APPROVER_TOKENS
+        # exactly 'reviewer', as the executor reads the token
+        or (t == 'reviewer' and not reviewer_picked)
+        for t in _step_approver_tokens(db, execution.workflow_id, step_id)
+    )
+
+
+def _is_own_review_request(
+    db: Session, execution_id: str, step_id: Optional[str], user_info: UserInfo,
+) -> bool:
+    """Whether ``user_info`` requested the execution paused at a picked-reviewer step.
+
+    A 'reviewer' step goes to the reviewer picked at submit
+    (``entity_data.reviewer_email``): a user, a group or a role. Its requester
+    never decides it (#1895 review), whether they picked themselves (the submit
+    refuses that now, not reviews made before), a group or role they belong to,
+    or someone else. Without a pick it's an owner approval
+    (:func:`_is_own_owner_approval`). The requester is matched by username or
+    email, trimmed and case-insensitive.
+    """
+    from src.common.principal_match import identity_keys, names_one_of
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    execution = db.get(WorkflowExecutionDb, execution_id)
+    if execution is None or not step_id or not execution.trigger_context:
+        return False
+    try:
+        trigger = json.loads(execution.trigger_context) or {}
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(trigger, dict):
+        return False
+    if not names_one_of(trigger.get('user_email'), identity_keys(user_info.email, user_info.username)):
+        return False
+    entity_data = trigger.get('entity_data')
+    if not (entity_data.get('reviewer_email') if isinstance(entity_data, dict) else None):
+        return False
+    return 'reviewer' in _step_approver_tokens(db, execution.workflow_id, step_id)
+
+
+def _step_approver_tokens(db: Session, workflow_id: str, step_id: str) -> List[str]:
+    """The comma-separated ``approvers`` of a step, stripped (as the executor reads them)."""
+    from src.db_models.process_workflows import WorkflowStepDb
+
     step = db.query(WorkflowStepDb).filter(
-        WorkflowStepDb.workflow_id == execution.workflow_id,
+        WorkflowStepDb.workflow_id == workflow_id,
         WorkflowStepDb.step_id == step_id,
     ).first()
     try:
@@ -1924,12 +1978,7 @@ def _is_own_owner_approval(
     except (TypeError, ValueError):
         config = {}
     approvers = config.get('approvers') if isinstance(config, dict) else None
-    tokens = str(approvers or '').split(',')
-    return any(
-        t.strip().lower().replace(' ', '').replace('_', '') in _OWNER_APPROVER_TOKENS
-        for t in tokens
-    )
-
+    return [t.strip() for t in str(approvers or '').split(',')]
 
 def _is_own_definition_change_request(
     db: Session, execution_id: str, user_info: UserInfo,
@@ -2125,7 +2174,7 @@ ACCESS_TERMS_NARROWED = 'access_terms_narrowed_by_earlier_step'
 def _record_access_decision(
     db: Session, manager: Any, row: Any, approved: bool, status: Any,
     decided_by: Optional[str], terms: Optional[tuple], message: Optional[str],
-    execution_id: Optional[str] = None,
+    execution_id: Optional[str] = None, agreements: Optional[list] = None, self_approved: bool = False,
 ) -> tuple:
     """Carry an access workflow's outcome to its access request (#1615).
 
@@ -2140,7 +2189,8 @@ def _record_access_decision(
         with db.begin_nested():
             return manager.record_workflow_outcome(
                 db, row, approved=approved, status=status, decided_by=decided_by,
-                terms=terms, message=message, execution_id=execution_id,
+                terms=terms, message=message, execution_id=execution_id, agreements=agreements,
+                self_approved=self_approved,
             ), False
     except Exception:
         logger.exception("Failed to record the workflow decision on access request %s", row.id)
@@ -2230,6 +2280,15 @@ def _assert_caller_authorized_for_execution(
             detail={
                 'code': 'own_access_request_approval',
                 'message': "You can't decide your own access request.",
+            },
+        )
+    if _is_own_review_request(db, execution_id, pending_step, user_info):
+        raise HTTPException(
+            status_code=403,
+            # code: translated by the UI (workflows:approvalResponse.errors.*)
+            detail={
+                'code': 'own_review_approval',
+                'message': "You can't approve your own review request.",
             },
         )
     if _is_own_owner_approval(db, execution_id, pending_step, user_info):
@@ -2787,10 +2846,12 @@ async def _handle_workflow_approval(
             )
 
         access_decision, access_failed = None, False
+        agreements: list = []
         if access_row is not None:
             access_decision, access_failed = _record_access_decision(
                 db, access_manager, access_row, bool(approved), result.status,
-                user_email, access_terms, message, execution_id=execution_id,
+                user_email, access_terms, message, execution_id=execution_id, agreements=agreements,
+                self_approved=OVERRIDE_SELF_APPROVAL in overridden,
             )
 
         audit_manager.log_action(
@@ -2810,6 +2871,8 @@ async def _handle_workflow_approval(
         )
 
         db.commit()
+        # Agreements recorded by the decision: delivered after the commit, as on the page path (#1772).
+        access_agreements.deliver_after_commit(db, agreements, user_email, revoke=False)
         if access_decision:
             try:
                 access_manager.mark_request_notifications_handled(db, access_row.id)
@@ -2988,6 +3051,14 @@ async def retry_execution(
     Resets the execution state and re-runs all steps.
     """
     stored = workflow_execution_repo.get(db, execution_id)
+    if getattr(stored, "gate_key", None) is not None:
+        # A before_publish gate run (#996) is for one entity version and gate definition,
+        # and one may be open per version: publishing again starts the new run
+        raise HTTPException(status_code=409, detail={
+            'code': 'publish_gate_run_retry',
+            'message': "A before_publish gate run isn't retried: publish the entity again "
+                       "to start a new run.",
+        })
     stored_workflow = process_workflow_repo.get(db, stored.workflow_id) if stored else None
     if stored_workflow is not None:
         _require_settings_write_for_maturity_steps(

@@ -35,9 +35,10 @@
   },
   "batch": {
     "label": "Batchbeoordeling",
-    "selected": "{{count}} geselecteerd",
     "selectAll": "Alles selecteren",
-    "select": "{{a}} en {{b}} selecteren"
+    "select": "{{a}} en {{b}} selecteren",
+    "selected_one": "{{count}} geselecteerd",
+    "selected_other": "{{count}} geselecteerd"
   },
   "column": {
     "verdict": "Oordeel",
@@ -49,26 +50,31 @@
   "toggleDetails": "Details tonen",
   "paging": "{{from}}-{{to}} van {{total}}",
   "toast": {
-    "runDone": "Detectie voltooid: {{count}} nieuwe kandidaten",
     "runFailed": "De detectie is mislukt",
-    "decided": "{{count}} beslist",
-    "failed": "{{count}} konden niet worden beslist"
+    "runDone_one": "Detectie voltooid: {{count}} nieuwe kandidaat",
+    "runDone_other": "Detectie voltooid: {{count}} nieuwe kandidaten",
+    "decided_one": "{{count}} beslist",
+    "decided_other": "{{count}} beslist",
+    "failed_one": "{{count}} kon niet worden beslist",
+    "failed_other": "{{count}} konden niet worden beslist"
   },
   "dialog": {
     "reasonRequired": "Reden (verplicht)",
     "reasonOptional": "Reden (optioneel)",
     "mark_distinct": {
-      "title": "{{count}} markeren als verschillend",
       "description": "Ze blijven buiten de lijst tot een definitie verandert.",
       "confirm": "Markeren als verschillend",
       "reasonCode": "Waarom zijn ze verschillend?",
-      "reasonPlaceholder": "Kies een reden"
+      "reasonPlaceholder": "Kies een reden",
+      "title_one": "{{count}} markeren als verschillend",
+      "title_other": "{{count}} markeren als verschillend"
     },
     "link_concept": {
-      "title": "{{count}} aan een concept koppelen",
       "description": "Beide maten van elk paar worden aan het canonieke concept gekoppeld.",
       "confirm": "Koppelen",
-      "iri": "IRI van het canonieke concept"
+      "iri": "IRI van het canonieke concept",
+      "title_one": "{{count}} aan een concept koppelen",
+      "title_other": "{{count}} aan een concept koppelen"
     },
     "deprecate": {
       "title": "Een duplicaat deprecieren",

@@ -35,9 +35,10 @@
   },
   "batch": {
     "label": "Stapelprüfung",
-    "selected": "{{count}} ausgewählt",
     "selectAll": "Alle auswählen",
-    "select": "{{a}} und {{b}} auswählen"
+    "select": "{{a}} und {{b}} auswählen",
+    "selected_one": "{{count}} ausgewählt",
+    "selected_other": "{{count}} ausgewählt"
   },
   "column": {
     "verdict": "Urteil",
@@ -49,26 +50,31 @@
   "toggleDetails": "Details anzeigen",
   "paging": "{{from}}-{{to}} von {{total}}",
   "toast": {
-    "runDone": "Erkennung abgeschlossen: {{count}} neue Kandidaten",
     "runFailed": "Die Erkennung ist fehlgeschlagen",
-    "decided": "{{count}} entschieden",
-    "failed": "{{count}} konnten nicht entschieden werden"
+    "runDone_one": "Erkennung abgeschlossen: {{count}} neuer Kandidat",
+    "runDone_other": "Erkennung abgeschlossen: {{count}} neue Kandidaten",
+    "decided_one": "{{count}} entschieden",
+    "decided_other": "{{count}} entschieden",
+    "failed_one": "{{count}} konnte nicht entschieden werden",
+    "failed_other": "{{count}} konnten nicht entschieden werden"
   },
   "dialog": {
     "reasonRequired": "Grund (erforderlich)",
     "reasonOptional": "Grund (optional)",
     "mark_distinct": {
-      "title": "{{count}} als verschieden markieren",
       "description": "Sie bleiben aus der Liste, bis sich eine Definition ändert.",
       "confirm": "Als verschieden markieren",
       "reasonCode": "Warum sind sie verschieden?",
-      "reasonPlaceholder": "Grund wählen"
+      "reasonPlaceholder": "Grund wählen",
+      "title_one": "{{count}} als verschieden markieren",
+      "title_other": "{{count}} als verschieden markieren"
     },
     "link_concept": {
-      "title": "{{count}} mit einem Konzept verknüpfen",
       "description": "Beide Kennzahlen jedes Paars werden mit dem kanonischen Konzept verknüpft.",
       "confirm": "Verknüpfen",
-      "iri": "IRI des kanonischen Konzepts"
+      "iri": "IRI des kanonischen Konzepts",
+      "title_one": "{{count}} mit einem Konzept verknüpfen",
+      "title_other": "{{count}} mit einem Konzept verknüpfen"
     },
     "deprecate": {
       "title": "Duplikat als veraltet markieren",

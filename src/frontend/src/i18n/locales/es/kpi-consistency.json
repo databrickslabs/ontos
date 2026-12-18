@@ -35,9 +35,10 @@
   },
   "batch": {
     "label": "Revisión por lotes",
-    "selected": "{{count}} seleccionados",
     "selectAll": "Seleccionar todo",
-    "select": "Seleccionar {{a}} y {{b}}"
+    "select": "Seleccionar {{a}} y {{b}}",
+    "selected_one": "{{count}} seleccionado",
+    "selected_other": "{{count}} seleccionados"
   },
   "column": {
     "verdict": "Veredicto",
@@ -49,26 +50,31 @@
   "toggleDetails": "Mostrar detalles",
   "paging": "{{from}}-{{to}} de {{total}}",
   "toast": {
-    "runDone": "Detección terminada: {{count}} candidatos nuevos",
     "runFailed": "La detección falló",
-    "decided": "{{count}} decididos",
-    "failed": "{{count}} no se pudieron decidir"
+    "runDone_one": "Detección terminada: {{count}} candidato nuevo",
+    "runDone_other": "Detección terminada: {{count}} candidatos nuevos",
+    "decided_one": "{{count}} decidido",
+    "decided_other": "{{count}} decididos",
+    "failed_one": "{{count}} no se pudo decidir",
+    "failed_other": "{{count}} no se pudieron decidir"
   },
   "dialog": {
     "reasonRequired": "Motivo (obligatorio)",
     "reasonOptional": "Motivo (opcional)",
     "mark_distinct": {
-      "title": "Marcar {{count}} como distintos",
       "description": "Quedan fuera de la lista hasta que cambie una definición.",
       "confirm": "Marcar como distinto",
       "reasonCode": "¿Por qué son distintos?",
-      "reasonPlaceholder": "Elija un motivo"
+      "reasonPlaceholder": "Elija un motivo",
+      "title_one": "Marcar {{count}} como distinto",
+      "title_other": "Marcar {{count}} como distintos"
     },
     "link_concept": {
-      "title": "Vincular {{count}} a un concepto",
       "description": "Las dos medidas de cada par se vinculan al concepto canónico.",
       "confirm": "Vincular",
-      "iri": "IRI del concepto canónico"
+      "iri": "IRI del concepto canónico",
+      "title_one": "Vincular {{count}} a un concepto",
+      "title_other": "Vincular {{count}} a un concepto"
     },
     "deprecate": {
       "title": "Deprecar un duplicado",

@@ -35,9 +35,10 @@
   },
   "batch": {
     "label": "Revisione in blocco",
-    "selected": "{{count}} selezionate",
     "selectAll": "Seleziona tutto",
-    "select": "Seleziona {{a}} e {{b}}"
+    "select": "Seleziona {{a}} e {{b}}",
+    "selected_one": "{{count}} selezionata",
+    "selected_other": "{{count}} selezionate"
   },
   "column": {
     "verdict": "Verdetto",
@@ -49,26 +50,31 @@
   "toggleDetails": "Mostra dettagli",
   "paging": "{{from}}-{{to}} di {{total}}",
   "toast": {
-    "runDone": "Rilevamento completato: {{count}} nuovi candidati",
     "runFailed": "Il rilevamento non è riuscito",
-    "decided": "{{count}} decise",
-    "failed": "{{count}} non si sono potute decidere"
+    "runDone_one": "Rilevamento completato: {{count}} nuovo candidato",
+    "runDone_other": "Rilevamento completato: {{count}} nuovi candidati",
+    "decided_one": "{{count}} decisa",
+    "decided_other": "{{count}} decise",
+    "failed_one": "{{count}} non si è potuta decidere",
+    "failed_other": "{{count}} non si sono potute decidere"
   },
   "dialog": {
     "reasonRequired": "Motivo (obbligatorio)",
     "reasonOptional": "Motivo (facoltativo)",
     "mark_distinct": {
-      "title": "Segna {{count}} come distinte",
       "description": "Restano fuori dalla lista finché una definizione non cambia.",
       "confirm": "Segna come distinta",
       "reasonCode": "Perché sono distinte?",
-      "reasonPlaceholder": "Scegli un motivo"
+      "reasonPlaceholder": "Scegli un motivo",
+      "title_one": "Segna {{count}} come distinta",
+      "title_other": "Segna {{count}} come distinte"
     },
     "link_concept": {
-      "title": "Collega {{count}} a un concetto",
       "description": "Le due misure di ogni coppia vengono collegate al concetto canonico.",
       "confirm": "Collega",
-      "iri": "IRI del concetto canonico"
+      "iri": "IRI del concetto canonico",
+      "title_one": "Collega {{count}} a un concetto",
+      "title_other": "Collega {{count}} a un concetto"
     },
     "deprecate": {
       "title": "Depreca un duplicato",

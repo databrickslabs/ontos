@@ -187,6 +187,46 @@ class TestPublishWithCompliance:
                     # Verify order: completeness check must come before transition
                     assert call_order == ["completeness_check", "transition_status"]
 
+    def test_an_unpublished_product_is_checked_move_then_compliance_then_gates(
+        self, data_products_manager, mock_db, mock_product_db,
+    ):
+        """The lifecycle move first, then compliance, then the before_publish gates (#996):
+        an incomplete product starts no gate run, and an invalid move is refused as such."""
+        mock_product_db.publication_scope = "none"
+        data_products_manager._repo.get = MagicMock(return_value=mock_product_db)
+        order = []
+
+        with patch("src.controller.data_products_manager.lifecycle_service.resolve_action",
+                   side_effect=lambda *a, **k: order.append("move")), \
+             patch("src.controller.data_products_manager.compliance_templates_manager") as mock_mgr, \
+             patch("src.common.workflow_triggers.run_publish_gates",
+                   side_effect=lambda *a, **k: order.append("gates")), \
+             patch("src.common.workflow_triggers.publish_gate_inputs", return_value={}):
+            mock_mgr.check_completeness.side_effect = lambda *a, **k: (
+                order.append("compliance") or CompletenessResult(
+                    passed=False, missing=["Tier"], messages=["'Tier' is required but has no value."]))
+            with pytest.raises(ValueError, match="required compliance fields are incomplete"):
+                data_products_manager.publish_product("prod-123", current_user="user@example.com")
+
+        assert order == ["move", "compliance"]
+
+    def test_an_invalid_move_is_refused_before_the_compliance_check(
+        self, data_products_manager, mock_db, mock_product_db,
+    ):
+        from src.common.api_errors import InvalidStatusTransitionError
+
+        mock_product_db.publication_scope = "none"
+        mock_product_db.status = "draft"
+        data_products_manager._repo.get = MagicMock(return_value=mock_product_db)
+
+        with patch("src.controller.data_products_manager.compliance_templates_manager") as mock_mgr, \
+             patch("src.common.workflow_triggers.run_publish_gates") as gates:
+            with pytest.raises(InvalidStatusTransitionError):
+                data_products_manager.publish_product("prod-123", current_user="user@example.com")
+
+        mock_mgr.check_completeness.assert_not_called()
+        gates.assert_not_called()
+
     def test_publish_does_not_block_on_edits(self):
         """Test that product edits are NOT blocked by compliance (only publish is blocked).
 

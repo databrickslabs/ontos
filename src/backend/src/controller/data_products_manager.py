@@ -1978,6 +1978,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 raise ValueError(f"Data product with ID {product_id} not found")
 
             self._validate_output_port_contracts(product_db)
+            # A product deprecated while published keeps its scope (e.g. domain)
+            was_published = (product_db.publication_scope or 'none').lower() != 'none'
+            if not was_published:
+                # Refuse a move the product's lifecycle doesn't have before any other check
+                lifecycle_service.resolve_action(self._db, 'data_product', product_db, 'publish')
+
             # Check compliance template completeness (blocks publish if mandatory fields are missing),
             # before the before_publish gates, so an incomplete product starts no gate run
             try:
@@ -1988,12 +1994,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 logger.error(f"Compliance check failed for product {product_id}: {e}")
                 raise
             logger.info(f"Compliance check passed for product {product_id}")
-            # A product deprecated while published keeps its scope (e.g. domain)
-            was_published = (product_db.publication_scope or 'none').lower() != 'none'
+
             if not was_published:
                 # The before_publish gates (#996), before the product goes active, once
                 # its lifecycle has the publish move (an invalid move starts no gate run)
-                lifecycle_service.resolve_action(self._db, 'data_product', product_db, 'publish')
                 from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
                 from src.models.process_workflows import EntityType as WFEntityType
                 run_publish_gates(self._db, entity_type=WFEntityType.DATA_PRODUCT,

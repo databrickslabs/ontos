@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useForm } from 'react-hook-form';
-import { Loader2 } from 'lucide-react';
+
 
 import { Button } from '@/components/ui/button';
 import {
@@ -27,7 +27,9 @@ import { useToast } from '@/hooks/use-toast';
 import { assetSaveErrorText } from '@/lib/asset-type-error';
 import { fieldsFromAssetType } from '@/lib/asset-type-fields';
 import { useFormatLabel } from '@/lib/format-label';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { editedProperties, newAssetProperties } from './asset-form-properties';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
 import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
 import { stageLabel } from '@/lib/lifecycle-stages';
@@ -323,17 +325,20 @@ export function AssetFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div role="status" aria-live="polite">
-          {(schemaLoading || propertiesRead === 'loading') && (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
-              <span className="ml-2 text-sm text-muted-foreground">
-                {t('common:assetForm.loadingSchema')}
-              </span>
-            </div>
-          )}
+        {/* Always mounted, so screen readers announce the loading text */}
+        <div role="status" aria-live="polite" className="sr-only">
+          {(schemaLoading || propertiesRead === 'loading') && t('common:assetForm.loadingSchema')}
         </div>
-        {schemaLoading || propertiesRead === 'loading' ? null : (
+        {schemaLoading || propertiesRead === 'loading' ? (
+          <div className="space-y-4" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-2">
+                <SkeletonLine height="h-4" width="w-24" />
+                <SkeletonLine height="h-9" width="w-full" />
+              </div>
+            ))}
+          </div>
+        ) : (
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
               {/* Core fields always shown */}
@@ -478,7 +483,7 @@ export function AssetFormDialog({
                   {t('common:actions.cancel')}
                 </Button>
                 <Button type="submit" disabled={isSubmitting || propertiesRead !== 'ready'}>
-                  {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {isSubmitting && <ActionSpinner className="mr-2" />}
                   {isEdit ? t('common:actions.saveChanges') : t('common:assetForm.createTitle', { name: assetTypeName })}
                 </Button>
               </DialogFooter>

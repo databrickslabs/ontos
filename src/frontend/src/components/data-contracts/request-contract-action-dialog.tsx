@@ -9,10 +9,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
+import { LoadingSkeleton, SkeletonBlock, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { contractActionErrorText } from '@/lib/contract-action-error';
 import { needsStatusChangeRequest } from '@/lib/status-change-error';
 import { useNotificationsStore } from '@/stores/notifications-store';
-import { Loader2, AlertCircle, FileText, Eye, Database, ShieldCheck, Info, RefreshCw, Rocket } from 'lucide-react';
+import { AlertCircle, FileText, Eye, Database, ShieldCheck, Info, RefreshCw, Rocket } from 'lucide-react';
 import type { DeploymentPolicy } from '@/types/deployment-policy';
 import AccessRequestFields from '@/components/access/access-request-fields';
 import DeprecationFields, {
@@ -31,6 +32,7 @@ import {
 import StageBadge from '@/components/lifecycle/stage-badge';
 import StageGraphPreview from '@/components/lifecycle/stage-graph-preview';
 import type { LifecycleStage } from '@/types/lifecycle-stage-groups';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 type RequestType = 'access' | 'review' | 'deploy' | 'publish' | 'certify' | 'status_change';
 
@@ -638,12 +640,7 @@ export default function RequestContractActionDialog({
           {requestType === 'deploy' && (
             <div className="space-y-3">
               {/* Loading Policy Indicator */}
-              {loadingPolicy && (
-                <Alert>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <AlertDescription>{t('data-contracts:requests.deploy.loadingPolicy', 'Loading deployment policy...')}</AlertDescription>
-                </Alert>
-              )}
+              {loadingPolicy && <SkeletonBlock height="h-12" />}
               
               {/* Policy Error */}
               {policyError && (
@@ -829,10 +826,11 @@ export default function RequestContractActionDialog({
 
               {/* Target Status Selection: the stages the contract's lifecycle allows next */}
               {lifecycleLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {t('lifecycle:status.loading')}
-                </div>
+                // Shaped like the label and stage select below
+                <LoadingSkeleton label={t('lifecycle:status.loading')} contentClassName="space-y-2">
+                  <SkeletonLine height="h-4" width="w-40" />
+                  <SkeletonLine height="h-10" width="w-full" />
+                </LoadingSkeleton>
               ) : !lifecycle ? (
                 <Alert variant="destructive">
                   <AlertCircle className="h-4 w-4" />
@@ -980,7 +978,7 @@ export default function RequestContractActionDialog({
             onClick={handleSubmit}
             disabled={submitting || !currentConfig.enabled}
           >
-            {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {submitting && <ActionSpinner className="mr-2" />}
             {submitting
               ? (requestType === 'status_change' && canDirectStatusChange ? t('data-contracts:requests.changingStatus', 'Changing Status...') : t('data-contracts:requests.sendingRequest', 'Sending Request...'))
               : (requestType === 'status_change' && canDirectStatusChange ? t('data-contracts:requests.statusChange.changeTitle', 'Change Status') : t('data-contracts:requests.sendRequest', 'Send Request'))}

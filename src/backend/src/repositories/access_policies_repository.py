@@ -10,6 +10,7 @@ from src.db_models.access_policies import (
     AccessAudienceDb,
     AccessPolicyDb,
     AccessPolicyIndexDb,
+    AccessTargetDb,
 )
 
 
@@ -44,6 +45,15 @@ class GovernedEntityRepository(CRUDBase[Any, Dict[str, Any], Dict[str, Any]]):
         stmt = select(self.model).where(self.model.uid == uid, self.model.status == "active")
         return db.execute(stmt).scalars().first()
 
+    def list_offers_for(self, db: Session, entity_type: str, entity_id: str, *, active_only: bool = True) -> List[Any]:
+        """Offers whose subject is the given entity (policies only)."""
+        stmt = select(self.model).where(self.model.policy_type == "Offer",
+                                        self.model.subject_entity_type == entity_type,
+                                        self.model.subject_entity_id == str(entity_id))
+        if active_only:
+            stmt = stmt.where(self.model.status == "active")
+        return list(db.execute(stmt.order_by(self.model.created_at)).scalars().all())
+
 
 class AccessPolicyIndexRepository(CRUDBase[AccessPolicyIndexDb, Dict[str, Any], Dict[str, Any]]):
     def __init__(self):
@@ -64,12 +74,14 @@ class AccessPolicyIndexRepository(CRUDBase[AccessPolicyIndexDb, Dict[str, Any], 
 access_policy_repo = GovernedEntityRepository(AccessPolicyDb)
 access_audience_repo = GovernedEntityRepository(AccessAudienceDb)
 access_asset_collection_repo = GovernedEntityRepository(AccessAssetCollectionDb)
+access_target_repo = GovernedEntityRepository(AccessTargetDb)
 access_policy_index_repo = AccessPolicyIndexRepository()
 
 _BY_KIND = {
     "policy": access_policy_repo,
     "audience": access_audience_repo,
     "asset_collection": access_asset_collection_repo,
+    "target": access_target_repo,
 }
 
 

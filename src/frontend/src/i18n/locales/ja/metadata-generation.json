@@ -182,7 +182,8 @@
     "metadata_generation_run_active": "削除する前にランをキャンセルしてください。",
     "metadata_generation_run_in_review": "このランには未完了のレビュー中の提案があるため、削除できません。",
     "metadata_generation_too_many_tables": "選択内容が {{limit}} 個を超えるテーブルを含んでいます。スキーマやテーブルを減らしてください。",
-    "metadata_generation_selection_too_large": "選択内容のテーブルが多すぎて 1 回のランでは処理できません。スキーマやテーブルを減らしてください。"
+    "metadata_generation_selection_too_large": "選択内容のテーブルが多すぎて 1 回のランでは処理できません。スキーマやテーブルを減らしてください。",
+    "metadata_generation_table_limit_too_high": "1 回の実行で対象にできるテーブルは最大 {{limit}} 個です（テーブル名を 1 つのジョブパラメーターに収めるため）。"
   },
   "runErrors": {
     "job_launch_failed": "バックグラウンドジョブを開始できませんでした。",

@@ -235,6 +235,12 @@ class TooManyTablesError(MetadataGenerationError):
     code = "metadata_generation_too_many_tables"
 
 
+class TableLimitTooHighError(MetadataGenerationError):
+    """The admin setting max_tables_per_run is above what fits the job's parameter."""
+
+    code = "metadata_generation_table_limit_too_high"
+
+
 class SelectionTooLargeError(MetadataGenerationError):
     """The selection's table names don't fit the job's parameter."""
 
@@ -470,11 +476,19 @@ class MetadataGenerationManager:
         except Exception:
             logger.warning("Invalid %s in app settings; using the defaults", SETTINGS_KEY, exc_info=True)
             return MetadataGenerationSettings()
+        if settings.max_tables_per_run > MAX_TABLES_PER_RUN:
+            # Saved before the cap existed (the default was 500)
+            settings = settings.model_copy(update={"max_tables_per_run": MAX_TABLES_PER_RUN})
         return settings
 
     def update_feature_settings(
         self, db: Session, settings: MetadataGenerationSettings
     ) -> MetadataGenerationSettingsResponse:
+        if settings.max_tables_per_run > MAX_TABLES_PER_RUN:
+            raise TableLimitTooHighError(
+                f"A run can cover at most {MAX_TABLES_PER_RUN} tables: their names have to fit one job parameter.",
+                limit=MAX_TABLES_PER_RUN,
+            )
         app_settings_repo.set(db, SETTINGS_KEY, settings.model_dump_json())
         return self.settings_response(settings)
 

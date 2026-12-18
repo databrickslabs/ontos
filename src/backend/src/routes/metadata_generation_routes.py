@@ -136,6 +136,8 @@ def update_settings(
         result = manager.update_feature_settings(db, body)
         success = True
         return result
+    except MetadataGenerationError as e:
+        raise _coded_http_error(e) from e
     except Exception as e:
         logger.exception("Failed to update the Metadata Generation settings")
         raise HTTPException(status_code=500, detail="Failed to update the settings") from e

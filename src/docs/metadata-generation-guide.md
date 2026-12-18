@@ -17,7 +17,7 @@ An administrator has to:
 
 ## Generation Runs
 
-A **Generation Run** describes one selection of catalogs, schemas, tables or views. A catalog or schema includes all of its tables.
+A **Generation Run** describes one selection of catalogs, schemas, tables or views. A catalog or schema includes all of its tables that you can read in Unity Catalog; the run reads only those, even though the job runs as the app's service principal.
 
 1. Click **New run** and pick the objects.
 2. Choose the options:
@@ -28,7 +28,15 @@ A **Generation Run** describes one selection of catalogs, schemas, tables or vie
    - **Submit for review when done**: opens a review as soon as the run finishes, optionally with a reviewer you pick.
 3. Start the run. Its page shows the progress. When it finishes, the suggestions are listed per table, with the current and proposed text side by side.
 
-Two runs can't describe the same objects at the same time. Each user can have a limited number of active runs, and each run a limited number of tables (500 by default).
+Limits:
+
+- **One run per object at a time.** A run is refused while another active run covers any of its objects, so a run over a whole catalog blocks other runs in that catalog until its job ends (at most 2 hours). The refusal doesn't name another user's run. (dbxmetagen's log has no run id, so two runs over the same table could pick up each other's output.)
+- **Tables per run**: at most 199, the default. The run's table names are passed to the job in one parameter of at most 10,000 characters; 199 names of 47 characters (three 15-character parts) fit. A selection with longer names can be refused before reaching 199 tables; pick fewer schemas or tables then.
+- **Active runs per user**: 1 by default.
+- **Concurrent jobs**: at most 3 run at once; further runs wait in the job queue.
+- A table whose name contains a comma gets no suggestions: dbxmetagen takes its tables as one comma-separated list.
+
+You see your own runs and their suggestions; a Metadata Generation administrator sees all runs. A run that has finished generating can't be cancelled any more: its descriptions are being loaded.
 
 ## What is sent to the LLM
 
@@ -66,7 +74,7 @@ Each suggestion ends in one of these states:
 
 **Settings** on the Metadata Generation page:
 
-- **Tables per run**, **Active runs per user**.
+- **Tables per run** (1 to 199), **Active runs per user**.
 - **Send column statistics**.
 - **Allow sample data**, and **Sample rows per table**.
 - **Additional serving endpoints**: one per line. The app's default endpoint is always allowed.

@@ -147,7 +147,7 @@ def test_settings_default_when_unset_or_invalid(db_session):
     assert manager.get_feature_settings(db_session) == MetadataGenerationSettings()
     app_settings_repo.set(db_session, SETTINGS_KEY, "{not json")
     defaults = manager.get_feature_settings(db_session)
-    assert (defaults.max_tables_per_run, defaults.max_active_runs_per_user) == (500, 1)
+    assert (defaults.max_tables_per_run, defaults.max_active_runs_per_user) == (199, 1)
     assert defaults.allow_data_sampling is False and defaults.send_column_metadata is True
 
 
@@ -209,6 +209,46 @@ def test_active_run_limit_comes_from_the_settings(db_session, installation):
     manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request("main.b"))
     with pytest.raises(ActiveRunLimitError, match="2 Generation Runs"):
         manager.start_run(db_session, user_workspace_client=CALLER, user_id="a@x.com", request=_request("main.c"))
+
+
+def test_the_table_limit_defaults_to_and_is_capped_at_what_fits_the_job_parameter(db_session):
+    from src.controller.metadata_generation_manager import MAX_TABLES_PER_RUN
+
+    assert MAX_TABLES_PER_RUN == 199
+    assert MetadataGenerationSettings().max_tables_per_run == MAX_TABLES_PER_RUN
+    manager = _manager()
+    manager.update_feature_settings(db_session, MetadataGenerationSettings(max_tables_per_run=MAX_TABLES_PER_RUN))
+
+    with pytest.raises(ValueError) as exc_info:
+        manager.update_feature_settings(db_session, MetadataGenerationSettings(max_tables_per_run=MAX_TABLES_PER_RUN + 1))
+
+    assert getattr(exc_info.value, "code", None) == "metadata_generation_table_limit_too_high"
+    assert exc_info.value.params == {"limit": MAX_TABLES_PER_RUN}
+    assert manager.get_feature_settings(db_session).max_tables_per_run == MAX_TABLES_PER_RUN
+
+
+def test_a_limit_saved_before_the_cap_is_read_as_the_cap(db_session):
+    from src.controller.metadata_generation_manager import MAX_TABLES_PER_RUN
+
+    app_settings_repo.set(db_session, SETTINGS_KEY, '{"max_tables_per_run": 500}')
+    assert _manager().get_feature_settings(db_session).max_tables_per_run == MAX_TABLES_PER_RUN
+
+
+def test_the_settings_route_answers_a_too_high_limit_with_its_code(db_session):
+    from fastapi import HTTPException
+
+    manager = _manager()
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(metadata_generation_manager=manager)),
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        routes.update_settings(
+            request, MetadataGenerationSettings(max_tables_per_run=1000), db=db_session,
+            audit_manager=MagicMock(), current_user=SimpleNamespace(username="admin"),
+        )
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.__cause__.code == "metadata_generation_table_limit_too_high"
 
 
 def test_table_limit_counts_the_tables_the_caller_can_read_and_refuses_before_creating_a_run(db_session, installation):

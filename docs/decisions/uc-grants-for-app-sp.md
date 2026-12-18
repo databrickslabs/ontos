@@ -49,7 +49,7 @@ The `metagen_generate` background job runs as the app SP, and the app applies ap
 | Object | Grant | Why |
 |---|---|---|
 | App catalog and schema (the app volume's, else `DATABRICKS_CATALOG`.`DATABRICKS_SCHEMA`) | `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE`, `CREATE VOLUME` | dbxmetagen's own output tables and volume (`metagen_output`), and `metagen_results`, which the SP then owns and the app reads |
-| Catalogs and schemas users describe | `USE CATALOG`, `USE SCHEMA` | listing them (the table limit is counted at run start) and reading their metadata |
+| Catalogs and schemas users describe | `USE CATALOG`, `USE SCHEMA` | reading the metadata of the tables the caller can read (the selection is resolved with the caller's own access at run start) |
 | Tables and views users describe | `SELECT` | `DESCRIBE TABLE EXTENDED` and column statistics; sample rows when an admin allows sampling |
 | Tables whose descriptions are applied | `MODIFY` (or ownership) | `COMMENT ON TABLE` / `COMMENT ON COLUMN` |
 | Views whose descriptions are applied | ownership | UC only lets a view's owner comment on it |

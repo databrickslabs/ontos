@@ -16,7 +16,7 @@ vi.mock('@/hooks/use-api', () => ({ useApi: () => api }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 const SETTINGS = {
-  max_tables_per_run: 500,
+  max_tables_per_run: 199,
   max_active_runs_per_user: 1,
   allow_data_sampling: false,
   sample_size: 5,
@@ -38,7 +38,7 @@ describe('SettingsDialog', () => {
     render(<SettingsDialog isOpen onOpenChange={onOpenChange} />);
 
     const maxTables = await screen.findByLabelText('Tables per run');
-    expect(maxTables).toHaveValue(500);
+    expect(maxTables).toHaveValue(199);
     expect(screen.getByText(/default endpoint, my-endpoint, is always allowed/)).toBeInTheDocument();
     await userEvent.clear(maxTables);
     await userEvent.type(maxTables, '50');
@@ -73,6 +73,35 @@ describe('SettingsDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it('does not save more tables per run than fit the job parameter', async () => {
+    render(<SettingsDialog isOpen onOpenChange={vi.fn()} />);
+
+    const maxTables = await screen.findByLabelText('Tables per run');
+    await userEvent.clear(maxTables);
+    await userEvent.type(maxTables, '200');
+
+    expect(screen.getByText('Enter a whole number from 1 to 199.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('shows a coded refusal in the user\'s language', async () => {
+    api.put.mockResolvedValue({
+      data: null,
+      error: 'English text',
+      errorCode: 'metadata_generation_table_limit_too_high',
+      errorParams: { limit: 199 },
+    });
+    render(<SettingsDialog isOpen onOpenChange={vi.fn()} />);
+
+    await screen.findByLabelText('Tables per run');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      await screen.findByText('A run can cover at most 199 tables, so that their names fit one job parameter.'),
+    ).toBeInTheDocument();
+  });
+
   it('shows only the error when the settings fail to load, not a form of placeholder values', async () => {
     api.get.mockResolvedValue({ data: null, error: 'Forbidden' });
     render(<SettingsDialog isOpen onOpenChange={vi.fn()} />);
@@ -94,7 +123,7 @@ describe('SettingsDialog', () => {
     if (value) await userEvent.type(maxTables, value);
 
     expect(maxTables).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('Enter a whole number from 1 to 5000.')).toBeInTheDocument();
+    expect(screen.getByText('Enter a whole number from 1 to 199.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(api.put).not.toHaveBeenCalled();

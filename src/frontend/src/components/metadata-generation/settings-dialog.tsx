@@ -21,10 +21,15 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { metagenApiErrorText } from '@/lib/metadata-generation-errors';
 import type {
   MetadataGenerationSettings,
   MetadataGenerationSettingsResponse,
 } from '@/types/metadata-generation';
+
+// Tables one run may cover: what fits the job's table-list parameter (backend
+// MAX_TABLES_PER_RUN in metadata_generation_manager.py)
+const MAX_TABLES_PER_RUN = 199;
 
 interface Props {
   isOpen: boolean;
@@ -39,7 +44,7 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
   const { get, put } = useApi();
   const { toast } = useToast();
   const [loaded, setLoaded] = useState<MetadataGenerationSettingsResponse | null>(null);
-  const [maxTables, setMaxTables] = useState('500');
+  const [maxTables, setMaxTables] = useState(String(MAX_TABLES_PER_RUN));
   const [maxActive, setMaxActive] = useState('1');
   const [allowSampling, setAllowSampling] = useState(false);
   const [sampleSize, setSampleSize] = useState('5');
@@ -79,7 +84,7 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
   // A whole number in the field's range; an emptied field is not 0
   const inRange = (value: string, min: number, max: number) =>
     value.trim() !== '' && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
-  const maxTablesValid = inRange(maxTables, 1, 5000);
+  const maxTablesValid = inRange(maxTables, 1, MAX_TABLES_PER_RUN);
   const maxActiveValid = inRange(maxActive, 1, 20);
   const sampleSizeValid = !allowSampling || inRange(sampleSize, 1, 50);
   const formValid = maxTablesValid && maxActiveValid && sampleSizeValid;
@@ -106,7 +111,7 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
     const res = await put<MetadataGenerationSettingsResponse>(SETTINGS_URL, body);
     setSaving(false);
     if (res.error) {
-      setError(res.error);
+      setError(metagenApiErrorText(t, res, res.error));
       return;
     }
     toast({ title: t('settings.saved') });
@@ -133,13 +138,13 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
                   id="metagen-max-tables"
                   type="number"
                   min={1}
-                  max={5000}
+                  max={MAX_TABLES_PER_RUN}
                   value={maxTables}
                   onChange={(e) => setMaxTables(e.target.value)}
                   aria-invalid={!maxTablesValid}
                   aria-describedby={maxTablesValid ? undefined : 'metagen-max-tables-error'}
                 />
-                {invalidHint(maxTablesValid, 'metagen-max-tables-error', 1, 5000)}
+                {invalidHint(maxTablesValid, 'metagen-max-tables-error', 1, MAX_TABLES_PER_RUN)}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="metagen-max-active">{t('settings.maxActiveRuns')}</Label>

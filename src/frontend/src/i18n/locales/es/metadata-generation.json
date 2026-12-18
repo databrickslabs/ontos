@@ -182,7 +182,8 @@
     "metadata_generation_run_active": "Cancela la ejecución antes de eliminarla.",
     "metadata_generation_run_in_review": "La ejecución tiene sugerencias en una revisión abierta, así que no se puede eliminar.",
     "metadata_generation_too_many_tables": "La selección abarca más de {{limit}} tablas. Elige menos esquemas o tablas.",
-    "metadata_generation_selection_too_large": "La selección nombra demasiadas tablas para una ejecución. Elige menos esquemas o tablas."
+    "metadata_generation_selection_too_large": "La selección nombra demasiadas tablas para una ejecución. Elige menos esquemas o tablas.",
+    "metadata_generation_table_limit_too_high": "Una ejecución puede abarcar como máximo {{limit}} tablas, para que sus nombres quepan en un parámetro del trabajo."
   },
   "runErrors": {
     "job_launch_failed": "No se pudo iniciar el trabajo en segundo plano.",

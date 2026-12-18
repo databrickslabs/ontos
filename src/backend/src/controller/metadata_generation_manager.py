@@ -1338,7 +1338,10 @@ class MetadataGenerationManager:
         reviewer_email: str,
         suggestion_count: int,
     ) -> None:
-        """Point the reviewer at the review (workflow notifications carry no link). Best effort."""
+        """Point the reviewer at the review (workflow notifications carry no link). Best effort.
+
+        Called after the review is committed, so a failure here never undoes it.
+        """
         if self._notifications is None:
             return
         try:
@@ -1361,8 +1364,13 @@ class MetadataGenerationManager:
                 ),
                 db,
             )
+            # create_notification only flushes, and the background ingest closes its
+            # session without committing again: commit here, or the row is dropped
+            db.commit()
         except Exception:
             logger.warning("Failed to notify reviewer of review %s", review_id, exc_info=True)
+            # The review is committed already: this only drops the notification
+            db.rollback()
 
     def get_review_assignees(self, db: Session, review_request_id: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
         """(requester, reviewer) emails of a review request, or (None, None)."""

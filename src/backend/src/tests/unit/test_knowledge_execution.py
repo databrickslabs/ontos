@@ -243,7 +243,7 @@ def test_actual_source_loader_checks_live_actor_roles_and_current_domain(db_sess
     })
     client = Mock()
     client.users.list.return_value = [SimpleNamespace(id='123')]
-    client.users.get.return_value = SimpleNamespace(active=True, user_name=ACTOR, groups=[], display_name='Publisher')
+    client.users.get.return_value = SimpleNamespace(id='123', active=True, user_name=ACTOR, groups=[], display_name='Publisher')
     snapshots = execution._live_sources(db_session, client, ACTOR, config)
     assert snapshots[0].name == domain.name
     first_version = snapshots[0].version
@@ -665,3 +665,72 @@ def test_external_delivery_cannot_export_unavailable_lifecycle(context, modes):
     with pytest.raises(execution.ExecutionRefused, match="operation_unavailable"):
         execution.export_manifest(c.db, c.row.id, c.client, actor=ACTOR, plan_hash=c.rev.plan_hash)
     assert not c.rev.checkpoint
+
+
+
+def actor_directory(users):
+    client = Mock()
+    directory = {user.id:user for user in users}
+    def listing(**kwargs):
+        value = kwargs['filter'].split('"')[1].casefold()
+        if kwargs['filter'].startswith('userName'):
+            return iter(u for u in users if u.user_name.casefold() == value)
+        return iter(u for u in users if any(e.value.casefold() == value for e in u.emails))
+    client.users.list.side_effect = listing
+    client.users.get.side_effect = lambda user_id: directory[user_id]
+    return client
+
+
+def actor_scim(user_id='actor-id', upn='steward@directory.example', mail='steward@primary.example', secondary='shared@example.invalid'):
+    return SimpleNamespace(id=user_id,user_name=upn,display_name='Steward',active=True,groups=[],
+        emails=[SimpleNamespace(value=mail),SimpleNamespace(value=secondary)])
+
+
+@pytest.mark.parametrize('role_identifier,allowed', [
+    ('steward@directory.example',True), ('steward@primary.example',True), ('shared@example.invalid',False),
+])
+def test_live_job_source_auth_matches_only_verified_upn_and_primary(db_session,monkeypatch,tmp_path,role_identifier,allowed):
+    import json
+    from src.db_models.settings import AppRoleDb
+    from src.db_models.data_domains import DataDomain
+    from src.tests.fixture_support import build_test_settings
+    monkeypatch.setattr(execution,'get_settings',lambda:build_test_settings(str(tmp_path)))
+    domain=DataDomain(name='Job identity source',created_by='steward@primary.example')
+    role=AppRoleDb(name='Unique UPN source role',assigned_users=json.dumps([role_identifier]),
+        feature_permissions=json.dumps({'knowledge-publisher':'Read/Write','data-domains':'Read-only'}),home_sections='["DISCOVERY"]')
+    db_session.add_all([domain,role]); db_session.flush()
+    config=PublicationConfig.model_validate({'destination':{'account_id':ACCOUNT,'domain':DOMAIN},
+        'sources':[{'entity_type':'data_domain','entity_id':domain.id}]})
+    scim=actor_scim()
+    client=actor_directory([scim])
+    if not allowed:
+        with pytest.raises(execution.ExecutionRefused,match='actor_permission_denied'):
+            execution._live_sources(db_session,client,scim.emails[0].value,config)
+        return
+    for actor in [scim.emails[0].value,scim.user_name]:
+        request,user=execution._live_source_context(db_session,client,actor,config)
+        assert user.email == scim.emails[0].value
+        assert user.username == scim.user_name
+        assert execution._live_sources(db_session,client,actor,config)[0].name == domain.name
+
+
+def test_job_actor_secondary_never_expands_and_ambiguity_refuses():
+    from src.common.knowledge_actor import ActorIdentityError,resolve_actor
+    first=actor_scim()
+    with pytest.raises(ActorIdentityError):
+        resolve_actor(actor_directory([first]),'shared@example.invalid')
+    other=actor_scim('other-id','other@directory.example','shared@example.invalid','other-secondary@example.invalid')
+    assert resolve_actor(actor_directory([first,other]),'shared@example.invalid').id == 'other-id'
+    collision=actor_scim('collision',first.emails[0].value,'different@primary.example')
+    with pytest.raises(ActorIdentityError):
+        resolve_actor(actor_directory([first,collision]),first.emails[0].value)
+
+
+
+@pytest.mark.parametrize('flags', [[False], [False,None]])
+def test_job_explicit_secondary_email_never_becomes_primary(flags):
+    from src.common.knowledge_actor import ActorIdentityError,resolve_actor
+    user=actor_scim()
+    user.emails=[SimpleNamespace(value='shared@example.invalid',primary=flag) for flag in flags]
+    with pytest.raises(ActorIdentityError):
+        resolve_actor(actor_directory([user]),'shared@example.invalid')

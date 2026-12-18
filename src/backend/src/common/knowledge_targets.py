@@ -10,13 +10,14 @@ Account Page authorization under an SP has no verified actor ACL API and fails c
 
 import re
 from dataclasses import dataclass
-from itertools import islice
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import HTTPException
 
+from src.common.knowledge_actor import primary_email, principal_identifiers, resolve_actor
 from src.common.workspace_client import get_obo_workspace_client
+from src.controller.authorization_manager import normalize_email
 from src.models.knowledge_publications import PublicationLink
 
 MAX_TARGETS = 100
@@ -110,8 +111,9 @@ def _principal(client):
 
 def _acl_readable(permissions, principal, levels):
     groups = {g.display for g in (principal.groups or []) if g.display}
+    identities = principal_identifiers(principal)
     for acl in permissions.access_control_list or []:
-        if acl.user_name != principal.user_name and acl.group_name not in groups:
+        if normalize_email(acl.user_name) not in identities and acl.group_name not in groups:
             continue
         if any(
             getattr(p.permission_level, "value", p.permission_level) in levels
@@ -131,7 +133,8 @@ def _notebook_readable(client, target, principal):
 
 
 def _table_actor_readable(client, target, principal, table):
-    principals = {principal.user_name, *(g.display for g in principal.groups or [] if g.display)}
+    identities = principal_identifiers(principal)
+    groups = {g.display for g in principal.groups or [] if g.display}
     catalog, schema, _ = target.split(".")
     checks = [
         ("catalog", catalog, "USE_CATALOG", client.catalogs.get(name=catalog)),
@@ -144,7 +147,8 @@ def _table_actor_readable(client, target, principal, table):
         ("table", target, "SELECT", table),
     ]
     for kind, name, required, metadata in checks:
-        if getattr(metadata, "owner", None) in principals:
+        owner = getattr(metadata, "owner", None)
+        if normalize_email(owner) in identities or owner in groups:
             continue
         token = None
         seen = set()
@@ -152,7 +156,10 @@ def _table_actor_readable(client, target, principal, table):
         for _ in range(5):
             response = client.grants.get_effective(kind, name, max_results=150, page_token=token)
             for assignment in response.privilege_assignments or []:
-                if assignment.principal not in principals:
+                if (
+                    normalize_email(assignment.principal) not in identities
+                    and assignment.principal not in groups
+                ):
                     continue
                 privileges = {
                     getattr(p.privilege, "value", p.privilege) for p in assignment.privileges or []
@@ -171,28 +178,10 @@ def _table_actor_readable(client, target, principal, table):
 
 
 def _live_actor(client, actor):
-    # Same exact-filter + live get pattern as knowledge_execution._live_sources.
-    if not isinstance(actor, str) or not actor or any(c in actor for c in '\\"\r\n'):
-        _deny("target_actor_context_required")
-    matches = list(
-        islice(
-            client.users.list(
-                filter=f'userName eq "{actor}"', attributes="id,userName,groups,active", count=2
-            ),
-            2,
-        )
-    )
-    if len(matches) != 1 or not matches[0].id:
+    try:
+        return resolve_actor(client, actor)
+    except Exception:
         _deny("target_identity_unavailable")
-    user = client.users.get(matches[0].id)
-    if (
-        user.active is not True
-        or user.user_name != actor
-        or user.groups is None
-        or any(not g.display for g in user.groups)
-    ):
-        _deny("target_identity_unavailable")
-    return user
 
 
 def _canonical_app_id(client, name):
@@ -326,8 +315,18 @@ def validate_targets(request, user, links, account_id) -> list[dict]:
     except Exception:
         _deny("target_identity_unavailable")
     principal = _principal(client)
-    if principal.user_name.casefold() != actor.casefold():
-        _deny("target_actor_mismatch")
+    try:
+        email_matches = normalize_email(actor) == normalize_email(primary_email(principal))
+        username = getattr(user, "username", None)
+        username_matches = not username or normalize_email(username) == normalize_email(
+            principal.user_name
+        )
+        if not email_matches or not username_matches:
+            _deny("target_actor_mismatch")
+    except HTTPException:
+        raise
+    except Exception:
+        _deny("target_identity_unavailable")
     return _validate(client, links, account_id, principal)
 
 
@@ -352,9 +351,11 @@ def validate_job_targets(
         return _validate(None, links, account_id, None)
     try:
         principal = _principal(client)
-        if principal.user_name.casefold() == actor_identity_context.actor.casefold():
-            return _validate(client, links, account_id, principal)
         actor = _live_actor(client, actor_identity_context.actor)
+        if principal.id == actor.id and principal_identifiers(principal) == principal_identifiers(
+            actor
+        ):
+            return _validate(client, links, account_id, actor)
         return _validate(client, links, account_id, actor, actor_acl=True)
     except HTTPException:
         raise

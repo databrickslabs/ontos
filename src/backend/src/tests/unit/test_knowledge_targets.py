@@ -22,6 +22,8 @@ def link(kind="table", target="catalog.schema.inventory", scope=META):
 def case():
     client = MagicMock()
     client.current_user.me.return_value = NS(id="user-1", user_name=ACTOR, active=True, groups=[])
+    client.users.list.return_value = [NS(id="user-1")]
+    client.users.get.return_value = NS(id="user-1",user_name=ACTOR,active=True,groups=[])
     client.get_workspace_id.return_value = 123
     client.metastores.current.return_value = NS(metastore_id=META)
     client.tables.get.return_value = NS(full_name="catalog.schema.inventory")
@@ -567,3 +569,56 @@ def test_app_resolution_never_returns_mutable_name_or_wrong_identity(case, name,
             [link("app", "inventory-app", "123")],
             [asset_snapshot("App", "inventory-app", "123")],
         )
+
+
+
+def test_obo_target_matches_actual_upn_and_primary_not_secondary(case):
+    primary='steward@primary.example'; upn='steward@directory.example'; secondary='shared@example.invalid'
+    case.user=NS(email=primary,username=upn)
+    case.client.current_user.me.return_value=NS(id='user-1',user_name=upn,active=True,groups=[],
+        emails=[NS(value=primary),NS(value=secondary)])
+    assert request_check(case,[link('app','inventory-app','123')])[0]['asset_id'] == ID
+    case.user.email=secondary
+    with pytest.raises(HTTPException):
+        request_check(case,[link('app','inventory-app','123')])
+    case.user.email=primary
+    case.user.username='other@directory.example'
+    with pytest.raises(HTTPException):
+        request_check(case,[link('app','inventory-app','123')])
+
+
+@pytest.mark.parametrize('acl_identifier', ['steward@primary.example','steward@directory.example','shared@example.invalid'])
+def test_sp_actor_acl_uses_live_upn_primary_only(case,acl_identifier):
+    from src.tests.unit.test_knowledge_execution import actor_directory,actor_scim
+    scim=actor_scim()
+    directory=actor_directory([scim])
+    case.client.users=directory.users
+    case.client.current_user.me.return_value=NS(id='sp-1',user_name='job-sp',active=True,groups=[])
+    acl=case.client.permissions.get.return_value.access_control_list[0]
+    acl.user_name=acl_identifier
+    context=TargetActorContext(scim.emails[0].value)
+    if acl_identifier == 'shared@example.invalid':
+        with pytest.raises(HTTPException):
+            validate_job_targets(case.client,[link('notebook','456','123')],ACCOUNT,context)
+    else:
+        assert validate_job_targets(case.client,[link('notebook','456','123')],ACCOUNT,context)
+
+
+def test_matching_sp_username_is_not_a_matching_user_id(case):
+    # A mutable username/email collision must not take the actor-token fast path.
+    case.client.current_user.me.return_value.id = 'different-sp-id'
+    case.client.permissions.get.return_value.access_control_list[0].user_name = 'job-sp'
+    with pytest.raises(HTTPException):
+        validate_job_targets(case.client,[link('notebook','456','123')],ACCOUNT,TargetActorContext(ACTOR))
+    case.client.permissions.get.assert_called_once_with('notebooks','456')
+
+
+
+@pytest.mark.parametrize('flags', [[False], [False,None]])
+def test_obo_explicit_secondary_email_never_becomes_primary(case,flags):
+    case.user=NS(email='shared@example.invalid',username='steward@directory.example')
+    case.client.current_user.me.return_value=NS(id='user-1',user_name='steward@directory.example',active=True,groups=[],
+        emails=[NS(value='shared@example.invalid',primary=flag) for flag in flags])
+    with pytest.raises(HTTPException):
+        request_check(case,[link('app','inventory-app','123')])
+    case.client.apps.get.assert_not_called()

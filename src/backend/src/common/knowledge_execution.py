@@ -96,31 +96,18 @@ def _live_source_context(db, client, actor, config):
     """No cached user lookup or permissive implicit-group fallback in a job."""
     from src.common.asset_access import user_has_feature
     from src.common.features import FeatureAccessLevel
+    from src.common.knowledge_actor import ActorIdentityError, primary_email, resolve_actor
     from src.controller.authorization_manager import AuthorizationManager
     from src.controller.settings_manager import SettingsManager
     from src.models.users import UserInfo
 
-    if not actor or any(c in actor for c in '\\"\r\n'):
-        raise ExecutionRefused("actor_identity_unavailable")
-    matches = list(
-        client.users.list(
-            filter=f'userName eq "{actor}"',
-            attributes="id,userName,displayName,emails,groups,active",
-        )
-    )
-    if len(matches) != 1 or not matches[0].id:
-        raise ExecutionRefused("actor_identity_unavailable")
-    principal = client.users.get(matches[0].id)
-    if (
-        principal.active is not True
-        or principal.user_name != actor
-        or principal.groups is None
-        or any(not group.display for group in principal.groups)
-    ):
-        raise ExecutionRefused("actor_identity_unavailable")
+    try:
+        principal = resolve_actor(client, actor)
+    except ActorIdentityError as exc:
+        raise ExecutionRefused("actor_identity_unavailable") from exc
     user = UserInfo(
-        email=actor,
-        username=actor,
+        email=primary_email(principal),
+        username=principal.user_name,
         user=principal.display_name,
         ip=None,
         groups=[group.display for group in principal.groups],

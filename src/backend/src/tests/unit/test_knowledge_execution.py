@@ -1,0 +1,258 @@
+"""Durable execution tests. Mocked transport is not live API acceptance."""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from src.common import knowledge_execution as execution
+from src.common.database import Base
+from src.common.knowledge_composer import compose
+from src.db_models.knowledge_publications import (
+    KnowledgePublicationDb as Publication, KnowledgePublicationRevisionDb as Revision,
+    KnowledgePublicationEventDb as Event,
+)
+from src.models.knowledge_publications import PublicationConfig, SourceSnapshot
+
+ACTOR = 'publisher@example.org'
+DOMAIN = 'domains/' + str(uuid4())
+ACCOUNT = str(uuid4())
+PAGE = 'pages/' + str(uuid4())
+
+
+@pytest.fixture
+def context(monkeypatch):
+    engine = create_engine('sqlite://')
+    for model in (Publication, Revision, Event):
+        model.__table__.create(engine)
+    db = sessionmaker(bind=engine)()
+    ref = {'entity_type': 'data_domain', 'entity_id': 'domain-id'}
+    config = PublicationConfig.model_validate({
+        'destination': {'account_id': ACCOUNT, 'domain': DOMAIN}, 'sources': [ref],
+        'fields': {'display_name': {'value': 'Governance'}, 'description': {'value': 'Reviewed'}},
+    })
+    snapshots = [SourceSnapshot(ref=ref, name='Governance', version='v1', attributes={})]
+    plan = compose(config, snapshots)
+    assert not any(issue['blocking'] for issue in plan['issues'])
+    row = Publication(account_id=ACCOUNT, domain=DOMAIN, created_by=ACTOR, status='queued')
+    db.add(row)
+    db.flush()
+    revision = Revision(publication_id=row.id, revision=1, status='queued',
+                        config=config.model_dump(mode='json'), plan=plan, plan_hash=plan['plan_hash'],
+                        confirmed_hash=plan['plan_hash'], confirmed_by=ACTOR,
+                        confirmed_at=datetime.now(timezone.utc), policy_fingerprint='current')
+    db.add(revision)
+    db.commit()
+    settings = SimpleNamespace(KNOWLEDGE_PUBLISHING_ENABLED=True, KNOWLEDGE_ACCOUNT_ID=ACCOUNT)
+    monkeypatch.setattr(execution, 'get_settings', lambda: settings)
+    source_loader = Mock(return_value=snapshots)
+    monkeypatch.setattr(execution, '_live_sources', source_loader)
+    policy = Mock()
+    policy.fingerprint.return_value = 'current'
+    monkeypatch.setattr(execution, 'PublicationPolicy', Mock(return_value=policy))
+    remote = Mock()
+    def create(page, token, *, checkpoint):
+        result = dict(page, name=PAGE)
+        checkpoint({'operation': 'create_page', 'request_id': token, 'page': result})
+        return result
+    remote.create_page.side_effect = create
+    remote.get_page.return_value = dict(plan['page'], name=PAGE, state='DRAFT')
+    monkeypatch.setattr(execution, 'KnowledgeRemote', Mock(return_value=remote))
+    yield SimpleNamespace(db=db, row=row, rev=revision, config=config, snapshots=snapshots,
+                          policy=policy, remote=remote, settings=settings, sources=source_loader)
+    db.close()
+    engine.dispose()
+
+
+def run(ctx):
+    return execution.execute_queued(ctx.db, ctx.row.id, Mock())
+
+
+def test_create_persists_checkpoint_then_completion(context):
+    c = context
+    result = run(c)
+    assert result['status'] == 'succeeded'
+    assert c.row.remote_name == PAGE
+    assert c.rev.checkpoint['page']['page']['name'] == PAGE
+    assert c.rev.attempt == 1
+    assert c.row.baseline == c.rev.plan['page']
+    c.policy.ensure_approved.assert_called_once()
+    assert c.db.query(Event).filter_by(action='remote_checkpoint').count() == 1
+    run(c)
+    assert c.remote.create_page.call_count == 1
+
+
+@pytest.mark.parametrize('failure', ['disabled', 'account', 'unconfirmed', 'policy', 'source', 'update', 'manual'])
+def test_current_guards_refuse_without_remote_write(context, failure):
+    c = context
+    if failure == 'disabled': c.settings.KNOWLEDGE_PUBLISHING_ENABLED = False
+    if failure == 'account': c.settings.KNOWLEDGE_ACCOUNT_ID = 'different'
+    if failure == 'unconfirmed': c.rev.confirmed_hash = None
+    if failure == 'policy': c.rev.policy_fingerprint = 'old'
+    if failure == 'source': c.sources.return_value = [c.snapshots[0].model_copy(update={'version': 'v2'})]
+    if failure == 'update': c.row.remote_name = PAGE
+    if failure == 'manual':
+        config = c.config.model_copy(update={'delivery_modes': ['manual']})
+        plan = compose(config, c.snapshots)
+        c.rev.config = config.model_dump(mode='json')
+        c.rev.plan = plan
+        c.rev.plan_hash = c.rev.confirmed_hash = plan['plan_hash']
+    c.db.commit()
+    assert run(c)['status'] in {'failed', 'partial'}
+    c.remote.create_page.assert_not_called()
+    c.remote.create_link.assert_not_called()
+    c.remote.update_page.assert_not_called()
+
+
+def test_approval_failure_refuses_without_remote_write(context):
+    c = context
+    c.policy.ensure_approved.side_effect = ValueError('rejected')
+    assert run(c)['status'] == 'failed'
+    c.remote.create_page.assert_not_called()
+
+
+def test_partial_after_page_success_resumes_without_duplicate_create(context):
+    c = context
+    c.remote.get_page.side_effect = RuntimeError('observation unavailable')
+    assert run(c)['status'] == 'partial'
+    assert c.row.remote_name == PAGE
+    c.remote.get_page.side_effect = None
+    assert run(c)['status'] == 'succeeded'
+    assert c.remote.create_page.call_count == 1
+    assert c.rev.attempt == 2
+
+
+def test_create_failure_retries_same_persisted_request_id(context):
+    c = context
+    create = c.remote.create_page.side_effect
+    c.remote.create_page.side_effect = RuntimeError('timeout: outcome unknown')
+    assert run(c)['status'] == 'partial'
+    c.remote.create_page.side_effect = create
+    assert run(c)['status'] == 'succeeded'
+    assert len({call.args[1] for call in c.remote.create_page.call_args_list}) == 1
+
+
+def test_bounded_attempts(context):
+    c = context
+    c.rev.attempt = execution.MAX_ATTEMPTS
+    c.db.commit()
+    assert run(c)['error_code'] == 'attempt_limit'
+    c.remote.create_page.assert_not_called()
+
+
+def test_per_publication_lock(context):
+    with execution._publication_lock(context.db, context.row.id) as acquired:
+        assert acquired
+        assert run(context)['error_code'] == 'publication_busy'
+        with execution._publication_lock(context.db, 'independent') as other:
+            assert other
+    context.remote.create_page.assert_not_called()
+
+
+def test_owned_link_checkpoint_does_not_infer_deduplicated_ownership(context):
+    c = context
+    config = c.config.model_copy(update={'links': [
+        __import__('src.models.knowledge_publications', fromlist=['PublicationLink']).PublicationLink(
+            category='RELATED_ASSETS', target_type='external_url', target='https://example.org/governance',
+            asset_scope_id=ACCOUNT),
+    ]})
+    plan = compose(config, c.snapshots)
+    c.rev.config = config.model_dump(mode='json')
+    c.rev.plan = plan
+    c.rev.plan_hash = c.rev.confirmed_hash = plan['plan_hash']
+    c.db.commit()
+    link = dict(name=PAGE + '/asset-link-categories/RELATED_ASSETS/asset-links/' + str(uuid4()),
+                asset_type='ASSET_TYPE_EXTERNAL_URL', asset_scope_id=ACCOUNT,
+                asset_id='https://example.org/governance', create_time='2026-12-18T10:00:00Z')
+    def create_link(parent, target, *, checkpoint):
+        checkpoint({'operation': 'create_link', 'link': link, 'ownership': 'unknown'})
+        return link
+    c.remote.create_link.side_effect = create_link
+    assert run(c)['status'] == 'succeeded'
+    assert c.row.owned_links == [{**link, 'ownership': 'unknown'}]
+    assert len(c.rev.checkpoint['links']) == 1
+
+
+def test_live_actor_resolution_does_not_fallback_when_identity_inactive(context):
+    client = Mock()
+    client.users.list.return_value = [SimpleNamespace(id='123')]
+    client.users.get.return_value = SimpleNamespace(active=False, user_name=ACTOR, groups=[])
+    # Use the real implementation rather than the fixture's boundary replacement.
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('actor_check', Path(execution.__file__))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.raises(module.ExecutionRefused, match='actor_identity_unavailable'):
+        module._live_sources(context.db, client, ACTOR, context.config)
+
+
+def test_remote_success_checkpoint_commit_failure_keeps_retry_token(context, monkeypatch):
+    c = context
+    real_commit = c.db.commit
+    failed = []
+    def commit():
+        if c.row.remote_name and not failed:
+            failed.append(True)
+            raise RuntimeError('local persistence failed after remote success')
+        real_commit()
+    monkeypatch.setattr(c.db, 'commit', commit)
+    assert run(c)['status'] == 'partial'
+    assert c.row.remote_name is None
+    assert run(c)['status'] == 'succeeded'
+    assert len({call.args[1] for call in c.remote.create_page.call_args_list}) == 1
+
+
+def test_postgres_lock_uses_dedicated_connection_and_explicit_unlock():
+    connection = Mock(closed=False, invalidated=False)
+    connection.execute.return_value.scalar.return_value = True
+    engine = Mock()
+    engine.dialect.name = 'postgresql'
+    engine.engine = engine
+    engine.connect.return_value.execution_options.return_value = connection
+    db = Mock()
+    db.get_bind.return_value = engine
+    with execution._publication_lock(db, 'publication') as heartbeat:
+        assert callable(heartbeat)
+        heartbeat()
+        assert len(connection.execute.call_args_list) == 2
+        connection.close.assert_not_called()
+    assert 'pg_try_advisory_lock' in str(connection.execute.call_args_list[0].args[0])
+    assert 'pg_advisory_unlock' in str(connection.execute.call_args_list[-1].args[0])
+    connection.close.assert_called_once()
+
+
+def test_actual_source_loader_checks_live_actor_roles_and_current_domain(db_session, monkeypatch, tmp_path):
+    import json
+    from src.db_models.settings import AppRoleDb
+    from src.db_models.data_domains import DataDomain
+    from src.tests.fixture_support import build_test_settings
+    settings = build_test_settings(str(tmp_path))
+    monkeypatch.setattr(execution, 'get_settings', lambda: settings)
+    domain = DataDomain(name='Governance execution source', created_by=ACTOR)
+    role = AppRoleDb(name='Execution publisher', assigned_users=json.dumps([ACTOR]),
+                     feature_permissions=json.dumps({'knowledge-publisher': 'Read/Write', 'data-domains': 'Read-only'}),
+                     home_sections='["DISCOVERY"]')
+    db_session.add_all([domain, role])
+    db_session.flush()
+    config = PublicationConfig.model_validate({
+        'destination': {'account_id': ACCOUNT, 'domain': DOMAIN},
+        'sources': [{'entity_type': 'data_domain', 'entity_id': domain.id}],
+    })
+    client = Mock()
+    client.users.list.return_value = [SimpleNamespace(id='123')]
+    client.users.get.return_value = SimpleNamespace(active=True, user_name=ACTOR, groups=[], display_name='Publisher')
+    snapshots = execution._live_sources(db_session, client, ACTOR, config)
+    assert snapshots[0].name == domain.name
+    first_version = snapshots[0].version
+    domain.description = 'Changed since confirmation'
+    db_session.flush()
+    assert execution._live_sources(db_session, client, ACTOR, config)[0].version != first_version
+    role.feature_permissions = json.dumps({'data-domains': 'Read-only'})
+    db_session.flush()
+    client.users.list.return_value = [SimpleNamespace(id='123')]
+    with pytest.raises(execution.ExecutionRefused, match='actor_permission_denied'):
+        execution._live_sources(db_session, client, ACTOR, config)

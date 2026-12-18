@@ -100,6 +100,7 @@ class PublicationLink(PublicationModel):
         "user",
     ]
     target: str = Field(min_length=1)
+    asset_scope_id: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def safe_target(self) -> "PublicationLink":
@@ -123,6 +124,19 @@ class PublicationLink(PublicationModel):
         return self
 
 
+class RelationRule(PublicationModel):
+    predicates: list[str] = Field(min_length=1)
+    depth: int = Field(default=1, ge=1, le=10)
+    max_items: int = Field(default=100, ge=1, le=1000)
+    missing: Literal["omit", "external_url", "review_candidate"] = "omit"
+
+
+class RelationEdge(PublicationModel):
+    source: SourceRef
+    target: SourceRef
+    predicate: str = Field(min_length=1)
+
+
 class PublicationConfig(PublicationModel):
     preset: Literal["concept", "product", "combined", "custom"] = "custom"
     destination: Destination
@@ -131,6 +145,13 @@ class PublicationConfig(PublicationModel):
     body_sections: list[BodySection] = Field(default_factory=list)
     links: list[PublicationLink] = Field(default_factory=list)
     grouping: Literal["individual", "combined"] = "individual"
+    delivery_modes: list[Literal["direct", "indirect", "manual"]] = Field(
+        default_factory=lambda: ["direct"], min_length=1
+    )
+    operation: Literal["create_or_update", "unpublish", "unlink", "delete", "adopt"] = (
+        "create_or_update"
+    )
+    relation_rules: list[RelationRule] = Field(default_factory=list)
 
     @field_validator("sources")
     @classmethod

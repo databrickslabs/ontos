@@ -28,7 +28,7 @@ def snapshot(entity_id="one", **attributes):
 
 def config(sources=None, **kwargs):
     return PublicationConfig(
-        destination=Destination(account_id="account", domain="operations"),
+        destination=Destination(account_id="account", domain="domains/operations"),
         sources=sources or [SourceRef(entity_type="data_product", entity_id="one")],
         **kwargs,
     )
@@ -48,8 +48,8 @@ def test_defaults_map_real_fields_without_dumping_other_attributes():
         [
             snapshot(
                 description="Summary",
-                owner_ids=["principal"],
-                domain="operations",
+                owner_ids=["123"],
+                domain="domains/operations",
                 confidential="Do not publish",
             )
         ],
@@ -57,8 +57,8 @@ def test_defaults_map_real_fields_without_dumping_other_attributes():
     assert result["page"] == {
         "display_name": "Product one",
         "description": "Summary",
-        "owner_ids": ["principal"],
-        "domain": "operations",
+        "owner_ids": ["123"],
+        "domain": "domains/operations",
     }
     assert not any(i["blocking"] for i in result["issues"])
     assert result["provenance"]["description"]["selected"][0]["version"] == "v1"
@@ -379,3 +379,124 @@ def test_custom_asset_led_publication_has_no_concept_dependency():
     )
     assert plan["page"]["display_name"] == "Operations table"
     assert not any(i["blocking"] for i in plan["issues"])
+
+
+def relation_fixture():
+    from src.models.knowledge_publications import RelationEdge, RelationRule
+
+    refs = [SourceRef(entity_type="ontology_concept", entity_id=str(i)) for i in range(4)]
+    edges = [
+        RelationEdge(source=refs[a], target=refs[b], predicate="skos:related")
+        for a, b in [(0, 1), (1, 2), (2, 0), (0, 3)]
+    ]
+    return refs, edges, RelationRule(predicates=["skos:related"], depth=4)
+
+
+def test_relation_traversal_determinism_cycles_and_bounds():
+    from src.common.knowledge_composer import traverse_relations
+
+    refs, edges, rule = relation_fixture()
+    pages = {
+        r.key: PublicationLink(
+            category="RELATED_ASSETS",
+            target_type="page",
+            target=f"page-{r.entity_id}",
+            asset_scope_id="account",
+        )
+        for r in refs
+    }
+    result = traverse_relations([refs[0]], edges, rule, pages)
+    assert result == traverse_relations([refs[0]], list(reversed(edges)), rule, pages)
+    assert result["visited"] == [refs[1].key, refs[3].key, refs[2].key]
+    assert len(result["links"]) == 3
+    assert any(i["code"] == "relation_revisit" for i in result["issues"])
+    assert not any(i["blocking"] for i in result["issues"])
+    rule.max_items = 1
+    bounded = traverse_relations([refs[0]], edges, rule, pages)
+    assert len(bounded["visited"]) == 1
+    assert any(i["code"] == "relation_item_limit" and i["blocking"] for i in bounded["issues"])
+    rule.max_items = 100
+    rule.depth = 1
+    bounded = traverse_relations([refs[0]], edges, rule, pages)
+    assert refs[2].key not in bounded["visited"]
+    assert any(i["code"] == "relation_depth_limit" for i in bounded["issues"])
+
+
+def test_relation_missing_handling_never_creates_pages():
+    from src.common.knowledge_composer import traverse_relations
+
+    refs, edges, rule = relation_fixture()
+    result = traverse_relations([refs[0]], edges, rule)
+    assert result["links"] == result["candidates"] == []
+    rule.missing = "review_candidate"
+    result = traverse_relations([refs[0]], edges, rule)
+    assert len(result["candidates"]) == 3
+    assert all(item["requires_review"] for item in result["candidates"])
+    assert any(i["blocking"] for i in result["issues"])
+    rule.missing = "external_url"
+    external = {
+        r.key: PublicationLink(
+            category="RELATED_ASSETS",
+            target_type="external_url",
+            target=f"https://example.org/{r.entity_id}",
+            asset_scope_id="account",
+        )
+        for r in refs
+    }
+    assert len(traverse_relations([refs[0]], edges, rule, external_links=external)["links"]) == 3
+    assert traverse_relations([refs[0]], edges, rule)["links"] == []
+    rule.predicates = ["skos:broader"]
+    assert traverse_relations([refs[0]], edges, rule)["visited"] == []
+
+
+def test_delivery_operation_defaults_and_scopes():
+    cfg = config(fields=title_fields())
+    assert cfg.delivery_modes == ["direct"]
+    assert cfg.operation == "create_or_update"
+    assert cfg.relation_rules == []
+    cfg.operation = "unpublish"
+    assert compose(cfg, [snapshot()])["page"]["state"] == "DRAFT"
+    cfg.operation = "delete"
+    assert "explicit_operation_review" in codes(compose(cfg, [snapshot()]))
+    cfg.links = [
+        PublicationLink(category="SOURCE", target_type="external_url", target="https://example.org")
+    ]
+    assert "missing_link_scope" in codes(compose(cfg, [snapshot()]))
+
+
+def test_documented_api_limits_and_invalid_domain():
+    result = compose(
+        config(
+            fields=title_fields(
+                synonyms=FieldRule(value=["X"] * 51),
+                owner_ids=FieldRule(value=["email@example.org"]),
+                domain=FieldRule(value="bare-id"),
+            )
+        ),
+        [snapshot()],
+    )
+    assert {"synonym_limit", "invalid_owner", "invalid_domain"} <= codes(result)
+
+
+def test_composed_relation_plan_binds_resolved_links_and_requires_graph():
+    refs, edges, rule = relation_fixture()
+    cfg = config(
+        sources=[refs[0]],
+        fields={"display_name": FieldRule(value="Concept")},
+        relation_rules=[rule],
+    )
+    root = SourceSnapshot(ref=refs[0], name="Concept", version="1")
+    assert "relation_resolution_required" in codes(compose(cfg, [root]))
+    pages = {
+        r.key: PublicationLink(
+            category="RELATED_ASSETS",
+            target_type="page",
+            target=f"page-{r.entity_id}",
+            asset_scope_id="account",
+        )
+        for r in refs
+    }
+    plan = compose(cfg, [root], relation_edges=edges, relation_pages=pages)
+    assert len(plan["links"]) == 3
+    assert "relation_resolution_required" not in codes(plan)
+    assert plan["plan_hash"] != compose(cfg, [root], relation_edges=[])["plan_hash"]

@@ -14,6 +14,10 @@ from src.models.knowledge_publications import (
     CompositionPlan,
     FieldRule,
     PublicationConfig,
+    PublicationLink,
+    RelationEdge,
+    RelationRule,
+    SourceRef,
     SourceSnapshot,
 )
 
@@ -64,7 +68,14 @@ def _defaults(config: PublicationConfig, sources: list[SourceSnapshot]) -> dict[
     return result
 
 
-def compose(config: PublicationConfig, sources: list[SourceSnapshot]) -> dict:
+def compose(
+    config: PublicationConfig,
+    sources: list[SourceSnapshot],
+    *,
+    relation_edges: list[RelationEdge] | None = None,
+    relation_pages: dict[str, PublicationLink] | None = None,
+    relation_external_links: dict[str, PublicationLink] | None = None,
+) -> dict:
     """Resolve reviewed mappings into a deterministic preview and explicit patch mask.
 
     ``clear`` writes null (or [] for list fields); preserve and omit never enter
@@ -219,8 +230,39 @@ def compose(config: PublicationConfig, sources: list[SourceSnapshot]) -> dict:
                     "sections": list(range(len(config.body_sections))),
                 }
 
+    if config.operation == "unpublish":
+        page["state"] = "DRAFT"
+        provenance["state"] = {"mode": "resolve", "origin": "operation:unpublish"}
+    elif config.operation in ("unlink", "delete", "adopt"):
+        issue(
+            "explicit_operation_review",
+            "operation",
+            "Review the remote identity and operation-specific authorization before execution.",
+        )
+    relation_links = []
+    for i, rule in enumerate(config.relation_rules):
+        if relation_edges is None:
+            issue(
+                "relation_resolution_required",
+                f"relation_rules.{i}",
+                "Resolve relation rules against an authorized graph before execution.",
+            )
+            continue
+        resolved = traverse_relations(
+            config.sources, relation_edges, rule, relation_pages, relation_external_links
+        )
+        relation_links.extend(PublicationLink.model_validate(link) for link in resolved["links"])
+        issues.extend(CompositionIssue.model_validate(item) for item in resolved["issues"])
+        provenance[f"relation_rules.{i}"] = {"visited": resolved["visited"]}
+        ignored[f"relation_rules.{i}"] = resolved["candidates"]
     for field, value in page.items():
         if value is None:
+            if field != "synonyms":
+                issue(
+                    "unverified_clear",
+                    field,
+                    "Null clearing is not a validated API operation; preserve or review an explicit supported replacement.",
+                )
             continue
         if field in ("synonyms", "owner_ids"):
             valid = isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
@@ -234,12 +276,39 @@ def compose(config: PublicationConfig, sources: list[SourceSnapshot]) -> dict:
             )
         if field == "state" and value not in ("DRAFT", "PUBLISHED"):
             issue("invalid_state", field, "State requires an explicit DRAFT or PUBLISHED mapping.")
+    if isinstance(page.get("display_name"), str) and len(page["display_name"]) > 200:
+        issue("title_limit", "display_name", "Display names must contain at most 200 characters.")
+    if isinstance(page.get("synonyms"), list) and (
+        len(page["synonyms"]) > 50
+        or any(isinstance(v, str) and len(v) > 200 for v in page["synonyms"])
+    ):
+        issue("synonym_limit", "synonyms", "Use at most 50 synonyms, each at most 200 characters.")
+    if isinstance(page.get("owner_ids"), list) and (
+        len(page["owner_ids"]) != 1
+        or any(
+            not isinstance(v, str) or not v.isascii() or not v.isdecimal()
+            for v in page["owner_ids"]
+        )
+    ):
+        issue(
+            "invalid_owner",
+            "owner_ids",
+            "Selected owner updates require exactly one decimal principal ID.",
+        )
     for field in ("display_name", "domain"):
         rule = fields.get(field)
         if rule and rule.mode == "preserve":
             continue
         if not isinstance(page.get(field), str) or not page[field].strip():
             issue("required_field", field, "Resolve a nonempty value before publication.")
+    domain = page.get("domain")
+    if isinstance(domain, str) and (
+        not domain.startswith("domains/")
+        or not domain[8:]
+        or "/" in domain[8:]
+        or any(c.isspace() for c in domain)
+    ):
+        issue("invalid_domain", "domain", "Use the full domains/{domain_id} resource name.")
     if page.get("domain") and page["domain"] != config.destination.domain:
         issue(
             "destination_mismatch",
@@ -247,9 +316,18 @@ def compose(config: PublicationConfig, sources: list[SourceSnapshot]) -> dict:
             "Review placement: mapped domain differs from the destination domain.",
         )
     links = sorted(
-        {canonical_hash(link.model_dump()): link for link in config.links}.values(),
+        {
+            canonical_hash(link.model_dump()): link for link in [*config.links, *relation_links]
+        }.values(),
         key=lambda link: (link.category, link.target_type, link.target),
     )
+    for i, link in enumerate(links):
+        if link.asset_scope_id is None:
+            issue(
+                "missing_link_scope",
+                f"links.{i}",
+                "Select the target metastore, workspace, or account scope before execution.",
+            )
     if sum(link.category == "SOURCE" for link in links) > 1:
         issue("ambiguous_source_link", "links", "Select one authoritative SOURCE link.")
     plan = CompositionPlan(
@@ -323,3 +401,137 @@ def three_way_diff(baseline: dict, local: dict, remote: dict | None) -> list[dic
             }
         )
     return result
+
+
+def traverse_relations(
+    roots: list[SourceRef],
+    edges: list[RelationEdge],
+    rule: RelationRule,
+    pages: dict[str, PublicationLink] | None = None,
+    external_links: dict[str, PublicationLink] | None = None,
+) -> dict:
+    """Bounded, deterministic BFS over a caller-authorized graph; never discovers or writes.
+
+    Link maps are keyed by SourceRef.key. Only existing Page links or explicitly
+    supplied safe external links can be emitted. Missing targets remain omissions
+    or blocking review candidates, never implicit recursive Page creation.
+    Depth counts edges from roots; max_items bounds non-root visited identities.
+    """
+    from collections import deque
+
+    pages = pages or {}
+    external_links = external_links or {}
+    adjacency: dict[str, list[RelationEdge]] = {}
+    for edge in edges:
+        if edge.predicate in rule.predicates:
+            adjacency.setdefault(edge.source.key, []).append(edge)
+    for outgoing in adjacency.values():
+        outgoing.sort(key=lambda e: (e.target.key, e.predicate))
+    seen = {ref.key for ref in roots}
+    queue = deque((key, 0) for key in sorted(seen))
+    visited: list[str] = []
+    candidates: list[dict] = []
+    links: dict[str, dict] = {}
+    issues: list[dict] = []
+
+    def diagnostic(code: str, identity: str, message: str, blocking: bool) -> None:
+        issues.append(
+            CompositionIssue(
+                code=code, field=identity, message=message, blocking=blocking
+            ).model_dump()
+        )
+
+    exhausted = False
+    while queue and not exhausted:
+        source, depth = queue.popleft()
+        for edge in adjacency.get(source, []):
+            target = edge.target.key
+            if target in seen:
+                diagnostic(
+                    "relation_revisit", target, "Cycle or shared target visited once.", False
+                )
+                continue
+            if depth >= rule.depth:
+                diagnostic(
+                    "relation_depth_limit",
+                    target,
+                    "Increase reviewed depth or accept this exclusion.",
+                    True,
+                )
+                continue
+            if len(visited) >= rule.max_items:
+                diagnostic(
+                    "relation_item_limit",
+                    target,
+                    "Reduce the selected graph or increase the reviewed item bound.",
+                    True,
+                )
+                exhausted = True
+                break
+            seen.add(target)
+            visited.append(target)
+            queue.append((target, depth + 1))
+            link = pages.get(target)
+            if link is not None and link.target_type != "page":
+                diagnostic(
+                    "invalid_related_page",
+                    target,
+                    "Existing Page mappings must target a Page.",
+                    True,
+                )
+                continue
+            if link is None and rule.missing == "external_url":
+                link = external_links.get(target)
+                if link is None or link.target_type != "external_url":
+                    diagnostic(
+                        "missing_external_link",
+                        target,
+                        "Supply a reviewed HTTPS fallback for the missing Page.",
+                        True,
+                    )
+                    continue
+            if link is None:
+                if rule.missing == "review_candidate":
+                    candidates.append(
+                        {
+                            "ref": edge.target.model_dump(),
+                            "predicate": edge.predicate,
+                            "source": edge.source.model_dump(),
+                            "requires_review": True,
+                        }
+                    )
+                diagnostic(
+                    "missing_related_page",
+                    target,
+                    "Review the missing Page candidate."
+                    if rule.missing == "review_candidate"
+                    else "Missing Page explicitly omitted by the relation rule.",
+                    rule.missing == "review_candidate",
+                )
+                continue
+            if link.category != "RELATED_ASSETS":
+                diagnostic(
+                    "invalid_relation_category",
+                    target,
+                    "Relation links require RELATED_ASSETS.",
+                    True,
+                )
+                continue
+            if link.asset_scope_id is None:
+                diagnostic(
+                    "missing_link_scope",
+                    target,
+                    "Related links require an explicit target scope.",
+                    True,
+                )
+                continue
+            payload = link.model_dump(mode="json")
+            links[canonical_hash(payload)] = payload
+    return {
+        "links": sorted(
+            links.values(), key=lambda x: (x["target_type"], x["target"], x["asset_scope_id"])
+        ),
+        "candidates": candidates,
+        "visited": visited,
+        "issues": issues,
+    }

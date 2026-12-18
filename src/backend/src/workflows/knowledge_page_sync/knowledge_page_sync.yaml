@@ -100,6 +100,11 @@ configurable_parameters:
   description: Expected numeric workspace ID; configuration alone is not live workspace or account proof
   required: false
   default: ''
+- name: knowledge_workspace_host
+  type: string
+  description: Canonical HTTPS Databricks workspace origin without a path, query, fragment or credentials; required for publisher_service and fresh live authority proof
+  required: false
+  default: ''
 - name: knowledge_sync_managers
   type: string
   description: 'Exact manager bindings as a JSON array of {"subject_id":"numeric SCIM ID","user_name":"canonical UPN","email":"primary email"}. Unique identities only; no groups, roles, booleans or credentials. A binding does not grant an AppRole.'

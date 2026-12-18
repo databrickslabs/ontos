@@ -37,6 +37,7 @@ def configuration():
         "knowledge_publisher_principal_id": "789012",
         "knowledge_publisher_client_id": CLIENT,
         "knowledge_workspace_id": "345678",
+        "knowledge_workspace_host": "https://dbc-publisher.cloud.databricks.com",
         "knowledge_sync_managers": [deepcopy(MANAGER)],
     }
 
@@ -87,6 +88,7 @@ def test_typed_normalized_immutable_policy_and_exact_manager(db_session):
     assert policy.writer_principal_id == "789012"
     assert policy.writer_client_id == CLIENT
     assert policy.workspace_id == "345678"
+    assert policy.workspace_host == "https://dbc-publisher.cloud.databricks.com"
     assert policy.account_id == ACCOUNT
     assert policy.domains == (DOMAIN,)
     assert policy.allow_read is False and policy.allow_adopt is False
@@ -170,6 +172,7 @@ def test_malformed_saved_auth_configuration_fails_closed(db_session, key, value)
         "knowledge_publisher_principal_id",
         "knowledge_publisher_client_id",
         "knowledge_workspace_id",
+        "knowledge_workspace_host",
         "knowledge_sync_managers",
         "knowledge_account_id",
         "knowledge_allowed_domains",
@@ -218,6 +221,7 @@ def test_duplicate_json_member_is_refused(db_session):
         ("knowledge_publisher_principal_id", "999"),
         ("knowledge_publisher_client_id", "00000000-0000-4000-8000-000000000001"),
         ("knowledge_workspace_id", "222"),
+        ("knowledge_workspace_host", "https://dbc-another.cloud.databricks.com"),
         ("knowledge_sync_managers", [{**MANAGER, "email": "new-primary@example.org"}]),
         ("knowledge_service_reads", True),
         ("knowledge_service_adoption", True),
@@ -245,8 +249,64 @@ def test_fingerprint_normalization_and_ordering(db_session):
     config["knowledge_service_reads"] = "false"
     config["knowledge_service_adoption"] = False
     config["knowledge_publisher_client_id"] = CLIENT.upper()
+    config["knowledge_workspace_host"] = "https://DBC-PUBLISHER.cloud.databricks.com:443"
     config["unrelated_template"] = {"literal": "not-authorization"}
     assert save(db_session, config).fingerprint == original.fingerprint
+
+
+@pytest.mark.parametrize(
+    "host,canonical",
+    [
+        (
+            "https://dbc-publisher.cloud.databricks.com",
+            "https://dbc-publisher.cloud.databricks.com",
+        ),
+        ("https://ADB-123.4.azuredatabricks.net:443", "https://adb-123.4.azuredatabricks.net"),
+        ("https://123.4.gcp.databricks.com", "https://123.4.gcp.databricks.com"),
+    ],
+)
+def test_workspace_host_canonicalization(db_session, host, canonical):
+    config = configuration()
+    config["knowledge_workspace_host"] = host
+    assert save(db_session, config).workspace_host == canonical
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://dbc-publisher.cloud.databricks.com",
+        "https://dbc-publisher.cloud.databricks.com/",
+        "https://dbc-publisher.cloud.databricks.com/api",
+        "https://dbc-publisher.cloud.databricks.com?x=1",
+        "https://dbc-publisher.cloud.databricks.com?",
+        "https://dbc-publisher.cloud.databricks.com#fragment",
+        "https://dbc-publisher.cloud.databricks.com#",
+        "https://user@dbc-publisher.cloud.databricks.com",
+        "https://user:password@dbc-publisher.cloud.databricks.com",
+        "https://dbc-publisher.cloud.databricks.com:8443",
+        "https://dbc-publisher.cloud.databricks.com:",
+        "https://localhost",
+        "https://127.0.0.1",
+        "https://[::1]",
+        "https://metadata.internal",
+        "https://cloud.databricks.com",
+        "https://accounts.cloud.databricks.com",
+        "https://accounts.gcp.databricks.com",
+        "https://dbc-publisher.cloud.databricks.com.evil.org",
+        "https://dbc-publisher.cloud.databricks.com.",
+        "https://dbc-publisher_cloud.databricks.com",
+        "https://dbc-publisher.cloud.databricks.com\n",
+        "https://dbc-publisher.cloud.databricks.com\\@evil.org",
+        True,
+        None,
+        123,
+    ],
+)
+def test_workspace_host_rejects_arbitrary_or_ambiguous_fetch_destinations(db_session, host):
+    config = configuration()
+    config["knowledge_workspace_host"] = host
+    with pytest.raises(ServicePolicyError, match="service_policy_workspace_host_invalid"):
+        save(db_session, config)
 
 
 def test_saved_disabled_publishing_blocks_manager_even_with_valid_binding(db_session):

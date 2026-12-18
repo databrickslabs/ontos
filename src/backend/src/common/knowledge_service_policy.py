@@ -15,6 +15,7 @@ import json
 import re
 from dataclasses import asdict, dataclass
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from src.common.knowledge_composer import canonical_hash
@@ -52,6 +53,46 @@ def _uuid(value) -> str:
         return str(UUID(value))
     except ValueError as exc:
         raise ServicePolicyError("service_policy_client_id_invalid") from exc
+
+
+def _workspace_host(value) -> str:
+    """Canonical public-cloud workspace origin, never an arbitrary fetch URL.
+
+    The live authority owner must still disable redirects and verify TLS. This
+    allowlist covers the standard AWS, Azure and GCP workspace DNS suffixes;
+    unsupported sovereign/custom domains require an explicit reviewed extension.
+    """
+    try:
+        if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value):
+            raise ValueError
+        parsed = urlsplit(value)
+        hostname = parsed.hostname
+        if (
+            parsed.scheme != "https"
+            or not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in (None, 443)
+            or parsed.netloc.lower() not in (hostname, f"{hostname}:443")
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+            or "?" in value
+            or "#" in value
+            or len(hostname) > 253
+            or any(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) is None
+                for label in hostname.split(".")
+            )
+            or not hostname.endswith(
+                (".cloud.databricks.com", ".azuredatabricks.net", ".gcp.databricks.com")
+            )
+            or hostname.split(".")[0] == "accounts"
+        ):
+            raise ValueError
+        return f"https://{hostname}"
+    except ValueError as exc:
+        raise ServicePolicyError("service_policy_workspace_host_invalid") from exc
 
 
 def _unique_object(pairs):
@@ -106,6 +147,7 @@ class ServicePolicy:
     writer_principal_id: str | None
     writer_client_id: str | None
     workspace_id: str | None
+    workspace_host: str | None
     managers: tuple[ManagerBinding, ...]
     allow_read: bool
     allow_adopt: bool
@@ -158,14 +200,16 @@ def load_service_policy(db) -> ServicePolicy:
         principal = config.get("knowledge_publisher_principal_id", "")
         client = config.get("knowledge_publisher_client_id", "")
         workspace = config.get("knowledge_workspace_id", "")
+        host = config.get("knowledge_workspace_host", "")
         principal = None if principal == "" else _numeric_id(principal)
         client = None if client == "" else _uuid(client)
         workspace = None if workspace == "" else _numeric_id(workspace)
+        host = None if host == "" else _workspace_host(host)
         managers = _managers(config.get("knowledge_sync_managers", []))
         account = settings.KNOWLEDGE_ACCOUNT_ID
         domains = tuple(sorted(set(settings.KNOWLEDGE_ALLOWED_DOMAINS)))
         if mode == "publisher_service" and not all(
-            (principal, client, workspace, managers, account, domains)
+            (principal, client, workspace, host, managers, account, domains)
         ):
             raise ServicePolicyError("service_policy_incomplete")
         normalized = {
@@ -175,6 +219,7 @@ def load_service_policy(db) -> ServicePolicy:
             "writer_principal_id": principal,
             "writer_client_id": client,
             "workspace_id": workspace,
+            "workspace_host": host,
             "managers": [asdict(manager) for manager in managers],
             "allow_read": _boolean(config.get("knowledge_service_reads", False)),
             "allow_adopt": _boolean(config.get("knowledge_service_adoption", False)),

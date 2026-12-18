@@ -91,6 +91,7 @@ class BusinessOwnersManager:
                 role_id=owner_in.role_id,
             )
             who = f"Group '{group_name}'"
+            assignee = f"group '{group_name}'"
         else:
             principal = {
                 "principal_type": OwnerPrincipalType.USER.value,
@@ -105,6 +106,7 @@ class BusinessOwnersManager:
                 role_id=owner_in.role_id,
             )
             who = f"User '{owner_in.user_email}'"
+            assignee = f"'{owner_in.user_email}'"
 
         # Check for duplicate active assignment
         if existing:
@@ -127,7 +129,7 @@ class BusinessOwnersManager:
             # Reload with role
             db_owner = self._owner_repo.get_with_role(db, db_owner.id)
             logger.info(
-                f"Assigned '{owner_in.user_email}' as '{db_role.name}' "
+                f"Assigned {assignee} as '{db_role.name}' "
                 f"for {owner_in.object_type}:{owner_in.object_id}"
             )
             return self._to_read(db_owner)

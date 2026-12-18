@@ -4,6 +4,7 @@ A group owner is stored by the workspace id of the group, looked up from its dis
 name when it is saved. A group that can't be identified is refused with a coded error
 (404 / 400 / 503) and nothing is stored. A user owner is unchanged.
 """
+import logging
 import uuid
 from unittest.mock import patch
 
@@ -66,6 +67,16 @@ class TestAssignAGroup:
         assert owner['user_name'] == 'Ops'
         assert owner['is_owner_role'] is True
         assert [row['id'] for row in _listed(client, object_id)] == [owner['id']]
+
+    def test_the_log_names_the_group_not_none(self, client, db_session, caplog):
+        role = _role(db_session)
+
+        with caplog.at_level(logging.INFO), \
+                patch(FIND, return_value=('ws-123', 'Ops')):
+            assert _assign_group(client, role, _object_id()).status_code == 201
+
+        assert "Assigned group 'Ops'" in caplog.text
+        assert "Assigned 'None'" not in caplog.text
 
     def test_the_same_group_is_not_assigned_twice_for_the_role(self, client, db_session):
         role = _role(db_session)

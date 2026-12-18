@@ -15,8 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from weakref import WeakValueDictionary
 
-from sqlalchemy import text
 from databricks.sdk.errors import NotFound
+from sqlalchemy import text
 from starlette.requests import Request
 
 from src.common.config import get_settings
@@ -167,11 +167,24 @@ def _live_sources(db, client, actor, config):
     return asyncio.run(collect())
 
 
-def _live_plan(db, client, actor, config):
+def _live_plan(db, client, actor, config, *, remote_exists=False):
     from src.common.knowledge_sources import compose_authorized_sources
 
     request, user = _live_source_context(db, client, actor, config)
-    return asyncio.run(compose_authorized_sources(request, db, user, config))
+    plan = asyncio.run(
+        compose_authorized_sources(
+            request,
+            db,
+            user,
+            config,
+            remote_exists=remote_exists,
+        )
+    )
+    plan["target_identities"] = canonical_target_identities(
+        _authorized_job_links(db, client, actor, config, plan["links"])
+    )
+    plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
+    return plan
 
 
 def _publication_settings(db):
@@ -206,8 +219,11 @@ def _validate(db, row, revision, client):
         != revision.plan_hash
     ):
         raise ExecutionRefused("publication_plan_corrupt")
-    fresh = _live_plan(db, client, revision.confirmed_by, config)
-    if fresh != stored:
+    fresh = _live_plan(
+        db, client, revision.confirmed_by, config, remote_exists=bool(row.remote_name)
+    )
+    _check_frozen_targets(stored, fresh.get("target_identities"), fresh["links"])
+    if _canonical_plan(stored) != _canonical_plan(fresh):
         raise ExecutionRefused("publication_sources_changed")
     if any(issue["blocking"] for issue in fresh["issues"]):
         raise ExecutionRefused("publication_invalid")
@@ -240,6 +256,49 @@ def _validate(db, row, revision, client):
     if len(stored["links"]) > 100:
         raise ExecutionRefused("link_batch_limit")
     return config
+
+
+_TARGET_IDENTITY_FIELDS = ("category", "asset_type", "asset_scope_id", "asset_id")
+
+
+def canonical_target_identities(links):
+    """Canonical descriptor order, shared with preview persistence if desired.
+
+    Accept raw descriptors or the executor's (category, target) pairs. Preserve
+    duplicate counts; never match by titles or silently ignore descriptor fields.
+    """
+    result = []
+    for item in links:
+        if isinstance(item, tuple) and len(item) == 2:
+            item = {"category": item[0], **item[1]}
+        if (
+            not isinstance(item, dict)
+            or set(item) != set(_TARGET_IDENTITY_FIELDS)
+            or any(
+                not isinstance(item[key], str) or not item[key] for key in _TARGET_IDENTITY_FIELDS
+            )
+        ):
+            raise ExecutionRefused("target_identity_invalid")
+        result.append(dict(item))
+    return sorted(result, key=lambda item: tuple(item[key] for key in _TARGET_IDENTITY_FIELDS))
+
+
+def _canonical_plan(plan):
+    plan = deepcopy(plan)
+    if "target_identities" in plan:
+        plan["target_identities"] = canonical_target_identities(plan["target_identities"])
+        plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
+    return plan
+
+
+def _check_frozen_targets(plan, fresh, links):
+    frozen = plan.get("target_identities")
+    if frozen is None:
+        if any(link.get("target_type") == "app" for link in links):
+            raise ExecutionRefused("target_identities_required")
+        return
+    if fresh is None or canonical_target_identities(frozen) != canonical_target_identities(fresh):
+        raise ExecutionRefused("publication_targets_changed")
 
 
 def _record(row, revision):
@@ -402,13 +461,25 @@ def execute_queued(db, publication_id, client):
             # Preflight every link before creating a Page; unknown types/scopes
             # must not leave avoidable remote partial state.
             direct = "direct" in config.delivery_modes
-            links = (
-                _authorized_job_links(
+            links = []
+            if direct:
+                fresh_links = _authorized_job_links(
                     db, client, revision.confirmed_by, config, revision.plan["links"]
                 )
-                if direct
-                else []
-            )
+                _check_frozen_targets(
+                    revision.plan, canonical_target_identities(fresh_links), revision.plan["links"]
+                )
+                # Only the reviewed canonical descriptors reach the remote writer.
+                frozen = revision.plan.get("target_identities")
+                links = [
+                    (
+                        item["category"],
+                        {key: value for key, value in item.items() if key != "category"},
+                    )
+                    for item in canonical_target_identities(
+                        frozen if frozen is not None else fresh_links
+                    )
+                ]
 
             def checkpoint(event):
                 latest, rev = current()

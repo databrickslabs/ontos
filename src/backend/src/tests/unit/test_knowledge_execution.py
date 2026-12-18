@@ -51,7 +51,7 @@ def context(monkeypatch):
     monkeypatch.setattr(execution, '_publication_settings', lambda db: settings)
     source_loader = Mock(return_value=snapshots)
     monkeypatch.setattr(execution, '_live_sources', source_loader)
-    monkeypatch.setattr(execution, '_live_plan', lambda db, client, actor, config: compose(config, source_loader(db, client, actor, config)))
+    monkeypatch.setattr(execution, '_live_plan', lambda db, client, actor, config, **kwargs: compose(config, source_loader(db, client, actor, config)))
     policy = Mock()
     policy.fingerprint.return_value = 'current'
     monkeypatch.setattr(execution, 'PublicationPolicy', Mock(return_value=policy))
@@ -469,3 +469,133 @@ def test_retry_can_succeed_when_checkpointed_and_new_links_are_observed(context)
     c.remote.get_link.assert_called_once_with(first['name'])
     assert c.remote.create_link.call_count == 3
     assert len(c.rev.checkpoint['links']) == 2
+
+
+_REAL_LIVE_PLAN = execution._live_plan
+
+
+@pytest.fixture
+def app_target_context(context, monkeypatch):
+    from src.common import knowledge_sources
+    from src.models.knowledge_publications import PublicationLink, SourceRef
+
+    c = context
+    ref = SourceRef(entity_type="asset", entity_id=str(uuid4()))
+    c.snapshots = [
+        SourceSnapshot(
+            ref=ref,
+            name="Inventory",
+            version="v1",
+            attributes={
+                "platform": "databricks",
+                "asset_type": "App",
+                "location": "inventory-app",
+                "asset_scope_id": "123",
+            },
+        )
+    ]
+    c.sources.return_value = c.snapshots
+    c.config = c.config.model_copy(
+        update={
+            "sources": [ref],
+            "links": [
+                PublicationLink(
+                    category="SOURCE",
+                    target_type="app",
+                    target="inventory-app",
+                    asset_scope_id="123",
+                )
+            ],
+        }
+    )
+    c.client.get_workspace_id.return_value = 123
+    c.app_id = str(uuid4())
+    c.client.apps.get.return_value = SimpleNamespace(name="inventory-app", id=c.app_id)
+    monkeypatch.setattr(execution, "_live_plan", _REAL_LIVE_PLAN)
+    monkeypatch.setattr(
+        execution, "_live_source_context", lambda *args: (None, SimpleNamespace(email=ACTOR))
+    )
+    c.remote_exists_calls = []
+
+    async def compose_live(request, db, user, config, *, remote_exists=False):
+        c.remote_exists_calls.append(remote_exists)
+        return compose(config, c.sources.return_value)
+
+    monkeypatch.setattr(knowledge_sources, "compose_authorized_sources", compose_live)
+    plan = execution._live_plan(c.db, c.client, ACTOR, c.config)
+    c.rev.config = c.config.model_dump(mode="json")
+    c.rev.plan = plan
+    c.rev.plan_hash = c.rev.confirmed_hash = plan["plan_hash"]
+    c.db.commit()
+    return c
+
+
+def test_app_replacement_refuses_before_any_remote_write(app_target_context):
+    c = app_target_context
+    assert c.rev.plan["target_identities"][0]["asset_id"] == c.app_id
+    c.client.apps.get.return_value.id = str(uuid4())
+    assert run(c)["error_code"] == "publication_targets_changed"
+    c.remote.create_page.assert_not_called()
+    c.remote.create_link.assert_not_called()
+
+
+def test_app_writer_receives_only_canonical_identity(app_target_context):
+    c = app_target_context
+
+    def write(parent, target, *, checkpoint):
+        assert target["asset_id"] == c.app_id
+        checkpoint(
+            {
+                "operation": "create_link",
+                "link": dict(target, name=parent + "/asset-links/" + str(uuid4())),
+            }
+        )
+
+    c.remote.create_link.side_effect = write
+    assert run(c)["status"] == "succeeded"
+    c.remote.create_link.assert_called_once()
+    assert False in c.remote_exists_calls
+    assert True in c.remote_exists_calls
+
+
+def test_app_requires_frozen_identity(app_target_context):
+    c = app_target_context
+    plan = dict(c.rev.plan)
+    plan.pop("target_identities")
+    plan["plan_hash"] = execution.canonical_hash(
+        {k: v for k, v in plan.items() if k != "plan_hash"}
+    )
+    c.rev.plan = plan
+    c.rev.plan_hash = c.rev.confirmed_hash = plan["plan_hash"]
+    c.db.commit()
+    assert run(c)["error_code"] == "target_identities_required"
+    c.remote.create_page.assert_not_called()
+    c.remote.create_link.assert_not_called()
+
+
+def test_second_app_resolution_cannot_redirect_before_create(app_target_context):
+    c = app_target_context
+    c.client.apps.get.side_effect = [
+        SimpleNamespace(name="inventory-app", id=c.app_id),
+        SimpleNamespace(name="inventory-app", id=str(uuid4())),
+    ]
+    assert run(c)["error_code"] == "publication_targets_changed"
+    c.remote.create_page.assert_not_called()
+    c.remote.create_link.assert_not_called()
+
+
+def test_target_descriptor_order_and_duplicate_count():
+    first = {
+        "category": "SOURCE",
+        "asset_type": "ASSET_TYPE_ACCOUNT_PAGE",
+        "asset_scope_id": ACCOUNT,
+        "asset_id": str(uuid4()),
+    }
+    second = dict(first, category="RELATED_ASSETS")
+    assert execution.canonical_target_identities(
+        [first, second]
+    ) == execution.canonical_target_identities([second, first])
+    plan = {"links": [], "target_identities": [first, second]}
+    execution._check_frozen_targets(plan, [second, first], [])
+    with pytest.raises(execution.ExecutionRefused, match="publication_targets_changed"):
+        execution._check_frozen_targets(plan, [first, second, second], [])

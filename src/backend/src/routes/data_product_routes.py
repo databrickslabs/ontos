@@ -29,6 +29,7 @@ from src.models.data_products import (
 from src.models.users import UserInfo
 from databricks.sdk.errors import PermissionDenied
 
+from src.common.database import manager_session_scope
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import effective_permissions_for_request, has_feature_permission
 from src.common.manager_dependencies import get_auth_manager
@@ -1423,7 +1424,8 @@ async def unlink_dataset_from_product(
 # --- Utility Endpoints ---
 
 @router.get('/data-products/statuses', response_model=List[str])
-async def get_data_product_statuses(
+@manager_session_scope(independent=True)
+def get_data_product_statuses(
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
@@ -1437,7 +1439,8 @@ async def get_data_product_statuses(
         raise HTTPException(status_code=500, detail=error_msg)
 
 @router.get('/data-products/types', response_model=List[str])
-async def get_data_product_types(
+@manager_session_scope(independent=True)
+def get_data_product_types(
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
@@ -1625,6 +1628,7 @@ async def upload_data_products(
         )
 
 @router.get('/data-products', response_model=Any)
+@manager_session_scope(independent=True)
 def get_data_products(
     request: Request,
     project_id: Optional[str] = None,
@@ -1700,6 +1704,11 @@ def get_data_products(
                     f"Failed to resolve ownership scope for user {caller_email}; "
                     f"caller will see only their draft-owned products"
                 )
+
+        # Membership reads are complete. Return their connection before the
+        # manager opens its separate read session; concurrent lists must not
+        # hold one connection while waiting for another from the same pool.
+        db.close()
 
         # Any-of domain filter (#520): a product matches when any of its assigned
         # domains (primary or additional) is in the requested set.

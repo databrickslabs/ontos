@@ -11,7 +11,7 @@ from src.controller.authorization_manager import (
 from src.models.users import UserInfo
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
-from src.common.database import get_db
+from src.common.database import get_db, manager_session_scope
 from src.common.team_role_override import team_role_overrides
 # Import dependencies for user info and managers (adjust paths if needed)
 # Import dependencies needed for the moved function
@@ -362,8 +362,10 @@ async def get_user_details_from_sdk(
     if obo_token:
         logger.info("Using OBO token with current_user.me() for user lookup (no admin permissions required).")
         try:
-            obo_client = get_obo_workspace_client(request, settings)
-            user_info_response = manager.get_current_user(obo_client=obo_client, real_ip=real_ip)
+            obo_client = await run_in_threadpool(get_obo_workspace_client, request, settings)
+            user_info_response = await run_in_threadpool(
+                manager.get_current_user, obo_client=obo_client, real_ip=real_ip,
+            )
             return user_info_response
         except ValueError as e:
             logger.error("Configuration error using OBO client: %s", e)
@@ -390,7 +392,9 @@ async def get_user_details_from_sdk(
 
     try:
         # Call the manager method (fallback, requires admin permissions)
-        user_info_response = manager.get_user_details_by_email(user_email=user_email, real_ip=real_ip)
+        user_info_response = await run_in_threadpool(
+            manager.get_user_details_by_email, user_email=user_email, real_ip=real_ip,
+        )
         return user_info_response
 
     except NotFound as e:
@@ -593,6 +597,7 @@ def applied_role_for(user: Any, settings_manager: Any) -> Optional[AppRole]:
 _PERMISSIONS_CACHE_ATTR = "_ontos_effective_permissions"
 
 
+@manager_session_scope(independent=True)
 def effective_permissions_for_request(
     request: Request,
     user_email: Optional[str],

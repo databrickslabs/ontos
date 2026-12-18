@@ -1,3 +1,4 @@
+import { PublisherEntry } from '@/components/knowledge-publisher/publisher-entry';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
 import { subscribeResponseErrorText } from '@/lib/subscribe-error';
@@ -1410,6 +1411,7 @@ export default function DataProductDetails() {
 
   return (
     <div className="py-6 space-y-6">
+      <PublisherEntry source={{ entity_type: 'data_product', entity_id: productId! }} />
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => navigate(listPath)} size="sm">

@@ -1,0 +1,318 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PublisherWizard } from './publisher-wizard';
+import type { Plan, PublicationConfig, SourceSnapshot } from './types';
+
+const sources: SourceSnapshot[] = ['one', 'two'].map((id) => ({
+  ref: { entity_type: 'asset', entity_id: id },
+  name: `Table ${id}`,
+  version: '1',
+  attributes: { name: `Table ${id}` },
+}));
+const plan: Plan = {
+  page: { display_name: 'Reviewed title' },
+  update_mask: ['display_name'],
+  links: [],
+  provenance: { display_name: 'asset:one.name' },
+  ignored_candidates: {},
+  issues: [],
+  source_versions: { 'asset:one': '1' },
+  config_hash: 'config-1',
+  plan_hash: 'plan-1',
+};
+let calls: { path: string; body: Record<string, unknown> }[];
+let previewPlans: Plan[];
+let failSuggestion: boolean;
+let staleSave: boolean;
+let queueFailure: boolean;
+let holdSearch: (() => void) | undefined;
+let searchPending: boolean;
+let verified: boolean;
+let allowDestructive: boolean;
+const respond = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+beforeEach(() => {
+  verified = true;
+  allowDestructive = false;
+  calls = [];
+  previewPlans = [plan];
+  failSuggestion = false;
+  staleSave = false;
+  queueFailure = false;
+  searchPending = false;
+  holdSearch = undefined;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = String(input).replace('/api/knowledge-publications', '');
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      calls.push({ path, body });
+      if (path === '/capabilities')
+        return respond({
+          operations: {
+            create_or_update: {
+              available: verified,
+              reason: verified ? null : 'Destination not verified',
+            },
+            delete: { available: allowDestructive, reason: 'Delete requires verified API' },
+          },
+          delivery_modes: {
+            direct: { available: verified, reason: verified ? null : 'Direct writer not verified' },
+            indirect: { available: false, reason: 'Export unavailable' },
+            manual: { available: false, reason: 'Task adapter unavailable' },
+          },
+          workflow: { optional: true, configured: false },
+          audience_warning: 'Effective external access is unknown',
+          discovery: { available: false, reason: 'Discovery unavailable' },
+        });
+      if (path.startsWith('/sources?')) {
+        if (searchPending)
+          await new Promise<void>((resolve) => {
+            holdSearch = resolve;
+          });
+        return respond(sources);
+      }
+      if (path === '/preview')
+        return respond(previewPlans.length > 1 ? previewPlans.shift() : previewPlans[0]);
+      if (path === '/suggest')
+        return failSuggestion
+          ? respond({ detail: 'Model timed out' }, 503)
+          : respond({
+              config: {
+                ...body,
+                fields: { display_name: { mode: 'resolve', fallback: [], value: 'AI title' } },
+              },
+              rationale: 'Use source identity',
+              warnings: ['Review title'],
+            });
+      if (path === '/publications' && init?.method === 'POST')
+        return respond({
+          id: `pub-${calls.filter((c) => c.path === '/publications').length}`,
+          config: body,
+          plan: staleSave ? { ...plan, plan_hash: 'new-hash' } : plan,
+          status: 'draft',
+        });
+      if (path.endsWith('/confirm'))
+        return respond({
+          id: path.split('/')[2],
+          config: {} as PublicationConfig,
+          plan,
+          status: 'confirmed',
+        });
+      if (path.endsWith('/queue'))
+        return queueFailure
+          ? respond({ detail: 'Workflow approval is stale' }, 409)
+          : respond({ id: path.split('/')[2], config: {}, plan, status: 'queued' });
+      if (path === '/publications')
+        return respond([
+          {
+            id: 'pub-1',
+            config: {},
+            plan,
+            status: 'partial',
+            mode_results: { direct: 'links_failed', indirect: 'exported' },
+          },
+        ]);
+      throw new Error(`Unexpected HTTP call: ${path}`);
+    })
+  );
+});
+async function selectSources(bulk = false) {
+  const user = userEvent.setup();
+  render(<PublisherWizard onClose={vi.fn()} />);
+  await user.click(screen.getByRole('button', { name: 'Search sources' }));
+  await user.click(await screen.findByLabelText(/Table one/));
+  if (bulk) await user.click(screen.getByLabelText(/Table two/));
+  await user.type(screen.getByLabelText('Destination account'), 'account-1');
+  await user.type(screen.getByLabelText('Destination domain'), 'domain-1');
+  await user.click(screen.getAllByRole('button', { name: 'Configure' })[1]);
+  return user;
+}
+async function review() {
+  const user = await selectSources();
+  await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+  await screen.findByText('Resolved Page content');
+  return user;
+}
+async function acknowledge(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByLabelText(/I reviewed the exact/));
+  await user.click(screen.getByLabelText(/I acknowledge the external/));
+}
+
+describe('Knowledge Publisher HTTP user journeys', () => {
+  it('publishes an asset without Concepts only after reviewing exact scope and audience', async () => {
+    const user = await review();
+    expect(screen.getByRole('button', { name: 'Create drafts' })).toBeDisabled();
+    expect(screen.getByText(/asset:one.name/)).toBeInTheDocument();
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm reviewed drafts' }));
+    await user.click(await screen.findByRole('button', { name: 'Queue confirmed plans' }));
+    await screen.findByText(/Queue acceptance is not publication success/);
+    expect(calls.find((c) => c.path.endsWith('/confirm'))?.body).toEqual({
+      plan_hash: 'plan-1',
+      acknowledge_audience: true,
+      reviewed_llm: true,
+    });
+    expect(calls.find((c) => c.path.endsWith('/queue'))?.body).toEqual({ plan_hash: 'plan-1' });
+    const config = calls.find((c) => c.path === '/publications')?.body;
+    expect(config?.sources).toEqual([sources[0].ref]);
+    expect(JSON.stringify(config)).not.toContain('attributes');
+    await user.click(screen.getByRole('button', { name: 'Refresh publication status' }));
+    expect(await screen.findByText('pub-1 — Partial completion')).toBeInTheDocument();
+    expect(screen.getByText(/links_failed/)).toBeInTheDocument();
+  });
+  it('shows loading while HTTP is pending and permits explicit bulk merge or exclusion', async () => {
+    searchPending = true;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Search sources' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Loading publication data');
+    await act(async () => holdSearch?.());
+    await user.click(await screen.findByLabelText(/Table one/));
+    await user.click(screen.getByLabelText(/Table two/));
+    const groupInputs = screen.getAllByLabelText('Page group');
+    groupInputs.forEach((input) => fireEvent.change(input, { target: { value: 'merged' } }));
+    await user.type(screen.getByLabelText('Destination account'), 'account-1');
+    await user.type(screen.getByLabelText('Destination domain'), 'domain-1');
+    await user.click(screen.getAllByRole('button', { name: 'Configure' })[1]);
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    expect(
+      await screen.findByText('2 selected sources → 1 Pages; 1 plans without blocking issues.')
+    ).toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/preview')?.body.sources).toEqual(
+      sources.map((s) => s.ref)
+    );
+    expect(screen.queryByText('Loading publication data…')).not.toBeInTheDocument();
+  });
+  it('requires a human decision on AI proposals and keeps manual edits after model failure', async () => {
+    const user = await selectSources();
+    await user.type(screen.getAllByLabelText(/Custom value/)[0], 'Manual title');
+    failSuggestion = true;
+    await user.click(screen.getByRole('button', { name: 'Propose with AI' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Model timed out');
+    expect(screen.getAllByLabelText(/Custom value/)[0]).toHaveValue('Manual title');
+    failSuggestion = false;
+    await user.click(screen.getByRole('button', { name: 'Propose with AI' }));
+    expect(await screen.findByRole('region', { name: 'Review AI proposal' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate exact preview' })).toBeDisabled();
+    expect(calls.some((c) => c.path === '/publications')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Apply reviewed proposal' }));
+    expect(screen.getAllByLabelText(/Custom value/)[0]).toHaveValue('AI title');
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    expect(calls.find((c) => c.path === '/preview')?.body.fields).toEqual({
+      display_name: { mode: 'resolve', fallback: [], value: 'AI title' },
+    });
+  });
+  it('prevents confirmation when persistence returns a different immutable plan', async () => {
+    staleSave = true;
+    const user = await review();
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The saved plan changed');
+    expect(screen.getByRole('button', { name: 'Confirm reviewed drafts' })).toBeDisabled();
+    expect(calls.some((c) => c.path.endsWith('/confirm'))).toBe(false);
+  });
+  it('blocks invalid plans and reports configured workflow failures without success', async () => {
+    previewPlans = [
+      {
+        ...plan,
+        issues: [
+          {
+            code: 'owner_required',
+            field: 'owner_ids',
+            message: 'Owner is unresolved',
+            blocking: true,
+          },
+        ],
+      },
+    ];
+    const user = await review();
+    await acknowledge(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('Owner is unresolved');
+    expect(screen.getByRole('button', { name: 'Create drafts' })).toBeDisabled();
+    expect(calls.some((c) => c.path === '/publications')).toBe(false);
+  });
+  it('preserves queue errors as per-item exceptions and allows returning to review', async () => {
+    queueFailure = true;
+    const user = await review();
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Workflow approval is stale')
+    );
+    expect(screen.queryByText('pub-1 — Succeeded')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Review and confirm' }));
+    expect(screen.getByRole('button', { name: 'Queue confirmed plans' })).toBeEnabled();
+  });
+  it('keeps queue disabled when destination capabilities have not been verified', async () => {
+    verified = false;
+    const user = await review();
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    expect(screen.getByRole('button', { name: 'Queue confirmed plans' })).toBeDisabled();
+    expect(screen.getAllByText(/Destination not verified/).length).toBeGreaterThan(0);
+    expect(calls.some((c) => c.path.endsWith('/queue'))).toBe(false);
+  });
+  it('edits bounded relations, body placement and link asset scope in the actual preview request', async () => {
+    const user = await selectSources();
+    await user.click(screen.getByRole('button', { name: 'Add bounded relation rule' }));
+    fireEvent.change(screen.getByLabelText('Maximum relation depth (1–10)'), {
+      target: { value: '3' },
+    });
+    fireEvent.change(screen.getByLabelText('Maximum related items (1–1000)'), {
+      target: { value: '17' },
+    });
+    await user.click(screen.getByRole('button', { name: 'Add body section' }));
+    await user.type(screen.getByLabelText('Section heading'), 'Quality');
+    await user.type(screen.getByLabelText('Custom section text'), 'Reviewed quality notes');
+    await user.click(screen.getByRole('button', { name: 'Add link' }));
+    await user.type(
+      screen.getByLabelText('Stable target identity or HTTPS URL'),
+      'https://example.org/source'
+    );
+    await user.type(screen.getByLabelText('Asset scope ID (when required)'), 'scope-1');
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    const config = calls.find((c) => c.path === '/preview')?.body;
+    expect(config?.relation_rules).toEqual([
+      { predicates: ['skos:related'], depth: 3, max_items: 17, missing: 'omit' },
+    ]);
+    expect(config?.links).toEqual([
+      {
+        category: 'RELATED_ASSETS',
+        target_type: 'external_url',
+        target: 'https://example.org/source',
+        asset_scope_id: 'scope-1',
+      },
+    ]);
+    expect(config?.body_sections).toEqual([
+      {
+        title: 'Quality',
+        rule: { mode: 'resolve', fallback: [], value: 'Reviewed quality notes' },
+      },
+    ]);
+  });
+  it('requires a separate deletion acknowledgment for the exact reviewed scope', async () => {
+    allowDestructive = true;
+    const user = await selectSources();
+    await user.selectOptions(screen.getByLabelText('Publication operation'), 'delete');
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    await acknowledge(user);
+    expect(screen.getByRole('button', { name: 'Create drafts' })).toBeDisabled();
+    await user.click(screen.getByLabelText(/I explicitly authorize the reviewed unlink/));
+    expect(screen.getByRole('button', { name: 'Create drafts' })).toBeEnabled();
+    expect(calls.find((c) => c.path === '/preview')?.body.operation).toBe('delete');
+  });
+  it('opens durable status without requiring a new publication selection', async () => {
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    expect(await screen.findByText('pub-1 — Partial completion')).toBeInTheDocument();
+    expect(calls.some((c) => c.path === '/preview')).toBe(false);
+  });
+});

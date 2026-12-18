@@ -1,3 +1,4 @@
+import { PublisherEntry } from '@/components/knowledge-publisher/publisher-entry';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -273,6 +274,7 @@ export default function AssetDetailView() {
 
   return (
     <div className="py-6 space-y-6">
+      <PublisherEntry source={{ entity_type: 'asset', entity_id: assetId! }} />
       {/* Header */}
       <div className="flex items-center justify-between">
         <Button variant="outline" onClick={() => navigate(-1)} size="sm">

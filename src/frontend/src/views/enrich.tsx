@@ -1,3 +1,4 @@
+import { PublisherEntry } from '@/components/knowledge-publisher/publisher-entry';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -594,6 +595,7 @@ export default function EnrichView() {
           {advanced && (
             <DeliveryModes activeModes={['direct', 'indirect']} settingsHref="/settings/delivery" />
           )}
+          <PublisherEntry />
           <DeliveryTargets targets={targets} advanced={advanced} canWrite={canWrite} />
         </div>
       </section>

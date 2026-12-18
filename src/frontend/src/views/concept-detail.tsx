@@ -1,3 +1,4 @@
+import { PublisherEntry } from '@/components/knowledge-publisher/publisher-entry';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -846,6 +847,7 @@ export default function ConceptDetailView() {
 
   return (
     <div className="py-4 space-y-3">
+      <PublisherEntry source={{ entity_type: 'ontology_concept', entity_id: conceptIri }} />
       {/* Top action row: back + status/edit/delete + mode switch. */}
       <div className="flex items-center justify-between">
         <Button

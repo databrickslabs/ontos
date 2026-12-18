@@ -141,14 +141,21 @@ def test_prohibition_without_assignee_is_an_error_and_denies_nothing():
     assert plan.has_errors
 
 
-def test_offer_prohibition_without_assignee_still_binds_everyone():
-    # Unassigned Offer terms keep their meaning until the Offer-subject scoping lands (#1194 review).
+def test_unbound_offer_prohibition_does_not_block_non_holders_at_compile():
+    # Unassigned Offer terms bind consumers through their Agreements only (offer_term), never at compile.
     offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
                              "prohibition": [{"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"}]},
                         id="o", name="Offer", version="1.0.0")
     other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:g"}]})
     plan = _compile(offer, other)
-    assert plan.entitlements == [] and not plan.has_errors
+    assert {e.principal for e in plan.entitlements} == {"group:g"} and not plan.has_errors
+    assert "offer_term" in [i.code for i in plan.issues]
+
+
+def test_explicit_everyone_assignee_is_the_everyone_sentinel_not_a_group():
+    plan = _compile(_policy({"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]}))
+    assert {e.principal for e in plan.entitlements} == {"everyone"}
+    assert {g.principal for g in uc.build_grants(plan)} == {"account users"}
 
 
 def test_full_prohibition_removes_grant_across_policies():
@@ -362,14 +369,20 @@ def test_live_diff_ignores_principal_case():
 
 
 
-def test_offer_permissions_are_gated_but_offer_prohibitions_apply():
+def test_offer_permissions_are_gated_and_only_assigned_offer_prohibitions_apply():
     offer = PolicyInput(doc={"uid": "urn:ontos:policy:o", "type": "Offer", "conflict": "prohibit",
                              "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
-                             "prohibition": [{"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"}]},
+                             "prohibition": [
+                                 # Unbound product term: binds consumers via their Agreements, not everyone.
+                                 {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com"},
+                                 {"target": "uc:main.sales.pii", "action": "use", "assigner": "user:o@x.com",
+                                  "assignee": "user:banned@x.com"}]},
                         id="o", name="Offer", version="1.0.0")
-    other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "group:g"}]})
+    other = _policy({"permission": [{"target": "uc:main.sales.pii", "action": "read", "assignee": "user:ok@x.com"},
+                                    {"target": "uc:main.sales.pii", "action": "read", "assignee": "user:banned@x.com"}]})
     plan = _compile(offer, other)
-    assert plan.entitlements == [] and [g.gate for g in plan.gated] == ["workflow"]
+    assert [e.principal for e in plan.entitlements] == ["user:ok@x.com"]
+    assert [g.gate for g in plan.gated] == ["workflow"]
 
 
 def test_a_set_inheriting_an_active_offer_gets_no_grant_from_the_offer():
@@ -456,3 +469,87 @@ def test_prohibition_on_empty_collection_is_a_warning_not_an_error():
 def test_prohibition_on_non_uc_target_still_matches_nothing_error():
     plan = _compile(_policy({"prohibition": [{"target": "urn:x:thing", "action": "read", "assignee": "group:g"}]}))
     assert plan.has_errors and any(i.code == "prohibition_matches_nothing" for i in plan.issues)
+
+
+def _fake_ws(catalog_error=None):
+    """Workspace stub: catalogs.get raises ``catalog_error``; everything else is missing unless set."""
+    from types import SimpleNamespace
+
+    from databricks.sdk.errors import NotFound
+
+    def getter(error=None):
+        def get(*_args, **_kwargs):
+            raise error or NotFound("RESOURCE_DOES_NOT_EXIST: not found")
+        return get
+
+    return SimpleNamespace(
+        catalogs=SimpleNamespace(get=getter(catalog_error)),
+        schemas=SimpleNamespace(get=lambda *a, **k: None),
+        tables=SimpleNamespace(get=getter()), volumes=SimpleNamespace(read=getter()),
+        functions=SimpleNamespace(get=getter()), registered_models=SimpleNamespace(get=getter()))
+
+
+def _read_orders_plan():
+    return _compile(_policy({"permission": [{"target": "uc:main.sales.orders", "action": "read", "assignee": "group:analysts"}]}))
+
+
+def test_missing_catalog_is_a_blocking_error_naming_the_catalog():
+    from databricks.sdk.errors import NotFound
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    plan = _read_orders_plan()
+    uc.build_grants(plan, uc_object_kind_resolver(_fake_ws(NotFound("RESOURCE_DOES_NOT_EXIST: catalog main"))))
+    assert plan.has_errors
+    assert [(i.severity, i.code, i.message) for i in plan.issues] == [
+        ("error", "securable_missing", "catalog main does not exist in Unity Catalog")]
+
+
+def test_permission_denied_on_catalog_is_an_unverified_warning_not_an_error():
+    from databricks.sdk.errors import PermissionDenied
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    plan = _read_orders_plan()
+    uc.build_grants(plan, uc_object_kind_resolver(_fake_ws(PermissionDenied("permission denied"))))
+    assert not plan.has_errors
+    assert [(i.severity, i.code) for i in plan.issues] == [("warning", "securable_unverified")]
+
+
+def test_existing_securables_raise_no_existence_issue():
+    from types import SimpleNamespace
+
+    from src.controller.access_policy_releases_manager import uc_object_kind_resolver
+
+    ws = _fake_ws()
+    ws.catalogs = SimpleNamespace(get=lambda *a, **k: None)
+    ws.tables = SimpleNamespace(get=lambda *a, **k: None)
+    plan = _read_orders_plan()
+    grants = uc.build_grants(plan, uc_object_kind_resolver(ws))
+    assert plan.issues == []
+    assert ("analysts", "table", "main.sales.orders", "SELECT") in _keys(grants)
+
+
+def test_a_blank_name_part_is_refused_never_widened_to_the_parent():
+    """#1247 review (wrong allow): ``uc:main..t`` parsed as ``main.t``, a whole schema (ALL and FUTURE grants). A blank
+    part is an error: nothing is granted and the release can't ship."""
+    for target in ("uc:main..t", "snowflake:db..t", "uc:", "uc:.t"):
+        plan = _compile(_policy({"permission": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors and any(i.code == "malformed_target" for i in plan.issues), target
+        assert not uc.build_grants(plan), target
+        plan = _compile(_policy({"prohibition": [{"target": target, "action": "read", "assignee": "group:g"}]}))
+        assert plan.has_errors, target
+
+
+def test_a_blank_principal_name_is_refused_not_rendered_as_an_empty_role():
+    """#1247 review: an empty ``group:`` rendered ``TO ROLE ""``. A blank principal is an error, never a grant."""
+    for assignee in ("group:", "user:  "):
+        plan = _compile(_policy({"permission": [{"target": "uc:main.s.t", "action": "read", "assignee": assignee}]}))
+        assert plan.has_errors and any(i.code == "malformed_assignee" for i in plan.issues), assignee
+        assert not uc.build_grants(plan), assignee
+
+
+def test_validation_refuses_blank_names_at_save():
+    issues = odrl.validate_policy({"type": "Set", "permission": [
+        {"target": "snowflake:db..t", "action": "read", "assignee": "group:"}]})
+    assert [i.severity for i in issues] == ["error", "error"]

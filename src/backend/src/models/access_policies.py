@@ -1,4 +1,4 @@
-"""API models for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections."""
+"""API models for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections, targets."""
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -39,8 +39,14 @@ class GovernedEntityUpdate(BaseModel):
         return value
 
 
+SUBJECT_ENTITY_TYPES = ("data_product",)
+
+
 class AccessPolicyCreate(GovernedEntityInput):
     policy_type: str = Field("Set", description="ODRL policy subclass: Set | Offer | Agreement")
+    # The entity the policy is about, e.g. the Data Product an Offer states the terms for.
+    subject_entity_type: Optional[str] = Field(None, description="data_product")
+    subject_entity_id: Optional[str] = None
     conflict: str = Field("prohibit", description="ODRL conflict strategy: perm | prohibit | invalid")
     inherit_from: List[str] = Field(default_factory=list, description="Parent policy IRIs (inheritFrom)")
     # Rules in ODRL JSON (compact or atomic): {"permission": [...], "prohibition": [...], "obligation": [...]}
@@ -49,6 +55,8 @@ class AccessPolicyCreate(GovernedEntityInput):
 
 class AccessPolicyUpdate(GovernedEntityUpdate):
     policy_type: Optional[str] = None
+    subject_entity_type: Optional[str] = None
+    subject_entity_id: Optional[str] = None
     conflict: Optional[str] = None
     inherit_from: Optional[List[str]] = None
     rules: Optional[Dict[str, Any]] = None
@@ -63,6 +71,28 @@ class CollectionCreate(GovernedEntityInput):
 class CollectionUpdate(GovernedEntityUpdate):
     members: Optional[List[str]] = None
     refinement: Optional[List[Dict[str, Any]]] = None
+
+
+class TargetCreate(GovernedEntityInput):
+    """A compile + delivery target (Phase 4)."""
+    key: str = Field(..., description="Stable key releases and the Grant Ledger reference (e.g. uc, uc-prod)")
+    system: str = Field("uc", description="Adapter: uc (Unity Catalog)")
+    # Non-secret connection settings only (credentials stay in secret scopes / app config).
+    connection: Dict[str, Any] = Field(default_factory=dict)
+    scope: List[str] = Field(default_factory=list, description="Securable prefixes managed; empty = all")
+    delivery_modes: List[str] = Field(default_factory=list, description="Allowed Delivery Modes; empty = all enabled")
+    reconcile_schedule: Optional[str] = Field(None, description="Drift reconciliation cron (report only)")
+    drift_policy: str = "report"
+
+
+class TargetUpdate(GovernedEntityUpdate):
+    key: Optional[str] = None
+    system: Optional[str] = None
+    connection: Optional[Dict[str, Any]] = None
+    scope: Optional[List[str]] = None
+    delivery_modes: Optional[List[str]] = None
+    reconcile_schedule: Optional[str] = None
+    drift_policy: Optional[str] = None
 
 
 class NewVersionRequest(BaseModel):
@@ -129,4 +159,10 @@ class ReleaseConfirmRequest(BaseModel):
 
 
 class RevokeExpiredRequest(BaseModel):
+    """A target key (revoke-expired sweep, drift reconcile)."""
     target: str = "uc"
+
+
+class DutyFulfillRequest(BaseModel):
+    action: str = Field(..., description="Duty action, e.g. ontos:acknowledgeTerms")
+    note: Optional[str] = None

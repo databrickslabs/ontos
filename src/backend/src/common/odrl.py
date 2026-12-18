@@ -43,6 +43,37 @@ POLICY_IRI_PREFIX = "urn:ontos:policy:"
 # Unity Catalog securables: ``uc:<catalog>[.<schema>[.<object>]]``. A UC target
 # covers its descendants (UC privilege inheritance), see :func:`_asset_ref_matches`.
 UC_PREFIX = "uc:"
+# Snowflake securables: ``snowflake:<database>[.<schema>[.<object>]]`` — same Ontos semantics
+# (a container covers its children); the adapter realises it with ALL + FUTURE grants.
+SNOWFLAKE_PREFIX = "snowflake:"
+# Hierarchical (dotted, up to 3 levels) securable namespaces the compiler understands.
+SECURABLE_PREFIXES = (UC_PREFIX, SNOWFLAKE_PREFIX)
+
+
+def securable_prefix(ref: Any) -> Optional[str]:
+    """The namespace prefix of a hierarchical securable ref, or None."""
+    if isinstance(ref, str):
+        for p in SECURABLE_PREFIXES:
+            if ref.startswith(p):
+                return p
+    return None
+
+
+def blank_name_ref(ref: Any) -> bool:
+    """A securable or principal ref with a blank name or an empty name part (``uc:db..t``, ``uc:``, ``group:``).
+
+    A blank part would widen a grant to the parent (``db..t`` read as ``db.t``: every schema of ``db``) or name nobody
+    (``TO ROLE ""``), so such a ref is refused, never compiled (fail closed)."""
+    if not isinstance(ref, str):
+        return False
+    prefix = securable_prefix(ref)
+    if prefix is not None:
+        name = ref[len(prefix):].strip()
+        if name.endswith(".*"):
+            name = name[:-2]
+        return any(not part.strip() for part in name.split("."))
+    low = ref.strip().lower()
+    return any(low.startswith(p) and not low[len(p):].strip() for p in ("user:", "mailto:", "sp:", "group:"))
 
 POLICY_TYPES = ("Set", "Offer", "Agreement")
 RULE_KINDS = ("permission", "prohibition", "obligation")
@@ -358,13 +389,78 @@ def normalize_policy(doc: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def normalize_rules(policy_type: Optional[str], conflict: Optional[str], inherit_from: Optional[List[str]],
+                    rules: Dict[str, Any]) -> Dict[str, Any]:
+    """The stored policy body: the editor's rules (compact form, with policy-level shared
+    action / target / assignee / assigner allowed) expanded to atomic rules per kind."""
+    doc = {"@type": policy_type or "Set", "uid": "urn:ontos:policy:draft", "conflict": conflict,
+           "inheritFrom": inherit_from or [], **{k: rules.get(k) for k in RULE_KINDS if rules.get(k)}}
+    for shared in ("action", "target", "assignee", "assigner"):
+        if rules.get(shared) is not None:
+            doc[shared] = rules[shared]
+    norm = normalize_policy(doc)
+    return {k: norm[k] for k in RULE_KINDS}
+
+def _own_assignees(child: Dict[str, Any]) -> List[Any]:
+    out: List[Any] = []
+    for r in child.get("permission") or []:
+        if r.get("assignee") is not None and r["assignee"] not in out:
+            out.append(r["assignee"])
+    return out
+
+
+def _inherited_rules(parent: Dict[str, Any], child: Dict[str, Any], kind: str,
+                     assignees: List[Any]) -> List[Dict[str, Any]]:
+    """Rules a child takes over from ``parent``.
+
+    An Offer proposes terms: a non-Offer child (Set / Agreement) inherits its prohibitions and
+    obligations — bound to the child's *own* assignees (``assignees``, taken from the child before
+    any merge, so the result doesn't depend on parent order) when the term names none — but never
+    its permissions, which would otherwise entitle everyone. The child states what it grants; the
+    Offer's permission duties are attached to it by :func:`_attach_offer_duties`.
+    """
+    rules = [dict(r) for r in parent.get(kind) or []]
+    child_type = term_key(child.get("type") or child.get("@type")) or "Set"
+    if term_key(parent.get("type") or parent.get("@type")) != "Offer" or child_type == "Offer":
+        return rules
+    if kind == "permission":
+        return []
+    out: List[Dict[str, Any]] = []
+    for r in rules:
+        if r.get("assignee") is not None or not assignees:
+            out.append(r)  # Unbound term with nobody to bind it to: applies to everyone (fail-safe).
+        else:
+            out.extend({**r, "assignee": a} for a in assignees)
+    return out
+
+
+def _attach_offer_duties(offer: Dict[str, Any], merged: Dict[str, Any]) -> None:
+    """An Offer's permission duties (attribution, acknowledging terms…) are the conditions of use:
+    they bind every permission of the child that the offered permission covers (target + action)."""
+    for op in offer.get("permission") or []:
+        duties = [dict(d) for d in op.get("duty") or []]
+        target, action = op.get("target"), op.get("action")
+        if not duties or not action:
+            continue
+        for cp in merged.get("permission") or []:
+            ct = cp.get("target")
+            covers = target is None or (isinstance(target, str) and isinstance(ct, str) and _asset_ref_matches(target, ct))
+            if covers and cp.get("action") and action_covers(action, cp["action"]):
+                existing = cp.setdefault("duty", [])
+                for d in duties:
+                    if all(d.get("action") != e.get("action") for e in existing):
+                        existing.append(d)
+
+
 def resolve_inheritance(
     doc: Dict[str, Any], lookup: Callable[[str], Optional[Dict[str, Any]]]
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Merge parent policies into a normalized child (§2.9). Returns (merged, errors)."""
     errors: List[str] = []
-    merged = {k: (list(v) if isinstance(v, list) else v) for k, v in doc.items()}
+    merged = {k: ([dict(x) if isinstance(x, dict) else x for x in v] if isinstance(v, list) else v)
+              for k, v in doc.items()}
     conflicts = [doc["conflict"]] if doc.get("conflict") else []
+    own_assignees = _own_assignees(doc)
 
     def walk(policy: Dict[str, Any], seen: Tuple[str, ...]) -> None:
         for parent_uid in policy.get("inheritFrom") or []:
@@ -377,7 +473,10 @@ def resolve_inheritance(
                 continue
             parent = normalize_policy(parent) if "permission" not in parent or "type" not in parent else parent
             for kind in RULE_KINDS:
-                merged[kind] = list(merged.get(kind) or []) + [dict(r) for r in parent.get(kind) or []]
+                merged[kind] = list(merged.get(kind) or []) + _inherited_rules(parent, merged, kind, own_assignees)
+            if (term_key(parent.get("type") or parent.get("@type")) == "Offer"
+                    and term_key(merged.get("type") or merged.get("@type")) != "Offer"):
+                _attach_offer_duties(parent, merged)
             for p in parent.get("profile") or []:
                 if p not in merged["profile"]:
                     merged["profile"].append(p)
@@ -438,6 +537,9 @@ def _validate_ref(ref: Any, path: str, kind: str, issues: List[Issue],
     if ref is None:
         return
     if isinstance(ref, str):
+        if blank_name_ref(ref):
+            issues.append(Issue("error", path, f"'{ref}' names nothing — name each part of the {kind} in full"))
+            return
         if known is not None and not known(ref):
             issues.append(Issue("error", path, f"Unknown {kind} reference '{ref}'"))
         return
@@ -706,20 +808,21 @@ def _eval_one(c: Dict[str, Any], env: Dict[str, Any], res: ConstraintResult) -> 
     return ok
 
 
-def _uc_covers(target: str, asset: str) -> bool:
-    if not (target.startswith(UC_PREFIX) and asset.startswith(UC_PREFIX)):
+def _securable_covers(target: str, asset: str) -> bool:
+    prefix = securable_prefix(target)
+    if prefix is None or not asset.startswith(prefix):
         return False
-    t = target[len(UC_PREFIX):].lower().split(".")
-    a = asset[len(UC_PREFIX):].lower().split(".")
+    t = target[len(prefix):].lower().split(".")
+    a = asset[len(prefix):].lower().split(".")
     return len(t) <= len(a) and a[: len(t)] == t
 
 
 def _asset_ref_matches(ref: str, asset: str) -> bool:
     if ref == asset:
         return True
-    if ref.endswith(".*") and ref.startswith(UC_PREFIX):
-        return _uc_covers(ref[:-2], asset)
-    return _uc_covers(ref, asset)
+    if ref.endswith(".*") and securable_prefix(ref):
+        return _securable_covers(ref[:-2], asset)
+    return _securable_covers(ref, asset)
 
 
 def strip_principal_prefix(value: str) -> str:
@@ -962,6 +1065,8 @@ def evaluate(
         prohibits: List[RuleMatch] = []
         for kind in ("permission", "prohibition"):
             for idx, rule in enumerate(pol.get(kind) or []):
+                if is_offer and kind == "prohibition" and rule.get("assignee") is None:
+                    continue  # A product's terms bind its consumers through their Agreements.
                 act = rule.get("action")
                 if not act or not action_covers(act, request.action):
                     continue
@@ -994,8 +1099,8 @@ def evaluate(
                     m.effect = "prohibit"
                     prohibits.append(m)
                 else:
-                    unmet = [d.get("action") for d in rule.get("duty") or []
-                             if d.get("action") not in request.fulfilled_duties]
+                    done = set(request.fulfilled_duties) | set(pol.get("fulfilledDuties") or [])
+                    unmet = [d.get("action") for d in rule.get("duty") or [] if d.get("action") not in done]
                     if is_offer:
                         unmet.append(OFFER_DUTY)
                         trail.append(f"offered by '{name}' — access needs an Agreement (request access)")
@@ -1103,7 +1208,25 @@ def to_jsonld(
     for kind in RULE_KINDS:
         if rules.get(kind):
             doc[kind] = [_rule_to_jsonld(r) for r in rules[kind]]
+    _distinct_rule_uids(doc)
     return doc
+
+
+def _distinct_rule_uids(doc: Dict[str, Any]) -> None:
+    """Atomized rules keep their source rule's uid; in RDF (uid = @id) they'd merge into one node.
+    Give each atom of a shared uid its own: ``<uid>#1``, ``<uid>#2``, …"""
+    counts: Dict[str, int] = {}
+    for kind in RULE_KINDS:
+        for r in doc.get(kind) or []:
+            if r.get("uid"):
+                counts[r["uid"]] = counts.get(r["uid"], 0) + 1
+    seen: Dict[str, int] = {}
+    for kind in RULE_KINDS:
+        for r in doc.get(kind) or []:
+            uid = r.get("uid")
+            if uid and counts[uid] > 1:
+                seen[uid] = seen.get(uid, 0) + 1
+                r["uid"] = f"{uid}#{seen[uid]}"
 
 
 def _constraint_to_jsonld(c: Dict[str, Any]) -> Dict[str, Any]:

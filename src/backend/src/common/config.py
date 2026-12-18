@@ -342,6 +342,26 @@ class Settings(BaseSettings):
     DELIVERY_MODE_INDIRECT: bool = Field(False, env='DELIVERY_MODE_INDIRECT')  # Persist changes as YAML in Git repo
     DELIVERY_MODE_MANUAL: bool = Field(True, env='DELIVERY_MODE_MANUAL')  # Generate notifications for manual action
     DELIVERY_DIRECT_DRY_RUN: bool = Field(False, env='DELIVERY_DIRECT_DRY_RUN')  # Dry-run mode for direct delivery
+    # Snowflake as an Access Policies target (experimental in the beta: not yet verified against a
+    # Snowflake account). Off: new Snowflake grants are withheld (not shipped at compile or delivery), and
+    # Snowflake targets can't be created or activated. Existing ones stay tracked: revocation, expiry and
+    # live diff keep working.
+    ACCESS_POLICIES_SNOWFLAKE_ENABLED: bool = Field(False, env='ACCESS_POLICIES_SNOWFLAKE_ENABLED')
+    # Approved Access Grants become ODRL Agreements; when on, each Agreement is shipped right
+    # away as an agreement-scoped release through the active Delivery Modes.
+    ACCESS_AGREEMENTS_AUTO_DELIVER: bool = Field(False, env='ACCESS_AGREEMENTS_AUTO_DELIVER')
+    # Revoking / expiring an Access Grant ships its Agreement's revocation right away (only grants
+    # Ontos applied, per the Grant Ledger, can be revoked — safe even if Agreements were never delivered).
+    ACCESS_AGREEMENTS_AUTO_REVOKE: bool = Field(True, env='ACCESS_AGREEMENTS_AUTO_REVOKE')
+    # UC ABAC strategy for Access Policies (the ABAC beta must be enabled on the workspace). Off
+    # unless the UDF is configured (fully qualified catalog.schema.function):
+    # - mask function fn(col) → masked value: prohibitions conditioned on ontos:columnTag compile
+    #   to column masks instead of blocking the whole securable;
+    # - row filter function fn(col, value) → BOOLEAN: permissions conditioned on `spatial` compile to
+    #   a grant plus a row filter on columns carrying ACCESS_POLICIES_SPATIAL_COLUMN_TAG.
+    ACCESS_POLICIES_ABAC_MASK_FUNCTION: Optional[str] = Field(None, env='ACCESS_POLICIES_ABAC_MASK_FUNCTION')
+    ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION: Optional[str] = Field(None, env='ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION')
+    ACCESS_POLICIES_SPATIAL_COLUMN_TAG: str = Field('region', env='ACCESS_POLICIES_SPATIAL_COLUMN_TAG')
 
     # Manifest Signing settings
     # Ed25519 private keys for signing data product manifests (ADR Decision 7).

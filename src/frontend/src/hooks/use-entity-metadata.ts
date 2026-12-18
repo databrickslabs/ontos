@@ -3,7 +3,7 @@ import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 
 // Note: entity-metadata-panel.tsx and costs.ts also define EntityKind - keep in sync
-export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'asset' | 'concept' | 'collection' | 'compliance_policy' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_policy_release';
+export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'asset' | 'concept' | 'collection' | 'compliance_policy' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target' | 'access_policy_release';
 
 export interface RichTextItem { 
   id: string; 

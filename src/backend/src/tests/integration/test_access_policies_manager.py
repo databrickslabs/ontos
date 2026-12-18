@@ -353,6 +353,43 @@ def test_a_new_version_keeps_the_recorded_fulfilments_and_an_editor_cannot_appro
     assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
 
 
+@pytest.mark.parametrize("edit", ["description", "name", "tags"])
+def test_a_metadata_edit_does_not_make_the_approver_an_author(mgr, db_session: Session, sensitivity_tag, edit):
+    """#1904 review: tagging, renaming or describing a submitted version isn't a content edit, so the steward
+    who did it can still approve it (separation of duties counts content editors only)."""
+    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]})
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    fqn = f"{sensitivity_tag.namespace.name}/{sensitivity_tag.name}"
+    change = {"description": "Who may read sales", "name": "Sales read (EU)", "tags": [fqn]}[edit]
+    mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(**{edit: change}), APPROVER)
+    assert mgr.require(db_session, KIND_POLICY, p.id).content_updated_by is None
+    assert mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER).status == "approved"
+
+
+def test_a_content_edit_makes_the_editor_an_author_and_resending_the_same_rules_does_not(mgr, db_session: Session):
+    """The content editor is whoever changed the terms; a save that sends the rules back unchanged (the
+    editor's form does) changes nothing and records no one."""
+    rules = {"permission": [{"target": "uc:main.sales", "action": "read"}]}
+    p = _policy(mgr, db_session, rules)
+    mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(rules=p.body, description="Same rules"), APPROVER)
+    assert mgr.require(db_session, KIND_POLICY, p.id).content_updated_by is None
+    mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(
+        rules={"permission": [{"target": "uc:main.sales", "action": "modify"}]}), APPROVER)
+    assert mgr.require(db_session, KIND_POLICY, p.id).content_updated_by == APPROVER
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
+    assert e.value.code == "separation_of_duties"
+
+
+def test_a_collection_member_edit_records_the_content_editor_and_a_rename_does_not(mgr, db_session: Session):
+    row = mgr.create(db_session, KIND_ASSET_COLLECTION, CollectionCreate(name="Sales", members=["uc:main.sales"]), USER)
+    mgr.update(db_session, KIND_ASSET_COLLECTION, row.id, CollectionUpdate(name="Sales EU"), APPROVER)
+    assert mgr.require(db_session, KIND_ASSET_COLLECTION, row.id).content_updated_by is None
+    mgr.update(db_session, KIND_ASSET_COLLECTION, row.id, CollectionUpdate(members=["uc:main.sales", "uc:main.hr"]),
+               APPROVER)
+    assert mgr.require(db_session, KIND_ASSET_COLLECTION, row.id).content_updated_by == APPROVER
+
 
 def test_deleting_a_draft_removes_its_notes_and_links(mgr, db_session: Session):
     """The Access Policies pages show the metadata panel (access-policies feature): a deleted version's notes

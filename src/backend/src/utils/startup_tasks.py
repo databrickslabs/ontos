@@ -833,6 +833,18 @@ async def startup_event_handler(app: FastAPI):
             logger.warning(f"Failed to import estates from YAML: {e}", exc_info=True)
             # Don't fail startup if estates import fails
 
+        # Step 2c: key duty fulfilments recorded before acceptance was keyed to the terms (idempotent)
+        try:
+            from src.controller.access_policies_manager import AccessPoliciesManager
+            session_factory = get_session_factory()
+            with session_factory() as db_session:
+                stamped = AccessPoliciesManager(attribute_sources=[]).stamp_legacy_fulfilments(db_session)
+                db_session.commit()
+            if stamped:
+                logger.info(f"Keyed earlier duty fulfilments to the current terms on {stamped} access policy version(s).")
+        except Exception as e:
+            logger.warning(f"Failed to key earlier duty fulfilments to the terms: {e}", exc_info=True)
+
         # Step 3: Build the SearchManager
         try:
             logger.info("Initializing SearchManager...")

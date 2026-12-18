@@ -55,7 +55,8 @@ def prepare_reviewed_update(c):
 
 
 def successful_update(c, update):
-    def apply(name, patch, mask, baseline, *, allow_nonatomic, checkpoint):
+    def apply(name, patch, mask, baseline, *, allow_nonatomic, checkpoint, before_write):
+        before_write()
         assert allow_nonatomic is True
         assert baseline == dict(update["baseline"], name=PAGE)
         checkpoint(
@@ -110,6 +111,7 @@ def test_final_drift_abort_remains_known_not_written_and_never_replays(context):
     prepare_reviewed_update(c)
 
     def abort(name, patch, mask, baseline, **kwargs):
+        kwargs["before_write"]()
         checkpoint = kwargs["checkpoint"]
         checkpoint(
             {
@@ -139,6 +141,7 @@ def test_update_unknown_intent_never_replays_patch(context):
     prepare_reviewed_update(c)
 
     def unknown(name, patch, mask, baseline, **kwargs):
+        kwargs["before_write"]()
         kwargs["checkpoint"](
             {
                 "operation": "update_page_intent",
@@ -163,6 +166,7 @@ def test_update_acknowledged_readback_retry_uses_get_only(context):
     prepare_reviewed_update(c)
 
     def acknowledged(name, patch, mask, baseline, **kwargs):
+        kwargs["before_write"]()
         checkpoint = kwargs["checkpoint"]
         checkpoint(
             {

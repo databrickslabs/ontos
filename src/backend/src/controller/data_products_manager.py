@@ -1655,7 +1655,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         validate_output_port_contracts(product_db, db or self._db)
 
     def set_publication_scope(self, product_id: str, scope: str,
-                              current_user: Optional[str] = None, db=None):
+                              current_user: Optional[str] = None, db=None,
+                              gate_user: Optional[str] = None):
         """Set a product's marketplace publication scope and return the product row.
 
         Publishing (any scope but ``none``) needs an ``active`` product whose
@@ -1663,7 +1664,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         does, and fires ``on_publish`` when the product wasn't published yet.
         ``none`` unpublishes it and fires ``on_unpublish`` when it was published.
         Routes pass their request session as ``db``; it defaults to the
-        manager's own session.
+        manager's own session. The ``before_publish`` gates run for
+        ``gate_user`` (a publish request's requester), else ``current_user``.
 
         Raises:
             ValueError: If the product is not found or can't be published
@@ -1684,6 +1686,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     f"Product must be active to publish. Current status: {product_db.status}"
                 )
             self._validate_output_port_contracts(product_db, db)
+            if not was_published:
+                # The before_publish gates (#996), before anything is written
+                from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+                run_publish_gates(db, entity_type=WFEntityType.DATA_PRODUCT,
+                                  user_email=gate_user or current_user,
+                                  **publish_gate_inputs(product_db))
             product_db.publication_scope = scope
             if not was_published:
                 # A scope change keeps who published it and when
@@ -1965,6 +1973,14 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             self._validate_output_port_contracts(product_db)
             # A product deprecated while published keeps its scope (e.g. domain)
             was_published = (product_db.publication_scope or 'none').lower() != 'none'
+            if not was_published:
+                # The before_publish gates (#996), before the product goes active, once
+                # its lifecycle has the publish move (an invalid move starts no gate run)
+                lifecycle_service.resolve_action(self._db, 'data_product', product_db, 'publish')
+                from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+                from src.models.process_workflows import EntityType as WFEntityType
+                run_publish_gates(self._db, entity_type=WFEntityType.DATA_PRODUCT,
+                                  user_email=current_user, **publish_gate_inputs(product_db))
 
             # Use transition_status for validation and update
             result = self._apply_action(product_id, 'publish', current_user)

@@ -133,7 +133,30 @@ def principal_identifiers(principal):
     return user_identifiers(primary_email(principal), principal.user_name)
 
 
-def resolve_actor(client, actor):
+def resolve_actor(
+    client,
+    actor,
+    *,
+    trusted_subject=None,
+    plan_hash=None,
+    expected_revision_id=None,
+    expected_revision=None,
+    expected_policy_fingerprint=None,
+):
+    # A supplied marker never falls back to alias discovery, even if malformed
+    # or its fresh ID read fails. Only server confirmation state is trusted.
+    if trusted_subject is not None:
+        from src.common.knowledge_subjects import resolve_trusted_subject
+
+        return resolve_trusted_subject(
+            client,
+            actor,
+            trusted_subject,
+            plan_hash,
+            expected_revision_id=expected_revision_id,
+            expected_revision=expected_revision,
+            expected_policy_fingerprint=expected_policy_fingerprint,
+        )
     if (
         not isinstance(actor, str)
         or not actor.strip()

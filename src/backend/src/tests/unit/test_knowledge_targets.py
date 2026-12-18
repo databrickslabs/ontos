@@ -405,7 +405,7 @@ def test_exact_source_link_metadata_needs_no_sp_native_read(
     result = derived(
         case, [link(kind, target, scope)], [asset_snapshot(catalog_type, target, scope)]
     )
-    assert result[0]["asset_id"] == target
+    assert result[0]["asset_id"] == (ID if kind == "app" else target)
     for service in [
         "tables",
         "lakeview",
@@ -417,7 +417,10 @@ def test_exact_source_link_metadata_needs_no_sp_native_read(
         "users",
         "api_client",
     ]:
-        assert not getattr(case.client, service).mock_calls
+        if kind == "app" and service == "apps":
+            case.client.apps.get.assert_called_once_with(name=target)
+        else:
+            assert not getattr(case.client, service).mock_calls
     case.client.statement_execution.execute_statement.assert_not_called()
 
 
@@ -491,3 +494,76 @@ def test_changed_source_binding_and_scope_never_dispatch_partial_batch(case):
     case.client.metastores.current.return_value.metastore_id = ACCOUNT
     with pytest.raises(HTTPException):
         derived(case, [link()], [source])
+
+
+def test_preview_and_source_linked_job_resolve_same_canonical_app(case):
+    links = [link("app", "inventory-app", "123")]
+    preview = request_check(case, links)
+    job = derived(case, links, [asset_snapshot("App", "inventory-app", "123")])
+    assert preview == job
+    assert job[0]["asset_id"] == ID
+    assert "inventory-app" not in str(job)
+
+
+def test_replaced_same_name_app_changes_descriptor_and_refuses_expected_identity(case):
+    from src.common.knowledge_targets import validate_source_linked_job_targets
+
+    links = [link("app", "inventory-app", "123")]
+    sources = [asset_snapshot("App", "inventory-app", "123")]
+    confirmed = request_check(case, links)
+    assert (
+        validate_source_linked_job_targets(
+            case.client, links, ACCOUNT, sources, expected_target_identities=confirmed
+        )
+        == confirmed
+    )
+    case.client.apps.get.return_value.id = META
+    fresh = derived(case, links, sources)
+    assert fresh != confirmed
+    assert fresh[0]["asset_id"] == META
+    import hashlib
+    import json
+
+    assert (
+        hashlib.sha256(json.dumps(fresh, sort_keys=True).encode()).digest()
+        != hashlib.sha256(json.dumps(confirmed, sort_keys=True).encode()).digest()
+    )
+    dispatch = MagicMock()
+    with pytest.raises(HTTPException) as exc:
+        descriptors = validate_source_linked_job_targets(
+            case.client, links, ACCOUNT, sources, expected_target_identities=confirmed
+        )
+        dispatch(descriptors)
+    assert exc.value.status_code == 409
+    assert exc.value.detail["code"] == "target_identity_changed"
+    dispatch.assert_not_called()
+
+
+def test_app_identity_read_requires_exact_source_and_scope_first(case):
+    with pytest.raises(HTTPException):
+        derived(
+            case,
+            [link("app", "unrelated-app", "123")],
+            [asset_snapshot("App", "inventory-app", "123")],
+        )
+    case.client.apps.get.assert_not_called()
+    with pytest.raises(HTTPException):
+        derived(
+            case,
+            [link("app", "inventory-app", "999")],
+            [asset_snapshot("App", "inventory-app", "999")],
+        )
+    case.client.apps.get.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "name,app_id", [("different-app", ID), ("inventory-app", None), ("inventory-app", "not-a-uuid")]
+)
+def test_app_resolution_never_returns_mutable_name_or_wrong_identity(case, name, app_id):
+    case.client.apps.get.return_value = NS(name=name, id=app_id)
+    with pytest.raises(HTTPException):
+        derived(
+            case,
+            [link("app", "inventory-app", "123")],
+            [asset_snapshot("App", "inventory-app", "123")],
+        )

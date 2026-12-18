@@ -195,6 +195,40 @@ def _live_actor(client, actor):
     return user
 
 
+def _canonical_app_id(client, name):
+    # This read resolves identity only; no returned app text grants actor access.
+    try:
+        value = client.apps.get(name=name)
+        if value.name != name or not _uuid(value.id):
+            _deny("target_identity_mismatch")
+        return str(UUID(value.id))
+    except HTTPException:
+        raise
+    except Exception:
+        _deny("target_identity_unavailable")
+
+
+def _compare_target_identities(descriptors, expected):
+    if expected is None:
+        return
+    fields = ("category", "asset_type", "asset_scope_id", "asset_id")
+    if (
+        not isinstance(expected, list)
+        or len(expected) > MAX_TARGETS
+        or any(
+            not isinstance(item, dict)
+            or set(item) != set(fields)
+            or any(not isinstance(item[field], str) for field in fields)
+            for item in expected
+        )
+    ):
+        _deny("target_identity_proof_invalid", 422)
+    if sorted(tuple(item[field] for field in fields) for item in descriptors) != sorted(
+        tuple(item[field] for field in fields) for item in expected
+    ):
+        _deny("target_identity_changed", 409)
+
+
 def _validate(client, links, account_id, principal, *, actor_acl=False):
     descriptors = []
     workspace_id = None
@@ -228,10 +262,7 @@ def _validate(client, links, account_id, principal, *, actor_acl=False):
                 if value.id != target:
                     _deny("target_identity_mismatch")
             elif kind == "app":
-                value = client.apps.get(name=target)
-                if value.name != target or not _uuid(value.id):
-                    _deny("target_identity_mismatch")
-                target = value.id
+                target = _canonical_app_id(client, target)
             elif kind == "genie_space":
                 value = client.genie.get_space(space_id=target, include_serialized_space=False)
                 if value.space_id != target:
@@ -353,16 +384,26 @@ def _source_identity(kind, target):
     return target
 
 
-def validate_source_linked_job_targets(client, links, account_id, sources) -> list[dict]:
+def validate_source_linked_job_targets(
+    client,
+    links,
+    account_id,
+    sources,
+    *,
+    expected_target_identities=None,
+) -> list[dict]:
     """Authorize *metadata links* derived exactly from freshly authorized Assets.
 
     This establishes Ontos catalog visibility, NOT UC SELECT, native content
-    access, or permission to execute/open the target as the actor. It never calls
-    a native asset metadata/content API under the SP. Confirmation must already
+    access, or permission to execute/open the target as the actor. An App name
+    is resolved to its immutable UUID with apps.get AFTER exact source proof;
+    returned metadata is not actor authorization and is not exposed. No other
+    native target metadata/content API is called under the SP. Confirmation must already
     have passed the real author's OBO preflight. The executor must reload source
     visibility/eligibility and compare source/config versions with the confirmed
     plan immediately before calling this function; cached/browser snapshots are
-    not authority.
+    not authority. Persist/hash confirmation target descriptors, then pass them
+    as expected_target_identities to refuse replacements before returning links.
 
     Each source must be a SourceSnapshot with ref.entity_type='asset', a stable
     ref/entity_id and version, and authoritative attributes: platform=databricks,
@@ -443,6 +484,8 @@ def validate_source_linked_job_targets(client, links, account_id, sources) -> li
                 raise
             except Exception:
                 _deny("target_scope_unavailable")
+        if kind == "app":
+            target = _canonical_app_id(client, target)
         descriptors.append(
             {
                 "category": link.category,
@@ -451,4 +494,5 @@ def validate_source_linked_job_targets(client, links, account_id, sources) -> li
                 "asset_id": target,
             }
         )
+    _compare_target_identities(descriptors, expected_target_identities)
     return descriptors

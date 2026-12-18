@@ -32,7 +32,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
+from sqlalchemy.sql import false, func
 
 from src.common.database import Base
 
@@ -172,6 +172,11 @@ class ComplianceTemplateValueDb(Base):
 
     filled_by = Column(String, nullable=True)
     filled_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    # True for a field default stored by reconcile_entity that no user has changed. Such a
+    # row doesn't count as a stored value: it doesn't lock the field's type, vocabulary or
+    # deletion, and it is dropped when the field's type changes or its value leaves the
+    # vocabulary.
+    is_default = Column(Boolean, nullable=False, default=False, server_default=false())
 
     field = relationship("ComplianceTemplateFieldDb", back_populates="values")
 

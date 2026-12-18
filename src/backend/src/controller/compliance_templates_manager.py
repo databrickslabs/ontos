@@ -329,10 +329,36 @@ class ComplianceTemplatesManager:
             except ValueTypeError as e:
                 raise ComplianceTemplateError(f"Default value error: {e}")
 
+        if "value_type" in changes or "possible_values" in changes:
+            self._drop_stale_defaults(
+                db, field=field,
+                value_type=changes.get("value_type", field.value_type),
+                vocabulary=changes.get("possible_values", field.possible_values),
+            )
+
         updated = compliance_templates_repo.update_field(db, field_id=field_id, update_data=changes)
         read = ComplianceFieldRead.model_validate(updated)
         db.commit()
         return read
+
+    @staticmethod
+    def _drop_stale_defaults(db: Session, *, field, value_type: str, vocabulary: list[str] | None) -> None:
+        """Delete the field's untouched default rows that the new type or vocabulary doesn't fit.
+
+        They don't lock the field (only users' values do), so a type change or a narrowed
+        vocabulary may leave them behind: a type change drops them all, a narrowed
+        vocabulary those holding a removed value. The next reconcile stores the new default.
+        """
+        type_changed = value_type != field.value_type
+        for row in compliance_templates_repo.list_default_values(db, field_id=field.id):
+            if not type_changed:
+                try:
+                    coerce_value(value_type, row.value, vocabulary)
+                    continue
+                except ValueTypeError:
+                    pass
+            db.delete(row)
+        db.flush()
 
     def delete_field(self, db: Session, *, field_id: UUID, template_id: UUID | None = None) -> None:
         """Delete a field. Guarded: cannot delete if stored values exist."""
@@ -563,6 +589,7 @@ class ComplianceTemplatesManager:
                 entity_id=entity_id,
                 value=coerced_value,
                 filled_by=user_email,
+                is_default=True,
             )
         db.flush()  # Flush but don't commit — caller commits
         logger.info(

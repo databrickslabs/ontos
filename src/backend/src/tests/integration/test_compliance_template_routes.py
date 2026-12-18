@@ -217,3 +217,124 @@ def test_update_field_answers_the_same_code(client, template):
 
     assert response.status_code == 400, response.text
     assert response.json()["detail"]["code"] == "compliance_field_vocabulary_required"
+
+
+# --- Defaults stored by reconcile are not user values ---------------------------------
+# Every product update runs reconcile_entity, which stores each field's default as a row.
+# Those rows must not lock the field (type change, vocabulary narrowing, delete) or the
+# template (delete): nobody entered them.
+
+PRODUCT_ID = "7d1c2a64-1f0e-4c55-9a3b-0c4d5e6f7a81"
+
+
+@pytest.fixture
+def defaulted(client, db_session):
+    """An active template whose fields have defaults, reconciled onto a product."""
+    from src.controller.compliance_templates_manager import compliance_templates_manager
+
+    from src.db_models.data_products import DataProductDb
+
+    db_session.connection().begin_nested()
+    db_session.add(DataProductDb(id=PRODUCT_ID, name="Defaults product", version="1.0.0", status="draft", draft_owner_id=ADMIN_EMAIL,
+                                 api_version="v1.0.0", kind="DataProduct"))
+    db_session.flush()
+    body = dict(NEW_TEMPLATE, name="Defaults", fields=[
+        _field(default_value="gold"),
+        _field(label="Level", key="level", reference_id="level", value_type="enum",
+               possible_values=["low", "high"], default_value="low"),
+    ])
+    created = client.post(TEMPLATE_URL, json=body)
+    assert created.status_code == 201, created.text
+    template = created.json()
+    assert client.post(f"{TEMPLATE_URL}/{template['id']}/activate").status_code == 200
+    compliance_templates_manager.reconcile_entity(
+        db_session, entity_type="data_product", entity_id=PRODUCT_ID, user_email="editor@example.com")
+    stored = client.get(f"{TEMPLATE_URL}/entities/data_product/{PRODUCT_ID}").json()["values"]
+    assert sorted(v["value"] for v in stored) == ["gold", "low"]  # the defaults are stored
+    return template
+
+
+def _fields_by_key(template):
+    return {f["key"]: f for f in template["fields"]}
+
+
+def _values(client):
+    stored = client.get(f"{TEMPLATE_URL}/entities/data_product/{PRODUCT_ID}").json()["values"]
+    return {v["reference_id"]: v["value"] for v in stored}
+
+
+def test_a_stored_default_does_not_block_a_type_change(client, defaulted):
+    tier = _fields_by_key(defaulted)["tier"]
+
+    response = client.put(f"{TEMPLATE_URL}/{defaulted['id']}/fields/{tier['id']}",
+                          json={"value_type": "numeric", "default_value": None})
+
+    assert response.status_code == 200, response.text
+    # The old-type default row is gone; the other field's is kept
+    assert _values(client) == {"level": "low"}
+
+
+def test_a_stored_default_does_not_block_narrowing_the_vocabulary(client, defaulted):
+    level = _fields_by_key(defaulted)["level"]
+
+    response = client.put(f"{TEMPLATE_URL}/{defaulted['id']}/fields/{level['id']}",
+                          json={"possible_values": ["high"], "default_value": "high"})
+
+    assert response.status_code == 200, response.text
+    # A default row holding the removed value is dropped, not left invalid
+    assert _values(client) == {"tier": "gold"}
+
+
+def test_a_stored_default_does_not_block_deleting_the_field_or_template(client, defaulted):
+    tier = _fields_by_key(defaulted)["tier"]
+
+    assert client.delete(f"{TEMPLATE_URL}/{defaulted['id']}/fields/{tier['id']}").status_code == 204
+    assert client.post(f"{TEMPLATE_URL}/{defaulted['id']}/deactivate").status_code == 200
+    assert client.delete(f"{TEMPLATE_URL}/{defaulted['id']}").status_code == 204
+
+
+def test_saving_the_untouched_default_keeps_it_a_default(client, defaulted):
+    fields = _fields_by_key(defaulted)
+    saved = client.put(f"{TEMPLATE_URL}/entities/data_product/{PRODUCT_ID}/values", json={"values": [
+        {"field_id": fields["tier"]["id"], "value": "gold"},
+        {"field_id": fields["level"]["id"], "value": "low"},
+    ]})
+    assert saved.status_code == 200, saved.text
+
+    response = client.put(f"{TEMPLATE_URL}/{defaulted['id']}/fields/{fields['tier']['id']}",
+                          json={"value_type": "numeric", "default_value": None})
+    assert response.status_code == 200, response.text
+
+
+def test_a_value_a_user_set_still_blocks_type_change_and_delete(client, defaulted):
+    fields = _fields_by_key(defaulted)
+    saved = client.put(f"{TEMPLATE_URL}/entities/data_product/{PRODUCT_ID}/values", json={"values": [
+        {"field_id": fields["tier"]["id"], "value": "silver"},
+        {"field_id": fields["level"]["id"], "value": "low"},
+    ]})
+    assert saved.status_code == 200, saved.text
+    tier_url = f"{TEMPLATE_URL}/{defaulted['id']}/fields/{fields['tier']['id']}"
+
+    assert client.put(tier_url, json={"value_type": "numeric", "default_value": None}).status_code == 409
+    assert client.delete(tier_url).status_code == 409
+    assert client.post(f"{TEMPLATE_URL}/{defaulted['id']}/deactivate").status_code == 200
+    assert client.delete(f"{TEMPLATE_URL}/{defaulted['id']}").status_code == 409
+    # The untouched default of the other field still doesn't block it
+    level_url = f"{TEMPLATE_URL}/{defaulted['id']}/fields/{fields['level']['id']}"
+    assert client.put(level_url, json={"possible_values": ["high"], "default_value": "high"}).status_code == 200
+
+
+def test_reconcile_on_a_product_with_a_user_value_leaves_it_alone(client, db_session, defaulted):
+    from src.controller.compliance_templates_manager import compliance_templates_manager
+
+    fields = _fields_by_key(defaulted)
+    client.put(f"{TEMPLATE_URL}/entities/data_product/{PRODUCT_ID}/values", json={"values": [
+        {"field_id": fields["tier"]["id"], "value": "silver"},
+    ]})
+    compliance_templates_manager.reconcile_entity(
+        db_session, entity_type="data_product", entity_id=PRODUCT_ID, user_email="editor@example.com")
+
+    # level's default is stored again (the save removed it); tier keeps the user's value
+    assert _values(client) == {"tier": "silver", "level": "low"}
+    level_url = f"{TEMPLATE_URL}/{defaulted['id']}/fields/{fields['level']['id']}"
+    assert client.delete(level_url).status_code == 204

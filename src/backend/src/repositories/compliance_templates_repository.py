@@ -167,17 +167,38 @@ class ComplianceTemplatesRepository:
             logger.info(f"Deleted compliance field '{field.label}' (id={field_id})")
 
     def count_template_values(self, db: Session, *, template_id: UUID) -> int:
-        """Count the stored values across all fields of a template."""
+        """Count the values users set across all fields of a template (not untouched defaults)."""
         return (
             db.query(ComplianceTemplateValueDb)
             .join(ComplianceTemplateFieldDb, ComplianceTemplateValueDb.field_id == ComplianceTemplateFieldDb.id)
-            .filter(ComplianceTemplateFieldDb.template_id == template_id)
+            .filter(
+                ComplianceTemplateFieldDb.template_id == template_id,
+                ComplianceTemplateValueDb.is_default.is_(False),
+            )
             .count()
         )
 
     def count_field_values(self, db: Session, *, field_id: UUID) -> int:
-        """Count how many entities have stored values for this field."""
-        return db.query(ComplianceTemplateValueDb).filter(ComplianceTemplateValueDb.field_id == field_id).count()
+        """Count how many entities have a value a user set for this field (not an untouched default)."""
+        return (
+            db.query(ComplianceTemplateValueDb)
+            .filter(
+                ComplianceTemplateValueDb.field_id == field_id,
+                ComplianceTemplateValueDb.is_default.is_(False),
+            )
+            .count()
+        )
+
+    def list_default_values(self, db: Session, *, field_id: UUID) -> list[ComplianceTemplateValueDb]:
+        """The field's untouched default rows (stored by reconcile_entity)."""
+        return (
+            db.query(ComplianceTemplateValueDb)
+            .filter(
+                ComplianceTemplateValueDb.field_id == field_id,
+                ComplianceTemplateValueDb.is_default.is_(True),
+            )
+            .all()
+        )
 
     def reorder_fields(self, db: Session, *, template_id: UUID, order_map: list[dict]) -> list[ComplianceTemplateFieldDb]:
         """Bulk reorder fields and groups: order_map = [{id, group_title, group_order, field_order}, ...].
@@ -235,11 +256,12 @@ class ComplianceTemplatesRepository:
         entity_id: str,
         value: object,
         filled_by: str | None,
+        is_default: bool = False,
     ) -> ComplianceTemplateValueDb:
         """Insert a new value row for a field/entity. Does NOT upsert; assumes row doesn't exist.
 
-        Used by the reconciler to materialize defaults. Caller is responsible for
-        verifying the row doesn't already exist.
+        Used by the reconciler to materialize defaults (``is_default=True``). Caller is
+        responsible for verifying the row doesn't already exist.
         """
         row = ComplianceTemplateValueDb(
             field_id=field_id,
@@ -247,6 +269,7 @@ class ComplianceTemplatesRepository:
             entity_id=entity_id,
             value=value,
             filled_by=filled_by,
+            is_default=is_default,
         )
         db.add(row)
         db.flush()
@@ -282,7 +305,9 @@ class ComplianceTemplatesRepository:
         written; unknown field ids in the payload are ignored. A ``None`` value
         is unset, the same as an omitted field: its row is removed, so an empty
         field neither counts as a stored value (which locks the field's type and
-        deletion) nor hides its default. This is the materialization event.
+        deletion) nor hides its default. A stored default (``is_default``) sent back
+        unchanged stays a default; any other write is the user's value. This is the
+        materialization event.
         Mirrors ``set_tags_for_entity``.
         """
         current = (
@@ -303,8 +328,12 @@ class ComplianceTemplatesRepository:
             written_field_ids.add(field_id)
             existing = current_by_field.get(field_id)
             if existing:
+                if existing.is_default and existing.value == value:
+                    # The stored default sent back unchanged: still nobody's value
+                    continue
                 existing.value = value
                 existing.filled_by = filled_by
+                existing.is_default = False
                 db.add(existing)
             else:
                 db.add(

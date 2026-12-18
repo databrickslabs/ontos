@@ -387,3 +387,85 @@ def test_retries_cannot_change_request_id_caller_scope(context):
     c.client.current_user.me.return_value = SimpleNamespace(id='different-job-principal')
     assert run(c)['error_code'] == 'writer_identity_changed'
     assert c.remote.create_page.call_count == 1
+
+
+
+def checkpoint_first_link_then_fail_second(c):
+    from src.models.knowledge_publications import PublicationLink
+    config = c.config.model_copy(update={'links': [
+        PublicationLink(category='RELATED_ASSETS', target_type='external_url',
+                        target='https://example.org/' + suffix, asset_scope_id=ACCOUNT)
+        for suffix in ('a', 'b')
+    ]})
+    plan = compose(config, c.snapshots)
+    c.rev.config = config.model_dump(mode='json')
+    c.rev.plan = plan
+    c.rev.plan_hash = c.rev.confirmed_hash = plan['plan_hash']
+    c.db.commit()
+    first = dict(name=PAGE + '/asset-link-categories/RELATED_ASSETS/asset-links/' + str(uuid4()),
+                 asset_type='ASSET_TYPE_EXTERNAL_URL', asset_scope_id=ACCOUNT,
+                 asset_id='https://example.org/a', create_time='2026-12-18T10:00:00Z')
+    def create_link(parent, target, *, checkpoint):
+        if target['asset_id'].endswith('/b'):
+            raise RuntimeError('second link failed')
+        checkpoint({'operation': 'create_link', 'link': first, 'ownership': 'unknown'})
+        return first
+    c.remote.create_link.side_effect = create_link
+    assert run(c)['status'] == 'partial'
+    assert len(c.rev.checkpoint['links']) == 1
+    assert c.remote.create_link.call_count == 2
+    return first
+
+
+def test_retry_observes_checkpointed_link_deleted_after_partial(context):
+    from databricks.sdk.errors import NotFound
+    c = context
+    first = checkpoint_first_link_then_fail_second(c)
+    # The second link can now succeed. A blind checkpoint skip would report
+    # success despite the first link having been deleted by another writer.
+    second = dict(first, name=first['name'].rsplit('/', 1)[0] + '/' + str(uuid4()),
+                  asset_id='https://example.org/b')
+    def create_second(parent, target, *, checkpoint):
+        checkpoint({'operation': 'create_link', 'link': second, 'ownership': 'unknown'})
+        return second
+    c.remote.create_link.side_effect = create_second
+    c.remote.get_link.side_effect = NotFound('missing or target unresolved')
+    result = run(c)
+    assert result['status'] == 'partial'
+    assert result['error_code'] == 'checkpointed_link_unavailable'
+    c.remote.get_link.assert_called_once_with(first['name'])
+    assert c.remote.create_link.call_count == 2
+    assert 'direct' not in c.rev.checkpoint.get('modes', {})
+
+
+@pytest.mark.parametrize('field,value', [
+    ('name', PAGE + '/asset-link-categories/SOURCE/asset-links/' + str(uuid4())),
+    ('asset_type', 'ASSET_TYPE_ACCOUNT_PAGE'), ('asset_scope_id', 'other-account'),
+    ('asset_id', 'https://example.org/externally-changed'),
+    ('create_time', '2026-12-19T10:00:00Z'),
+])
+def test_retry_refuses_changed_checkpointed_link_identity(context, field, value):
+    c = context
+    first = checkpoint_first_link_then_fail_second(c)
+    c.remote.get_link.return_value = dict(first, **{field: value})
+    result = run(c)
+    assert result['status'] == 'partial'
+    assert result['error_code'] == 'checkpointed_link_identity_mismatch'
+    assert c.remote.create_link.call_count == 2
+
+
+def test_retry_can_succeed_when_checkpointed_and_new_links_are_observed(context):
+    c = context
+    first = checkpoint_first_link_then_fail_second(c)
+    c.remote.get_link.return_value = first
+    second = dict(first, name=first['name'].rsplit('/', 1)[0] + '/' + str(uuid4()),
+                  asset_id='https://example.org/b')
+    def create_second(parent, target, *, checkpoint):
+        assert target['asset_id'] == second['asset_id']
+        checkpoint({'operation': 'create_link', 'link': second, 'ownership': 'unknown'})
+        return second
+    c.remote.create_link.side_effect = create_second
+    assert run(c)['status'] == 'succeeded'
+    c.remote.get_link.assert_called_once_with(first['name'])
+    assert c.remote.create_link.call_count == 3
+    assert len(c.rev.checkpoint['links']) == 2

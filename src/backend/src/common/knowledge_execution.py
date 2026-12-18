@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from weakref import WeakValueDictionary
 
 from sqlalchemy import text
+from databricks.sdk.errors import NotFound
 from starlette.requests import Request
 
 from src.common.config import get_settings
@@ -464,8 +465,26 @@ def execute_queued(db, publication_id, client):
             for category, target in links:
                 row, revision = current()
                 _validate(db, row, revision, client)
-                link_key = canonical_hash({"category": category, **target})
-                if link_key in (revision.checkpoint or {}).get("links", {}):
+                link_key = canonical_hash({'category': category, **target})
+                saved = (revision.checkpoint or {}).get('links', {}).get(link_key)
+                if saved is not None:
+                    persisted = saved.get('link', {})
+                    name = persisted.get('name')
+                    parent = row.remote_name + '/asset-link-categories/' + category
+                    if (not isinstance(name, str) or not name.startswith(parent + '/asset-links/')
+                            or any(persisted.get(field) != value for field, value in target.items())):
+                        raise ExecutionRefused('checkpointed_link_identity_mismatch')
+                    try:
+                        observed_link = remote.get_link(name)
+                    except NotFound as exc:
+                        # NOT_FOUND can also mean an unresolved target, so neither
+                        # success nor ownership-safe recreation can be inferred.
+                        raise ExecutionRefused('checkpointed_link_unavailable') from exc
+                    if (observed_link.get('name') != name
+                            or any(observed_link.get(field) != value for field, value in target.items())
+                            or (persisted.get('create_time') is not None
+                                and observed_link.get('create_time') != persisted['create_time'])):
+                        raise ExecutionRefused('checkpointed_link_identity_mismatch')
                     continue
                 remote_started = True
                 remote.create_link(

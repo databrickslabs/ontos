@@ -5,6 +5,7 @@ uses the existing workflow OAuth/DB helpers and never runs schema migrations.
 """
 
 import argparse
+import asyncio
 import json
 import shutil
 import sys
@@ -117,6 +118,41 @@ def execute_batch(db: Any, selected_ids: list[str], client: Any) -> dict:
     }
 
 
+def _execute_job(args, selected_ids, import_path):
+    """Own client, engine, connections and Session in one synchronous thread."""
+    from databricks.sdk import WorkspaceClient
+    from sqlalchemy.orm import sessionmaker
+
+    from src.workflows.compliance_checks.compliance_checks import (
+        _alembic_script_location,
+        _initialize_application_config,
+        check_schema_revision,
+        create_engine_from_params,
+    )
+
+    client = WorkspaceClient(product=args.product_name, product_version=args.product_version)
+    _initialize_application_config(client)
+    engine = create_engine_from_params(
+        ws_client=client,
+        host=args.postgres_host,
+        db=args.postgres_db,
+        port=args.postgres_port,
+        schema=args.postgres_schema,
+        instance_name=args.lakebase_instance_name,
+    )
+    try:
+        check_schema_revision(engine, _alembic_script_location(import_path))
+        with sessionmaker(bind=engine, autocommit=False, autoflush=False)() as db:
+            # The manager owns commits, including checkpoints and refusal state.
+            result = execute_batch(db, selected_ids, client)
+            if result["status"] != "completed":
+                raise RuntimeError(
+                    "Publication delivery did not complete; inspect durable per-item progress"
+                )
+    finally:
+        engine.dispose()
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publication_id", default="")
@@ -145,38 +181,20 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(str(exc))
     import_path = _backend_path(args.backend_source_path)
 
-    from databricks.sdk import WorkspaceClient
-    from sqlalchemy.orm import sessionmaker
-
-    from src.workflows.compliance_checks.compliance_checks import (
-        _alembic_script_location,
-        _initialize_application_config,
-        check_schema_revision,
-        create_engine_from_params,
-    )
-
-    client = WorkspaceClient(product=args.product_name, product_version=args.product_version)
-    _initialize_application_config(client)
-    engine = create_engine_from_params(
-        ws_client=client,
-        host=args.postgres_host,
-        db=args.postgres_db,
-        port=args.postgres_port,
-        schema=args.postgres_schema,
-        instance_name=args.lakebase_instance_name,
-    )
     try:
-        check_schema_revision(engine, _alembic_script_location(import_path))
-        with sessionmaker(bind=engine, autocommit=False, autoflush=False)() as db:
-            # execute_queued owns transaction/checkpoint commits. An outer commit
-            # here could hide a manager persistence failure after a remote write.
-            result = execute_batch(db, selected_ids, client)
-            if result["status"] != "completed":
-                raise RuntimeError(
-                    "Publication delivery did not complete; inspect durable per-item progress"
-                )
-    finally:
-        engine.dispose()
+        asyncio.get_running_loop()
+    except RuntimeError:
+        _execute_job(args, selected_ids, import_path)
+        return
+
+    # Serverless task hosts may own a running notebook event loop. Move the
+    # entire synchronous lifecycle, not an existing thread-bound Session.
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+
+    context = copy_context()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="knowledge-publisher") as pool:
+        pool.submit(context.run, _execute_job, args, selected_ids, import_path).result()
 
 
 if __name__ == "__main__":

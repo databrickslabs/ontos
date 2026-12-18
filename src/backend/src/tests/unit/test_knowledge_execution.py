@@ -929,3 +929,23 @@ def test_job_explicit_secondary_email_never_becomes_primary(flags):
     user.emails = [SimpleNamespace(value="shared@example.invalid", primary=flag) for flag in flags]
     with pytest.raises(ActorIdentityError):
         resolve_actor(actor_directory([user]), "shared@example.invalid")
+
+
+def test_failure_diagnostics_record_stage_class_frames_without_exception_message(
+    context, monkeypatch, caplog
+):
+    c = context
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("private transport diagnostic")
+
+    monkeypatch.setattr(execution, "_live_plan", fail)
+    result = run(c)
+    assert result["error_code"] == "publication_execution_failed"
+    details = c.db.query(Event).filter_by(action="execution_failed").one().details
+    assert details["stage"] == "validation"
+    assert details["exception_class"] == "RuntimeError"
+    assert any(frame.endswith(":fail") for frame in details["failure_frames"])
+    assert "RuntimeError" in caplog.text
+    assert "private transport diagnostic" not in caplog.text
+    assert "private transport diagnostic" not in str(details)

@@ -1,14 +1,17 @@
 """Durable job execution; confirmation and live authorization precede remote writes.
 
-The job identity performs transport, while an exact active SCIM user reconstructed
-from the server-confirmed actor supplies current Ontos/source authorization. No
-browser payload, token or persisted permission boolean is accepted as authority.
+The configured service identity performs transport. A confirmed requester receipt
+and current manager bindings, direct Ontos roles and source policy authorize its
+actions. Browser identity payloads, tokens and saved group grants confer no job
+authority; platform deactivation alone does not revoke this explicit service mode.
 """
 
 import asyncio
 import hashlib
 import json
+import re
 import threading
+import traceback
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -23,12 +26,14 @@ from src.common.config import get_settings
 from src.common.knowledge_composer import canonical_hash
 from src.common.knowledge_policy import PublicationPolicy
 from src.common.knowledge_remote import KnowledgeRemote
+from src.common.logging import get_logger
 from src.models.knowledge_publications import PublicationConfig
 from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
 
 _mutexes = WeakValueDictionary()
 _mutex_guard = threading.Lock()
 MAX_ATTEMPTS = 3
+logger = get_logger(__name__)
 
 
 class ExecutionRefused(ValueError):
@@ -588,6 +593,7 @@ def execute_queued(db, publication_id, client):
 
         remote = KnowledgeRemote(client, authorize=authorize_remote)
         remote_started = False
+        stage = "validation"
         try:
             row, revision = current()
             config = _validate(db, row, revision, client)
@@ -596,6 +602,7 @@ def execute_queued(db, publication_id, client):
             direct = "direct" in config.delivery_modes
             links = []
             if direct:
+                stage = "target_validation"
                 fresh_links = _authorized_job_links(
                     db,
                     client,
@@ -692,12 +699,14 @@ def execute_queued(db, publication_id, client):
                 db.commit()
 
             if not direct:
+                stage = "artifact_delivery"
                 row, revision = current()
                 _deliver_artifacts(db, row, revision, config, client)
                 db.commit()
                 return _record(row, revision)
             # request_id is account+caller scoped: changing the job principal
             # on a retry could otherwise create a duplicate Page.
+            stage = "writer_verification"
             writer = _writer_identity(db, client, revision)
             progress = deepcopy(revision.checkpoint or {})
             if progress.get("writer") not in (None, writer):
@@ -710,6 +719,7 @@ def execute_queued(db, publication_id, client):
             row, revision = current()
             update = revision.plan.get("remote_update")
             if update is not None:
+                stage = "page_update"
                 _validate(db, row, revision, client)
                 recovery = (revision.checkpoint or {}).get("update", {})
                 if recovery.get("aborted"):
@@ -748,16 +758,19 @@ def execute_queued(db, publication_id, client):
                 row, revision = current()
             else:
                 if not row.remote_name:
+                    stage = "page_create"
                     remote_started = True
                     remote.create_page(
                         revision.plan["page"], revision.request_id, checkpoint=checkpoint
                     )
                 row, revision = current()
                 # Create retries never overwrite a changed remote Page.
+                stage = "page_observation"
                 observed = remote.get_page(row.remote_name)
             if any(observed.get(key) != value for key, value in revision.plan["page"].items()):
                 raise ExecutionRefused("remote_content_unverified")
             for category, target in links:
+                stage = "link_delivery"
                 row, revision = current()
                 _validate(db, row, revision, client)
                 link_key = canonical_hash({"category": category, **target})
@@ -795,6 +808,7 @@ def execute_queued(db, publication_id, client):
                     checkpoint=checkpoint,
                 )
             row, revision = current()
+            stage = "delivery_completion"
             from src.common.knowledge_updates import merge_owned_baseline, owned_baseline
 
             row.baseline = merge_owned_baseline(
@@ -845,12 +859,30 @@ def execute_queued(db, publication_id, client):
                 )
             row.status = revision.status = "partial" if has_remote else "failed"
             revision.error_code = getattr(exc, "code", None) or "publication_execution_failed"
+            exception_class = type(exc).__name__
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", exception_class) is None:
+                exception_class = "Exception"
+            frames = [
+                f"{Path(frame.f_code.co_filename).name}:{line}:{frame.f_code.co_name}"
+                for frame, line in traceback.walk_tb(exc.__traceback__)
+            ][-4:]
+            # No exception text, source values, credentials or chained SDK response.
+            logger.error(
+                "Knowledge execution failed publication=%s stage=%s exception_class=%s frames=%s",
+                row.id,
+                stage,
+                exception_class,
+                frames,
+            )
             repo.event(
                 db,
                 row,
                 "execution_failed",
                 revision.confirmed_by or row.created_by,
                 code=revision.error_code,
+                stage=stage,
+                exception_class=exception_class,
+                failure_frames=frames,
                 remote_outcome=(
                     "not_written"
                     if (revision.checkpoint or {}).get("update", {}).get("aborted")

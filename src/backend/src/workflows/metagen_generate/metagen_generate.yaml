@@ -45,6 +45,10 @@ parameters:
 
 timeout_seconds: 7200
 max_concurrent_runs: 3
+# A run past the limit waits in the job queue instead of being SKIPPED (which
+# would fail its Generation Run)
+queue:
+  enabled: true
 
 tags:
   environment: "production"

@@ -61,7 +61,7 @@ Stewards start a **Generation Run** over a selection of UC catalogs, schemas or 
 - `metagen_suggestions`: run, kind, object type, FQN, column, base/proposed/edited text, status (`pending | accepted | rejected | applied | conflict | not_applicable | superseded`), review back-pointers, applied by/at, before/after.
 
 **Permissions** — new feature `metadata-generation` (BUILD group):
-- Read-only: view runs.
+- Read-only: view their own runs and those runs' suggestions (v1.2; a feature admin sees every run). Showing other users' runs, with each viewer's suggestions filtered by their own UC access, is planned for v1.3.
 - Read/Write: start runs and submit for review.
 - Admin: settings, force-apply, delete any run.
 

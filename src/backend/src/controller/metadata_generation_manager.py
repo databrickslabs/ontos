@@ -11,6 +11,7 @@ and by the JobsManager background poller (see ``handle_job_terminated``).
 See docs/decisions/metadata-generation-execution.md.
 """
 
+import json
 import threading
 import time
 from uuid import uuid4
@@ -395,7 +396,6 @@ class MetadataGenerationManager:
         table_names = selection_to_table_names(selection)
         if not self._jobs:
             raise JobsUnavailableError("Background jobs aren't available: the app has no workspace connection.")
-        self._check_no_overlapping_run(db, active, table_names, user_id=user_id)
 
         from src.repositories.workflow_installations_repository import workflow_installation_repo
         installation = workflow_installation_repo.get_by_workflow_id(db=db, workflow_id=WORKFLOW_ID)
@@ -405,12 +405,20 @@ class MetadataGenerationManager:
                 "Ask an administrator to enable it under Settings > Jobs."
             )
 
+        # The caller's UC access is checked first, so a refusal over another run
+        # never tells them about an object they can't read
         readable = readable_tables(user_workspace_client, selection, limit=MAX_TABLES_PER_RUN)
         if not readable:
             raise NoReadableTablesError("The selection holds no table you can read in Unity Catalog.")
-        job_table_names = ",".join(readable)
+        # A JSON array of catalog.schema.table names: UC names may hold commas, so a
+        # joined string could be split into other (1- or 2-part) names by the job
+        job_table_names = json.dumps(readable, separators=(",", ":"))
         if len(job_table_names) > MAX_TABLE_NAMES_CHARS:
-            raise SelectionTooLargeError("The selection names too many tables for one run. Pick fewer schemas or tables.")
+            raise SelectionTooLargeError(
+                "The selection names too many tables for one run. Pick fewer schemas or tables.",
+                limit=MAX_TABLE_NAMES_CHARS,
+            )
+        self._check_no_overlapping_run(db, active, table_names, user_id=user_id)
 
         model = request.model or self._settings.LLM_ENDPOINT or DEFAULT_MODEL
         options = {
@@ -601,6 +609,7 @@ class MetadataGenerationManager:
         cancelled with its suggestions in place.
         """
         self._check_cancellable(run)
+        self._check_not_generated(run)
         if run.job_run_id and self._jobs:
             try:
                 self._jobs.cancel_run(int(run.job_run_id))
@@ -640,6 +649,23 @@ class MetadataGenerationManager:
         if cancelled != 1:
             self._check_cancellable(run)
         return run
+
+    def _check_not_generated(self, run: MetadataGenerationRunDb) -> None:
+        """Refuse to cancel a run whose job already succeeded, before any Jobs API cancel.
+
+        The Jobs API may accept a cancel of a finished job, and the run would then be
+        marked cancelled with its generated descriptions discarded. A run with a
+        failed ingest attempt (``ingest_attempts > 0``) is past its job too.
+        """
+        if (run.ingest_attempts or 0) > 0:
+            raise RunIngestingError("The job has finished and its results are being loaded")
+        status = self._job_status(run)
+        if (
+            status
+            and status.get("life_cycle_state") in _TERMINAL_LIFE_CYCLE_STATES
+            and status.get("result_state") == "SUCCESS"
+        ):
+            raise RunIngestingError("The job has finished and its results are being loaded")
 
     @staticmethod
     def _check_cancellable(run: MetadataGenerationRunDb) -> None:

@@ -35,9 +35,10 @@
   },
   "batch": {
     "label": "Revisão em lote",
-    "selected": "{{count}} selecionados",
     "selectAll": "Selecionar todos",
-    "select": "Selecionar {{a}} e {{b}}"
+    "select": "Selecionar {{a}} e {{b}}",
+    "selected_one": "{{count}} selecionado",
+    "selected_other": "{{count}} selecionados"
   },
   "column": {
     "verdict": "Veredito",
@@ -49,26 +50,31 @@
   "toggleDetails": "Mostrar detalhes",
   "paging": "{{from}}-{{to}} de {{total}}",
   "toast": {
-    "runDone": "Detecção concluída: {{count}} novos candidatos",
     "runFailed": "A detecção falhou",
-    "decided": "{{count}} decididos",
-    "failed": "{{count}} não puderam ser decididos"
+    "runDone_one": "Detecção concluída: {{count}} novo candidato",
+    "runDone_other": "Detecção concluída: {{count}} novos candidatos",
+    "decided_one": "{{count}} decidido",
+    "decided_other": "{{count}} decididos",
+    "failed_one": "{{count}} não pôde ser decidido",
+    "failed_other": "{{count}} não puderam ser decididos"
   },
   "dialog": {
     "reasonRequired": "Motivo (obrigatório)",
     "reasonOptional": "Motivo (opcional)",
     "mark_distinct": {
-      "title": "Marcar {{count}} como distintos",
       "description": "Eles ficam fora da lista até que uma definição mude.",
       "confirm": "Marcar como distinto",
       "reasonCode": "Por que são distintos?",
-      "reasonPlaceholder": "Escolha um motivo"
+      "reasonPlaceholder": "Escolha um motivo",
+      "title_one": "Marcar {{count}} como distinto",
+      "title_other": "Marcar {{count}} como distintos"
     },
     "link_concept": {
-      "title": "Vincular {{count}} a um conceito",
       "description": "As duas medidas de cada par são vinculadas ao conceito canônico.",
       "confirm": "Vincular",
-      "iri": "IRI do conceito canônico"
+      "iri": "IRI do conceito canônico",
+      "title_one": "Vincular {{count}} a um conceito",
+      "title_other": "Vincular {{count}} a um conceito"
     },
     "deprecate": {
       "title": "Descontinuar uma duplicata",

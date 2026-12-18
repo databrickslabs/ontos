@@ -120,7 +120,9 @@ export default function ConceptsLayout() {
         {/* Primary section switch — horizontal tab strip (Define / Explore /
             Enrich), with the Simple/Advanced switch aligned on the same row and
             a bottom boundary separating the nav from the view below. */}
-        <div className="flex items-center justify-between gap-4 border-b pb-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-4 border-b pb-3"
+        >
         <div
           role="tablist"
           aria-label={t('concepts:sections.label', 'Concept sections')}

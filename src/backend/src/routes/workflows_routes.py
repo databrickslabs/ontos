@@ -259,8 +259,8 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     # maturity_evaluator; table, view and metric view assets fire as their UC type
     "on_maturity_change": ["data_contract", "data_product", "table", "view", "metric_view"],
     # Validation gates
-    "before_create": ["catalog", "schema", "table"],
-    "before_update": ["data_contract"],
+    "before_create": ["catalog", "schema", "table", "knowledge_publication"],
+    "before_update": ["data_contract", "knowledge_publication"],
     "before_status_change": ["data_contract", "data_product"],
     "before_publish": ["data_contract", "data_product"],
     # Request flow — process side

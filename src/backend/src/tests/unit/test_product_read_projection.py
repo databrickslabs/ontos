@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from src.controller.data_products_manager import DataProductsManager
 from src.controller.lifecycle_service import lifecycle_service
-from src.db_models.data_products import DataProductDb, DescriptionDb, CustomPropertyDb
+from src.db_models.data_products import CustomPropertyDb, DataProductDb, DescriptionDb
 from src.repositories.data_products_repository import data_product_repo
 
 
@@ -65,5 +65,56 @@ def test_custom_default_group_uses_original_row_session(db_session):
         assert expected["status_category"] == "active"
         lifecycle_service.invalidate()
         assert render(DataProductsManager(db_session), row, True) == expected
+        snapshot, = data_product_repo.get_multi(db_session, is_admin=True, read_projection=True)
+        lifecycle_service.invalidate()
+        assert render(DataProductsManager(db_session), snapshot, True) == expected
     finally:
         lifecycle_service.invalidate()
+
+
+def test_parent_snapshot_matches_complete_response(db_session):
+    from src.common.read_projection import ReadProjection
+    from src.controller.lifecycle_service import row_session
+    row = product(db_session)
+    manager = DataProductsManager(db_session)
+    expected = render(manager, row, False)
+    snapshot, = data_product_repo.get_multi(db_session, is_admin=True, read_projection=True)
+    assert isinstance(snapshot, ReadProjection)
+    assert row_session(snapshot) is db_session
+    assert "_read_session" not in vars(snapshot)
+    assert "__table__" not in vars(snapshot)
+    assert render(manager, snapshot, True) == expected
+    assert data_product_repo.get_multi(db_session, read_projection=True) == []
+    assert not isinstance(data_product_repo.get_multi(
+        db_session, is_admin=True, limit=1, read_projection=True)[0], ReadProjection)
+
+
+def test_snapshot_preserves_nested_relationships_and_ownership(db_session):
+    from src.db_models.data_products import (
+        AuthoritativeDefinitionDb,
+        DataProductTeamDb,
+        DataProductTeamMemberDb,
+        InputContractDb,
+        OutputPortDb,
+        SBOMDb,
+        SupportDb,
+    )
+    row = product(db_session)
+    row.draft_owner_id = "reader@example.com"
+    port = OutputPortDb(name="metrics", version="1.0", contract_id="contract")
+    port.sbom = [SBOMDb(type="external", url="https://example.org/sbom")]
+    port.input_contracts = [InputContractDb(contract_id="input", contract_version="1.0")]
+    row.output_ports = [port]
+    row.team = DataProductTeamDb(name="Platform", members=[
+        DataProductTeamMemberDb(username="reader@example.com", role="owner")])
+    row.authoritative_definitions = [AuthoritativeDefinitionDb(
+        type="business", url="https://example.org/definition")]
+    row.support_channels = [SupportDb(channel="email", url="mailto:support@example.org")]
+    db_session.flush()
+    manager = DataProductsManager(db_session)
+    expected = render(manager, row, False)
+    snapshot, = data_product_repo.get_multi(
+        db_session, caller_email="reader@example.com", read_projection=True)
+    assert render(manager, snapshot, True) == expected
+    assert data_product_repo.get_multi(
+        db_session, caller_email="outsider@example.com", read_projection=True) == []

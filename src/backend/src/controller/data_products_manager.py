@@ -16,6 +16,7 @@ from pathlib import Path
 
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
+from src.common.read_projection import ReadProjection
 from src.common.api_errors import CodedValueError, VersioningRequiredError
 from src.common.notification_i18n import notification_i18n_data
 from src.common.product_read_rule import caller_identities, owns_draft
@@ -784,6 +785,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 caller_team_ids=caller_team_ids,
                 caller_project_ids=caller_project_ids,
                 caller_username=caller_username,
+                read_projection=True,
             )
 
             # Role-aware visibility collapse (PRD #442). Elevation for
@@ -4127,7 +4129,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         """
         try:
             validation_source = db_obj
-            if prefer_loaded_values:
+            if isinstance(db_obj, ReadProjection):
+                validation_source = vars(db_obj)
+            elif prefer_loaded_values:
                 state = sa_inspect(db_obj, raiseerr=False)
                 # Never turn an expired/unloaded ORM value into an API default.
                 if state is not None and not state.unloaded.intersection(_PRODUCT_API_INPUT_NAMES):

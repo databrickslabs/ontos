@@ -12,6 +12,7 @@ import pytest
 from src.common.features import FeatureAccessLevel
 from src.db_models.knowledge_publications import KnowledgePublicationDb, KnowledgePublicationEventDb
 from src.db_models.settings import AppRoleDb
+from src.db_models.workflow_configurations import WorkflowConfigurationDb
 from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
 from src.tests.integration.test_knowledge_workflow_acceptance import (
     BASE,
@@ -200,7 +201,25 @@ def test_retry_keeps_original_run_on_current_guard_refusal(wedged, failure):
         ctx.db.commit()
         ctx.user.groups = []
     elif failure == "wrong_owner":
-        ctx.user.email = "another-owner@example.org"
+        # An independently authenticated, bound direct publisher still cannot
+        # retry another owner's record. A mismatched email/Me would only test
+        # the earlier authenticated-requester guard.
+        other = "another-owner@example.org"
+        ctx.user.email = ctx.user.username = other
+        principal = ctx.obo.current_user.me.return_value
+        principal.id = "999"
+        principal.user_name = other
+        principal.emails[0].value = other
+        policy = (
+            ctx.db.query(WorkflowConfigurationDb).filter_by(workflow_id="knowledge_page_sync").one()
+        )
+        config = json.loads(policy.configuration)
+        config["knowledge_sync_managers"].append(
+            {"subject_id": "999", "user_name": other, "email": other}
+        )
+        policy.configuration = json.dumps(config)
+        ctx.service_role.assigned_users = json.dumps([ctx.owner.email, other])
+        ctx.db.commit()
     elif failure == "browser_run_id":
         payload["run_id"] = "249"
     response = retry(ctx, **payload)

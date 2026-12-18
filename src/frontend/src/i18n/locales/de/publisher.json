@@ -214,5 +214,12 @@
   "adoptionExecutionNotice": "Quellinterne Übernahme wendet jede geprüfte Entitätsänderung einzeln mit normalen Berechtigungen und optionaler Übernahmerichtlinie an. Sie gelangt nie in den externen Seitenjob oder Batch.",
   "missingManualTask": "Die dauerhafte Aufgaben-ID fehlt. Status aktualisieren; ohne serverseitige Aufgabe ist keine Bestätigung möglich.",
   "saveRevisions": "Geprüfte Revisionen speichern",
-  "existingScope": "Für eine bestehende Seite eine kombinierte Gruppe beibehalten. Mehrere bestehende Veröffentlichungen einzeln im Status bearbeiten."
+  "existingScope": "Für eine bestehende Seite eine kombinierte Gruppe beibehalten. Mehrere bestehende Veröffentlichungen einzeln im Status bearbeiten.",
+  "template": "Veröffentlichungsvorlage",
+  "noTemplate": "Keine benannte Vorlage",
+  "templateHelp": "Zuerst gelten Arbeitsbereichsstandards, dann die Vorlage, dann Ihre Anpassungen. Bestehende Anpassungen bleiben beim Vorlagenwechsel erhalten.",
+  "templatesUnavailable": "Der Server hat keine verfügbaren Vorlagen geliefert.",
+  "templateUnavailable": "Vorlage {{id}} ist nicht verfügbar. Wählen oder entfernen Sie die Vorlage vor der Vorschau.",
+  "overrideBodySections": "Textabschnitte der Vorlage überschreiben",
+  "bodySectionsHelp": "Nicht aktivieren, um Vorlagenabschnitte zu übernehmen. Ohne Abschnitte aktivieren, um sie wegzulassen. Hinzugefügte Abschnitte überschreiben die Vorlage."
 }

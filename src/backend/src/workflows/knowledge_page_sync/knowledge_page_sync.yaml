@@ -77,6 +77,16 @@ parameters:
   knowledge_allowed_domains: '[]'
   knowledge_allow_nonatomic_updates: 'false'
 configurable_parameters:
+- name: knowledge_default_fields
+  type: string
+  description: 'Workspace field rules as a JSON object keyed by native Page field (for example {"display_name":{"source":"asset.name"}}). Administrator policy is read from the saved configuration, never run parameters.'
+  required: false
+  default: '{}'
+- name: knowledge_templates
+  type: string
+  description: 'Named recipes as a JSON object keyed by template ID. Each recipe accepts fields and optional body_sections (for example {"asset_overview":{"fields":{"description":{"source":"asset.description"}}}}). Use only literal text and {value} formatting.'
+  required: false
+  default: '{}'
 - name: knowledge_enabled
   type: boolean
   description: Enable Knowledge publication for the configured destination

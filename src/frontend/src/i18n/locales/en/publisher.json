@@ -214,5 +214,12 @@
   "adoptionExecutionNotice": "Source-local adoption applies each reviewed named entity update independently through its normal authorization and optional adoption policy. It never enters the remote Page job or a remote batch.",
   "missingManualTask": "The durable manual task ID is unavailable. Refresh status; no acknowledgment can be submitted without the server-provided task.",
   "saveRevisions": "Save reviewed revisions",
-  "existingScope": "To edit an existing Page, keep one combined group. Edit multiple existing publications individually from status."
+  "existingScope": "To edit an existing Page, keep one combined group. Edit multiple existing publications individually from status.",
+  "template": "Publication template",
+  "noTemplate": "No named template",
+  "templateHelp": "Workspace defaults apply first, then the template, then your publication overrides. Existing overrides are kept when you change templates.",
+  "templatesUnavailable": "The server has not supplied available templates.",
+  "templateUnavailable": "Template {{id}} is unavailable. Choose an available template or remove it before previewing.",
+  "overrideBodySections": "Override template body sections",
+  "bodySectionsHelp": "Leave unchecked to inherit template sections. Check with no sections to omit them. Adding a section creates a publication override."
 }

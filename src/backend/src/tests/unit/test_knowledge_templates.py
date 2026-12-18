@@ -198,3 +198,56 @@ def test_explicit_sections_supersede_lower_layer_body_rule():
     db = database(knowledge_default_fields={"body": {"value": "Default body"}})
     cfg = config(body_sections=[])
     assert "body" not in compile_configuration(db, cfg).fields
+
+
+def test_json_text_settings_from_generic_workflow_editor_match_object_policy():
+    fields = {"display_name": {"source": "asset.name"}}
+    recipes = {"overview": {"fields": {"description": {"source": "asset.description"}}}}
+    cfg = config(template_id="overview")
+    text = database(knowledge_default_fields=json.dumps(fields), knowledge_templates=json.dumps(recipes))
+    objects = database(knowledge_default_fields=fields, knowledge_templates=recipes)
+    assert compose_configuration(text, cfg, [snapshot(cfg)]) == compose_configuration(objects, cfg, [snapshot(cfg)])
+
+
+@pytest.mark.parametrize("value", ['not json', '[]', 'null', 'false', '"{}"', 1, None])
+@pytest.mark.parametrize("key", ['knowledge_default_fields', 'knowledge_templates'])
+def test_json_text_policy_requires_an_object_and_sanitizes_errors(key, value):
+    with pytest.raises(PublicationTemplateError) as error:
+        compile_configuration(database(**{key: value}), config())
+    assert str(error.value) == "Publication template settings are invalid or unavailable"
+
+
+def test_json_text_still_rejects_executable_format_and_unknown_recipe_keys():
+    for recipe in [
+        {"fields": {"description": {"format": "{value.__class__}"}}},
+        {"fields": {}, "code": "private text"},
+    ]:
+        with pytest.raises(PublicationTemplateError):
+            compile_configuration(database(knowledge_templates=json.dumps({"x": recipe})), config(template_id="x"))
+
+
+def test_yaml_admin_keys_use_existing_string_editor_without_becoming_job_arguments():
+    from pathlib import Path
+    import yaml
+
+    path = Path(__file__).parents[2] / "workflows/knowledge_page_sync/knowledge_page_sync.yaml"
+    data = yaml.safe_load(path.read_text())
+    definitions = {p['name']: p for p in data['configurable_parameters']}
+    for key in ('knowledge_default_fields', 'knowledge_templates'):
+        assert definitions[key]['type'] == 'string'
+        assert json.loads(definitions[key]['default']) == {}
+        assert key not in data['parameters']
+        assert '--' + key not in data['tasks'][0]['spark_python_task']['parameters']
+
+
+def test_available_templates_lists_sorted_ids_without_private_recipe_content():
+    from src.common.knowledge_templates import available_templates
+
+    db = database(knowledge_templates=json.dumps({
+        'zeta': {'fields': {'description': {'value': 'private policy content'}}},
+        'alpha': {'fields': {}},
+    }))
+    assert available_templates(db) == [{'id': 'alpha'}, {'id': 'zeta'}]
+    assert available_templates(database()) == []
+    with pytest.raises(PublicationTemplateError):
+        available_templates(database(knowledge_templates='not json'))

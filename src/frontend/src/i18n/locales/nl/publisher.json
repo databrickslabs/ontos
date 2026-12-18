@@ -214,5 +214,12 @@
   "adoptionExecutionNotice": "Lokale overname past elke gecontroleerde entiteitswijziging afzonderlijk toe via normale autorisatie en optioneel overnamebeleid. Dit gaat nooit via de externe paginataak of batch.",
   "missingManualTask": "De duurzame taak-ID ontbreekt. Vernieuw de status; zonder servertaak kan geen bevestiging worden verstuurd.",
   "saveRevisions": "Gecontroleerde revisies opslaan",
-  "existingScope": "Behoud één gecombineerde groep voor een bestaande pagina. Bewerk meerdere bestaande publicaties afzonderlijk via status."
+  "existingScope": "Behoud één gecombineerde groep voor een bestaande pagina. Bewerk meerdere bestaande publicaties afzonderlijk via status.",
+  "template": "Publicatiesjabloon",
+  "noTemplate": "Geen benoemd sjabloon",
+  "templateHelp": "Eerst gelden werkruimtestandaarden, daarna het sjabloon en uw publicatieaanpassingen. Bestaande aanpassingen blijven behouden bij een ander sjabloon.",
+  "templatesUnavailable": "De server heeft geen beschikbare sjablonen geleverd.",
+  "templateUnavailable": "Sjabloon {{id}} is niet beschikbaar. Kies een ander sjabloon of verwijder het vóór het voorbeeld.",
+  "overrideBodySections": "Tekstsecties van sjabloon overschrijven",
+  "bodySectionsHelp": "Laat uitgevinkt om sjabloonsecties over te nemen. Vink aan zonder secties om ze weg te laten. Een toegevoegde sectie overschrijft het sjabloon."
 }

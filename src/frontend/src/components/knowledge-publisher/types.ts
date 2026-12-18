@@ -42,10 +42,11 @@ export interface PublicationLink {
 }
 export interface PublicationConfig {
   preset: 'concept' | 'product' | 'combined' | 'custom';
+  template_id?: string | null;
   destination: { account_id: string; domain: string };
   sources: SourceRef[];
   fields: Record<string, FieldRule>;
-  body_sections: BodySection[];
+  body_sections?: BodySection[];
   links: PublicationLink[];
   grouping: 'individual' | 'combined';
   operation?: Operation;
@@ -108,6 +109,7 @@ export const fields = [
 export const sourceKey = (ref: SourceRef) => `${ref.entity_type}:${ref.entity_id}`;
 
 export interface Capabilities {
+  templates?: { id: string; label?: string }[];
   operations: Record<Operation, { available: boolean; reason: string | null }>;
   delivery_modes: Record<DeliveryMode, { available: boolean; reason: string | null }>;
   workflow: { optional: true; configured: boolean | null };

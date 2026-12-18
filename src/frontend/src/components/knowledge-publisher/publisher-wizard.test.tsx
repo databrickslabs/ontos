@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublisherWizard } from './publisher-wizard';
 import type {
   BatchQueueResponse,
+  Capabilities,
   EntityType,
   Plan,
   PublicationConfig,
@@ -52,6 +53,7 @@ let partialAcknowledgment: boolean;
 let batchResponse: 'mixed' | 'transport' | 'omitted';
 let storedConfigs: Record<string, PublicationConfig>;
 let sourceResults: SourceSnapshot[];
+let templates: Capabilities['templates'];
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -69,6 +71,7 @@ beforeEach(() => {
   batchResponse = 'mixed';
   storedConfigs = {};
   sourceResults = sources;
+  templates = [{ id: 'asset_overview', label: 'Asset overview' }, { id: 'operations' }];
   confirmationStatus = 'confirmed';
   listedStatus = 'partial';
   currentConfig = {
@@ -99,6 +102,7 @@ beforeEach(() => {
       calls.push({ path, body });
       if (path === '/capabilities')
         return respond({
+          templates,
           operations: {
             create_or_update: {
               available: verified,
@@ -126,7 +130,7 @@ beforeEach(() => {
           });
         return respond(sourceResults);
       }
-      if (path === '/preview')
+      if (path === '/preview' || path.startsWith('/preview?'))
         return respond(previewPlans.length > 1 ? previewPlans.shift() : previewPlans[0]);
       if (path === '/suggest')
         return failSuggestion
@@ -326,6 +330,63 @@ async function acknowledge(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Knowledge Publisher HTTP user journeys', () => {
+  it('applies a named template without sending administrator recipes or an empty section override', async () => {
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Search sources' }));
+    await user.click(await screen.findByLabelText(/Table one/));
+    await user.type(screen.getByLabelText('Destination account'), 'account-1');
+    await user.type(screen.getByLabelText('Destination domain'), 'domain-1');
+    await user.selectOptions(screen.getByLabelText('Publication template'), 'asset_overview');
+    await user.click(screen.getAllByRole('button', { name: 'Configure' })[1]);
+    expect(screen.getByLabelText('Publication template')).toHaveValue('asset_overview');
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    const body = calls.find((call) => call.path === '/preview')!.body;
+    expect(body.template_id).toBe('asset_overview');
+    expect(body.fields).toEqual({});
+    expect(body).not.toHaveProperty('body_sections');
+    expect(body).not.toHaveProperty('knowledge_templates');
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    expect(
+      calls.find((call) => call.path === '/publications' && call.body.sources)?.body.template_id
+    ).toBe('asset_overview');
+  });
+  it('keeps field overrides while changing templates and can explicitly omit inherited sections', async () => {
+    const user = await selectSources();
+    await user.type(screen.getAllByLabelText(/Custom value/)[0], 'Reviewed title');
+    await user.selectOptions(screen.getByLabelText('Publication template'), 'operations');
+    await user.click(screen.getByLabelText('Override template body sections'));
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    const body = calls.find((call) => call.path === '/preview')!.body;
+    expect(body.template_id).toBe('operations');
+    expect(body.body_sections).toEqual([]);
+    expect(body.fields).toMatchObject({ display_name: { value: 'Reviewed title' } });
+  });
+  it('can return from explicit body sections to template inheritance', async () => {
+    const user = await selectSources();
+    const override = screen.getByLabelText('Override template body sections');
+    await user.click(override);
+    await user.click(override);
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    expect(calls.find((call) => call.path === '/preview')!.body).not.toHaveProperty(
+      'body_sections'
+    );
+  });
+  it('retains a saved template on revision and binds preview to the existing publication', async () => {
+    currentConfig.template_id = 'asset_overview';
+    delete currentConfig.body_sections;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(await screen.findByRole('button', { name: 'Review revised configuration' }));
+    expect(screen.getByLabelText('Publication template')).toHaveValue('asset_overview');
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    const preview = calls.find((call) => call.path.startsWith('/preview'))!;
+    expect(preview.path).toBe('/preview?publication_id=pub-1');
+    expect(preview.body.template_id).toBe('asset_overview');
+    expect(preview.body).not.toHaveProperty('body_sections');
+  });
   it('publishes an asset without Concepts only after reviewing exact scope and audience', async () => {
     const user = await review();
     expect(screen.getByRole('button', { name: 'Create drafts' })).toBeDisabled();

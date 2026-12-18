@@ -214,5 +214,12 @@
   "adoptionExecutionNotice": "L’adozione locale applica ogni modifica di entità verificata separatamente tramite autorizzazione normale e policy facoltativa. Non entra mai nel processo remoto o nel batch.",
   "missingManualTask": "Manca l’ID persistente dell’attività. Aggiorna: non è possibile confermare senza l’attività del server.",
   "saveRevisions": "Salva revisioni verificate",
-  "existingScope": "Per modificare una pagina esistente mantieni un gruppo combinato. Modifica pubblicazioni esistenti separatamente dallo stato."
+  "existingScope": "Per modificare una pagina esistente mantieni un gruppo combinato. Modifica pubblicazioni esistenti separatamente dallo stato.",
+  "template": "Modello di pubblicazione",
+  "noTemplate": "Nessun modello denominato",
+  "templateHelp": "Si applicano prima i valori dell’area di lavoro, poi il modello e infine le modifiche della pubblicazione. Le modifiche esistenti vengono mantenute cambiando modello.",
+  "templatesUnavailable": "Il server non ha fornito modelli disponibili.",
+  "templateUnavailable": "Il modello {{id}} non è disponibile. Sceglierne un altro o rimuoverlo prima dell’anteprima.",
+  "overrideBodySections": "Sostituisci le sezioni del modello",
+  "bodySectionsHelp": "Lascia deselezionato per ereditare le sezioni. Seleziona senza sezioni per ometterle. Aggiungere una sezione crea una modifica della pubblicazione."
 }

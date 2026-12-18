@@ -214,5 +214,12 @@
   "adoptionExecutionNotice": "La adopción local aplica cada cambio de entidad revisado por separado con su autorización normal y política opcional. Nunca entra en el trabajo remoto ni en su lote.",
   "missingManualTask": "Falta el ID persistente de la tarea. Actualice; no se puede reconocer sin la tarea del servidor.",
   "saveRevisions": "Guardar revisiones verificadas",
-  "existingScope": "Para editar una página existente, mantenga un grupo combinado. Edite las publicaciones existentes por separado desde su estado."
+  "existingScope": "Para editar una página existente, mantenga un grupo combinado. Edite las publicaciones existentes por separado desde su estado.",
+  "template": "Plantilla de publicación",
+  "noTemplate": "Sin plantilla con nombre",
+  "templateHelp": "Se aplican los valores del espacio de trabajo, luego la plantilla y después sus ajustes. Los ajustes existentes se conservan al cambiar de plantilla.",
+  "templatesUnavailable": "El servidor no ha proporcionado plantillas disponibles.",
+  "templateUnavailable": "La plantilla {{id}} no está disponible. Elija otra o elimínela antes de la vista previa.",
+  "overrideBodySections": "Reemplazar las secciones de la plantilla",
+  "bodySectionsHelp": "Deje sin marcar para heredar las secciones. Marque sin secciones para omitirlas. Añadir una sección crea un ajuste de publicación."
 }

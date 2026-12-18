@@ -214,5 +214,12 @@
   "adoptionExecutionNotice": "L’adoption locale applique chaque modification d’entité vérifiée séparément, avec ses autorisations normales et sa politique facultative. Elle ne passe jamais par le job de pages externes ni par le lot.",
   "missingManualTask": "L’identifiant durable de la tâche manque. Actualisez ; aucun accusé ne peut être envoyé sans tâche fournie par le serveur.",
   "saveRevisions": "Enregistrer les révisions vérifiées",
-  "existingScope": "Pour une page existante, conservez un groupe combiné. Modifiez les publications existantes séparément depuis leur état."
+  "existingScope": "Pour une page existante, conservez un groupe combiné. Modifiez les publications existantes séparément depuis leur état.",
+  "template": "Modèle de publication",
+  "noTemplate": "Aucun modèle nommé",
+  "templateHelp": "Les valeurs de l’espace de travail s’appliquent, puis le modèle, puis vos réglages. Les réglages existants sont conservés lors du changement de modèle.",
+  "templatesUnavailable": "Le serveur n’a pas fourni de modèles disponibles.",
+  "templateUnavailable": "Le modèle {{id}} est indisponible. Choisissez un autre modèle ou retirez-le avant l’aperçu.",
+  "overrideBodySections": "Remplacer les sections du modèle",
+  "bodySectionsHelp": "Décochez pour hériter des sections du modèle. Cochez sans sections pour les omettre. Ajouter une section crée un réglage de publication."
 }

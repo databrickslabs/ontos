@@ -68,7 +68,15 @@ def _load_policy(db) -> _Policy:
             raise PublicationTemplateError("Publication template settings require an object")
         # Other job settings belong to their own validators; only these two keys
         # are compiler policy. Unknown recipe/field/rule properties are forbidden.
-        return _Policy.model_validate({k: raw[k] for k in _Policy.model_fields if k in raw})
+        policy = {}
+        for key in _Policy.model_fields:
+            if key not in raw:
+                continue
+            value = json.loads(raw[key]) if isinstance(raw[key], str) else raw[key]
+            if not isinstance(value, dict):
+                raise PublicationTemplateError("Publication template settings require JSON objects")
+            policy[key] = value
+        return _Policy.model_validate(policy)
     except (ValueError, TypeError, SQLAlchemyError) as exc:
         raise PublicationTemplateError("Publication template settings are invalid or unavailable") from exc
 
@@ -160,6 +168,11 @@ def compile_configuration(db, config: PublicationConfig) -> PublicationConfig:
     Use compose_configuration for blocking alias diagnostics and layer evidence.
     """
     return _compile(db, config).config
+
+
+def available_templates(db) -> list[dict[str, str]]:
+    """Expose only validated administrator recipe IDs, never recipe contents."""
+    return [{"id": template_id} for template_id in sorted(_load_policy(db).knowledge_templates)]
 
 
 def compose_configuration(db, config: PublicationConfig, sources: list[SourceSnapshot], **kwargs) -> dict:

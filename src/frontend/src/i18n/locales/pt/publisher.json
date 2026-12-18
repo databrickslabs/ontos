@@ -214,5 +214,12 @@
   "adoptionExecutionNotice": "A adoção local aplica cada alteração revisada de entidade separadamente com autorização normal e política opcional. Nunca entra no trabalho remoto nem em seu lote.",
   "missingManualTask": "O ID persistente da tarefa está ausente. Atualize; não é possível confirmar sem a tarefa do servidor.",
   "saveRevisions": "Salvar revisões revisadas",
-  "existingScope": "Para editar uma página existente, mantenha um grupo combinado. Edite publicações existentes separadamente pelo status."
+  "existingScope": "Para editar uma página existente, mantenha um grupo combinado. Edite publicações existentes separadamente pelo status.",
+  "template": "Modelo de publicação",
+  "noTemplate": "Sem modelo nomeado",
+  "templateHelp": "Aplicam-se primeiro os padrões do espaço de trabalho, depois o modelo e seus ajustes. Os ajustes existentes são mantidos ao trocar de modelo.",
+  "templatesUnavailable": "O servidor não forneceu modelos disponíveis.",
+  "templateUnavailable": "O modelo {{id}} está indisponível. Escolha outro ou remova-o antes da prévia.",
+  "overrideBodySections": "Substituir seções do modelo",
+  "bodySectionsHelp": "Deixe desmarcado para herdar as seções. Marque sem seções para omiti-las. Adicionar uma seção cria um ajuste de publicação."
 }

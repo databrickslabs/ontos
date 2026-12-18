@@ -1,5 +1,6 @@
 import { DeliveryArtifacts } from './delivery-artifacts';
 import { DriftResolution } from './drift-resolution';
+import { TemplateSelector } from './template-selector';
 import { readScopes, writeScopes, type SavedScope } from './saved-scopes';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -78,6 +79,7 @@ export function PublisherWizard({
   const [account, setAccount] = useState('');
   const [domain, setDomain] = useState('');
   const [preset, setPreset] = useState<PublicationConfig['preset']>('custom');
+  const [templateId, setTemplateId] = useState<string>();
   const [grouping, setGrouping] = useState<PublicationConfig['grouping']>('individual');
   const [items, setItems] = useState<Item[]>([]);
   const [active, setActive] = useState(0);
@@ -178,12 +180,13 @@ export function PublisherWizard({
         forceRevision: !!editingRecord,
         config: {
           preset,
+          ...(templateId ? { template_id: templateId } : {}),
           destination: { account_id: account.trim(), domain: domain.trim() },
           sources,
           grouping: sources.length > 1 ? 'combined' : 'individual',
           fields: editingRecord
             ? items[0].config.fields
-            : preset === 'custom'
+            : preset === 'custom' && !templateId
               ? {
                   display_name: {
                     mode: 'resolve',
@@ -192,7 +195,9 @@ export function PublisherWizard({
                   },
                 }
               : {},
-          body_sections: editingRecord ? items[0].config.body_sections : [],
+          ...(editingRecord && items[0].config.body_sections !== undefined
+            ? { body_sections: items[0].config.body_sections }
+            : {}),
           links: editingRecord ? items[0].config.links : [],
           operation: editingRecord ? items[0].config.operation : 'create_or_update',
           delivery_modes: editingRecord ? items[0].config.delivery_modes : ['direct'],
@@ -215,7 +220,10 @@ export function PublisherWizard({
     const next: Item[] = [];
     for (const item of items) {
       try {
-        const plan = valueOf(await post<Plan>(`${base}/preview`, item.config));
+        const previewUrl = item.record
+          ? `${base}/preview?publication_id=${encodeURIComponent(item.record.id)}`
+          : `${base}/preview`;
+        const plan = valueOf(await post<Plan>(previewUrl, item.config));
         if (!plan.plan_hash || !Array.isArray(plan.issues)) throw new Error(t('invalidResponse'));
         next.push({
           ...item,
@@ -450,6 +458,7 @@ export function PublisherWizard({
     setAccount(record.config.destination.account_id);
     setDomain(record.config.destination.domain);
     setPreset(record.config.preset);
+    setTemplateId(record.config.template_id || undefined);
     setGrouping(record.config.sources.length > 1 ? 'combined' : 'individual');
     setItems([{ config: record.config, plan: record.plan, record }]);
     setActive(0);
@@ -727,6 +736,11 @@ export function PublisherWizard({
                 <option value="combined">{t('combined')}</option>
               </select>
             </label>
+            <TemplateSelector
+              value={templateId}
+              templates={capabilities?.templates}
+              onChange={setTemplateId}
+            />
             <Button
               disabled={!selected.length || !account.trim() || !domain.trim()}
               onClick={prepare}
@@ -737,6 +751,11 @@ export function PublisherWizard({
         )}
         {step === 1 && current && (
           <fieldset disabled={busy} className="space-y-4">
+            <TemplateSelector
+              value={current.config.template_id}
+              templates={capabilities?.templates}
+              onChange={(id) => update({ ...current.config, template_id: id })}
+            />
             <label>
               {t('group')}{' '}
               <select
@@ -1023,7 +1042,21 @@ export function PublisherWizard({
             })}
             <fieldset className="border p-3 space-y-2">
               <legend>{t('bodySections')}</legend>
-              {current.config.body_sections.map((section, index) => (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={current.config.body_sections !== undefined}
+                  onChange={(event) => {
+                    const next = { ...current.config };
+                    if (event.target.checked) next.body_sections = [];
+                    else delete next.body_sections;
+                    update(next);
+                  }}
+                />
+                {t('overrideBodySections')}
+              </label>
+              <p className="text-sm text-muted-foreground">{t('bodySectionsHelp')}</p>
+              {(current.config.body_sections || []).map((section, index) => (
                 <div className="border rounded p-2 space-y-2" key={index}>
                   <label className="block">
                     {t('sectionTitle')}
@@ -1032,7 +1065,7 @@ export function PublisherWizard({
                       onChange={(e) =>
                         update({
                           ...current.config,
-                          body_sections: current.config.body_sections.map((s, i) =>
+                          body_sections: (current.config.body_sections || []).map((s, i) =>
                             i === index ? { ...s, title: e.target.value } : s
                           ),
                         })
@@ -1046,7 +1079,7 @@ export function PublisherWizard({
                       onChange={(e) =>
                         update({
                           ...current.config,
-                          body_sections: current.config.body_sections.map((s, i) =>
+                          body_sections: (current.config.body_sections || []).map((s, i) =>
                             i === index
                               ? {
                                   ...s,
@@ -1065,7 +1098,7 @@ export function PublisherWizard({
                       onChange={(e) =>
                         update({
                           ...current.config,
-                          body_sections: current.config.body_sections.map((s, i) =>
+                          body_sections: (current.config.body_sections || []).map((s, i) =>
                             i === index
                               ? {
                                   ...s,
@@ -1082,7 +1115,9 @@ export function PublisherWizard({
                     onClick={() =>
                       update({
                         ...current.config,
-                        body_sections: current.config.body_sections.filter((_, i) => i !== index),
+                        body_sections: (current.config.body_sections || []).filter(
+                          (_, i) => i !== index
+                        ),
                       })
                     }
                   >
@@ -1096,7 +1131,7 @@ export function PublisherWizard({
                   update({
                     ...current.config,
                     body_sections: [
-                      ...current.config.body_sections,
+                      ...(current.config.body_sections || []),
                       { title: '', rule: { mode: 'resolve', fallback: [], value: '' } },
                     ],
                   })
@@ -1240,7 +1275,7 @@ export function PublisherWizard({
                         !config.destination?.account_id ||
                         !config.fields ||
                         !Array.isArray(config.links) ||
-                        !Array.isArray(config.body_sections)
+                        (config.body_sections !== undefined && !Array.isArray(config.body_sections))
                       )
                         throw new Error();
                       update(config);
@@ -1591,6 +1626,7 @@ export function PublisherWizard({
                       setAccount(record.config.destination.account_id);
                       setDomain(record.config.destination.domain);
                       setPreset(record.config.preset);
+                      setTemplateId(record.config.template_id || undefined);
                       setGrouping(record.config.sources.length > 1 ? 'combined' : 'individual');
                       setActive(0);
                       setStep(1);

@@ -63,14 +63,16 @@ def context(monkeypatch):
     remote.create_page.side_effect = create
     remote.get_page.return_value = dict(plan['page'], name=PAGE, state='DRAFT')
     monkeypatch.setattr(execution, 'KnowledgeRemote', Mock(return_value=remote))
-    yield SimpleNamespace(db=db, row=row, rev=revision, config=config, snapshots=snapshots,
+    client = Mock()
+    client.current_user.me.return_value = SimpleNamespace(id='job-principal')
+    yield SimpleNamespace(client=client, db=db, row=row, rev=revision, config=config, snapshots=snapshots,
                           policy=policy, remote=remote, settings=settings, sources=source_loader)
     db.close()
     engine.dispose()
 
 
 def run(ctx):
-    return execution.execute_queued(ctx.db, ctx.row.id, Mock())
+    return execution.execute_queued(ctx.db, ctx.row.id, ctx.client)
 
 
 def test_create_persists_checkpoint_then_completion(context):
@@ -375,3 +377,13 @@ def test_execution_reads_persisted_job_settings_with_env_defaults_disabled(conte
     c.db.commit()
     assert run(c)['status'] == 'succeeded'
     assert base.KNOWLEDGE_PUBLISHING_ENABLED is False
+
+
+
+def test_retries_cannot_change_request_id_caller_scope(context):
+    c = context
+    c.remote.create_page.side_effect = RuntimeError('response lost')
+    assert run(c)['status'] == 'partial'
+    c.client.current_user.me.return_value = SimpleNamespace(id='different-job-principal')
+    assert run(c)['error_code'] == 'writer_identity_changed'
+    assert c.remote.create_page.call_count == 1

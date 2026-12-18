@@ -280,6 +280,21 @@ def execute_queued(db, publication_id, client):
                 _deliver_artifacts(db, row, revision, config, client)
                 db.commit()
                 return _record(row, revision)
+            # request_id is account+caller scoped: changing the job principal
+            # on a retry could otherwise create a duplicate Page.
+            principal_id = client.current_user.me().id
+            if not isinstance(principal_id, str) or not principal_id:
+                raise ExecutionRefused('writer_identity_unavailable')
+            writer = {'principal_id': principal_id, 'account_id': row.account_id}
+            progress = deepcopy(revision.checkpoint or {})
+            if progress.get('writer') not in (None, writer):
+                raise ExecutionRefused('writer_identity_changed')
+            progress['writer'] = writer
+            if not row.remote_name:
+                progress['remote_outcome'] = 'unknown'
+            revision.checkpoint = progress
+            db.commit()
+            row, revision = current()
             if not row.remote_name:
                 remote_started = True
                 remote.create_page(revision.plan['page'], revision.request_id, checkpoint=checkpoint)
@@ -322,7 +337,8 @@ def execute_queued(db, publication_id, client):
             revision = repo.revision(db, row)
             if revision.id != revision_id or row.status != 'running':
                 raise
-            has_remote = bool(row.remote_name or revision.checkpoint or remote_started)
+            has_remote = bool(row.remote_name or (revision.checkpoint or {}).get('page')
+                              or (revision.checkpoint or {}).get('remote_outcome') == 'unknown' or remote_started)
             row.status = revision.status = 'partial' if has_remote else 'failed'
             revision.error_code = getattr(exc, 'code', None) or 'publication_execution_failed'
             repo.event(db, row, 'execution_failed', revision.confirmed_by or row.created_by,

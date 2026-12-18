@@ -771,6 +771,7 @@ def test_failed_reviewer_notification_keeps_the_review(own_session_factory, trig
     notifications.create_notification.side_effect = RuntimeError("boom")
     run_id = _ingest_in_background(own_session_factory, notifications)
 
+    notifications.create_notification.assert_called_once()  # the failing path ran
     with own_session_factory() as check:
         assert check.get(DataAssetReviewRequestDb, _review_id(check, run_id)).reviewer_email == REVIEWER
         assert check.get(MetadataGenerationRunDb, run_id).status == "completed"

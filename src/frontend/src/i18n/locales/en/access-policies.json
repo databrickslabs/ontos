@@ -7,7 +7,8 @@
     "assetCollections": "Asset Collections",
     "check": "Check Access",
     "releases": "Releases",
-    "ledger": "Grant Ledger"
+    "ledger": "Grant Ledger",
+    "targets": "Targets"
   },
   "status": {
     "draft": "Draft",
@@ -63,7 +64,8 @@
     "new": {
       "policy": "New Policy",
       "audience": "New Audience",
-      "asset_collection": "New Asset Collection"
+      "asset_collection": "New Asset Collection",
+      "target": "New Target"
     },
     "import": "Import ODRL",
     "type": "Type",
@@ -75,25 +77,30 @@
     "versionsTitle": "Versions in this family",
     "personalDraft": "Personal draft",
     "audiencesHint": "Audiences (ODRL PartyCollections) are reusable groups of principals: explicit users/groups, refined by attributes such as Ontos Business Roles. They are independent of Ontos Teams.",
-    "collectionsHint": "Asset collections (ODRL AssetCollections) are reusable sets of data assets: explicit UC securables, refined by classification, tag or domain."
+    "collectionsHint": "Asset collections (ODRL AssetCollections) are reusable sets of data assets: explicit UC securables, refined by classification, tag or domain.",
+    "shacl": "SHACL shapes",
+    "shaclHint": "Download SHACL shapes that validate ODRL policies against the Ontos profile (any SHACL engine)"
   },
   "form": {
     "title": {
       "create": {
         "policy": "New Access Policy",
         "audience": "New Audience",
-        "asset_collection": "New Asset Collection"
+        "asset_collection": "New Asset Collection",
+        "target": "New Target"
       },
       "edit": {
         "policy": "Edit Access Policy",
         "audience": "Edit Audience",
-        "asset_collection": "Edit Asset Collection"
+        "asset_collection": "Edit Asset Collection",
+        "target": "Edit Target"
       }
     },
     "description": {
       "policy": "An ODRL policy: permissions, prohibitions and obligations on assets for audiences or principals.",
       "audience": "An ODRL PartyCollection: listed principals, narrowed by the refinement (all must hold). With no principals listed, the refinement selects from all principals; with neither, the audience is empty.",
-      "asset_collection": "An ODRL AssetCollection: listed assets (a catalog or schema covers its children), narrowed by the refinement."
+      "asset_collection": "An ODRL AssetCollection: listed assets (a catalog or schema covers its children), narrowed by the refinement.",
+      "target": "Where compiled policies ship: a platform, the securables it manages, and how releases may be delivered."
     },
     "ownerTeam": "Owner team",
     "project": "Project",
@@ -112,7 +119,7 @@
     "validate": "Validate",
     "valid": "Valid against ODRL 2.2 and the Ontos profile.",
     "principals": "Principals",
-    "principalsHint": "One per line: group:<name>, user:<email> or sp:<id>. Leave empty to select purely by the refinement.",
+    "principalsHint": "Pick groups and users from the directory (Entra ID) or type them; service principals as sp:<application id>. Leave all empty to select purely by the refinement.",
     "assets": "Assets",
     "assetsHint": "One per line, e.g. uc:catalog.schema or uc:catalog.schema.table. A catalog or schema covers its children.",
     "refinement": "Refinement",
@@ -124,7 +131,15 @@
     "created": "Created",
     "updated": "Saved",
     "saveFailed": "Could not save",
-    "incompleteRules": "Some rules are incomplete"
+    "incompleteRules": "Some rules are incomplete",
+    "offerFor": "Terms for data product",
+    "offerForNone": "Not linked to a product",
+    "offerForHint": "Every Agreement concluded for this product (approved access request) inherits this Offer's prohibitions and obligations. An Offer itself grants nobody access.",
+    "groups": "Groups",
+    "groupsPlaceholder": "Add groups (directory search when configured)…",
+    "users": "Users",
+    "usersPlaceholder": "Add users by email…",
+    "servicePrincipals": "Service principals"
   },
   "rules": {
     "empty": "No rules yet.",
@@ -198,12 +213,14 @@
     "rules": "Rules",
     "rulesHint": "Atomic ODRL rules. Prohibitions vs. permissions are resolved by the conflict strategy.",
     "everyone": "Everyone",
-    "verb": {
-      "permission": "may",
-      "prohibition": "may not",
-      "obligation": "must"
+    "ruleSentence": {
+      "permission": "<who>{{assignee}}</who> may <act>{{action}}</act> on <tgt>{{target}}</tgt>",
+      "prohibition": "<who>{{assignee}}</who> may not <act>{{action}}</act> on <tgt>{{target}}</tgt>",
+      "obligation": "<who>{{assignee}}</who> must <act>{{action}}</act> on <tgt>{{target}}</tgt>",
+      "permissionNoTarget": "<who>{{assignee}}</who> may <act>{{action}}</act>",
+      "prohibitionNoTarget": "<who>{{assignee}}</who> may not <act>{{action}}</act>",
+      "obligationNoTarget": "<who>{{assignee}}</who> must <act>{{action}}</act>"
     },
-    "on": "on",
     "when": "when",
     "duty": "Duty",
     "remedy": "Remedy",
@@ -240,7 +257,16 @@
     "updated": "Updated",
     "noTags": "No tags",
     "linkedConcepts": "Linked concepts",
-    "linkFailed": "Could not update concept link"
+    "linkFailed": "Could not update concept link",
+    "fromAccessGrant": "Recorded from an approved Access Grant",
+    "offerFor": "Terms of use (Offer) for data product",
+    "subjectMissing": "(product no longer exists)",
+    "shacl": {
+      "check": "Validate with SHACL",
+      "conforms": "Conforms to the Ontos ODRL SHACL shapes.",
+      "findings": "{{count}} SHACL finding(s)",
+      "failed": "SHACL validation failed"
+    }
   },
   "releases": {
     "hint": "A release compiles all active policies for a target into concrete grants, diffs them against the Grant Ledger and ships the change through the Delivery Modes after review.",
@@ -252,7 +278,8 @@
     "errorCount": "{{count}} errors",
     "kind": {
       "policy": "Policy release",
-      "revocation": "Revocation"
+      "revocation": "Revocation",
+      "agreement": "Agreement"
     },
     "status": {
       "draft": "Draft",
@@ -340,7 +367,11 @@
     "deliveryHistory": "Delivery history",
     "itemsFailed": "{{count}} items failed",
     "untrack": "No longer tracked",
-    "untrackHint": "These grants already existed on the platform before Ontos applied them. Ontos stops tracking them and does not revoke them."
+    "untrackHint": "These grants already existed on the platform before Ontos applied them. Ontos stops tracking them and does not revoke them.",
+    "abacKind": {
+      "column_mask": "Column mask",
+      "row_filter": "Row filter"
+    }
   },
   "ledger": {
     "hint": "Grants Ontos applied through releases and tracks — the basis for time-bound (GDPR) revocation. Grants created outside Ontos are not listed.",
@@ -363,5 +394,65 @@
     "statusReleased": "No longer tracked",
     "preexisting": "pre-existing",
     "preexistingTitle": "Already on the platform when Ontos applied it — Ontos never revokes it"
+  },
+  "duties": {
+    "title": "Duties",
+    "openHint": "{{count}} open — the access is granted once every duty is fulfilled.",
+    "allDone": "All duties are fulfilled.",
+    "fulfilledBy": "Fulfilled by {{who}} on {{at}}",
+    "byGrantee": "To be accepted by the grantee",
+    "byAdmin": "To be fulfilled by an Access Policies admin",
+    "accept": "Accept the terms",
+    "markFulfilled": "Mark as fulfilled",
+    "open": "Open",
+    "note": "Note (optional)",
+    "failed": "Could not fulfil the duty",
+    "done": "{{duty}} fulfilled"
+  },
+  "terms": {
+    "title": "Terms of use",
+    "myRequests": "My requests",
+    "notFound": "Agreement not found, or you are not its party.",
+    "grants": "Your access",
+    "prohibitions": "Not permitted",
+    "obligations": "Obligations"
+  },
+  "targets": {
+    "target": "Target",
+    "hint": "Targets decide where releases compile to. While no Unity Catalog target is active, the built-in 'uc' target covers all of Unity Catalog. Two active targets of one system may not overlap.",
+    "key": "Key",
+    "keyHint": "Stable identifier releases and the Grant Ledger use (e.g. uc, uc-prod). Fixed once the target has more than one version.",
+    "system": "System",
+    "scope": "Scope",
+    "scopeAll": "Everything",
+    "scopeHint": "Securable prefixes this target manages, one per line (catalog or catalog.schema). Empty = everything in the system. Narrowing the scope stops tracking grants outside it; they are never revoked.",
+    "deliveryModes": "Allowed delivery modes",
+    "deliveryModesHint": "None selected = any mode enabled in Settings.",
+    "allModes": "Any enabled mode",
+    "schedule": "Drift reconciliation schedule",
+    "scheduleHint": "Cron expression (Quartz or 5-field). Drift is reported, never auto-fixed.",
+    "driftReportOnly": "Drift policy: report only",
+    "tracked": "Tracked grants",
+    "definition": "Target",
+    "semantics": "Releases for this target compile only the securables in its scope and ship through its allowed delivery modes."
+  },
+  "drift": {
+    "title": "Drift",
+    "hint": "Report only: the Grant Ledger compared with the live grants. Nothing is granted or revoked. The hourly job checks each target when its reconcile schedule is due.",
+    "unreadable": "Live grants can't be read from this platform yet — no drift check.",
+    "run": "Check now",
+    "none": "No drift report yet.",
+    "failed": "Drift check failed",
+    "status": {
+      "in_sync": "In sync",
+      "drift": "Drift",
+      "error": "Unreadable",
+      "partial": "Partly checked"
+    },
+    "counts": "{{missing}} missing · {{unmanaged}} unmanaged · {{tracked}} tracked",
+    "missing": "Tracked by Ontos, not on the platform",
+    "unmanaged": "On the platform, not tracked by Ontos",
+    "truncated": "Only the first securables were checked.",
+    "history": "Earlier"
   }
 }

@@ -1,8 +1,9 @@
 """Access Policies manager (W3C ODRL 2.2).
 
-Owns the governed lifecycle of the three Access Policy entity kinds — policies
-(``odrl:Set``/``Offer``/``Agreement``), Audiences (``odrl:PartyCollection``) and
-Asset Collections (``odrl:AssetCollection``) — and the policy-level operations:
+Owns the governed lifecycle of the Access Policy entity kinds — policies
+(``odrl:Set``/``Offer``/``Agreement``), Audiences (``odrl:PartyCollection``),
+Asset Collections (``odrl:AssetCollection``) and Targets (where compiled policies
+ship, see ``src.common.policy_targets``) — and the policy-level operations:
 validation, JSON-LD import/export and access evaluation ("can P do A on T?").
 
 Design notes:
@@ -16,6 +17,7 @@ Design notes:
   policy keeps pointing at "the Analysts audience" across audience versions;
   evaluation resolves each IRI to the family's active version.
 """
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type
 
@@ -23,15 +25,19 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.common import odrl
+from src.common import policy_targets as targets_mod
 from src.common.logging import get_logger
 from src.common.version_visibility import collapse_by_family, family_counts
 from src.db_models.access_policies import (
     ENTITY_TYPE_ASSET_COLLECTION,
     ENTITY_TYPE_AUDIENCE,
     ENTITY_TYPE_POLICY,
+    ENTITY_TYPE_TARGET,
     AccessAssetCollectionDb,
     AccessAudienceDb,
+    AccessGrantLedgerDb,
     AccessPolicyDb,
+    AccessTargetDb,
 )
 from src.repositories.access_policies_repository import access_policy_index_repo, repo_for
 from src.repositories.entity_domain_association_repository import entity_domain_repo
@@ -41,6 +47,7 @@ logger = get_logger(__name__)
 KIND_POLICY = "policy"
 KIND_AUDIENCE = "audience"
 KIND_ASSET_COLLECTION = "asset_collection"
+KIND_TARGET = "target"
 
 STATUS_DRAFT = "draft"
 STATUS_UNDER_REVIEW = "under_review"
@@ -54,7 +61,7 @@ STATUS_RETIRED = "retired"
 INHERIT_ORDER_LIVE = (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED)
 INHERIT_ORDER_WHAT_IF = (STATUS_DRAFT, STATUS_UNDER_REVIEW, STATUS_APPROVED) + INHERIT_ORDER_LIVE
 
-# Allowed lifecycle transitions (same for all three kinds).
+# Allowed lifecycle transitions (same for every kind).
 TRANSITIONS: Dict[str, Tuple[str, ...]] = {
     STATUS_DRAFT: (STATUS_UNDER_REVIEW,),
     STATUS_UNDER_REVIEW: (STATUS_APPROVED, STATUS_DRAFT),
@@ -84,14 +91,21 @@ KINDS: Dict[str, KindSpec] = {
     KIND_POLICY: KindSpec(KIND_POLICY, AccessPolicyDb, ENTITY_TYPE_POLICY, "Access Policy"),
     KIND_AUDIENCE: KindSpec(KIND_AUDIENCE, AccessAudienceDb, ENTITY_TYPE_AUDIENCE, "Audience"),
     KIND_ASSET_COLLECTION: KindSpec(KIND_ASSET_COLLECTION, AccessAssetCollectionDb, ENTITY_TYPE_ASSET_COLLECTION, "Asset Collection"),
+    KIND_TARGET: KindSpec(KIND_TARGET, AccessTargetDb, ENTITY_TYPE_TARGET, "Target"),
 }
+# Kinds that are collections referenced from policy bodies (not targets).
+COLLECTION_KINDS = (KIND_AUDIENCE, KIND_ASSET_COLLECTION)
 
 _LIFECYCLE_COPY = ("name", "description", "owner_team_id", "project_id", "uid")
 _KIND_COPY = {
-    KIND_POLICY: ("policy_type", "conflict", "inherit_from", "body"),
+    KIND_POLICY: ("policy_type", "conflict", "inherit_from", "body", "access_grant_id",
+                  "subject_entity_type", "subject_entity_id"),
     KIND_AUDIENCE: ("members", "refinement"),
     KIND_ASSET_COLLECTION: ("members", "refinement"),
+    KIND_TARGET: ("key", "system", "connection", "scope", "delivery_modes", "reconcile_schedule", "drift_policy"),
 }
+TARGET_FIELDS = _KIND_COPY[KIND_TARGET]
+_TARGET_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
 
 
 class AccessPolicyError(ValueError):
@@ -196,7 +210,7 @@ def log_timeline(db: Session, entity_type: str, entity_id: str, message: str, us
             db.add(CommentDb(**data))
             db.flush()
     except Exception as e:  # pragma: no cover - timeline logging is best-effort
-        logger.warning(f"Could not write timeline comment for {entity_type} {entity_id}: {e}")
+        logger.warning("Could not write timeline comment for %s %s: %s", entity_type, entity_id, e)
 
 
 # ------------------------------------------------------------------- the manager
@@ -252,14 +266,7 @@ class AccessPoliciesManager:
 
     def _normalize_rules(self, policy_type: str, conflict: Optional[str], inherit_from: List[str],
                          rules: Dict[str, Any]) -> Dict[str, Any]:
-        doc = {"@type": policy_type or "Set", "uid": "urn:ontos:policy:draft", "conflict": conflict,
-               "inheritFrom": inherit_from or [], **{k: rules.get(k) for k in odrl.RULE_KINDS if rules.get(k)}}
-        # Policy-level shared properties are allowed in the editor's JSON too (compact form).
-        for shared in ("action", "target", "assignee", "assigner"):
-            if rules.get(shared) is not None:
-                doc[shared] = rules[shared]
-        norm = odrl.normalize_policy(doc)
-        return {k: norm[k] for k in odrl.RULE_KINDS}
+        return odrl.normalize_rules(policy_type, conflict, inherit_from, rules)
 
     def _known_ref(self, db: Session, kind: str) -> Callable[[str], bool]:
         prefix = odrl.AUDIENCE_IRI_PREFIX if kind == KIND_AUDIENCE else odrl.ASSET_COLLECTION_IRI_PREFIX
@@ -332,7 +339,8 @@ class AccessPoliciesManager:
 
     # ------------------------------------------------------------------- CRUD
 
-    def create(self, db: Session, kind: str, payload: Any, current_user: Optional[str]) -> Any:
+    def create(self, db: Session, kind: str, payload: Any, current_user: Optional[str],
+               can_manage_subject: Optional[Callable[[Any], bool]] = None) -> Any:
         spec = self.spec(kind)
         data = payload.model_dump() if hasattr(payload, "model_dump") else dict(payload)
         fields: Dict[str, Any] = {
@@ -353,13 +361,17 @@ class AccessPoliciesManager:
             conflict = data.get("conflict") or odrl.DEFAULT_AUTHORED_CONFLICT
             if conflict not in odrl.CONFLICT_TERMS:
                 raise AccessPolicyError(f"Unknown conflict strategy '{conflict}'")
+            fields.update(self._subject(db, ptype, data.get("subject_entity_type"), data.get("subject_entity_id"),
+                                        can_manage_subject))
             fields.update({
                 "policy_type": ptype, "conflict": conflict,
                 "inherit_from": data.get("inherit_from") or [],
                 "body": self._normalize_rules(ptype, conflict, data.get("inherit_from") or [], data.get("rules") or {}),
             })
+        elif kind == KIND_TARGET:
+            fields.update(target_fields(data, partial=False))
         else:
-            fields.update({"members": _clean_members(data.get("members")),
+            fields.update({"members": clean_members(data.get("members")),
                            "refinement": [odrl.normalize_constraint(c) for c in data.get("refinement") or []]})
         row = repo_for(kind).create(db, obj_in=fields)
         if kind == KIND_POLICY:
@@ -369,6 +381,44 @@ class AccessPoliciesManager:
         self._log_timeline(db, kind, row.id, f"{spec.label} created (version {row.version}, draft).", current_user)
         db.flush()
         return row
+
+    @staticmethod
+    def _subject(db: Session, policy_type: Optional[str], entity_type: Optional[str], entity_id: Optional[str],
+                 can_manage: Optional[Callable[[Any], bool]] = None) -> Dict[str, Optional[str]]:
+        """Validate the entity a policy is about: Offers only, the entity must exist, and the caller
+        must be allowed to state its terms (``can_manage(product)``; omitted = not re-checked)."""
+        if not entity_type and not entity_id:
+            return {"subject_entity_type": None, "subject_entity_id": None}
+        from src.models.access_policies import SUBJECT_ENTITY_TYPES
+        if policy_type != "Offer":
+            raise AccessPolicyError("Only an Offer can state the terms for an entity")
+        if entity_type not in SUBJECT_ENTITY_TYPES or not entity_id:
+            raise AccessPolicyError(f"A policy subject needs a type ({', '.join(SUBJECT_ENTITY_TYPES)}) and an id")
+        AccessPoliciesManager._authorize_subject(db, entity_id, can_manage)
+        return {"subject_entity_type": entity_type, "subject_entity_id": entity_id}
+
+    @staticmethod
+    def _authorize_subject(db: Session, entity_id: str, can_manage: Optional[Callable[[Any], bool]],
+                           *, allow_missing: bool = False) -> Any:
+        """Fetch the product behind a subject and apply the owner check: the one place both paths go through.
+
+        A missing product is a 404 for a new subject. ``allow_missing`` is for the subject an existing Offer
+        already has (unlinking or moving it, when the product was deleted): the check then runs on ``None``,
+        and the guard answers for Access Policies admins only, so it fails closed.
+        """
+        from src.repositories.data_products_repository import data_product_repo
+        product = data_product_repo.get(db, entity_id)
+        if product is None and not allow_missing:
+            raise AccessPolicyError(f"Data product '{entity_id}' not found", 404)
+        if can_manage is not None and not can_manage(product):
+            raise AccessPolicyError("Only the product's owners (owner team / project) or an admin can state its "
+                                    "terms of use", 403)
+        return product
+
+    def offers_for(self, db: Session, entity_type: str, entity_id: str, *, active_only: bool = True) -> List[AccessPolicyDb]:
+        """Offers (terms of use) stated for an entity; with inactive ones, one row per version family."""
+        rows = repo_for(KIND_POLICY).list_offers_for(db, entity_type, entity_id, active_only=active_only)
+        return rows if active_only else collapse_by_family(rows, elevated_family_ids=set(), is_admin=True)
 
     def get(self, db: Session, kind: str, entity_id: str) -> Optional[Any]:
         return repo_for(kind).get(db, entity_id)
@@ -399,37 +449,72 @@ class AccessPoliciesManager:
             r._version_count = counts.get(r.version_family_id or r.id, 1)
         return collapsed
 
-    def update(self, db: Session, kind: str, entity_id: str, payload: Any, current_user: Optional[str]) -> Any:
+    def update(self, db: Session, kind: str, entity_id: str, payload: Any, current_user: Optional[str],
+               can_manage_subject: Optional[Callable[[Any], bool]] = None) -> Any:
         row = self.require(db, kind, entity_id)
         data = payload.model_dump(exclude_unset=True) if hasattr(payload, "model_dump") else dict(payload)
-        content_keys = {"rules", "policy_type", "conflict", "inherit_from", "members", "refinement"}
+        content_keys = {"rules", "policy_type", "conflict", "inherit_from", "members", "refinement",
+                        "subject_entity_type", "subject_entity_id", *TARGET_FIELDS}
         if content_keys & set(data) and row.status not in EDITABLE_STATUSES:
             raise AccessPolicyError(
                 f"A {row.status} {self.spec(kind).label.lower()} can't be edited — create a new version instead.", 409)
-        for f in ("name", "description", "owner_team_id", "project_id", "change_summary"):
-            if f in data:
-                setattr(row, f, data[f])
+        # Validate everything first (the subject's product lookup reads the session, which would flush any
+        # change made so far): a refused update must leave the stored policy as it was.
+        subject: Optional[Dict[str, Optional[str]]] = None
+        body: Optional[Dict[str, Any]] = None
         if kind == KIND_POLICY:
+            policy_type, conflict, inherit_from = row.policy_type, row.conflict, row.inherit_from
             indexed_before = (row.policy_type, row.inherit_from, row.body)
             if "policy_type" in data and data["policy_type"]:
                 if data["policy_type"] not in odrl.POLICY_TYPES:
                     raise AccessPolicyError(f"Unsupported policy type '{data['policy_type']}'")
-                row.policy_type = data["policy_type"]
+                policy_type = data["policy_type"]
             if "conflict" in data and data["conflict"]:
                 if data["conflict"] not in odrl.CONFLICT_TERMS:
                     raise AccessPolicyError(f"Unknown conflict strategy '{data['conflict']}'")
-                row.conflict = data["conflict"]
+                conflict = data["conflict"]
             if "inherit_from" in data and data["inherit_from"] is not None:
-                row.inherit_from = data["inherit_from"]
+                inherit_from = data["inherit_from"]
+            if {"subject_entity_type", "subject_entity_id", "policy_type"} & set(data):
+                new_type, new_id = (data.get("subject_entity_type", row.subject_entity_type),
+                                    data.get("subject_entity_id", row.subject_entity_id))
+                if policy_type != "Offer":
+                    # Only Offers state terms for an entity: as on create, a subject supplied for any other type is
+                    # refused; an Offer turned into another type just loses its subject.
+                    if data.get("subject_entity_type") or data.get("subject_entity_id"):
+                        raise AccessPolicyError("Only an Offer can state the terms for an entity")
+                    new_type = new_id = None
+                if (new_type, new_id) != (row.subject_entity_type, row.subject_entity_id):
+                    # Unlinking or moving an existing subject is a change of the current product's terms too.
+                    if row.subject_entity_id:
+                        self._authorize_subject(db, row.subject_entity_id, can_manage_subject, allow_missing=True)
+                    subject = self._subject(db, policy_type, new_type, new_id, can_manage_subject)
             if "rules" in data and data["rules"] is not None:
-                row.body = self._normalize_rules(row.policy_type, row.conflict, row.inherit_from or [], data["rules"])
+                body = self._normalize_rules(policy_type, conflict, inherit_from or [], data["rules"])
+        for f in ("name", "description", "owner_team_id", "project_id", "change_summary"):
+            if f in data:
+                setattr(row, f, data[f])
+        if kind == KIND_POLICY:
+            row.policy_type, row.conflict, row.inherit_from = policy_type, conflict, inherit_from
+            if subject is not None:
+                row.subject_entity_type, row.subject_entity_id = subject["subject_entity_type"], subject["subject_entity_id"]
+            if body is not None:
+                row.body = body
             # The term index reads the body, policy_type and inherit_from: a metadata-only edit
             # (name, description, tags, owners, domains) leaves it as it is.
             if (row.policy_type, row.inherit_from, row.body) != indexed_before:
                 self._rebuild_index(db, row)
+        elif kind == KIND_TARGET:
+            changes = target_fields(data, partial=True, current_system=row.system)
+            if "key" in changes and changes["key"] != row.key and len(
+                    repo_for(kind).get_family_versions(db, family_id=row.version_family_id)) > 1:
+                # Releases and the Grant Ledger reference the key: renaming it would orphan tracked grants.
+                raise AccessPolicyError("The key of a target with several versions can't change", 409)
+            for f, v in changes.items():
+                setattr(row, f, v)
         else:
             if "members" in data and data["members"] is not None:
-                row.members = _clean_members(data["members"])
+                row.members = clean_members(data["members"])
             if "refinement" in data and data["refinement"] is not None:
                 row.refinement = [odrl.normalize_constraint(c) for c in data["refinement"]]
         row.updated_by = current_user
@@ -445,7 +530,7 @@ class AccessPoliciesManager:
         if row.status not in DELETABLE_STATUSES:
             raise AccessPolicyError(
                 f"Only draft or retired versions can be deleted (this one is {row.status}).", 409)
-        if kind != KIND_POLICY:
+        if kind in COLLECTION_KINDS:
             users = self.policies_referencing(db, row.uid)
             live = [p for p in users if p.status not in (STATUS_RETIRED,)]
             if live and len(repo_for(kind).get_family_versions(db, family_id=row.version_family_id)) <= 1:
@@ -531,8 +616,14 @@ class AccessPoliciesManager:
             problems = self.activation_problems(db, kind, row)
             if problems:
                 raise AccessPolicyError("Not ready to activate: " + "; ".join(problems), 409, details=problems)
+        if new_status == STATUS_RETIRED and kind == KIND_TARGET and not self._other_active_version(db, kind, row):
+            # A retired target is never compiled or swept again: whatever it still tracks would never be revoked.
+            tracked = self.tracked_grants(db, row.key)
+            if tracked:
+                raise AccessPolicyError(f"Target '{row.key}' still tracks {tracked} grant(s) — revoke them or "
+                                        "release them from tracking first", 409)
         out_of_service = (STATUS_DEPRECATED, STATUS_RETIRED, STATUS_NEEDS_REVIEW)
-        if new_status in out_of_service and kind != KIND_POLICY:
+        if new_status in out_of_service and kind in COLLECTION_KINDS:
             # Taking an audience/collection out of service silently disables every rule that uses it.
             # Flagging it for review does too (live evaluation resolves only active ones), so it is
             # refused alike rather than resolving the needs_review version: a review flag must not
@@ -576,7 +667,65 @@ class AccessPoliciesManager:
         return any(v.id != row.id and v.status == STATUS_ACTIVE
                    for v in repo_for(kind).get_family_versions(db, family_id=row.version_family_id))
 
+    @staticmethod
+    def tracked_counts(db: Session) -> Dict[str, int]:
+        from sqlalchemy import func
+        rows = (db.query(AccessGrantLedgerDb.target, func.count(AccessGrantLedgerDb.id))
+                .filter(AccessGrantLedgerDb.status == "active").group_by(AccessGrantLedgerDb.target).all())
+        return {k: n for k, n in rows}
+
+    @staticmethod
+    def tracked_grants(db: Session, target_key: str) -> int:
+        return (db.query(AccessGrantLedgerDb)
+                .filter(AccessGrantLedgerDb.target == target_key, AccessGrantLedgerDb.status == "active").count())
+
+    def _target_problems(self, db: Session, row: Any) -> List[str]:
+        if problem := targets_mod.system_problem(row.system or ""):
+            return [problem]
+        adapter = targets_mod.get_adapter(row.system or "")
+        problems: List[str] = []
+        if not _TARGET_KEY_RE.match(row.key or ""):
+            problems.append("The key must be 2–40 lower-case letters, digits, '-' or '_', starting with a letter")
+        problems += adapter.scope_problems(row.scope or [])
+        problems += adapter.validate_connection(row.connection or {})
+        from src.controller.delivery_service import DeliveryMode
+        valid = {m.value for m in DeliveryMode}
+        problems += [f"Unknown delivery mode '{m}'" for m in row.delivery_modes or [] if m not in valid]
+        if DeliveryMode.DIRECT.value in (row.delivery_modes or []) and targets_mod.CAP_APPLY_GRANTS not in adapter.capabilities:
+            problems.append(f"{adapter.label} targets can't be delivered directly — allow Indirect or Manual")
+        if (row.drift_policy or targets_mod.DRIFT_REPORT) not in targets_mod.DRIFT_POLICIES:
+            problems.append(f"Drift policy '{row.drift_policy}' is not supported (report only)")
+        if (cron := targets_mod.cron_problem(row.reconcile_schedule)):
+            problems.append(cron)
+        # The ledger is keyed by the target key and rendered by the system's adapter: a version that switches either
+        # while the family still tracks grants would orphan them (the next compile or revoke raises or misses them).
+        for prev in repo_for(KIND_TARGET).get_family_versions(db, family_id=row.version_family_id or row.id):
+            if prev.id != row.id and prev.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED) \
+                    and (prev.system != row.system or prev.key != row.key) and self.tracked_grants(db, prev.key):
+                problems.append(f"Target '{prev.key}' still tracks grants under {prev.system} — a new version can't "
+                                f"change the system or key while they're tracked (revoke them first)")
+                break
+        # Deprecated targets still deliver pending releases and revoke what they track: they count.
+        others = [t for t in repo_for(KIND_TARGET).list_all(db) if t.version_family_id != row.version_family_id
+                  and t.status in (STATUS_ACTIVE, STATUS_NEEDS_REVIEW, STATUS_DEPRECATED)]
+        if any(t.key == row.key for t in others):
+            problems.append(f"Another target (active or deprecated) already uses the key '{row.key}'")
+        clash = [t.name for t in others if t.system == row.system
+                 and targets_mod.scopes_overlap(row.scope or [], t.scope or [])]
+        if clash:
+            # One securable, one tracking target: otherwise two ledgers would grant and revoke the same thing.
+            problems.append(f"Scope overlaps active or deprecated {adapter.label} target(s): {', '.join(clash)} "
+                            "— retire them first")
+        builtin = targets_mod.BUILTIN_UC.key
+        if (row.system == builtin and row.key != builtin and not any(t.system == builtin for t in others)
+                and self.tracked_grants(db, builtin)):
+            problems.append(f"Grants tracked by the built-in '{builtin}' target would be orphaned — "
+                            f"use the key '{builtin}' for the first Unity Catalog target to adopt them")
+        return problems
+
     def activation_problems(self, db: Session, kind: str, row: Any) -> List[str]:
+        if kind == KIND_TARGET:
+            return self._target_problems(db, row)
         if kind != KIND_POLICY:
             if kind == KIND_AUDIENCE and not row.members and not row.refinement:
                 return ["An audience needs members or a refinement (an empty audience means everyone)"]
@@ -673,7 +822,9 @@ class AccessPoliciesManager:
                     viewer: Optional[str] = None, is_admin: bool = False) -> Tuple[Dict[str, Any], List[str]]:
         doc = {"uid": policy.uid, "name": f"{policy.name} v{policy.version}", "type": policy.policy_type,
                "conflict": policy.conflict, "profile": [odrl.ONTOS_PROFILE],
-               "inheritFrom": policy.inherit_from or [], **(policy.body or {})}
+               "inheritFrom": policy.inherit_from or [], **(policy.body or {}),
+               "fulfilledDuties": sorted({odrl.term_key(d.get("action")) or d.get("action")
+                                          for d in policy.fulfilled_duties or [] if d.get("action")})}
         if not doc["inheritFrom"]:
             return doc, []
 
@@ -792,6 +943,27 @@ class AccessPoliciesManager:
 
     # ------------------------------------------------------------ read model
 
+    @staticmethod
+    def prefetch_subject_names(db: Session, rows: List[Any]) -> None:
+        """One query for the subject names of many rows (list views), cached on the rows."""
+        from src.db_models.data_products import DataProductDb
+        ids = {r.subject_entity_id for r in rows
+               if getattr(r, "subject_entity_type", None) == "data_product" and r.subject_entity_id}
+        names = dict(db.query(DataProductDb.id, DataProductDb.name).filter(DataProductDb.id.in_(ids)).all()) if ids else {}
+        for r in rows:
+            if hasattr(r, "subject_entity_id"):
+                r._subject_name = names.get(r.subject_entity_id)
+
+    @staticmethod
+    def _subject_name(db: Session, row: Any) -> Optional[str]:
+        if row.subject_entity_type != "data_product" or not row.subject_entity_id:
+            return None
+        if hasattr(row, "_subject_name"):
+            return row._subject_name
+        from src.repositories.data_products_repository import data_product_repo
+        dp = data_product_repo.get(db, row.subject_entity_id)
+        return dp.name if dp else None
+
     def to_read_dict(self, db: Session, kind: str, row: Any) -> Dict[str, Any]:
         spec = self.spec(kind)
         domains = entity_domain_repo.get_domains_for_entity(db, entity_type=spec.entity_type, entity_id=row.id)
@@ -823,9 +995,22 @@ class AccessPoliciesManager:
             body = row.body or {}
             out.update({
                 "policy_type": row.policy_type, "conflict": row.conflict,
+                "access_grant_id": row.access_grant_id,
+                "fulfilled_duties": row.fulfilled_duties or [],
+                "subject_entity_type": row.subject_entity_type, "subject_entity_id": row.subject_entity_id,
+                "subject_name": self._subject_name(db, row),
                 "inherit_from": row.inherit_from or [], "rules": body,
                 "rule_counts": {k: len(body.get(k) or []) for k in odrl.RULE_KINDS},
             })
+        elif kind == KIND_TARGET:
+            out.update({f: getattr(row, f) for f in TARGET_FIELDS})
+            adapter = targets_mod.get_adapter(row.system or "")
+            # Only allow-listed settings leave the server: rows saved before the allow-list may hold secrets.
+            out["connection"] = adapter.public_connection(row.connection or {}) if adapter else {}
+            out["system_label"] = adapter.label if adapter else row.system
+            out["capabilities"] = sorted(adapter.capabilities) if adapter else []
+            cached = getattr(row, "_tracked_grants", None)  # set in bulk by list views
+            out["tracked_grants"] = cached if cached is not None else self.tracked_grants(db, row.key)
         else:
             out.update({"members": row.members or [], "refinement": row.refinement or []})
             out["used_by"] = [{"id": p.id, "name": p.name, "version": p.version, "status": p.status}
@@ -833,7 +1018,34 @@ class AccessPoliciesManager:
         return out
 
 
-def _clean_members(members: Optional[List[str]]) -> List[str]:
+def target_fields(data: Dict[str, Any], *, partial: bool, current_system: Optional[str] = None) -> Dict[str, Any]:
+    """Validate + normalize the target fields present in ``data`` (all of them on create)."""
+    out: Dict[str, Any] = {}
+    if not partial or "key" in data:
+        out["key"] = (data.get("key") or "").strip().lower()
+    if not partial or "system" in data:
+        system = (data.get("system") or "").strip()
+        # A disabled experimental system only blocks creating a target: edits of an existing one still save.
+        if problem := targets_mod.system_problem(system, check_enabled=not partial):
+            raise AccessPolicyError(problem)
+        out["system"] = system
+    if not partial or "connection" in data:
+        out["connection"] = dict(data.get("connection") or {})
+        adapter = targets_mod.get_adapter(out.get("system", current_system) or "")
+        if adapter and (problems := adapter.connection_key_problems(out["connection"])):
+            raise AccessPolicyError("; ".join(problems))
+    if not partial or "scope" in data:
+        out["scope"] = targets_mod.normalize_scope(data.get("scope"))
+    if not partial or "delivery_modes" in data:
+        out["delivery_modes"] = [m for m in dict.fromkeys(data.get("delivery_modes") or []) if m]
+    if not partial or "reconcile_schedule" in data:
+        out["reconcile_schedule"] = (data.get("reconcile_schedule") or "").strip() or None
+    if not partial or "drift_policy" in data:
+        out["drift_policy"] = data.get("drift_policy") or targets_mod.DRIFT_REPORT
+    return out
+
+
+def clean_members(members: Optional[List[str]]) -> List[str]:
     seen: List[str] = []
     for m in members or []:
         m = (m or "").strip()

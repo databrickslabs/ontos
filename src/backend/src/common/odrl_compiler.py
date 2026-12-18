@@ -95,6 +95,8 @@ class Entitlement:
     expires_at: Optional[str] = None  # ISO 8601 (from dateTime lt/lteq)
     advisories: List[str] = field(default_factory=list)
     source: Optional[RuleRef] = None
+    # Region a row filter restricts this grant to (spatial permission under the ABAC strategy).
+    row_filter: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {"principal": self.principal, "action": self.action, "securable": self.securable,
@@ -117,12 +119,52 @@ class GatedRule:
         return {"source": self.source.to_dict(), "gate": self.gate, "reason": self.reason}
 
 
+@dataclass(frozen=True)
+class AbacConfig:
+    """Which attribute-based constructs the target can enforce (UC ABAC row filters / column masks).
+
+    A strategy is enabled only when its UDF is configured: the function's signature and return
+    types depend on the customer's columns, so Ontos never guesses one.
+    """
+    mask_function: Optional[str] = None  # catalog.schema.fn(col) -> masked value
+    row_filter_function: Optional[str] = None  # catalog.schema.fn(col, value) -> BOOLEAN
+    spatial_tag: str = "region"  # governed column tag carrying the region for ``spatial``
+    # table full name -> True if it has a column carrying ``spatial_tag`` (None = can't tell).
+    # A row filter only restricts tables with such a column, so without a confirmed column the
+    # permission stays gated (fail closed) instead of becoming an unfiltered grant.
+    has_tagged_column: Optional[Callable[[str, str], Optional[bool]]] = field(default=None, compare=False)
+
+
+@dataclass
+class AbacRule:
+    """A content restriction the platform enforces at query time."""
+    kind: str  # column_mask | row_filter
+    principals: List[str]  # typed principals the policy applies TO
+    securables: List[str]  # uc refs the policy is attached ON
+    tag_key: str
+    tag_value: Optional[str] = None
+    value: Optional[str] = None  # row filter: the allowed value (e.g. the region)
+    source: Optional[RuleRef] = None
+    conflict: str = "prohibit"  # the source policy's conflict strategy
+
+    def to_dict(self) -> Dict[str, Any]:
+        out = {"kind": self.kind, "principals": list(self.principals), "securables": list(self.securables),
+               "tag_key": self.tag_key, "tag_value": self.tag_value, "value": self.value,
+               "enforcement": odrl.ENFORCEMENT_PLATFORM}
+        if self.source:
+            out["source"] = self.source.to_dict()
+        return out
+
+
 @dataclass
 class EntitlementPlan:
     entitlements: List[Entitlement] = field(default_factory=list)
+    abac: List[AbacRule] = field(default_factory=list)
     gated: List[GatedRule] = field(default_factory=list)
     obligations: List[Dict[str, Any]] = field(default_factory=list)
     issues: List[CompileIssue] = field(default_factory=list)
+    # Securables of other platforms this compile skipped (see ``compile_policies(owns=...)``).
+    elsewhere: Set[str] = field(default_factory=set)
     compiled_at: str = ""
 
     @property
@@ -136,6 +178,7 @@ class EntitlementPlan:
         return {
             "compiled_at": self.compiled_at,
             "entitlements": [e.to_dict() for e in self.entitlements],
+            "abac": [a.to_dict() for a in self.abac],
             "gated": [g.to_dict() for g in self.gated],
             "obligations": list(self.obligations),
             "issues": [i.to_dict() for i in self.issues],
@@ -149,6 +192,8 @@ class PolicyInput:
     id: Optional[str] = None
     name: str = ""
     version: Optional[str] = None
+    # Duty actions recorded as fulfilled on this policy (Agreements).
+    fulfilled_duties: Set[str] = field(default_factory=set)
 
 
 # A principal directory enumerates known principals with their attributes, for
@@ -164,6 +209,8 @@ class PartySet:
     everyone: bool = False
     # Why the set is not exact (only a subset could be determined); None = exact.
     inexact: Optional[str] = None
+    # Principal refs with a blank name (group:): an error, never a grant to an empty role.
+    malformed: Set[str] = field(default_factory=set)
     # Principal -> refinement attributes with no usable value, for members a prohibition includes anyway (fail closed).
     missing: Dict[str, Set[str]] = field(default_factory=dict)
     # Refinement constraints of a prohibition with no explicit members: decided per principal in compile_policies,
@@ -227,6 +274,8 @@ class _Parties:
     def resolve(self, ref: Any, depth: int = 0, missing_matches: bool = False) -> PartySet:
         """``missing_matches`` (prohibitions): a refinement attribute with no usable value counts as matching,
         so the member stays in the deny. Permissions (False) never grant a member whose attribute is missing."""
+        if isinstance(ref, str) and ref.strip().lower() == odrl.EVERYONE_REF:
+            return PartySet(everyone=True)
         if ref is None:
             # No assignee is not "everyone": name the party, or say everyone explicitly (#1085 review).
             return PartySet(inexact=NO_ASSIGNEE)
@@ -249,6 +298,8 @@ class _Parties:
             return self._collection(list(aud.members), list(aud.refinement), f"audience '{aud.name}'", missing_matches)
         if ref.startswith(odrl.AUDIENCE_IRI_PREFIX):
             return PartySet(inexact=f"audience {ref} has no active version")
+        if odrl.blank_name_ref(ref):
+            return PartySet(inexact=f"'{ref}' names no principal", malformed={ref})
         return PartySet(principals={typed_principal(ref)})
 
     def _collection(self, members: List[str], refinement: List[Dict[str, Any]], label: str,
@@ -324,35 +375,50 @@ class _Parties:
 @dataclass
 class AssetSet:
     securables: Set[str] = field(default_factory=set)
-    # Refs the UC compile can't target (non-UC IRIs).
+    # Refs no target can compile (not a hierarchical securable IRI).
     foreign: Set[str] = field(default_factory=set)
+    # Securable refs with a blank name part (uc:db..t): an error, never widened to the parent.
+    malformed: Set[str] = field(default_factory=set)
+    # Securables of another platform than the one being compiled.
+    elsewhere: Set[str] = field(default_factory=set)
     wildcards: Set[str] = field(default_factory=set)
     inexact: Optional[str] = None
 
 
 def canonical_securable(ref: str) -> Optional[str]:
-    """``uc:Main.Sales.*`` → ``uc:main.sales``; non-UC refs → None."""
-    if not isinstance(ref, str) or not ref.startswith(odrl.UC_PREFIX):
+    """``uc:Main.Sales.*`` → ``uc:main.sales`` (same for ``snowflake:``); other refs → None (incl. blank parts)."""
+    prefix = odrl.securable_prefix(ref)
+    if prefix is None or odrl.blank_name_ref(ref):
         return None
-    name = ref[len(odrl.UC_PREFIX):].strip()
+    name = ref[len(prefix):].strip()
     if name.endswith(".*"):
         name = name[:-2]
     parts = [p for p in name.split(".") if p]
     if not parts or len(parts) > 3 or any("*" in p for p in parts):
         return None
-    return odrl.UC_PREFIX + ".".join(p.lower() for p in parts)
+    return prefix + ".".join(p.lower() for p in parts)
 
 
 def securable_covers(outer: str, inner: str) -> bool:
-    """UC privilege inheritance: a grant on ``outer`` reaches ``inner``."""
-    o = outer[len(odrl.UC_PREFIX):].split(".")
-    i = inner[len(odrl.UC_PREFIX):].split(".")
+    """Container semantics: a grant on ``outer`` reaches ``inner`` (same platform only)."""
+    prefix = odrl.securable_prefix(outer)
+    if prefix is None or not inner.startswith(prefix):
+        return False
+    o = outer[len(prefix):].split(".")
+    i = inner[len(prefix):].split(".")
     return len(o) <= len(i) and i[: len(o)] == o
 
 
 class _Assets:
-    def __init__(self, collections: Dict[str, odrl.CollectionDef]):
+    def __init__(self, collections: Dict[str, odrl.CollectionDef], owns: Optional[Callable[[str], bool]] = None):
         self.collections = collections
+        self.owns = owns
+
+    def only_elsewhere(self, ref: Any, plan: "EntitlementPlan") -> bool:
+        """The rule targets only another platform's securables: not this compile's business."""
+        a = self.resolve(ref)
+        plan.elsewhere |= a.elsewhere
+        return bool(a.elsewhere) and not (a.securables or a.foreign or a.inexact)
 
     def resolve(self, ref: Any, depth: int = 0) -> AssetSet:
         if ref is None:
@@ -380,15 +446,18 @@ class _Assets:
             return AssetSet(inexact=f"asset collection {ref} has no active version")
         return self._members([ref])
 
-    @staticmethod
-    def _members(members: List[str]) -> AssetSet:
+    def _members(self, members: List[str]) -> AssetSet:
         out = AssetSet()
         for m in members:
             c = canonical_securable(m)
-            if c:
+            if c and self.owns is not None and not self.owns(c):
+                out.elsewhere.add(c)
+            elif c:
                 out.securables.add(c)
             elif m.startswith(odrl.UC_PREFIX) and "*" in m:
                 out.wildcards.add(m)
+            elif odrl.blank_name_ref(m):
+                out.malformed.add(m)
             else:
                 out.foreign.add(m)
         return out
@@ -457,12 +526,18 @@ def compile_policies(
     asset_collections: Optional[Dict[str, odrl.CollectionDef]] = None,
     directory: Optional[PrincipalDirectory] = None,
     now: Optional[datetime] = None,
+    abac: Optional[AbacConfig] = None,
+    owns: Optional[Callable[[str], bool]] = None,
 ) -> EntitlementPlan:
-    """Active policies → :class:`EntitlementPlan` (see the module docstring for the semantics)."""
+    """Active policies → :class:`EntitlementPlan` (see the module docstring for the semantics).
+
+    ``owns`` limits the compile to one platform's securables: rules that only target another
+    platform are skipped entirely, so their issues never block this platform's release.
+    """
     now = now or datetime.now(timezone.utc)
     plan = EntitlementPlan(compiled_at=_iso(now) or "")
     parties = _Parties(audiences or {}, directory)
-    assets = _Assets(asset_collections or {})
+    assets = _Assets(asset_collections or {}, owns)
 
     candidates: List[Entitlement] = []
     prohibitions: List[_Prohibition] = []
@@ -476,14 +551,22 @@ def compile_policies(
         is_offer = norm.get("type") == "Offer"
         for i, rule in enumerate(norm.get("permission") or []):
             src = _rule_ref(p, uid, "permission", i, rule)
+            if owns is not None and assets.only_elsewhere(rule.get("target"), plan):
+                continue
             if is_offer:
                 # Offered terms entitle nobody; access comes from the Agreement concluded on them.
                 plan.gated.append(GatedRule(src, GATE_WORKFLOW, "offered — granted through an Agreement"))
                 continue
-            candidates.extend(_compile_permission(rule, src, parties, assets, now, plan))
+            candidates.extend(_compile_permission(rule, src, parties, assets, now, plan, p.fulfilled_duties, abac))
         for i, rule in enumerate(norm.get("prohibition") or []):
             src = _rule_ref(p, uid, "prohibition", i, rule)
-            pro = _compile_prohibition(rule, src, conflict, parties, assets, now, plan, unbound_binds_everyone=is_offer)
+            if owns is not None and assets.only_elsewhere(rule.get("target"), plan):
+                continue
+            if is_offer and rule.get("assignee") is None:
+                # A product's terms bind its consumers through their Agreements (snapshotted there).
+                plan.issue(SEVERITY_INFO, "offer_term", f"{src.label()} binds consumers via their Agreements", src)
+                continue
+            pro = _compile_prohibition(rule, src, conflict, parties, assets, now, plan, abac)
             if pro:
                 prohibitions.append(pro)
         for i, rule in enumerate(norm.get("obligation") or []):
@@ -545,8 +628,70 @@ def compile_policies(
             break
         if not denied:
             kept.append(e)
-    plan.entitlements = kept
+    plan.entitlements = _apply_abac_semantics(plan, kept, candidates, invalid_policies)
     return plan
+
+
+def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candidates: List[Entitlement],
+                          invalid: Set[str]) -> List[Entitlement]:
+    """Give ABAC rules the semantics the rules they come from have.
+
+    * Masks of void policies vanish; under ``perm`` a policy's own permission overrides its mask.
+    * Row filters exist only for grants that survived the prohibition pass. ODRL permissions add
+      up: an unconditional permission for the same principal on the same (or a parent) securable
+      makes the filter moot. Several regions for one principal on one table can't be expressed by
+      a single-value filter — those grants are withheld (fail closed), never left unfiltered.
+    """
+    masks: List[AbacRule] = []
+    for rule in plan.abac:
+        if rule.kind != "column_mask" or (rule.source and rule.source.policy_uid in invalid):
+            continue
+        if rule.conflict == "perm" and rule.source and any(
+                e.source and e.source.policy_uid == rule.source.policy_uid
+                and principal_key(e.principal) in {principal_key(p) for p in rule.principals}
+                and any(securable_covers(s, e.securable) or securable_covers(e.securable, s) for s in rule.securables)
+                for e in candidates):
+            plan.issue(SEVERITY_INFO, "mask_overridden",
+                       f"{rule.source.label()}: the policy's own permission overrides the mask (conflict=perm)", rule.source)
+            continue
+        masks.append(rule)
+
+    unconditional = [e for e in kept if e.row_filter is None]
+    by_cell: Dict[Tuple[str, str], List[Entitlement]] = {}
+    for e in kept:
+        if e.row_filter is not None:
+            by_cell.setdefault((principal_key(e.principal), e.securable), []).append(e)
+    out = list(unconditional)
+    filters: List[AbacRule] = []
+    for (pkey, securable), items in sorted(by_cell.items()):
+        if any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable) and
+               odrl.action_covers(u.action, items[0].action) for u in unconditional):
+            for e in items:
+                out.append(Entitlement(e.principal, e.action, e.securable, e.expires_at, e.advisories, e.source))
+            continue  # Unfiltered access already granted: no filter (permissions add up).
+        # A row filter is applied TO its grantee and narrows whoever holds that grantee's access. Another
+        # principal's unconditional grant on the same table (``everyone`` included) would be narrowed too:
+        # gate the filtered rule rather than filter away access others hold unconditionally.
+        holders = sorted({u.principal for u in unconditional if principal_key(u.principal) != pkey and
+                          securable_covers(u.securable, securable) and odrl.action_covers(u.action, items[0].action)})
+        if holders:
+            for e in items:
+                if e.source:
+                    plan.gated.append(GatedRule(e.source, GATE_ABAC, f"a row filter for {e.principal} on {e.securable} "
+                                                f"would also narrow {', '.join(holders)} (unconditional access)"))
+            continue  # Withheld: never an unfiltered grant, never a filter that over-narrows.
+        regions = sorted({e.row_filter for e in items})
+        if len(regions) > 1:
+            for e in items:
+                if e.source:
+                    plan.gated.append(GatedRule(e.source, GATE_ABAC, f"several regions ({', '.join(regions)}) for "
+                                                f"{e.principal} on {e.securable} can't be one row filter"))
+            continue  # Withheld: never an unfiltered grant.
+        out.extend(items)
+        first = items[0]
+        filters.append(AbacRule("row_filter", [first.principal], [securable], "", None, regions[0], first.source))
+    plan.abac = masks + filters
+    return out
 
 
 def _rule_ref(p: PolicyInput, uid: str, kind: str, i: int, rule: Dict[str, Any]) -> RuleRef:
@@ -554,19 +699,29 @@ def _rule_ref(p: PolicyInput, uid: str, kind: str, i: int, rule: Dict[str, Any])
 
 
 def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, assets: _Assets,
-                        now: datetime, plan: EntitlementPlan) -> List[Entitlement]:
+                        now: datetime, plan: EntitlementPlan,
+                        fulfilled: Optional[Set[str]] = None,
+                        abac: Optional[AbacConfig] = None) -> List[Entitlement]:
     action = rule.get("action")
     if not action:
         plan.gated.append(GatedRule(src, GATE_UNSUPPORTED, "rule has no action"))
         return []
-    if rule.get("duty"):
-        duties = ", ".join(d.get("action") or "?" for d in rule["duty"])
-        plan.gated.append(GatedRule(src, GATE_WORKFLOW, f"conditional on duties ({duties}) — granted through an Agreement"))
+    open_duties = [d.get("action") or "?" for d in rule.get("duty") or [] if d.get("action") not in (fulfilled or set())]
+    if open_duties:
+        plan.gated.append(GatedRule(src, GATE_WORKFLOW,
+                                    f"conditional on duties ({', '.join(open_duties)}) — granted once fulfilled"))
         return []
     if rule.get("action_refinement"):
         plan.gated.append(GatedRule(src, GATE_ABAC, "action refinement can't be expressed as a static grant"))
         return []
     start, end, rest = _time_window(rule.get("constraint") or [])
+    region = _single_eq(rest, "spatial") if abac and abac.row_filter_function else None
+    if region is not None:
+        problem = _row_filter_problem(assets.resolve(rule.get("target")), abac)
+        if problem:
+            plan.gated.append(GatedRule(src, GATE_ABAC, problem))
+            return []
+        rest = []  # Enforced by a row filter on the granted table (below).
     advisories, gate = _classify(rest)
     if gate:
         plan.gated.append(GatedRule(src, gate[0], gate[1]))
@@ -586,6 +741,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.issue(SEVERITY_WARNING, "assignee_inexact",
                    f"{src.label()}: {party.inexact} — only the resolvable principals are granted", src)
     asset = assets.resolve(rule.get("target"))
+    for m in sorted(party.malformed):
+        plan.issue(SEVERITY_ERROR, "malformed_assignee", f"{src.label()}: '{m}' names no principal — name the user or group", src)
+    for m in sorted(asset.malformed):
+        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src)
     if asset.inexact:
         plan.gated.append(GatedRule(src, GATE_ABAC, asset.inexact))
         return []
@@ -593,7 +752,7 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.issue(SEVERITY_ERROR, "wildcard_target",
                    f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
     for f in sorted(asset.foreign):
-        plan.issue(SEVERITY_WARNING, "foreign_target", f"{src.label()}: {f} is not a Unity Catalog securable — skipped", src)
+        plan.issue(SEVERITY_WARNING, "foreign_target", f"{src.label()}: {f} is not a Unity Catalog or Snowflake securable — skipped", src)
 
     principals = [EVERYONE] if party.everyone else sorted(party.principals)
     if not principals and not party.inexact:
@@ -601,8 +760,37 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
     out: List[Entitlement] = []
     for principal in principals:
         for securable in sorted(asset.securables):
-            out.append(Entitlement(principal, action, securable, _iso(end), list(advisories), src))
+            out.append(Entitlement(principal, action, securable, _iso(end), list(advisories), src,
+                                   str(region) if region is not None else None))
     return out
+
+
+def _row_filter_problem(asset: "AssetSet", abac: AbacConfig) -> Optional[str]:
+    """Why a spatial permission can't become grant + row filter (None if it can)."""
+    if asset.inexact or asset.foreign or not asset.securables:
+        return "a row filter needs concrete Unity Catalog tables"
+    if any(not s.startswith(odrl.UC_PREFIX) for s in asset.securables):
+        return "row filters are only supported on Unity Catalog tables"
+    for s in asset.securables:
+        name = s[len(odrl.UC_PREFIX):]
+        if len(name.split(".")) != 3:
+            return f"a row filter needs table targets ({name} is a catalog/schema)"
+        verdict = abac.has_tagged_column(name, abac.spatial_tag) if abac.has_tagged_column else None
+        if verdict is not True:
+            return (f"{name} has no column tagged '{abac.spatial_tag}'" if verdict is False else
+                    f"can't verify that {name} has a column tagged '{abac.spatial_tag}'") + " — kept gated"
+    return None
+
+
+def _single_eq(constraints: List[Dict[str, Any]], operand: str) -> Optional[Any]:
+    """The value if ``constraints`` is exactly one ``operand eq value`` constraint, else None."""
+    if len(constraints) != 1:
+        return None
+    c = constraints[0]
+    if c.get("logical") or c.get("leftOperand") != operand or c.get("operator") != "eq":
+        return None
+    value = c.get("rightOperand")
+    return value if isinstance(value, (str, int, float)) and str(value).strip() else None
 
 
 def _no_prohibition_assignee(plan: EntitlementPlan, src: RuleRef) -> None:
@@ -611,7 +799,8 @@ def _no_prohibition_assignee(plan: EntitlementPlan, src: RuleRef) -> None:
 
 
 def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, parties: _Parties, assets: _Assets,
-                         now: datetime, plan: EntitlementPlan, unbound_binds_everyone: bool = False) -> Optional[_Prohibition]:
+                         now: datetime, plan: EntitlementPlan,
+                         abac: Optional[AbacConfig] = None) -> Optional[_Prohibition]:
     action = rule.get("action")
     if not action:
         return None
@@ -623,17 +812,41 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
     if scheduled is not None:
         plan.issue(SEVERITY_INFO, "prohibition_scheduled",
                    f"{src.label()} takes effect at {_iso(scheduled)} — overlapping grants expire then", src)
+    column_tag = _single_eq(rest, "ontos:columnTag") if abac and abac.mask_function else None
+    # Only an exact read prohibition becomes a mask: a broader one (``use``) still denies the other
+    # actions it covers, so it keeps the fail-closed treatment below.
+    if column_tag is not None and not rule.get("action_refinement") and action == "read":
+        party = parties.resolve(rule.get("assignee"))
+        asset = assets.resolve(rule.get("target"))
+        if party.inexact or asset.inexact or asset.malformed or party.everyone:
+            reason = party.inexact or asset.inexact or (
+                f"'{sorted(asset.malformed)[0]}' names no securable" if asset.malformed
+                else "a column mask for everyone needs explicit principals")
+            plan.issue(SEVERITY_ERROR, "prohibition_inexact",
+                       f"{src.label()}: {reason}; a column mask must name its principals and securables", src)
+            return None
+        if not asset.securables:
+            # Fail closed: a mask that matches no securable (non-platform or wildcard target) protects nothing.
+            what = ", ".join(sorted(asset.foreign)) or "its target"
+            plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
+                       f"{src.label()}: {what} names no Unity Catalog securable — the column mask would apply to nothing", src)
+            return None
+        key, _, value = str(column_tag).partition("=")
+        plan.abac.append(AbacRule("column_mask", sorted(party.principals), sorted(asset.securables),
+                                  key.strip(), value.strip() or None, None, src, conflict))
+        scheduled = start if start is not None and start > now else None
+        plan.issue(SEVERITY_INFO, "column_mask",
+                   f"{src.label()} is enforced as a column mask"
+                   + (f" (applied now — a mask can't wait for its start at {_iso(scheduled)})" if scheduled else ""), src)
+        return None  # Masks the matching columns instead of denying the whole securable.
     if rest or rule.get("action_refinement"):
         # Fail closed: an unenforceable condition never lets a prohibition lapse.
         plan.issue(SEVERITY_WARNING, "prohibition_unconditional",
                    f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src)
-    if unbound_binds_everyone and rule.get("assignee") is None:
-        party = PartySet(everyone=True)  # An Offer's unbound term binds every party it is offered to.
-    else:
-        party = parties.resolve(rule.get("assignee"), missing_matches=True)
-        if party.inexact == NO_ASSIGNEE:
-            _no_prohibition_assignee(plan, src)
-            return None
+    party = parties.resolve(rule.get("assignee"), missing_matches=True)
+    if party.inexact == NO_ASSIGNEE:
+        _no_prohibition_assignee(plan, src)
+        return None
     asset = assets.resolve(rule.get("target"))
     for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
         if reason:
@@ -642,7 +855,9 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
     for w in sorted(asset.wildcards):
         plan.issue(SEVERITY_ERROR, "wildcard_target",
                    f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
-    if party.inexact or asset.inexact or asset.wildcards:
+    for m in sorted(asset.malformed):
+        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src)
+    if party.inexact or asset.inexact or asset.wildcards or asset.malformed:
         return None
     if asset.securables and asset.foreign:
         # Fail closed: a partial deny would silently skip the non-Unity Catalog members.

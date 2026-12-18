@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,6 +11,7 @@ import {
   GitBranch,
   Layers,
   Pencil,
+  Send,
   ShieldCheck,
   Trash2,
   Users,
@@ -32,6 +33,7 @@ import { OwnershipPanel } from '@/components/common/ownership-panel';
 import VersionNavigator from '@/components/common/version-navigator';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
+import RuleSentence from '@/components/access-policies/rule-sentence';
 import type { EntitySemanticLink } from '@/types/semantic-link';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
@@ -44,6 +46,8 @@ import { FeatureAccessLevel } from '@/types/settings';
 import AccessEntityFormDialog from '@/components/access-policies/access-entity-form-dialog';
 import AccessStatusBadge from '@/components/access-policies/access-status-badge';
 import CheckAccessPanel from '@/components/access-policies/check-access-panel';
+import DutiesPanel from '@/components/access-policies/duties-panel';
+import DriftPanel from '@/components/access-policies/drift-panel';
 import { ENFORCEMENT_VARIANT } from '@/components/access-policies/constraint-editor';
 import { EVERYONE_REF, RULE_KINDS, describeConstraint, describeRef } from '@/components/access-policies/odrl-helpers';
 import type {
@@ -52,9 +56,11 @@ import type {
   AccessKind,
   AccessPolicy,
   AccessStatus,
+  AccessTarget,
   OdrlConstraint,
   OdrlRule,
   PolicyValidation,
+  ShaclReport,
   VersionRow,
 } from '@/types/access-policy';
 import { KIND_ENTITY_TYPE, KIND_SEGMENT, SEGMENT_KIND } from '@/types/access-policy';
@@ -66,7 +72,13 @@ function bumpMinor(v: string): string {
   return m ? `${m[1]}.${Number(m[2]) + 1}.0` : `${v}-next`;
 }
 
-const KIND_ICON = { policy: ShieldCheck, audience: Users, asset_collection: Layers } as const;
+const KIND_ICON = { policy: ShieldCheck, audience: Users, asset_collection: Layers, target: Send } as const;
+const KIND_TAB: Record<AccessKind, string> = {
+  policy: 'policies',
+  audience: 'audiences',
+  asset_collection: 'assetCollections',
+  target: 'targets',
+};
 
 function InfoItem({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -87,7 +99,11 @@ export default function AccessPolicyDetails() {
   const { get, post, delete: del } = useApi();
   const { toast } = useToast();
   const { hasPermission } = usePermissions();
-  const canWrite = hasPermission(FEATURE_ID, FeatureAccessLevel.READ_WRITE);
+  // Targets decide where grants get pushed: changing them is admin-only (mirrors the API).
+  const canWrite = hasPermission(
+    FEATURE_ID,
+    kind === 'target' ? FeatureAccessLevel.ADMIN : FeatureAccessLevel.READ_WRITE,
+  );
   const { teams } = useTeams();
   const { availableProjects, fetchUserProjects } = useProjectContext();
   const profile = useOdrlProfile();
@@ -99,6 +115,10 @@ export default function AccessPolicyDetails() {
   const [versions, setVersions] = useState<VersionRow[]>([]);
   const [validation, setValidation] = useState<PolicyValidation | null>(null);
   const [jsonld, setJsonld] = useState<unknown>(null);
+  const [shacl, setShacl] = useState<ShaclReport | null>(null);
+  // The page the SHACL report was requested for; a late response for another policy is dropped.
+  const shaclFor = useRef<string | null>(null);
+  const [shaclRunning, setShaclRunning] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -119,6 +139,8 @@ export default function AccessPolicyDetails() {
     if (!entityId) return;
     setLoading(true);
     setError(null);
+    setShacl(null);
+    shaclFor.current = null;
     let res = await get<AccessEntity>(base);
     if (!res.data || res.error) {
       // Read-after-write: the create response can precede the commit.
@@ -155,7 +177,7 @@ export default function AccessPolicyDetails() {
     fetchUserProjects();
     setStaticSegments([
       { label: t('access-policies:title'), path: '/access-policies' },
-      { label: t(`access-policies:tabs.${kind === 'asset_collection' ? 'assetCollections' : kind === 'audience' ? 'audiences' : 'policies'}`), path: `/access-policies?tab=${KIND_SEGMENT[kind]}` },
+      { label: t(`access-policies:tabs.${KIND_TAB[kind]}`), path: `/access-policies?tab=${KIND_SEGMENT[kind]}` },
     ]);
     load();
     return () => {
@@ -241,6 +263,25 @@ export default function AccessPolicyDetails() {
     navigate(`/access-policies?tab=${KIND_SEGMENT[kind]}`);
   };
 
+  const runShacl = async () => {
+    if (!entity) return;
+    const url = `${base}/shacl`;
+    shaclFor.current = url;
+    setShaclRunning(true);
+    try {
+      const res = await get<ShaclReport>(url);
+      if (shaclFor.current !== url) return;
+      if (res.error || !res.data || typeof res.data.conforms !== 'boolean') {
+        setShacl(null);
+        toast({ variant: 'destructive', title: t('access-policies:details.shacl.failed'), description: res.error || undefined });
+      } else {
+        setShacl(res.data);
+      }
+    } finally {
+      setShaclRunning(false);
+    }
+  };
+
   const downloadJsonld = () => {
     if (!jsonld || !entity) return;
     const blob = new Blob([JSON.stringify(jsonld, null, 2)], { type: 'application/ld+json' });
@@ -274,7 +315,8 @@ export default function AccessPolicyDetails() {
   }
 
   const policy = kind === 'policy' ? (entity as AccessPolicy) : null;
-  const collection = kind !== 'policy' ? (entity as AccessCollection) : null;
+  const collection = kind === 'audience' || kind === 'asset_collection' ? (entity as AccessCollection) : null;
+  const target = kind === 'target' ? (entity as AccessTarget) : null;
   const canDelete = canWrite && (entity.status === 'draft' || entity.status === 'retired');
   const KindIcon = KIND_ICON[kind];
 
@@ -288,14 +330,12 @@ export default function AccessPolicyDetails() {
             {t(`access-policies:ruleKinds.${kindName}`)}
           </Badge>
           <span>
-            <strong>{r.assignee && !(typeof r.assignee === 'string' && r.assignee.trim().toLowerCase() === EVERYONE_REF) ? describeRef(r.assignee, nameForIri) : t('access-policies:details.everyone')}</strong>{' '}
-            {t(`access-policies:details.verb.${kindName}`)} <strong>{actionLabel(r.action)}</strong>
-            {r.target ? (
-              <>
-                {' '}
-                {t('access-policies:details.on')} <code className="rounded bg-muted px-1">{describeRef(r.target, nameForIri)}</code>
-              </>
-            ) : null}
+            <RuleSentence
+              kind={kindName}
+              assignee={r.assignee && !(typeof r.assignee === 'string' && r.assignee.trim().toLowerCase() === EVERYONE_REF) ? describeRef(r.assignee, nameForIri) : t('access-policies:details.everyone')}
+              action={actionLabel(r.action)}
+              target={r.target ? describeRef(r.target, nameForIri) : null}
+            />
           </span>
         </div>
         {(r.constraint || []).length > 0 && (
@@ -385,6 +425,29 @@ export default function AccessPolicyDetails() {
         </div>
       </div>
 
+      {entity.kind === 'policy' && (entity as AccessPolicy).subject_entity_type === 'data_product' && (
+        <Alert className="border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950">
+          <AlertCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <AlertDescription className="text-indigo-800 dark:text-indigo-200">
+            {t('access-policies:details.offerFor')}{' '}
+            {(entity as AccessPolicy).subject_name ? (
+              <Link className="font-medium underline" to={`/data-products/${(entity as AccessPolicy).subject_entity_id}`}>
+                {(entity as AccessPolicy).subject_name}
+              </Link>
+            ) : (
+              <span className="font-medium">{t('access-policies:details.subjectMissing')}</span>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {entity.kind === 'policy' && (entity as AccessPolicy).access_grant_id && (
+        <Alert className="border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950">
+          <AlertCircle className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <AlertDescription className="text-indigo-800 dark:text-indigo-200">
+            {t('access-policies:details.fromAccessGrant')} ({(entity as AccessPolicy).access_grant_id})
+          </AlertDescription>
+        </Alert>
+      )}
       {entity.draft_owner_id && (
         <Alert className="border-blue-300 bg-blue-50 dark:border-blue-800 dark:bg-blue-950">
           <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
@@ -666,6 +729,60 @@ export default function AccessPolicyDetails() {
         </Card>
       )}
 
+      {target && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t('access-policies:targets.definition')}</CardTitle>
+            <CardDescription>{t('access-policies:targets.semantics')}</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-sm md:grid-cols-2" data-testid="target-definition">
+            <div>
+              <div className="text-xs text-muted-foreground">{t('access-policies:targets.key')}</div>
+              <code>{target.key}</code>
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground">{t('access-policies:targets.system')}</div>
+              {target.system_label}
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground">{t('access-policies:targets.scope')}</div>
+              {target.scope.length ? (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {target.scope.map((s) => (
+                    <Badge key={s} variant="secondary" className="font-mono text-xs">
+                      {s}
+                    </Badge>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-muted-foreground">{t('access-policies:targets.scopeAll')}</div>
+              )}
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground">{t('access-policies:targets.deliveryModes')}</div>
+              {target.delivery_modes.length
+                ? target.delivery_modes.map((m) => t(`access-policies:releases.modes.${m}`)).join(', ')
+                : t('access-policies:targets.allModes')}
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground">{t('access-policies:targets.schedule')}</div>
+              {target.reconcile_schedule ? <code>{target.reconcile_schedule}</code> : t('access-policies:form.none')}
+              <div className="text-xs text-muted-foreground">{t('access-policies:targets.driftReportOnly')}</div>
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground">{t('access-policies:targets.tracked')}</div>
+              <Link to={`/access-policies?tab=ledger`} className="text-primary hover:underline">
+                {target.tracked_grants}
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {target && target.status !== 'draft' && (
+        <DriftPanel targetKey={target.key} canRun={canWrite} readable={(target.capabilities || []).includes('read_grants')} />
+      )}
+
       {policy && <CheckAccessPanel policyId={policy.id} />}
 
       {policy && jsonld != null && (
@@ -675,17 +792,56 @@ export default function AccessPolicyDetails() {
               <CardTitle className="text-base">{t('access-policies:details.jsonld')}</CardTitle>
               <CardDescription>{t('access-policies:details.jsonldHint')}</CardDescription>
             </div>
-            <Button size="sm" variant="outline" onClick={downloadJsonld}>
-              <Download className="mr-1 h-4 w-4" /> {t('access-policies:details.download')}
-            </Button>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" onClick={runShacl} disabled={shaclRunning} data-testid="policy-shacl-check">
+                <ShieldCheck className="mr-1 h-4 w-4" /> {t('access-policies:details.shacl.check')}
+              </Button>
+              <Button size="sm" variant="outline" onClick={downloadJsonld}>
+                <Download className="mr-1 h-4 w-4" /> {t('access-policies:details.download')}
+              </Button>
+            </div>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
+            {shacl && (
+              <Alert variant={shacl.conforms ? 'default' : 'destructive'} data-testid="policy-shacl-report">
+                {shacl.conforms ? <CheckCircle2 className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
+                <AlertDescription>
+                  <div className="space-y-1">
+                    <div>
+                      {shacl.conforms
+                        ? t('access-policies:details.shacl.conforms')
+                        : t('access-policies:details.shacl.findings', { count: shacl.results.length })}
+                    </div>
+                    {/* Warnings / info don't break conformance but are still shown. */}
+                    {shacl.results.length > 0 && (
+                      <ul className="list-disc space-y-0.5 pl-4 text-xs">
+                        {shacl.results.map((r, i) => (
+                          <li key={i}>
+                            {r.severity !== 'violation' && (
+                              <Badge variant="outline" className="mr-1 text-[10px]">
+                                {r.severity}
+                              </Badge>
+                            )}
+                            {r.message}
+                            {(r.focus || r.path) && (
+                              <code className="ml-1 rounded bg-muted px-1">{[r.focus, r.path].filter(Boolean).join(' → ')}</code>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </AlertDescription>
+              </Alert>
+            )}
             <pre className="max-h-96 overflow-auto rounded bg-muted p-3 text-xs" data-testid="policy-jsonld">
               {JSON.stringify(jsonld, null, 2)}
             </pre>
           </CardContent>
         </Card>
       )}
+
+      {kind === 'policy' && (entity as AccessPolicy).policy_type === 'Agreement' && <DutiesPanel agreementId={entity.id} />}
 
       <EntityMetadataPanel entityId={entity.id} entityType={KIND_ENTITY_TYPE[kind]} />
 

@@ -28,6 +28,7 @@ from src.common.authorization import (
 )
 from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_auth_manager
+from src.controller import access_agreements
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.users import UserInfo
 from src.models.notifications import Notification
@@ -2127,7 +2128,7 @@ ACCESS_TERMS_NARROWED = 'access_terms_narrowed_by_earlier_step'
 def _record_access_decision(
     db: Session, manager: Any, row: Any, approved: bool, status: Any,
     decided_by: Optional[str], terms: Optional[tuple], message: Optional[str],
-    execution_id: Optional[str] = None,
+    execution_id: Optional[str] = None, agreements: Optional[list] = None, self_approved: bool = False,
 ) -> tuple:
     """Carry an access workflow's outcome to its access request (#1615).
 
@@ -2142,7 +2143,8 @@ def _record_access_decision(
         with db.begin_nested():
             return manager.record_workflow_outcome(
                 db, row, approved=approved, status=status, decided_by=decided_by,
-                terms=terms, message=message, execution_id=execution_id,
+                terms=terms, message=message, execution_id=execution_id, agreements=agreements,
+                self_approved=self_approved,
             ), False
     except Exception:
         logger.exception("Failed to record the workflow decision on access request %s", row.id)
@@ -2789,10 +2791,12 @@ async def _handle_workflow_approval(
             )
 
         access_decision, access_failed = None, False
+        agreements: list = []
         if access_row is not None:
             access_decision, access_failed = _record_access_decision(
                 db, access_manager, access_row, bool(approved), result.status,
-                user_email, access_terms, message, execution_id=execution_id,
+                user_email, access_terms, message, execution_id=execution_id, agreements=agreements,
+                self_approved=OVERRIDE_SELF_APPROVAL in overridden,
             )
 
         audit_manager.log_action(
@@ -2812,6 +2816,8 @@ async def _handle_workflow_approval(
         )
 
         db.commit()
+        # Agreements recorded by the decision: delivered after the commit, as on the page path (#1772).
+        access_agreements.deliver_after_commit(db, agreements, user_email, revoke=False)
         if access_decision:
             try:
                 access_manager.mark_request_notifications_handled(db, access_row.id)

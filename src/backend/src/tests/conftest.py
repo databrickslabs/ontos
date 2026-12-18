@@ -216,6 +216,16 @@ def _restore_logging():
 
 
 @pytest.fixture(autouse=True)
+def _agreement_delivery_inline():
+    """Agreement delivery after a grant decision runs inline in tests (no background thread)."""
+    from src.controller import access_agreements
+
+    access_agreements.set_inline_delivery(True)
+    yield
+    access_agreements.set_inline_delivery(False)
+
+
+@pytest.fixture(autouse=True)
 def _own_search_lock_keys(monkeypatch):
     """The search index and reconcile advisory locks are database-wide, so under xdist
     a test holding one on a worker (or a reconcile in another schema) would stall or

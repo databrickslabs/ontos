@@ -1,5 +1,6 @@
 """API routes for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections, targets."""
-from typing import Any, List, Optional
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -26,8 +27,12 @@ from src.controller.access_policies_manager import (
     KIND_TARGET,
     AccessPoliciesManager,
     AccessPolicyError,
+    is_author,
+    separation_of_duties,
 )
 from src.controller.access_policy_releases_manager import (
+    DELIVERABLE_STATUSES,
+    R_DELIVERED,
     PolicyReleaseManager,
     uc_object_kind_resolver,
 )
@@ -68,16 +73,20 @@ def _email(user: Any) -> Optional[str]:
 
 
 def _http(e: AccessPolicyError) -> HTTPException:
-    detail: Any = str(e)
+    """``detail: {code, message, params[, problems, problem_details]}`` — clients translate the code."""
+    detail: Dict[str, Any] = {"code": getattr(e, "code", "access_policy_error"), "message": str(e),
+                              "params": getattr(e, "params", {}) or {}}
     if e.details:
-        detail = {"message": str(e), "problems": e.details}
+        detail["problems"] = [str(p) for p in e.details] if isinstance(e.details, list) else e.details
+        if isinstance(e.details, list):
+            detail["problem_details"] = odrl.problem_dicts(e.details)
     return HTTPException(status_code=e.status_code, detail=detail)
 
 
 async def _is_sod_waiver(request: Request, user: Any) -> bool:
     """May the caller waive separation of duties (approve or activate their own version, on the record)?
-    The shared rule (``can_waive_separation_of_duties``): a workspace admin, or a direct Ontos Admin, never
-    through a team role override. Also refused while acting as a non-admin applied role (the role switcher)."""
+    A workspace admin, or a direct Ontos Admin, and not while acting as an applied role (the role
+    switcher: the applied role replaces the caller's own roles). Never through a team role override (#1776)."""
     email = _email(user)
     if not email:
         return False
@@ -213,7 +222,8 @@ async def validate_policy_shacl(entity_id: str, request: Request, db: DBSessionD
         return await run_in_threadpool(validate_jsonld, doc)
     except Exception as e:  # pragma: no cover - malformed stored body
         logger.warning("SHACL validation failed for policy %s: %s", row.id, type(e).__name__)
-        raise HTTPException(status_code=422, detail="The policy could not be validated against the SHACL shapes")
+        raise _http(AccessPolicyError("The policy could not be validated against the SHACL shapes", 422,
+                                      code="shacl_validation_failed", params={}))
 
 
 @router.get("/policies/{entity_id}/validation")
@@ -225,10 +235,12 @@ async def policy_validation(entity_id: str, request: Request, db: DBSessionDep, 
         raise _http(e)
     issues = manager.validate_body(
         db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}, uid=row.uid)
+    problems = manager.activation_problems(db, KIND_POLICY, row)
     return {
         "valid": not any(i["severity"] == "error" for i in issues),
         "issues": issues,
-        "activation_problems": manager.activation_problems(db, KIND_POLICY, row),
+        "activation_problems": problems,
+        "activation_problem_details": odrl.problem_dicts(problems),
     }
 
 
@@ -238,18 +250,25 @@ async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep
     from src.controller import access_agreements
     is_admin = await _is_admin(request, current_user)
     row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
-    body = row.body or {}
 
-    def brief(rules: List[Any]) -> List[Any]:
-        return [{"action": r.get("action"), "target": r.get("target"),
-                 "constraint": r.get("constraint") or []} for r in rules or []]
-    return {
-        "id": row.id, "name": row.name, "description": row.description, "status": row.status,
-        "policy_type": row.policy_type, "access_grant_id": row.access_grant_id,
-        "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
-        "obligations": brief(body.get("obligation")),
-        "duties": access_agreements.duty_status(row, _email(current_user), is_admin),
-    }
+    def view() -> Dict[str, Any]:
+        # The terms as compiled: inherited rules bind the party too. Computed once, for the duties too.
+        body, _ = manager._terms_doc(db, row)
+
+        def brief(rules: List[Any]) -> List[Any]:
+            return [{"action": r.get("action"), "label": access_agreements._duty_label(r.get("action")),
+                     "target": r.get("target"), "constraint": r.get("constraint") or []}
+                    for r in rules or [] if isinstance(r, dict)]
+        return {
+            "id": row.id, "name": row.name, "description": row.description, "status": row.status,
+            "policy_type": row.policy_type, "access_grant_id": row.access_grant_id, "version": row.version,
+            # The grant's facts for the terms page header, without raw ids (#1778).
+            "access": access_agreements.agreement_access_summary(db, row),
+            "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
+            "obligations": brief(body.get("obligation")),
+            "duties": access_agreements.duty_status(db, row, _email(current_user), is_admin, body),
+        }
+    return await run_in_threadpool(view)
 
 
 @router.get("/policies/{entity_id}/duties")
@@ -261,19 +280,31 @@ async def agreement_duties(entity_id: str, request: Request, db: DBSessionDep, c
     from src.controller import access_agreements
     is_admin = await _is_admin(request, current_user)
     row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
-    return access_agreements.duty_status(row, _email(current_user), is_admin)
+    return access_agreements.duty_status(db, row, _email(current_user), is_admin,
+                                                 access_agreements._terms(db, row))
+
+
+# An Agreement's party sees it once its terms have been in force: an edited or unapproved version isn't the deal yet.
+_PARTY_VISIBLE_STATUSES = ("active", "needs_review", "deprecated", "retired")
 
 
 async def _agreement_for_party(request: Request, db: Any, user: Any, entity_id: str, is_admin: bool) -> Any:
-    """The Agreement if the caller is its assignee or may read Access Policies; 404 otherwise."""
+    """The Agreement if the caller may see it; 404 otherwise.
+
+    Its assignee sees it without the Access Policies feature once it's active (or was: deprecated, retired),
+    and earlier only as its author or with Access Policies Read/Write. Anyone else needs Access Policies read
+    access (and the usual personal-draft visibility)."""
     from src.controller import access_agreements
     from src.db_models.access_policies import AccessPolicyDb
     row = db.get(AccessPolicyDb, entity_id)
     email = (_email(user) or "").lower()
+    needed = FeatureAccessLevel.READ_ONLY
     if row is not None and row.policy_type == "Agreement" and email in access_agreements._assignee_emails(row):
-        return row
+        if row.status in _PARTY_VISIBLE_STATUSES or email == (row.created_by or "").lower():
+            return row
+        needed = FeatureAccessLevel.READ_WRITE
     try:
-        await enforce_feature_permission(FEATURE_ID, FeatureAccessLevel.READ_ONLY, user, request)
+        await enforce_feature_permission(FEATURE_ID, needed, user, request)
     except HTTPException:
         raise HTTPException(status_code=404, detail="Access Policy not found") from None
     try:
@@ -291,14 +322,17 @@ async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSession
     is_admin = await _is_admin(request, current_user)
     try:
         row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
+        unlocked_before = access_agreements.unlocked_permissions(db, row)
         row = access_agreements.fulfill_duty(db, row, payload.action, _email(current_user), is_admin, payload.note)
         db.commit()
     except AccessPolicyError as e:
         raise _http(e)
+    # Duties are per party: one party's acceptance can unlock its own permissions while others stay gated.
     # auto_deliver holds a self-approved Agreement back (it ships with the next reviewed policy release)
-    if not access_agreements.open_duties(row):
+    if access_agreements.unlocked_permissions(db, row) > unlocked_before or not access_agreements.open_duties(db, row):
         access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
-    return access_agreements.duty_status(row, _email(current_user), is_admin)
+    return access_agreements.duty_status(db, row, _email(current_user), is_admin,
+                                                 access_agreements._terms(db, row))
 
 
 @router.get("/offers")
@@ -333,8 +367,6 @@ def _kind_resolver(delivery_service: Any, db: Any = None) -> Any:
     gm = _grant_manager(delivery_service)
     ws = getattr(gm, "workspace_client", None) if gm else None
     if db is not None:
-        from types import SimpleNamespace
-
         from src.controller.access_agreements import object_kind_resolver
         return object_kind_resolver(db, SimpleNamespace(grant_manager=gm))
     return uc_object_kind_resolver(ws) if ws else None
@@ -379,64 +411,137 @@ def create_release(db: DBSessionDep, current_user: AuditCurrentUserDep,
     return releases.to_read_dict(row)
 
 
+async def _release_for_caller(request: Request, db: Any, current_user: Any, row: Any) -> Dict[str, Any]:
+    """A release as the caller sees it. The author, submitter or last recompiler can't deliver it by hand unless
+    they are a workspace admin (#1775, rule 8), so every route that returns a release carries that flag, not just
+    the detail view."""
+    me = _email(current_user)
+    may_waive = await _is_sod_waiver(request, current_user)
+
+    def view() -> Dict[str, Any]:  # sync ORM work: off the event loop
+        out = releases.to_read_dict(row)
+        # A revocation-only release (it only takes access away) is exempt: whoever ran the expiry sweep may
+        # re-deliver or confirm it (#1775).
+        exempt = releases.is_revocation_only(row)
+        out["delivery_blocked_by_sod"] = is_author(me, releases.release_authors(db, row)) and not may_waive and not exempt
+        # Whoever approved or submitted it can't confirm it applied either, unless they may waive (#1775).
+        out["confirm_blocked_by_sod"] = releases.is_approver_or_submitter(row, me) and not may_waive and not exempt
+        return out
+    return await run_in_threadpool(view)
+
+
+def _revocation_sod_exempt(db: Any, row: Any, user: Optional[str], authors: Any) -> bool:
+    """Revocation-only releases skip separation of duties (#1775). True when the release is exempt; if the
+    caller is one of ``authors`` (the rule would have applied), the timeline records it."""
+    if not (user or "").strip() or not releases.is_revocation_only(row):
+        return False  # no signed-in user: separation_of_duties() refuses it
+    if is_author(user, authors):
+        releases._log_timeline(db, row, "SoD not applied: revocation only", user)
+    return True
+
+
 @router.get("/releases/{release_id}")
-async def get_release(release_id: str, db: DBSessionDep, _: bool = _READ):
+async def get_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                      _: bool = _READ):
     try:
-        return releases.to_read_dict(releases.require(db, release_id))
+        return await _release_for_caller(request, db, current_user, releases.require(db, release_id))
     except AccessPolicyError as e:
         raise _http(e)
 
 
 @router.post("/releases/{release_id}/recompile")
-def recompile_release(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
+async def recompile_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
-        row = releases.recompile(db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service, db))
+        # Sync DB and UC work: off the event loop (the route is async only to build the caller's view).
+        row = await run_in_threadpool(lambda: releases.recompile(
+            db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service, db)))
     except AccessPolicyError as e:
         raise _http(e)
-    return releases.to_read_dict(row)
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/status")
 async def change_release_status(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                                 payload: StatusChangeRequest = Body(...),
                                 delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
+    may_waive = await _is_sod_waiver(request, current_user)
     try:
-        row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
-                                     may_waive_sod=await _is_sod_waiver(request, current_user),
-                                     resolve_object_kind=_kind_resolver(delivery_service, db))
+        row = await run_in_threadpool(lambda: releases.change_status(
+            db, release_id, payload.status, _email(current_user), payload.comment, may_waive_sod=may_waive,
+            resolve_object_kind=_kind_resolver(delivery_service, db)))
     except AccessPolicyError as e:
         raise _http(e)
-    return releases.to_read_dict(row)
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/deliver")
-def deliver_release(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
+async def deliver_release(release_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                           payload: ReleaseDeliverRequest = Body(default_factory=ReleaseDeliverRequest),
-                          delivery_service: Any = Depends(get_delivery_service), _: bool = _ADMIN):
-    """Ship an approved release through the chosen Delivery Modes."""
+                          delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
+    """Ship an approved release through the chosen Delivery Modes. Any Read/Write user may deliver, except its
+    author, submitter or last recompiler (separation of duties, #1775, rule 8); a workspace admin may break the
+    glass, on the record. Revocation-only releases are exempt (whoever ran the expiry sweep may re-deliver them)."""
+    user = _email(current_user)
+    may_waive = await _is_sod_waiver(request, current_user)
+
+    def run() -> Any:
+        row = releases.require(db, release_id)
+        # Only a deliverable release gets the SoD check: anything else gets deliver's own status error.
+        authors = releases.release_authors(db, row)
+        if row.status in DELIVERABLE_STATUSES and not _revocation_sod_exempt(db, row, user, authors) \
+                and separation_of_duties(
+                    user, authors, may_waive=may_waive,
+                    message="Separation of duties: the author, submitter or whoever last recompiled it can't deliver this release",
+                    no_user_message="A release can't be delivered without a signed-in user.",
+                    code="release_deliver_separation_of_duties"):
+            releases._log_timeline(db, row, "Separation of duties waived: delivered by a workspace admin or Ontos Admin "
+                                            "(break-glass) as author, submitter or whoever last recompiled it", user)
+        return releases.deliver(db, release_id, user, delivery_service, payload.modes,
+                                resolve_object_kind=_kind_resolver(delivery_service, db))
     try:
-        row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes,
-                               resolve_object_kind=_kind_resolver(delivery_service, db))
+        # SDK grants, Git pushes and the sync session: off the event loop.
+        row = await run_in_threadpool(run)
     except AccessPolicyError as e:
         raise _http(e)
     except ValueError as e:
-        # Raw text stays in the log; the client gets a fixed message (#1247 review).
+        # Raw text stays in the log; the client gets a fixed, coded message (#1247 review).
         logger.warning("Release %s could not be delivered: %s", release_id, e)
-        raise HTTPException(status_code=400, detail="The release could not be delivered: check its target and delivery modes")
-    return releases.to_read_dict(row)
+        raise _http(AccessPolicyError("The release could not be delivered: check its target and delivery modes", 400,
+                                      code="delivery_failed", params={}))
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/confirm-applied")
-def confirm_release_applied(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
+async def confirm_release_applied(release_id: str, request: Request, db: DBSessionDep,
+                                  current_user: AuditCurrentUserDep,
                                   payload: ReleaseConfirmRequest = Body(default_factory=ReleaseConfirmRequest),
-                                  _: bool = _ADMIN):
-    """Confirm an Indirect / Manual release was applied on the target; updates the Grant Ledger."""
+                                  _: bool = _WRITE):
+    """Confirm an Indirect / Manual release was applied on the target; updates the Grant Ledger. Any Read/Write
+    user may confirm, except whoever approved or submitted the release (separation of duties, #1775); a workspace
+    admin or direct Ontos Admin may waive it, on the record. Revocation-only releases are exempt; whoever
+    delivered a release may confirm it."""
+    user = _email(current_user)
+    may_waive = await _is_sod_waiver(request, current_user)
+
+    def run() -> Any:
+        row = releases.require(db, release_id)
+        # Only a delivered release gets the SoD check: anything else gets confirm_applied's own status error.
+        authors = (row.approved_by, row.submitted_by)
+        if row.status == R_DELIVERED and not _revocation_sod_exempt(db, row, user, authors) \
+                and separation_of_duties(
+                    user, authors, may_waive=may_waive,
+                    message="Separation of duties: whoever approved or submitted this release can't confirm it applied",
+                    no_user_message="A release can't be confirmed as applied without a signed-in user.",
+                    code="release_confirm_separation_of_duties"):
+            releases._log_timeline(db, row, "Separation of duties waived: confirmed applied by a workspace admin or "
+                                            "Ontos Admin (break-glass) as approver or submitter", user)
+        return releases.confirm_applied(db, release_id, user, payload.comment)
     try:
-        row = releases.confirm_applied(db, release_id, _email(current_user), payload.comment)
+        row = await run_in_threadpool(run)
     except AccessPolicyError as e:
         raise _http(e)
-    return releases.to_read_dict(row)
+    return await _release_for_caller(request, db, current_user, row)
 
 
 @router.post("/releases/{release_id}/live-diff")
@@ -586,8 +691,9 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
                           payload: NewVersionRequest = Body(...), _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
+            guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
             row = manager.create_new_version(db, kind, entity_id, payload.new_version,
-                                             payload.change_summary, _email(current_user))
+                                             payload.change_summary, _email(current_user), can_manage_subject=guard)
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)

@@ -194,10 +194,15 @@ class MetricViewConsistencyManager:
 
     # ------------------------------------------------------------------ index
 
-    def _index(self) -> List[_Measure]:
-        """Every stored measure of every Metric View asset, with its linked concepts."""
+    def _index(self, views: Optional[Set[str]] = None) -> List[_Measure]:
+        """Every stored measure of every Metric View asset, with its linked concepts.
+
+        ``views`` (lower-case ``catalog.schema.view``): only the measures of those views.
+        """
         measures: List[_Measure] = []
-        for asset in self._repo.list_metric_view_assets(self._db):
+        assets = (self._repo.list_metric_view_assets(self._db) if views is None
+                  else self._repo.list_metric_view_assets_at(self._db, views))
+        for asset in assets:
             view = _view_fqn(asset.location)
             if view is None:
                 continue

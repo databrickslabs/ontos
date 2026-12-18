@@ -102,6 +102,7 @@ def _ws_returning(rows):
 def _jobs(job_run_id=111):
     jobs = MagicMock()
     jobs.run_job.return_value = job_run_id
+    jobs.get_job_parameter_names.return_value = None  # definition unknown: launch
     return jobs
 
 
@@ -116,9 +117,16 @@ def _manager(jobs=None, ws=None):
     return MetadataGenerationManager(
         settings=_settings(),
         jobs_manager=jobs or _jobs(),
-        workspace_client_factory=(lambda: ws) if ws else None,
+        # A bare mock lists no tables, so the table limit passes
+        workspace_client_factory=lambda: ws if ws is not None else MagicMock(),
         ingest_executor=SyncExecutor(),
     )
+
+
+@pytest.fixture(autouse=True)
+def all_tables_writable(monkeypatch):
+    """The pre-flight writability check is covered in test_metadata_generation_settings.py."""
+    monkeypatch.setattr(MetadataGenerationManager, "_unwritable_tables", lambda self, fqns, **kwargs: {})
 
 
 @pytest.fixture(autouse=True)
@@ -1324,9 +1332,8 @@ def test_the_job_gets_only_the_callers_tables(db_session, installation):
 
 
 def test_listing_stops_and_refuses_past_the_table_limit(db_session, installation, monkeypatch):
-    import src.controller.metadata_generation_manager as mgm
+    from src.models.metadata_generation import MetadataGenerationSettings
 
-    monkeypatch.setattr(mgm, "MAX_TABLES_PER_RUN", 3)
     listed = []
     caller = FakeUserUC([f"main.big.t{i}" for i in range(10)])
     real_list = caller.tables.list
@@ -1337,8 +1344,10 @@ def test_listing_stops_and_refuses_past_the_table_limit(db_session, installation
     jobs = _jobs()
     big = StartRunRequest(selection=[SelectionItem(type="schema", fqn="main.big")])
 
+    manager = _manager(jobs=jobs)
+    monkeypatch.setattr(manager, "get_feature_settings", lambda db: MetadataGenerationSettings(max_tables_per_run=3))
     with pytest.raises(ValueError) as exc_info:
-        _manager(jobs=jobs).start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=big)
+        manager.start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=big)
 
     assert _code(exc_info.value) == "metadata_generation_too_many_tables"
     assert exc_info.value.params == {"limit": 3}

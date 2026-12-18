@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { AlertCircle, Plus, RefreshCw, Settings, Sparkles } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { TableSkeleton } from '@/components/common/list-view-skeleton';
 import { RelativeDate } from '@/components/common/relative-date';
 import NewRunDialog from '@/components/metadata-generation/new-run-dialog';
 import RunStatusBadge from '@/components/metadata-generation/run-status-badge';
+import SettingsDialog from '@/components/metadata-generation/settings-dialog';
 import { useApi } from '@/hooks/use-api';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { useJobCapabilitiesStore } from '@/stores/job-capabilities-store';
@@ -26,6 +27,7 @@ export default function MetadataGenerationView() {
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission(FEATURE_ID, FeatureAccessLevel.READ_WRITE);
+  const isAdmin = hasPermission(FEATURE_ID, FeatureAccessLevel.ADMIN);
   // The runs need the metagen_generate job: without it "New run" is off instead of failing with a 409
   const fetchJobCapabilities = useJobCapabilitiesStore((s) => s.fetchCapabilities);
   const isJobInstalled = useJobCapabilitiesStore((s) => s.isWorkflowInstalled('metagen_generate'));
@@ -36,6 +38,7 @@ export default function MetadataGenerationView() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isNewRunOpen, setIsNewRunOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   useEffect(() => {
     setStaticSegments([]);
@@ -81,6 +84,11 @@ export default function MetadataGenerationView() {
           <Button variant="outline" size="sm" onClick={() => void fetchRuns()} disabled={isLoading}>
             <RefreshCw className="h-4 w-4 mr-1" /> {t('common:actions.refresh')}
           </Button>
+          {isAdmin && (
+            <Button variant="outline" size="sm" onClick={() => setIsSettingsOpen(true)}>
+              <Settings className="h-4 w-4 mr-1" /> {t('settings.button')}
+            </Button>
+          )}
           {canWrite && (
             <Button size="sm" onClick={() => setIsNewRunOpen(true)} disabled={!isJobInstalled}>
               <Plus className="h-4 w-4 mr-1" /> {t('actions.newRun')}
@@ -149,6 +157,7 @@ export default function MetadataGenerationView() {
         onOpenChange={setIsNewRunOpen}
         onStarted={(runId) => navigate(`/metadata-generation/runs/${runId}`)}
       />
+      {isAdmin && <SettingsDialog isOpen={isSettingsOpen} onOpenChange={setIsSettingsOpen} />}
     </div>
   );
 }

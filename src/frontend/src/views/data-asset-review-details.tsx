@@ -265,9 +265,10 @@ export default function DataAssetReviewDetails() {
             ),
             cell: ({ row }) => {
                 const entityLink = appEntityAssetLink(row.original);
+                const label = row.original.display_name || row.original.asset_fqn;
                 return entityLink
-                    ? <Link to={entityLink} className="font-mono text-xs underline">{row.original.asset_fqn}</Link>
-                    : <span className="font-mono text-xs">{row.original.asset_fqn}</span>;
+                    ? <Link to={entityLink} className="font-mono text-xs underline">{label}</Link>
+                    : <span className="font-mono text-xs" title={row.original.asset_fqn}>{label}</span>;
             },
         },
         {
@@ -470,7 +471,7 @@ export default function DataAssetReviewDetails() {
                     <Card className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-background">
                         <CardHeader className="flex flex-row justify-between items-center">
                             <div className="flex-1 min-w-0">
-                                <CardTitle className="truncate">Reviewing: {selectedAsset.asset_fqn}</CardTitle>
+                                <CardTitle className="truncate">{t('data-asset-reviews:details.reviewing', { fqn: selectedAsset.display_name || selectedAsset.asset_fqn })}</CardTitle>
                                 {/* Concept diff panel for knowledge concepts */}
                                 {selectedAsset.asset_fqn?.startsWith('knowledge-concept://') && request && (
                                     <ConceptDiffPanel request={request} asset={selectedAsset} />
@@ -507,6 +508,11 @@ export default function DataAssetReviewDetails() {
                                 hasNext={hasNextAsset}
                                 currentIndex={selectedAssetIndex}
                                 totalCount={pendingAssets.length}
+                                reviewClosed={[
+                                    ReviewRequestStatus.APPROVED,
+                                    ReviewRequestStatus.DENIED,
+                                    ReviewRequestStatus.CANCELLED,
+                                ].includes(request.status)}
                              />
                              {/* Footer with save button is now part of AssetReviewEditor logic,
                                 but usually triggered from parent dialog for consistency.

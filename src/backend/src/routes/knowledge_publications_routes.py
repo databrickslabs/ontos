@@ -80,11 +80,13 @@ async def sources(
 def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(get_db)):
     settings = publication_settings(db, base=get_settings())
     enabled = settings.KNOWLEDGE_PUBLISHING_ENABLED
+    from src.common.knowledge_templates import available_templates
 
     def available(ok, reason):
         return {"available": ok, "reason": None if ok else reason}
 
     return {
+        "templates": available_templates(db),
         "operations": {
             "create_or_update": available(
                 enabled, "Configure and validate the Knowledge destination in Settings > Jobs"

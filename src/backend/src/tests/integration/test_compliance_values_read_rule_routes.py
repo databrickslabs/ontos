@@ -25,6 +25,8 @@ PERSONAS = {
     "consumer": (CONSUMER, ["data-consumers"]),  # Data Consumer, read-only compliance values
     "admin": (ADMIN, ["admins"]),
 }
+# A user whose SCIM userName differs from the email; a draft may store either (#2083)
+OWNER_USERNAME = "owner.user"
 
 ROUTES = [
     "/api/compliance-templates/entities/data_product/{pid}",
@@ -66,8 +68,10 @@ def as_persona(client, monkeypatch):
     def _switch(persona):
         email, groups = PERSONAS[persona]
 
+        username = OWNER_USERNAME if email == OWNER else email
+
         async def _override():
-            return UserInfo(username=email, email=email, user=email, ip="127.0.0.1", groups=groups)
+            return UserInfo(username=username, email=email, user=email, ip="127.0.0.1", groups=groups)
 
         app.dependency_overrides[get_user_details_from_sdk] = _override
         return client
@@ -127,3 +131,27 @@ def test_only_an_admin_writes_the_values_of_another_entity_type(as_persona, pers
         "/api/compliance-templates/entities/table/some-table/values", json={"values": []},
     )
     assert response.status_code == 403, response.text
+
+
+@pytest.mark.parametrize("draft_owner", [OWNER, OWNER_USERNAME])
+def test_the_draft_owner_writes_the_values_by_email_or_username(as_persona, make_product, draft_owner):
+    """The product routes take the draft owner as the caller's email or username (#2083);
+    the value write follows them, so a draft stored by username is still its owner's."""
+    client = as_persona("admin")
+    created = client.post("/api/compliance-templates", json={
+        "name": "Governance", "entity_type": "data_product",
+        "fields": [{"label": "Tier", "key": "tier", "reference_id": "tier", "value_type": "string"}],
+    })
+    assert created.status_code == 201, created.text
+    template = created.json()
+    activated = client.post(f"/api/compliance-templates/{template['id']}/activate")
+    assert activated.status_code == 200, activated.text
+    pid = make_product("draft", draft_owner)
+
+    client = as_persona("owner")
+    response = client.put(
+        f"/api/compliance-templates/entities/data_product/{pid}/values",
+        json={"values": [{"field_id": template["fields"][0]["id"], "value": "gold"}]},
+    )
+    assert response.status_code == 200, response.text
+    assert [v["value"] for v in response.json()["values"]] == ["gold"]

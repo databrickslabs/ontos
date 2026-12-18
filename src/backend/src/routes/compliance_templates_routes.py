@@ -69,7 +69,10 @@ def _is_values_admin(request: Request, current_user) -> bool:
         return False
     from src.common.authorization import effective_permissions_for_request
 
-    eff = effective_permissions_for_request(request, current_user.email, current_user.groups or [], auth_manager)
+    eff = effective_permissions_for_request(
+        request, current_user.email, current_user.groups or [], auth_manager,
+        user_username=getattr(current_user, "username", None),
+    )
     return auth_manager.has_permission(eff, VALUES_FEATURE_ID, FeatureAccessLevel.ADMIN)
 
 
@@ -104,6 +107,8 @@ def _assert_can_edit_values(request: Request, db, current_user, entity_type: str
             product,
             caller_email=current_user.email if current_user else None,
             caller_groups=(current_user.groups if current_user else None) or [],
+            # The draft owner is the caller's email or username (#2083), as on the product routes
+            caller_username=getattr(current_user, "username", None),
         )
     except Exception:
         # Fail closed: an ownership lookup that errors denies the write

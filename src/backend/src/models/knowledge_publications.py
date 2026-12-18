@@ -152,6 +152,7 @@ class AdoptionMapping(PublicationModel):
 
 class PublicationConfig(PublicationModel):
     preset: Literal["concept", "product", "combined", "custom"] = "custom"
+    template_id: str | None = Field(default=None, min_length=1, max_length=128)
     destination: Destination
     sources: list[SourceRef] = Field(min_length=1)
     fields: dict[NativeField, FieldRule] = Field(default_factory=dict)

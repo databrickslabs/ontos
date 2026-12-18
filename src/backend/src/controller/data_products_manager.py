@@ -156,6 +156,7 @@ def _upsert_custom_property(data: Dict[str, Any], prop: str, value: Any) -> None
 
 import yaml
 from pydantic import ValidationError
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import ResourceClosedError, SQLAlchemyError
 
@@ -300,6 +301,12 @@ def _pop_product_type(data: dict[str, Any]) -> tuple[bool, Any]:
             values.append(cprops.pop(PRODUCT_TYPE_PROPERTY))
     value = next((v for v in values if v not in (None, '')), None)
     return sent, value
+
+
+_PRODUCT_API_INPUT_NAMES = frozenset(
+    key for name, field in DataProductApi.model_fields.items()
+    for key in (name, field.alias) if isinstance(key, str)
+)
 
 
 def _apply_product_type(product_api: DataProductApi, db_obj: Any) -> DataProductApi:
@@ -929,6 +936,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     preloaded_owner_team_names=owner_team_names,
                     preloaded_project_names=project_names,
                     preloaded_tags=tags_map.get(str(product_db.id)),
+                    prefer_loaded_values=True,
                 )
                 fid = getattr(product_db, "version_family_id", None) or product_db.id
                 # Only emit a count on the collapsed view; on the expanded
@@ -4128,6 +4136,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         preloaded_owner_team_names: Optional[Dict[str, str]] = None,
         preloaded_project_names: dict[str, str] | None = None,
         preloaded_tags: list[AssignedTag] | None = None,
+        prefer_loaded_values: bool = False,
     ) -> DataProductApi:
         """Helper to load an ODPS data product with its associated tags.
 
@@ -4148,8 +4157,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         list skips the tag query; None retains the single-product read and fallback.
         """
         try:
+            validation_source = db_obj
+            if prefer_loaded_values:
+                state = sa_inspect(db_obj, raiseerr=False)
+                # Never turn an expired/unloaded ORM value into an API default.
+                if state is not None and not state.unloaded.intersection(_PRODUCT_API_INPUT_NAMES):
+                    validation_source = state.dict
             product_api = self._attach_domains(
-                DataProductApi.model_validate(db_obj), db=db, preloaded_domains=preloaded_domains
+                DataProductApi.model_validate(
+                    validation_source, context={"_data_product_orm_source": db_obj},
+                ), db=db, preloaded_domains=preloaded_domains,
             )
             _apply_product_type(product_api, db_obj)
 

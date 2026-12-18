@@ -23,11 +23,17 @@ ROLES = ('Data Steward', 'Data Governance Officer', 'Security Officer')
 
 # Keys this test doesn't compare with the snapshots: access-policies is the grant, the others
 # are owned by other 1.2 PRs (ODRL retires entitlements*, #1537 raises compliance, #1975 the
-# concept features, ARF adds authority-resolution), so the test holds whichever of them is merged.
+# concept features, ARF adds authority-resolution, #731 adds compliance-template-values), so
+# the test holds whichever of them is merged.
 _NOT_COMPARED = {
     'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution',
-    'semantic-models', 'term-mapping', 'compliance',
+    'semantic-models', 'term-mapping', 'compliance', 'compliance-template-values',
 }
+
+# Features added after this migration: no row it reads was seeded with them, so the rows
+# modelled here leave them out (#731's compliance-template-values allows no NONE, so the
+# seeder would store it at Read-only, which the migration's snapshot doesn't know).
+_ADDED_AFTER = {'compliance-template-values'}
 
 
 def _migration():
@@ -75,6 +81,8 @@ def _as_the_seeder_wrote(desired):
     the desired level when it's allowed, else NONE, else the lowest allowed level."""
     row = {}
     for feature, config in get_feature_config().items():
+        if feature in _ADDED_AFTER:
+            continue
         allowed = config.get('allowed_levels', [])
         level = FeatureAccessLevel(desired.get(feature, FeatureAccessLevel.NONE.value))
         if level not in allowed:

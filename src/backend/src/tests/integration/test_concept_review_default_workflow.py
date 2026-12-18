@@ -458,7 +458,11 @@ def test_a_read_only_author_cannot_pick_themselves_as_the_reviewer(
         json={"reviewer_email": reviewer},
     )
     assert r.status_code == 400, r.text
-    assert "yourself" in r.json()["detail"]
+    # A stable code the UI translates (semantic-models:submitReviewErrors.*).
+    detail = r.json()["detail"]
+    assert detail["code"] == "self_review_reviewer"
+    assert detail["params"] == {"reviewer": reviewer.strip()}
+    assert "yourself" in detail["message"]
     assert smm.get_concept(iri)["status"] == "draft"
     assert _approval_notifications(db_session, iri) == []
 
@@ -505,6 +509,7 @@ def test_a_writer_cannot_pick_themselves_as_the_reviewer_either(client, smm, db_
         json={"reviewer_email": "test_user"},
     )
     assert r.status_code == 400, r.text
+    assert r.json()["detail"]["code"] == "self_review_reviewer"
     assert smm.get_concept(iri)["status"] == "draft"
 
 

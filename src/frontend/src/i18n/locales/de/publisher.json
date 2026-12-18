@@ -223,5 +223,8 @@
   "overrideBodySections": "Textabschnitte der Vorlage überschreiben",
   "bodySectionsHelp": "Nicht aktivieren, um Vorlagenabschnitte zu übernehmen. Ohne Abschnitte aktivieren, um sie wegzulassen. Hinzugefügte Abschnitte überschreiben die Vorlage.",
   "chooseDomain": "Genehmigte Domain auswählen",
-  "destinationHelp": "Wählen Sie für neue Veröffentlichungen eine konfigurierte Domain. Bestehende oder bearbeitete Ziele bleiben zur Prüfung erhalten und werden vom Server validiert."
+  "destinationHelp": "Wählen Sie für neue Veröffentlichungen eine konfigurierte Domain. Bestehende oder bearbeitete Ziele bleiben zur Prüfung erhalten und werden vom Server validiert.",
+  "retryJob": "Fehlgeschlagenen Job erneut starten",
+  "retryJobHelp": "Verwenden Sie dies, wenn der vorherige Job vor der Verarbeitung dieser Veröffentlichung fehlgeschlagen ist. Der Server prüft den Jobfehler sowie Plan, Quellen, Umfang und Genehmigungen vor einem neuen Lauf.",
+  "retryJobFailed": "Jobwiederholung nicht abgeschlossen: {{reason}}. Aktualisieren Sie den Status und prüfen Sie den aktuellen Plan vor einem neuen Versuch."
 }

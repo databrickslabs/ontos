@@ -223,5 +223,8 @@
   "overrideBodySections": "Tekstsecties van sjabloon overschrijven",
   "bodySectionsHelp": "Laat uitgevinkt om sjabloonsecties over te nemen. Vink aan zonder secties om ze weg te laten. Een toegevoegde sectie overschrijft het sjabloon.",
   "chooseDomain": "Kies een toegestaan domein",
-  "destinationHelp": "Kies een ingesteld domein voor nieuwe publicaties. Bestaande of bewerkte bestemmingen blijven bewaard voor beoordeling en worden door de server gevalideerd."
+  "destinationHelp": "Kies een ingesteld domein voor nieuwe publicaties. Bestaande of bewerkte bestemmingen blijven bewaard voor beoordeling en worden door de server gevalideerd.",
+  "retryJob": "Mislukte job opnieuw proberen",
+  "retryJobHelp": "Gebruik dit als de vorige job mislukte voordat deze publicatie werd verwerkt. De server controleert de mislukking, het plan, de bronnen, de reikwijdte en goedkeuringen vóór een nieuwe uitvoering.",
+  "retryJobFailed": "Opnieuw proberen niet voltooid: {{reason}}. Vernieuw de status en beoordeel het huidige plan voordat u opnieuw probeert."
 }

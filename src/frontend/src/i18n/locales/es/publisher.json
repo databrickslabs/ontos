@@ -223,5 +223,8 @@
   "overrideBodySections": "Reemplazar las secciones de la plantilla",
   "bodySectionsHelp": "Deje sin marcar para heredar las secciones. Marque sin secciones para omitirlas. Añadir una sección crea un ajuste de publicación.",
   "chooseDomain": "Elegir un dominio permitido",
-  "destinationHelp": "Elija un dominio configurado para nuevas publicaciones. Los destinos existentes o editados se conservan para revisión y el servidor los valida."
+  "destinationHelp": "Elija un dominio configurado para nuevas publicaciones. Los destinos existentes o editados se conservan para revisión y el servidor los valida.",
+  "retryJob": "Reintentar trabajo fallido",
+  "retryJobHelp": "Use esta acción si el trabajo anterior falló antes de procesar esta publicación. El servidor verifica el fallo, el plan, las fuentes, el alcance y las aprobaciones antes de iniciar otra ejecución.",
+  "retryJobFailed": "No se pudo completar el reintento: {{reason}}. Actualice el estado y revise el plan antes de volver a intentarlo."
 }

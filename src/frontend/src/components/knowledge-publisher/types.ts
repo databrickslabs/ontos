@@ -75,6 +75,7 @@ export interface Publication {
   config: PublicationConfig;
   plan: Plan;
   status: string;
+  run_id?: string | null;
   checkpoint?: {
     modes?: Partial<
       Record<

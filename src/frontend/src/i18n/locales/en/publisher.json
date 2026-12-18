@@ -223,5 +223,8 @@
   "overrideBodySections": "Override template body sections",
   "bodySectionsHelp": "Leave unchecked to inherit template sections. Check with no sections to omit them. Adding a section creates a publication override.",
   "chooseDomain": "Choose an approved domain",
-  "destinationHelp": "Choose a configured domain for new publications. Existing or edited destinations are retained for review and validated by the server."
+  "destinationHelp": "Choose a configured domain for new publications. Existing or edited destinations are retained for review and validated by the server.",
+  "retryJob": "Retry failed job",
+  "retryJobHelp": "Use this if the previous job failed before processing this publication. The server verifies job failure and the current plan, sources, scope, and approvals before starting another run.",
+  "retryJobFailed": "Job retry could not complete: {{reason}}. Refresh status and review the current plan before trying again."
 }

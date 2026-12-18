@@ -223,5 +223,8 @@
   "overrideBodySections": "Remplacer les sections du modèle",
   "bodySectionsHelp": "Décochez pour hériter des sections du modèle. Cochez sans sections pour les omettre. Ajouter une section crée un réglage de publication.",
   "chooseDomain": "Choisir un domaine autorisé",
-  "destinationHelp": "Choisissez un domaine configuré pour les nouvelles publications. Les destinations existantes ou modifiées sont conservées pour examen et validées par le serveur."
+  "destinationHelp": "Choisissez un domaine configuré pour les nouvelles publications. Les destinations existantes ou modifiées sont conservées pour examen et validées par le serveur.",
+  "retryJob": "Relancer le job en échec",
+  "retryJobHelp": "Utilisez cette action si le job précédent a échoué avant de traiter cette publication. Le serveur vérifie l’échec, le plan, les sources, le périmètre et les approbations avant une nouvelle exécution.",
+  "retryJobFailed": "La relance n’a pas abouti : {{reason}}. Actualisez le statut et vérifiez le plan avant de réessayer."
 }

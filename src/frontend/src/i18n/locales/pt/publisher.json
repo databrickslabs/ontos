@@ -223,5 +223,8 @@
   "overrideBodySections": "Substituir seções do modelo",
   "bodySectionsHelp": "Deixe desmarcado para herdar as seções. Marque sem seções para omiti-las. Adicionar uma seção cria um ajuste de publicação.",
   "chooseDomain": "Escolher um domínio permitido",
-  "destinationHelp": "Escolha um domínio configurado para novas publicações. Os destinos existentes ou editados são mantidos para revisão e validados pelo servidor."
+  "destinationHelp": "Escolha um domínio configurado para novas publicações. Os destinos existentes ou editados são mantidos para revisão e validados pelo servidor.",
+  "retryJob": "Repetir job com falha",
+  "retryJobHelp": "Use esta ação se o job anterior falhou antes de processar esta publicação. O servidor verifica a falha, o plano, as fontes, o escopo e as aprovações antes de iniciar outra execução.",
+  "retryJobFailed": "Não foi possível concluir a nova tentativa: {{reason}}. Atualize o status e revise o plano antes de tentar novamente."
 }

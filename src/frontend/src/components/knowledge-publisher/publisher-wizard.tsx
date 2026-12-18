@@ -460,6 +460,48 @@ export function PublisherWizard({
       })
     );
   };
+  const retryJob = async (record: Publication) => {
+    try {
+      const updated = valueOf(
+        await post<Publication>(`${base}/publications/${encodeURIComponent(record.id)}/retry`, {
+          plan_hash: record.plan.plan_hash,
+        })
+      );
+      if (
+        updated.id !== record.id ||
+        updated.plan?.plan_hash !== record.plan.plan_hash ||
+        !updated.run_id ||
+        updated.run_id === record.run_id
+      )
+        throw new Error(t('invalidResponse'));
+      setItems((old) =>
+        old.map((item) =>
+          item.record?.id === updated.id ? { ...item, record: updated, error: undefined } : item
+        )
+      );
+      setHistory((old) => old.map((item) => (item.id === updated.id ? updated : item)));
+      await refresh();
+    } catch (error) {
+      throw new Error(
+        t('retryJobFailed', {
+          reason: error instanceof Error ? error.message : t('failed'),
+        })
+      );
+    }
+  };
+  const retryControl = (record: Publication, disabled = false) =>
+    record.status === 'queued' && record.run_id ? (
+      <div className="space-y-2">
+        <p className="text-sm text-muted-foreground">{t('retryJobHelp')}</p>
+        <Button
+          variant="outline"
+          disabled={busy || !canWrite || disabled}
+          onClick={() => void run(() => retryJob(record))}
+        >
+          {t('retryJob')}
+        </Button>
+      </div>
+    ) : null;
   // The server rechecks approval evidence for awaiting/failed/partial records; the client never approves them.
   const queueable = (record: Publication) =>
     ['confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status) &&
@@ -1481,6 +1523,11 @@ export function PublisherWizard({
                     {t(`statuses.${item.record.status}`, { defaultValue: item.record.status })}
                   </p>
                 )}
+                {item.record &&
+                  retryControl(
+                    item.record,
+                    !!item.dirty || item.plan?.plan_hash !== item.record.plan.plan_hash
+                  )}
                 <Button
                   variant="outline"
                   disabled={busy}
@@ -1597,6 +1644,9 @@ export function PublisherWizard({
                 <div className="border p-2" key={i}>
                   {item.error && <p role="alert">{item.error}</p>}
                   <Json value={item.record} />
+                  {item.record &&
+                    !history.some((record) => record.id === item.record?.id) &&
+                    retryControl(item.record, !!item.dirty)}
                 </div>
               ))}
             <Button disabled={busy} onClick={() => void run(refresh)}>
@@ -1617,6 +1667,7 @@ export function PublisherWizard({
                     {record.id} — {t(`statuses.${record.status}`, { defaultValue: record.status })}
                   </h3>
                   <Json value={record} />
+                  {retryControl(record)}
                   {(record.checkpoint?.modes ||
                     ['exported', 'awaiting_ack', 'acknowledged'].includes(record.status)) && (
                     <DeliveryArtifacts

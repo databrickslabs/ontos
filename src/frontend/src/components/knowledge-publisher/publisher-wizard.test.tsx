@@ -57,6 +57,10 @@ let templates: Capabilities['templates'];
 let destination: Capabilities['destination'];
 let capabilitiesPending: boolean;
 let releaseCapabilities: (() => void) | undefined;
+let publicationRunId: string | undefined;
+let retryFailure: string | undefined;
+let retryPending: boolean;
+let releaseRetry: (() => void) | undefined;
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -78,6 +82,10 @@ beforeEach(() => {
   destination = undefined;
   capabilitiesPending = false;
   releaseCapabilities = undefined;
+  publicationRunId = undefined;
+  retryFailure = undefined;
+  retryPending = false;
+  releaseRetry = undefined;
   confirmationStatus = 'confirmed';
   listedStatus = 'partial';
   currentConfig = {
@@ -294,6 +302,21 @@ beforeEach(() => {
           plan: resolvedPublication?.plan || plan,
           status: confirmationStatus,
         });
+      if (path.endsWith('/retry')) {
+        if (retryPending)
+          await new Promise<void>((resolve) => {
+            releaseRetry = resolve;
+          });
+        if (retryFailure) return respond({ detail: retryFailure }, 409);
+        publicationRunId = 'run-new';
+        return respond({
+          id: 'pub-1',
+          config: currentConfig,
+          plan,
+          status: 'queued',
+          run_id: publicationRunId,
+        });
+      }
       if (path.endsWith('/queue'))
         return queueFailure
           ? respond({ detail: 'Workflow approval is stale' }, 409)
@@ -310,6 +333,7 @@ beforeEach(() => {
             config: currentConfig,
             plan,
             status: listedStatus,
+            run_id: publicationRunId,
             checkpoint,
             remote_name: 'pages/stable-page',
             mode_results: { direct: 'links_failed', indirect: 'exported' },
@@ -342,6 +366,103 @@ async function acknowledge(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Knowledge Publisher HTTP user journeys', () => {
+  it.each(['history', 'active'] as const)(
+    'retries the exact queued publication from %s and refreshes canonical history',
+    async (surface) => {
+      listedStatus = 'queued';
+      publicationRunId = 'run-failed';
+      const user = userEvent.setup();
+      render(<PublisherWizard onClose={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+      await screen.findByRole('button', { name: 'Retry failed job' });
+      if (surface === 'active')
+        await user.click(
+          screen.getByRole('button', { name: 'Resume or retry reviewed publication' })
+        );
+      await user.click(screen.getByRole('button', { name: 'Retry failed job' }));
+      await waitFor(() =>
+        expect(calls.filter((call) => call.path === '/publications')).toHaveLength(2)
+      );
+      const retry = calls.filter((call) => call.path.endsWith('/retry'));
+      expect(retry).toEqual([{ path: '/publications/pub-1/retry', body: { plan_hash: 'plan-1' } }]);
+      const writes = vi
+        .mocked(fetch)
+        .mock.calls.filter(([, init]) => ['POST', 'PUT'].includes(init?.method || ''));
+      expect(writes).toHaveLength(1);
+      expect(writes[0][0]).toBe('/api/knowledge-publications/publications/pub-1/retry');
+      expect(writes[0][1]?.method).toBe('POST');
+      expect(calls.findIndex((call) => call.path.endsWith('/retry'))).toBeLessThan(
+        calls.length - 1
+      );
+      if (surface === 'active')
+        await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+      expect((await screen.findAllByText(/"run_id": "run-new"/)).length).toBeGreaterThan(0);
+      expect(screen.queryByText(/pub-1 — Succeeded/)).not.toBeInTheDocument();
+    }
+  );
+  it.each(['Run is still active', 'Plan is stale', 'Run state is unknown'])(
+    'shows recoverable retry refusal without another write: %s',
+    async (reason) => {
+      listedStatus = 'queued';
+      publicationRunId = 'run-failed';
+      retryFailure = reason;
+      const user = userEvent.setup();
+      render(<PublisherWizard onClose={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+      await user.click(await screen.findByRole('button', { name: 'Retry failed job' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Refresh status and review the current plan'
+      );
+      expect(screen.getByRole('button', { name: 'Retry failed job' })).toBeEnabled();
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(([, init]) => ['POST', 'PUT'].includes(init?.method || ''))
+      ).toHaveLength(1);
+      expect(calls.filter((call) => call.path === '/publications')).toHaveLength(1);
+      expect(screen.getByText(/"run_id": "run-failed"/)).toBeInTheDocument();
+      expect(calls.some((call) => /\/(confirm|queue)$/.test(call.path))).toBe(false);
+    }
+  );
+  it('locks retry while the request is pending to prevent duplicate dispatches', async () => {
+    listedStatus = 'queued';
+    publicationRunId = 'run-failed';
+    retryPending = true;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    const button = await screen.findByRole('button', { name: 'Retry failed job' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(calls.filter((call) => call.path.endsWith('/retry'))).toHaveLength(1);
+    await act(async () => releaseRetry?.());
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(calls.filter((call) => call.path.endsWith('/retry'))).toHaveLength(1);
+  });
+  it.each([
+    ['queued', undefined],
+    ['running', 'run-active'],
+    ['succeeded', 'run-complete'],
+  ] as const)('does not offer retry for %s with run %s', async (status, runId) => {
+    listedStatus = status;
+    publicationRunId = runId;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await screen.findByText(new RegExp('pub-1 —'));
+    expect(screen.queryByRole('button', { name: 'Retry failed job' })).not.toBeInTheDocument();
+  });
+  it('keeps job retry disabled for read-only viewers', async () => {
+    listedStatus = 'queued';
+    publicationRunId = 'run-failed';
+    const user = userEvent.setup();
+    render(<PublisherWizard canWrite={false} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    expect(await screen.findByRole('button', { name: 'Retry failed job' })).toBeDisabled();
+    expect(calls.some((call) => call.path.endsWith('/retry'))).toBe(false);
+  });
   it('prefills the trusted account and sole approved domain for a new draft and sends full identities', async () => {
     destination = { account_id: 'admin-account', domains: ['domains/approved'] };
     const user = userEvent.setup();

@@ -565,7 +565,8 @@ class MetadataGenerationManager:
             raise NoReadableTablesError("The selection holds no table you can read in Unity Catalog.")
         # A JSON array of catalog.schema.table names: UC names may hold commas, so a
         # joined string could be split into other (1- or 2-part) names by the job
-        job_table_names = json.dumps(readable, separators=(",", ":"))
+        # Unescaped, so a non-ASCII name counts as its characters against the cap
+        job_table_names = json.dumps(readable, separators=(",", ":"), ensure_ascii=False)
         if len(job_table_names) > MAX_TABLE_NAMES_CHARS:
             raise SelectionTooLargeError(
                 "The selection names too many tables for one run. Pick fewer schemas or tables.",

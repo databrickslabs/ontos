@@ -927,7 +927,9 @@ class AccessPoliciesManager:
             return isinstance(rec, dict) and bool(rec.get("action")) and not rec.get("terms_hash")
 
         stamped = 0
-        for row in db.query(AccessPolicyDb).filter(AccessPolicyDb.fulfilled_duties.isnot(None)).all():
+        # Locked, as fulfil_duty locks: a fulfilment another instance records meanwhile isn't overwritten.
+        for row in (db.query(AccessPolicyDb).filter(AccessPolicyDb.fulfilled_duties.isnot(None))
+                    .with_for_update().all()):
             if not any(unkeyed(r) for r in row.fulfilled_duties or []):
                 continue
             current = odrl.terms_hash(self._terms_doc(db, row)[0])

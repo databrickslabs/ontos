@@ -82,32 +82,48 @@ def _validate_page(page: Mapping[str, Any], *, updating: bool = False) -> None:
 
 
 def plan_owned_links(
-    owned: Mapping[str, Mapping[str, Any]], desired: Iterable[Mapping[str, Any]],
+    owned: Mapping[str, Mapping[str, Any]], desired: Iterable[Mapping[str, Any]], *,
+    parent: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Pure immutable-link plan. Only persisted owned names can be removed.
+    """Pure proposal scoped to one Page/category; never authorize execution.
 
-    This cannot discover unknown links or establish ownership of an idempotent
-    create response: an identical external link may already exist. Applying a
-    destructive plan therefore remains unavailable without a reviewed policy.
+    ``owned`` contains persisted known-link snapshots, including unknown ownership.
+    Only server-trusted explicitly adopted ``ownership='owned'`` identities with
+    matching name/create_time are eligible for a destructive proposal. A create
+    response, even on a new Page, cannot establish ownership: another platform
+    writer could have created the same target. The manager must bind adoption to
+    its reviewed revision; this helper does not adopt or discover any links.
     """
+    if parent is not None:
+        _resource(parent, _PARENT)
     targets = [dict(link) for link in desired]
-    if any(set(link) != LINK_FIELDS for link in targets):
-        raise ValueError("Desired links require exactly the three target fields")
+    if any(set(link) != LINK_FIELDS or any(not isinstance(value, str) or not value for value in link.values())
+           for link in targets):
+        raise ValueError("Desired links require exactly the three nonempty target fields")
+    eligible = set()
     for name, link in owned.items():
         _resource(name, _LINK)
+        if parent is not None and name.rsplit('/asset-links/', 1)[0] != parent:
+            raise ValueError("Known link is outside the reviewed Page/category scope")
         if not LINK_FIELDS <= link.keys():
-            raise ValueError("Owned link baseline is incomplete")
+            raise ValueError("Known link baseline is incomplete")
+        if (parent is not None and link.get('ownership') == 'owned'
+                and link.get('name') == name and link.get('create_time')):
+            eligible.add(name)
+
     def key(link: Mapping[str, Any]) -> tuple:
         return tuple(link[field] for field in sorted(LINK_FIELDS))
-    wanted = {key(link) for link in targets}
+
+    unique_targets = {key(link): link for link in targets}
     existing = {key(link) for link in owned.values()}
     return {
-        "keep": [name for name, link in owned.items() if key(link) in wanted],
-        "delete": [name for name, link in owned.items() if key(link) not in wanted],
-        "create": [link for index, link in enumerate(targets)
-                   if key(link) not in existing and key(link) not in {key(item) for item in targets[:index]}],
-        "applicable": False,
-        "blocked_on": "Atomic link reconciliation and create ownership are unverified",
+        'keep': [name for name, link in owned.items() if key(link) in unique_targets],
+        'preserve': [name for name in owned if name not in eligible],
+        'delete': [name for name, link in owned.items() if name in eligible and key(link) not in unique_targets],
+        'create': [link for target, link in unique_targets.items() if target not in existing],
+        'parent': parent,
+        'applicable': False,
+        'blocked_on': 'Execution policy remains unavailable; destructive proposals require reviewed adoption and explicit scope',
     }
 
 

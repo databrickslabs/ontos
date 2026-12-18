@@ -131,7 +131,8 @@ def test_create_link_flat_and_does_not_claim_ownership(remote):
 
 def test_reconcile_immutable_owned_links_only():
     changed = dict(TARGET, asset_id='catalog.schema.other')
-    plan = plan_owned_links({LINK: TARGET}, [changed, changed])
+    adopted = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    plan = plan_owned_links({LINK: adopted}, [changed, changed], parent=PARENT)
     assert plan['delete'] == [LINK]
     assert plan['create'] == [changed]
     assert plan['applicable'] is False
@@ -353,3 +354,58 @@ print('4 real packaged imports and schema scripts verified')
                             cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert '4 real packaged imports and schema scripts verified' in result.stdout
+
+
+
+def test_unknown_ownership_is_preserved_even_if_target_removed():
+    known = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='unknown')
+    plan = plan_owned_links({LINK: known}, [], parent=PARENT)
+    assert plan['delete'] == []
+    assert plan['preserve'] == [LINK]
+    assert plan['applicable'] is False
+
+
+def test_new_page_deduplication_does_not_confer_link_ownership():
+    # A concurrent external writer can produce the returned identity first.
+    known = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z')
+    plan = plan_owned_links({LINK: known}, [TARGET], parent=PARENT)
+    assert plan['keep'] == [LINK]
+    assert plan['preserve'] == [LINK]
+    assert plan['create'] == []
+    assert plan['delete'] == []
+
+
+@pytest.mark.parametrize('missing', ['name', 'create_time', 'ownership'])
+def test_incomplete_adoption_identity_cannot_propose_delete(missing):
+    known = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    known.pop(missing)
+    plan = plan_owned_links({LINK: known}, [], parent=PARENT)
+    assert plan['delete'] == []
+    assert plan['preserve'] == [LINK]
+
+
+def test_destructive_plan_requires_explicit_scope_even_for_adopted_identity():
+    adopted = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    plan = plan_owned_links({LINK: adopted}, [])
+    assert plan['delete'] == []
+    assert plan['preserve'] == [LINK]
+
+
+@pytest.mark.parametrize('other_parent', [
+    PARENT.replace('RELATED_ASSETS', 'SOURCE'),
+    PARENT.replace(PAGE, 'pages/' + str(uuid4())),
+])
+def test_reconciliation_never_crosses_page_or_category(other_parent):
+    adopted = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    with pytest.raises(ValueError, match='outside the reviewed Page/category'):
+        plan_owned_links({LINK: adopted}, [], parent=other_parent)
+
+
+def test_adopted_link_replacement_is_only_a_dormant_immutable_proposal():
+    adopted = dict(TARGET, name=LINK, create_time='2026-12-18T10:00:00Z', ownership='owned')
+    replacement = dict(TARGET, asset_id='catalog.schema.replacement')
+    plan = plan_owned_links({LINK: adopted}, [replacement], parent=PARENT)
+    assert plan['delete'] == [LINK]
+    assert plan['create'] == [replacement]
+    assert plan['parent'] == PARENT
+    assert plan['applicable'] is False

@@ -41,9 +41,13 @@ EXPECTED_GRANTS = {
 
 
 # Seed keys other 1.2 PRs own: ODRL (access-policies; entitlements* retired), ARF
-# (authority-resolution) and #1937 (the steward's compliance). The snapshot tests leave them
-# out and compare only what #1957 owns, so they hold whichever of those PRs is merged.
-_OTHER_PRS_KEYS = {'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution'}
+# (authority-resolution), #1937 (the steward's compliance) and #731
+# (compliance-template-values). The snapshot tests leave them out and compare only what
+# #1957 owns, so they hold whichever of those PRs is merged.
+_OTHER_PRS_KEYS = {
+    'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution',
+    'compliance-template-values',
+}
 _OTHER_PRS_ROLE_KEYS = {STEWARD: {'compliance'}}
 
 # What ARF's ak4 and #1937's ab3 write, for their stand-ins.
@@ -81,13 +85,23 @@ def _seeder_fallback(allowed_levels):
     return min(allowed_levels, key=lambda lvl: ACCESS_LEVEL_ORDER.get(lvl, 0)).value
 
 
+# Features added after this migration: no row it reads was seeded with them, so the rows
+# modelled here leave them out. #731's compliance-template-values allows no NONE, so the
+# seeder stores it at Read-only, which the migration's snapshot (rightly) doesn't know.
+_ADDED_AFTER = {'compliance-template-values'}
+
+
+def _features_then():
+    return {f: c for f, c in get_feature_config().items() if f not in _ADDED_AFTER}
+
+
 def _seeded_row(seed):
-    """What the seeder stores for ``seed`` (a migration snapshot): every known feature,
-    with unnamed ones at the seeder's fallback, derived from features.py (not from the
-    migration's own _NO_NONE_FALLBACK)."""
+    """What the seeder stores for ``seed`` (a migration snapshot): every feature known when
+    the migration ran, with unnamed ones at the seeder's fallback, derived from features.py
+    (not from the migration's own _NO_NONE_FALLBACK)."""
     return {
         feature: seed.get(feature, _seeder_fallback(config.get('allowed_levels', [])))
-        for feature, config in get_feature_config().items()
+        for feature, config in _features_then().items()
     }
 
 
@@ -150,7 +164,7 @@ def test_the_code_snapshot_is_the_code_default(role):
 def test_the_migration_fallback_is_the_seeders_for_features_without_none():
     expected = {
         feature: _seeder_fallback(config.get('allowed_levels', []))
-        for feature, config in get_feature_config().items()
+        for feature, config in _features_then().items()
         if FeatureAccessLevel.NONE not in config.get('allowed_levels', [])
     }
 

@@ -26,12 +26,12 @@ _MIGRATION = _VERSIONS / 'ab3_steward_compliance_rw.py'
 _AK4 = _VERSIONS / 'ak4_authority_resolution_grants.py'
 
 # Data Steward seed keys other 1.2 PRs own: ODRL (access-policies; entitlements* retired),
-# ARF (authority-resolution) and #1975 (the concept features in settings.yaml). The tests
-# built from today's seed leave them out and compare only what #1537 owns, so they hold
-# whichever of those PRs is merged.
+# ARF (authority-resolution), #1975 (the concept features in settings.yaml) and #731
+# (compliance-template-values). The tests built from today's seed leave them out and compare
+# only what #1537 owns, so they hold whichever of those PRs is merged.
 _OTHER_PRS_KEYS = {
     'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution',
-    'semantic-models', 'term-mapping',
+    'semantic-models', 'term-mapping', 'compliance-template-values',
 }
 
 

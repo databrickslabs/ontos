@@ -8,6 +8,7 @@ import asyncio
 from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
+import json
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -61,7 +62,10 @@ def _publication_lock(db, publication_id):
         def heartbeat():
             if connection.closed or connection.invalidated:
                 raise ExecutionRefused('publication_lock_lost')
-            connection.execute(text('SELECT 1'))
+            try:
+                connection.execute(text('SELECT 1'))
+            except Exception as exc:
+                raise ExecutionRefused('publication_lock_lost') from exc
         yield heartbeat if acquired else None
     finally:
         try:
@@ -74,11 +78,10 @@ def _publication_lock(db, publication_id):
             connection.close()
 
 
-def _live_sources(db, client, actor, config):
+def _live_source_context(db, client, actor, config):
     """No cached user lookup or permissive implicit-group fallback in a job."""
     from src.common.asset_access import user_has_feature
     from src.common.features import FeatureAccessLevel
-    from src.common.knowledge_sources import load_source
     from src.controller.authorization_manager import AuthorizationManager
     from src.controller.settings_manager import SettingsManager
     from src.models.users import UserInfo
@@ -115,17 +118,35 @@ def _live_sources(db, client, actor, config):
     if not user_has_feature(request, user, 'knowledge-publisher', FeatureAccessLevel.READ_WRITE):
         raise ExecutionRefused('actor_permission_denied')
 
+    return request, user
+
+
+def _live_sources(db, client, actor, config):
+    from src.common.knowledge_sources import load_source
+    request, user = _live_source_context(db, client, actor, config)
     async def collect():
         return [await load_source(request, db, user, ref) for ref in config.sources]
     return asyncio.run(collect())
 
 
+def _live_plan(db, client, actor, config):
+    from src.common.knowledge_sources import compose_authorized_sources
+    request, user = _live_source_context(db, client, actor, config)
+    return asyncio.run(compose_authorized_sources(request, db, user, config))
+
+
+def _publication_settings(db):
+    from src.common.knowledge_settings import publication_settings
+    return publication_settings(db)
+
+
 def _validate(db, row, revision, client):
-    settings = get_settings()
+    settings = _publication_settings(db)
     config = PublicationConfig.model_validate(revision.config)
     if (not settings.KNOWLEDGE_PUBLISHING_ENABLED or not settings.KNOWLEDGE_ACCOUNT_ID
             or config.destination.account_id != settings.KNOWLEDGE_ACCOUNT_ID
-            or row.account_id != config.destination.account_id or row.domain != config.destination.domain):
+            or row.account_id != config.destination.account_id or row.domain != config.destination.domain
+            or row.domain not in getattr(settings, 'KNOWLEDGE_ALLOWED_DOMAINS', [])):
         raise ExecutionRefused('destination_unavailable')
     if (not revision.confirmed_at or revision.confirmed_by != row.created_by
             or not revision.confirmed_by or revision.confirmed_hash != revision.plan_hash):
@@ -134,7 +155,7 @@ def _validate(db, row, revision, client):
     if (stored.get('plan_hash') != revision.plan_hash
             or canonical_hash({k: v for k, v in stored.items() if k != 'plan_hash'}) != revision.plan_hash):
         raise ExecutionRefused('publication_plan_corrupt')
-    fresh = compose(config, _live_sources(db, client, revision.confirmed_by, config))
+    fresh = _live_plan(db, client, revision.confirmed_by, config)
     if fresh != stored:
         raise ExecutionRefused('publication_sources_changed')
     if any(issue['blocking'] for issue in fresh['issues']):
@@ -148,12 +169,13 @@ def _validate(db, row, revision, client):
         raise ExecutionRefused('policy_changed')
     policy.ensure_approved(action, row.id, row.domain,
                            {**stored, 'requester': revision.confirmed_by}, revision.workflow_execution_ids)
-    if config.delivery_modes != ['direct']:
-        raise ExecutionRefused('delivery_mode_unavailable')
-    if config.operation != 'create_or_update':
-        raise ExecutionRefused('operation_unavailable')
-    if row.remote_name and not (revision.checkpoint or {}).get('page'):
-        raise ExecutionRefused('conditional_update_unavailable')
+    if len(config.delivery_modes) != len(set(config.delivery_modes)):
+        raise ExecutionRefused('duplicate_delivery_mode')
+    if 'direct' in config.delivery_modes:
+        if config.operation != 'create_or_update':
+            raise ExecutionRefused('operation_unavailable')
+        if row.remote_name and not (revision.checkpoint or {}).get('page'):
+            raise ExecutionRefused('conditional_update_unavailable')
     if len(stored['links']) > 100:
         raise ExecutionRefused('link_batch_limit')
     return config
@@ -180,7 +202,7 @@ def execute_queued(db, publication_id, client):
         if row is None:
             raise ExecutionRefused('publication_not_found')
         revision = repo.revision(db, row)
-        if row.status == revision.status == 'succeeded':
+        if row.status == revision.status and row.status in {'succeeded', 'exported', 'awaiting_ack', 'acknowledged'}:
             return _record(row, revision)
         if row.status not in {'queued', 'running', 'failed', 'partial'} or revision.status != row.status:
             raise ExecutionRefused('publication_not_queued')
@@ -219,7 +241,8 @@ def execute_queued(db, publication_id, client):
                      'genie_space': 'ASSET_TYPE_WORKSPACE_GENIE_AGENT', 'notebook': 'ASSET_TYPE_WORKSPACE_NOTEBOOK',
                      'app': 'ASSET_TYPE_WORKSPACE_APP', 'query': 'ASSET_TYPE_WORKSPACE_DBSQL_QUERY'}
             links = []
-            for link in revision.plan['links']:
+            direct = 'direct' in config.delivery_modes
+            for link in revision.plan['links'] if direct else []:
                 if link['target_type'] != 'external_url' or not link.get('asset_scope_id'):
                     raise ExecutionRefused('link_target_unavailable')
                 # Linked native targets need separate live actor visibility
@@ -252,6 +275,11 @@ def execute_queued(db, publication_id, client):
                            operation=event['operation'])
                 db.commit()
 
+            if not direct:
+                row, revision = current()
+                _deliver_artifacts(db, row, revision, config, client)
+                db.commit()
+                return _record(row, revision)
             if not row.remote_name:
                 remote_started = True
                 remote.create_page(revision.plan['page'], revision.request_id, checkpoint=checkpoint)
@@ -271,7 +299,12 @@ def execute_queued(db, publication_id, client):
                 remote.create_link(row.remote_name + '/asset-link-categories/' + category,
                                    target, checkpoint=checkpoint)
             row, revision = current()
-            row.status = revision.status = 'succeeded'
+            progress = deepcopy(revision.checkpoint or {})
+            progress.setdefault('modes', {})['direct'] = {
+                'status': 'succeeded', 'remote_state': observed.get('state'), 'observation': 'observed',
+            }
+            revision.checkpoint = progress
+            _deliver_artifacts(db, row, revision, config, client)
             revision.error_code = None
             repo.event(db, row, 'execution_succeeded', revision.confirmed_by,
                        remote_state=observed.get('state'), observation='observed')
@@ -279,6 +312,7 @@ def execute_queued(db, publication_id, client):
             return _record(row, revision)
         except Exception as exc:
             db.rollback()
+            acquired()  # Never record failure after losing the dedicated publication lock.
             # Do not clobber a superseding revision or cancellation after a
             # persistence failure. Failure to persist propagates to the job.
             db.expire_all()
@@ -295,3 +329,125 @@ def execute_queued(db, publication_id, client):
                        code=revision.error_code, remote_outcome='unknown' if remote_started else 'not_started')
             db.commit()
             return _record(row, revision)
+
+
+def deterministic_manifest(publication, revision):
+    """Pure, non-executable export; identical durable revision yields identical bytes.
+
+    This is a proposal artifact, never evidence that external changes occurred.
+    It contains no credentials, source snapshots or executable templates.
+    """
+    payload = {
+        'schema': 'ontos.knowledge-publication/v1', 'publication_id': publication.id,
+        'revision': revision.revision, 'plan_hash': revision.plan_hash,
+        'request_id': revision.request_id, 'destination': deepcopy(revision.config['destination']),
+        'operation': revision.config.get('operation', 'create_or_update'),
+        'remote_name': publication.remote_name, 'baseline': deepcopy(publication.baseline),
+        'page': deepcopy(revision.plan['page']), 'update_mask': list(revision.plan['update_mask']),
+        'links': deepcopy(revision.plan['links']), 'source_versions': deepcopy(revision.plan['source_versions']),
+        'remote_applied': False, 'conditional_write_available': False,
+        'writer': 'direct_job' if 'direct' in revision.config.get('delivery_modes', ['direct']) else 'external_operator',
+    }
+    content = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+    return {'media_type': 'application/json', 'filename': f'knowledge-{publication.id}-r{revision.revision}.json',
+            'sha256': hashlib.sha256(content.encode()).hexdigest(), 'content': content}
+
+
+def _deliver_artifacts(db, row, revision, config, client):
+    """Create manual notification and checkpoint in the SAME transaction."""
+    progress = deepcopy(revision.checkpoint or {})
+    modes = progress.setdefault('modes', {})
+    # Persist the same manifest once, before direct execution's observed state
+    # can change its inputs. Retrying never regenerates a confirmed artifact.
+    manifest = progress.setdefault('manifest', deterministic_manifest(row, revision))
+    if 'indirect' in config.delivery_modes:
+        modes.setdefault('indirect', {'status': 'exported', 'manifest_sha256': manifest['sha256'],
+                                      'remote_applied': False})
+    if 'manual' in config.delivery_modes and 'manual' not in modes:
+        revision.checkpoint = deepcopy(progress)
+        db.flush()  # Ensure a real outer write transaction before the delivery savepoint.
+        from src.controller.settings_manager import SettingsManager
+        from src.controller.notifications_manager import NotificationsManager
+        notifications = NotificationsManager(SettingsManager(db, get_settings(), client))
+        notification = notifications.create_delivery_notification(
+            db, change_type='knowledge_publication', entity_type='KnowledgePublication', entity_id=row.id,
+            data={'publication_id': row.id, 'revision': revision.revision, 'plan_hash': revision.plan_hash,
+                  'manifest': manifest, 'remote_applied': False,
+                  'instructions': ('Observe direct-job progress; do not execute a second remote write'
+                                   if 'direct' in config.delivery_modes else
+                                   'Review the manifest and apply externally; acknowledgment is an attestation, not remote verification')},
+            source_user=revision.confirmed_by,
+        )
+        if notification is None:
+            raise ExecutionRefused('manual_task_unavailable')
+        modes['manual'] = {'status': 'awaiting_ack', 'notification_id': notification.id,
+                           'manifest_sha256': manifest['sha256'], 'remote_applied': False,
+                           'writer': 'direct_job' if 'direct' in config.delivery_modes else 'external_operator'}
+    revision.checkpoint = progress
+    if 'manual' in modes and modes['manual']['status'] == 'awaiting_ack':
+        row.status = revision.status = 'awaiting_ack'
+    elif 'direct' in modes and modes['direct']['status'] == 'succeeded':
+        row.status = revision.status = 'succeeded'
+    else:
+        row.status = revision.status = 'exported'
+    repo.event(db, row, 'delivery_prepared', revision.confirmed_by,
+               modes={mode: value['status'] for mode, value in modes.items()})
+
+
+def export_manifest(db, publication_id, client, *, actor, plan_hash):
+    """Route contract: reauthorize owner, validate exact confirmation, return artifact.
+
+    Reads only a previously durable exported manifest; the route owns HTTP headers.
+    """
+    row = repo.get(db, publication_id)
+    if row is None or row.created_by != actor:
+        raise ExecutionRefused('publication_not_found')
+    revision = repo.revision(db, row)
+    if revision.plan_hash != plan_hash:
+        raise ExecutionRefused('publication_stale')
+    _validate(db, row, revision, client)
+    manifest = (revision.checkpoint or {}).get('manifest')
+    if not manifest or 'indirect' not in (revision.checkpoint or {}).get('modes', {}):
+        raise ExecutionRefused('manifest_unavailable')
+    return deepcopy(manifest)
+
+
+def acknowledge_manual(db, publication_id, client, *, actor, plan_hash, notification_id):
+    """Record an owner attestation, NEVER remote publication success.
+
+    Route must authenticate actor; matching is against the confirmed DB owner.
+    Rechecks live permissions/sources/policy and binds the exact task/revision.
+    """
+    with _publication_lock(db, publication_id) as held:
+        if not held:
+            raise ExecutionRefused('publication_busy')
+        held()
+        db.expire_all()
+        row = repo.get(db, publication_id, lock=True)
+        if row is None or row.created_by != actor:
+            raise ExecutionRefused('publication_not_found')
+        revision = repo.revision(db, row)
+        if revision.plan_hash != plan_hash:
+            raise ExecutionRefused('publication_stale')
+        _validate(db, row, revision, client)
+        progress = deepcopy(revision.checkpoint or {})
+        task = progress.get('modes', {}).get('manual')
+        if not task or task.get('notification_id') != notification_id:
+            raise ExecutionRefused('manual_task_mismatch')
+        if task['status'] == 'acknowledged':
+            return _record(row, revision)
+        if row.status != 'awaiting_ack' or task['status'] != 'awaiting_ack':
+            raise ExecutionRefused('manual_task_state')
+        from src.db_models.notifications import NotificationDb
+        notification = db.get(NotificationDb, notification_id)
+        if notification is None or notification.action_type != 'delivery_manual':
+            raise ExecutionRefused('manual_task_unavailable')
+        task.update(status='acknowledged', acknowledged_by=actor, remote_applied=False,
+                    observation='operator_attestation_only')
+        notification.read = True
+        revision.checkpoint = progress
+        row.status = revision.status = 'acknowledged'
+        repo.event(db, row, 'manual_acknowledged', actor, notification_id=notification_id,
+                   remote_verified=False)
+        db.commit()
+        return _record(row, revision)

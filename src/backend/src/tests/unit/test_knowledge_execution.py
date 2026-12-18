@@ -46,10 +46,12 @@ def context(monkeypatch):
                         confirmed_at=datetime.now(timezone.utc), policy_fingerprint='current')
     db.add(revision)
     db.commit()
-    settings = SimpleNamespace(KNOWLEDGE_PUBLISHING_ENABLED=True, KNOWLEDGE_ACCOUNT_ID=ACCOUNT)
+    settings = SimpleNamespace(KNOWLEDGE_PUBLISHING_ENABLED=True, KNOWLEDGE_ACCOUNT_ID=ACCOUNT, KNOWLEDGE_ALLOWED_DOMAINS=[DOMAIN])
     monkeypatch.setattr(execution, 'get_settings', lambda: settings)
+    monkeypatch.setattr(execution, '_publication_settings', lambda db: settings)
     source_loader = Mock(return_value=snapshots)
     monkeypatch.setattr(execution, '_live_sources', source_loader)
+    monkeypatch.setattr(execution, '_live_plan', lambda db, client, actor, config: compose(config, source_loader(db, client, actor, config)))
     policy = Mock()
     policy.fingerprint.return_value = 'current'
     monkeypatch.setattr(execution, 'PublicationPolicy', Mock(return_value=policy))
@@ -85,21 +87,16 @@ def test_create_persists_checkpoint_then_completion(context):
     assert c.remote.create_page.call_count == 1
 
 
-@pytest.mark.parametrize('failure', ['disabled', 'account', 'unconfirmed', 'policy', 'source', 'update', 'manual'])
+@pytest.mark.parametrize('failure', ['disabled', 'account', 'unconfirmed', 'policy', 'source', 'update', 'domain'])
 def test_current_guards_refuse_without_remote_write(context, failure):
     c = context
     if failure == 'disabled': c.settings.KNOWLEDGE_PUBLISHING_ENABLED = False
     if failure == 'account': c.settings.KNOWLEDGE_ACCOUNT_ID = 'different'
+    if failure == 'domain': c.settings.KNOWLEDGE_ALLOWED_DOMAINS = []
     if failure == 'unconfirmed': c.rev.confirmed_hash = None
     if failure == 'policy': c.rev.policy_fingerprint = 'old'
     if failure == 'source': c.sources.return_value = [c.snapshots[0].model_copy(update={'version': 'v2'})]
     if failure == 'update': c.row.remote_name = PAGE
-    if failure == 'manual':
-        config = c.config.model_copy(update={'delivery_modes': ['manual']})
-        plan = compose(config, c.snapshots)
-        c.rev.config = config.model_dump(mode='json')
-        c.rev.plan = plan
-        c.rev.plan_hash = c.rev.confirmed_hash = plan['plan_hash']
     c.db.commit()
     assert run(c)['status'] in {'failed', 'partial'}
     c.remote.create_page.assert_not_called()
@@ -251,8 +248,130 @@ def test_actual_source_loader_checks_live_actor_roles_and_current_domain(db_sess
     domain.description = 'Changed since confirmation'
     db_session.flush()
     assert execution._live_sources(db_session, client, ACTOR, config)[0].version != first_version
+    related_config = config.model_copy(update={'relation_rules': [
+        __import__('src.models.knowledge_publications', fromlist=['RelationRule']).RelationRule(
+            predicates=['skos:related'], missing='omit'),
+    ]})
+    actual_plan = execution._live_plan(db_session, client, ACTOR, related_config)
+    assert actual_plan['source_versions'][config.sources[0].key]
     role.feature_permissions = json.dumps({'data-domains': 'Read-only'})
     db_session.flush()
     client.users.list.return_value = [SimpleNamespace(id='123')]
     with pytest.raises(execution.ExecutionRefused, match='actor_permission_denied'):
         execution._live_sources(db_session, client, ACTOR, config)
+
+
+
+def set_modes(c, modes):
+    config = c.config.model_copy(update={'delivery_modes': modes})
+    plan = compose(config, c.snapshots)
+    c.rev.config = config.model_dump(mode='json')
+    c.rev.plan = plan
+    c.rev.plan_hash = c.rev.confirmed_hash = plan['plan_hash']
+    c.db.commit()
+
+
+def test_indirect_manifest_is_durable_deterministic_and_not_remote_success(context):
+    c = context
+    set_modes(c, ['indirect'])
+    result = run(c)
+    assert result['status'] == 'exported'
+    assert c.row.remote_name is None
+    first = result['checkpoint']['manifest']
+    assert first == execution.deterministic_manifest(c.row, c.rev)
+    assert execution.export_manifest(c.db, c.row.id, Mock(), actor=ACTOR,
+                                     plan_hash=c.rev.plan_hash) == first
+    assert run(c)['checkpoint']['manifest'] == first
+    c.remote.create_page.assert_not_called()
+    import json, hashlib
+    assert json.loads(first['content'])['remote_applied'] is False
+    assert hashlib.sha256(first['content'].encode()).hexdigest() == first['sha256']
+    with pytest.raises(execution.ExecutionRefused, match='publication_not_found'):
+        execution.export_manifest(c.db, c.row.id, Mock(), actor='other@example.org', plan_hash=c.rev.plan_hash)
+
+
+def test_manual_task_uses_real_delivery_notification_and_bound_ack(context):
+    from src.db_models.notifications import NotificationDb
+    import json
+    c = context
+    NotificationDb.__table__.create(c.db.get_bind())
+    set_modes(c, ['indirect', 'manual'])
+    result = run(c)
+    assert result['status'] == 'awaiting_ack'
+    task = result['checkpoint']['modes']['manual']
+    notification = c.db.get(NotificationDb, task['notification_id'])
+    assert notification.action_type == 'delivery_manual'
+    payload = json.loads(notification.action_payload)
+    assert payload['data']['plan_hash'] == c.rev.plan_hash
+    assert payload['data']['manifest'] == result['checkpoint']['manifest']
+    run(c)
+    assert c.db.query(NotificationDb).count() == 1
+    with pytest.raises(execution.ExecutionRefused, match='manual_task_mismatch'):
+        execution.acknowledge_manual(c.db, c.row.id, Mock(), actor=ACTOR,
+                                     plan_hash=c.rev.plan_hash, notification_id='wrong')
+    result = execution.acknowledge_manual(c.db, c.row.id, Mock(), actor=ACTOR,
+                                         plan_hash=c.rev.plan_hash, notification_id=notification.id)
+    assert result['status'] == 'acknowledged'
+    assert result['checkpoint']['modes']['manual']['remote_applied'] is False
+    assert result['checkpoint']['modes']['manual']['observation'] == 'operator_attestation_only'
+    assert c.row.remote_name is None
+    c.remote.create_page.assert_not_called()
+
+
+def test_direct_and_manual_share_exactly_one_remote_writer(context):
+    from src.db_models.notifications import NotificationDb
+    import json
+    c = context
+    NotificationDb.__table__.create(c.db.get_bind())
+    set_modes(c, ['direct', 'manual'])
+    result = run(c)
+    assert result['status'] == 'awaiting_ack'
+    assert result['checkpoint']['modes']['direct']['status'] == 'succeeded'
+    task = result['checkpoint']['modes']['manual']
+    payload = json.loads(c.db.get(NotificationDb, task['notification_id']).action_payload)
+    assert 'do not execute a second' in payload['data']['instructions']
+    assert c.remote.create_page.call_count == 1
+    run(c)
+    assert c.remote.create_page.call_count == 1
+
+
+
+def test_manual_checkpoint_failure_rolls_back_task_and_retry_creates_one(context, monkeypatch):
+    from src.db_models.notifications import NotificationDb
+    c = context
+    NotificationDb.__table__.create(c.db.get_bind())
+    set_modes(c, ['manual'])
+    real_commit = c.db.commit
+    failed = []
+    def commit():
+        if c.row.status == 'awaiting_ack' and not failed:
+            failed.append(True)
+            raise RuntimeError('persistence failed')
+        real_commit()
+    monkeypatch.setattr(c.db, 'commit', commit)
+    assert run(c)['status'] == 'failed'
+    assert c.db.query(NotificationDb).count() == 0
+    assert run(c)['status'] == 'awaiting_ack'
+    assert c.db.query(NotificationDb).count() == 1
+
+
+def test_execution_reads_persisted_job_settings_with_env_defaults_disabled(context, monkeypatch):
+    from src.common import knowledge_settings
+    from src.db_models.workflow_configurations import WorkflowConfigurationDb
+    from src.tests.fixture_support import build_test_settings
+    import json
+    c = context
+    WorkflowConfigurationDb.__table__.create(c.db.get_bind())
+    base = build_test_settings('/tmp')
+    base.KNOWLEDGE_PUBLISHING_ENABLED = False
+    base.KNOWLEDGE_ACCOUNT_ID = None
+    base.KNOWLEDGE_ALLOWED_DOMAINS = []
+    monkeypatch.setattr(knowledge_settings, 'get_settings', lambda: base)
+    monkeypatch.setattr(execution, '_publication_settings', knowledge_settings.publication_settings)
+    c.db.add(WorkflowConfigurationDb(workflow_id='knowledge_page_sync', configuration=json.dumps({
+        'knowledge_enabled': 'true', 'knowledge_account_id': ACCOUNT,
+        'knowledge_allowed_domains': json.dumps([DOMAIN]), 'knowledge_allow_nonatomic_updates': 'false',
+    })))
+    c.db.commit()
+    assert run(c)['status'] == 'succeeded'
+    assert base.KNOWLEDGE_PUBLISHING_ENABLED is False

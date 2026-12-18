@@ -201,6 +201,7 @@ class KnowledgePublicationsManager:
         revision.confirmed_hash = revision.plan_hash
         revision.confirmed_by = self.actor
         revision.confirmed_at = datetime.now(timezone.utc)  # noqa: UP017 - serverless uses Python 3.10
+        revision.error_code = None
         row.status = revision.status = (
             "awaiting_approval" if revision.workflow_execution_ids else "confirmed"
         )

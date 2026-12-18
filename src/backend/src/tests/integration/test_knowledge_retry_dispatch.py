@@ -235,3 +235,76 @@ def test_existing_queue_recovers_failed_and_partial_without_retry_endpoint(wedge
     assert response.json()["run_id"] == "250"
     ctx.jobs.get_job_status.assert_not_called()
     ctx.jobs.run_job.assert_called_once()
+
+
+def test_verified_legacy_preclaim_failure_releases_only_for_explicit_confirmation(wedged):
+    ctx = wedged
+    row = ctx.db.get(KnowledgePublicationDb, ctx.record["id"])
+    revision = repo.revision(ctx.db, row)
+    revision.checkpoint = {}
+    ctx.db.commit()
+    released = retry(ctx)
+    assert released.status_code == 200, released.text
+    record = released.json()
+    assert record["status"] == "failed"
+    assert record["run_id"] is None
+    assert record["error_code"] == "actor_reconfirmation_required"
+    ctx.jobs.run_job.assert_not_called()
+    ctx.db.refresh(revision)
+    assert revision.confirmed_hash is revision.confirmed_by is revision.confirmed_at is None
+    assert revision.policy_fingerprint is None
+    assert revision.workflow_execution_ids == []
+    assert retry(ctx).status_code == 409
+    blocked = ctx.client.post(f"{BASE}/{row.id}/queue", json={"plan_hash": revision.plan_hash})
+    assert blocked.status_code == 409
+    fresh = ctx.client.post(
+        f"{BASE}/{row.id}/confirm",
+        json={
+            "plan_hash": revision.plan_hash,
+            "acknowledge_audience": True,
+            "reviewed_llm": True,
+        },
+    )
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["checkpoint"]["actor_subject"]["revision_id"] == revision.id
+    assert fresh.json()["error_code"] is None
+    queued = ctx.client.post(f"{BASE}/{row.id}/queue", json={"plan_hash": revision.plan_hash})
+    assert queued.status_code == 200, queued.text
+    assert queued.json()["id"] == row.id
+    assert queued.json()["run_id"] == "250"
+    ctx.jobs.run_job.assert_called_once()
+
+
+@pytest.mark.parametrize("progress", ["attempt", "checkpoint", "active_run"])
+def test_legacy_release_never_ignores_execution_progress_or_live_run(wedged, progress):
+    ctx = wedged
+    row = ctx.db.get(KnowledgePublicationDb, ctx.record["id"])
+    revision = repo.revision(ctx.db, row)
+    revision.checkpoint = {"writer": {"principal_id": "known"}} if progress == "checkpoint" else {}
+    if progress == "attempt":
+        revision.attempt = 1
+    if progress == "active_run":
+        ctx.jobs.get_job_status.side_effect = None
+        ctx.jobs.get_job_status.return_value = {
+            "run_id": 249,
+            "job_id": 123,
+            "life_cycle_state": "RUNNING",
+            "result_state": None,
+        }
+    ctx.db.commit()
+    previous = dict(revision.checkpoint)
+    response = retry(ctx)
+    assert response.status_code == 409, response.text
+    ctx.db.refresh(row)
+    ctx.db.refresh(revision)
+    assert row.status == revision.status == "queued"
+    assert revision.run_id == "249"
+    assert revision.confirmed_hash == ctx.record["plan"]["plan_hash"]
+    assert revision.checkpoint == previous
+    assert (
+        ctx.db.query(KnowledgePublicationEventDb)
+        .filter_by(publication_id=row.id, action="dispatch_failed_before_claim")
+        .count()
+        == 0
+    )
+    ctx.jobs.run_job.assert_not_called()

@@ -391,6 +391,7 @@ async def retry_dispatch(
         if jobs is None:
             raise HTTPException(503, "Background Jobs service unavailable")
         old_run_id = revision.run_id
+        expected_revision = (row.current_revision, revision.id)
         try:
             run_id = int(old_run_id)
             status = jobs.get_job_status(run_id)
@@ -412,6 +413,15 @@ async def retry_dispatch(
                 409,
                 "The stored run must be a verified terminal failure of the installed Knowledge job",
             )
+        db.refresh(row)
+        db.refresh(revision)
+        if (
+            (row.current_revision, revision.id) != expected_revision
+            or row.status != "queued"
+            or revision.status != "queued"
+            or revision.run_id != old_run_id
+        ):
+            raise HTTPException(409, "Publication changed while checking its failed run")
         retry_savepoint = db.begin_nested()
         repo.event(
             db,
@@ -426,6 +436,42 @@ async def retry_dispatch(
         )
         row.status = revision.status = "failed"
         revision.error_code = "dispatch_failed_before_claim"
+        from src.common.knowledge_execution import ExecutionRefused, _subject_context
+
+        try:
+            _subject_context(revision)
+        except ExecutionRefused:
+            # Legacy work cannot redispatch under an email lookup. Only a
+            # verified pre-claim terminal failure can release it for explicit
+            # human confirmation and a new server-captured subject.
+            if revision.attempt or set(revision.checkpoint or {}) - {
+                "actor_subject",
+                "update_review",
+            }:
+                raise HTTPException(
+                    409, "Execution progress requires operator review before recovery"
+                ) from None
+            progress = dict(revision.checkpoint or {})
+            progress.pop("actor_subject", None)
+            progress.pop("update_review", None)
+            revision.checkpoint = progress
+            revision.run_id = None
+            revision.confirmed_hash = None
+            revision.confirmed_by = None
+            revision.confirmed_at = None
+            revision.policy_fingerprint = None
+            revision.workflow_execution_ids = []
+            revision.error_code = "actor_reconfirmation_required"
+            repo.event(
+                db,
+                row,
+                "actor_reconfirmation_required",
+                user.email,
+                previous_run_id=old_run_id,
+                plan_hash=revision.plan_hash,
+            )
+            db.commit()
+            return service.read(row)
         # The normal path rechecks sources, plan hash, confirmation, current
         # workflow approvals, capabilities and destination before its commit.
         # Its manager clears the old run only after all those checks pass.

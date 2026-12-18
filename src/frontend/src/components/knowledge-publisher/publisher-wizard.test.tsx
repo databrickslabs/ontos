@@ -60,6 +60,7 @@ let releaseCapabilities: (() => void) | undefined;
 let publicationRunId: string | undefined;
 let retryFailure: string | undefined;
 let retryPending: boolean;
+let retryNeedsConfirmation: boolean;
 let releaseRetry: (() => void) | undefined;
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -85,6 +86,7 @@ beforeEach(() => {
   publicationRunId = undefined;
   retryFailure = undefined;
   retryPending = false;
+  retryNeedsConfirmation = false;
   releaseRetry = undefined;
   confirmationStatus = 'confirmed';
   listedStatus = 'partial';
@@ -308,6 +310,18 @@ beforeEach(() => {
             releaseRetry = resolve;
           });
         if (retryFailure) return respond({ detail: retryFailure }, 409);
+        if (retryNeedsConfirmation) {
+          listedStatus = 'failed';
+          publicationRunId = undefined;
+          return respond({
+            id: 'pub-1',
+            config: currentConfig,
+            plan,
+            status: 'failed',
+            run_id: null,
+            error_code: 'actor_reconfirmation_required',
+          });
+        }
         publicationRunId = 'run-new';
         return respond({
           id: 'pub-1',
@@ -366,6 +380,27 @@ async function acknowledge(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Knowledge Publisher HTTP user journeys', () => {
+  it('returns a verified legacy failed dispatch to explicit review without an automatic job', async () => {
+    listedStatus = 'queued';
+    publicationRunId = 'run-failed';
+    retryNeedsConfirmation = true;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(await screen.findByRole('button', { name: 'Retry failed job' }));
+    await screen.findByText('Resolved Page content');
+    expect(screen.getByRole('button', { name: 'Confirm reviewed drafts' })).toBeDisabled();
+    expect(calls.filter((call) => call.path.endsWith('/retry'))).toHaveLength(1);
+    expect(calls.some((call) => /\/(confirm|queue)$/.test(call.path))).toBe(false);
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    await screen.findByText('pub-1: Confirmed');
+    expect(calls.filter((call) => call.path.endsWith('/confirm'))).toHaveLength(1);
+    expect(calls.some((call) => call.path.endsWith('/queue'))).toBe(false);
+    expect(
+      calls.filter((call) => call.path === '/publications' && Object.keys(call.body).length)
+    ).toHaveLength(0);
+  });
   it.each(['history', 'active'] as const)(
     'retries the exact queued publication from %s and refreshes canonical history',
     async (surface) => {

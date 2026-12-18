@@ -489,11 +489,14 @@ export function PublisherWizard({
           plan_hash: record.plan.plan_hash,
         })
       );
+      const needsConfirmation =
+        updated.status === 'failed' &&
+        updated.error_code === 'actor_reconfirmation_required' &&
+        !updated.run_id;
       if (
         updated.id !== record.id ||
         updated.plan?.plan_hash !== record.plan.plan_hash ||
-        !updated.run_id ||
-        updated.run_id === record.run_id
+        (!needsConfirmation && (!updated.run_id || updated.run_id === record.run_id))
       )
         throw new Error(t('invalidResponse'));
       setItems((old) =>
@@ -503,6 +506,7 @@ export function PublisherWizard({
       );
       setHistory((old) => old.map((item) => (item.id === updated.id ? updated : item)));
       await refresh();
+      if (needsConfirmation) resume(updated);
     } catch (error) {
       throw new Error(
         t('retryJobFailed', {

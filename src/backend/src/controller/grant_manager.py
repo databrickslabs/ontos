@@ -453,6 +453,8 @@ class GrantManager:
             self._ws.policies.create_policy(_abac_policy_info(spec))
             return {"success": True, "message": f"Created ABAC policy {spec['name']}"}
         except Exception as e:
+            # The name is a digest of the whole definition (function, principals, condition — uc_policy_adapter.build_abac),
+            # so a policy that already exists under it is this very definition.
             if "already exists" in str(e).lower():
                 return {"success": True, "message": f"ABAC policy {spec['name']} already exists"}
             logger.error("Failed to create ABAC policy %s: %s", spec.get("name"), e, exc_info=True)
@@ -467,7 +469,10 @@ class GrantManager:
             self._ws.policies.delete_policy(ref["on_securable_type"], ref["on_securable_fullname"], ref["name"])
             return {"success": True, "message": f"Dropped ABAC policy {ref['name']}"}
         except Exception as e:
-            if "does not exist" in str(e).lower() or "not found" in str(e).lower():
+            msg = str(e).lower()
+            # Gone only when the error is about this policy: a missing catalog / schema / function (or one we can't
+            # see) isn't proof the restriction is gone, and it stays tracked (Isaac review).
+            if ("does not exist" in msg or "not found" in msg) and ref["name"].lower() in msg:
                 return {"success": True, "message": f"ABAC policy {ref['name']} already gone"}
             logger.error("Failed to drop ABAC policy %s: %s", ref.get("name"), e, exc_info=True)
             return {"success": False, "error": str(e)}

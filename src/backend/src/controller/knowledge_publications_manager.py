@@ -1,6 +1,6 @@
 """Publication intent lifecycle, independent of HTTP and external write execution."""
 
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from src.common.knowledge_composer import three_way_diff
 from src.common.knowledge_templates import compose_configuration
@@ -161,7 +161,7 @@ class KnowledgePublicationsManager:
             )
         revision.confirmed_hash = revision.plan_hash
         revision.confirmed_by = self.actor
-        revision.confirmed_at = datetime.now(UTC)
+        revision.confirmed_at = datetime.now(timezone.utc)  # noqa: UP017 - serverless uses Python 3.10
         row.status = revision.status = (
             "awaiting_approval" if revision.workflow_execution_ids else "confirmed"
         )

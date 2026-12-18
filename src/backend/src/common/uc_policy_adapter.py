@@ -146,9 +146,12 @@ def verify_securable(plan: EntitlementPlan, resolve_object_kind: Any, name: str,
         problem = check(".".join(parts[:depth]))
         if not problem:
             continue
-        severity, code, message = problem
-        if not any(i.code == code and i.message == message for i in plan.issues):
-            plan.issue(severity, code, message, source)
+        severity, message, params = problem
+        if not any(i.message == message for i in plan.issues):
+            if severity == SEVERITY_ERROR:
+                plan.issue(SEVERITY_ERROR, "securable_missing", message, source, params=params)
+            else:
+                plan.issue(SEVERITY_WARNING, "securable_unverified", message, source, params=params)
         return
 
 
@@ -218,12 +221,12 @@ def build_grants(plan: EntitlementPlan, resolve_object_kind: Optional[ObjectKind
         if e.action == "use" and e.source and e.source.policy_uid not in broad_warned:
             broad_warned.add(e.source.policy_uid)
             plan.issue(SEVERITY_WARNING, "broad_grant",
-                       f"{e.source.label()}: 'use' compiles to ALL PRIVILEGES", e.source)
+                       f"{e.source.label()}: 'use' compiles to ALL PRIVILEGES", e.source, params={"rule": e.source.label()})
         if e.action == "ontos:manage" and e.source and ("manage", e.source.policy_uid) not in broad_warned:
             broad_warned.add(("manage", e.source.policy_uid))
             plan.issue(SEVERITY_WARNING, "manage_grant",
                        f"{e.source.label()}: 'manage' compiles to MANAGE — the grantee can change grants and "
-                       "drop the object", e.source)
+                       "drop the object", e.source, params={"rule": e.source.label()})
         principal = uc_principal(e.principal)
         src = e.source.to_dict() if e.source else None
         for priv in privileges:
@@ -410,8 +413,8 @@ def sql_literal(value: Any) -> str:
 
 
 def _column_condition(tag_key: str, tag_value: Optional[str]) -> str:
-    esc = lambda v: v.replace("'", "''")  # noqa: E731
-    return f"has_tag_value('{esc(tag_key)}', '{esc(tag_value)}')" if tag_value else f"has_tag('{esc(tag_key)}')"
+    return (f"has_tag_value({sql_string(tag_key)}, {sql_string(tag_value)})" if tag_value
+            else f"has_tag({sql_string(tag_key)})")
 
 
 def build_abac(plan: EntitlementPlan, abac: Any,
@@ -437,9 +440,10 @@ def build_abac(plan: EntitlementPlan, abac: Any,
             if kind not in _ABAC_ON:
                 # The rule relied on this restriction (a mask replaced a deny, a filter narrows a
                 # grant): not being able to build it must block the release, never fail open.
+                label = rule.source.label() if rule.source else rule.kind
                 plan.issue(SEVERITY_ERROR, "abac_unsupported_target",
-                           f"{rule.source.label() if rule.source else rule.kind}: ABAC policies apply to "
-                           f"tables, not to a {kind} ({name})", rule.source)
+                           f"{label}: ABAC policies apply to tables, not to a {kind} ({name})", rule.source,
+                           params={"rule": label, "kind": kind, "name": name})
                 continue
             on_type = _ABAC_ON[kind]
             spec: Dict[str, Any] = {
@@ -484,7 +488,7 @@ def row_filter_constant(spec: Dict[str, Any]) -> Any:
 def abac_create_sql(spec: Dict[str, Any]) -> str:
     to = ", ".join(f"`{p.replace('`', '``')}`" for p in spec["to_principals"])
     on = f"{spec['on_securable_type']} {_quote_name(spec['on_securable_fullname'])}"
-    comment = spec.get("comment", "").replace("'", "''")
+    comment = sql_string(spec.get("comment", ""))
     if spec["kind"] == "column_mask":
         body = (f"COLUMN MASK {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c ON COLUMN c")
@@ -492,7 +496,7 @@ def abac_create_sql(spec: Dict[str, Any]) -> str:
         value = sql_literal(row_filter_constant(spec))
         body = (f"ROW FILTER {_quote_name(spec['function_name'])} TO {to} FOR TABLES "
                 f"MATCH COLUMNS {spec['match_condition']} AS c USING COLUMNS (c, {value})")
-    return f"CREATE POLICY `{spec['name']}` ON {on} COMMENT '{comment}' {body};"
+    return f"CREATE POLICY `{spec['name']}` ON {on} COMMENT {comment} {body};"
 
 
 def abac_drop_sql(ref: Dict[str, str]) -> str:

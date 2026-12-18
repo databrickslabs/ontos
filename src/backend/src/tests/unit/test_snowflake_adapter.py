@@ -111,7 +111,7 @@ def test_user_names_follow_the_target_connection():
     target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={
         "user_names": {"Jane@X.com": "Jane.Doe@X.com"}, "user_name_case": "upper"})
     diff = uc.diff_grants(SF.build(plan, None, target=target), [])
-    sql = SF.render_sql(diff)
+    sql = SF.render_sql(diff, target)
     assert any(s.endswith('TO USER "Jane.Doe@X.com";') for s in sql)  # explicit map wins, case-insensitive key
     assert any(s.endswith('TO USER "BOB@X.COM";') for s in sql)
     assert sf._quote_user('a"b') == '"a""b"'
@@ -221,6 +221,42 @@ def test_platform_scoped_compile_skips_other_platforms_issues():
     assert plan.elsewhere == {"uc:main.s.t", "uc:main.s"}
 
 
+def test_user_names_that_collide_are_refused_not_silently_merged():
+    """#1247 review: keys differing only in case would drop one mapping; two principals on one NAME is a grant
+    of one user's memberships to another. Both are refused."""
+    assert [p.code for p in SF.validate_connection({"user_names": {"Ana@x.com": "A", "ana@x.com": "B"}})] == [
+        "connection_user_names_collide"]
+    assert [p.code for p in SF.validate_connection({"user_names": {"a@x.com": "SAME", "b@x.com": "SAME"}})] == [
+        "connection_user_names_collide"]
+    assert SF.validate_connection({"user_names": {"a@x.com": "A", "b@x.com": "B"}}) == []
+
+
+
+def test_a_user_name_mapping_change_revokes_from_the_user_who_holds_the_role():
+    """#1247 review: granted to "alice@x.com", then the target mapped the user to "Alice@X.com". The next compile was
+    empty and deprecating produced REVOKE ... FROM USER "Alice@X.com", so alice@x.com kept the role."""
+    rules = {"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]}
+
+    def build(connection):
+        plan = _plan(rules)
+        SF.own_plan(plan)
+        target = pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection=connection)
+        return SF.build(plan, None, target=target), target
+
+    granted, before = build({})
+    ledger = [g for g in granted]
+    after_grants, after = build({"user_names": {"alice@x.com": "Alice@X.com"}})
+    diff = uc.diff_grants(after_grants, ledger)
+    sql = SF.render_sql(diff, after)
+    role = next(g.securable_name for g in granted if g.securable_type == sf.KIND_ROLE)
+    assert f'REVOKE ROLE {sf.ident(role)} FROM USER "alice@x.com";' in sql
+    assert f'GRANT ROLE {sf.ident(role)} TO USER "Alice@X.com";' in sql
+    # Deprecating the policy later revokes from whoever holds it per the ledger, whatever the mapping says then.
+    ledger = [g for g in ledger if g.securable_type != sf.KIND_ROLE] + [g for g in after_grants if g.securable_type == sf.KIND_ROLE]
+    gone = SF.render_sql(uc.diff_grants([], ledger), pt.ResolvedTarget(key="sf", label="SF", adapter=SF, connection={
+        "user_names": {"alice@x.com": "ALICE@X.COM"}}))
+    assert f'REVOKE ROLE {sf.ident(role)} FROM USER "Alice@X.com";' in gone
+
 def test_a_changed_user_mapping_revokes_the_name_the_grant_was_made_to():
     plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:alice@x.com"}]})
     SF.own_plan(plan)
@@ -300,7 +336,7 @@ def test_a_target_saved_with_duplicate_logins_reports_a_compile_error():
     plan = _plan({"permission": [{"target": "snowflake:db.s.t", "action": "read", "assignee": "user:jane@x.com"}]})
     SF.own_plan(plan)
     SF.build(plan, None, target=_target_with({"user_names": {"Jane@X.com": "J1", "jane@x.com": "J2"}}))
-    issues = [i for i in plan.to_dict()["issues"] if i["code"] == "target_connection"]
+    issues = [i for i in plan.to_dict()["issues"] if i["code"] == "connection_user_names_collide"]
     assert issues and issues[0]["severity"] == "error" and "twice" in issues[0]["message"]
 
 
@@ -360,9 +396,9 @@ def test_a_held_membership_is_matched_by_its_name_so_a_longer_expiry_extends_it(
 
 
 def test_a_revocation_shrinks_a_held_membership_matched_by_its_name():
-    """#1247 review: the revocation's held map keyed a membership by the 4-tuple, but a Snowflake membership key carries
-    its NAME, so a membership held by an ended Agreement with the longer expiry never shrank to what the remaining
-    source allows, and the user stayed in the role too long."""
+    """#1247 review: the revocation keyed the ledger by the raw grant key, but a Snowflake membership key carries its
+    NAME (a legacy row stores none, so only the settled key matches), so a membership the ended Agreement was credited
+    with never moved to the shorter expiry that still wants it, and the user stayed in the role too long."""
     from types import SimpleNamespace
 
     from src.controller.access_agreements import AgreementService
@@ -381,12 +417,12 @@ def test_a_revocation_shrinks_a_held_membership_matched_by_its_name():
     held = SimpleNamespace(principal="alice@x.com", securable_type=sf.KIND_ROLE, securable_name="ontos_sales",
                            privilege=sf.PRIV_MEMBER, expires_at="2027-06-01T00:00:00Z", implied=False,
                            sources=[{"policy_uid": "urn:agreement:ended"}, {"policy_uid": "urn:policy:other"}],
-                           preexisting=False, spec={uc.MEMBER_NAME_KEY: "Alice@X.com"})
-    shorter = uc.UCGrant("alice@x.com", sf.KIND_ROLE, "ontos_sales", sf.PRIV_MEMBER, "2026-06-01T00:00:00Z", False, [],
-                         False, {uc.MEMBER_NAME_KEY: "Alice@X.com"})
+                           preexisting=False, spec=None)  # a legacy row: no NAME stored
+    shorter = uc.UCGrant("alice@x.com", sf.KIND_ROLE, "ontos_sales", sf.PRIV_MEMBER, "2026-06-01T00:00:00Z", False,
+                         [{"policy_uid": "urn:policy:other"}], False, {uc.MEMBER_NAME_KEY: "Alice@X.com"})
     longer = dataclasses.replace(shorter, expires_at="2028-06-01T00:00:00Z")
     rm = Rm([held], target)
-    shrink = AgreementService._revocation_shrink(None, rm, "sf", {"urn:agreement:ended"}, [shorter])
-    assert [g.expires_at for g in shrink] == ["2026-06-01T00:00:00Z"]
+    moved = AgreementService._revocation_resource(None, rm, "sf", {"urn:agreement:ended"}, [shorter], [])
+    assert [g.expires_at for g in moved] == ["2026-06-01T00:00:00Z"]
     # An extension never ships with a revocation (it would carry unreleased policy edits along).
-    assert AgreementService._revocation_shrink(None, rm, "sf", {"urn:agreement:ended"}, [longer]) == []
+    assert AgreementService._revocation_resource(None, rm, "sf", {"urn:agreement:ended"}, [longer], []) == []

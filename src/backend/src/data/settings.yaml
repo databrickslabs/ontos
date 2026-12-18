@@ -170,6 +170,9 @@ roles:
       security-features: Admin
       compliance: Read/Write
       access-policies: Admin
+      # Read the projects and domains the access-policy form scopes a policy to
+      projects: Read-only
+      data-domains: Read-only
       data-asset-reviews: Read-only
       comments: Read/Write
       process-workflows: Read-only  # View workflows; admins manage definitions

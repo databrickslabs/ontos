@@ -76,11 +76,13 @@ class RuleRef:
 class CompileIssue:
     severity: str
     code: str
-    message: str
+    message: str  # English fallback; clients translate ``code`` with ``params``
     source: Optional[RuleRef] = None
+    params: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {"severity": self.severity, "code": self.code, "message": self.message}
+        out: Dict[str, Any] = {"severity": self.severity, "code": self.code, "message": self.message,
+                               "params": dict(self.params)}
         if self.source:
             out["source"] = self.source.to_dict()
         return out
@@ -171,8 +173,9 @@ class EntitlementPlan:
     def has_errors(self) -> bool:
         return any(i.severity == SEVERITY_ERROR for i in self.issues)
 
-    def issue(self, severity: str, code: str, message: str, source: Optional[RuleRef] = None) -> None:
-        self.issues.append(CompileIssue(severity, code, message, source))
+    def issue(self, severity: str, code: str, message: str, source: Optional[RuleRef] = None, *,
+              params: Optional[Dict[str, Any]] = None) -> None:
+        self.issues.append(CompileIssue(severity, code, message, source, dict(params or {})))
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -192,8 +195,10 @@ class PolicyInput:
     id: Optional[str] = None
     name: str = ""
     version: Optional[str] = None
-    # Duty actions recorded as fulfilled on this policy (Agreements).
+    # Policy-level duty actions recorded as fulfilled on this policy (Agreements): admin duties.
     fulfilled_duties: Set[str] = field(default_factory=set)
+    # Party-keyed fulfilments: (action, "user:<email>") for acknowledgeTerms, attribute, inform (#1195).
+    fulfilled_parties: Set[Tuple[str, str]] = field(default_factory=set)
 
 
 # A principal directory enumerates known principals with their attributes, for
@@ -202,6 +207,11 @@ PrincipalDirectory = Callable[[], Iterable[Tuple[str, Dict[str, List[str]]]]]
 
 
 # --------------------------------------------------------------- party sets
+
+# Why a rule with no assignee resolves to nobody (#1085 review). The compiler reports it under its own
+# codes (assignee_missing, prohibition_no_assignee), not as an inexact party.
+NO_ASSIGNEE = "no assignee"
+
 
 @dataclass
 class PartySet:
@@ -290,9 +300,8 @@ class _Parties:
                                     missing_matches)
         if not isinstance(ref, str):
             return PartySet(inexact=f"unsupported party reference {ref!r}")
-        if ref.strip().lower() == odrl.EVERYONE_REF:
-            # Every party, not a group named 'everyone' (#1085 review); a deny on it covers every grant.
-            return PartySet(everyone=True)
+        if ref.strip().lower() == EVERYONE:
+            return PartySet(everyone=True)  # Explicit everyone: the only way to grant to everyone (#1085 review).
         if ref in self.audiences:
             aud = self.audiences[ref]
             return self._collection(list(aud.members), list(aud.refinement), f"audience '{aud.name}'", missing_matches)
@@ -518,6 +527,9 @@ class _Prohibition:
     conflict: str
     # A prohibition that only takes effect later: overlapping grants get it as their expiry.
     starts_at: Optional[datetime] = None
+    # An unbound term of a product's Offer: it binds every Agreement (whatever it snapshotted), not the
+    # grants of other Set policies (#1194 review).
+    agreements_only: bool = False
 
 
 def compile_policies(
@@ -542,11 +554,13 @@ def compile_policies(
     candidates: List[Entitlement] = []
     prohibitions: List[_Prohibition] = []
     invalid_policies: Set[str] = set()
+    policy_types: Dict[str, str] = {}
 
     for p in policies:
         norm = odrl.normalize_policy(p.doc)
         uid = norm.get("uid") or p.id or "?"
         conflict = norm.get("conflict") or odrl.SPEC_DEFAULT_CONFLICT
+        policy_types[uid] = norm.get("type") or "Set"
 
         is_offer = norm.get("type") == "Offer"
         for i, rule in enumerate(norm.get("permission") or []):
@@ -557,17 +571,23 @@ def compile_policies(
                 # Offered terms entitle nobody; access comes from the Agreement concluded on them.
                 plan.gated.append(GatedRule(src, GATE_WORKFLOW, "offered — granted through an Agreement"))
                 continue
-            candidates.extend(_compile_permission(rule, src, parties, assets, now, plan, p.fulfilled_duties, abac))
+            candidates.extend(_compile_permission(rule, src, parties, assets, now, plan, p.fulfilled_duties, abac,
+                                                  p.fulfilled_parties))
         for i, rule in enumerate(norm.get("prohibition") or []):
             src = _rule_ref(p, uid, "prohibition", i, rule)
             if owns is not None and assets.only_elsewhere(rule.get("target"), plan):
                 continue
+            scoped = is_offer and rule.get("assignee") is None and bool(p.doc.get(odrl.SUBJECT_KEY))
+            if scoped:
+                # A product's terms bind its consumers: every Agreement — also one concluded before this Offer
+                # version, or on one of the product's tables directly — but not other Set policies' grants.
+                # An Offer without a subject binds everyone (#1194 review).
+                plan.issue(SEVERITY_INFO, "offer_term", f"{src.label()} binds consumers via their Agreements", src, params={"rule": src.label()})
             if is_offer and rule.get("assignee") is None:
-                # A product's terms bind its consumers through their Agreements (snapshotted there).
-                plan.issue(SEVERITY_INFO, "offer_term", f"{src.label()} binds consumers via their Agreements", src)
-                continue
+                rule = {**rule, "assignee": EVERYONE}  # An Offer's unbound term: everyone the Offer binds.
             pro = _compile_prohibition(rule, src, conflict, parties, assets, now, plan, abac)
             if pro:
+                pro.agreements_only = scoped
                 prohibitions.append(pro)
         for i, rule in enumerate(norm.get("obligation") or []):
             src = _rule_ref(p, uid, "obligation", i, rule)
@@ -588,11 +608,13 @@ def compile_policies(
             invalid_policies.add(pro.source.policy_uid)
             plan.issue(SEVERITY_ERROR, "policy_conflict_invalid",
                        f"{pro.source.policy_name}: permission and prohibition conflict under the 'invalid' "
-                       "strategy — the policy is void", pro.source)
+                       "strategy — the policy is void: its permissions are dropped", pro.source, params={"policy": pro.source.policy_name})
             plan.issue(SEVERITY_WARNING, "policy_void",
                        f"{pro.source.policy_name} is void: its permission {clash.principal} {clash.action} "
                        f"{clash.securable} clashes with its prohibition {pro.source.label()} under the 'invalid' "
-                       "strategy — its permissions are dropped, its prohibitions still apply", pro.source)
+                       "strategy — its permissions are dropped, its prohibitions still apply", pro.source,
+                       params={"policy": pro.source.policy_name, "principal": clash.principal, "action": clash.action,
+                               "securable": clash.securable, "rule": pro.source.label()})
     candidates = [e for e in candidates if not (e.source and e.source.policy_uid in invalid_policies)]
 
     # Pass 2 — prohibitions subtract from permissions (any deny wins across policies).
@@ -602,6 +624,8 @@ def compile_policies(
         for pro in prohibitions:
             verdict = _overlap(e, pro)
             if verdict is None:
+                continue
+            if pro.agreements_only and e.source is not None and policy_types.get(e.source.policy_uid) != "Agreement":
                 continue
             same_policy = e.source is not None and e.source.policy_uid == pro.source.policy_uid
             if same_policy and pro.conflict == "perm":
@@ -614,16 +638,20 @@ def compile_policies(
                     e.expires_at = _iso(cap)
                     plan.issue(SEVERITY_INFO, "expires_at_prohibition",
                                f"{e.principal} {e.action} {e.securable} expires at {_iso(cap)} when "
-                               f"{pro.source.label()} takes effect", e.source)
+                               f"{pro.source.label()} takes effect", e.source, params={"principal": e.principal, "action": e.action, "securable": e.securable, "at": _iso(cap), "rule": pro.source.label()})
                 continue
             if verdict == "full":
                 plan.issue(SEVERITY_INFO, "denied_by_prohibition",
-                           f"{e.principal} {e.action} {e.securable} removed by {pro.source.label()}", e.source)
+                           f"{e.principal} {e.action} {e.securable} removed by {pro.source.label()}", e.source, params={"principal": e.principal, "action": e.action, "securable": e.securable, "rule": pro.source.label()})
             else:
+                prohibited = "everyone" if pro.parties.everyone else (", ".join(sorted(pro.parties.principals)) or "?")
                 plan.issue(SEVERITY_ERROR, "prohibition_unenforceable",
                            f"{pro.source.label()} only partly overlaps the grant {e.principal} {e.action} "
                            f"{e.securable} ({verdict}); the platform has no DENY — narrow the permission or "
-                           "the prohibition", pro.source)
+                           "the prohibition", pro.source,
+                           params={"rule": pro.source.label(), "grant": e.source.label() if e.source else "",
+                                   "principal": e.principal, "prohibited": prohibited, "action": e.action,
+                                   "securable": e.securable, "overlap": verdict})
             denied = True
             break
         if not denied:
@@ -646,14 +674,16 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
     for rule in plan.abac:
         if rule.kind != "column_mask" or (rule.source and rule.source.policy_uid in invalid):
             continue
-        if rule.conflict == "perm" and rule.source and any(
-                e.source and e.source.policy_uid == rule.source.policy_uid
-                and principal_key(e.principal) in {principal_key(p) for p in rule.principals}
-                and any(securable_covers(s, e.securable) or securable_covers(e.securable, s) for s in rule.securables)
-                for e in candidates):
-            plan.issue(SEVERITY_INFO, "mask_overridden",
-                       f"{rule.source.label()}: the policy's own permission overrides the mask (conflict=perm)", rule.source)
-            continue
+        if rule.conflict == "perm" and rule.source:
+            own = [e for e in candidates if e.source and e.source.policy_uid == rule.source.policy_uid]
+            # The policy's own permissions override its mask only where they reach: every principal on every securable
+            # of the mask. A mask on main.sales also covers tables other policies grant (any deny wins across
+            # policies), so a permission on one table never drops it (#1196 review).
+            if own and all(any(principal_key(e.principal) == principal_key(p) and securable_covers(e.securable, s)
+                               for e in own) for p in rule.principals for s in rule.securables):
+                plan.issue(SEVERITY_INFO, "mask_overridden",
+                           f"{rule.source.label()}: the policy's own permission overrides the mask (conflict=perm)", rule.source, params={"rule": rule.source.label()})
+                continue
         masks.append(rule)
 
     unconditional = [e for e in kept if e.row_filter is None]
@@ -663,11 +693,20 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
             by_cell.setdefault((principal_key(e.principal), e.securable), []).append(e)
     out = list(unconditional)
     filters: List[AbacRule] = []
-    for (pkey, securable), items in sorted(by_cell.items()):
-        if any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable) and
-               odrl.action_covers(u.action, items[0].action) for u in unconditional):
-            for e in items:
+    for (pkey, securable), cell in sorted(by_cell.items()):
+        # Decided per action: an unconditional grant of 'read' moots the filter for read only, never for 'modify'
+        # in the same cell (Isaac review). Only the rest of the cell keeps the filter.
+        def covered(e: Entitlement) -> bool:
+            # The unconditional grant must also last as long: one that expires first doesn't make the filter moot,
+            # or the merged grant would outlive it with no filter at all (#1196 review).
+            return any(principal_key(u.principal) == pkey and securable_covers(u.securable, securable) and
+                       odrl.action_covers(u.action, e.action) and _lasts_as_long(u.expires_at, e.expires_at)
+                       for u in unconditional)
+        for e in cell:
+            if covered(e):
                 out.append(Entitlement(e.principal, e.action, e.securable, e.expires_at, e.advisories, e.source))
+        items = [e for e in cell if not covered(e)]
+        if not items:
             continue  # Unfiltered access already granted: no filter (permissions add up).
         # A row filter is applied TO its grantee and narrows whoever holds that grantee's access. Another
         # principal's unconditional grant on the same table (``everyone`` included) would be narrowed too:
@@ -694,6 +733,16 @@ def _apply_abac_semantics(plan: EntitlementPlan, kept: List[Entitlement], candid
     return out
 
 
+def _lasts_as_long(cover: Optional[str], filtered: Optional[str]) -> bool:
+    """Does a grant expiring at ``cover`` last at least as long as one expiring at ``filtered`` (None = never)?"""
+    if cover is None:
+        return True
+    if filtered is None:
+        return False
+    a, b = odrl._to_comparable(cover), odrl._to_comparable(filtered)
+    return isinstance(a, datetime) and isinstance(b, datetime) and a >= b
+
+
 def _rule_ref(p: PolicyInput, uid: str, kind: str, i: int, rule: Dict[str, Any]) -> RuleRef:
     return RuleRef(uid, p.id, p.name or uid, p.version, kind, i, rule.get("uid"))
 
@@ -701,12 +750,23 @@ def _rule_ref(p: PolicyInput, uid: str, kind: str, i: int, rule: Dict[str, Any])
 def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, assets: _Assets,
                         now: datetime, plan: EntitlementPlan,
                         fulfilled: Optional[Set[str]] = None,
-                        abac: Optional[AbacConfig] = None) -> List[Entitlement]:
+                        abac: Optional[AbacConfig] = None,
+                        fulfilled_parties: Optional[Set[Tuple[str, str]]] = None) -> List[Entitlement]:
     action = rule.get("action")
     if not action:
         plan.gated.append(GatedRule(src, GATE_UNSUPPORTED, "rule has no action"))
         return []
-    open_duties = [d.get("action") or "?" for d in rule.get("duty") or [] if d.get("action") not in (fulfilled or set())]
+    # A party-keyed duty is fulfilled only for the permission's own user assignee; anything else stays open.
+    party = odrl.duty_party(rule.get("assignee"))
+
+    def satisfied(duty_action: Any) -> bool:
+        if duty_action in odrl.ASSIGNEE_DUTIES:
+            if party is None:
+                # A group / SP permission: only the grandfathered admin duties count, as the reader does (odrl.py).
+                return duty_action in odrl.LEGACY_ADMIN_DUTIES and duty_action in (fulfilled or set())
+            return (duty_action, party) in (fulfilled_parties or set())
+        return duty_action in (fulfilled or set())
+    open_duties = [d.get("action") or "?" for d in rule.get("duty") or [] if not satisfied(d.get("action"))]
     if open_duties:
         plan.gated.append(GatedRule(src, GATE_WORKFLOW,
                                     f"conditional on duties ({', '.join(open_duties)}) — granted once fulfilled"))
@@ -715,7 +775,10 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.gated.append(GatedRule(src, GATE_ABAC, "action refinement can't be expressed as a static grant"))
         return []
     start, end, rest = _time_window(rule.get("constraint") or [])
-    region = _single_eq(rest, "spatial") if abac and abac.row_filter_function else None
+    # A row filter only filters what a query reads: it can't check what an INSERT / UPDATE writes. Only 'read' takes
+    # this path; any other action with a region stays gated (#1196 review).
+    region = (_single_eq(rest, "spatial") if abac and abac.row_filter_function and odrl.term_key(action) == "read"
+              else None)
     if region is not None:
         problem = _row_filter_problem(assets.resolve(rule.get("target")), abac)
         if problem:
@@ -727,36 +790,40 @@ def _compile_permission(rule: Dict[str, Any], src: RuleRef, parties: _Parties, a
         plan.gated.append(GatedRule(src, gate[0], gate[1]))
         return []
     if end is not None and end <= now:
-        plan.issue(SEVERITY_INFO, "expired", f"{src.label()} expired at {_iso(end)} — not granted", src)
+        plan.issue(SEVERITY_INFO, "expired", f"{src.label()} expired at {_iso(end)} — not granted", src, params={"rule": src.label(), "at": _iso(end)})
         return []
     if start is not None and start > now:
-        plan.issue(SEVERITY_INFO, "not_yet_active", f"{src.label()} starts at {_iso(start)} — not granted yet", src)
+        plan.issue(SEVERITY_INFO, "not_yet_active", f"{src.label()} starts at {_iso(start)} — not granted yet", src, params={"rule": src.label(), "at": _iso(start)})
         return []
 
     party = parties.resolve(rule.get("assignee"))
     if party.inexact == NO_ASSIGNEE:
         plan.issue(SEVERITY_WARNING, "assignee_missing",
-                   f"{src.label()}: no assignee, so nothing is granted — name the party, or write '{odrl.EVERYONE_REF}'", src)
+                   f"{src.label()}: no assignee, so nothing is granted — name the party, or write '{odrl.EVERYONE_REF}'",
+                   src, params={"rule": src.label(), "everyone": odrl.EVERYONE_REF})
     elif party.inexact:
         plan.issue(SEVERITY_WARNING, "assignee_inexact",
-                   f"{src.label()}: {party.inexact} — only the resolvable principals are granted", src)
+                   f"{src.label()}: {party.inexact} — only the resolvable principals are granted", src, params={"rule": src.label(), "reason": party.inexact})
     asset = assets.resolve(rule.get("target"))
     for m in sorted(party.malformed):
-        plan.issue(SEVERITY_ERROR, "malformed_assignee", f"{src.label()}: '{m}' names no principal — name the user or group", src)
+        plan.issue(SEVERITY_ERROR, "malformed_assignee", f"{src.label()}: '{m}' names no principal — name the user or group", src,
+                   params={"rule": src.label(), "principal": m})
     for m in sorted(asset.malformed):
-        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src)
+        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src,
+                   params={"rule": src.label(), "target": m})
     if asset.inexact:
         plan.gated.append(GatedRule(src, GATE_ABAC, asset.inexact))
         return []
     for w in sorted(asset.wildcards):
         plan.issue(SEVERITY_ERROR, "wildcard_target",
-                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src,
+                   params={"rule": src.label(), "target": w})
     for f in sorted(asset.foreign):
-        plan.issue(SEVERITY_WARNING, "foreign_target", f"{src.label()}: {f} is not a Unity Catalog or Snowflake securable — skipped", src)
+        plan.issue(SEVERITY_WARNING, "foreign_target", f"{src.label()}: {f} is not a Unity Catalog or Snowflake securable — skipped", src, params={"rule": src.label(), "target": f})
 
     principals = [EVERYONE] if party.everyone else sorted(party.principals)
     if not principals and not party.inexact:
-        plan.issue(SEVERITY_INFO, "no_principals", f"{src.label()}: the assignee resolves to nobody", src)
+        plan.issue(SEVERITY_INFO, "no_principals", f"{src.label()}: the assignee resolves to nobody", src, params={"rule": src.label()})
     out: List[Entitlement] = []
     for principal in principals:
         for securable in sorted(asset.securables):
@@ -795,7 +862,8 @@ def _single_eq(constraints: List[Dict[str, Any]], operand: str) -> Optional[Any]
 
 def _no_prohibition_assignee(plan: EntitlementPlan, src: RuleRef) -> None:
     plan.issue(SEVERITY_ERROR, "prohibition_no_assignee",
-               f"{src.label()}: a prohibition needs an assignee — name the party, or write '{odrl.EVERYONE_REF}' to deny every party", src)
+               f"{src.label()}: a prohibition needs an assignee — name the party, or write '{odrl.EVERYONE_REF}' to deny every party",
+               src, params={"rule": src.label(), "everyone": odrl.EVERYONE_REF})
 
 
 def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, parties: _Parties, assets: _Assets,
@@ -806,76 +874,91 @@ def _compile_prohibition(rule: Dict[str, Any], src: RuleRef, conflict: str, part
         return None
     start, end, rest = _time_window(rule.get("constraint") or [])
     if end is not None and end <= now:
-        plan.issue(SEVERITY_INFO, "prohibition_inactive", f"{src.label()} ended at {_iso(end)}", src)
+        plan.issue(SEVERITY_INFO, "prohibition_inactive", f"{src.label()} ended at {_iso(end)}", src, params={"rule": src.label(), "at": _iso(end)})
         return None
     scheduled = start if start is not None and start > now else None
     if scheduled is not None:
         plan.issue(SEVERITY_INFO, "prohibition_scheduled",
-                   f"{src.label()} takes effect at {_iso(scheduled)} — overlapping grants expire then", src)
+                   f"{src.label()} takes effect at {_iso(scheduled)} — overlapping grants expire then", src, params={"rule": src.label(), "at": _iso(scheduled)})
     column_tag = _single_eq(rest, "ontos:columnTag") if abac and abac.mask_function else None
+    if column_tag is not None and not str(column_tag).partition("=")[0].strip():
+        # "=ssn" names no tag: no mask can match it. Keep the deny (fail closed, #1196 review).
+        column_tag = None
     # Only an exact read prohibition becomes a mask: a broader one (``use``) still denies the other
     # actions it covers, so it keeps the fail-closed treatment below.
     if column_tag is not None and not rule.get("action_refinement") and action == "read":
         party = parties.resolve(rule.get("assignee"))
         asset = assets.resolve(rule.get("target"))
+        if party.inexact == NO_ASSIGNEE:
+            _no_prohibition_assignee(plan, src)
+            return None
         if party.inexact or asset.inexact or asset.malformed or party.everyone:
             reason = party.inexact or asset.inexact or (
                 f"'{sorted(asset.malformed)[0]}' names no securable" if asset.malformed
                 else "a column mask for everyone needs explicit principals")
             plan.issue(SEVERITY_ERROR, "prohibition_inexact",
-                       f"{src.label()}: {reason}; a column mask must name its principals and securables", src)
+                       f"{src.label()}: {reason}; a column mask must name its principals and securables", src, params={"rule": src.label(), "reason": reason})
             return None
         if not asset.securables:
             # Fail closed: a mask that matches no securable (non-platform or wildcard target) protects nothing.
             what = ", ".join(sorted(asset.foreign)) or "its target"
             plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
-                       f"{src.label()}: {what} names no Unity Catalog securable — the column mask would apply to nothing", src)
+                       f"{src.label()}: {what} names no Unity Catalog securable — the column mask would apply to nothing", src,
+                       params={"rule": src.label(), "targets": what})
             return None
         key, _, value = str(column_tag).partition("=")
         plan.abac.append(AbacRule("column_mask", sorted(party.principals), sorted(asset.securables),
                                   key.strip(), value.strip() or None, None, src, conflict))
         scheduled = start if start is not None and start > now else None
-        plan.issue(SEVERITY_INFO, "column_mask",
+        plan.issue(SEVERITY_INFO, "column_mask_now" if scheduled else "column_mask",
                    f"{src.label()} is enforced as a column mask"
-                   + (f" (applied now — a mask can't wait for its start at {_iso(scheduled)})" if scheduled else ""), src)
+                   + (f" (applied now — a mask can't wait for its start at {_iso(scheduled)})" if scheduled else ""), src, params={"rule": src.label(), "at": _iso(scheduled) if scheduled else None})
         return None  # Masks the matching columns instead of denying the whole securable.
     if rest or rule.get("action_refinement"):
         # Fail closed: an unenforceable condition never lets a prohibition lapse.
         plan.issue(SEVERITY_WARNING, "prohibition_unconditional",
-                   f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src)
+                   f"{src.label()}: its constraints can't be enforced statically — applied unconditionally", src, params={"rule": src.label()})
     party = parties.resolve(rule.get("assignee"), missing_matches=True)
     if party.inexact == NO_ASSIGNEE:
         _no_prohibition_assignee(plan, src)
         return None
     asset = assets.resolve(rule.get("target"))
-    for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
-        if reason:
-            plan.issue(SEVERITY_ERROR, "prohibition_inexact",
-                       f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src)
+    # A target the platform can't match exactly (a wildcard left in the name, a non-UC reference) would deny
+    # nothing: refuse it, never let it lapse silently (#1085 review).
     for w in sorted(asset.wildcards):
         plan.issue(SEVERITY_ERROR, "wildcard_target",
-                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src)
+                   f"{src.label()}: {w} — wildcards are not supported; name each securable", src,
+                   params={"rule": src.label(), "target": w})
+    loose = sorted(asset.foreign) + sorted(asset.wildcards) + sorted(x for x in asset.securables if "*" in x)
+    if loose:
+        plan.issue(SEVERITY_ERROR, "prohibition_target_unenforceable",
+                   f"{src.label()}: {', '.join(loose)} can't be matched exactly — name the catalog, schema or object",
+                   src, params={"rule": src.label(), "targets": ", ".join(loose)})
+        return None
     for m in sorted(asset.malformed):
-        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src)
+        plan.issue(SEVERITY_ERROR, "malformed_target", f"{src.label()}: '{m}' names no securable — name each part in full", src,
+                   params={"rule": src.label(), "target": m})
+    for what, reason in (("assignee", party.inexact), ("target", asset.inexact)):
+        if what == "assignee" and reason == NO_ASSIGNEE:
+            _no_prohibition_assignee(plan, src)
+        elif reason:
+            plan.issue(SEVERITY_ERROR, "prohibition_inexact_assignee" if what == "assignee" else "prohibition_inexact_target",
+                       f"{src.label()}: {what} — {reason}; a prohibition must be exact to be enforced", src, params={"rule": src.label(), "reason": reason})
     if party.inexact or asset.inexact or asset.wildcards or asset.malformed:
         return None
-    if asset.securables and asset.foreign:
-        # Fail closed: a partial deny would silently skip the non-Unity Catalog members.
-        plan.issue(SEVERITY_ERROR, "prohibition_inexact",
-                   f"{src.label()}: {', '.join(sorted(asset.foreign))} is not a Unity Catalog securable — "
-                   "a prohibition must be exact to be enforced", src)
-        return None
     if not asset.securables:
-        if asset.foreign:
-            # Fail closed: a deny that matches no Unity Catalog securable (non-platform target) protects nothing.
-            plan.issue(SEVERITY_ERROR, "prohibition_matches_nothing",
-                       f"{src.label()}: {', '.join(sorted(asset.foreign))} names no Unity Catalog securable — "
-                       "the prohibition would deny nothing", src)
-        else:
-            # An empty collection protects nothing but over-grants nothing: warn, don't block the release.
-            plan.issue(SEVERITY_WARNING, "prohibition_empty_target",
-                       f"{src.label()}: the target has no members — the prohibition denies nothing until it has some", src)
+        # An empty collection protects nothing but over-grants nothing: warn, don't block the release.
+        plan.issue(SEVERITY_WARNING, "prohibition_empty_target",
+                   f"{src.label()}: the target has no members — the prohibition denies nothing until it has some", src, params={"rule": src.label()})
         return None
+    if party.missing:
+        # Fail closed: these members are denied although their refinement attribute has no value. Say which one.
+        attrs = sorted({a for names in party.missing.values() for a in names})
+        who = sorted(party.missing)
+        plan.issue(SEVERITY_WARNING, "prohibition_missing_operand",
+                   f"{src.label()}: missing {', '.join(attrs)} for {', '.join(who)} — "
+                   "denied, because a prohibition can't be decided without it", src,
+                   params={"rule": src.label(), "attributes": ", ".join(attrs), "principals": ", ".join(who)})
     return _Prohibition(party, action, set(asset.securables), src, conflict, scheduled)
 
 
@@ -910,10 +993,11 @@ def _decide_pending_prohibitions(prohibitions: List[_Prohibition], candidates: L
             blocked = next((e for e in candidates
                             if e.principal.split(":", 1)[0] not in ("user", "sp") and _scope_overlaps(e, pro)), None)
             if blocked is not None:
+                reason = (f"principal-attribute refinement can't be applied to {blocked.principal} "
+                          "(its members are not known)")
                 plan.issue(SEVERITY_ERROR, "prohibition_inexact",
-                           f"{pro.source.label()}: assignee — principal-attribute refinement can't be applied to "
-                           f"{blocked.principal} (its members are not known); a prohibition must be exact to be enforced",
-                           pro.source)
+                           f"{pro.source.label()}: {reason}; a prohibition or column mask must name exact principals and securables",
+                           pro.source, params={"rule": pro.source.label(), "reason": reason})
                 continue
         if pro.parties.missing:
             # Fail closed: these members are denied although their refinement attribute has no value. Say which ones.
@@ -921,7 +1005,8 @@ def _decide_pending_prohibitions(prohibitions: List[_Prohibition], candidates: L
             who = sorted(pro.parties.missing)
             plan.issue(SEVERITY_WARNING, "prohibition_missing_operand",
                        f"{pro.source.label()}: missing {', '.join(attrs)} for {', '.join(who)} — "
-                       "denied, because a prohibition can't be decided without it", pro.source)
+                       "denied, because a prohibition can't be decided without it", pro.source,
+                       params={"rule": pro.source.label(), "attributes": ", ".join(attrs), "principals": ", ".join(who)})
         kept.append(pro)
     return kept
 

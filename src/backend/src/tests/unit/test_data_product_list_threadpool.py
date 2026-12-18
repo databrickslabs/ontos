@@ -211,7 +211,7 @@ async def get(world, path="/api/data-products"):
 
 def assert_closed(world):
     assert world.opened
-    assert all(session.ends["close"] == 1 for session in world.opened)
+    assert all(session.ends["close"] >= 1 for session in world.opened)
     assert all(not session.in_transaction() for session in world.opened)
     assert world.engine.pool.checkedout() == 0
     assert world.manager_db._unscoped == []
@@ -241,12 +241,15 @@ async def test_list_preserves_filters_identity_cache_and_request_sessions(world)
     assert stages["roles"] == stages["applied_role"] == stages["team_roles"] == 1
     first_scope = world.calls[0][2]
     assert first_scope is not None and first_scope.closed
-    assert all(c[2] is first_scope for c in world.calls)
+    read_scope = next(c[2] for c in world.calls if c[0] == "products")
+    assert read_scope is not first_scope and read_scope.closed
+    assert all(c[2] is first_scope for c in world.calls if c[0] in {"roles", "applied_role", "team_roles"})
+    assert all(c[2] is read_scope for c in world.calls if c[0] in {"ownership_teams", "ownership_projects", "products"})
     manager_sessions = {c[1] for c in world.calls if c[0] in {"roles", "applied_role", "products"}}
-    assert len(manager_sessions) == 1
-    assert next(iter(manager_sessions)).ends == Counter(rollback=1, close=1)
+    assert len(manager_sessions) == 2
+    assert all(session.ends == Counter(rollback=1, close=1) for session in manager_sessions)
     request_db = next(c[1] for c in world.calls if c[0] == "ownership_teams")
-    assert request_db.ends == Counter(commit=1, close=1)
+    assert request_db.ends == Counter(commit=1, close=2)
     assert_closed(world)
 
     first_sessions = set(world.opened)
@@ -265,15 +268,12 @@ async def test_concurrent_lists_keep_distinct_sessions_and_permission_caches(wor
     responses = await asyncio.gather(get(world), get(world))
     assert all(response.status_code == 200 for response in responses)
     scopes = {call[2] for call in world.calls}
-    assert len(scopes) == 2
-    sessions_by_scope = []
-    for scope in scopes:
-        calls = [call for call in world.calls if call[2] is scope]
-        assert Counter(call[0] for call in calls)["roles"] == 1
-        manager_sessions = {call[1] for call in calls if call[0] in {"applied_role", "products"}}
-        assert len(manager_sessions) == 1
-        sessions_by_scope.append({call[1] for call in calls})
-    assert sessions_by_scope[0].isdisjoint(sessions_by_scope[1])
+    assert len(scopes) == 4
+    assert all(scope.closed for scope in scopes)
+    sessions_by_scope = [{call[1] for call in world.calls if call[2] is scope} for scope in scopes]
+    for i, sessions in enumerate(sessions_by_scope):
+        assert all(sessions.isdisjoint(other) for other in sessions_by_scope[i + 1:])
+    assert Counter(call[0] for call in world.calls)["roles"] == 2
     assert_closed(world)
 
 

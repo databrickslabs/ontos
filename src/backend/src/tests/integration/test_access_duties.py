@@ -607,3 +607,24 @@ def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreem
     agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: False}  # an ordinary approval
     fulfil(APPROVER)  # an ordinary approval: shipped once the duties are done
     assert len(shipped) == 1
+
+
+def test_acceptances_from_before_the_terms_digest_are_stamped_once_with_the_terms_in_force(
+        policies, agreement, db_session: Session):
+    """#1904 review: records stored before acceptance was keyed to the terms carry no terms_hash, so after the
+    upgrade they'd count for nothing: the grant would compile as gated and the next release would revoke it.
+    The startup backfill stamps each with the terms in force at the upgrade, once; from then on an edit voids
+    them like any other. A record already keyed to other terms stays void."""
+    from src.common import odrl
+    agreement.fulfilled_duties = [  # as development stored them: no terms_hash, no party
+        {"action": "ontos:acknowledgeTerms", "fulfilled_by": GRANTEE, "fulfilled_at": "2026-12-01T00:00:00Z", "note": None},
+        {"action": "ontos:recertify", "fulfilled_by": APPROVER, "fulfilled_at": "2026-12-01T00:00:00Z", "note": None},
+        {"action": "ontos:recertify", "fulfilled_by": APPROVER, "terms_hash": "older-terms"}]
+    db_session.flush()
+    assert _select(policies, db_session) == []
+
+    assert policies.stamp_legacy_fulfilments(db_session) == 1
+    current = odrl.terms_hash(policies._terms_doc(db_session, agreement)[0])
+    assert [r.get("terms_hash") for r in agreement.fulfilled_duties] == [current, current, "older-terms"]
+    assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]
+    assert policies.stamp_legacy_fulfilments(db_session) == 0  # idempotent: every startup runs it

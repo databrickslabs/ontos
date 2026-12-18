@@ -3,16 +3,45 @@
 JobsManager deploys backend_src.zip via deploy_backend_source. This entrypoint
 uses the existing workflow OAuth/DB helpers and never runs schema migrations.
 """
+
 import argparse
-from pathlib import Path
-import sys
+import json
 import shutil
+import sys
 import tempfile
+from pathlib import Path
+from typing import Any
 from zipfile import ZipFile
-from typing import Any, Optional
+
+MAX_BATCH_SIZE = 100
+DELIVERY_COMPLETE = frozenset({"succeeded", "exported", "awaiting_ack", "acknowledged"})
 
 
-def _backend_path(source: Optional[str]) -> str:
+def publication_ids(single: str = "", batch: str = "") -> list[str]:
+    """Validate the entire explicit scope before any publication executes."""
+    if single.strip() and batch.strip():
+        raise ValueError("Supply publication_id or publication_ids, not both")
+    try:
+        values = json.loads(batch) if batch.strip() else [single]
+    except (ValueError, TypeError) as exc:
+        raise ValueError("publication_ids must be a JSON array of publication IDs") from exc
+    if not isinstance(values, list) or not 1 <= len(values) <= MAX_BATCH_SIZE:
+        raise ValueError("Select between 1 and 100 explicit publication IDs")
+    if any(
+        not isinstance(value, str)
+        or not value
+        or value != value.strip()
+        or len(value) > 128
+        or any(ord(c) < 32 for c in value)
+        for value in values
+    ):
+        raise ValueError("Publication IDs must be nonempty strings without surrounding whitespace")
+    if len(set(values)) != len(values):
+        raise ValueError("Publication IDs must be distinct")
+    return values
+
+
+def _backend_path(source: str | None) -> str:
     if not source:
         entry_file = globals().get("__file__")
         if entry_file is None:
@@ -25,7 +54,10 @@ def _backend_path(source: Optional[str]) -> str:
         root = Path(tempfile.mkdtemp(prefix="ontos-knowledge-backend-")).resolve()
         try:
             with ZipFile(path) as archive:
-                if any(not (root / item.filename).resolve().is_relative_to(root) for item in archive.infolist()):
+                if any(
+                    not (root / item.filename).resolve().is_relative_to(root)
+                    for item in archive.infolist()
+                ):
                     raise RuntimeError("unsafe zip member escapes extraction root")
                 archive.extractall(root)
             if not (root / "src" / "__init__.py").is_file():
@@ -49,12 +81,46 @@ def execute(db: Any, publication_id: str, client: Any) -> Any:
     if not publication_id or not publication_id.strip():
         raise ValueError("A durable publication_id is required")
     from src.controller.knowledge_publications_manager import execute_queued
+
     return execute_queued(db, publication_id, client)
 
 
-def main(argv: Optional[list[str]] = None) -> None:
+def execute_batch(db: Any, selected_ids: list[str], client: Any) -> dict:
+    """Keep item outcomes durable; continue independent items after a failure."""
+    selected_ids = publication_ids(batch=json.dumps(selected_ids))
+    from src.common.logging import get_logger
+
+    logger = get_logger(__name__)
+    results = []
+    for selected_id in selected_ids:
+        try:
+            result = execute(db, selected_id, client)
+            if not isinstance(result, dict):
+                raise RuntimeError("Publication execution did not return a durable outcome")
+        except Exception:
+            # The manager commits checkpoints itself. Roll back only the failed
+            # transaction before moving to the next separately authorized item.
+            db.rollback()
+            logger.exception("Knowledge publication execution failed for %s", selected_id)
+            result = {"id": selected_id, "status": "failed", "error_code": "execution_error"}
+        results.append(result)
+    completed = sum(result.get("status") in DELIVERY_COMPLETE for result in results)
+    return {
+        "status": "completed"
+        if completed == len(results)
+        else "partial"
+        if completed
+        else "failed",
+        "results": results,
+        "completed": completed,
+        "total": len(results),
+    }
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--publication_id", required=True)
+    parser.add_argument("--publication_id", default="")
+    parser.add_argument("--publication_ids", default="")
     parser.add_argument("--backend_source_path", default="")
     for name in ("lakebase_instance_name", "postgres_host", "postgres_db"):
         parser.add_argument("--" + name, required=True)
@@ -62,23 +128,41 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument("--postgres_schema", default="public")
     parser.add_argument("--product_name", default="ontos")
     parser.add_argument("--product_version", default="0.0.0")
+    # JobsManager exposes these administrative configuration fields in Settings.
+    # Authority comes from workflow_configurations in Postgres, never an ad-hoc
+    # job launch override. knowledge_settings.publication_settings reads it there.
+    for name in (
+        "knowledge_enabled",
+        "knowledge_account_id",
+        "knowledge_allowed_domains",
+        "knowledge_allow_nonatomic_updates",
+    ):
+        parser.add_argument("--" + name, default="")
     args = parser.parse_args(argv)
-    if not args.publication_id.strip():
-        parser.error("publication_id must be nonempty")
+    try:
+        selected_ids = publication_ids(args.publication_id, args.publication_ids)
+    except ValueError as exc:
+        parser.error(str(exc))
     import_path = _backend_path(args.backend_source_path)
 
     from databricks.sdk import WorkspaceClient
     from sqlalchemy.orm import sessionmaker
+
     from src.workflows.compliance_checks.compliance_checks import (
-        _initialize_application_config, create_engine_from_params,
-        check_schema_revision, _alembic_script_location,
+        _alembic_script_location,
+        _initialize_application_config,
+        check_schema_revision,
+        create_engine_from_params,
     )
 
     client = WorkspaceClient(product=args.product_name, product_version=args.product_version)
     _initialize_application_config(client)
     engine = create_engine_from_params(
-        ws_client=client, host=args.postgres_host, db=args.postgres_db,
-        port=args.postgres_port, schema=args.postgres_schema,
+        ws_client=client,
+        host=args.postgres_host,
+        db=args.postgres_db,
+        port=args.postgres_port,
+        schema=args.postgres_schema,
         instance_name=args.lakebase_instance_name,
     )
     try:
@@ -86,10 +170,11 @@ def main(argv: Optional[list[str]] = None) -> None:
         with sessionmaker(bind=engine, autocommit=False, autoflush=False)() as db:
             # execute_queued owns transaction/checkpoint commits. An outer commit
             # here could hide a manager persistence failure after a remote write.
-            result = execute(db, args.publication_id, client)
-            status = result.get("status") if isinstance(result, dict) else getattr(result, "status", None)
-            if status != "succeeded":
-                raise RuntimeError("Publication did not complete; inspect durable publication progress")
+            result = execute_batch(db, selected_ids, client)
+            if result["status"] != "completed":
+                raise RuntimeError(
+                    "Publication delivery did not complete; inspect durable per-item progress"
+                )
     finally:
         engine.dispose()
 

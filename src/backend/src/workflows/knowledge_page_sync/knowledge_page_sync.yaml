@@ -1,6 +1,6 @@
 # On demand only. Durable manager owns retries, locks and checkpoint commits.
 name: Knowledge Page Sync
-description: Execute a confirmed durable Knowledge publication by ID
+description: Execute an explicitly selected batch of confirmed Knowledge publications
 format: MULTI_TASK
 deploy_backend_source: true
 environments:
@@ -17,6 +17,15 @@ environments:
     - pyyaml
     - sqlalchemy
     - psycopg2-binary
+    - bleach
+    - rdflib
+    - cachetools
+    - python-multipart
+    - croniter
+    - jsonschema
+    - filelock
+    - openai
+    - ruamel.yaml
 tasks:
 - task_key: knowledge_page_sync
   spark_python_task:
@@ -24,6 +33,8 @@ tasks:
     parameters:
     - --publication_id
     - '{{job.parameters.publication_id}}'
+    - --publication_ids
+    - '{{job.parameters.publication_ids}}'
     - --backend_source_path
     - '{{job.parameters.backend_source_path}}'
     - --lakebase_instance_name
@@ -40,10 +51,19 @@ tasks:
     - '{{job.parameters.product_name}}'
     - --product_version
     - '{{job.parameters.product_version}}'
+    - --knowledge_enabled
+    - '{{job.parameters.knowledge_enabled}}'
+    - --knowledge_account_id
+    - '{{job.parameters.knowledge_account_id}}'
+    - --knowledge_allowed_domains
+    - '{{job.parameters.knowledge_allowed_domains}}'
+    - --knowledge_allow_nonatomic_updates
+    - '{{job.parameters.knowledge_allow_nonatomic_updates}}'
   environment_key: knowledge-page-sync-env
   max_retries: 0
 parameters:
   publication_id: ''
+  publication_ids: ''
   backend_source_path: ''
   lakebase_instance_name: ''
   postgres_host: ''
@@ -52,6 +72,31 @@ parameters:
   postgres_schema: public
   product_name: ontos
   product_version: 0.0.0
+  knowledge_enabled: 'false'
+  knowledge_account_id: ''
+  knowledge_allowed_domains: '[]'
+  knowledge_allow_nonatomic_updates: 'false'
+configurable_parameters:
+- name: knowledge_enabled
+  type: boolean
+  description: Enable Knowledge publication for the configured destination
+  required: true
+  default: false
+- name: knowledge_account_id
+  type: string
+  description: Databricks account ID for publication
+  required: false
+  default: ''
+- name: knowledge_allowed_domains
+  type: string
+  description: Allowed domain resource names as a JSON array
+  required: false
+  default: '[]'
+- name: knowledge_allow_nonatomic_updates
+  type: boolean
+  description: Allow reviewed updates after a drift check despite concurrent external editing risk
+  required: true
+  default: false
 timeout_seconds: 900
 max_concurrent_runs: 1
 tags:

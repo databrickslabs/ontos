@@ -17,7 +17,7 @@ def _run(monkeypatch, validator):
         return False
     monkeypatch.setattr(routes, "_is_admin", _admin)
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
-    return asyncio.run(routes.validate_policy_shacl("p1", request, None, SimpleNamespace(email="a@x.com"), True))
+    return asyncio.run(routes.validate_policy_shacl("p1", request, None, SimpleNamespace(email="a@x.com", username=None), True))
 
 
 def test_shacl_failure_is_a_coded_422(monkeypatch):

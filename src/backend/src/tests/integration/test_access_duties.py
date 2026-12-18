@@ -598,7 +598,7 @@ def test_the_fulfil_route_holds_a_self_approved_agreement_in_auto_deliver(agreem
 
     def fulfil(approver):
         agreement.submitted_by, agreement.approved_by = GRANTEE, approver
-        asyncio.run(routes.fulfill_agreement_duty("id", SimpleNamespace(), db_session, SimpleNamespace(email=GRANTEE), payload))
+        asyncio.run(routes.fulfill_agreement_duty("id", SimpleNamespace(), db_session, SimpleNamespace(email=GRANTEE, username=None), payload))
 
     agreement.body = {**agreement.body, access_agreements.SELF_APPROVED_KEY: True}  # recorded at creation
     fulfil(f" {GRANTEE.upper()} ")  # self-approved (stripped, case-insensitive): held, with a timeline note
@@ -628,3 +628,17 @@ def test_acceptances_from_before_the_terms_digest_are_stamped_once_with_the_term
     assert [r.get("terms_hash") for r in agreement.fulfilled_duties] == [current, current, "older-terms"]
     assert [g["principal"] for g in _select(policies, db_session)] == [GRANTEE]
     assert policies.stamp_legacy_fulfilments(db_session) == 0  # idempotent: every startup runs it
+
+
+def test_the_stamp_locks_the_rows_it_rewrites(policies, agreement, db_session: Session, monkeypatch):
+    """#1904 review: another instance may record a fulfilment while the startup stamp runs; the stamp locks
+    the rows (as fulfil_duty does), so it never overwrites one."""
+    from sqlalchemy.orm import Query
+    locked = []
+    real = Query.with_for_update
+    monkeypatch.setattr(Query, "with_for_update",
+                        lambda self, *a, **kw: (locked.append(self.column_descriptions[0]["entity"]), real(self, *a, **kw))[1])
+    agreement.fulfilled_duties = [{"action": "ontos:acknowledgeTerms", "fulfilled_by": GRANTEE}]
+    db_session.flush()
+    assert policies.stamp_legacy_fulfilments(db_session) == 1
+    assert AccessPolicyDb in locked

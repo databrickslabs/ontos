@@ -536,7 +536,7 @@ async def test_team_override_admin_cannot_approve_their_own_release(policies, rm
     # Not a workspace admin, but a team membership override makes them Admin on access-policies.
     request = _sod_request(monkeypatch, groups=["data-governance-officers"], feature_admin=True)
     with pytest.raises(HTTPException) as e:
-        await routes.change_release_status(r.id, request, db_session, SimpleNamespace(email=AUTHOR, groups=["data-governance-officers"]),
+        await routes.change_release_status(r.id, request, db_session, SimpleNamespace(email=AUTHOR, username=None, groups=["data-governance-officers"]),
                                            StatusChangeRequest(status="approved"), delivery_service=None, _=True)
     assert e.value.status_code == 403
     assert rm.to_read_dict(rm.require(db_session, r.id))["status"] == "under_review"
@@ -553,7 +553,7 @@ async def test_workspace_admin_break_glass_is_recorded_on_the_timeline(policies,
     r = rm.create_release(db_session, "uc", AUTHOR)
     rm.change_status(db_session, r.id, "under_review", AUTHOR)
     request = _sod_request(monkeypatch, groups=["admins"], feature_admin=True)
-    out = await routes.change_release_status(r.id, request, db_session, SimpleNamespace(email=AUTHOR, groups=["admins"]),
+    out = await routes.change_release_status(r.id, request, db_session, SimpleNamespace(email=AUTHOR, username=None, groups=["admins"]),
                                              StatusChangeRequest(status="approved"), delivery_service=None, _=True)
     assert out["status"] == "approved"
     from src.db_models.comments import CommentDb
@@ -579,12 +579,12 @@ async def test_direct_ontos_admin_may_waive_sod_on_the_record_but_a_team_overrid
     # Team override only: refused (the override is Admin on the feature, but not a direct Ontos Admin).
     override = _sod_request(monkeypatch, groups=["data-governance-officers"], feature_admin=True, direct=False)
     with pytest.raises(HTTPException) as e:
-        await routes.change_release_status(r.id, override, db_session, SimpleNamespace(email=AUTHOR, groups=["data-governance-officers"]),
+        await routes.change_release_status(r.id, override, db_session, SimpleNamespace(email=AUTHOR, username=None, groups=["data-governance-officers"]),
                                            StatusChangeRequest(status="approved"), delivery_service=None, _=True)
     assert e.value.status_code == 403
     # Direct Ontos Admin app role (not a workspace admin): allowed, and the waiver is on the timeline.
     direct = _sod_request(monkeypatch, groups=["ontos-admins"], feature_admin=True, direct=True)
-    out = await routes.change_release_status(r.id, direct, db_session, SimpleNamespace(email=AUTHOR, groups=["data-governance-officers"]),
+    out = await routes.change_release_status(r.id, direct, db_session, SimpleNamespace(email=AUTHOR, username=None, groups=["data-governance-officers"]),
                                              StatusChangeRequest(status="approved"), delivery_service=None, _=True)
     assert out["status"] == "approved"
     entries = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == r.id).all()]
@@ -783,7 +783,7 @@ async def test_a_writer_delivers_an_approved_release_but_not_its_author(policies
     _active_policy(policies, db_session, SALES)
     r = _approved_release(rm, db_session)
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
-    author = SimpleNamespace(email=AUTHOR, groups=["data-stewards"])
+    author = SimpleNamespace(email=AUTHOR, username=None, groups=["data-stewards"])
     seen = await routes.get_release(r.id, plain, db_session, author, True)
     assert seen["delivery_blocked_by_sod"] is True
     with pytest.raises(HTTPException) as e:
@@ -791,7 +791,7 @@ async def test_a_writer_delivers_an_approved_release_but_not_its_author(policies
                                      delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
     assert e.value.status_code == 403 and e.value.detail["code"] == "release_deliver_separation_of_duties"
 
-    other = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    other = SimpleNamespace(email="writer@example.com", username=None, groups=["data-stewards"])
     assert (await routes.get_release(r.id, plain, db_session, other, True))["delivery_blocked_by_sod"] is False
     grants = FakeGrants()
     out = await routes.deliver_release(r.id, plain, db_session, other, ReleaseDeliverRequest(),
@@ -824,7 +824,7 @@ async def test_deliver_reports_the_status_first_and_needs_an_identity(policies, 
     draft = rm.create_release(db_session, "uc", AUTHOR)
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
     with pytest.raises(HTTPException) as e:
-        await routes.deliver_release(draft.id, plain, db_session, SimpleNamespace(email=AUTHOR, groups=[]),
+        await routes.deliver_release(draft.id, plain, db_session, SimpleNamespace(email=AUTHOR, username=None, groups=[]),
                                      ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
     assert e.value.status_code == 409 and e.value.detail["code"] == "deliver_status"
 
@@ -856,7 +856,7 @@ async def test_a_writer_confirms_an_applied_release_but_not_its_approver_or_subm
     assert r.status == "delivered"
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=True)  # a team override: no waiver
     for who in (APPROVER, AUTHOR):  # AUTHOR submitted it
-        caller = SimpleNamespace(email=who.upper(), groups=["data-stewards"])
+        caller = SimpleNamespace(email=who.upper(), username=None, groups=["data-stewards"])
         assert (await routes.get_release(r.id, plain, db_session, caller, True))["confirm_blocked_by_sod"] is True
         with pytest.raises(HTTPException) as e:
             await routes.confirm_release_applied(r.id, plain, db_session, caller, ReleaseConfirmRequest(), _=True)
@@ -867,7 +867,7 @@ async def test_a_writer_confirms_an_applied_release_but_not_its_approver_or_subm
     assert e.value.status_code == 403
     assert rm.require(db_session, r.id).status == "delivered" and rm.ledger(db_session, "uc") == []
 
-    other = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    other = SimpleNamespace(email="writer@example.com", username=None, groups=["data-stewards"])
     assert (await routes.get_release(r.id, plain, db_session, other, True))["confirm_blocked_by_sod"] is False
     out = await routes.confirm_release_applied(r.id, plain, db_session, other, ReleaseConfirmRequest(comment="PR #7"), _=True)
     assert out["status"] == "applied" and len(rm.ledger(db_session, "uc")) == 3
@@ -878,7 +878,7 @@ async def test_a_writer_confirms_an_applied_release_but_not_its_approver_or_subm
     r2 = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
     assert r2.status == "delivered"
     direct = _sod_request(monkeypatch, groups=["ontos-admins"], feature_admin=True, direct=True)
-    approver = SimpleNamespace(email=APPROVER, groups=["ontos-admins"])
+    approver = SimpleNamespace(email=APPROVER, username=None, groups=["ontos-admins"])
     assert (await routes.get_release(r2.id, direct, db_session, approver, True))["confirm_blocked_by_sod"] is False
     out = await routes.confirm_release_applied(r2.id, direct, db_session, approver, ReleaseConfirmRequest(), _=True)
     assert out["status"] == "applied"
@@ -900,7 +900,7 @@ async def test_confirm_reports_the_status_first(policies, rm, db_session: Sessio
     r = _approved_release(rm, db_session)
     plain = _sod_request(monkeypatch, groups=[], feature_admin=False)
     with pytest.raises(HTTPException) as e:
-        await routes.confirm_release_applied(r.id, plain, db_session, SimpleNamespace(email=APPROVER, groups=[]),
+        await routes.confirm_release_applied(r.id, plain, db_session, SimpleNamespace(email=APPROVER, username=None, groups=[]),
                                              ReleaseConfirmRequest(), _=True)
     assert e.value.status_code == 409 and e.value.detail["code"] == "confirm_status"
 
@@ -940,7 +940,7 @@ async def test_whoever_ran_the_sweep_may_redeliver_a_failed_revocation(policies,
     assert rev.status == "failed" and rev.release_kind == "revocation"
     assert (rev.created_by, rev.submitted_by, rev.approved_by) == (SWEEPER,) * 3
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)  # no waiver
-    sweeper = SimpleNamespace(email=SWEEPER, groups=["data-stewards"])
+    sweeper = SimpleNamespace(email=SWEEPER, username=None, groups=["data-stewards"])
     seen = await routes.get_release(rev.id, plain, db_session, sweeper, True)
     assert seen["delivery_blocked_by_sod"] is False and seen["confirm_blocked_by_sod"] is False
     grants = FakeGrants()
@@ -972,7 +972,7 @@ async def test_whoever_ran_the_sweep_may_confirm_a_manual_revocation(policies, r
                                              SimpleNamespace(email=None, username=None, groups=[]),
                                              ReleaseConfirmRequest(), _=True)
     assert e.value.status_code == 403 and e.value.detail["code"] == "release_confirm_separation_of_duties"
-    sweeper = SimpleNamespace(email=SWEEPER.upper(), groups=["data-stewards"])
+    sweeper = SimpleNamespace(email=SWEEPER.upper(), username=None, groups=["data-stewards"])
     out = await routes.confirm_release_applied(rev.id, plain, db_session, sweeper, ReleaseConfirmRequest(), _=True)
     assert out["status"] == "applied" and "main.a.t" not in _active_selects(rm, db_session)
     assert "SoD not applied: revocation only" in _timeline(db_session, rev.id)
@@ -993,7 +993,7 @@ async def test_exemption_is_not_logged_for_others_and_never_covers_releases_that
     rev = rm.revoke_expired(db_session, "uc", SWEEPER, Delivery([DeliveryMode.INDIRECT], git=FakeGit()),
                             now=datetime(2098, 1, 2, tzinfo=timezone.utc))
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
-    other = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    other = SimpleNamespace(email="writer@example.com", username=None, groups=["data-stewards"])
     await routes.confirm_release_applied(rev.id, plain, db_session, other, ReleaseConfirmRequest(), _=True)
     assert not any("SoD not applied" in c for c in _timeline(db_session, rev.id))
 
@@ -1001,7 +1001,7 @@ async def test_exemption_is_not_logged_for_others_and_never_covers_releases_that
     r = rm.deliver(db_session, _approved_release(rm, db_session).id, ADMIN, Delivery([DeliveryMode.INDIRECT], git=FakeGit()))
     assert r.status == "delivered" and not rm.is_revocation_only(r)
     with pytest.raises(HTTPException) as e:
-        await routes.confirm_release_applied(r.id, plain, db_session, SimpleNamespace(email=APPROVER, groups=[]),
+        await routes.confirm_release_applied(r.id, plain, db_session, SimpleNamespace(email=APPROVER, username=None, groups=[]),
                                              ReleaseConfirmRequest(), _=True)
     assert e.value.status_code == 403 and e.value.detail["code"] == "release_confirm_separation_of_duties"
 
@@ -1015,7 +1015,7 @@ async def test_whoever_delivered_a_manual_release_may_confirm_it(policies, rm, d
     _active_policy(policies, db_session, SALES)
     r = _approved_release(rm, db_session)
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
-    writer = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    writer = SimpleNamespace(email="writer@example.com", username=None, groups=["data-stewards"])
     out = await routes.deliver_release(r.id, plain, db_session, writer, ReleaseDeliverRequest(),
                                        delivery_service=Delivery([DeliveryMode.INDIRECT], git=FakeGit()), _=True)
     assert out["status"] == "delivered" and out["confirm_blocked_by_sod"] is False
@@ -1054,7 +1054,7 @@ async def test_a_remove_only_policy_release_keeps_separation_of_duties(policies,
     r = _approved_release(rm, db_session)
     assert r.changes.get("remove") and not r.changes.get("add") and not rm.is_revocation_only(r)
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
-    author = SimpleNamespace(email=AUTHOR, groups=["data-stewards"])
+    author = SimpleNamespace(email=AUTHOR, username=None, groups=["data-stewards"])
     assert (await routes.get_release(r.id, plain, db_session, author, True))["delivery_blocked_by_sod"] is True
     with pytest.raises(HTTPException) as e:
         await routes.deliver_release(r.id, plain, db_session, author, ReleaseDeliverRequest(),
@@ -1411,7 +1411,7 @@ async def test_the_last_recompiler_cannot_deliver_the_release(policies, rm, db_s
     _active_policy(policies, db_session, SALES)
     r = _recompiled_approved_release(rm, db_session, EDITOR)
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
-    editor = SimpleNamespace(email=EDITOR, groups=["data-stewards"])
+    editor = SimpleNamespace(email=EDITOR, username=None, groups=["data-stewards"])
     with pytest.raises(HTTPException) as e:
         await routes.deliver_release(r.id, plain, db_session, editor, ReleaseDeliverRequest(),
                                      delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)
@@ -1426,9 +1426,9 @@ async def test_the_recompiler_is_flagged_as_blocked_from_delivery_and_another_wr
     _active_policy(policies, db_session, SALES)
     r = _recompiled_approved_release(rm, db_session, EDITOR)
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
-    editor = SimpleNamespace(email=EDITOR, groups=["data-stewards"])
+    editor = SimpleNamespace(email=EDITOR, username=None, groups=["data-stewards"])
     assert (await routes.get_release(r.id, plain, db_session, editor, True))["delivery_blocked_by_sod"] is True
-    other = SimpleNamespace(email="writer@example.com", groups=["data-stewards"])
+    other = SimpleNamespace(email="writer@example.com", username=None, groups=["data-stewards"])
     assert (await routes.get_release(r.id, plain, db_session, other, True))["delivery_blocked_by_sod"] is False
 
 
@@ -1440,7 +1440,7 @@ async def test_a_workspace_admin_recompiler_may_deliver_and_the_waiver_is_logged
     _active_policy(policies, db_session, SALES)
     r = _recompiled_approved_release(rm, db_session, EDITOR)
     admin = _sod_request(monkeypatch, groups=["admins"], feature_admin=True)
-    out = await routes.deliver_release(r.id, admin, db_session, SimpleNamespace(email=EDITOR, groups=["admins"]),
+    out = await routes.deliver_release(r.id, admin, db_session, SimpleNamespace(email=EDITOR, username=None, groups=["admins"]),
                                        ReleaseDeliverRequest(), delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()),
                                        _=True)
     assert out["status"] == "applied"
@@ -1463,7 +1463,7 @@ async def test_revocation_only_delivery_by_the_recompiler_is_still_exempt(polici
     rev.plan = {**(rev.plan or {}), "recompiled_by": EDITOR}
     db_session.flush()
     plain = _sod_request(monkeypatch, groups=["data-stewards"], feature_admin=False)
-    editor = SimpleNamespace(email=EDITOR, groups=["data-stewards"])
+    editor = SimpleNamespace(email=EDITOR, username=None, groups=["data-stewards"])
     assert (await routes.get_release(rev.id, plain, db_session, editor, True))["delivery_blocked_by_sod"] is False
     out = await routes.deliver_release(rev.id, plain, db_session, editor, ReleaseDeliverRequest(),
                                        delivery_service=Delivery([DeliveryMode.DIRECT], FakeGrants()), _=True)

@@ -1,0 +1,274 @@
+"""Authenticated publication planning and durable confirmation endpoints."""
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.orm import Session
+
+from src.common.authorization import PermissionChecker
+from src.common.config import get_settings
+from src.common.database import get_db
+from src.common.dependencies import CurrentUserDep
+from src.common.features import FeatureAccessLevel
+from src.common.knowledge_composer import compose
+from src.common.knowledge_proposals import suggest_configuration
+from src.common.knowledge_sources import compose_authorized_sources, load_source, search_sources
+from src.common.logging import get_logger
+from src.controller.knowledge_publications_manager import (
+    KnowledgePublicationsManager,
+    PublicationError,
+)
+from src.models.knowledge_publications import (
+    PublicationConfig,
+    PublicationConfirm,
+    PublicationQueue,
+    PublicationResolution,
+)
+from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
+
+logger = get_logger(__name__)
+router = APIRouter(
+    prefix="/api/knowledge-publications",
+    tags=["Knowledge Publisher"],
+    dependencies=[Depends(PermissionChecker("knowledge-publisher", FeatureAccessLevel.READ_WRITE))],
+)
+
+
+def manager(db, user):
+    return KnowledgePublicationsManager(db, user.email)
+
+
+async def snapshots(request, db, user, config):
+    return [await load_source(request, db, user, ref) for ref in config.sources]
+
+
+async def resolved_plan(request, db, user, config, data):
+    if config.relation_rules:
+        return await compose_authorized_sources(request, db, user, config)
+    return compose(config, data)
+
+
+def raise_publication(exc):
+    raise HTTPException(exc.status, {"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.get("/sources")
+async def sources(
+    request: Request,
+    user: CurrentUserDep,
+    query: str = Query("", max_length=200),
+    db: Session = Depends(get_db),
+):
+    return await search_sources(request, db, user, query)
+
+
+@router.get("/capabilities")
+def capabilities(request: Request, user: CurrentUserDep):
+    settings = get_settings()
+    enabled = settings.KNOWLEDGE_PUBLISHING_ENABLED
+
+    def available(ok, reason):
+        return {"available": ok, "reason": None if ok else reason}
+
+    return {
+        "operations": {
+            "create_or_update": available(
+                enabled, "Configure and validate the Knowledge destination in Settings > Jobs"
+            ),
+            "unpublish": available(
+                enabled and settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES,
+                "Explicitly enable reviewed non-atomic updates after validating the destination",
+            ),
+            "unlink": available(
+                False, "Owned link identity and destructive confirmation require validation"
+            ),
+            "delete": available(
+                False, "Remote deletion requires validated destructive-operation policy"
+            ),
+            "adopt": available(
+                False, "Choose an explicit adoption target through its normal governed update path"
+            ),
+        },
+        "delivery_modes": {
+            "direct": available(enabled, "Knowledge destination is not enabled"),
+            "indirect": available(
+                False, "Publication export adapter has not passed integration validation"
+            ),
+            "manual": available(
+                False, "Durable publication task adapter has not passed integration validation"
+            ),
+        },
+        "workflow": {"optional": True, "configured": None},
+        "discovery": available(
+            False, "Account-wide discovery needs an explicitly authorized scope"
+        ),
+        "audience_warning": "Workspace users may have broad MANAGE/DISCOVER access. Draft state and Ontos permissions do not restrict external access.",
+    }
+
+
+@router.post("/preview")
+async def preview(
+    config: PublicationConfig, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
+):
+    data = await snapshots(request, db, user, config)
+    return await resolved_plan(request, db, user, config, data)
+
+
+@router.post("/suggest")
+async def suggest(
+    config: PublicationConfig, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
+):
+    data = await snapshots(request, db, user, config)
+    from starlette.concurrency import run_in_threadpool
+
+    # OBO remains request-local and never enters a durable publication record.
+    token = request.headers.get("X-Forwarded-Access-Token")
+    return await run_in_threadpool(suggest_configuration, config, data, get_settings(), token)
+
+
+@router.post("/publications", status_code=201)
+async def create(
+    config: PublicationConfig, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
+):
+    data = await snapshots(request, db, user, config)
+    plan = await resolved_plan(request, db, user, config, data)
+    return manager(db, user).create(config, data, resolved_plan=plan)
+
+
+@router.get("/publications")
+def publications(user: CurrentUserDep, db: Session = Depends(get_db)):
+    service = manager(db, user)
+    return [service.read(row) for row in repo.list_for_actor(db, user.email)]
+
+
+@router.get("/publications/{publication_id}")
+def publication(publication_id: str, user: CurrentUserDep, db: Session = Depends(get_db)):
+    try:
+        service = manager(db, user)
+        return service.read(service.get(publication_id))
+    except PublicationError as exc:
+        raise_publication(exc)
+
+
+@router.post("/publications/{publication_id}/confirm")
+async def confirm(
+    publication_id: str,
+    payload: PublicationConfirm,
+    request: Request,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+):
+    try:
+        service = manager(db, user)
+        row = service.get(publication_id)
+        config = PublicationConfig.model_validate(repo.revision(db, row).config)
+        data = await snapshots(request, db, user, config)
+        plan = await resolved_plan(request, db, user, config, data)
+        return service.confirm(publication_id, payload, data, resolved_plan=plan)
+    except PublicationError as exc:
+        raise_publication(exc)
+
+
+@router.post("/publications/{publication_id}/queue")
+async def queue(
+    publication_id: str,
+    payload: PublicationQueue,
+    request: Request,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+):
+    try:
+        service = manager(db, user)
+        row = service.get(publication_id)
+        config = PublicationConfig.model_validate(repo.revision(db, row).config)
+        caps = capabilities(request, user)
+        operation = config.operation
+        if not caps["operations"][operation]["available"] or any(
+            not caps["delivery_modes"][mode]["available"] for mode in config.delivery_modes
+        ):
+            raise HTTPException(409, "Selected publication capability is unavailable")
+        jobs = getattr(request.app.state, "jobs_manager", None)
+        if jobs is None:
+            raise HTTPException(503, "Background Jobs service unavailable")
+        settings = get_settings()
+        if (
+            config.destination.account_id != settings.KNOWLEDGE_ACCOUNT_ID
+            or config.destination.domain not in settings.KNOWLEDGE_ALLOWED_DOMAINS
+        ):
+            raise HTTPException(403, "Destination is outside the configured publication scope")
+        if row.remote_name and not settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES:
+            raise HTTPException(
+                409, "Remote updates require an explicitly configured concurrency policy"
+            )
+        data = await snapshots(request, db, user, config)
+        plan = await resolved_plan(request, db, user, config, data)
+        service.queue(publication_id, payload.plan_hash, data, resolved_plan=plan)
+        # Commit the durable intent before dispatch. A failed on-demand request
+        # leaves the same revision queued for an explicit retry.
+        db.commit()
+        from src.repositories.workflow_installations_repository import workflow_installation_repo
+
+        installation = workflow_installation_repo.get_by_workflow_id(
+            db=db, workflow_id="knowledge_page_sync"
+        )
+        if installation is None:
+            raise HTTPException(
+                409, "Install Knowledge Page Sync in Settings > Jobs; the request remains queued"
+            )
+        revision = repo.revision(db, service.get(publication_id))
+        if revision.run_id is None:
+            run_id = jobs.run_job(
+                int(installation.job_id),
+                workflow_id="knowledge_page_sync",
+                job_parameters={"publication_id": publication_id},
+            )
+            revision.run_id = str(run_id)
+            db.commit()
+        return service.read(service.get(publication_id))
+    except PublicationError as exc:
+        raise_publication(exc)
+
+
+def remote_client(request):
+    from src.common.knowledge_remote import KnowledgeRemote
+    from src.common.workspace_client import get_obo_workspace_client
+
+    if not request.headers.get("x-forwarded-access-token"):
+        raise HTTPException(403, "A user Knowledge API token is required")
+    return KnowledgeRemote(get_obo_workspace_client(request))
+
+
+@router.post("/publications/{publication_id}/reconcile")
+def reconcile(
+    publication_id: str, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
+):
+    try:
+        service = manager(db, user)
+        row = service.get(publication_id)
+        remote = remote_client(request).get_page(row.remote_name) if row.remote_name else None
+        return service.reconcile(publication_id, remote)
+    except PublicationError as exc:
+        raise_publication(exc)
+
+
+@router.post("/publications/{publication_id}/resolve")
+async def resolve(
+    publication_id: str,
+    payload: PublicationResolution,
+    request: Request,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+):
+    try:
+        service = manager(db, user)
+        row = service.get(publication_id)
+        if not row.remote_name:
+            raise HTTPException(409, "Publication has no remote Page")
+        remote = remote_client(request).get_page(row.remote_name)
+        config = PublicationConfig.model_validate(repo.revision(db, row).config)
+        data = await snapshots(request, db, user, config)
+        return service.resolve(publication_id, payload.field, payload.action, remote, data)
+    except PublicationError as exc:
+        raise_publication(exc)
+
+
+def register_routes(app):
+    app.include_router(router)

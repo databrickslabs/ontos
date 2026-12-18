@@ -79,6 +79,12 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     # based on the caller's permissions for each surfaced entity). See
     # `src/backend/src/routes/llm_search_routes.py`.
 
+    'knowledge-publisher': {
+        'name': 'Knowledge Publisher',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_DEPLOY,
+    },
+
     # --- Build ---
     'data-products': {
         'name': 'Products',

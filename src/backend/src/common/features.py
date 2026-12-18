@@ -105,6 +105,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_BUILD,  # lives under /concepts/mapping alongside Concepts
     },
+    'metadata-generation': {
+        'name': 'Metadata Generation',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_BUILD,
+    },
     'schema-importer': {
         # Cross-cutting: schema-importer has no top-level sidebar entry; it
         # is launched inline from Data Contracts / Data Products to populate
@@ -445,6 +450,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'marketplace': 'data-products',
     'data-catalog': 'data-catalog',
     'assets': 'assets',
+    'metadata-generation': 'metadata-generation',
     'semantic-models': 'semantic-models',
     'data-contracts': 'data-contracts',
     'data-products': 'data-products',

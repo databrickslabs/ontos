@@ -758,6 +758,7 @@ async def update_workflow_configuration(
 FEATURE_GATING_WORKFLOW_IDS = (
     'dqx_profile_datasets',
     'mdm_match_detect',
+    'metagen_generate',
 )
 
 

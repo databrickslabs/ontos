@@ -214,6 +214,81 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
     return emails
 
 
+def suggest_user_principals(db: Session, query: str, limit: int) -> list[dict]:
+    """Users a reviewer can be picked from: team members, then active business owners (#1783).
+
+    Matches ``query`` case-insensitively on the e-mail or the display name,
+    de-duplicated by e-mail, at most ``limit``. Returns ``{email, display_name}``.
+
+    Team rows carry only the e-mail, so a team member's display name comes
+    from their active business-owner rows: a member keeps it however many
+    members come first, and is found by it. The database filters and
+    de-duplicates, so each query reads at most ``limit`` users per source
+    rather than every ownership row.
+    """
+    from sqlalchemy import or_
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.teams import TeamMemberDb
+
+    if limit <= 0:
+        return []
+    needle = (query or '').strip().lower()
+    pattern = '%' + needle.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+
+    owner_key = func.lower(func.trim(BusinessOwnerDb.user_email))
+    owner_name = func.nullif(func.trim(BusinessOwnerDb.user_name), '')
+    active_owner = BusinessOwnerDb.is_active.is_(True)
+
+    member_key = func.lower(func.trim(TeamMemberDb.member_identifier))
+    members_q = (
+        db.query(func.min(func.trim(TeamMemberDb.member_identifier)))
+        .filter(TeamMemberDb.member_type == 'user', func.trim(TeamMemberDb.member_identifier) != '')
+    )
+    owners_q = (
+        db.query(func.min(func.trim(BusinessOwnerDb.user_email)), func.max(owner_name))
+        .filter(active_owner, func.trim(BusinessOwnerDb.user_email) != '')
+    )
+    if needle:
+        named_like = (
+            db.query(owner_key)
+            .filter(active_owner, func.lower(owner_name).like(pattern, escape='\\'))
+        )
+        members_q = members_q.filter(or_(
+            member_key.like(pattern, escape='\\'), member_key.in_(named_like),
+        ))
+        owners_q = owners_q.filter(or_(
+            owner_key.like(pattern, escape='\\'), func.lower(owner_name).like(pattern, escape='\\'),
+        ))
+    members = [e for (e,) in members_q.group_by(member_key).order_by(member_key).limit(limit).all()]
+    owners = owners_q.group_by(owner_key).order_by(owner_key).limit(limit + len(members)).all()
+
+    names = {email.lower(): name for email, name in owners if name}
+    member_keys = [e.lower() for e in members]
+    missing = [k for k in member_keys if k not in names]
+    if missing:
+        # Names of members whose own rows didn't match the query (or the cap)
+        for key, name in (
+            db.query(owner_key, func.max(owner_name))
+            .filter(active_owner, owner_key.in_(missing))
+            .group_by(owner_key)
+            .all()
+        ):
+            if name:
+                names[key] = name
+
+    found: list[dict] = []
+    seen: set[str] = set()
+    for email in [*members, *(email for email, _ in owners)]:
+        key = email.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append({'email': email, 'display_name': names.get(key) or email})
+        if len(found) >= limit:
+            break
+    return found
+
+
 def metadata_generation_run_domain_ids(db: Session, run_id: str) -> list[str]:
     """The domains of a Generation Run: the distinct domains of its selected assets.
 

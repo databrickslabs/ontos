@@ -349,7 +349,7 @@ class TestResolveToolCaller:
     def test_levels_come_from_the_shared_resolver(self, monkeypatch):
         seen = {}
 
-        async def _resolve(email, groups, request):
+        async def _resolve(email, groups, request, user_username=None):
             seen.update(email=email, groups=groups)
             return {'teams': RW}
 
@@ -434,7 +434,7 @@ TOKEN = {'x-forwarded-access-token': 'user-token'}
 def obo(monkeypatch):
     monkeypatch.setattr(mcp_routes, 'get_obo_workspace_client', lambda *a, **k: object())
 
-    async def _levels(email, groups, request):
+    async def _levels(email, groups, request, user_username=None):
         return {'data-domains': RW}
 
     monkeypatch.setattr(tool_caller, 'resolve_effective_permissions', _levels)

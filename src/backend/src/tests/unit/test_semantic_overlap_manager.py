@@ -394,6 +394,35 @@ class TestVisibility:
 
         assert 'gross_amount' not in text and 'customer_id' not in text
 
+    def test_paging_keeps_the_order_verdict_score_then_ids(self, db_session, views, manager):
+        from src.controller.metric_view_consistency_manager import _VERDICT_ORDER
+
+        manager.run_detection()
+        rows = db_session.query(SemanticOverlapCandidateDb).all()
+        template = rows[0]
+        verdicts = ['variant', 'conflict', 'near_duplicate', 'duplicate', 'link_conflict']
+        scores = [None, 0.5, 0.5, 0.9, 0.0]
+        for i in range(12):
+            db_session.add(SemanticOverlapCandidateDb(
+                kind=template.kind, subject_a_type='uc_column', subject_b_type='uc_column',
+                subject_a_id=f'main.x.v{i % 3}.m', subject_b_id=f'main.x.w{i}.m',
+                verdict=verdicts[i % 5], score=scores[(i * 2) % 5], signals={},
+                status='pending'))
+        db_session.flush()
+        everything = db_session.query(SemanticOverlapCandidateDb).filter_by(
+            status='pending').all()
+        expected = [str(r.id) for r in sorted(everything, key=lambda r: (
+            _VERDICT_ORDER.get(r.verdict, 99), -(r.score or 0), r.subject_a_id, r.subject_b_id))]
+
+        seen = []
+        for offset in range(0, len(expected), 5):
+            page = manager.list_candidates(_everyone, status='pending', limit=5, offset=offset)
+            assert page.total == len(expected)
+            seen += [c.id for c in page.items]
+
+        assert seen == expected
+        assert any(r.score is None for r in everything)
+
     def test_filters_and_paging(self, db_session, views, manager):
         manager.run_detection()
         total = manager.list_candidates(_everyone).total

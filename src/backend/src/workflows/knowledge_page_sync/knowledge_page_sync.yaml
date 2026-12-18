@@ -1,0 +1,59 @@
+# On demand only. Durable manager owns retries, locks and checkpoint commits.
+name: Knowledge Page Sync
+description: Execute a confirmed durable Knowledge publication by ID
+format: MULTI_TASK
+deploy_backend_source: true
+environments:
+- environment_key: knowledge-page-sync-env
+  spec:
+    dependencies:
+    - databricks-sdk>=0.81.0
+    - databricks-sql-connector
+    - alembic
+    - fastapi
+    - gitpython
+    - pydantic[email]
+    - pydantic-settings
+    - pyyaml
+    - sqlalchemy
+    - psycopg2-binary
+tasks:
+- task_key: knowledge_page_sync
+  spark_python_task:
+    python_file: knowledge_page_sync.py
+    parameters:
+    - --publication_id
+    - '{{job.parameters.publication_id}}'
+    - --backend_source_path
+    - '{{job.parameters.backend_source_path}}'
+    - --lakebase_instance_name
+    - '{{job.parameters.lakebase_instance_name}}'
+    - --postgres_host
+    - '{{job.parameters.postgres_host}}'
+    - --postgres_db
+    - '{{job.parameters.postgres_db}}'
+    - --postgres_port
+    - '{{job.parameters.postgres_port}}'
+    - --postgres_schema
+    - '{{job.parameters.postgres_schema}}'
+    - --product_name
+    - '{{job.parameters.product_name}}'
+    - --product_version
+    - '{{job.parameters.product_version}}'
+  environment_key: knowledge-page-sync-env
+  max_retries: 0
+parameters:
+  publication_id: ''
+  backend_source_path: ''
+  lakebase_instance_name: ''
+  postgres_host: ''
+  postgres_db: ''
+  postgres_port: '5432'
+  postgres_schema: public
+  product_name: ontos
+  product_version: 0.0.0
+timeout_seconds: 900
+max_concurrent_runs: 1
+tags:
+  owner: ontos
+  workflow_type: knowledge_publication

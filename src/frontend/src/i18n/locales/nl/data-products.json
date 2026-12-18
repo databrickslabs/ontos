@@ -379,7 +379,8 @@
     },
     "contractDangling": "Contract bestaat niet meer",
     "errors": {
-      "complianceIncomplete": "Publiceren niet mogelijk: verplichte compliancevelden ontbreken: {{missing}}."
+      "complianceIncomplete": "Publiceren niet mogelijk: verplichte compliancevelden ontbreken: {{missing}}.",
+      "complianceIncompleteReactivate": "Het product kan niet opnieuw worden geactiveerd: verplichte compliancevelden ontbreken: {{missing}}."
     }
   },
   "form": {

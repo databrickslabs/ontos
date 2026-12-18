@@ -379,7 +379,8 @@
     },
     "contractDangling": "El contrato ya no existe",
     "errors": {
-      "complianceIncomplete": "No se puede publicar: faltan campos de cumplimiento obligatorios: {{missing}}."
+      "complianceIncomplete": "No se puede publicar: faltan campos de cumplimiento obligatorios: {{missing}}.",
+      "complianceIncompleteReactivate": "No se puede reactivar el producto: faltan campos de cumplimiento obligatorios: {{missing}}."
     }
   },
   "form": {

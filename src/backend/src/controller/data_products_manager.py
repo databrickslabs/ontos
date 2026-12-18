@@ -1424,7 +1424,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     .category(new_status_lower) == 'active'):
                 raise_if_incomplete(compliance_templates_manager.check_completeness(
                     self._db, entity_type="data_product", entity_id=product_id
-                ))
+                ), action="reactivate")
 
             # Run before_status_change workflows (gating)
             # (a gate that errors refuses the transition when it is fail_closed, #1103);

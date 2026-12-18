@@ -7,11 +7,11 @@ import { describe, it, expect, afterEach } from 'vitest';
 import i18n from '@/i18n/config';
 import { apiErrorOf, statusChangeErrorText } from './status-change-error';
 
-const refused = (missing: string) => apiErrorOf({
+const refused = (missing: string, action = 'reactivate') => apiErrorOf({
   detail: {
     code: 'compliance_incomplete',
-    message: 'Cannot publish: required compliance fields are incomplete.',
-    params: { missing },
+    message: 'Cannot reactivate the product: required compliance fields are incomplete.',
+    params: { missing, action },
   },
 }, 'Status change failed');
 
@@ -20,9 +20,15 @@ describe('statusChangeErrorText for compliance_incomplete', () => {
     await i18n.changeLanguage('en');
   });
 
-  it('names the missing compliance fields', () => {
+  it('names the missing compliance fields of a re-activation', () => {
     expect(statusChangeErrorText(refused('Retention period, Owner'), i18n.t, 'data-products')).toBe(
-      'Cannot publish: required compliance fields are missing: Retention period, Owner.',
+      'Cannot reactivate the product: required compliance fields are missing: Retention period, Owner.',
+    );
+  });
+
+  it('says publish for a publish refusal', () => {
+    expect(statusChangeErrorText(refused('Owner', 'publish'), i18n.t, 'data-products')).toBe(
+      'Cannot publish: required compliance fields are missing: Owner.',
     );
   });
 
@@ -30,6 +36,6 @@ describe('statusChangeErrorText for compliance_incomplete', () => {
     await i18n.changeLanguage('de');
     const text = statusChangeErrorText(refused('Retention period'), i18n.t, 'data-products');
     expect(text).toContain('Retention period');
-    expect(text).not.toContain('Cannot publish');
+    expect(text).toBe('Das Produkt kann nicht reaktiviert werden: Pflichtfelder der Compliance fehlen: Retention period.');
   });
 });

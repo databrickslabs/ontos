@@ -3065,6 +3065,10 @@ async def handle_status_change_response(
         )
         return result
         
+    except ComplianceIncompleteError as e:
+        # An approved re-activation of a published product: refused like a publish (409, coded)
+        logger.info("Refused status change decision for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except CodedValueError as e:
         # The app's own refusal (e.g. the requested replacement is gone): its
         # code, never the 404 of a missing product

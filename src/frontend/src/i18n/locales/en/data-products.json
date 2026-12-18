@@ -379,7 +379,8 @@
     },
     "contractDangling": "Contract no longer exists",
     "errors": {
-      "complianceIncomplete": "Cannot publish: required compliance fields are missing: {{missing}}."
+      "complianceIncomplete": "Cannot publish: required compliance fields are missing: {{missing}}.",
+      "complianceIncompleteReactivate": "Cannot reactivate the product: required compliance fields are missing: {{missing}}."
     }
   },
   "form": {

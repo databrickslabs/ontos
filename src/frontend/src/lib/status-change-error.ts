@@ -106,7 +106,8 @@ export function statusChangeErrorText(
   // Mandatory compliance fields missing: a publish, or re-activating a product that is
   // still published (#731)
   if (response.errorCode === 'compliance_incomplete') {
-    return t('data-products:details.errors.complianceIncomplete', {
+    const key = params?.action === 'reactivate' ? 'complianceIncompleteReactivate' : 'complianceIncomplete';
+    return t(`data-products:details.errors.${key}`, {
       missing: String(params?.missing ?? ''),
       defaultValue: error,
     });

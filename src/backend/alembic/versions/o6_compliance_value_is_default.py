@@ -8,7 +8,7 @@ them: reconcile sets it, a user's write clears it, and only rows without it lock
 
 Rows stored before this revision keep false (counted as a user's value, as before): which
 of them were defaults isn't recorded. Idempotent: a schema built by create_all already has
-the column.
+the column. Offline (--sql) it emits the ADD COLUMN unconditionally.
 
 Revision ID: o6_compliance_value_is_default
 Revises: o5_compliance_values_grant
@@ -36,13 +36,21 @@ def _has_column(bind) -> bool:
     return any(c["name"] == _COLUMN for c in inspector.get_columns(_TABLE))
 
 
+def _column() -> sa.Column:
+    return sa.Column(_COLUMN, sa.Boolean(), nullable=False, server_default=sa.false())
+
+
 def upgrade() -> None:
+    if op.get_context().as_sql:
+        # Offline (`alembic upgrade --sql`) can't inspect: the script assumes o4's table
+        op.add_column(_TABLE, _column())
+        return
     bind = op.get_bind()
     if not sa.inspect(bind).has_table(_TABLE) or _has_column(bind):
         return
-    op.add_column(_TABLE, sa.Column(_COLUMN, sa.Boolean(), nullable=False, server_default=sa.false()))
+    op.add_column(_TABLE, _column())
 
 
 def downgrade() -> None:
-    if _has_column(op.get_bind()):
+    if op.get_context().as_sql or _has_column(op.get_bind()):
         op.drop_column(_TABLE, _COLUMN)

@@ -379,7 +379,8 @@
     },
     "contractDangling": "Vertrag existiert nicht mehr",
     "errors": {
-      "complianceIncomplete": "Veröffentlichung nicht möglich: Pflichtfelder der Compliance fehlen: {{missing}}."
+      "complianceIncomplete": "Veröffentlichung nicht möglich: Pflichtfelder der Compliance fehlen: {{missing}}.",
+      "complianceIncompleteReactivate": "Das Produkt kann nicht reaktiviert werden: Pflichtfelder der Compliance fehlen: {{missing}}."
     }
   },
   "form": {

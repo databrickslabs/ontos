@@ -193,6 +193,18 @@ def test_a_row_holding_the_feature_below_the_grant_is_an_admins_change(role):
 
 
 @pytest.mark.parametrize('role', ROLES)
+@pytest.mark.parametrize('value', ['None', None, 'Bogus', ['Read-only']])
+def test_a_row_holding_the_feature_at_none_or_a_non_level_is_not_granted(role, value, caplog):
+    # Only a row without the key is the seed's; any value it holds was written by someone
+    row = {**_yaml_seeded_row(role), _FEATURE: value}
+    assert not _migration().matches_seeded_definition(role, row)
+    with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+        stored = _run_upgrade({'r': (role, row)})
+    assert json.loads(stored['r']) == row
+    assert 'differs from its seeded definition' in caplog.text
+
+
+@pytest.mark.parametrize('role', ROLES)
 def test_a_row_at_or_above_the_grant_has_it(role):
     mig = _migration()
     for level in ('Read/Write', 'Admin'):

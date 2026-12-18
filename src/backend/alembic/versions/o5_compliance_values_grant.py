@@ -27,7 +27,8 @@ and a row missing a _CORE_FEATURES entry is never taken as seeded. ARF's
 ak4_authority_resolution_grants isn't merged yet and may run before or after this one, so
 authority-resolution is accepted at the level it gives the role or at 'None'
 (_OWNED_ELSEWHERE). A row that already has compliance-template-values at the granted level
-or above is left alone; one that holds it lower was set there by an admin and is skipped.
+or above is left alone; one that holds it at anything lower (even 'None' or a value that
+isn't a level) had it written by an admin and is skipped.
 
 Downgrade is a no-op: a grant made here is indistinguishable from an admin's later one.
 
@@ -162,9 +163,10 @@ def _level_matches(feature: str, level: object, seeded: str) -> bool:
 
 def _levels_equal(role: str, row: Dict[str, object], seed: Dict[str, str]) -> bool:
     # Every feature the row holds must match (a feature the seed doesn't name is 'None'),
-    # except the keys other migrations own. compliance-template-values isn't in the seed,
-    # so a row holding it at a level below the grant was set there by an admin.
-    return all(
+    # except the keys other migrations own. compliance-template-values isn't in the seed:
+    # a row holding it at all, even at 'None', had it written by someone (an admin), so
+    # it never matches.
+    return GRANT_FEATURE not in row and all(
         _level_matches(feature, level, seed.get(feature, 'None')) or _owned_elsewhere(role, feature, level)
         for feature, level in row.items()
     )

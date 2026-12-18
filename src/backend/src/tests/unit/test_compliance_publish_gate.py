@@ -287,5 +287,15 @@ class TestRaiseIfIncomplete:
         with pytest.raises(ComplianceIncompleteError) as exc_info:
             raise_if_incomplete(result)
         assert exc_info.value.code == "compliance_incomplete"
-        assert exc_info.value.params == {"missing": "Data Owner, Retention Policy"}
+        assert exc_info.value.params == {"missing": "Data Owner, Retention Policy", "action": "publish"}
         assert isinstance(exc_info.value, ValueError)
+
+
+def test_a_reactivation_refusal_says_so():
+    from src.controller.compliance_templates_manager import ComplianceIncompleteError, raise_if_incomplete
+
+    result = CompletenessResult(passed=False, missing=["Retention period"], messages=["x"])
+    with pytest.raises(ComplianceIncompleteError) as exc_info:
+        raise_if_incomplete(result, action="reactivate")
+    assert str(exc_info.value).startswith("Cannot reactivate the product:")
+    assert exc_info.value.params == {"missing": "Retention period", "action": "reactivate"}

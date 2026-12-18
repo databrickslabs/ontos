@@ -58,7 +58,33 @@ def test_reactivating_a_published_product_with_missing_fields_is_refused(client,
     detail = res.json()['detail']
     assert detail['code'] == 'compliance_incomplete'
     assert 'Retention period' in detail['params']['missing']
+    assert detail['params']['action'] == 'reactivate'
+    assert detail['message'].startswith('Cannot reactivate the product:')
     assert _status(db_session, product_id) == 'deprecated'
+
+
+def test_an_approved_reactivation_is_refused_with_409(client, db_session, monkeypatch):
+    # handle-status-change applies an approved request through transition_status
+    from src.controller.compliance_templates_manager import ComplianceIncompleteError
+    from src.controller.data_products_manager import DataProductsManager
+
+    product_id = _product(db_session, 'deprecated', 'organization')
+
+    def refuse(self, *args, **kwargs):
+        raise ComplianceIncompleteError('Cannot reactivate the product: x', missing='Retention period',
+                                        action='reactivate')
+
+    from src.controller import certified_deprecation_guard as guard
+
+    # A pending, decidable request (the decision rules have their own tests)
+    monkeypatch.setattr(guard, 'handle_decision_refusal', lambda *a, **k: None)
+    monkeypatch.setattr(guard, 'pending_request', lambda *a, **k: None)
+    monkeypatch.setattr(DataProductsManager, 'handle_status_change_response', refuse)
+    res = client.post(f'/api/data-products/{product_id}/handle-status-change',
+                      json={'decision': 'approve', 'target_status': 'active'})
+
+    assert res.status_code == 409, res.text
+    assert res.json()['detail']['code'] == 'compliance_incomplete'
 
 
 def test_reactivating_a_published_product_with_the_fields_filled_succeeds(client, db_session, mandatory_template):

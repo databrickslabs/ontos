@@ -49,3 +49,15 @@ def test_without_the_table_nothing_happens():
         _run(conn)
         _run(conn, "downgrade")
         assert inspect(conn).get_table_names() == []
+
+
+def test_offline_sql_emits_the_add_and_drop_column():
+    import io
+    buf = io.StringIO()
+    ctx = MigrationContext.configure(dialect_name="postgresql", opts={"as_sql": True, "output_buffer": buf})
+    with Operations.context(ctx):
+        _migration().upgrade()
+        _migration().downgrade()
+    sql = buf.getvalue()
+    assert "ALTER TABLE compliance_template_values ADD COLUMN is_default BOOLEAN DEFAULT false NOT NULL" in sql
+    assert "ALTER TABLE compliance_template_values DROP COLUMN is_default" in sql

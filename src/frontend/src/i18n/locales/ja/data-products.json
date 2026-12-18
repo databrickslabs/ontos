@@ -379,7 +379,8 @@
     },
     "contractDangling": "契約はもう存在しません",
     "errors": {
-      "complianceIncomplete": "公開できません: 必須のコンプライアンス項目が不足しています: {{missing}}。"
+      "complianceIncomplete": "公開できません: 必須のコンプライアンス項目が不足しています: {{missing}}。",
+      "complianceIncompleteReactivate": "製品を再有効化できません: 必須のコンプライアンス項目が不足しています: {{missing}}。"
     }
   },
   "form": {

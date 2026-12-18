@@ -1150,6 +1150,10 @@ async def update_search_config(
                 "secondary_sort": config_update.ranking.secondary_sort.value,
                 "tertiary_sort": config_update.ranking.tertiary_sort.value,
             }
+
+        if config_update.hybrid is not None:
+            # Only the fields the request set, so a partial update keeps the rest.
+            updates["hybrid"] = config_update.hybrid.model_dump(mode="json", exclude_unset=True)
         
         # Apply updates
         updated_config = loader.update(updates)

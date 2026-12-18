@@ -47,8 +47,13 @@ def _env(url):
 @pytest.fixture(autouse=True)
 def _job_uses_the_test_lock_key(monkeypatch, search_lock_keys):
     """The job loads its own copy of the key; it shares the app's per-test key
-    (conftest), as it shares 866002 in production."""
+    (conftest), as it shares (866002, hashtext(schema)) in production."""
     monkeypatch.setattr(job, "SEARCH_INDEX_LOCK_KEY", search_lock_keys["index"])
+
+
+def _lock(schema):
+    """Bind parameters of the job's index lock on ``schema``."""
+    return {"k": job.SEARCH_INDEX_LOCK_KEY, "s": schema}
 
 
 @pytest.fixture()
@@ -80,20 +85,20 @@ def test_a_run_skips_while_another_index_maintenance_run_holds_the_lock(pg):
     schema, engine = pg
     with engine.connect() as holder:
         holder = holder.execution_options(isolation_level="AUTOCOMMIT")
-        assert holder.execute(text("SELECT pg_try_advisory_lock(:k)"),
-                              {"k": job.SEARCH_INDEX_LOCK_KEY}).scalar()
+        assert holder.execute(text("SELECT pg_try_advisory_lock(:k, hashtext(:s))"),
+                              _lock(schema)).scalar()
         try:
             summary = job.run_reindex(engine, schema, reindex_all=True)
             assert summary["status"] == "skipped" and summary["failed"] == []
         finally:
-            holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": job.SEARCH_INDEX_LOCK_KEY})
+            holder.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), _lock(schema))
     # Released: the next run does the work and releases the lock again.
     summary = job.run_reindex(engine, schema)
     assert summary["engine"] == "pg" and "status" not in summary
     with engine.connect() as probe:
-        assert probe.execute(text("SELECT pg_try_advisory_lock(:k)"),
-                             {"k": job.SEARCH_INDEX_LOCK_KEY}).scalar()
-        probe.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": job.SEARCH_INDEX_LOCK_KEY})
+        assert probe.execute(text("SELECT pg_try_advisory_lock(:k, hashtext(:s))"),
+                             _lock(schema)).scalar()
+        probe.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), _lock(schema))
         probe.commit()
 
 
@@ -201,7 +206,7 @@ def test_a_failing_lock_timeout_setting_still_releases_the_lock(pg, monkeypatch)
     with pytest.raises(Exception):
         job.run_reindex(engine, schema)
     with engine.connect() as probe:
-        assert probe.execute(text("SELECT pg_try_advisory_lock(:k)"),
-                             {"k": job.SEARCH_INDEX_LOCK_KEY}).scalar()
-        probe.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": job.SEARCH_INDEX_LOCK_KEY})
+        assert probe.execute(text("SELECT pg_try_advisory_lock(:k, hashtext(:s))"),
+                             _lock(schema)).scalar()
+        probe.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), _lock(schema))
         probe.commit()

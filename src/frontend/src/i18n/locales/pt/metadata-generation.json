@@ -1,0 +1,121 @@
+{
+  "title": "Geração de metadados",
+  "subtitle": "Gere descrições de tabelas e colunas para o Unity Catalog com o dbxmetagen, revise-as e aplique-as.",
+  "actions": {
+    "newRun": "Nova execução",
+    "cancelRun": "Cancelar execução",
+    "deleteRun": "Excluir execução"
+  },
+  "list": {
+    "empty": "Nenhuma execução de geração ainda. Inicie uma para gerar descrições.",
+    "selectionMore": "{{first}} e mais {{count}}",
+    "columns": {
+      "selection": "Seleção",
+      "status": "Status",
+      "suggestions": "Sugestões",
+      "startedBy": "Iniciada por",
+      "created": "Criada"
+    },
+    "jobNotInstalled": "O job em segundo plano de Geração de metadados não está ativado. Peça a um administrador para ativá-lo em Configurações > Jobs."
+  },
+  "newRun": {
+    "title": "Nova execução de geração",
+    "description": "Escolha catálogos, esquemas, tabelas ou visões. Um catálogo ou esquema inclui todas as suas tabelas.",
+    "selectObjects": "Objetos a descrever",
+    "catalogLoadFailed": "Falha ao carregar os catálogos",
+    "removeSelection": "Remover {{fqn}}",
+    "commentStyle": "Estilo da descrição",
+    "model": "Endpoint de serving",
+    "modelPlaceholder": "Endpoint padrão",
+    "regenerateExisting": "Gerar novamente as descrições existentes",
+    "regenerateExistingHint": "Por padrão, apenas objetos sem descrição recebem sugestões.",
+    "selectionRequired": "Selecione pelo menos um objeto.",
+    "startFailed": "Falha ao iniciar a execução de geração",
+    "start": "Iniciar execução"
+  },
+  "selectionType": {
+    "catalog": "Catálogo",
+    "schema": "Esquema",
+    "table": "Tabela"
+  },
+  "commentStyle": {
+    "concise": "Conciso",
+    "standard": "Padrão",
+    "detailed": "Detalhado"
+  },
+  "runStatus": {
+    "pending": "Pendente",
+    "running": "Em execução",
+    "ingesting": "Carregando resultados",
+    "completed": "Concluída",
+    "failed": "Com falha",
+    "cancelled": "Cancelada"
+  },
+  "suggestionStatus": {
+    "pending": "Pendente",
+    "accepted": "Aceita",
+    "rejected": "Rejeitada",
+    "applied": "Aplicada",
+    "conflict": "Conflito",
+    "not_applicable": "Não aplicável",
+    "superseded": "Substituída"
+  },
+  "objectType": {
+    "table": "Descrição da tabela",
+    "view": "Descrição da visão",
+    "column": "Descrição da coluna"
+  },
+  "detail": {
+    "runTitle": "Execução {{id}}",
+    "startedBy": "Iniciada por {{user}}",
+    "selection": "Seleção",
+    "options": "Opções",
+    "regenerateExisting": "gerando novamente as existentes",
+    "suggestionsTitle": "Sugestões de descrição",
+    "statusFilter": "Filtrar por status",
+    "allStatuses": "Todos os status",
+    "noSuggestions": "Nenhuma sugestão.",
+    "suggestionsLoadFailed": "Falha ao carregar as sugestões",
+    "current": "Atual",
+    "proposed": "Proposta",
+    "noDescription": "Sem descrição"
+  },
+  "confirm": {
+    "cancel": "Cancelar esta execução de geração?",
+    "delete": "Excluir esta execução de geração e suas sugestões?"
+  },
+  "toast": {
+    "cancelFailed": "Falha ao cancelar a execução",
+    "deleteFailed": "Falha ao excluir a execução",
+    "deleted": "Execução de geração excluída"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "Você já tem uma execução de geração em andamento. Aguarde até que termine ou cancele-a.",
+    "metadata_generation_invalid_selection": "'{{fqn}}' não é um nome válido de catálogo, esquema ou tabela.",
+    "metadata_generation_llm_disabled": "Os recursos de LLM estão desativados, então nenhuma descrição pode ser gerada. Peça a um administrador para ativá-los.",
+    "metadata_generation_jobs_unavailable": "Os jobs em segundo plano não estão disponíveis: o aplicativo não tem conexão com o workspace.",
+    "metadata_generation_job_not_enabled": "O job em segundo plano de Geração de metadados não está ativado. Peça a um administrador para ativá-lo em Configurações > Jobs.",
+    "metadata_generation_overlapping_run": "Outra execução de geração já está descrevendo alguns dos objetos em {{fqn}}. Aguarde até que termine ou escolha outros objetos.",
+    "metadata_generation_overlapping_own_run": "Sua execução de geração sobre {{fqn}} já está descrevendo alguns desses objetos. Aguarde até que termine ou cancele-a.",
+    "metadata_generation_object_not_accessible": "Você não pode ler {{fqn}} no Unity Catalog, ou ele não existe.",
+    "metadata_generation_no_readable_tables": "A seleção não contém nenhuma tabela que você possa ler no Unity Catalog.",
+    "metadata_generation_run_finished": "A execução já terminou.",
+    "metadata_generation_run_ingesting": "O job terminou e seus resultados estão sendo carregados, então a execução não pode mais ser cancelada.",
+    "metadata_generation_run_active": "Cancele a execução antes de excluí-la.",
+    "metadata_generation_run_in_review": "A execução tem sugestões em uma revisão aberta, então não pode ser excluída.",
+    "metadata_generation_too_many_tables": "A seleção abrange mais de {{limit}} tabelas. Escolha menos esquemas ou tabelas.",
+    "metadata_generation_selection_too_large": "A seleção indica tabelas demais para uma execução. Escolha menos esquemas ou tabelas."
+  },
+  "runErrors": {
+    "job_launch_failed": "Não foi possível iniciar o job em segundo plano.",
+    "job_never_started": "O job em segundo plano nunca foi iniciado.",
+    "job_status_unavailable": "O status do job em segundo plano não está disponível.",
+    "job_ended": "O job em segundo plano terminou com {{state}}.",
+    "results_unreadable": "Não foi possível ler as descrições geradas."
+  },
+  "progress": {
+    "generating": "Gerando descrições",
+    "loading": "Carregando as descrições geradas",
+    "retrying_load": "Tentando novamente carregar as descrições geradas"
+  }
+}

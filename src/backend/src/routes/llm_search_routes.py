@@ -46,7 +46,7 @@ def _debug_allowed(request: Request, user: UserInfo) -> bool:
         auth_manager = getattr(request.app.state, "authorization_manager", None)
         if auth_manager is None:
             return False
-        return bool(auth_manager.is_user_ontos_admin(user.groups or [], user.email))
+        return bool(auth_manager.is_user_ontos_admin(user.groups or [], user.email, user.username))
     except Exception:
         logger.warning("Could not check whether the caller may see chat debug info.", exc_info=True)
         return False
@@ -99,7 +99,7 @@ def _derive_effective_role_label(request: Request, user: UserInfo) -> Optional[s
 
         matched: List[str] = []
         for role in all_roles:
-            if role_matches(role, user_groups_lower, user_email_norm):
+            if role_matches(role, user_groups_lower, user_email_norm, user.username):
                 matched.append(role.name)
 
         if not matched:

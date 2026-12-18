@@ -443,6 +443,7 @@
       "own_access_request_approval": "Sie können nicht über Ihre eigene Zugriffsanfrage entscheiden.",
       "own_owner_approval": "Diese Genehmigung ist Sache der Eigentümer; Sie können Ihre eigene Anfrage nicht genehmigen.",
       "own_change_request_approval": "Sie können Ihre eigene Änderungsanfrage nicht genehmigen.",
+      "own_review_approval": "Sie können Ihre eigene Prüfungsanfrage nicht genehmigen.",
       "approval_already_decided": "Sie haben über diese Genehmigung bereits entschieden.",
       "approval_not_an_approver": "Nur die Genehmigenden dieses Schritts können darüber entscheiden.",
       "approval_no_longer_pending": "Über diese Genehmigung wurde bereits entschieden."

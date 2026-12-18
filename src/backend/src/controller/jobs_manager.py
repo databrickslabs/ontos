@@ -1,6 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Callable, Dict, List, Optional, Any
 import json
 import configparser
 import time
@@ -265,6 +265,14 @@ def _llm_job_parameters(settings: Any) -> Dict[str, str]:
         'llm_check_max_calls_per_run': '' if budget is None else str(budget),
     }
 
+# Life-cycle states after which a job run will not change any more
+_FINAL_LIFE_CYCLE_STATES = {
+    RunLifeCycleState.TERMINATED,
+    RunLifeCycleState.SKIPPED,
+    RunLifeCycleState.INTERNAL_ERROR,
+}
+
+
 class JobsManager(ThreadBoundDb):
     def __init__(self, db: Session, ws_client: WorkspaceClient, *, workflows_root: Optional[Path] = None, notifications_manager=None, settings=None, workspace_deployer=None):
         self._db = db
@@ -282,6 +290,43 @@ class JobsManager(ThreadBoundDb):
         # workflow-free deployment lets Lakebase idle down); True = at least one.
         # Authoritative because JobsManager is a single app-state singleton.
         self._has_installations: Optional[bool] = None
+        # Per-workflow callbacks invoked by the poller when a run terminates:
+        # handler(db, run_id, result_state). Lets features that track their
+        # own run records (e.g. Metadata Generation) finish runs nobody watches.
+        self._run_terminated_handlers: Dict[str, Callable[[Session, int, Optional[str]], None]] = {}
+        # Callbacks run once per polling cycle that saw installed workflows:
+        # handler(db). For features that retry their own unfinished work.
+        self._poll_cycle_handlers: List[Callable[[Session], None]] = []
+
+    def register_run_terminated_handler(
+        self, workflow_id: str, handler: Callable[[Session, int, Optional[str]], None]
+    ) -> None:
+        """Register a callback for terminated runs of ``workflow_id``."""
+        self._run_terminated_handlers[workflow_id] = handler
+
+    def register_poll_cycle_handler(self, handler: Callable[[Session], None]) -> None:
+        """Register a callback invoked on every polling cycle."""
+        self._poll_cycle_handlers.append(handler)
+
+    def _run_poll_cycle_handlers(self, db: Session) -> None:
+        for handler in self._poll_cycle_handlers:
+            try:
+                handler(db)
+            except Exception as e:
+                logger.error("Poll-cycle handler %r failed: %s", handler, e, exc_info=True)
+                db.rollback()
+
+    def _notify_run_terminated(self, workflow_id: str, run_id: int, result_state: Optional[str], db: Session) -> None:
+        handler = self._run_terminated_handlers.get(workflow_id)
+        if handler is None:
+            return
+        try:
+            handler(db, run_id, result_state)
+        except Exception as e:
+            logger.error(
+                "Run-terminated handler for workflow '%s' failed on run %s: %s", workflow_id, run_id, e, exc_info=True,
+            )
+            db.rollback()
 
     def list_available_workflows(self) -> List[Dict[str, str]]:
         root = self._workflows_root
@@ -430,6 +475,10 @@ class JobsManager(ThreadBoundDb):
         if 'max_concurrent_runs' in wf_def:
             job_settings_kwargs['max_concurrent_runs'] = int(wf_def['max_concurrent_runs'])
 
+        queue = self._queue_settings(wf_def)
+        if queue is not None:
+            job_settings_kwargs['queue'] = queue
+
         if 'email_notifications' in wf_def:
             email_config = wf_def['email_notifications']
             if isinstance(email_config, dict):
@@ -486,6 +535,15 @@ class JobsManager(ThreadBoundDb):
         self._notifications_manager.handle_actionable_notification(
             self._db, 'handle_job_enable_request', {'workflow_id': workflow_id},
         )
+
+    @staticmethod
+    def _queue_settings(wf_def: Dict[str, Any]) -> Optional[jobs.QueueSettings]:
+        """The YAML's ``queue: {enabled: ...}``: queued runs past ``max_concurrent_runs``
+        wait instead of being SKIPPED."""
+        queue = wf_def.get('queue')
+        if not isinstance(queue, dict) or 'enabled' not in queue:
+            return None
+        return jobs.QueueSettings(enabled=bool(queue['enabled']))
 
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
         run_as = self._run_as()  # before any job call
@@ -548,6 +606,10 @@ class JobsManager(ThreadBoundDb):
         
         if 'max_concurrent_runs' in wf_def:
             job_settings.max_concurrent_runs = int(wf_def['max_concurrent_runs'])
+
+        queue = self._queue_settings(wf_def)
+        if queue is not None:
+            job_settings.queue = queue
         
         if 'email_notifications' in wf_def:
             email_config = wf_def['email_notifications']
@@ -689,25 +751,30 @@ class JobsManager(ThreadBoundDb):
         
         run = self._client.jobs.run_now(**run_now_kwargs)
         run_id = int(run.run_id)
-        
+
         if self._notifications_manager:
-            # Get job name if not provided
-            if not job_name:
-                job = self._client.jobs.get(job_id=job_id)
-                job_name = job.settings.name if job.settings else f"Job {job_id}"
-            
-            # Create progress notification for admin users
-            notification_id = self._create_job_progress_notification(job_name, run_id)
-            self._running_jobs[run_id] = notification_id
-            
-            # Start monitoring thread
-            monitor_thread = threading.Thread(
-                target=self._monitor_job_progress,
-                args=(run_id, job_name, notification_id),
-                daemon=True
-            )
-            monitor_thread.start()
-        
+            # The job runs now: a failing progress notification must not hide its run id
+            # from the caller, which would leave the run untracked
+            try:
+                # Get job name if not provided
+                if not job_name:
+                    job = self._client.jobs.get(job_id=job_id)
+                    job_name = job.settings.name if job.settings else f"Job {job_id}"
+
+                # Create progress notification for admin users
+                notification_id = self._create_job_progress_notification(job_name, run_id)
+                self._running_jobs[run_id] = notification_id
+
+                # Start monitoring thread
+                monitor_thread = threading.Thread(
+                    target=self._monitor_job_progress,
+                    args=(run_id, job_name, notification_id),
+                    daemon=True
+                )
+                monitor_thread.start()
+            except Exception as e:
+                logger.warning("Job %s run %s started, but its progress notification failed: %s", job_id, run_id, e)
+
         return run_id
 
     def find_job_by_name(self, job_name: str) -> Optional[jobs.Job]:
@@ -1774,6 +1841,9 @@ class JobsManager(ThreadBoundDb):
             # Tracks whether this cycle observed anything worth polling promptly
             # for: an active (non-terminal) run, or a persisted state change.
             saw_activity = False
+            # (workflow_id, run_id, state) of runs that ended this cycle; handed
+            # to run-terminated handlers once the cycle's updates are committed
+            terminated_runs: List[tuple] = []
 
             # Create a new database session for this polling iteration
             db = next(get_db())
@@ -1862,6 +1932,15 @@ class JobsManager(ThreadBoundDb):
                                 run_data=run_data
                             )
 
+                            if (run.state.life_cycle_state in _FINAL_LIFE_CYCLE_STATES and
+                                    not job_run.notified_at):
+                                terminated_runs.append((
+                                    installation.workflow_id,
+                                    run.run_id,
+                                    # SKIPPED / INTERNAL_ERROR runs have no result state
+                                    (run.state.result_state or run.state.life_cycle_state).value,
+                                ))
+
                             # Create notification if job terminated unsuccessfully (failed, canceled, timed out, etc.)
                             if (run.state.life_cycle_state == RunLifeCycleState.TERMINATED and
                                 run.state.result_state != RunResultState.SUCCESS):
@@ -1905,6 +1984,13 @@ class JobsManager(ThreadBoundDb):
                                 else:
                                     logger.debug(f"Already notified about success of run {run.run_id}, skipping")
 
+                            # SKIPPED / INTERNAL_ERROR: no notification of their own. Mark them
+                            # once, as the TERMINATED branches do, so the run-terminated
+                            # handlers get each such run once instead of on every poll.
+                            elif (run.state.life_cycle_state in _FINAL_LIFE_CYCLE_STATES and
+                                  not job_run.notified_at):
+                                workflow_job_run_repo.mark_as_notified(db, run_id=run.run_id)
+
                         # Update last polled timestamp on installation (use latest run if available)
                         latest_run = next(iter(runs), None)
                         if latest_run and latest_run.state:
@@ -1937,6 +2023,23 @@ class JobsManager(ThreadBoundDb):
             finally:
                 # Always close the session
                 db.close()
+
+            # Feature handlers run after the cycle's own updates are committed,
+            # on a separate session, so their commits or rollbacks can't touch them
+            has_run_handlers = terminated_runs and self._run_terminated_handlers
+            if has_run_handlers or (self._poll_cycle_handlers and self._has_installations):
+                try:
+                    handler_db = next(get_db())
+                    try:
+                        for workflow_id, run_id, state in terminated_runs:
+                            self._notify_run_terminated(workflow_id, run_id, state, handler_db)
+                        if self._has_installations:
+                            self._run_poll_cycle_handlers(handler_db)
+                    finally:
+                        handler_db.close()
+                except Exception as e:
+                    # Never let a handler (or opening its session) end the polling thread
+                    logger.error("Error running job handlers: %s", e, exc_info=True)
 
             # Adaptive interval: reset to base when there's live activity to
             # track, otherwise ease off toward the cap so a quiet system stops

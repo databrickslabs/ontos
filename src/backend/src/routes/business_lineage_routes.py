@@ -41,6 +41,7 @@ async def contracts_feature_admin(request: Request, current_user: CurrentUserDep
             user_groups=list(getattr(current_user, "groups", None) or []),
             feature_id="data-contracts",
             request=request,
+            user_username=getattr(current_user, "username", None),
         )
     except Exception:
         logger.exception("Feature-admin resolution failed for lineage access; treating as non-admin")

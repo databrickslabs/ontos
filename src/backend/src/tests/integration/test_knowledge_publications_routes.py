@@ -4,47 +4,32 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import HTTPException
 
-from src.app import app
-from src.models.knowledge_publications import SourceRef, SourceSnapshot
+from src.db_models.assets import AssetDb
+from src.models.knowledge_publications import SourceRef
 from src.routes import knowledge_publications_routes as routes
+from src.tests.integration.test_knowledge_publications_acceptance import ACCOUNT, DOMAIN
+from src.tests.integration.test_knowledge_publications_acceptance import context as context
+from src.tests.knowledge_service_fixtures import change_policy
 
 BASE = "/api/knowledge-publications"
 
 
 @pytest.fixture
-def source(monkeypatch, mock_test_user, mock_workspace_client):
-    mock_test_user.username = mock_test_user.email
-    mock_workspace_client.users.list.return_value = [SimpleNamespace(id="subject-id")]
-    mock_workspace_client.users.get.return_value = SimpleNamespace(
-        id="subject-id", user_name=mock_test_user.email, active=True,
-        emails=[SimpleNamespace(value=mock_test_user.email, primary=True)],
-        groups=[SimpleNamespace(display=group) for group in mock_test_user.groups],
+def source(context):
+    return SimpleNamespace(
+        ctx=context, ref=SourceRef(entity_type="asset", entity_id=str(context.asset_id))
     )
-    ref = SourceRef(entity_type="asset", entity_id="59fb2569-33fd-4707-97aa-ce0486e809e8")
-    snapshot = SourceSnapshot(
-        ref=ref,
-        name="Governance validation",
-        version="one",
-        attributes={"name": "Governance validation"},
-    )
-
-    async def load(*args):
-        return snapshot
-
-    monkeypatch.setattr(routes, "load_source", load)
-    return snapshot
 
 
 @pytest.fixture
 def config(source):
     return {
-        "destination": {"account_id": "account", "domain": "domains/general"},
+        "destination": {"account_id": ACCOUNT, "domain": DOMAIN},
         "sources": [source.ref.model_dump()],
         "fields": {
             "display_name": {"source": source.ref.key + ".name"},
-            "domain": {"value": "domains/general"},
+            "domain": {"value": DOMAIN},
         },
     }
 
@@ -80,64 +65,58 @@ def test_actual_publisher_routes_reachable_without_concepts(client, config, sour
 
 def test_http_confirmation_rejects_stale_source(client, config, source):
     row = draft(client, config)
-    source.version = "changed"
+    asset = source.ctx.db.get(AssetDb, source.ctx.asset_id)
+    asset.description = "Changed source metadata"
+    source.ctx.db.commit()
     response = confirm(client, row)
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["code"] == "publication_stale"
 
 
-def test_http_cannot_preview_or_send_denied_source_to_llm(client, config, monkeypatch):
-    async def denied(*args):
-        raise HTTPException(404, "Source not found")
-
+def test_http_cannot_preview_or_send_denied_source_to_llm(client, config, source, monkeypatch):
+    asset = source.ctx.db.get(AssetDb, source.ctx.asset_id)
+    asset.properties = {"publication_content_classification": "restricted"}
+    source.ctx.db.commit()
     suggest = Mock()
-    monkeypatch.setattr(routes, "load_source", denied)
     monkeypatch.setattr(routes, "suggest_configuration", suggest)
     for path in ("/preview", "/suggest", "/publications"):
-        assert client.post(BASE + path, json=config).status_code == 404
+        assert client.post(BASE + path, json=config).status_code == 422
     suggest.assert_not_called()
 
 
-def test_queue_needs_confirmation_and_durable_same_id_retry(client, config, source, monkeypatch):
-    with monkeypatch.context() as scoped:
-        scoped.setattr(
-            routes,
-            "get_settings",
-            lambda: SimpleNamespace(
-                KNOWLEDGE_PUBLISHING_ENABLED=True,
-                KNOWLEDGE_ALLOW_NONATOMIC_UPDATES=False,
-                KNOWLEDGE_ACCOUNT_ID="account",
-                KNOWLEDGE_ALLOWED_DOMAINS=["domains/general"],
-            ),
-        )
-        jobs = Mock()
-        jobs.run_job.return_value = 42
-        scoped.setattr(app.state, "jobs_manager", jobs, raising=False)
-        from src.repositories.workflow_installations_repository import workflow_installation_repo
+def test_queue_needs_confirmation_and_durable_same_id_retry(client, config, source):
+    jobs = source.ctx.jobs
+    row = draft(client, config)
+    path = BASE + "/publications/" + row["id"] + "/queue"
+    payload = {"plan_hash": row["plan"]["plan_hash"]}
+    assert client.post(path, json=payload).status_code == 409
+    assert confirm(client, row).status_code == 200
+    queued = client.post(path, json=payload)
+    assert queued.status_code == 200, queued.text
+    assert queued.json()["status"] == "queued"
+    retry = client.post(path, json=payload)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["id"] == row["id"]
+    assert jobs.run_job.call_count == 1
 
-        scoped.setattr(
-            workflow_installation_repo,
-            "get_by_workflow_id",
-            lambda **kwargs: SimpleNamespace(job_id="123"),
-        )
-        row = draft(client, config)
-        path = BASE + "/publications/" + row["id"] + "/queue"
-        payload = {"plan_hash": row["plan"]["plan_hash"]}
-        assert client.post(path, json=payload).status_code == 409
-        assert confirm(client, row).status_code == 200
-        queued = client.post(path, json=payload)
-        assert queued.status_code == 200, queued.text
-        assert queued.json()["status"] == "queued"
-        retry = client.post(path, json=payload)
-        assert retry.status_code == 200, retry.text
-        assert retry.json()["id"] == row["id"]
-        assert jobs.run_job.call_count == 1
+
+def test_disabling_service_mode_blocks_dispatch_without_new_job(client, config, source):
+    row = draft(client, config)
+    assert confirm(client, row).status_code == 200
+    change_policy(source.ctx, knowledge_authorization_mode="disabled")
+    response = client.post(
+        BASE + "/publications/" + row["id"] + "/queue", json={"plan_hash": row["plan"]["plan_hash"]}
+    )
+    assert response.status_code == 409, response.text
+    source.ctx.jobs.run_job.assert_not_called()
 
 
 def test_capabilities_disclose_unverified_modes(client):
     response = client.get(BASE + "/capabilities")
     assert response.status_code == 200, response.text
     body = response.json()
+    assert body["authorization"]["mode"] == "disabled"
+    assert body["authorization"]["enabled"] is False
     assert body["workflow"]["optional"] is True
     assert body["delivery_modes"]["indirect"]["available"] is False
     assert body["delivery_modes"]["manual"]["available"] is False

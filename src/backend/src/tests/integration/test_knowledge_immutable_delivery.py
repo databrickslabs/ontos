@@ -18,43 +18,6 @@ from src.tests.integration.test_knowledge_publications_acceptance import BASE, c
 from src.tests.integration.test_knowledge_publications_acceptance import context as context
 
 
-class PageTransport:
-    def __init__(self):
-        self.page = None
-        self.creates = 0
-        self.updates = 0
-
-    def create_page(self, page, request_id, *, checkpoint):
-        self.creates += 1
-        self.page = {**deepcopy(page), "name": "pages/immutable-delivery", "unmanaged": "PRIVATE"}
-        checkpoint(
-            {"operation": "create_page", "name": self.page["name"], "page": deepcopy(self.page)}
-        )
-        return deepcopy(self.page)
-
-    def get_page(self, name):
-        assert name == self.page["name"]
-        return deepcopy(self.page)
-
-    def update_page(self, name, patch, mask, baseline, *, allow_nonatomic, checkpoint):
-        assert allow_nonatomic is True
-        assert all(key in self.page and self.page[key] == baseline[key] for key in mask)
-        self.updates += 1
-        checkpoint(
-            {
-                "operation": "update_page_intent",
-                "name": name,
-                "patch": deepcopy(patch),
-                "update_mask": list(mask),
-                "baseline": deepcopy(baseline),
-            }
-        )
-        self.page.update(deepcopy(patch))
-        checkpoint({"operation": "update_page_ack", "name": name, "page": deepcopy(self.page)})
-        checkpoint({"operation": "update_page_observed", "name": name, "page": deepcopy(self.page)})
-        return deepcopy(self.page)
-
-
 def execute(ctx, record):
     with Session(bind=ctx.db.get_bind(), join_transaction_mode="create_savepoint") as job_db:
         result = execution.execute_queued(job_db, record["id"], ctx.transport)
@@ -90,8 +53,8 @@ def acknowledge(ctx, record, delivered):
 @pytest.fixture(params=["create", "update"])
 def delivered(context, monkeypatch, request):
     ctx = context
-    remote = PageTransport()
-    monkeypatch.setattr(execution, "KnowledgeRemote", lambda client: remote)
+    remote = ctx.remote
+    remote.extra_page_fields = {"unmanaged": "PRIVATE"}
     if request.param == "create":
         record = confirm(ctx, create(ctx, ["direct", "indirect", "manual"]))
     else:
@@ -154,8 +117,8 @@ def test_actual_delivered_create_and_update_keep_manifest_and_ack_readable(deliv
     ctx.db.expire_all()
     row = ctx.db.get(KnowledgePublicationDb, record["id"])
     assert repo.revision(ctx.db, row).plan == record["plan"]
-    assert remote.creates == 1
-    assert remote.updates == (1 if kind == "update" else 0)
+    assert len([w for w in remote.writes if w[0] == "POST"]) == 1
+    assert len([w for w in remote.writes if w[0] == "PATCH"]) == (1 if kind == "update" else 0)
 
 
 @pytest.mark.parametrize("change", ["source", "authorization", "policy", "target_identity"])
@@ -166,8 +129,8 @@ def test_completed_revision_artifacts_still_require_fresh_authority_and_sources(
         asset.description = "Fresh source edit after delivery"
         ctx.db.commit()
     elif change == "authorization":
-        principal = ctx.transport.users.get.return_value
-        principal.groups = []
+        ctx.service_role.assigned_users = "[]"
+        ctx.db.commit()
     elif change == "policy":
         trigger = "before_update" if kind == "update" else "before_create"
         response = ctx.client.post(
@@ -194,8 +157,8 @@ def test_completed_revision_artifacts_still_require_fresh_authority_and_sources(
     revision = repo.revision(ctx.db, row)
     assert revision.plan == record["plan"]
     assert revision.checkpoint["modes"]["manual"]["status"] == "awaiting_ack"
-    assert remote.creates == 1
-    assert remote.updates == (1 if kind == "update" else 0)
+    assert len([w for w in remote.writes if w[0] == "POST"]) == 1
+    assert len([w for w in remote.writes if w[0] == "PATCH"]) == (1 if kind == "update" else 0)
 
 
 def test_planning_a_new_revision_after_delivery_still_binds_a_new_update(delivered):

@@ -1,19 +1,17 @@
 """Knowledge hardening uses the real policy/executor and HTTP approval transaction.
 
 Source metadata, roles, workflow, execution, notifications and publication
-revisions are real database records. Only outbound Jobs dispatch is a double;
-this suite never sends a Page or weakens pending destination/concurrency gates.
+revisions are real database records. Databricks identity/authority and Jobs
+transports are doubled; application policy and authorization remain real.
 """
 
 import copy
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 
-from src.app import app
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.knowledge_publications import KnowledgePublicationDb
 from src.db_models.notifications import NotificationDb
@@ -22,10 +20,11 @@ from src.db_models.settings import AppRoleDb
 from src.db_models.workflow_configurations import WorkflowConfigurationDb
 from src.db_models.workflow_installations import WorkflowInstallationDb
 from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
+from src.tests.knowledge_service_fixtures import install_service_support
 
 BASE = "/api/knowledge-publications/publications"
 ACCOUNT = "998020d2-ef6f-4f43-abd7-781f4c3da4cb"
-DOMAIN = "domains/publication-workflow-acceptance"
+DOMAIN = "domains/system-general-domain-" + ACCOUNT
 REVIEWER = "publication-reviewer@example.org"
 
 
@@ -71,18 +70,6 @@ def context(client, db_session, mock_test_user, mock_workspace_client, monkeypat
     )
     db_session.add_all([asset, role])
     db_session.commit()
-    mock_workspace_client.users.list.return_value = [SimpleNamespace(id="123")]
-    mock_workspace_client.users.get.return_value = SimpleNamespace(
-        active=True,
-        id="123",
-        user_name=owner.email,
-        emails=[SimpleNamespace(value=owner.email, primary=True)],
-        display_name="Publication author",
-        groups=[SimpleNamespace(display=g) for g in owner.groups],
-    )
-    jobs = Mock()
-    jobs.run_job.return_value = 42
-    monkeypatch.setitem(app.state._state, "jobs_manager", jobs)
 
     def act_as(email):
         mock_test_user.email = email
@@ -90,18 +77,37 @@ def context(client, db_session, mock_test_user, mock_workspace_client, monkeypat
         mock_test_user.user = email
         mock_test_user.groups = list(owner.groups) if email == owner.email else []
 
-    ctx = SimpleNamespace(
-        client=client,
-        db=db_session,
-        user=mock_test_user,
-        owner=owner,
-        asset=asset,
-        role=role,
-        jobs=jobs,
-        act_as=act_as,
-    )
-    yield ctx
-    act_as(owner.email)
+    with monkeypatch.context() as scoped:
+        support = install_service_support(
+            db_session, client, mock_workspace_client, mock_test_user, scoped, ACCOUNT, DOMAIN
+        )
+        # Exercise the actual saved installation instead of a different job ID.
+        from src.repositories.workflow_installations_repository import workflow_installation_repo
+
+        scoped.setattr(
+            workflow_installation_repo,
+            "get_by_workflow_id",
+            lambda **kwargs: SimpleNamespace(job_id="123"),
+        )
+        db_session.commit()
+        ctx = SimpleNamespace(
+            client=client,
+            db=db_session,
+            user=mock_test_user,
+            owner=owner,
+            asset=asset,
+            role=role,
+            jobs=support.jobs,
+            act_as=act_as,
+            service=support,
+            service_role=support.service_role,
+            remote=support.remote,
+            transport=mock_workspace_client,
+            obo=support.obo,
+            asset_id=asset.id,
+        )
+        yield ctx
+        act_as(owner.email)
 
 
 def install_workflow(ctx):

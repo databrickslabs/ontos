@@ -16,23 +16,36 @@ from src.db_models.workflow_configurations import WorkflowConfigurationDb
 from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
 from src.tests.integration.test_knowledge_workflow_acceptance import BASE, draft
 from src.tests.integration.test_knowledge_workflow_acceptance import context as context
+from src.tests.knowledge_service_fixtures import execute as service_execute
+from src.tests.knowledge_service_fixtures import queue as service_queue
 
 
 @pytest.fixture
 def published(context):
     ctx = context
     record = draft(ctx)
+    confirmed = ctx.client.post(
+        f"{BASE}/{record['id']}/confirm",
+        json={
+            "plan_hash": record["plan"]["plan_hash"],
+            "acknowledge_audience": True,
+            "reviewed_llm": True,
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    service_queue(ctx, confirmed.json())
+    result = service_execute(ctx.service, confirmed.json())
+    assert result["status"] == "succeeded", result
+    ctx.db.expire_all()
     row = ctx.db.get(KnowledgePublicationDb, record["id"])
-    revision = repo.revision(ctx.db, row)
-    row.status = revision.status = "succeeded"
-    row.remote_name = "pages/11111111-1111-4111-8111-111111111111"
+    # A legacy full response may include unowned fields; review must filter them.
     row.baseline = {
-        **record["plan"]["page"],
+        **row.baseline,
         "body": "PRIVATE UNMANAGED REMOTE TEXT",
         "unmanaged_secret": "SECRET",
     }
-    revision.checkpoint = {"page": {"name": row.remote_name}}
     ctx.db.commit()
+    ctx.jobs.run_job.reset_mock()
     ctx.record = record
     ctx.row = row
     return ctx

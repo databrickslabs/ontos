@@ -36,8 +36,9 @@ ROLE = "Limited direct publication acceptance"
 
 
 class ServiceTransport:
-    def __init__(self):
+    def __init__(self, *, account=ACCOUNT):
         self.pages = {}
+        self.extra_page_fields = {}
         self.request_ids = {}
         self.writes = []
         self.reads = []
@@ -45,7 +46,7 @@ class ServiceTransport:
         self.attestations = []
         self.public_requests = []
         self.metadata = {
-            "account_id": ACCOUNT,
+            "account_id": account,
             "workspace_id": WORKSPACE_ID,
             "cloud_provider": "aws",
         }
@@ -69,7 +70,9 @@ class ServiceTransport:
             request_id = kwargs["query"]["request_id"]
             self.writes.append((method, resource, request_id))
             name = self.request_ids.setdefault(request_id, "pages/" + str(uuid4()))
-            self.pages.setdefault(name, {**deepcopy(kwargs["body"]), "name": name})
+            self.pages.setdefault(
+                name, {**deepcopy(kwargs["body"]), **deepcopy(self.extra_page_fields), "name": name}
+            )
             return deepcopy(self.pages[name])
         if method == "GET" and resource in self.pages:
             self.page_calls.append((method, resource))
@@ -160,19 +163,19 @@ def change_policy(ctx, **updates):
     ctx.db.commit()
 
 
-@pytest.fixture
-def service_context(client, db_session, mock_workspace_client, mock_test_user, monkeypatch):
-    user = mock_test_user
-    user.username = "publication.upn@example.org"
-    user.email = "publication.primary@example.org"
-    # Deliberately leave the root fixture's administrator groups present. The
-    # service path must discard them rather than treating them as source grants.
-    assert user.groups == ["test_admins"]
+def install_service_support(db, client, sp, user, monkeypatch, account, domain):
+    """Install explicit local DB authority and external transport doubles only.
+
+    No source is created and no application policy/manager is replaced. Call
+    inside monkeypatch.context() so transport patches end before app reset.
+    Existing saved concurrency/read/adoption choices are retained.
+    """
+    user.username = user.username if user.username != "test_user" else user.email
     policy = {
         "knowledge_enabled": True,
-        "knowledge_account_id": ACCOUNT,
-        "knowledge_allowed_domains": [DOMAIN],
-        "knowledge_allow_nonatomic_updates": True,
+        "knowledge_account_id": account,
+        "knowledge_allowed_domains": [domain],
+        "knowledge_allow_nonatomic_updates": False,
         "knowledge_authorization_mode": "publisher_service",
         "knowledge_publisher_principal_id": WRITER_ID,
         "knowledge_publisher_client_id": CLIENT_ID,
@@ -184,39 +187,36 @@ def service_context(client, db_session, mock_workspace_client, mock_test_user, m
         "knowledge_service_reads": True,
         "knowledge_service_adoption": False,
     }
-    db_session.add(
-        WorkflowConfigurationDb(workflow_id="knowledge_page_sync", configuration=json.dumps(policy))
+    row = (
+        db.query(WorkflowConfigurationDb).filter_by(workflow_id="knowledge_page_sync").one_or_none()
     )
-    db_session.add(
-        AppRoleDb(
-            name=ROLE,
-            assigned_groups="[]",
-            assigned_users=json.dumps([user.username]),
-            feature_permissions=json.dumps(
-                {
-                    "knowledge-publisher": FeatureAccessLevel.READ_WRITE.value,
-                    "assets": FeatureAccessLevel.READ_WRITE.value,
-                    "data-domains": FeatureAccessLevel.READ_ONLY.value,
-                }
-            ),
-            is_admin=False,
-        )
+    existing = json.loads(row.configuration) if row else {}
+    policy = {
+        **policy,
+        **existing,
+        "knowledge_account_id": account,
+        "knowledge_allowed_domains": [domain],
+    }
+    if row is None:
+        row = WorkflowConfigurationDb(workflow_id="knowledge_page_sync")
+        db.add(row)
+    row.configuration = json.dumps(policy)
+    role = AppRoleDb(
+        name=ROLE,
+        assigned_groups="[]",
+        assigned_users=json.dumps([user.username]),
+        feature_permissions=json.dumps(
+            {
+                "knowledge-publisher": FeatureAccessLevel.READ_WRITE.value,
+                "assets": FeatureAccessLevel.READ_WRITE.value,
+                "data-domains": FeatureAccessLevel.READ_ONLY.value,
+            }
+        ),
+        is_admin=False,
     )
-    kind = AssetTypeDb(name="Service publication source " + str(uuid4()), status="active")
-    db_session.add(kind)
-    db_session.flush()
-    asset = AssetDb(
-        name="Governed service source",
-        description="Reviewed governed source text",
-        asset_type_id=kind.id,
-        status="active",
-        created_by=user.email,
-    )
-    db_session.add(asset)
-    db_session.commit()
-
-    transport = ServiceTransport()
-    sp = mock_workspace_client
+    db.add(role)
+    db.flush()
+    transport = ServiceTransport(account=account)
     sp.config.host = HOST
     sp.config.http_timeout_seconds = 5
     sp.config.authenticate.return_value = {"Authorization": "Bearer synthetic-service-transport"}
@@ -236,29 +236,56 @@ def service_context(client, db_session, mock_workspace_client, mock_test_user, m
             )
         )
     )
+    monkeypatch.setattr(workspace_client, "get_obo_workspace_client", lambda request: obo)
+
+    def send(session, prepared, **kwargs):
+        return transport.send(session, prepared, **kwargs)
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    jobs = Mock()
+    jobs.run_job.return_value = 42
+    monkeypatch.setattr(app.state, "jobs_manager", jobs)
+    monkeypatch.setattr(
+        workflow_installation_repo,
+        "get_by_workflow_id",
+        lambda **kwargs: SimpleNamespace(job_id="42"),
+    )
+    client.headers["x-forwarded-access-token"] = "synthetic-user-session"
+    return SimpleNamespace(
+        db=db,
+        client=client,
+        sp=sp,
+        user=user,
+        obo=obo,
+        remote=transport,
+        jobs=jobs,
+        service_role=role,
+    )
+
+
+@pytest.fixture
+def service_context(client, db_session, mock_workspace_client, mock_test_user, monkeypatch):
+    user = mock_test_user
+    user.username = "publication.upn@example.org"
+    user.email = "publication.primary@example.org"
+    assert user.groups == ["test_admins"]
     with monkeypatch.context() as scoped:
-        scoped.setattr(workspace_client, "get_obo_workspace_client", lambda request: obo)
-
-        def send(session, prepared, **kwargs):
-            return transport.send(session, prepared, **kwargs)
-
-        scoped.setattr(requests.Session, "send", send)
-        jobs = Mock()
-        jobs.run_job.return_value = 42
-        scoped.setattr(app.state, "jobs_manager", jobs)
-        scoped.setattr(
-            workflow_installation_repo,
-            "get_by_workflow_id",
-            lambda **kwargs: SimpleNamespace(job_id="42"),
+        support = install_service_support(
+            db_session, client, mock_workspace_client, user, scoped, ACCOUNT, DOMAIN
         )
-        client.headers["x-forwarded-access-token"] = "synthetic-user-session"
-        yield SimpleNamespace(
-            client=client,
-            db=db_session,
-            user=user,
-            sp=sp,
-            obo=obo,
-            transport=transport,
-            jobs=jobs,
-            asset_id=str(asset.id),
+        change_policy(support, knowledge_allow_nonatomic_updates=True)
+        kind = AssetTypeDb(name="Service publication source " + str(uuid4()), status="active")
+        db_session.add(kind)
+        db_session.flush()
+        asset = AssetDb(
+            name="Governed service source",
+            description="Reviewed governed source text",
+            asset_type_id=kind.id,
+            status="active",
+            created_by=user.email,
         )
+        db_session.add(asset)
+        db_session.commit()
+        support.transport = support.remote
+        support.asset_id = str(asset.id)
+        yield support

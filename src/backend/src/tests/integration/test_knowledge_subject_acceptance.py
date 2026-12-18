@@ -2,7 +2,6 @@
 
 # ruff: noqa: F811 - imported pytest fixture registration
 from copy import deepcopy
-from types import SimpleNamespace
 
 import pytest
 from databricks.sdk.errors import PermissionDenied
@@ -13,6 +12,7 @@ from src.db_models.knowledge_publications import KnowledgePublicationDb
 from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
 from src.tests.integration.test_knowledge_publications_acceptance import BASE, confirm, create
 from src.tests.integration.test_knowledge_publications_acceptance import context as context
+from src.tests.knowledge_service_fixtures import change_policy
 
 
 def queue(ctx, record):
@@ -30,12 +30,17 @@ def execute(ctx, publication_id):
         return execution.execute_queued(job_db, publication_id, ctx.transport)
 
 
-def test_real_confirmation_binds_subject_and_job_uses_only_get(context):
+def test_real_confirmation_binds_obo_self_and_job_never_queries_directory(context):
     ctx = context
     # A distinct UPN remains authoritative alongside the verified primary email.
     ctx.user.username = "steward@directory.example"
-    principal = ctx.transport.users.get.return_value
-    principal.user_name = ctx.user.username
+    ctx.obo.current_user.me.return_value.user_name = ctx.user.username
+    change_policy(
+        ctx,
+        knowledge_sync_managers=[
+            {"subject_id": "123", "user_name": ctx.user.username, "email": ctx.user.email}
+        ],
+    )
     record = confirm(ctx, create(ctx, ["indirect"]))
     marker = record["checkpoint"]["actor_subject"]
     assert marker["user_name"] == ctx.user.username
@@ -46,7 +51,8 @@ def test_real_confirmation_binds_subject_and_job_uses_only_get(context):
     result = execute(ctx, record["id"])
     assert result["status"] == "exported", result
     ctx.transport.users.list.assert_not_called()
-    ctx.transport.users.get.assert_called_with(marker["id"])
+    ctx.transport.users.get.assert_not_called()
+    ctx.obo.current_user.me.assert_called_with()
 
 
 @pytest.mark.parametrize("change", ["missing", "revision", "hash", "policy", "actor"])
@@ -75,31 +81,48 @@ def test_stale_server_binding_refuses_dispatch_without_new_job(context, change):
     ctx.jobs.run_job.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["id", "name", "primary", "inactive", "groups", "forbidden"])
-def test_job_reloads_current_subject_and_refuses_changed_authority(context, change):
+@pytest.mark.parametrize("change", ["id", "name", "primary", "direct_role"])
+def test_job_reloads_current_explicit_service_authority(context, change):
+    ctx = context
+    record = confirm(ctx, create(ctx, ["indirect"]))
+    assert queue(ctx, record).status_code == 200
+    if change == "direct_role":
+        ctx.service_role.assigned_users = "[]"
+        ctx.db.commit()
+    else:
+        binding = {"subject_id": "123", "user_name": ctx.user.username, "email": ctx.user.email}
+        binding[{"id": "subject_id", "name": "user_name", "primary": "email"}[change]] = (
+            "999" if change == "id" else "changed@example.org"
+        )
+        change_policy(ctx, knowledge_sync_managers=[binding])
+    result = execute(ctx, record["id"])
+    assert result["status"] == "failed", result
+    assert result["error_code"] == (
+        "actor_permission_denied" if change == "direct_role" else "publisher_service_policy_changed"
+    )
+    assert "manifest" not in result["checkpoint"]
+    assert result["remote_name"] is None
+    ctx.transport.users.list.assert_not_called()
+    ctx.transport.users.get.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["inactive", "groups", "forbidden"])
+def test_service_job_does_not_claim_directory_status_or_group_authority(context, change):
     ctx = context
     record = confirm(ctx, create(ctx, ["indirect"]))
     assert queue(ctx, record).status_code == 200
     principal = ctx.transport.users.get.return_value
-    if change == "id":
-        principal.id = "recycled-id"
-    elif change == "name":
-        principal.user_name = "recycled@example.org"
-    elif change == "primary":
-        principal.emails = [SimpleNamespace(value=ctx.user.email, primary=False)]
-    elif change == "inactive":
+    if change == "inactive":
         principal.active = False
     elif change == "groups":
         principal.groups = []
     else:
         ctx.transport.users.get.side_effect = PermissionDenied("denied")
-    ctx.transport.users.list.reset_mock()
     result = execute(ctx, record["id"])
-    assert result["status"] == "failed", result
-    assert result["error_code"] in {"actor_identity_unavailable", "actor_permission_denied"}
-    assert "manifest" not in result["checkpoint"]
-    assert result["remote_name"] is None
+    assert result["status"] == "exported", result
+    assert "manifest" in result["checkpoint"]
     ctx.transport.users.list.assert_not_called()
+    ctx.transport.users.get.assert_not_called()
 
 
 def test_revision_requires_fresh_server_capture(context):

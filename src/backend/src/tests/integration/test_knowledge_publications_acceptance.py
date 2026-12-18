@@ -5,21 +5,20 @@ Only Databricks transport uses the integration suite's workspace double.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 
-from src.app import app
 from src.common import knowledge_execution as execution
-from src.common import knowledge_settings
 from src.common.features import FeatureAccessLevel
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.knowledge_publications import KnowledgePublicationDb
 from src.db_models.settings import AppRoleDb
 from src.db_models.workflow_configurations import WorkflowConfigurationDb
 from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
-from src.routes import knowledge_publications_routes as routes
+from src.tests.knowledge_service_fixtures import change_policy, install_service_support
+from src.tests.knowledge_service_fixtures import execute as service_execute
+from src.tests.knowledge_service_fixtures import queue as service_queue
 
 BASE = "/api/knowledge-publications"
 ACCOUNT = "998020d2-ef6f-4f43-abd7-781f4c3da4cb"
@@ -54,36 +53,22 @@ def context(client, db_session, mock_workspace_client, mock_test_user, test_sett
     )
     db_session.add(asset)
     db_session.commit()
-    mock_workspace_client.users.list.return_value = [SimpleNamespace(id="123")]
-    mock_workspace_client.users.get.return_value = SimpleNamespace(
-        active=True,
-        id="123",
-        user_name=mock_test_user.email,
-        emails=[SimpleNamespace(value=mock_test_user.email, primary=True)],
-        display_name="Publication reviewer",
-        groups=[SimpleNamespace(display=group) for group in mock_test_user.groups],
-    )
-    mock_workspace_client.current_user.me.return_value = SimpleNamespace(id="job-principal")
     with monkeypatch.context() as scoped:
-        scoped.setattr(execution, "get_settings", lambda: test_settings)
-        scoped.setattr(knowledge_settings, "get_settings", lambda: test_settings)
-        jobs = Mock()
-        jobs.run_job.return_value = 42
-        scoped.setattr(app.state, "jobs_manager", jobs)
-        from src.repositories.workflow_installations_repository import workflow_installation_repo
-
-        scoped.setattr(
-            workflow_installation_repo,
-            "get_by_workflow_id",
-            lambda **kwargs: SimpleNamespace(job_id="123"),
+        support = install_service_support(
+            db_session, client, mock_workspace_client, mock_test_user, scoped, ACCOUNT, DOMAIN
         )
+        db_session.commit()
         yield SimpleNamespace(
             client=client,
             db=db_session,
             asset_id=asset.id,
             transport=mock_workspace_client,
             user=mock_test_user,
-            jobs=jobs,
+            jobs=support.jobs,
+            service_role=support.service_role,
+            service=support,
+            remote=support.remote,
+            obo=support.obo,
         )
 
 
@@ -223,15 +208,17 @@ def test_batch_http_dispatches_one_job_and_preserves_mixed_results(context):
     assert ctx.jobs.run_job.call_count == 1
 
 
-def test_apply_adoption_http_updates_actual_asset_through_manager(context, monkeypatch):
+def test_apply_adoption_http_updates_actual_asset_through_manager(context):
     ctx = context
-    record = create(ctx)
+    change_policy(ctx, knowledge_service_adoption=True)
+    record = confirm(ctx, create(ctx))
+    service_queue(ctx, record)
+    delivered = service_execute(ctx.service, record)
+    assert delivered["status"] == "succeeded", delivered
+    ctx.db.expire_all()
     row = ctx.db.get(KnowledgePublicationDb, record["id"])
-    row.remote_name = "pages/" + str(uuid4())
-    ctx.db.commit()
-    remote = Mock()
-    remote.get_page.return_value = {"description": "Reviewed external definition"}
-    monkeypatch.setattr(routes, "remote_client", lambda request: remote)
+    # Simulate an external Page edit only through the Databricks transport.
+    ctx.remote.pages[row.remote_name]["description"] = "Reviewed external definition"
     resolved = ctx.client.post(
         BASE + "/publications/" + row.id + "/resolve",
         json={
@@ -245,19 +232,17 @@ def test_apply_adoption_http_updates_actual_asset_through_manager(context, monke
     adoption = confirm(ctx, resolved.json())
     response = ctx.client.post(
         BASE + "/publications/" + row.id + "/apply-adoption",
-        json={
-            "plan_hash": adoption["plan"]["plan_hash"],
-        },
+        json={"plan_hash": adoption["plan"]["plan_hash"]},
     )
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "succeeded"
     ctx.db.expire_all()
     assert ctx.db.get(AssetDb, ctx.asset_id).description == "Reviewed external definition"
-    remote.update_page.assert_not_called()
-    ctx.jobs.run_job.assert_not_called()
+    assert [write[0] for write in ctx.remote.writes] == ["POST"]
+    assert ctx.jobs.run_job.call_count == 1
 
 
-def test_revoked_source_disappears_from_detail_history_and_reconciliation(context, monkeypatch):
+def test_revoked_source_disappears_from_detail_history_and_reconciliation(context):
     ctx = context
     record = create(ctx)
     assert ctx.client.get(BASE + "/publications/" + record["id"]).status_code == 200
@@ -269,18 +254,17 @@ def test_revoked_source_disappears_from_detail_history_and_reconciliation(contex
     detail = ctx.client.get(BASE + "/publications/" + record["id"])
     assert detail.status_code in (403, 404, 422), detail.text
     assert record["id"] not in [r["id"] for r in ctx.client.get(BASE + "/publications").json()]
-    remote = Mock()
-    monkeypatch.setattr(routes, "remote_client", lambda request: remote)
+    before_reads = list(ctx.remote.reads)
     response = ctx.client.post(BASE + "/publications/" + record["id"] + "/reconcile")
     assert response.status_code in (403, 404, 422), response.text
-    remote.get_page.assert_not_called()
+    assert ctx.remote.reads == before_reads
 
 
 def test_read_only_role_cannot_create_confirm_or_dispatch(context):
     ctx = context
     record = create(ctx)
-    # Use the real DB-backed role resolver; remove the elevated group rather
-    # than replacing PermissionChecker with a canned refusal.
+    # Revoke the service direct grant as well as the outer elevated group;
+    # the real DB-backed role resolver must see only this read-only assignment.
     ctx.db.add(
         AppRoleDb(
             name="Knowledge acceptance reader",
@@ -290,6 +274,8 @@ def test_read_only_role_cannot_create_confirm_or_dispatch(context):
             ),
         )
     )
+    ctx.db.commit()
+    ctx.service_role.assigned_users = "[]"
     ctx.db.commit()
     original_groups = ctx.user.groups
     ctx.user.groups = ["publication_readers"]

@@ -41,7 +41,7 @@ def wedged(context):
     )
     assert queued.status_code == 200, queued.text
     assert queued.json()["run_id"] == "249"
-    assert set(queued.json()["checkpoint"]) == {"actor_subject"}
+    assert set(queued.json()["checkpoint"]) == {"actor_subject", "publisher_service"}
     ctx.jobs.run_job.reset_mock()
     ctx.jobs.run_job.return_value = 250
     ctx.jobs.get_job_status.side_effect = lambda run_id: {
@@ -67,7 +67,7 @@ def assert_untouched(ctx):
     revision = repo.revision(ctx.db, row)
     assert row.status == revision.status == "queued"
     assert revision.run_id == "249"
-    assert set(revision.checkpoint) == {"actor_subject"}
+    assert set(revision.checkpoint) == {"actor_subject", "publisher_service"}
     assert revision.error_code is None
     assert (
         ctx.db.query(KnowledgePublicationEventDb)
@@ -195,6 +195,8 @@ def test_retry_keeps_original_run_on_current_guard_refusal(wedged, failure):
             is_admin=False,
         )
         ctx.db.add(role)
+        ctx.db.commit()
+        ctx.service_role.assigned_users = "[]"
         ctx.db.commit()
         ctx.user.groups = []
     elif failure == "wrong_owner":

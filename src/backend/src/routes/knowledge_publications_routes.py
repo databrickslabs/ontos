@@ -294,6 +294,94 @@ async def queue(
         raise_publication(exc)
 
 
+@router.post("/publications/{publication_id}/retry", dependencies=WRITE)
+async def retry_dispatch(
+    publication_id: str,
+    payload: PublicationQueue,
+    request: Request,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+):
+    """Recover a queued intent whose persisted job failed before claiming it.
+
+    The run identity is server-owned. Keep the publication row locked through
+    status verification and normal queue validation; never clear a live,
+    successful, unverified, or differently installed job's dispatch identity.
+    Refused validation rolls back the failure event and both state changes.
+    """
+    from src.repositories.workflow_installations_repository import workflow_installation_repo
+
+    retry_savepoint = None
+    try:
+        service = manager(db, user)
+        row = service.get(publication_id, lock=True)
+        revision = repo.revision(db, row)
+        config = PublicationConfig.model_validate(revision.config)
+        await snapshots(request, db, user, config)
+        if row.status != "queued" or not revision.run_id:
+            raise HTTPException(
+                409, "Only queued publications with a stored run can retry dispatch"
+            )
+        if payload.plan_hash != revision.plan_hash or revision.confirmed_hash != payload.plan_hash:
+            raise HTTPException(409, "Review and confirm the current plan before retrying")
+        installation = workflow_installation_repo.get_by_workflow_id(
+            db=db, workflow_id="knowledge_page_sync"
+        )
+        if installation is None:
+            raise HTTPException(409, "Install Knowledge Page Sync before retrying")
+        jobs = getattr(request.app.state, "jobs_manager", None)
+        if jobs is None:
+            raise HTTPException(503, "Background Jobs service unavailable")
+        old_run_id = revision.run_id
+        try:
+            run_id = int(old_run_id)
+            status = jobs.get_job_status(run_id)
+        except Exception:
+            logger.warning(
+                "Could not verify publication dispatch %s", publication_id, exc_info=True
+            )
+            raise HTTPException(
+                409, "The stored job run could not be verified; retry after checking its status"
+            ) from None
+        if (
+            not isinstance(status, dict)
+            or str(status.get("run_id")) != str(run_id)
+            or str(status.get("job_id")) != str(installation.job_id)
+            or status.get("life_cycle_state") not in ("TERMINATED", "INTERNAL_ERROR")
+            or status.get("result_state") not in ("FAILED", "TIMEDOUT", "CANCELED")
+        ):
+            raise HTTPException(
+                409,
+                "The stored run must be a verified terminal failure of the installed Knowledge job",
+            )
+        retry_savepoint = db.begin_nested()
+        repo.event(
+            db,
+            row,
+            "dispatch_failed_before_claim",
+            user.email,
+            run_id=old_run_id,
+            job_id=str(installation.job_id),
+            life_cycle_state=status["life_cycle_state"],
+            result_state=status["result_state"],
+            plan_hash=revision.plan_hash,
+        )
+        row.status = revision.status = "failed"
+        revision.error_code = "dispatch_failed_before_claim"
+        # The normal path rechecks sources, plan hash, confirmation, current
+        # workflow approvals, capabilities and destination before its commit.
+        # Its manager clears the old run only after all those checks pass.
+        return await queue(publication_id, payload, request, user, db)
+    except PublicationError as exc:
+        if retry_savepoint is not None and retry_savepoint.is_active:
+            retry_savepoint.rollback()
+        raise_publication(exc)
+    except Exception:
+        if retry_savepoint is not None and retry_savepoint.is_active:
+            retry_savepoint.rollback()
+        raise
+
+
 def remote_client(request):
     from src.common.knowledge_remote import KnowledgeRemote
     from src.common.workspace_client import get_obo_workspace_client

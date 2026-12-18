@@ -40,7 +40,7 @@ from src.models.settings import JobCluster, AppRole, AppRoleCreate, AppRoleUpdat
 from src.models.workflow_installations import WorkflowInstallation
 from src.common.features import (
     get_feature_config, FeatureAccessLevel, get_all_access_levels, APP_FEATURES,
-    ACCESS_LEVEL_ORDER, is_known_nav_id,
+    ACCESS_LEVEL_ORDER, is_known_nav_id, RETIRED_FEATURE_IDS,
 )
 from src.common.logging import get_logger
 from src.common.llm_client import is_model_service_name, log_legacy_target, resolve_llm_target
@@ -126,8 +126,6 @@ DEFAULT_ROLE_PERMISSIONS = {
         'estate-manager': FeatureAccessLevel.ADMIN,
         'master-data': FeatureAccessLevel.ADMIN,
         'security-features': FeatureAccessLevel.ADMIN,
-        'entitlements': FeatureAccessLevel.ADMIN,
-        'entitlements-sync': FeatureAccessLevel.ADMIN,
         'data-asset-reviews': FeatureAccessLevel.ADMIN,
         'catalog-commander': FeatureAccessLevel.FULL,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
@@ -185,8 +183,6 @@ DEFAULT_ROLE_PERMISSIONS = {
     },
     "Security Officer": {
         'security-features': FeatureAccessLevel.ADMIN,
-        'entitlements': FeatureAccessLevel.ADMIN,
-        'entitlements-sync': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.READ_WRITE,
         'access-policies': FeatureAccessLevel.ADMIN,
         # Read the projects and domains the access-policy form scopes a policy to
@@ -2254,13 +2250,13 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         FEATURE_ID_MIGRATIONS = {
             'security': 'security-features',
         }
-
         try:
             feature_permissions_raw = json.loads(role_db.feature_permissions or '{}') # Handle None
             # Apply feature ID migrations for renamed features
             feature_permissions_raw = {
                 FEATURE_ID_MIGRATIONS.get(k, k): v 
                 for k, v in feature_permissions_raw.items()
+                if k not in RETIRED_FEATURE_IDS
             }
             feature_permissions = {
                 k: FeatureAccessLevel(v) 

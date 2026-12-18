@@ -600,3 +600,37 @@ def test_sync_permissions_see_uncommitted_role_edit(world, monkeypatch):
     with world.engine.connect() as connection:
         assert json.loads(connection.execute(text("SELECT feature_permissions FROM app_roles")).scalar())[FEATURE] == RO.value
     assert_closed(world)
+
+
+@pytest.mark.asyncio
+async def test_materialization_slot_returns_before_slow_response_delivery(world, monkeypatch):
+    import src.routes.data_product_routes as routes
+    gate = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(routes, "_PRODUCT_LIST_SLOTS", gate)
+    body_ready, release_body = asyncio.Event(), asyncio.Event()
+
+    class SlowBody:
+        def __init__(self, app):
+            self.app = app
+        async def __call__(self, scope, receive, send):
+            async def deliver(message):
+                if message["type"] == "http.response.body" and message.get("body"):
+                    body_ready.set()
+                    await release_body.wait()
+                await send(message)
+            await self.app(scope, receive, deliver)
+
+    world.app.add_middleware(SlowBody)
+    task = asyncio.create_task(get(world))
+    try:
+        await asyncio.wait_for(body_ready.wait(), timeout=3)
+        available = gate.acquire(blocking=False)
+        if available:
+            gate.release()
+        assert available, "slow clients must not retain a completed materialization's slot"
+        assert world.engine.pool.checkedout() == 0
+    finally:
+        release_body.set()
+        response = await task
+    assert response.status_code == 200
+    assert_closed(world)

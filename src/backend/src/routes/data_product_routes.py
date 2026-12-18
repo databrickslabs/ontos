@@ -1684,7 +1684,7 @@ def _product_list_worker(func):
     return offloaded
 
 
-@router.get('/data-products', response_model=Any, dependencies=[Depends(_product_list_read_slot)])
+@router.get('/data-products', response_model=Any, dependencies=[Depends(_product_list_read_slot, scope="function")])
 @_product_list_worker
 @manager_session_scope(independent=True)
 def get_data_products(

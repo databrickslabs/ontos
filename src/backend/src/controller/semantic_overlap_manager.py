@@ -36,6 +36,7 @@ from src.db_models.semantic_overlap import (
     SemanticOverlapRunDb,
 )
 from src.models.metric_view_consistency import MeasureRef
+from src.repositories.metric_view_fingerprints_repository import metric_view_fingerprints_repo
 from src.models.semantic_links import EntitySemanticLinkCreate
 from src.models.semantic_overlap import (
     BatchDecisionRequest, BatchDecisionResult, CandidatePage, CandidateRead, CandidateSide,
@@ -395,8 +396,8 @@ class SemanticOverlapManager:
             if row.status == STATUS_PENDING:
                 raise DecisionNotAllowedError('The candidate is already pending.',
                                               candidateId=str(row.id), status=row.status)
-            if row.decision_action in ('deprecate', 'link_concept'):
-                # The asset stays deprecated and the links stay: undo them first
+            if self._side_effect_remains(row):
+                # The asset is still deprecated or the links are still there: undo first
                 raise ReopenHasSideEffectsError(
                     'This decision changed an asset or links; undo that before reopening.',
                     candidateId=str(row.id), action=row.decision_action,
@@ -439,6 +440,7 @@ class SemanticOverlapManager:
                                            field='target')
             subject = row.subject_a_id if request.target == 'a' else row.subject_b_id
             asset_id = self._deprecate(subject, decided_by)
+            row.signals = dict(row.signals or {}, deprecated_subject=subject)
             row.status = STATUS_RESOLVED
             row.decision_reason = reason
             details = {'asset_id': asset_id, 'target': request.target}
@@ -447,6 +449,21 @@ class SemanticOverlapManager:
         row.decided_at = _utcnow()
         self._db.flush()
         self._audit(row, action, decided_by, details)
+
+    def _side_effect_remains(self, row: SemanticOverlapCandidateDb) -> bool:
+        """Whether what a deprecate or link decision did is still in place (now, not then)."""
+        if row.decision_action == 'link_concept':
+            return any(
+                link.iri == row.canonical_iri
+                for subject in (row.subject_a_id, row.subject_b_id)
+                for link in metric_view_fingerprints_repo.list_column_links_for_entity(
+                    self._db, subject)
+            )
+        if row.decision_action == 'deprecate':
+            subject = (row.signals or {}).get('deprecated_subject')
+            measure = self._measure_index().get(subject) if subject else None
+            return measure is not None and measure.deprecated
+        return False
 
     def _link_both(self, row: SemanticOverlapCandidateDb, iri: str, user: Optional[str]) -> None:
         if self._links_manager is None:

@@ -145,6 +145,9 @@ async def create_template(
         return compliance_templates_manager.create_template(
             db, payload=body, user_email=current_user.email if current_user else None
         )
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -165,6 +168,9 @@ async def update_template(
     update_data = body.model_dump(exclude_unset=True)
     try:
         return compliance_templates_manager.update_template(db, template_id=template_id, update_data=update_data)
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -182,6 +188,9 @@ async def activate_template(
     except ComplianceUnknownEntityTypeError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -196,6 +205,9 @@ async def deactivate_template(
     """Deactivate a template."""
     try:
         return compliance_templates_manager.set_active(db, template_id=template_id, active=False)
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -213,6 +225,9 @@ async def delete_template(
     except ComplianceConflictError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -230,6 +245,9 @@ async def add_template_field(
     """Add a field to a template. Safe to call on active template."""
     try:
         return compliance_templates_manager.add_field(db, template_id=template_id, payload=body)
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -250,6 +268,9 @@ async def reorder_template_fields(
     try:
         order_map = [{"id": f.id, "group_title": f.group_title, "group_order": f.group_order, "field_order": f.field_order} for f in body.fields]
         return compliance_templates_manager.reorder_fields(db, template_id=template_id, order_map=order_map)
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -269,7 +290,7 @@ async def update_template_field(
 ):
     """Update a field. Destructive edits (value_type change, enum removal with values) answer 409."""
     try:
-        return compliance_templates_manager.update_field(db, field_id=field_id, payload=body)
+        return compliance_templates_manager.update_field(db, field_id=field_id, template_id=template_id, payload=body)
     except ComplianceNotFoundError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -294,7 +315,10 @@ async def delete_template_field(
 ):
     """Delete a field. Guarded: cannot delete if stored values exist."""
     try:
-        compliance_templates_manager.delete_field(db, field_id=field_id)
+        compliance_templates_manager.delete_field(db, field_id=field_id, template_id=template_id)
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
@@ -363,6 +387,9 @@ async def replace_entity_values(
             writes=body.values,
             user_email=current_user.email if current_user else None,
         )
+    except ComplianceNotFoundError as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ComplianceTemplateError as e:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

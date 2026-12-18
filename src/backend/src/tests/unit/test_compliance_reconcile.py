@@ -231,3 +231,24 @@ class TestMixedScenario:
             assert actions[0].value == default_value
         else:
             assert actions == []
+
+
+def test_a_failed_reconcile_rolls_back_its_savepoint_and_does_not_raise():
+    """A failing query or flush is undone in its own savepoint, so the caller's session
+    (the product update) can still commit."""
+    from unittest.mock import MagicMock, patch
+    from src.controller.compliance_templates_manager import compliance_templates_manager
+
+    db = MagicMock()
+    savepoint = db.begin_nested.return_value
+    with patch(
+        "src.controller.compliance_templates_manager.compliance_templates_repo.get_active_template",
+        side_effect=RuntimeError("query failed"),
+    ):
+        compliance_templates_manager.reconcile_entity(
+            db, entity_type="data_product", entity_id="p1", user_email=None,
+        )
+
+    db.begin_nested.assert_called_once()
+    savepoint.__exit__.assert_called_once()
+    assert savepoint.__exit__.call_args[0][0] is RuntimeError

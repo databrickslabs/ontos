@@ -28,6 +28,11 @@ def mock_product_db():
     product.lifecycle_stage_group_id = None
     # Publish goes approved -> active; the lifecycle check reads a real status string.
     product.status = "approved"
+    # Already published (e.g. deprecated, then re-published): these tests isolate the
+    # compliance gate. The unpublished path (lifecycle move, before_publish gates) is in
+    # test_an_unpublished_product_is_checked_move_then_compliance_then_gates and
+    # test_an_invalid_move_is_refused_before_the_compliance_check.
+    product.publication_scope = "organization"
     return product
 
 
@@ -226,17 +231,6 @@ class TestPublishWithCompliance:
 
         mock_mgr.check_completeness.assert_not_called()
         gates.assert_not_called()
-
-    def test_publish_does_not_block_on_edits(self):
-        """Test that product edits are NOT blocked by compliance (only publish is blocked).
-
-        This test documents the intended behavior: only the publish_product path
-        enforces the compliance gate; update_product does not.
-        """
-        # This is a behavior documentation test.
-        # The actual update_product method should not call check_completeness.
-        # We don't test it here, but this comment documents the expected behavior.
-        pass
 
 
 class TestSetPublicationScopeWithCompliance:

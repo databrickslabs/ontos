@@ -1231,6 +1231,7 @@
       "saveFailed": "保存に失敗しました",
       "yes": "はい",
       "no": "いいえ",
+      "notSet": "未設定",
       "selectPlaceholder": "選択…",
       "noOptions": "オプションが定義されていません。",
       "low": "下限",

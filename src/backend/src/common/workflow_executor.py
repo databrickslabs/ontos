@@ -218,12 +218,14 @@ def build_template_values(db: Session, entity_type: str, entity_id: str) -> Dict
         # Import here to avoid circular dependency
         from src.controller.compliance_templates_manager import compliance_templates_manager
 
-        # read_for_entity returns EntityComplianceRead with .values and .fields
-        compliance_data = compliance_templates_manager.read_for_entity(
-            db,
-            entity_type=entity_type,
-            entity_id=entity_id,
-        )
+        # read_for_entity returns EntityComplianceRead with .values and .fields. In a
+        # savepoint: a failed read rolls back only itself, not the workflow run's session
+        with db.begin_nested():
+            compliance_data = compliance_templates_manager.read_for_entity(
+                db,
+                entity_type=entity_type,
+                entity_id=entity_id,
+            )
 
         if not compliance_data:
             return {}

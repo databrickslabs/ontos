@@ -171,7 +171,7 @@ class ComplianceTemplatesManager:
     def update_template(self, db: Session, *, template_id: UUID, update_data: dict) -> ComplianceTemplateRead:
         t = compliance_templates_repo.get_template(db, template_id)
         if not t:
-            raise ComplianceTemplateError("Template not found")
+            raise ComplianceNotFoundError("Template not found")
         compliance_templates_repo.update_template(db, db_obj=t, update_data=update_data)
         db.commit()
         db.refresh(t)
@@ -193,7 +193,7 @@ class ComplianceTemplatesManager:
     def set_active(self, db: Session, *, template_id: UUID, active: bool) -> ComplianceTemplateRead:
         t = compliance_templates_repo.get_template(db, template_id)
         if not t:
-            raise ComplianceTemplateError("Template not found")
+            raise ComplianceNotFoundError("Template not found")
         if active:
             _assert_known_entity_type(t.entity_type)
             compliance_templates_repo.activate_template(db, db_obj=t)
@@ -209,7 +209,7 @@ class ComplianceTemplatesManager:
         """Add a field to a template. Safe to call on active template."""
         t = compliance_templates_repo.get_template(db, template_id)
         if not t:
-            raise ComplianceTemplateError("Template not found")
+            raise ComplianceNotFoundError("Template not found")
         _validate_reference_id(payload.reference_id)
 
         # Ensure unique reference_id and key within template
@@ -244,7 +244,7 @@ class ComplianceTemplatesManager:
         db.commit()
         return ComplianceFieldRead.model_validate(field)
 
-    def update_field(self, db: Session, *, field_id: UUID, payload: dict) -> ComplianceFieldRead:
+    def update_field(self, db: Session, *, field_id: UUID, template_id: UUID | None = None, payload: dict) -> ComplianceFieldRead:
         """Update a field's attributes: safe ones always, value_type / vocabulary when they are safe.
 
         Safe (persisted): label, hint, default, mandatory, group order, adding enum values,
@@ -257,7 +257,8 @@ class ComplianceTemplatesManager:
         built before the commit: a value that can't be read back must never be committed.
         """
         field = compliance_templates_repo.get_field(db, field_id)
-        if not field:
+        if not field or (template_id is not None and field.template_id != template_id):
+            # A field of another template is not found through this template's URL
             raise ComplianceNotFoundError("Field not found")
 
         changes = _parse_field_update(payload).model_dump(exclude_unset=True)
@@ -306,16 +307,17 @@ class ComplianceTemplatesManager:
         db.commit()
         return read
 
-    def delete_field(self, db: Session, *, field_id: UUID) -> None:
+    def delete_field(self, db: Session, *, field_id: UUID, template_id: UUID | None = None) -> None:
         """Delete a field. Guarded: cannot delete if stored values exist."""
         field = compliance_templates_repo.get_field(db, field_id)
-        if not field:
+        if not field or (template_id is not None and field.template_id != template_id):
+            # A field of another template is not found through this template's URL
             raise ComplianceNotFoundError("Field not found")
 
         # Guard: check for stored values
         has_stored_values = compliance_templates_repo.count_field_values(db, field_id=field_id) > 0
         if has_stored_values:
-            raise ComplianceTemplateError(
+            raise ComplianceConflictError(
                 f"Cannot delete field '{field.label}': stored values exist. "
                 f"Delete the values first."
             )
@@ -327,7 +329,7 @@ class ComplianceTemplatesManager:
         """Reorder fields and groups. Safe: produces new ordinals without side effects."""
         t = compliance_templates_repo.get_template(db, template_id)
         if not t:
-            raise ComplianceTemplateError("Template not found")
+            raise ComplianceNotFoundError("Template not found")
 
         fields = compliance_templates_repo.reorder_fields(db, template_id=template_id, order_map=order_map)
         db.commit()
@@ -338,9 +340,9 @@ class ComplianceTemplatesManager:
     def read_for_entity(self, db: Session, *, entity_type: str, entity_id: str) -> EntityComplianceRead:
         """Return { template, fields, values } for the active template of an entity type.
 
-        Values are read for the union of the active template's fields AND any
-        fields that already have stored values for this entity — so historical
-        values remain visible even after their template is deactivated.
+        Fields and values are those of the active template only; with no active
+        template the result is empty. Values of a deactivated template's fields
+        stay stored and show again when it is reactivated.
         """
         active = compliance_templates_repo.get_active_template(db, entity_type=entity_type)
         if not active:
@@ -465,69 +467,80 @@ class ComplianceTemplatesManager:
             user_email: Email of the user performing the reconciliation (for filled_by).
         """
         try:
-            active = compliance_templates_repo.get_active_template(db, entity_type=entity_type)
-            if not active:
-                return  # No template, nothing to reconcile
-
-            fields = compliance_templates_repo.list_fields(db, template_id=active.id)
-            if not fields:
-                return  # No fields, nothing to reconcile
-
-            field_ids = [f.id for f in fields]
-            existing_rows = compliance_templates_repo.list_values(
-                db, entity_type=entity_type, entity_id=entity_id, field_ids=field_ids
-            )
-            existing_field_ids = {v.field_id for v in existing_rows}
-
-            # Convert to pure reconciler input
-            field_descs = [
-                FieldDesc(
-                    field_id=f.id,
-                    value_type=f.value_type,
-                    default_value=f.default_value,
+            # In a savepoint: a failed query or flush rolls back only the reconcile, so the
+            # caller's session (the product update) can still commit
+            with db.begin_nested():
+                self._materialize_defaults(
+                    db, entity_type=entity_type, entity_id=entity_id, user_email=user_email,
                 )
-                for f in fields
-            ]
-
-            # Get reconcile actions
-            actions = reconcile(field_descs, existing_field_ids)
-            if not actions:
-                return  # No defaults to materialize
-
-            # Insert proposed default rows
-            fields_by_id = {f.id: f for f in fields}
-            for action in actions:
-                field = fields_by_id.get(action.field_id)
-                if not field:
-                    continue
-                # Coerce the default value (should already be canonical, but re-coerce for safety)
-                try:
-                    coerced_value = coerce_value(
-                        field.value_type, action.value, field.possible_values
-                    )
-                except ValueTypeError as e:
-                    logger.warning(
-                        f"Failed to coerce default for field {action.field_id} during reconcile: {e}"
-                    )
-                    continue
-                # Insert the row
-                compliance_templates_repo.add_value(
-                    db,
-                    field_id=action.field_id,
-                    entity_type=entity_type,
-                    entity_id=entity_id,
-                    value=coerced_value,
-                    filled_by=user_email,
-                )
-            db.flush()  # Flush but don't commit — caller commits
-            logger.info(
-                f"Reconciled {len(actions)} default value(s) for {entity_type} {entity_id}"
-            )
         except Exception as e:
             # Non-fatal: log warning but never break the entity update
             logger.warning(
                 f"Compliance reconcile failed for {entity_type} {entity_id}: {e}"
             )
+
+    def _materialize_defaults(
+        self, db: Session, *, entity_type: str, entity_id: str, user_email: str | None,
+    ) -> None:
+        """reconcile_entity's work: insert the default rows the reconciler proposes."""
+        active = compliance_templates_repo.get_active_template(db, entity_type=entity_type)
+        if not active:
+            return  # No template, nothing to reconcile
+
+        fields = compliance_templates_repo.list_fields(db, template_id=active.id)
+        if not fields:
+            return  # No fields, nothing to reconcile
+
+        field_ids = [f.id for f in fields]
+        existing_rows = compliance_templates_repo.list_values(
+            db, entity_type=entity_type, entity_id=entity_id, field_ids=field_ids
+        )
+        existing_field_ids = {v.field_id for v in existing_rows}
+
+        # Convert to pure reconciler input
+        field_descs = [
+            FieldDesc(
+                field_id=f.id,
+                value_type=f.value_type,
+                default_value=f.default_value,
+            )
+            for f in fields
+        ]
+
+        # Get reconcile actions
+        actions = reconcile(field_descs, existing_field_ids)
+        if not actions:
+            return  # No defaults to materialize
+
+        # Insert proposed default rows
+        fields_by_id = {f.id: f for f in fields}
+        for action in actions:
+            field = fields_by_id.get(action.field_id)
+            if not field:
+                continue
+            # Coerce the default value (should already be canonical, but re-coerce for safety)
+            try:
+                coerced_value = coerce_value(
+                    field.value_type, action.value, field.possible_values
+                )
+            except ValueTypeError as e:
+                logger.warning(
+                    f"Failed to coerce default for field {action.field_id} during reconcile: {e}"
+                )
+                continue
+            # Insert the row
+            compliance_templates_repo.add_value(
+                db,
+                field_id=action.field_id,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                value=coerced_value,
+                filled_by=user_email,
+            )
+        db.flush()  # Flush but don't commit — caller commits
+        logger.info(
+            f"Reconciled {len(actions)} default value(s) for {entity_type} {entity_id}"
+        )
 
     def has_active_template(self, db: Session, *, entity_type: str) -> bool:
         return compliance_templates_repo.get_active_template(db, entity_type=entity_type) is not None

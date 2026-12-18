@@ -89,6 +89,8 @@ class ComplianceTemplateDb(Base):
             "scope_id",
             unique=True,
             postgresql_where=Column("is_active"),
+            # The same partial index on SQLite (the test engines' create_all)
+            sqlite_where=Column("is_active"),
         ),
     )
 

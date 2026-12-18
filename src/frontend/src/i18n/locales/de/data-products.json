@@ -1231,6 +1231,7 @@
       "saveFailed": "Speichern fehlgeschlagen",
       "yes": "Ja",
       "no": "Nein",
+      "notSet": "Nicht festgelegt",
       "selectPlaceholder": "Auswählen…",
       "noOptions": "Keine Optionen definiert.",
       "low": "Niedrig",

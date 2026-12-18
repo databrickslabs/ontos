@@ -1231,6 +1231,7 @@
       "saveFailed": "Échec de l’enregistrement",
       "yes": "Oui",
       "no": "Non",
+      "notSet": "Non défini",
       "selectPlaceholder": "Sélectionner…",
       "noOptions": "Aucune option définie.",
       "low": "Bas",

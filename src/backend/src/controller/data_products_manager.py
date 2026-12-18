@@ -1980,9 +1980,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             self._validate_output_port_contracts(product_db)
             # A product deprecated while published keeps its scope (e.g. domain)
             was_published = (product_db.publication_scope or 'none').lower() != 'none'
-            if not was_published:
-                # Refuse a move the product's lifecycle doesn't have before any other check
-                lifecycle_service.resolve_action(self._db, 'data_product', product_db, 'publish')
+            # Refuse a move the product's lifecycle doesn't have before any other check
+            # (a product deprecated while published too)
+            lifecycle_service.resolve_action(self._db, 'data_product', product_db, 'publish')
 
             # Check compliance template completeness (blocks publish if mandatory fields are missing),
             # before the before_publish gates, so an incomplete product starts no gate run

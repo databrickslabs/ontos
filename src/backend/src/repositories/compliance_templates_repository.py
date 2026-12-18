@@ -279,8 +279,11 @@ class ComplianceTemplatesRepository:
         """Replace-all write: upsert the given field values, delete omitted ones.
 
         Only fields in ``valid_field_ids`` (the active template's fields) are
-        written; unknown field ids in the payload are ignored. This is the
-        materialization event. Mirrors ``set_tags_for_entity``.
+        written; unknown field ids in the payload are ignored. A ``None`` value
+        is unset, the same as an omitted field: its row is removed, so an empty
+        field neither counts as a stored value (which locks the field's type and
+        deletion) nor hides its default. This is the materialization event.
+        Mirrors ``set_tags_for_entity``.
         """
         current = (
             db.query(ComplianceTemplateValueDb)
@@ -295,7 +298,7 @@ class ComplianceTemplatesRepository:
         written_field_ids: set[UUID] = set()
 
         for field_id, value in values_by_field.items():
-            if field_id not in valid_field_ids:
+            if field_id not in valid_field_ids or value is None:
                 continue
             written_field_ids.add(field_id)
             existing = current_by_field.get(field_id)

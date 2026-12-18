@@ -155,3 +155,30 @@ def test_the_draft_owner_writes_the_values_by_email_or_username(as_persona, make
     )
     assert response.status_code == 200, response.text
     assert [v["value"] for v in response.json()["values"]] == ["gold"]
+
+
+def test_a_null_value_is_unset_and_leaves_the_field_deletable(as_persona, make_product):
+    """The modal sends blank fields as null. That stores nothing, so the field holds no
+    value: it can still be deleted, and its default isn't hidden."""
+    client = as_persona("admin")
+    created = client.post("/api/compliance-templates", json={
+        "name": "Governance", "entity_type": "data_product",
+        "fields": [{"label": "Tier", "key": "tier", "reference_id": "tier", "value_type": "string"}],
+    })
+    assert created.status_code == 201, created.text
+    template = created.json()
+    field_id = template["fields"][0]["id"]
+    assert client.post(f"/api/compliance-templates/{template['id']}/activate").status_code == 200
+    pid = make_product("draft", OWNER)
+    url = f"/api/compliance-templates/entities/data_product/{pid}/values"
+
+    filled = client.put(url, json={"values": [{"field_id": field_id, "value": "gold"}]})
+    assert filled.status_code == 200, filled.text
+    assert [v["value"] for v in filled.json()["values"]] == ["gold"]
+
+    cleared = client.put(url, json={"values": [{"field_id": field_id, "value": None}]})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["values"] == []
+
+    deleted = client.delete(f"/api/compliance-templates/{template['id']}/fields/{field_id}")
+    assert deleted.status_code == 204, deleted.text

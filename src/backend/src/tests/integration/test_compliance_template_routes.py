@@ -133,3 +133,23 @@ def test_activate_answers_400_for_a_stored_template_of_an_unknown_type(client, d
     response = client.post(f"{TEMPLATE_URL}/{stored.id}/activate")
 
     assert response.status_code == 400, response.text
+
+
+def test_a_missing_template_or_field_answers_404(client, template):
+    missing = "00000000-0000-0000-0000-000000000000"
+    field = {"label": "Owner", "key": "owner", "reference_id": "owner", "value_type": "string"}
+    assert client.post(f"{TEMPLATE_URL}/{missing}/fields", json=field).status_code == 404
+    assert client.put(f"{TEMPLATE_URL}/{template['id']}/fields/{missing}", json={"label": "x"}).status_code == 404
+    assert client.delete(f"{TEMPLATE_URL}/{template['id']}/fields/{missing}").status_code == 404
+
+
+def test_a_field_is_not_reached_through_another_templates_url(client, template):
+    other = client.post(TEMPLATE_URL, json=dict(NEW_TEMPLATE, name="Other", fields=[]))
+    assert other.status_code == 201, other.text
+    field = template["fields"][0]
+
+    updated = client.put(f"{TEMPLATE_URL}/{other.json()['id']}/fields/{field['id']}", json={"label": "Moved"})
+    assert updated.status_code == 404, updated.text
+    deleted = client.delete(f"{TEMPLATE_URL}/{other.json()['id']}/fields/{field['id']}")
+    assert deleted.status_code == 404, deleted.text
+    assert _stored_field(client, template["id"], field["id"])["label"] == "Tier"

@@ -130,14 +130,17 @@ function FieldInput({
     case 'boolean':
       return (
         <div className="flex items-center gap-2">
+          {/* No stored value and no default: unset (saved as null), not "No" */}
           <Checkbox
             id={id}
-            checked={value === true}
+            checked={value == null ? 'indeterminate' : value === true}
             disabled={disabled}
             onCheckedChange={(checked) => onChange(checked === true)}
           />
           <label htmlFor={id} className="text-sm text-muted-foreground">
-            {value === true ? t('compliance.modal.yes') : t('compliance.modal.no')}
+            {value == null
+              ? t('compliance.modal.notSet')
+              : value === true ? t('compliance.modal.yes') : t('compliance.modal.no')}
           </label>
         </div>
       );

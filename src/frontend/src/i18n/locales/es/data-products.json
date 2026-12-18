@@ -1231,6 +1231,7 @@
       "saveFailed": "Error al guardar",
       "yes": "Sí",
       "no": "No",
+      "notSet": "Sin definir",
       "selectPlaceholder": "Seleccionar…",
       "noOptions": "No hay opciones definidas.",
       "low": "Bajo",

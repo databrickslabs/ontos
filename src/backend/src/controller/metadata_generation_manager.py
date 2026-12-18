@@ -16,6 +16,7 @@ the ``metadata_generation_run`` review workflow handles notifications and
 the overall approval. Reviewers' decisions come back through ``decide``.
 """
 
+import json
 import threading
 import time
 import uuid
@@ -58,11 +59,16 @@ RESULTS_TABLE = "metagen_results"
 RESULTS_PAGE_SIZE = 2000
 DEFAULT_MODEL = "databricks-claude-sonnet-4-6"
 MAX_ACTIVE_RUNS_PER_USER = 1
-# Tables one run may cover (PRD); the caller's tables are listed up to this many
-MAX_TABLES_PER_RUN = 500
-# The job gets the run's tables by name in one job parameter; kept well below the
-# Jobs API's parameter size limits
+# The job gets the run's tables as a JSON array in one job parameter; kept well
+# below the Jobs API's parameter size limits
 MAX_TABLE_NAMES_CHARS = 10_000
+# The longest realistic table name: three 15-character parts and two dots
+REALISTIC_TABLE_NAME_CHARS = 47
+# Tables one run may cover: as many such names as fit the parameter. Each takes
+# its length plus 3 (quotes and a comma) and the array 2 brackets less one comma:
+# (10,000 - 1) // 50 = 199. Longer names may hit MAX_TABLE_NAMES_CHARS first,
+# refused with its own code.
+MAX_TABLES_PER_RUN = (MAX_TABLE_NAMES_CHARS - 1) // (REALISTIC_TABLE_NAME_CHARS + 3)
 # An ingest claim older than this is treated as abandoned (e.g. the app restarted)
 STALE_INGEST_CLAIM = timedelta(minutes=15)
 # Loading a successful job's results is retried this often before the run fails
@@ -430,11 +436,11 @@ class MetadataGenerationManager:
         table_names = selection_to_table_names(selection)
         if not self._jobs:
             raise JobsUnavailableError("Background jobs aren't available: the app has no workspace connection.")
-        self._check_no_overlapping_run(db, active, table_names, user_id=user_id)
 
         from src.repositories.workflow_installations_repository import workflow_installation_repo
         installation = workflow_installation_repo.get_by_workflow_id(db=db, workflow_id=WORKFLOW_ID)
-        if not installation:
+        # A pending or failed install has no job to run yet
+        if not installation or installation.status != "installed":
             raise JobNotEnabledError(
                 "The Metadata Generation background job is not enabled. "
                 "Ask an administrator to enable it under Settings > Jobs."
@@ -443,12 +449,20 @@ class MetadataGenerationManager:
         if request.auto_submit and request.reviewer_email and request.reviewer_email.lower() == user_id.lower():
             raise ValueError("You can't review your own Generation Run; pick another reviewer")
 
+        # The caller's UC access is checked first, so a refusal over another run
+        # never tells them about an object they can't read
         readable = readable_tables(user_workspace_client, selection, limit=MAX_TABLES_PER_RUN)
         if not readable:
             raise NoReadableTablesError("The selection holds no table you can read in Unity Catalog.")
-        job_table_names = ",".join(readable)
+        # A JSON array of catalog.schema.table names: UC names may hold commas, so a
+        # joined string could be split into other (1- or 2-part) names by the job
+        job_table_names = json.dumps(readable, separators=(",", ":"))
         if len(job_table_names) > MAX_TABLE_NAMES_CHARS:
-            raise SelectionTooLargeError("The selection names too many tables for one run. Pick fewer schemas or tables.")
+            raise SelectionTooLargeError(
+                "The selection names too many tables for one run. Pick fewer schemas or tables.",
+                limit=MAX_TABLE_NAMES_CHARS,
+            )
+        self._check_no_overlapping_run(db, active, table_names, user_id=user_id)
 
         model = request.model or self._settings.LLM_ENDPOINT or DEFAULT_MODEL
         options = {
@@ -640,6 +654,7 @@ class MetadataGenerationManager:
         cancelled with its suggestions in place.
         """
         self._check_cancellable(run)
+        self._check_not_generated(run)
         if run.job_run_id and self._jobs:
             try:
                 self._jobs.cancel_run(int(run.job_run_id))
@@ -655,6 +670,10 @@ class MetadataGenerationManager:
                     # Too late to cancel: the descriptions are generated, and the next
                     # refresh loads them
                     raise RunIngestingError("The job has finished and its results are being loaded") from e
+            else:
+                # The job may have succeeded between the check and the cancel, which
+                # the Jobs API then accepts: its descriptions are loaded, not dropped
+                self._check_not_generated(run)
         cancelled = (
             db.query(MetadataGenerationRunDb)
             .filter(
@@ -679,6 +698,23 @@ class MetadataGenerationManager:
         if cancelled != 1:
             self._check_cancellable(run)
         return run
+
+    def _check_not_generated(self, run: MetadataGenerationRunDb) -> None:
+        """Refuse to cancel a run whose job already succeeded, before any Jobs API cancel.
+
+        The Jobs API may accept a cancel of a finished job, and the run would then be
+        marked cancelled with its generated descriptions discarded. A run with a
+        failed ingest attempt (``ingest_attempts > 0``) is past its job too.
+        """
+        if (run.ingest_attempts or 0) > 0:
+            raise RunIngestingError("The job has finished and its results are being loaded")
+        status = self._job_status(run)
+        if (
+            status
+            and status.get("life_cycle_state") in _TERMINAL_LIFE_CYCLE_STATES
+            and status.get("result_state") == "SUCCESS"
+        ):
+            raise RunIngestingError("The job has finished and its results are being loaded")
 
     @staticmethod
     def _check_cancellable(run: MetadataGenerationRunDb) -> None:
@@ -772,6 +808,12 @@ class MetadataGenerationManager:
         if run.status_unavailable_since is not None:
             run.status_unavailable_since = None
             db.commit()
+        if status.get("life_cycle_state") == "QUEUED":
+            # Waiting in the job queue (max_concurrent_runs reached): the job hasn't
+            # started, so the give-up clock (JOB_STATUS_GIVE_UP) starts later
+            run.started_at = _now()
+            db.commit()
+            return run
         if status.get("life_cycle_state") in _TERMINAL_LIFE_CYCLE_STATES:
             # SKIPPED / INTERNAL_ERROR runs have no result state
             result_state = status.get("result_state") or status.get("life_cycle_state")

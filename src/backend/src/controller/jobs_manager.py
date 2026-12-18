@@ -475,6 +475,10 @@ class JobsManager(ThreadBoundDb):
         if 'max_concurrent_runs' in wf_def:
             job_settings_kwargs['max_concurrent_runs'] = int(wf_def['max_concurrent_runs'])
 
+        queue = self._queue_settings(wf_def)
+        if queue is not None:
+            job_settings_kwargs['queue'] = queue
+
         if 'email_notifications' in wf_def:
             email_config = wf_def['email_notifications']
             if isinstance(email_config, dict):
@@ -531,6 +535,15 @@ class JobsManager(ThreadBoundDb):
         self._notifications_manager.handle_actionable_notification(
             self._db, 'handle_job_enable_request', {'workflow_id': workflow_id},
         )
+
+    @staticmethod
+    def _queue_settings(wf_def: Dict[str, Any]) -> Optional[jobs.QueueSettings]:
+        """The YAML's ``queue: {enabled: ...}``: queued runs past ``max_concurrent_runs``
+        wait instead of being SKIPPED."""
+        queue = wf_def.get('queue')
+        if not isinstance(queue, dict) or 'enabled' not in queue:
+            return None
+        return jobs.QueueSettings(enabled=bool(queue['enabled']))
 
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
         run_as = self._run_as()  # before any job call
@@ -593,6 +606,10 @@ class JobsManager(ThreadBoundDb):
         
         if 'max_concurrent_runs' in wf_def:
             job_settings.max_concurrent_runs = int(wf_def['max_concurrent_runs'])
+
+        queue = self._queue_settings(wf_def)
+        if queue is not None:
+            job_settings.queue = queue
         
         if 'email_notifications' in wf_def:
             email_config = wf_def['email_notifications']

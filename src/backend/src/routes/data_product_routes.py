@@ -368,8 +368,13 @@ async def publish_product(
         logger.error("Validation error publishing product %s: %s", product_id, e)
         # 409: the lifecycle has no (or no single) publish move from this stage
         from src.common.api_errors import InvalidStatusTransitionError
+        from src.common.workflow_triggers import PublishBlockedError, PublishGateEvaluationError
         from src.controller.lifecycle_service import LifecycleActionUnresolvedError
-        refused_move = isinstance(e, (InvalidStatusTransitionError, LifecycleActionUnresolvedError))
+        # A before_publish gate that blocks (#996) is a refused move too
+        refused_move = isinstance(e, (
+            InvalidStatusTransitionError, LifecycleActionUnresolvedError,
+            PublishBlockedError, PublishGateEvaluationError,
+        ))
         error_status = 409 if refused_move or "Invalid transition" in str(e) else 400
         raise HTTPException(status_code=error_status, detail=str(e))
     except HTTPException:
@@ -632,6 +637,26 @@ async def handle_certify_product(
         raise HTTPException(status_code=500, detail="Failed to handle certification request")
 
 
+def _open_publication_requester(change_log_manager, db, product_id: str):
+    """Who made the product's publication request, unless it was decided since; or None.
+
+    The latest request is open until an approval (``publication_approved``) or a
+    denial (``publication_denied``) is logged after it.
+    """
+    requested = change_log_manager.get_changes_for_entity(
+        db, "data_product", product_id, limit=1, action="publication_requested",
+    )
+    if not requested:
+        return None
+    for closing in ("publication_denied", "publication_approved"):
+        decided = change_log_manager.get_changes_for_entity(
+            db, "data_product", product_id, limit=1, action=closing,
+        )
+        if decided and decided[0].timestamp >= requested[0].timestamp:
+            return None
+    return requested[0].username
+
+
 @router.post('/data-products/{product_id}/handle-publish')
 async def handle_publish_product(
     product_id: str,
@@ -684,12 +709,27 @@ async def handle_publish_product(
         if scope not in valid_scopes:
             raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
-        # Same checks and triggers as set-publication-scope.
+        # Same checks and triggers as set-publication-scope. The before_publish gates
+        # (#996) run for the requester, as if they published it themselves (as for a
+        # contract's publish request); the approver when no open request is recorded.
+        requester = _open_publication_requester(change_log_manager, db, product_id) or username
         try:
-            product_db = manager.set_publication_scope(product_id, scope, username, db=db)
+            product_db = manager.set_publication_scope(
+                product_id, scope, username, db=db, gate_user=requester,
+            )
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
 
+        # The request is decided: a later handle-publish without a new request runs
+        # the gates for its approver, not for this request's requester
+        change_log_manager.log_change_with_details(
+            db,
+            entity_type="data_product",
+            entity_id=product_id,
+            action="publication_approved",
+            username=username,
+            details={"scope": scope},
+        )
         audit_manager.log_action(
             db=db,
             username=username,

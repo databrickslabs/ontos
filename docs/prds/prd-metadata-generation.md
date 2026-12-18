@@ -38,7 +38,7 @@ Stewards start a **Generation Run** over a selection of UC catalogs, schemas or 
 - Tables, views and columns. Catalog/schema descriptions are out of scope.
 - Default: only objects without a UC description. Opt-in "regenerate existing".
 - Data sampling (`allow_data`) is off by default. A per-run toggle is only offered when an admin setting permits it.
-- Limits (admin-configurable): 500 tables per run, 1 active run per user, job `max_concurrent_runs: 3`.
+- Limits (admin-configurable): 199 tables per run (what fits the job parameter, see the decision record), 1 active run per user, job `max_concurrent_runs: 3` with queueing.
 
 **Execution** — see the decision record. The background job `workflows/metagen_generate/` runs as the app SP, with dbxmetagen output in the app's deploy-time catalog and schema (those of the app volume, else `DATABRICKS_CATALOG`.`DATABRICKS_SCHEMA`). A normalized Delta staging table `metagen_results` is ingested by the app through the SQL warehouse. Status comes from the Jobs API, refreshed on demand by the run page and by the `JobsManager` poller as backstop. `ingest_results(run_id)` is idempotent. Cancel cancels the Databricks job run.
 
@@ -62,7 +62,7 @@ Stewards start a **Generation Run** over a selection of UC catalogs, schemas or 
 - `metagen_suggestions`: run, kind, object type, FQN, column, base/proposed/edited text, status (`pending | accepted | rejected | applied | conflict | not_applicable | superseded`), review back-pointers, applied by/at, before/after.
 
 **Permissions** — new feature `metadata-generation` (BUILD group):
-- Read-only: view runs.
+- Read-only: view their own runs and those runs' suggestions (v1.2; a feature admin sees every run). Showing other users' runs, with each viewer's suggestions filtered by their own UC access, is planned for v1.3.
 - Read/Write: start runs and submit for review.
 - Admin: settings, force-apply, delete any run.
 

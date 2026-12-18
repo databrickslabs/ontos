@@ -8,6 +8,7 @@ the Ontos database (see docs/decisions/metadata-generation-execution.md).
 """
 
 import argparse
+import json
 import sys
 import traceback
 import uuid
@@ -18,7 +19,6 @@ from pyspark.sql.types import StringType, StructField, StructType, TimestampType
 
 RESULTS_TABLE = "metagen_results"
 DBXMETAGEN_LOG_TABLE = "metadata_generation_log"
-SKIP_SCHEMAS = {"information_schema"}
 
 RESULTS_SCHEMA = StructType([
     StructField("ontos_run_id", StringType(), False),
@@ -40,37 +40,32 @@ def quote_fqn(fqn: str) -> str:
     return ".".join(f"`{part.replace('`', '``')}`" for part in fqn.split("."))
 
 
-def expand_selection(spark: SparkSession, names: List[str]) -> List[str]:
-    """Expand ``cat``, ``cat.sch`` and ``cat.sch.tbl`` entries into table FQNs."""
+def parse_table_names(raw: str) -> List[str]:
+    """The run's tables from the ``--table_names`` JSON array.
+
+    Ontos resolves the selection to the tables the caller can read and passes
+    exactly those, as ``catalog.schema.table`` names. Only such 3-part entries
+    are taken: a 1- or 2-part name is never expanded, since the job runs as the
+    app's service principal and would read tables the caller can't. A JSON
+    array keeps a comma inside a UC name (allowed there) part of that name.
+    """
+    try:
+        names = json.loads(raw)
+    except (TypeError, ValueError) as e:
+        raise ValueError("--table_names must be a JSON array of catalog.schema.table names") from e
+    if not isinstance(names, list):
+        raise ValueError("--table_names must be a JSON array of catalog.schema.table names")
     tables: List[str] = []
-    for name in names:
-        parts = name.split(".")
-        if len(parts) == 3:
-            tables.append(name)
-        elif len(parts) == 2:
-            tables.extend(_tables_in_schema(spark, parts[0], parts[1]))
-        elif len(parts) == 1:
-            for row in spark.sql(f"SHOW SCHEMAS IN {quote_fqn(parts[0])}").collect():
-                schema = row[0]
-                if schema.lower() in SKIP_SCHEMAS:
-                    continue
-                tables.extend(_tables_in_schema(spark, parts[0], schema))
-        else:
-            print(f"Skipping unrecognized selection entry: {name}")
-    # De-duplicate while keeping order
     seen = set()
-    unique = []
-    for t in tables:
-        if t.lower() not in seen:
-            seen.add(t.lower())
-            unique.append(t)
-    return unique
-
-
-def _tables_in_schema(spark: SparkSession, catalog: str, schema: str) -> List[str]:
-    rows = spark.sql(f"SHOW TABLES IN {quote_fqn(catalog + '.' + schema)}").collect()
-    # SHOW TABLES returns (database, tableName, isTemporary)
-    return [f"{catalog}.{schema}.{row['tableName']}" for row in rows if not row["isTemporary"]]
+    for name in names:
+        parts = name.split(".") if isinstance(name, str) else []
+        if len(parts) != 3 or not all(part.strip() for part in parts):
+            print(f"Skipping a selection entry that is not a catalog.schema.table name: {name!r}")
+            continue
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            tables.append(name)
+    return tables
 
 
 def describe_table(spark: SparkSession, fqn: str) -> Tuple[str, Optional[str], Dict[str, Optional[str]]]:
@@ -152,7 +147,7 @@ def main():
 
     parser = argparse.ArgumentParser(description="Generate UC descriptions with dbxmetagen")
     parser.add_argument("--ontos_run_id", type=str, required=True)
-    parser.add_argument("--table_names", type=str, required=True)  # comma-separated cat[.sch[.tbl]]
+    parser.add_argument("--table_names", type=str, required=True)  # JSON array of catalog.schema.table
     parser.add_argument("--output_catalog", type=str, required=True)
     parser.add_argument("--output_schema", type=str, required=True)
     parser.add_argument("--model", type=str, required=True)
@@ -165,12 +160,10 @@ def main():
     run_id = str(uuid.UUID(args.ontos_run_id))  # also guards the DELETE below
     allow_data = parse_bool(args.allow_data)
     regenerate_existing = parse_bool(args.regenerate_existing)
-    selection = [n.strip() for n in args.table_names.split(",") if n.strip()]
     output_prefix = f"{args.output_catalog}.{args.output_schema}"
 
     print("\nJob Parameters:")
     print(f"  Ontos run ID: {run_id}")
-    print(f"  Selection: {selection}")
     print(f"  Output schema: {output_prefix}")
     print(f"  Model: {args.model}, style: {args.comment_style}")
     print(f"  Allow data: {allow_data}, regenerate existing: {regenerate_existing}")
@@ -178,8 +171,8 @@ def main():
     spark = SparkSession.builder.getOrCreate()
 
     try:
-        tables = expand_selection(spark, selection)
-        print(f"\nResolved {len(tables)} table(s)")
+        tables = parse_table_names(args.table_names)
+        print(f"\nTables: {tables}")
 
         # Current UC descriptions become each suggestion's base text
         described: Dict[str, Tuple[str, Optional[str], Dict[str, Optional[str]]]] = {}
@@ -193,6 +186,11 @@ def main():
             fqn for fqn, (_, table_comment, columns) in described.items()
             if regenerate_existing or not is_fully_described(table_comment, columns)
         ]
+        # dbxmetagen takes its tables as one comma-joined string, which would split
+        # such a name into other names (a bare part reads as a whole catalog)
+        for fqn in [t for t in targets if "," in t]:
+            print(f"Skipping {fqn}: dbxmetagen can't take a table name that contains a comma")
+        targets = [t for t in targets if "," not in t]
         print(f"{len(targets)} table(s) need descriptions")
 
         results_table = f"{output_prefix}.{RESULTS_TABLE}"

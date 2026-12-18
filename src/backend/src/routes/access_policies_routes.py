@@ -144,7 +144,8 @@ async def policy_validation(entity_id: str, request: Request, db: DBSessionDep, 
         row = manager.require_visible(db, KIND_POLICY, entity_id, _email(current_user), await _is_admin(request, current_user))
     except AccessPolicyError as e:
         raise _http(e)
-    issues = manager.validate_body(db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {})
+    issues = manager.validate_body(
+        db, row.policy_type, row.conflict, row.inherit_from or [], row.body or {}, uid=row.uid)
     return {
         "valid": not any(i["severity"] == "error" for i in issues),
         "issues": issues,

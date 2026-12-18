@@ -199,6 +199,9 @@ def _validate(db, row, revision, client):
         or revision.confirmed_hash != revision.plan_hash
     ):
         raise ExecutionRefused("confirmation_required")
+    updating = bool(row.remote_name and not (revision.checkpoint or {}).get("page"))
+    if updating and not getattr(settings, "KNOWLEDGE_ALLOW_NONATOMIC_UPDATES", False):
+        raise ExecutionRefused("conditional_update_unavailable")
     stored = revision.plan
     if (
         stored.get("plan_hash") != revision.plan_hash
@@ -209,6 +212,9 @@ def _validate(db, row, revision, client):
     fresh = _live_plan(
         db, client, revision.confirmed_by, config, remote_exists=bool(row.remote_name)
     )
+    from src.common.knowledge_updates import bind_reviewed_update, update_review_evidence
+
+    fresh = bind_reviewed_update(db, row, fresh, operation=config.operation)
     _check_frozen_targets(stored, fresh.get("target_identities"), fresh["links"])
     if _canonical_plan(stored) != _canonical_plan(fresh):
         raise ExecutionRefused("publication_sources_changed")
@@ -237,9 +243,14 @@ def _validate(db, row, revision, client):
         raise ExecutionRefused("duplicate_delivery_mode")
     if config.operation != "create_or_update":
         raise ExecutionRefused("operation_unavailable")
-    if row.remote_name and not (revision.checkpoint or {}).get("page"):
-        # External delivery does not bypass an unavailable overwrite policy.
-        raise ExecutionRefused("conditional_update_unavailable")
+    if updating:
+        update = stored.get("remote_update")
+        if not isinstance(update, dict) or update.get("remote_name") != row.remote_name:
+            raise ExecutionRefused("reviewed_update_required")
+        if (revision.checkpoint or {}).get("update_review") != update_review_evidence(
+            revision.confirmed_by, stored
+        ):
+            raise ExecutionRefused("update_confirmation_required")
     if len(stored["links"]) > 100:
         raise ExecutionRefused("link_batch_limit")
     return config
@@ -476,8 +487,34 @@ def execute_queued(db, publication_id, client):
                     if latest.remote_name and latest.remote_name != page["name"]:
                         raise ExecutionRefused("remote_identity_changed")
                     latest.remote_name = page["name"]
-                    latest.baseline = {key: page.get(key) for key in rev.plan["update_mask"]}
+                    latest.baseline = {
+                        key: deepcopy(page[key]) for key in rev.plan["update_mask"] if key in page
+                    }
                     progress["page"] = deepcopy(event)
+                elif event["operation"].startswith("update_page_"):
+                    if event.get("name", event.get("remote_name")) != latest.remote_name:
+                        raise ExecutionRefused("remote_identity_changed")
+                    update = progress.setdefault("update", {})
+                    stage = event["operation"].removeprefix("update_page_")
+                    if stage == "intent":
+                        if update.get("intent") and not update.get("aborted"):
+                            raise ExecutionRefused("update_outcome_unknown")
+                        update.clear()
+                        update["intent"] = deepcopy(event)
+                        update["outcome"] = "unknown"
+                    elif stage == "aborted":
+                        update["aborted"] = deepcopy(event)
+                        update["outcome"] = "not_written"
+                    elif stage == "ack":
+                        if event.get("page", {}).get("name") != latest.remote_name:
+                            raise ExecutionRefused("remote_identity_changed")
+                        update["ack"] = deepcopy(event)
+                        update["outcome"] = "acknowledged"
+                    elif stage == "observed":
+                        update["observed"] = deepcopy(event)
+                        update["outcome"] = "observed"
+                    else:
+                        raise ExecutionRefused("update_checkpoint_invalid")
                 elif event["operation"] == "create_link":
                     existing = list(latest.owned_links or [])
                     if not any(item.get("name") == event["link"]["name"] for item in existing):
@@ -509,15 +546,52 @@ def execute_queued(db, publication_id, client):
             revision.checkpoint = progress
             db.commit()
             row, revision = current()
-            if not row.remote_name:
-                remote_started = True
-                remote.create_page(
-                    revision.plan["page"], revision.request_id, checkpoint=checkpoint
-                )
-            row, revision = current()
-            # A retry token returns current content, not necessarily the original
-            # payload; do not silently overwrite drift or claim a changed Page.
-            observed = remote.get_page(row.remote_name)
+            update = revision.plan.get("remote_update")
+            if update is not None:
+                _validate(db, row, revision, client)
+                recovery = (revision.checkpoint or {}).get("update", {})
+                if recovery.get("aborted"):
+                    raise ExecutionRefused("update_review_required")
+                if recovery.get("intent") and not recovery.get("ack"):
+                    raise ExecutionRefused("update_outcome_unknown")
+                if recovery.get("ack"):
+                    # An acknowledged write may recover observation only; never
+                    # PATCH again after a transport/persistence/readback failure.
+                    observed = remote.get_page(row.remote_name)
+                    if observed.get("name") != row.remote_name or any(
+                        key not in observed or observed[key] != value
+                        for key, value in update["patch"].items()
+                    ):
+                        raise ExecutionRefused("update_observation_unverified")
+                    checkpoint(
+                        {
+                            "operation": "update_page_observed",
+                            "name": row.remote_name,
+                            "page": observed,
+                            "observation": "observed",
+                            "conditional_write": False,
+                        }
+                    )
+                else:
+                    remote_started = True
+                    observed = remote.update_page(
+                        row.remote_name,
+                        update["patch"],
+                        update["update_mask"],
+                        {**update["baseline"], "name": row.remote_name},
+                        allow_nonatomic=True,
+                        checkpoint=checkpoint,
+                    )
+                row, revision = current()
+            else:
+                if not row.remote_name:
+                    remote_started = True
+                    remote.create_page(
+                        revision.plan["page"], revision.request_id, checkpoint=checkpoint
+                    )
+                row, revision = current()
+                # Create retries never overwrite a changed remote Page.
+                observed = remote.get_page(row.remote_name)
             if any(observed.get(key) != value for key, value in revision.plan["page"].items()):
                 raise ExecutionRefused("remote_content_unverified")
             for category, target in links:
@@ -558,6 +632,11 @@ def execute_queued(db, publication_id, client):
                     checkpoint=checkpoint,
                 )
             row, revision = current()
+            from src.common.knowledge_updates import merge_owned_baseline, owned_baseline
+
+            row.baseline = merge_owned_baseline(
+                owned_baseline(db, row), observed, revision.plan["update_mask"]
+            )
             progress = deepcopy(revision.checkpoint or {})
             progress.setdefault("modes", {})["direct"] = {
                 "status": "succeeded",
@@ -589,12 +668,18 @@ def execute_queued(db, publication_id, client):
             revision = repo.revision(db, row)
             if revision.id != revision_id or row.status != "running":
                 raise
-            has_remote = bool(
-                row.remote_name
-                or (revision.checkpoint or {}).get("page")
-                or (revision.checkpoint or {}).get("remote_outcome") == "unknown"
-                or remote_started
-            )
+            update_progress = (revision.checkpoint or {}).get("update", {})
+            if revision.plan.get("remote_update") is not None:
+                has_remote = not update_progress.get("aborted") and bool(
+                    update_progress.get("intent") or update_progress.get("ack") or remote_started
+                )
+            else:
+                has_remote = bool(
+                    row.remote_name
+                    or (revision.checkpoint or {}).get("page")
+                    or (revision.checkpoint or {}).get("remote_outcome") == "unknown"
+                    or remote_started
+                )
             row.status = revision.status = "partial" if has_remote else "failed"
             revision.error_code = getattr(exc, "code", None) or "publication_execution_failed"
             repo.event(
@@ -603,7 +688,13 @@ def execute_queued(db, publication_id, client):
                 "execution_failed",
                 revision.confirmed_by or row.created_by,
                 code=revision.error_code,
-                remote_outcome="unknown" if remote_started else "not_started",
+                remote_outcome=(
+                    "not_written"
+                    if (revision.checkpoint or {}).get("update", {}).get("aborted")
+                    else "unknown"
+                    if remote_started
+                    else "not_started"
+                ),
             )
             db.commit()
             return _record(row, revision)
@@ -632,6 +723,7 @@ def deterministic_manifest(publication, revision):
         "baseline": deepcopy(publication.baseline),
         "page": deepcopy(revision.plan["page"]),
         "update_mask": list(revision.plan["update_mask"]),
+        "remote_update": deepcopy(revision.plan.get("remote_update")),
         "links": deepcopy(links),
         "target_identities": targets,
         "target_resolution_policy": {

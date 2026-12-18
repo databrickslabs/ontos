@@ -77,6 +77,44 @@ parameters:
   knowledge_allowed_domains: '[]'
   knowledge_allow_nonatomic_updates: 'false'
 configurable_parameters:
+- name: knowledge_authorization_mode
+  type: string
+  pattern: '^(disabled|publisher_service)$'
+  description: 'Authorization mode: disabled or publisher_service. Publisher service requires explicit saved writer, workspace and manager bindings plus normal current AppRole/source authorization. Run parameters never authorize it.'
+  required: true
+  default: disabled
+- name: knowledge_publisher_principal_id
+  type: string
+  pattern: '^(|[1-9][0-9]{0,63})$'
+  description: Expected numeric SCIM ID of the publisher service principal; requires independent live writer verification
+  required: false
+  default: ''
+- name: knowledge_publisher_client_id
+  type: string
+  description: Expected publisher service principal application client UUID
+  required: false
+  default: ''
+- name: knowledge_workspace_id
+  type: string
+  pattern: '^(|[1-9][0-9]{0,63})$'
+  description: Expected numeric workspace ID; configuration alone is not live workspace or account proof
+  required: false
+  default: ''
+- name: knowledge_sync_managers
+  type: string
+  description: 'Exact manager bindings as a JSON array of {"subject_id":"numeric SCIM ID","user_name":"canonical UPN","email":"primary email"}. Unique identities only; no groups, roles, booleans or credentials. A binding does not grant an AppRole.'
+  required: false
+  default: '[]'
+- name: knowledge_service_reads
+  type: boolean
+  description: Explicitly allow service read operations subject to current capability and authorization checks
+  required: true
+  default: false
+- name: knowledge_service_adoption
+  type: boolean
+  description: Explicitly allow service adoption subject to current capability, authorization and human review checks
+  required: true
+  default: false
 - name: knowledge_default_fields
   type: string
   description: 'Workspace field rules as a JSON object keyed by native Page field (for example {"display_name":{"source":"asset.name"}}). Administrator policy is read from the saved configuration, never run parameters.'

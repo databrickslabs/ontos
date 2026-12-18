@@ -1,6 +1,6 @@
 """Durable execution tests. Mocked transport is not live API acceptance."""
 
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -55,7 +55,7 @@ def context(monkeypatch):
         plan_hash=plan["plan_hash"],
         confirmed_hash=plan["plan_hash"],
         confirmed_by=ACTOR,
-        confirmed_at=datetime.now(UTC),
+        confirmed_at=datetime.now(timezone.utc),  # noqa: UP017 - Python 3.10 fixture compatibility
         policy_fingerprint="current",
     )
     db.add(revision)

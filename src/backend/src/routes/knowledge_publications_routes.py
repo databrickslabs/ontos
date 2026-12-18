@@ -56,7 +56,9 @@ async def resolved_plan(request, db, user, config, data, *, row=None):
     from src.common.knowledge_targets import validate_targets
 
     plan["target_identities"] = canonical_target_identities(
-        validate_targets(request, user, plan["links"], config.destination.account_id) if plan["links"] else []
+        validate_targets(request, user, plan["links"], config.destination.account_id)
+        if plan["links"]
+        else []
     )
     plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
     return plan
@@ -87,6 +89,10 @@ def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(g
 
     return {
         "templates": available_templates(db),
+        "destination": {
+            "account_id": settings.KNOWLEDGE_ACCOUNT_ID,
+            "domains": sorted(settings.KNOWLEDGE_ALLOWED_DOMAINS),
+        },
         "operations": {
             "create_or_update": available(
                 enabled, "Configure and validate the Knowledge destination in Settings > Jobs"

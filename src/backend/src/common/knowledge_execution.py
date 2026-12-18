@@ -248,11 +248,11 @@ def _validate(db, row, revision, client):
     )
     if len(config.delivery_modes) != len(set(config.delivery_modes)):
         raise ExecutionRefused("duplicate_delivery_mode")
-    if "direct" in config.delivery_modes:
-        if config.operation != "create_or_update":
-            raise ExecutionRefused("operation_unavailable")
-        if row.remote_name and not (revision.checkpoint or {}).get("page"):
-            raise ExecutionRefused("conditional_update_unavailable")
+    if config.operation != "create_or_update":
+        raise ExecutionRefused("operation_unavailable")
+    if row.remote_name and not (revision.checkpoint or {}).get("page"):
+        # External delivery does not bypass an unavailable overwrite policy.
+        raise ExecutionRefused("conditional_update_unavailable")
     if len(stored["links"]) > 100:
         raise ExecutionRefused("link_batch_limit")
     return config
@@ -628,6 +628,11 @@ def deterministic_manifest(publication, revision):
     This is a proposal artifact, never evidence that external changes occurred.
     It contains no credentials, source snapshots or executable templates.
     """
+    links = revision.plan["links"]
+    frozen = revision.plan.get("target_identities")
+    if frozen is None and any(link.get("target_type") == "app" for link in links):
+        raise ExecutionRefused("target_identities_required")
+    targets = canonical_target_identities(frozen or [])
     payload = {
         "schema": "ontos.knowledge-publication/v1",
         "publication_id": publication.id,
@@ -640,7 +645,14 @@ def deterministic_manifest(publication, revision):
         "baseline": deepcopy(publication.baseline),
         "page": deepcopy(revision.plan["page"]),
         "update_mask": list(revision.plan["update_mask"]),
-        "links": deepcopy(revision.plan["links"]),
+        "links": deepcopy(links),
+        "target_identities": targets,
+        "target_resolution_policy": {
+            "authority": "target_identities",
+            "mutable_link_targets": "informational_only",
+            "on_identity_change": "stop_and_review",
+            "instruction": "Apply only the reviewed canonical asset identities. Never resolve an App name again; verify its frozen ID or stop for a new review.",
+        },
         "source_versions": deepcopy(revision.plan["source_versions"]),
         "remote_applied": False,
         "conditional_write_available": False,
@@ -692,7 +704,7 @@ def _deliver_artifacts(db, row, revision, config, client):
                 "instructions": (
                     "Observe direct-job progress; do not execute a second remote write"
                     if "direct" in config.delivery_modes
-                    else "Review the manifest and apply externally; acknowledgment is an attestation, not remote verification"
+                    else "Use only the manifest target_identities; verify frozen identities and stop on change. Acknowledgment is an attestation, not remote verification"
                 ),
             },
             source_user=revision.confirmed_by,

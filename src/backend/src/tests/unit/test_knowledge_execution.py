@@ -599,3 +599,69 @@ def test_target_descriptor_order_and_duplicate_count():
     execution._check_frozen_targets(plan, [second, first], [])
     with pytest.raises(execution.ExecutionRefused, match="publication_targets_changed"):
         execution._check_frozen_targets(plan, [first, second, second], [])
+
+
+@pytest.mark.parametrize("modes", [["indirect"], ["manual"], ["indirect", "manual"]])
+def test_external_manifest_retains_reviewed_app_uuid(app_target_context, modes):
+    import json
+    from src.db_models.notifications import NotificationDb
+
+    c = app_target_context
+    if "manual" in modes:
+        NotificationDb.__table__.create(c.db.get_bind())
+    config = c.config.model_copy(update={"delivery_modes": modes})
+    plan = execution._live_plan(c.db, c.client, ACTOR, config)
+    c.rev.config = config.model_dump(mode="json")
+    c.rev.plan = plan
+    c.rev.plan_hash = c.rev.confirmed_hash = plan["plan_hash"]
+    c.db.commit()
+    result = run(c)
+    assert result["status"] in ("exported", "awaiting_ack")
+    manifest = result["checkpoint"]["manifest"]
+    exported = json.loads(manifest["content"])
+    assert exported["links"][0]["target"] == "inventory-app"
+    assert exported["target_identities"] == plan["target_identities"]
+    assert exported["target_identities"][0]["asset_id"] == c.app_id
+    assert exported["target_resolution_policy"]["mutable_link_targets"] == "informational_only"
+    assert exported["target_resolution_policy"]["on_identity_change"] == "stop_and_review"
+    assert exported["remote_applied"] is False
+    if "manual" in modes:
+        task = c.db.get(NotificationDb, result["checkpoint"]["modes"]["manual"]["notification_id"])
+        assert json.loads(task.action_payload)["data"]["manifest"] == manifest
+    c.remote.create_page.assert_not_called()
+    c.client.apps.get.return_value.id = str(uuid4())
+    with pytest.raises(execution.ExecutionRefused, match="publication_targets_changed"):
+        execution.export_manifest(c.db, c.row.id, c.client, actor=ACTOR, plan_hash=c.rev.plan_hash)
+
+
+def test_manifest_rejects_app_without_reviewed_identity(app_target_context):
+    c = app_target_context
+    c.rev.plan = {key: value for key, value in c.rev.plan.items() if key != "target_identities"}
+    with pytest.raises(execution.ExecutionRefused, match="target_identities_required"):
+        execution.deterministic_manifest(c.row, c.rev)
+
+
+@pytest.mark.parametrize("modes", [["indirect"], ["manual"]])
+def test_external_delivery_cannot_bypass_unavailable_update_policy(context, modes):
+    c = context
+    set_modes(c, modes)
+    c.row.remote_name = PAGE
+    c.db.commit()
+    with pytest.raises(execution.ExecutionRefused, match="conditional_update_unavailable"):
+        execution.export_manifest(c.db, c.row.id, c.client, actor=ACTOR, plan_hash=c.rev.plan_hash)
+    assert not c.rev.checkpoint
+    c.remote.create_page.assert_not_called()
+
+
+@pytest.mark.parametrize("modes", [["indirect"], ["manual"]])
+def test_external_delivery_cannot_export_unavailable_lifecycle(context, modes):
+    c = context
+    config = c.config.model_copy(update={"delivery_modes": modes, "operation": "unpublish"})
+    plan = compose(config, c.snapshots)
+    c.rev.config = config.model_dump(mode="json")
+    c.rev.plan = plan
+    c.rev.plan_hash = c.rev.confirmed_hash = plan["plan_hash"]
+    c.db.commit()
+    with pytest.raises(execution.ExecutionRefused, match="operation_unavailable"):
+        execution.export_manifest(c.db, c.row.id, c.client, actor=ACTOR, plan_hash=c.rev.plan_hash)
+    assert not c.rev.checkpoint

@@ -51,6 +51,13 @@ class KnowledgeUpdateOutcomeUnknown(RuntimeError):
     code = "update_outcome_unknown"
 
 
+class KnowledgePreWriteRefused(RuntimeError):
+    """Revalidation refused the write and a no-PATCH abort was durably recorded."""
+
+    code = "update_revalidation_failed"
+    known_not_written = True
+
+
 class KnowledgeObservationError(KnowledgeDriftError):
     """PATCH was acknowledged, but bounded readback did not establish intent."""
 
@@ -187,12 +194,27 @@ class KnowledgeRemote:
     request_id. That token is scoped to account+caller and only while the Page
     exists. Never generate a replacement token on retry, nor infer ownership of
     a link merely from its idempotent create response.
+
+    authorize must independently reload current authority and raise on refusal;
+    it must not recurse through this same authorize-wrapped adapter. It guards
+    outer SDK invocations, NOT SDK-internal network retries. No authority result
+    is cached. PATCH uses a separate single-send transport and a final guard.
     """
 
-    def __init__(self, client: Any, *, max_attempts: int = 3, sleep: Callable = time.sleep):
+    def __init__(
+        self,
+        client: Any,
+        *,
+        max_attempts: int = 3,
+        sleep: Callable = time.sleep,
+        authorize: Callable[[], None] | None = None,
+    ):
         if not 1 <= max_attempts <= 5:
             raise ValueError("max_attempts must be between 1 and 5")
+        if authorize is not None and not callable(authorize):
+            raise ValueError("authorize must be callable or None")
         self.client = client
+        self.authorize = authorize
         self.max_attempts = max_attempts
         self.sleep = sleep
 
@@ -211,8 +233,24 @@ class KnowledgeRemote:
             "delete_page": False,
         }
 
-    def _call(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    def _call(
+        self,
+        method: str,
+        path: str,
+        *,
+        _on_authorization_failure: Callable[[], None] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        # Fresh permission checks guard each OUTER SDK call, including retries.
+        # SDK-internal network retries remain SDK-controlled; this is not CAS.
         for attempt in range(self.max_attempts):
+            if self.authorize is not None:
+                try:
+                    self.authorize()
+                except Exception:
+                    if _on_authorization_failure is not None:
+                        _on_authorization_failure()
+                    raise
             try:
                 response = self.client.api_client.do(
                     method,
@@ -342,6 +380,7 @@ class KnowledgeRemote:
         *,
         allow_nonatomic: bool = False,
         checkpoint: Checkpoint | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Reviewed non-atomic update, default disabled; NEVER a CAS guarantee.
 
@@ -351,6 +390,12 @@ class KnowledgeRemote:
         GET; ACK must commit before readback. A persisted intent without ACK is
         an unknown outcome and must not be automatically retried by the caller.
         No Page unpublish, unlink or delete policy is enabled by this opt-in.
+        Opt-in also requires before_write or constructor authorize. It must
+        raise on current actor/source/policy/plan refusal. Its final invocation
+        is immediately after the fresh GET comparison and before the one PATCH.
+        Abort reasons are drift or revalidation_failed. A durably recorded
+        revalidation_failed abort raises KnowledgePreWriteRefused (known no
+        PATCH); failed abort persistence leaves KnowledgeUpdateOutcomeUnknown.
         """
         _resource(name, _PAGE)
         mask = list(update_mask)
@@ -380,6 +425,29 @@ class KnowledgeRemote:
                     raise KnowledgeCapabilityUnavailable(
                         "Guarded updates require a durable checkpoint callback"
                     )
+                guard = before_write if before_write is not None else self.authorize
+                if not callable(guard):
+                    raise KnowledgeCapabilityUnavailable(
+                        "Guarded updates require a callable pre-write guard"
+                    )
+
+                def refuse_before_write():
+                    try:
+                        checkpoint(
+                            {
+                                "operation": "update_page_aborted",
+                                "reason": "revalidation_failed",
+                                "remote_name": name,
+                            }
+                        )
+                    except Exception:
+                        raise KnowledgeUpdateOutcomeUnknown(
+                            "Pre-write abort persistence is unknown; never automatically replay the intent"
+                        ) from None
+                    raise KnowledgePreWriteRefused(
+                        "Current revalidation refused the update; no PATCH was sent"
+                    ) from None
+
                 patch_once = stack.enter_context(self._single_patch_transport())
                 checkpoint(
                     {
@@ -390,7 +458,11 @@ class KnowledgeRemote:
                         "baseline": deepcopy(reviewed),
                     }
                 )
-            remote = self.get_page(name)
+            remote = (
+                self._call("GET", name, _on_authorization_failure=refuse_before_write)
+                if allow_nonatomic is True
+                else self.get_page(name)
+            )
             if remote.get("name") != name or any(
                 field not in remote or remote[field] != reviewed[field] for field in selected
             ):
@@ -405,25 +477,30 @@ class KnowledgeRemote:
                 raise KnowledgeCapabilityUnavailable(
                     "conditional_update: no verified atomic Page write precondition"
                 )
+            try:
+                guard()
+            except Exception:
+                refuse_before_write()
             acknowledged = patch_once(name, selected, mask)
             try:
                 checkpoint(
                     {"operation": "update_page_ack", "page": deepcopy(acknowledged), "name": name}
                 )
-            except Exception as exc:
+            except Exception:
                 raise KnowledgeUpdateOutcomeUnknown(
                     "PATCH was accepted but ACK persistence is unknown; never replay"
-                ) from exc
+                ) from None
             expected = deepcopy(selected)
             if "synonyms" in expected:
                 # Documented server normalization, not reverse composition.
                 expected["synonyms"] = sorted({value.strip() for value in expected["synonyms"]})
-            last_error = None
             for attempt in range(self.max_attempts):
                 try:
                     observed = self.get_page(name)
-                except Exception as exc:
-                    last_error = exc
+                except Exception:
+                    # Includes post-ACK authorization refusal: retain the ACK,
+                    # never emit a pre-write abort or expose raw auth errors.
+                    pass
                 else:
                     if observed.get("name") != name:
                         raise KnowledgeDriftError(
@@ -456,7 +533,7 @@ class KnowledgeRemote:
                     self.sleep(min(2**attempt, 4))
             raise KnowledgeObservationError(
                 "PATCH acknowledged but selected fields remain unverified; use read-only recovery"
-            ) from last_error
+            ) from None
 
     def get_link(self, name: str) -> dict[str, Any]:
         # NOT_FOUND also means unresolved target; propagate without deleting state.

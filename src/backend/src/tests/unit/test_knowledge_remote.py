@@ -530,6 +530,7 @@ def guarded_update(remote, monkeypatch):
         events.append(deepcopy(event))
 
     context.checkpoint = checkpoint
+    context.before_write = lambda: None
     return context
 
 
@@ -541,6 +542,7 @@ def apply_guarded(c, *, patch=None, mask=None, baseline=None, checkpoint=None):
         baseline if baseline is not None else {"name": PAGE, "body": "old"},
         allow_nonatomic=True,
         checkpoint=checkpoint or c.checkpoint,
+        before_write=c.before_write,
     )
 
 
@@ -846,3 +848,295 @@ def test_missing_checkpoint_is_refused_before_intent_or_transport(guarded_update
         )
     assert not c.events and not c.sends
     c.remote.client.api_client.do.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "method", ["get_page", "create_page", "get_link", "create_link", "delete_link"]
+)
+def test_constructor_authorize_runs_before_every_outer_api_attempt(remote, method):
+    order = []
+    guard = Mock(side_effect=lambda: order.append("authorize"))
+    remote.authorize = guard
+    error = RuntimeError("rate limited")
+    error.error_code = "TOO_MANY_REQUESTS"
+
+    def api_attempt(*args, **kwargs):
+        order.append("api")
+        raise error
+
+    remote.client.api_client.do.side_effect = api_attempt
+    with pytest.raises(RuntimeError, match="rate limited"):
+        if method == "get_page":
+            remote.get_page(PAGE)
+        elif method == "create_page":
+            remote.create_page({"domain": DOMAIN, "display_name": "Governance"}, str(uuid4()))
+        elif method == "get_link":
+            remote.get_link(LINK)
+        elif method == "create_link":
+            remote.create_link(PARENT, TARGET)
+        else:
+            # The initial identity GET itself exercises the guarded retry loop.
+            remote.delete_link(
+                LINK,
+                owned_link=dict(TARGET, name=LINK, ownership="owned", create_time="time"),
+                checkpoint=Mock(),
+            )
+    assert order == ["authorize", "api"] * remote.max_attempts
+    assert guard.call_count == remote.client.api_client.do.call_count == remote.max_attempts
+
+
+def test_authorize_refusal_is_not_retried_as_a_transient_api_error(remote):
+    from databricks.sdk.errors import TemporarilyUnavailable
+
+    remote.authorize = Mock(
+        side_effect=TemporarilyUnavailable(
+            "guard lookup unavailable", error_code="TEMPORARILY_UNAVAILABLE"
+        )
+    )
+    with pytest.raises(TemporarilyUnavailable):
+        remote.get_page(PAGE)
+    assert remote.authorize.call_count == 1
+    remote.client.api_client.do.assert_not_called()
+    remote.sleep.assert_not_called()
+
+
+def test_authority_revoked_between_idempotent_create_retries_blocks_next_api_call(remote):
+    from databricks.sdk.errors import PermissionDenied, TooManyRequests
+
+    remote.authorize = Mock(side_effect=[None, PermissionDenied("current policy revoked")])
+    remote.client.api_client.do.side_effect = TooManyRequests(
+        "first API retryable", error_code="TOO_MANY_REQUESTS"
+    )
+    with pytest.raises(PermissionDenied):
+        remote.create_page({"domain": DOMAIN, "display_name": "Governance"}, str(uuid4()))
+    assert remote.authorize.call_count == 2
+    assert remote.client.api_client.do.call_count == 1
+
+
+@pytest.mark.parametrize("authorize", [False, True, "permission-granted", {}])
+def test_constructor_rejects_non_callable_authorization_hook(authorize):
+    with pytest.raises(ValueError, match="authorize"):
+        KnowledgeRemote(Mock(), authorize=authorize)
+
+
+def test_guarded_update_requires_explicit_or_constructor_guard(guarded_update):
+    c = guarded_update
+    with pytest.raises(KnowledgeCapabilityUnavailable, match="pre-write guard"):
+        c.remote.update_page(
+            PAGE,
+            {"body": "new"},
+            ["body"],
+            {"name": PAGE, "body": "old"},
+            allow_nonatomic=True,
+            checkpoint=c.checkpoint,
+        )
+    assert not c.events and not c.sends
+    c.remote.client.api_client.do.assert_not_called()
+
+
+def test_constructor_authorize_supplies_update_guard_and_rechecks_each_read(guarded_update):
+    c = guarded_update
+    c.remote.authorize = Mock(side_effect=lambda: c.order.append("authorize"))
+
+    def get(*args, **kwargs):
+        c.order.append("GET")
+        return {"name": PAGE, "body": "old" if not c.sends else "new"}
+
+    c.remote.client.api_client.do.side_effect = get
+    result = c.remote.update_page(
+        PAGE,
+        {"body": "new"},
+        ["body"],
+        {"name": PAGE, "body": "old"},
+        allow_nonatomic=True,
+        checkpoint=c.checkpoint,
+    )
+    assert result["body"] == "new"
+    assert c.remote.authorize.call_count == 3
+    assert c.order == [
+        "AUTH",
+        "update_page_intent",
+        "authorize",
+        "GET",
+        "authorize",
+        "PATCH",
+        "update_page_ack",
+        "authorize",
+        "GET",
+        "update_page_observed",
+    ]
+    assert len(c.sends) == 1
+
+
+def test_explicit_write_guard_does_not_replace_constructor_read_authorization(guarded_update):
+    c = guarded_update
+    c.remote.authorize = Mock()
+    c.before_write = Mock(side_effect=lambda: c.order.append("before_write"))
+    c.remote.client.api_client.do.side_effect = [
+        {"name": PAGE, "body": "old"},
+        {"name": PAGE, "body": "new"},
+    ]
+    assert apply_guarded(c)["body"] == "new"
+    assert c.remote.authorize.call_count == 2
+    c.before_write.assert_called_once_with()
+    assert c.order.index("before_write") + 1 == c.order.index("PATCH")
+
+
+@pytest.mark.parametrize(
+    "changed", ["role", "source_version", "policy_fingerprint", "current_revision"]
+)
+def test_change_during_final_get_aborts_known_not_written(guarded_update, changed):
+    from src.common.knowledge_remote import KnowledgePreWriteRefused, KnowledgeUpdateOutcomeUnknown
+
+    c = guarded_update
+    state = {
+        "role": "publisher",
+        "source_version": "v1",
+        "policy_fingerprint": "reviewed",
+        "current_revision": 3,
+    }
+    confirmed = dict(state)
+
+    def get(*args, **kwargs):
+        state[changed] = "revoked-or-superseded"
+        return {"name": PAGE, "body": "old"}
+
+    def revalidate():
+        if state != confirmed:
+            raise RuntimeError("private " + changed + " context")
+
+    c.before_write = Mock(side_effect=revalidate)
+    c.remote.client.api_client.do.side_effect = get
+    with pytest.raises(KnowledgePreWriteRefused) as caught:
+        apply_guarded(c)
+    assert not isinstance(caught.value, KnowledgeUpdateOutcomeUnknown)
+    assert caught.value.code == "update_revalidation_failed"
+    assert caught.value.known_not_written is True
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert "private" not in str(caught.value)
+    assert c.events[-1] == {
+        "operation": "update_page_aborted",
+        "reason": "revalidation_failed",
+        "remote_name": PAGE,
+    }
+    assert [event["operation"] for event in c.events] == [
+        "update_page_intent",
+        "update_page_aborted",
+    ]
+    assert not c.sends
+    assert c.remote.client.api_client.do.call_count == 1
+
+
+def test_revalidation_abort_persistence_failure_remains_unknown_without_patch(guarded_update):
+    from src.common.knowledge_remote import KnowledgePreWriteRefused, KnowledgeUpdateOutcomeUnknown
+
+    c = guarded_update
+    c.before_write = Mock(side_effect=RuntimeError("private revalidation context"))
+    c.remote.client.api_client.do.return_value = {"name": PAGE, "body": "old"}
+
+    def persist(event):
+        if event["operation"] == "update_page_aborted":
+            raise OSError("private database context")
+        c.checkpoint(event)
+
+    with pytest.raises(KnowledgeUpdateOutcomeUnknown) as caught:
+        apply_guarded(c, checkpoint=persist)
+    assert not isinstance(caught.value, KnowledgePreWriteRefused)
+    assert caught.value.code == "update_outcome_unknown"
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert "private" not in str(caught.value)
+    assert not c.sends
+    assert [event["operation"] for event in c.events] == ["update_page_intent"]
+
+
+def test_constructor_guard_refusal_before_final_get_records_known_no_write_abort(guarded_update):
+    from src.common.knowledge_remote import KnowledgePreWriteRefused
+
+    c = guarded_update
+    c.remote.authorize = Mock(side_effect=RuntimeError("private role data"))
+    c.before_write = Mock()
+    with pytest.raises(KnowledgePreWriteRefused):
+        apply_guarded(c)
+    assert c.events[-1]["reason"] == "revalidation_failed"
+    c.remote.client.api_client.do.assert_not_called()
+    c.before_write.assert_not_called()
+    assert not c.sends
+
+
+def test_authorization_revoked_after_ack_never_becomes_prewrite_abort(guarded_update):
+    from src.common.knowledge_remote import KnowledgeObservationError, KnowledgePreWriteRefused
+
+    c = guarded_update
+    state = {"authorized": True}
+
+    def authorize():
+        if not state["authorized"]:
+            raise RuntimeError("private revoked actor after ACK")
+
+    c.remote.authorize = Mock(side_effect=authorize)
+    c.remote.client.api_client.do.return_value = {"name": PAGE, "body": "old"}
+
+    def persist(event):
+        c.checkpoint(event)
+        if event["operation"] == "update_page_ack":
+            state["authorized"] = False
+
+    with pytest.raises(KnowledgeObservationError) as caught:
+        c.remote.update_page(
+            PAGE,
+            {"body": "new"},
+            ["body"],
+            {"name": PAGE, "body": "old"},
+            allow_nonatomic=True,
+            checkpoint=persist,
+        )
+    assert not isinstance(caught.value, KnowledgePreWriteRefused)
+    assert caught.value.code == "update_observation_unverified"
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert "private" not in str(caught.value)
+    assert [event["operation"] for event in c.events] == ["update_page_intent", "update_page_ack"]
+    assert len(c.sends) == 1
+    assert c.remote.client.api_client.do.call_count == 1
+    assert c.remote.authorize.call_count == 2 + c.remote.max_attempts
+
+
+def test_delete_attempts_reauthorize_after_the_identity_read(remote):
+    from databricks.sdk.errors import TooManyRequests
+
+    remote.authorize = Mock()
+    identity = dict(TARGET, name=LINK, create_time="2026-12-18T10:00:00Z", ownership="owned")
+    remote.client.api_client.do.side_effect = [
+        identity,
+        TooManyRequests("retryable", error_code="TOO_MANY_REQUESTS"),
+        TooManyRequests("retryable", error_code="TOO_MANY_REQUESTS"),
+        {},
+    ]
+    assert (
+        remote.delete_link(LINK, owned_link=identity, checkpoint=Mock())["status"]
+        == "delete_acknowledged"
+    )
+    assert [call.args[0] for call in remote.client.api_client.do.call_args_list] == [
+        "GET",
+        "DELETE",
+        "DELETE",
+        "DELETE",
+    ]
+    assert remote.authorize.call_count == 4
+
+
+def test_invalid_explicit_guard_never_falls_back_to_constructor_authorize(guarded_update):
+    c = guarded_update
+    c.remote.authorize = Mock()
+    with pytest.raises(KnowledgeCapabilityUnavailable, match="pre-write guard"):
+        c.remote.update_page(
+            PAGE,
+            {"body": "new"},
+            ["body"],
+            {"name": PAGE, "body": "old"},
+            allow_nonatomic=True,
+            checkpoint=c.checkpoint,
+            before_write=False,
+        )
+    c.remote.authorize.assert_not_called()
+    c.remote.client.api_client.do.assert_not_called()
+    assert not c.events and not c.sends

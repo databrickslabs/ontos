@@ -21,13 +21,20 @@ class TagNamespaceRepository(CRUDBase[TagNamespaceDb, TagNamespaceCreate, TagNam
     def get_by_name(self, db: Session, *, name: str) -> Optional[TagNamespaceDb]:
         return db.query(TagNamespaceDb).filter(TagNamespaceDb.name == name).first()
 
-    def get_or_create_default_namespace(self, db: Session, *, user_email: Optional[str]) -> TagNamespaceDb:
+    def get_or_create_default_namespace(
+        self, db: Session, *, user_email: Optional[str], commit: bool = True,
+    ) -> TagNamespaceDb:
+        """The default namespace, created if missing. With ``commit=False`` (inside
+        the caller's transaction, e.g. while tags are set) it is only flushed."""
         default_ns = self.get_by_name(db, name=DEFAULT_NAMESPACE_NAME)
         if not default_ns:
             logger.info(f"Default namespace '{DEFAULT_NAMESPACE_NAME}' not found, creating it.")
             default_ns_create = TagNamespaceCreate(name=DEFAULT_NAMESPACE_NAME, description="Default system namespace")
             default_ns = self.create(db, obj_in=default_ns_create, user_email=user_email)
-            db.commit() # Commit immediately after creating default
+            if commit:
+                db.commit()
+            else:
+                db.flush()
             logger.info(f"Default namespace '{DEFAULT_NAMESPACE_NAME}' created with ID {default_ns.id}.")
         return default_ns
 
@@ -427,7 +434,10 @@ class EntityTagAssociationRepository(CRUDBase[EntityTagAssociationDb, BaseModel,
 
         updated_tag_ids = set()
         final_assigned_tags: List[AssignedTag] = []
-        default_namespace = ns_repo.get_or_create_default_namespace(db, user_email=user_email)
+        # The caller commits (TagsManager.set_tags_for_entity, or its own transaction)
+        default_namespace = ns_repo.get_or_create_default_namespace(
+            db, user_email=user_email, commit=False,
+        )
 
         for tag_assign_data in tags_data:
             tag_db_obj: Optional[TagDb] = None

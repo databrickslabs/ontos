@@ -51,14 +51,14 @@ async def resolved_plan(request, db, user, config, data, *, row=None):
         source_snapshots=data,
         remote_exists=bool(row and row.remote_name),
     )
-    if plan["links"]:
-        from src.common.knowledge_composer import canonical_hash
-        from src.common.knowledge_targets import validate_targets
+    from src.common.knowledge_composer import canonical_hash
+    from src.common.knowledge_execution import canonical_target_identities
+    from src.common.knowledge_targets import validate_targets
 
-        plan["target_identities"] = validate_targets(
-            request, user, plan["links"], config.destination.account_id
-        )
-        plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
+    plan["target_identities"] = canonical_target_identities(
+        validate_targets(request, user, plan["links"], config.destination.account_id)
+    )
+    plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
     return plan
 
 

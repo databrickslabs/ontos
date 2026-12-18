@@ -307,22 +307,52 @@ class TestDecisions:
         assert sorted(statuses.values()).count('resolved') == len(ids) - 1
         assert statuses[result.errors[0].candidate_id] == 'pending'
 
-    @pytest.mark.parametrize('request_', [
-        DecisionRequest(action='link_concept', canonical_iri=CANONICAL),
-        DecisionRequest(action='deprecate', target='a'),
-    ])
-    def test_reopening_a_decision_with_side_effects_is_refused(
-            self, db_session, views, manager, request_):
+    def _decide_with_effect(self, db_session, views, manager, action):
+        """Decide the duplicate pair and put the decision's side effect in place."""
+        from src.db_models.semantic_links import EntitySemanticLinkDb
+
         manager.run_detection()
         candidate = _pair(_by_verdict(manager), 'unrecognized_duplicate')
-        manager.decide(candidate.id, request_, 'u', _everyone)
+        if action == 'deprecate':
+            target = 'a' if candidate.a.measure.view == 'main.finance.sales_mv' else 'b'
+            manager.decide(candidate.id, DecisionRequest(
+                action='deprecate', target=target), 'u', _everyone)
+            views['twin'].status = 'deprecated'  # what the assets manager would have done
+            db_session.flush()
+            return candidate, lambda: setattr(views['twin'], 'status', 'active')
+        manager.decide(candidate.id, DecisionRequest(
+            action='link_concept', canonical_iri=CANONICAL), 'u', _everyone)
+        links = [EntitySemanticLinkDb(entity_type='uc_column', entity_id=e, iri=CANONICAL)
+                 for e in ('main.sales.revenue_gross.Revenue', 'main.finance.sales_mv.Gross sales')]
+        db_session.add_all(links)
+        db_session.flush()
+        return candidate, lambda: [db_session.delete(link) for link in links]
+
+    @pytest.mark.parametrize('action,undo', [
+        ('link_concept', 'remove_concept_links'), ('deprecate', 'undeprecate_asset'),
+    ])
+    def test_reopening_is_refused_while_the_side_effect_stays(
+            self, db_session, views, manager, action, undo):
+        candidate, _ = self._decide_with_effect(db_session, views, manager, action)
 
         with pytest.raises(DecisionNotAllowedError) as error:
             manager.decide(candidate.id, DecisionRequest(action='reopen'), 'u', _everyone)
 
         assert error.value.code == 'overlap_reopen_has_side_effects'
-        assert error.value.params['action'] == request_.action
+        assert (error.value.params['action'], error.value.params['undo']) == (action, undo)
         assert manager.get_candidate(candidate.id, _everyone).status == 'resolved'
+
+    @pytest.mark.parametrize('action', ['link_concept', 'deprecate'])
+    def test_reopening_works_once_the_side_effect_is_undone(
+            self, db_session, views, manager, action):
+        candidate, undo = self._decide_with_effect(db_session, views, manager, action)
+        undo()
+        db_session.flush()
+
+        reopened = manager.decide(candidate.id, DecisionRequest(action='reopen'), 'u', _everyone)
+
+        assert (reopened.status, reopened.decision_action) == ('pending', None)
+        assert manager.run_detection().stats['suppressed'] == 0
 
     def test_a_batch_applies_what_it_can(self, db_session, views, manager):
         manager.run_detection()

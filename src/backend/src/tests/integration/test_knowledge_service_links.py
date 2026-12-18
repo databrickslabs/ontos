@@ -1,14 +1,20 @@
 """Exact source-derived native links under explicit publisher-service authority."""
 
+import json
 from copy import deepcopy
 from uuid import UUID
 
 import pytest
+from sqlalchemy.orm import Session
 
+from src.common.knowledge_execution import execute_queued
 from src.db_models.assets import AssetDb, AssetTypeDb
+from src.db_models.data_domains import DataDomain
+from src.db_models.settings import AppRoleDb
 from src.tests.knowledge_service_fixtures import (
     ACCOUNT,
     BASE,
+    ROLE,
     WORKSPACE_ID,
     change_policy,
     config_for,
@@ -195,4 +201,52 @@ def test_managed_target_read_opt_out_refuses_preview_before_fetch_or_create(serv
         assert refused.status_code == 403, refused.text
         assert refused.json()["detail"]["code"] == "managed_page_read_disabled"
     assert len(ctx.transport.reads) == before
+    assert [item[0] for item in ctx.transport.writes] == ["POST"]
+
+
+def test_managed_target_source_revoked_during_get_blocks_new_page(service_context):
+    ctx = service_context
+    target = create_confirm(ctx)
+    queue(ctx, target)
+    assert execute(ctx, target)["status"] == "succeeded"
+    name = next(iter(ctx.transport.pages))
+    source = DataDomain(
+        name="Independent publication scope",
+        description="Current authorized domain source",
+        created_by=ctx.user.email,
+    )
+    ctx.db.add(source)
+    ctx.db.commit()
+    config = config_for(ctx)
+    config["sources"] = [{"entity_type": "data_domain", "entity_id": source.id}]
+    config["fields"]["description"] = {"source": f"data_domain:{source.id}.description"}
+    config["links"] = [
+        {
+            "category": "RELATED_ASSETS",
+            "target_type": "page",
+            "target": name.split("/", 1)[1],
+            "asset_scope_id": ACCOUNT,
+        }
+    ]
+    record = create_confirm(ctx, config)
+    queue(ctx, record)
+    original = ctx.transport.sdk_do
+    triggered = []
+    with Session(bind=ctx.db.get_bind(), join_transaction_mode="create_savepoint") as job_db:
+
+        def sdk_do(method, path, **kwargs):
+            value = original(method, path, **kwargs)
+            if method == "GET" and path.endswith(name) and not triggered:
+                triggered.append(True)
+                role = job_db.query(AppRoleDb).filter_by(name=ROLE).one()
+                permissions = json.loads(role.feature_permissions)
+                permissions.pop("assets")
+                role.feature_permissions = json.dumps(permissions)
+                job_db.commit()
+            return value
+
+        ctx.sp.api_client.do.side_effect = sdk_do
+        result = execute_queued(job_db, record["id"], ctx.sp)
+    assert triggered
+    assert result["status"] == "failed", result
     assert [item[0] for item in ctx.transport.writes] == ["POST"]

@@ -50,6 +50,8 @@ def _product(db, contract_id=None, status='active', scope='none'):
 @pytest.fixture
 def registry():
     registry = MagicMock()
+    # No before_publish gate blocks (#996): those are in test_before_publish_gate.py
+    registry.before_publish.return_value = (True, [])
     with patch('src.common.workflow_triggers.get_trigger_registry', return_value=registry):
         yield registry
 

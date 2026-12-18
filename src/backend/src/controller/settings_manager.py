@@ -497,6 +497,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         role_id: Optional[str],
         caller_groups: Optional[List[str]] = None,
         caller_is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> None:
         """Sets or clears the applied role override for a user.
 
@@ -514,6 +515,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             caller_groups: groups for membership validation (non-admin path). If omitted on
                 a non-admin call, validation cannot pass and a PermissionError is raised.
             caller_is_admin: when True, skip membership validation.
+            user_username: the user's SCIM userName, matched like the email (#1842).
         """
         if not user_email:
             raise ValueError("User email is required to set role override")
@@ -529,7 +531,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             from src.controller.authorization_manager import normalize_email, role_matches
 
             group_set = {(g or '').lower() for g in (caller_groups or [])}
-            if not role_matches(role, group_set, normalize_email(user_email)):
+            if not role_matches(role, group_set, normalize_email(user_email), user_username):
                 raise PermissionError(
                     f"User is not assigned to role '{role.name}' by group or by user"
                 )
@@ -571,7 +573,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         return role.feature_permissions or {}
 
     def get_canonical_role_for_groups(
-        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> Optional[AppRole]:
         """Map a user's groups to the closest configured AppRole.
 
@@ -582,10 +585,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
            whose permissions are closest (minimum sum of absolute level differences per feature).
         3) Heuristic: if any group contains 'admin' (case-insensitive), prefer Admin role by name.
         """
-        from src.controller.authorization_manager import normalize_email, role_matches
+        from src.controller.authorization_manager import (
+            normalize_email, role_matches, user_identifiers,
+        )
 
         user_email_norm = normalize_email(user_email)
-        if not user_groups and not user_email_norm:
+        if not user_groups and not user_identifiers(user_email_norm, user_username):
             return None
 
         roles = self.list_app_roles()
@@ -606,7 +611,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         best_weight = -1
         for role in roles:
             try:
-                if not role_matches(role, user_group_lower, user_email_norm):
+                if not role_matches(role, user_group_lower, user_email_norm, user_username):
                     continue
                 weight = sum(ACCESS_LEVEL_ORDER.get(level, 0) for level in (role.feature_permissions or {}).values())
                 if weight > best_weight:
@@ -625,7 +630,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             from src.controller.authorization_manager import AuthorizationManager
             auth = AuthorizationManager(self)
             effective = auth.get_user_effective_permissions(
-                list(user_group_set), user_email=user_email
+                list(user_group_set), user_email=user_email, user_username=user_username,
             )
             # Normalize feature set
             feature_ids = set(get_feature_config().keys())
@@ -2715,6 +2720,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         self,
         user_groups: Optional[List[str]] = None,
         user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> List[AppRole]:
         """Get list of roles that the user can request based on their current role(s).
 
@@ -2734,15 +2740,16 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             # failing: this is an authorization read path, and raising on a single
             # malformed row would lock the user out of the whole app. Empty strings
             # never match a real group/email, so dirty data is simply ignored here.
+            from src.controller.authorization_manager import (
+                normalize_email, role_matches, user_identifiers,
+            )
             user_group_set = set((g or '').lower() for g in (user_groups or []))
-            user_email_norm = (user_email or "").strip().lower() or None
+            user_email_norm = normalize_email(user_email)
             user_role_ids: List[str] = []
-            if user_group_set or user_email_norm:
+            if user_group_set or user_identifiers(user_email_norm, user_username):
                 all_roles = self.list_app_roles()
                 for role in all_roles:
-                    role_groups = set((g or '').lower() for g in (role.assigned_groups or []))
-                    role_users = set((u or '').lower() for u in (getattr(role, 'assigned_users', None) or []))
-                    if user_group_set.intersection(role_groups) or (user_email_norm and user_email_norm in role_users):
+                    if role_matches(role, user_group_set, user_email_norm, user_username):
                         user_role_ids.append(str(role.id))
 
             # Get roles requestable based on user's current roles
@@ -2801,6 +2808,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         role_id: str,
         user_groups: Optional[List[str]] = None,
         user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> bool:
         """Check if a user can request a specific role.
 
@@ -2813,7 +2821,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             True if the user can request the role, False otherwise.
         """
         try:
-            requestable_roles = self.get_requestable_roles_for_user(user_groups, user_email=user_email)
+            requestable_roles = self.get_requestable_roles_for_user(
+                user_groups, user_email=user_email, user_username=user_username,
+            )
             return any(str(role.id) == role_id for role in requestable_roles)
         except Exception as e:
             logger.error(f"Error checking if user can request role {role_id}: {e}", exc_info=True)

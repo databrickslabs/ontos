@@ -76,7 +76,7 @@ def obo(monkeypatch):
 
     monkeypatch.setattr(mcp_routes, "get_obo_workspace_client", _build)
 
-    async def _levels(email, groups, request):
+    async def _levels(email, groups, request, user_username=None):
         return {"data-domains": FeatureAccessLevel.READ_WRITE}
 
     monkeypatch.setattr(tool_caller, "resolve_effective_permissions", _levels)

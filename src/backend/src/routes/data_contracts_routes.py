@@ -120,6 +120,7 @@ async def contract_read_scope(
         user_groups=user_groups,
         feature_id='data-contracts',
         request=request,
+        user_username=current_user.username if current_user else None,
     )
     caller_team_ids: Set[str] = set()
     if not is_admin and current_user:

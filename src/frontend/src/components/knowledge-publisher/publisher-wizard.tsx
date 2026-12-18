@@ -99,6 +99,7 @@ export function PublisherWizard({
   }>();
   const searchSequence = useRef(0);
   const lock = useRef(false);
+  const destinationEdited = useRef({ account: false, domain: false });
 
   const run = async (action: () => Promise<void>) => {
     if (lock.current) return;
@@ -124,7 +125,17 @@ export function PublisherWizard({
     void get<Capabilities>(`${base}/capabilities`).then((r) => {
       if (mounted) {
         if (r.error) setError(r.error);
-        else setCapabilities(r.data);
+        else {
+          setCapabilities(r.data);
+          const destination = r.data.destination;
+          if (destination) {
+            if (!destinationEdited.current.account && destination.account_id)
+              setAccount((current) => current || destination.account_id || '');
+            const domains = [...new Set(destination.domains)];
+            if (!destinationEdited.current.domain && domains.length === 1)
+              setDomain((current) => current || domains[0]);
+          }
+        }
       }
     });
     return () => {
@@ -454,6 +465,7 @@ export function PublisherWizard({
     ['confirmed', 'awaiting_approval', 'failed', 'partial'].includes(record.status) &&
     !/rejected|stale|policy_changed|confirmation_required/i.test(String(record.error_code || ''));
   const resume = (record: Publication) => {
+    destinationEdited.current = { account: true, domain: true };
     setSelected(record.config.sources);
     setAccount(record.config.destination.account_id);
     setDomain(record.config.destination.domain);
@@ -705,12 +717,48 @@ export function PublisherWizard({
             <p className="text-sm text-muted-foreground">{t('groupHelp')}</p>
             <label className="block">
               {t('account')}
-              <Input value={account} onChange={(e) => setAccount(e.target.value)} />
+              <Input
+                value={account}
+                onChange={(e) => {
+                  destinationEdited.current.account = true;
+                  setAccount(e.target.value);
+                }}
+              />
             </label>
             <label className="block">
               {t('domain')}
-              <Input value={domain} onChange={(e) => setDomain(e.target.value)} />
+              {capabilities?.destination ? (
+                <select
+                  className="border rounded p-2 bg-background"
+                  value={domain}
+                  onChange={(e) => {
+                    destinationEdited.current.domain = true;
+                    setDomain(e.target.value);
+                  }}
+                >
+                  <option value="">{t('chooseDomain')}</option>
+                  {domain && !capabilities.destination.domains.includes(domain) && (
+                    <option value={domain} disabled>
+                      {domain}
+                    </option>
+                  )}
+                  {[...new Set(capabilities.destination.domains)].map((approvedDomain) => (
+                    <option key={approvedDomain} value={approvedDomain}>
+                      {approvedDomain}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Input
+                  value={domain}
+                  onChange={(e) => {
+                    destinationEdited.current.domain = true;
+                    setDomain(e.target.value);
+                  }}
+                />
+              )}
             </label>
+            {capabilities?.destination && <p>{t('destinationHelp')}</p>}
             <label className="block">
               {t('preset')}{' '}
               <select
@@ -1619,6 +1667,7 @@ export function PublisherWizard({
                     variant="outline"
                     disabled={busy}
                     onClick={() => {
+                      destinationEdited.current = { account: true, domain: true };
                       setItems([
                         { config: record.config, record, dirty: true, forceRevision: true },
                       ]);

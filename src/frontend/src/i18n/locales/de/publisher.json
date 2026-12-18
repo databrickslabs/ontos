@@ -221,5 +221,7 @@
   "templatesUnavailable": "Der Server hat keine verfügbaren Vorlagen geliefert.",
   "templateUnavailable": "Vorlage {{id}} ist nicht verfügbar. Wählen oder entfernen Sie die Vorlage vor der Vorschau.",
   "overrideBodySections": "Textabschnitte der Vorlage überschreiben",
-  "bodySectionsHelp": "Nicht aktivieren, um Vorlagenabschnitte zu übernehmen. Ohne Abschnitte aktivieren, um sie wegzulassen. Hinzugefügte Abschnitte überschreiben die Vorlage."
+  "bodySectionsHelp": "Nicht aktivieren, um Vorlagenabschnitte zu übernehmen. Ohne Abschnitte aktivieren, um sie wegzulassen. Hinzugefügte Abschnitte überschreiben die Vorlage.",
+  "chooseDomain": "Genehmigte Domain auswählen",
+  "destinationHelp": "Wählen Sie für neue Veröffentlichungen eine konfigurierte Domain. Bestehende oder bearbeitete Ziele bleiben zur Prüfung erhalten und werden vom Server validiert."
 }

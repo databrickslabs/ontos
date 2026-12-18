@@ -54,6 +54,9 @@ let batchResponse: 'mixed' | 'transport' | 'omitted';
 let storedConfigs: Record<string, PublicationConfig>;
 let sourceResults: SourceSnapshot[];
 let templates: Capabilities['templates'];
+let destination: Capabilities['destination'];
+let capabilitiesPending: boolean;
+let releaseCapabilities: (() => void) | undefined;
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -72,6 +75,9 @@ beforeEach(() => {
   storedConfigs = {};
   sourceResults = sources;
   templates = [{ id: 'asset_overview', label: 'Asset overview' }, { id: 'operations' }];
+  destination = undefined;
+  capabilitiesPending = false;
+  releaseCapabilities = undefined;
   confirmationStatus = 'confirmed';
   listedStatus = 'partial';
   currentConfig = {
@@ -100,8 +106,13 @@ beforeEach(() => {
       const path = String(input).replace('/api/knowledge-publications', '');
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       calls.push({ path, body });
-      if (path === '/capabilities')
+      if (path === '/capabilities') {
+        if (capabilitiesPending)
+          await new Promise<void>((resolve) => {
+            releaseCapabilities = resolve;
+          });
         return respond({
+          destination,
           templates,
           operations: {
             create_or_update: {
@@ -123,6 +134,7 @@ beforeEach(() => {
           audience_warning: 'Effective external access is unknown',
           discovery: { available: false, reason: 'Discovery unavailable' },
         });
+      }
       if (path.startsWith('/sources?')) {
         if (searchPending)
           await new Promise<void>((resolve) => {
@@ -330,6 +342,112 @@ async function acknowledge(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Knowledge Publisher HTTP user journeys', () => {
+  it('prefills the trusted account and sole approved domain for a new draft and sends full identities', async () => {
+    destination = { account_id: 'admin-account', domains: ['domains/approved'] };
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByLabelText('Destination account')).toHaveValue('admin-account')
+    );
+    const domainSelect = screen.getByRole('combobox', { name: 'Destination domain' });
+    expect(domainSelect).toHaveValue('domains/approved');
+    expect(screen.getByRole('option', { name: 'domains/approved' })).toHaveValue(
+      'domains/approved'
+    );
+    await user.click(screen.getByRole('button', { name: 'Search sources' }));
+    await user.click(await screen.findByLabelText(/Table one/));
+    await user.click(screen.getAllByRole('button', { name: 'Configure' })[1]);
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    expect(calls.find((call) => call.path === '/preview')!.body.destination).toEqual({
+      account_id: 'admin-account',
+      domain: 'domains/approved',
+    });
+  });
+  it('requires an explicit approved domain when the administrator configured several', async () => {
+    destination = { account_id: 'admin-account', domains: ['domains/one', 'domains/two'] };
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    const domainSelect = await screen.findByRole('combobox', { name: 'Destination domain' });
+    expect(domainSelect).toHaveValue('');
+    expect(domainSelect.querySelectorAll('option')).toHaveLength(3);
+    await user.click(screen.getByRole('button', { name: 'Search sources' }));
+    await user.click(await screen.findByLabelText(/Table one/));
+    expect(screen.getAllByRole('button', { name: 'Configure' })[1]).toBeDisabled();
+    await user.selectOptions(domainSelect, 'domains/two');
+    await user.click(screen.getAllByRole('button', { name: 'Configure' })[1]);
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    expect(calls.find((call) => call.path === '/preview')!.body.destination).toEqual({
+      account_id: 'admin-account',
+      domain: 'domains/two',
+    });
+    await user.click(screen.getByRole('button', { name: 'Sources' }));
+    expect(screen.getByLabelText('Destination domain')).toHaveValue('domains/two');
+  });
+  it('does not overwrite typed destinations when capabilities arrive late', async () => {
+    destination = { account_id: 'admin-account', domains: ['domains/approved'] };
+    capabilitiesPending = true;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText('Destination account'), 'typed-account');
+    await user.type(screen.getByLabelText('Destination domain'), 'domains/typed');
+    await act(async () => releaseCapabilities?.());
+    expect(screen.getByLabelText('Destination account')).toHaveValue('typed-account');
+    const select = await screen.findByRole('combobox', { name: 'Destination domain' });
+    expect(select).toHaveValue('domains/typed');
+    expect(screen.getByRole('option', { name: 'domains/approved' })).toBeInTheDocument();
+  });
+  it('preserves a deliberately cleared field while filling the other untouched field', async () => {
+    destination = { account_id: 'admin-account', domains: ['domains/approved'] };
+    capabilitiesPending = true;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    const accountInput = screen.getByLabelText('Destination account');
+    await user.type(accountInput, 'temporary');
+    await user.clear(accountInput);
+    await act(async () => releaseCapabilities?.());
+    expect(accountInput).toHaveValue('');
+    expect(await screen.findByRole('combobox', { name: 'Destination domain' })).toHaveValue(
+      'domains/approved'
+    );
+  });
+  it.each(['revise', 'resume'] as const)(
+    'keeps saved custom destinations when a late response follows history %s',
+    async (action) => {
+      destination = { account_id: 'admin-account', domains: ['domains/approved'] };
+      capabilitiesPending = true;
+      currentConfig.destination = { account_id: 'saved-account', domain: 'domains/saved-custom' };
+      const user = userEvent.setup();
+      render(<PublisherWizard onClose={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+      await user.click(
+        await screen.findByRole('button', {
+          name:
+            action === 'revise'
+              ? 'Review revised configuration'
+              : 'Resume or retry reviewed publication',
+        })
+      );
+      await act(async () => releaseCapabilities?.());
+      await user.click(screen.getByRole('button', { name: 'Sources' }));
+      expect(screen.getByLabelText('Destination account')).toHaveValue('saved-account');
+      expect(screen.getByRole('combobox', { name: 'Destination domain' })).toHaveValue(
+        'domains/saved-custom'
+      );
+      expect(screen.getByRole('option', { name: 'domains/approved' })).toBeInTheDocument();
+      await user.click(screen.getAllByRole('button', { name: 'Configure' })[1]);
+      await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+      expect(calls.find((call) => call.path.startsWith('/preview'))!.body.destination).toEqual(
+        currentConfig.destination
+      );
+    }
+  );
+  it('keeps an empty approved domain list unresolved', async () => {
+    destination = { account_id: 'admin-account', domains: [] };
+    render(<PublisherWizard onClose={vi.fn()} />);
+    const select = await screen.findByRole('combobox', { name: 'Destination domain' });
+    expect(select).toHaveValue('');
+    expect(select.querySelectorAll('option')).toHaveLength(1);
+  });
   it('applies a named template without sending administrator recipes or an empty section override', async () => {
     const user = userEvent.setup();
     render(<PublisherWizard onClose={vi.fn()} />);

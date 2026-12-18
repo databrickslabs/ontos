@@ -221,5 +221,7 @@
   "templatesUnavailable": "Le serveur n’a pas fourni de modèles disponibles.",
   "templateUnavailable": "Le modèle {{id}} est indisponible. Choisissez un autre modèle ou retirez-le avant l’aperçu.",
   "overrideBodySections": "Remplacer les sections du modèle",
-  "bodySectionsHelp": "Décochez pour hériter des sections du modèle. Cochez sans sections pour les omettre. Ajouter une section crée un réglage de publication."
+  "bodySectionsHelp": "Décochez pour hériter des sections du modèle. Cochez sans sections pour les omettre. Ajouter une section crée un réglage de publication.",
+  "chooseDomain": "Choisir un domaine autorisé",
+  "destinationHelp": "Choisissez un domaine configuré pour les nouvelles publications. Les destinations existantes ou modifiées sont conservées pour examen et validées par le serveur."
 }

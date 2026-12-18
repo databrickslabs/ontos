@@ -221,5 +221,7 @@
   "templatesUnavailable": "De server heeft geen beschikbare sjablonen geleverd.",
   "templateUnavailable": "Sjabloon {{id}} is niet beschikbaar. Kies een ander sjabloon of verwijder het vóór het voorbeeld.",
   "overrideBodySections": "Tekstsecties van sjabloon overschrijven",
-  "bodySectionsHelp": "Laat uitgevinkt om sjabloonsecties over te nemen. Vink aan zonder secties om ze weg te laten. Een toegevoegde sectie overschrijft het sjabloon."
+  "bodySectionsHelp": "Laat uitgevinkt om sjabloonsecties over te nemen. Vink aan zonder secties om ze weg te laten. Een toegevoegde sectie overschrijft het sjabloon.",
+  "chooseDomain": "Kies een toegestaan domein",
+  "destinationHelp": "Kies een ingesteld domein voor nieuwe publicaties. Bestaande of bewerkte bestemmingen blijven bewaard voor beoordeling en worden door de server gevalideerd."
 }

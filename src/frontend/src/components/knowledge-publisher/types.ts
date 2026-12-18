@@ -109,6 +109,7 @@ export const fields = [
 export const sourceKey = (ref: SourceRef) => `${ref.entity_type}:${ref.entity_id}`;
 
 export interface Capabilities {
+  destination?: { account_id: string | null; domains: string[] };
   templates?: { id: string; label?: string }[];
   operations: Record<Operation, { available: boolean; reason: string | null }>;
   delivery_modes: Record<DeliveryMode, { available: boolean; reason: string | null }>;

@@ -221,5 +221,7 @@
   "templatesUnavailable": "El servidor no ha proporcionado plantillas disponibles.",
   "templateUnavailable": "La plantilla {{id}} no está disponible. Elija otra o elimínela antes de la vista previa.",
   "overrideBodySections": "Reemplazar las secciones de la plantilla",
-  "bodySectionsHelp": "Deje sin marcar para heredar las secciones. Marque sin secciones para omitirlas. Añadir una sección crea un ajuste de publicación."
+  "bodySectionsHelp": "Deje sin marcar para heredar las secciones. Marque sin secciones para omitirlas. Añadir una sección crea un ajuste de publicación.",
+  "chooseDomain": "Elegir un dominio permitido",
+  "destinationHelp": "Elija un dominio configurado para nuevas publicaciones. Los destinos existentes o editados se conservan para revisión y el servidor los valida."
 }

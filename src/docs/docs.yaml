@@ -13,6 +13,12 @@
 #   category: Optional category for grouping (user-guide, reference, tutorial, etc.)
 
 documents:
+  knowledge-publisher-guide:
+    file: knowledge-publisher-guide.md
+    title: Knowledge Publisher
+    description: Configure, review, and deliver governed Knowledge Page publications
+    category: user-guide
+
   user-guide:
     file: USER-GUIDE.md
     title: User Guide

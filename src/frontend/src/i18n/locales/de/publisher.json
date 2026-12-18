@@ -163,7 +163,7 @@
   "resolutions": {
     "keep_external": "Externen Wert beibehalten",
     "restore": "Wiederherstellung des Ontos-Werts vorschlagen",
-    "adopt": "Übernahme des externen Werts vorschlagen"
+    "adopt": "Übernahme in ausgewähltes Ontos-Feld vorschlagen"
   },
   "missingRelation": "Wenn eine verwandte Seite fehlt",
   "missingOptions": {
@@ -186,5 +186,15 @@
   "chooseScope": "Gespeicherte Auswahl wählen",
   "applyScope": "Geprüfte Referenzen wiederherstellen",
   "removeScope": "Gespeicherte Auswahl entfernen",
-  "workflowUnknown": "Workflow-Konfiguration unbekannt. Der Server muss alle geltenden Freigaben prüfen."
+  "workflowUnknown": "Workflow-Konfiguration unbekannt. Der Server muss alle geltenden Freigaben prüfen.",
+  "batchLimit": "Höchstens 100 geeignete Veröffentlichungen gleichzeitig einreihen. Elemente ausschließen, um die Auswahl zu verkleinern.",
+  "batchRun": "Batch-Joblauf: {{id}}",
+  "resolveField": "Externes Feld {{field}} auflösen",
+  "adoptionHelp": "Extern beibehalten speichert nur eine Veröffentlichungsüberschreibung. Übernehmen schlägt die Änderung des ausgewählten Ontos-Entitätsfelds vor. Den neuen eingehenden Entwurf prüfen, normal bestätigen und konfigurierte Freigaben vor Anwendung abschließen.",
+  "adoptionSource": "Ontos-Zielquelle",
+  "chooseAdoptionSource": "Mitwirkende Quelle wählen",
+  "adoptionField": "Zielfeld der Entität",
+  "chooseAdoptionField": "Explizites Feld wählen",
+  "adoptionUnavailable": "Entitätsübernahme ist erst nach Verifizierung verfügbar.",
+  "inboundReview": "Benanntes Übernahmeziel und serverseitig gelesenen Wert prüfen"
 }

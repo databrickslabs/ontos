@@ -163,7 +163,7 @@
   "resolutions": {
     "keep_external": "Keep external value",
     "restore": "Propose restoring Ontos value",
-    "adopt": "Propose adopting remote value"
+    "adopt": "Propose adopting into selected Ontos field"
   },
   "missingRelation": "When a related Page is missing",
   "missingOptions": {
@@ -186,5 +186,15 @@
   "chooseScope": "Choose a saved selection",
   "applyScope": "Restore reviewed references",
   "removeScope": "Remove saved selection",
-  "workflowUnknown": "Workflow configuration is unknown. The server must check all applicable approvals."
+  "workflowUnknown": "Workflow configuration is unknown. The server must check all applicable approvals.",
+  "batchLimit": "Queue at most 100 eligible publications at a time. Exclude items to reduce this selection.",
+  "batchRun": "Batch job run: {{id}}",
+  "resolveField": "Resolve remote field {{field}}",
+  "adoptionHelp": "Keep external saves a publication override only. Adopt proposes updating the explicitly selected Ontos entity field. Review the new inbound draft and complete normal confirmation and any configured adoption approval before applying.",
+  "adoptionSource": "Target Ontos source",
+  "chooseAdoptionSource": "Choose a contributing source",
+  "adoptionField": "Target entity field",
+  "chooseAdoptionField": "Choose an explicit field",
+  "adoptionUnavailable": "Entity adoption is unavailable until its capability is verified.",
+  "inboundReview": "Review named inbound target and server-read value"
 }

@@ -163,7 +163,7 @@
   "resolutions": {
     "keep_external": "Conservar valor externo",
     "restore": "Proponer restaurar valor de Ontos",
-    "adopt": "Proponer adoptar valor remoto"
+    "adopt": "Proponer adopción en el campo Ontos seleccionado"
   },
   "missingRelation": "Cuando falta una página relacionada",
   "missingOptions": {
@@ -186,5 +186,15 @@
   "chooseScope": "Elegir selección guardada",
   "applyScope": "Restaurar referencias revisadas",
   "removeScope": "Quitar selección guardada",
-  "workflowUnknown": "Configuración del flujo desconocida. El servidor debe comprobar todas las aprobaciones aplicables."
+  "workflowUnknown": "Configuración del flujo desconocida. El servidor debe comprobar todas las aprobaciones aplicables.",
+  "batchLimit": "Encole como máximo 100 publicaciones elegibles a la vez. Excluya elementos para reducir la selección.",
+  "batchRun": "Ejecución del trabajo por lotes: {{id}}",
+  "resolveField": "Resolver campo remoto {{field}}",
+  "adoptionHelp": "Conservar el valor externo solo guarda una sobrescritura de publicación. Adoptar propone actualizar el campo seleccionado de la entidad Ontos. Revise el nuevo borrador entrante, confirme y complete las aprobaciones configuradas antes de aplicar.",
+  "adoptionSource": "Fuente Ontos de destino",
+  "chooseAdoptionSource": "Elegir una fuente contribuyente",
+  "adoptionField": "Campo de entidad de destino",
+  "chooseAdoptionField": "Elegir un campo explícito",
+  "adoptionUnavailable": "La adopción en una entidad no está disponible hasta verificarse.",
+  "inboundReview": "Revisar destino entrante identificado y valor leído por el servidor"
 }

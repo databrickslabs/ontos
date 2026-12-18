@@ -163,7 +163,7 @@
   "resolutions": {
     "keep_external": "Externe waarde behouden",
     "restore": "Herstel van Ontos-waarde voorstellen",
-    "adopt": "Overname van externe waarde voorstellen"
+    "adopt": "Overname in gekozen Ontos-veld voorstellen"
   },
   "missingRelation": "Als een verwante pagina ontbreekt",
   "missingOptions": {
@@ -186,5 +186,15 @@
   "chooseScope": "Kies een opgeslagen selectie",
   "applyScope": "Gecontroleerde verwijzingen herstellen",
   "removeScope": "Opgeslagen selectie verwijderen",
-  "workflowUnknown": "Workflowconfiguratie onbekend. De server moet alle vereiste goedkeuringen controleren."
+  "workflowUnknown": "Workflowconfiguratie onbekend. De server moet alle vereiste goedkeuringen controleren.",
+  "batchLimit": "Zet maximaal 100 geschikte publicaties tegelijk in de wachtrij. Sluit items uit om de selectie te verkleinen.",
+  "batchRun": "Batchtaakuitvoering: {{id}}",
+  "resolveField": "Extern veld {{field}} oplossen",
+  "adoptionHelp": "Extern behouden bewaart alleen een publicatieoverschrijving. Overnemen stelt een wijziging van het gekozen Ontos-entiteitsveld voor. Controleer het nieuwe inkomende concept, bevestig het en voltooi ingestelde goedkeuringen vóór toepassing.",
+  "adoptionSource": "Ontos-doelbron",
+  "chooseAdoptionSource": "Kies een bijdragende bron",
+  "adoptionField": "Doelveld van entiteit",
+  "chooseAdoptionField": "Kies een expliciet veld",
+  "adoptionUnavailable": "Overnemen in een entiteit is pas beschikbaar na verificatie.",
+  "inboundReview": "Benoemd inkomend doel en servergelezen waarde controleren"
 }

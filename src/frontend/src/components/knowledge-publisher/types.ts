@@ -49,6 +49,7 @@ export interface PublicationConfig {
   links: PublicationLink[];
   grouping: 'individual' | 'combined';
   operation?: Operation;
+  adoption_target?: { source: SourceRef; field: string; remote_field: string };
   delivery_modes?: DeliveryMode[];
   relation_rules?: {
     predicates: string[];
@@ -97,4 +98,9 @@ export interface Capabilities {
   workflow: { optional: true; configured: boolean | null };
   audience_warning: string;
   discovery: { available: boolean; reason: string | null };
+}
+
+export interface BatchQueueResponse {
+  items: { publication_id: string; record?: Publication; error?: string }[];
+  run_id?: string | null;
 }

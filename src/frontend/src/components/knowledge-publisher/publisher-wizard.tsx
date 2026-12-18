@@ -1,3 +1,4 @@
+import { DriftResolution } from './drift-resolution';
 import { readScopes, writeScopes, type SavedScope } from './saved-scopes';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +16,7 @@ import {
   fields,
   sourceKey,
   type Capabilities,
+  type BatchQueueResponse,
   type FieldRule,
   type Operation,
   type DeliveryMode,
@@ -78,9 +80,11 @@ export function PublisherWizard({
   const [destructiveAck, setDestructiveAck] = useState(false);
   const [capabilities, setCapabilities] = useState<Capabilities>();
   const [history, setHistory] = useState<Publication[]>([]);
+  const [batchRunId, setBatchRunId] = useState<string>();
   const [filter, setFilter] = useState('');
   const [diff, setDiff] = useState<{
     publicationId: string;
+    sources: SourceRef[];
     rows: { field: string; status: string; [key: string]: unknown }[];
   }>();
   const searchSequence = useRef(0);
@@ -214,6 +218,65 @@ export function PublisherWizard({
   };
   const transition = async (action: 'confirm' | 'queue') => {
     const next = [...items];
+    if (action === 'queue') {
+      const candidates = next
+        .map((item, index) => ({ item, index }))
+        .filter(
+          ({ item }) =>
+            item.record &&
+            item.plan &&
+            item.record.plan.plan_hash === item.plan.plan_hash &&
+            !item.plan.issues.some((issue) => issue.blocking) &&
+            available(item.config) &&
+            queueable(item.record)
+        );
+      if (candidates.length > 100) throw new Error(t('batchLimit'));
+      if (candidates.length > 1) {
+        setBatchRunId(undefined);
+        try {
+          const result = valueOf(
+            await post<BatchQueueResponse>(`${base}/batch/queue`, {
+              items: candidates.map(({ item }) => ({
+                publication_id: item.record!.id,
+                plan_hash: item.plan!.plan_hash,
+              })),
+            })
+          );
+          if (!Array.isArray(result.items)) throw new Error(t('invalidResponse'));
+          for (const { item, index } of candidates) {
+            const outcomes = result.items.filter(
+              (outcome) => outcome.publication_id === item.record!.id
+            );
+            const outcome = outcomes.length === 1 ? outcomes[0] : undefined;
+            if (!outcome) {
+              next[index] = { ...item, error: t('invalidResponse') };
+              continue;
+            }
+            if (outcome.error) {
+              next[index] = { ...item, error: outcome.error };
+              continue;
+            }
+            if (
+              !outcome.record ||
+              outcome.record.id !== item.record!.id ||
+              outcome.record.plan?.plan_hash !== item.plan!.plan_hash
+            ) {
+              next[index] = { ...item, error: t('invalidResponse') };
+              continue;
+            }
+            next[index] = { ...item, record: outcome.record, error: undefined };
+          }
+          setBatchRunId(result.run_id || undefined);
+        } catch (e) {
+          for (const { item, index } of candidates)
+            next[index] = { ...item, error: (e as Error).message };
+        }
+        // Never fall back to one queue request/job per item, including after transport failure.
+        setItems(next);
+        setStep(3);
+        return;
+      }
+    }
     for (let i = 0; i < next.length; i++) {
       const item = next[i];
       const record = item.record;
@@ -1194,6 +1257,12 @@ export function PublisherWizard({
                 )}
                 {item.plan && (
                   <>
+                    {item.config.operation === 'adopt' && (
+                      <>
+                        <h4>{t('inboundReview')}</h4>
+                        <Json value={{ config: item.config, plan: item.plan }} />
+                      </>
+                    )}
                     <h4>{t('page')}</h4>
                     <Json value={item.plan.page} />
                     <h4>{t('provenance')}</h4>
@@ -1231,7 +1300,7 @@ export function PublisherWizard({
                 )}
                 <Button
                   variant="outline"
-                  disabled={busy || !!item.record}
+                  disabled={busy}
                   onClick={() => {
                     setExcluded((old) => [...old, ...item.config.sources]);
                     setItems((old) => old.filter((_, index) => index !== i));
@@ -1324,6 +1393,7 @@ export function PublisherWizard({
         {step === 3 && (
           <section className="space-y-3">
             <p>{t('queuedNotice')}</p>
+            {batchRunId && <p role="status">{t('batchRun', { id: batchRunId })}</p>}
             {items
               .filter((i) => i.record || i.error)
               .map((item, i) => (
@@ -1360,6 +1430,7 @@ export function PublisherWizard({
                       void run(async () =>
                         setDiff({
                           publicationId: record.id,
+                          sources: record.config.sources,
                           rows: valueOf(
                             await post(
                               `${base}/publications/${encodeURIComponent(record.id)}/reconcile`,
@@ -1395,35 +1466,51 @@ export function PublisherWizard({
                   diff.rows.map((row) => (
                     <article className="border p-2" key={row.field}>
                       <Json value={row} />
-                      {['inbound', 'conflict'].includes(row.status) &&
-                        ['keep_external', 'restore', 'adopt'].map((action) => (
-                          <Button
-                            key={action}
-                            variant="outline"
-                            disabled={!editable}
-                            onClick={() =>
-                              void run(async () => {
-                                const record = valueOf(
-                                  await post<Publication>(
-                                    `${base}/publications/${encodeURIComponent(diff.publicationId)}/resolve`,
-                                    { field: row.field, action }
-                                  )
-                                );
-                                if (!record.id || !record.plan?.plan_hash)
+                      {['inbound', 'conflict'].includes(row.status) && (
+                        <DriftResolution
+                          key={`${diff.publicationId}:${row.field}`}
+                          field={row.field}
+                          sources={diff.sources}
+                          canWrite={editable}
+                          canAdopt={supported('operations', 'adopt')}
+                          onResolve={(payload) =>
+                            void run(async () => {
+                              const record = valueOf(
+                                await post<Publication>(
+                                  `${base}/publications/${encodeURIComponent(diff.publicationId)}/resolve`,
+                                  payload
+                                )
+                              );
+                              if (
+                                !record.id ||
+                                !record.plan?.plan_hash ||
+                                record.status !== 'draft'
+                              )
+                                throw new Error(t('invalidResponse'));
+                              if (payload.action === 'adopt') {
+                                const bound = record.config.adoption_target;
+                                if (
+                                  record.config.operation !== 'adopt' ||
+                                  !bound ||
+                                  !payload.target_source ||
+                                  sourceKey(bound.source) !== sourceKey(payload.target_source) ||
+                                  bound.field !== payload.target_field ||
+                                  bound.remote_field !== payload.field
+                                ) {
                                   throw new Error(t('invalidResponse'));
-                                setItems([{ config: record.config, plan: record.plan, record }]);
-                                setActive(0);
-                                setStep(2);
-                                setScopeAck(false);
-                                setAudienceAck(false);
-                                setDestructiveAck(false);
-                                setReviewedLlm(true);
-                              })
-                            }
-                          >
-                            {t(`resolutions.${action}`)}
-                          </Button>
-                        ))}
+                                }
+                              }
+                              setItems([{ config: record.config, plan: record.plan, record }]);
+                              setActive(0);
+                              setStep(2);
+                              setScopeAck(false);
+                              setAudienceAck(false);
+                              setDestructiveAck(false);
+                              setReviewedLlm(true);
+                            })
+                          }
+                        />
+                      )}
                     </article>
                   ))
                 ) : (

@@ -3,7 +3,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublisherWizard } from './publisher-wizard';
-import type { Plan, PublicationConfig, SourceSnapshot } from './types';
+import type {
+  BatchQueueResponse,
+  EntityType,
+  Plan,
+  PublicationConfig,
+  SourceSnapshot,
+} from './types';
 
 const sources: SourceSnapshot[] = ['one', 'two'].map((id) => ({
   ref: { entity_type: 'asset', entity_id: id },
@@ -34,12 +40,22 @@ let allowDestructive: boolean;
 let confirmationStatus: string;
 let listedStatus: string;
 let currentConfig: PublicationConfig;
+let adoptionAvailable: boolean;
+let adoptionMisbound: boolean;
+let batchResponse: 'mixed' | 'transport' | 'omitted';
+let storedConfigs: Record<string, PublicationConfig>;
+let sourceResults: SourceSnapshot[];
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 beforeEach(() => {
   i18n.changeLanguage('en');
   localStorage.clear();
+  adoptionAvailable = false;
+  adoptionMisbound = false;
+  batchResponse = 'mixed';
+  storedConfigs = {};
+  sourceResults = sources;
   confirmationStatus = 'confirmed';
   listedStatus = 'partial';
   currentConfig = {
@@ -76,6 +92,10 @@ beforeEach(() => {
               reason: verified ? null : 'Destination not verified',
             },
             delete: { available: allowDestructive, reason: 'Delete requires verified API' },
+            adopt: {
+              available: adoptionAvailable,
+              reason: adoptionAvailable ? null : 'Adoption integration pending',
+            },
           },
           delivery_modes: {
             direct: { available: verified, reason: verified ? null : 'Direct writer not verified' },
@@ -91,7 +111,7 @@ beforeEach(() => {
           await new Promise<void>((resolve) => {
             holdSearch = resolve;
           });
-        return respond(sources);
+        return respond(sourceResults);
       }
       if (path === '/preview')
         return respond(previewPlans.length > 1 ? previewPlans.shift() : previewPlans[0]);
@@ -108,6 +128,7 @@ beforeEach(() => {
             });
       if (path === '/publications' && init?.method === 'POST') {
         currentConfig = body;
+        storedConfigs[`pub-${calls.filter((c) => c.path === '/publications').length}`] = body;
         return respond({
           id: `pub-${calls.filter((c) => c.path === '/publications').length}`,
           config: body,
@@ -115,17 +136,79 @@ beforeEach(() => {
           status: 'draft',
         });
       }
+      if (path === '/batch/queue') {
+        if (batchResponse === 'transport')
+          return respond({ detail: 'Batch service unavailable' }, 503);
+        const requested = body.items as { publication_id: string; plan_hash: string }[];
+        return respond({
+          items: requested.flatMap<BatchQueueResponse['items'][number]>((item, index) => {
+            if (index === 1 && batchResponse === 'omitted') return [];
+            return index === 1
+              ? [{ publication_id: item.publication_id, error: 'Workflow approval is pending' }]
+              : [
+                  {
+                    publication_id: item.publication_id,
+                    record: {
+                      id: item.publication_id,
+                      config: storedConfigs[item.publication_id],
+                      plan,
+                      status: 'queued',
+                    },
+                  },
+                ];
+          }),
+          run_id: 'batch-run-1',
+        });
+      }
+      if (path.endsWith('/reconcile'))
+        return respond([
+          {
+            field: 'description',
+            baseline: 'Baseline text',
+            local: 'Local text',
+            remote: 'Fresh server value',
+            status: 'inbound',
+          },
+        ]);
+      if (path.endsWith('/resolve')) {
+        const adopted = body.action === 'adopt';
+        return respond({
+          id: 'pub-1',
+          config: {
+            ...currentConfig,
+            operation: adopted ? 'adopt' : 'create_or_update',
+            ...(adopted
+              ? {
+                  adoption_target: {
+                    source: adoptionMisbound
+                      ? { entity_type: 'asset', entity_id: 'unselected-source' }
+                      : body.target_source,
+                    field: body.target_field,
+                    remote_field: body.field,
+                  },
+                }
+              : {}),
+          },
+          plan: { ...plan, page: { description: 'Fresh server value' }, plan_hash: 'inbound-plan' },
+          status: 'draft',
+        });
+      }
       if (path.endsWith('/confirm'))
         return respond({
           id: path.split('/')[2],
-          config: currentConfig,
+          config: storedConfigs[path.split('/')[2]] || currentConfig,
           plan,
           status: confirmationStatus,
         });
       if (path.endsWith('/queue'))
         return queueFailure
           ? respond({ detail: 'Workflow approval is stale' }, 409)
-          : respond({ id: path.split('/')[2], config: currentConfig, plan, status: 'queued' });
+          : respond({
+              id: path.split('/')[2],
+              config: storedConfigs[path.split('/')[2]] || currentConfig,
+              plan,
+              status: 'queued',
+            });
       if (path === '/publications')
         return respond([
           {
@@ -425,4 +508,173 @@ describe('Knowledge Publisher HTTP user journeys', () => {
       await i18n.changeLanguage('en');
     }
   );
+  it('queues bulk items in one batch request, keeps mixed failures confirmed, and retries only the remaining item', async () => {
+    const user = await selectSources(true);
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Workflow approval is pending');
+    expect(screen.getByText('Batch job run: batch-run-1')).toBeInTheDocument();
+    expect(calls.filter((c) => c.path === '/batch/queue')).toEqual([
+      {
+        path: '/batch/queue',
+        body: {
+          items: [
+            { publication_id: 'pub-1', plan_hash: 'plan-1' },
+            { publication_id: 'pub-2', plan_hash: 'plan-1' },
+          ],
+        },
+      },
+    ]);
+    expect(calls.filter((c) => /^\/publications\/[^/]+\/queue$/.test(c.path))).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Review and confirm' }));
+    expect(screen.getByText('pub-1: Queued')).toBeInTheDocument();
+    expect(screen.getByText('pub-2: Confirmed')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(
+      calls.filter((c) => /^\/publications\/[^/]+\/queue$/.test(c.path)).map((c) => c.path)
+    ).toEqual(['/publications/pub-2/queue']);
+  });
+  it.each(['transport', 'omitted'] as const)(
+    'never falls back to per-publication queue requests for %s batch responses',
+    async (mode) => {
+      batchResponse = mode;
+      const user = await selectSources(true);
+      await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+      await acknowledge(user);
+      await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+      await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+      await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+      await screen.findAllByRole('alert');
+      expect(calls.filter((c) => c.path === '/batch/queue')).toHaveLength(1);
+      expect(calls.filter((c) => /^\/publications\/[^/]+\/queue$/.test(c.path))).toHaveLength(0);
+      await user.click(screen.getByRole('button', { name: 'Review and confirm' }));
+      expect(screen.getByText('pub-2: Confirmed')).toBeInTheDocument();
+    }
+  );
+  it('blocks 101 queue candidates, then sends exactly one 100-item job after explicit exclusion', async () => {
+    sourceResults = Array.from({ length: 101 }, (_, index) => ({
+      ...sources[0],
+      ref: { entity_type: 'asset' as const, entity_id: `bulk-${index}` },
+      name: `Table bulk-${index}`,
+    }));
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Search sources' }));
+    const sourceChecks = screen
+      .getAllByRole('checkbox')
+      .filter((input) => input.closest('label')?.textContent?.includes('Table bulk-'));
+    expect(sourceChecks).toHaveLength(101);
+    for (const input of sourceChecks) fireEvent.click(input);
+    await user.type(screen.getByLabelText('Destination account'), 'account-1');
+    await user.type(screen.getByLabelText('Destination domain'), 'domains/domain-1');
+    await user.click(screen.getAllByRole('button', { name: 'Configure' })[1]);
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Create drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Queue at most 100');
+    expect(calls.filter((c) => c.path.endsWith('/queue'))).toHaveLength(0);
+    await user.click(screen.getAllByRole('button', { name: 'Exclude' })[0]);
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Queue confirmed plans' }));
+    expect(calls.filter((c) => c.path === '/batch/queue')).toHaveLength(1);
+    expect(calls.find((c) => c.path === '/batch/queue')?.body.items).toHaveLength(100);
+    expect(calls.filter((c) => /^\/publications\/[^/]+\/queue$/.test(c.path))).toHaveLength(0);
+  }, 20000);
+  it.each<[EntityType, string]>([
+    ['asset', 'description'],
+    ['ontology_concept', 'definition'],
+    ['data_product', 'description.purpose'],
+    ['data_product', 'description.usage'],
+    ['data_product', 'description.limitations'],
+    ['data_contract', 'description_purpose'],
+    ['data_contract', 'description_usage'],
+    ['data_contract', 'description_limitations'],
+  ])(
+    'reviews inbound adoption into %s %s and submits only a selected source',
+    async (type, field) => {
+      adoptionAvailable = true;
+      currentConfig.sources = [{ entity_type: type, entity_id: 'selected-source' }];
+      const user = userEvent.setup();
+      render(<PublisherWizard onClose={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+      await user.click(await screen.findByRole('button', { name: 'Inspect remote changes' }));
+      const adopt = await screen.findByRole('button', {
+        name: 'Propose adopting into selected Ontos field',
+      });
+      expect(adopt).toBeDisabled();
+      const sourceSelect = screen.getByLabelText('Target Ontos source');
+      expect(sourceSelect.querySelectorAll('option')).toHaveLength(2);
+      await user.selectOptions(sourceSelect, `${type}:selected-source`);
+      expect(adopt).toBeDisabled();
+      await user.selectOptions(screen.getByLabelText('Target entity field'), field);
+      await user.click(adopt);
+      expect(
+        await screen.findByText('Review named inbound target and server-read value')
+      ).toBeInTheDocument();
+      expect(calls.find((call) => call.path.endsWith('/resolve'))?.body).toEqual({
+        field: 'description',
+        action: 'adopt',
+        target_source: { entity_type: type, entity_id: 'selected-source' },
+        target_field: field,
+      });
+      expect(screen.getByRole('button', { name: 'Confirm reviewed drafts' })).toBeDisabled();
+      expect(
+        calls.some((call) => call.path.endsWith('/confirm') || call.path.endsWith('/queue'))
+      ).toBe(false);
+      await acknowledge(user);
+      await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+      expect(calls.find((call) => call.path.endsWith('/confirm'))?.body).toEqual({
+        plan_hash: 'inbound-plan',
+        acknowledge_audience: true,
+        reviewed_llm: true,
+      });
+    }
+  );
+  it('keeps unverified entity adoption disabled while allowing a distinct publication override', async () => {
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(await screen.findByRole('button', { name: 'Inspect remote changes' }));
+    await user.selectOptions(screen.getByLabelText('Target Ontos source'), 'asset:one');
+    await user.selectOptions(screen.getByLabelText('Target entity field'), 'description');
+    expect(
+      screen.getByRole('button', { name: 'Propose adopting into selected Ontos field' })
+    ).toBeDisabled();
+    expect(calls.some((call) => call.path.endsWith('/resolve'))).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Keep external value' }));
+    expect(calls.find((call) => call.path.endsWith('/resolve'))?.body).toEqual({
+      field: 'description',
+      action: 'keep_external',
+    });
+    expect(
+      screen.queryByText('Review named inbound target and server-read value')
+    ).not.toBeInTheDocument();
+  });
+  it('refuses an adoption draft whose server-bound target differs from the explicit selection', async () => {
+    adoptionAvailable = true;
+    adoptionMisbound = true;
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(await screen.findByRole('button', { name: 'Inspect remote changes' }));
+    await user.selectOptions(screen.getByLabelText('Target Ontos source'), 'asset:one');
+    await user.selectOptions(screen.getByLabelText('Target entity field'), 'description');
+    await user.click(
+      screen.getByRole('button', { name: 'Propose adopting into selected Ontos field' })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The server returned an invalid publication response'
+    );
+    expect(
+      screen.queryByText('Review named inbound target and server-read value')
+    ).not.toBeInTheDocument();
+    expect(
+      calls.some((call) => call.path.endsWith('/confirm') || call.path.endsWith('/queue'))
+    ).toBe(false);
+  });
 });

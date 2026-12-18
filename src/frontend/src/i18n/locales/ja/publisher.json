@@ -163,7 +163,7 @@
   "resolutions": {
     "keep_external": "外部値を保持",
     "restore": "Ontos 値の復元を提案",
-    "adopt": "リモート値の取り込みを提案"
+    "adopt": "選択した Ontos フィールドへの取り込みを提案"
   },
   "missingRelation": "関連ページが存在しない場合",
   "missingOptions": {
@@ -186,5 +186,15 @@
   "chooseScope": "保存済み選択を選ぶ",
   "applyScope": "確認済み参照を復元",
   "removeScope": "保存済み選択を削除",
-  "workflowUnknown": "ワークフロー設定は不明です。サーバーが適用される承認をすべて確認する必要があります。"
+  "workflowUnknown": "ワークフロー設定は不明です。サーバーが適用される承認をすべて確認する必要があります。",
+  "batchLimit": "一度にキューに追加できる公開は最大100件です。項目を除外して選択数を減らしてください。",
+  "batchRun": "バッチジョブ実行: {{id}}",
+  "resolveField": "リモートフィールド {{field}} を解決",
+  "adoptionHelp": "外部値の保持は公開設定の上書きだけを保存します。取り込みは明示的に選んだ Ontos エンティティのフィールド更新を提案します。新しい受信下書きを確認し、通常の承認と設定済みの取り込み承認を完了してから適用してください。",
+  "adoptionSource": "対象の Ontos ソース",
+  "chooseAdoptionSource": "関与するソースを選択",
+  "adoptionField": "対象エンティティのフィールド",
+  "chooseAdoptionField": "明示的なフィールドを選択",
+  "adoptionUnavailable": "エンティティへの取り込みは機能の検証完了まで利用できません。",
+  "inboundReview": "指定した取り込み先とサーバー取得値を確認"
 }

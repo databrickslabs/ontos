@@ -163,7 +163,7 @@
   "resolutions": {
     "keep_external": "Conserver la valeur externe",
     "restore": "Proposer de restaurer la valeur Ontos",
-    "adopt": "Proposer d’adopter la valeur externe"
+    "adopt": "Proposer l’adoption dans le champ Ontos choisi"
   },
   "missingRelation": "Lorsqu’une page associée manque",
   "missingOptions": {
@@ -186,5 +186,15 @@
   "chooseScope": "Choisir une sélection enregistrée",
   "applyScope": "Restaurer les références vérifiées",
   "removeScope": "Retirer la sélection enregistrée",
-  "workflowUnknown": "Configuration du workflow inconnue. Le serveur doit vérifier toutes les approbations applicables."
+  "workflowUnknown": "Configuration du workflow inconnue. Le serveur doit vérifier toutes les approbations applicables.",
+  "batchLimit": "Mettez au plus 100 publications éligibles en file à la fois. Excluez des éléments pour réduire la sélection.",
+  "batchRun": "Exécution du traitement groupé : {{id}}",
+  "resolveField": "Résoudre le champ externe {{field}}",
+  "adoptionHelp": "Conserver la valeur externe enregistre uniquement une surcharge de publication. Adopter propose de modifier le champ de l’entité Ontos choisie. Vérifiez le nouveau brouillon entrant, confirmez et obtenez toute approbation configurée avant application.",
+  "adoptionSource": "Source Ontos cible",
+  "chooseAdoptionSource": "Choisir une source contributrice",
+  "adoptionField": "Champ cible de l’entité",
+  "chooseAdoptionField": "Choisir un champ explicite",
+  "adoptionUnavailable": "L’adoption dans une entité reste indisponible avant vérification.",
+  "inboundReview": "Vérifier la cible entrante nommée et la valeur lue par le serveur"
 }

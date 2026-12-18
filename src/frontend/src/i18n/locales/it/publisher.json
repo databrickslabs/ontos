@@ -163,7 +163,7 @@
   "resolutions": {
     "keep_external": "Mantieni valore esterno",
     "restore": "Proponi ripristino del valore Ontos",
-    "adopt": "Proponi adozione del valore remoto"
+    "adopt": "Proponi adozione nel campo Ontos selezionato"
   },
   "missingRelation": "Quando manca una pagina correlata",
   "missingOptions": {
@@ -186,5 +186,15 @@
   "chooseScope": "Scegli una selezione salvata",
   "applyScope": "Ripristina riferimenti verificati",
   "removeScope": "Rimuovi selezione salvata",
-  "workflowUnknown": "Configurazione workflow sconosciuta. Il server deve verificare tutte le approvazioni applicabili."
+  "workflowUnknown": "Configurazione workflow sconosciuta. Il server deve verificare tutte le approvazioni applicabili.",
+  "batchLimit": "Accoda al massimo 100 pubblicazioni idonee alla volta. Escludi elementi per ridurre la selezione.",
+  "batchRun": "Esecuzione del processo in batch: {{id}}",
+  "resolveField": "Risolvi campo remoto {{field}}",
+  "adoptionHelp": "Mantenere il valore esterno salva solo una sostituzione della pubblicazione. Adottare propone di modificare il campo dell’entità Ontos selezionata. Verifica la nuova bozza in entrata, conferma e completa le approvazioni configurate prima di applicare.",
+  "adoptionSource": "Fonte Ontos di destinazione",
+  "chooseAdoptionSource": "Scegli una fonte partecipante",
+  "adoptionField": "Campo di destinazione dell’entità",
+  "chooseAdoptionField": "Scegli un campo esplicito",
+  "adoptionUnavailable": "L’adozione in un’entità resta indisponibile fino alla verifica.",
+  "inboundReview": "Verifica destinazione in entrata e valore letto dal server"
 }

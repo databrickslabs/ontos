@@ -8,7 +8,8 @@ from fastapi import HTTPException
 
 from src.common.asset_access import ensure_asset_readable, user_has_feature
 from src.common.features import FeatureAccessLevel
-from src.common.knowledge_composer import canonical_hash, compose
+from src.common.knowledge_composer import canonical_hash
+from src.common.knowledge_templates import compose_configuration
 from src.db_models.assets import AssetDb
 from src.db_models.data_contracts import DataContractDb
 from src.db_models.data_domains import DataDomain
@@ -412,7 +413,15 @@ async def search_sources_page(request, db, user, query: str, limit=50, offset=0)
 
 
 async def compose_authorized_sources(
-    request, db, user, config, *, pages=None, external_links=None, source_snapshots=None
+    request,
+    db,
+    user,
+    config,
+    *,
+    pages=None,
+    external_links=None,
+    source_snapshots=None,
+    remote_exists=False,
 ):
     """Load graph nodes through the same read/eligibility gate before pure planning."""
     if config.relation_rules and pages is None:
@@ -518,9 +527,11 @@ async def compose_authorized_sources(
             versions[target.key] = related.version
             issues.extend(related.attributes.get("_issues", []))
             queue.append((related, depth + 1))
-    plan = compose(
+    plan = compose_configuration(
+        db,
         config,
         snapshots,
+        remote_exists=remote_exists,
         relation_edges=graph,
         relation_pages=pages,
         relation_external_links=external_links,

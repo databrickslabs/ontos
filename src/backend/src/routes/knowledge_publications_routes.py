@@ -42,12 +42,23 @@ async def snapshots(request, db, user, config):
     return [await load_source(request, db, user, ref) for ref in config.sources]
 
 
-async def resolved_plan(request, db, user, config, data):
-    plan = await compose_authorized_sources(request, db, user, config, source_snapshots=data)
+async def resolved_plan(request, db, user, config, data, *, row=None):
+    plan = await compose_authorized_sources(
+        request,
+        db,
+        user,
+        config,
+        source_snapshots=data,
+        remote_exists=bool(row and row.remote_name),
+    )
     if plan["links"]:
+        from src.common.knowledge_composer import canonical_hash
         from src.common.knowledge_targets import validate_targets
 
-        validate_targets(request, user, plan["links"], config.destination.account_id)
+        plan["target_identities"] = validate_targets(
+            request, user, plan["links"], config.destination.account_id
+        )
+        plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
     return plan
 
 
@@ -79,8 +90,8 @@ def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(g
                 enabled, "Configure and validate the Knowledge destination in Settings > Jobs"
             ),
             "unpublish": available(
-                enabled and settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES,
-                "Explicitly enable reviewed non-atomic updates after validating the destination",
+                False,
+                "Remote lifecycle writes await the reviewed concurrency policy",
             ),
             "unlink": available(
                 False, "Owned link identity and destructive confirmation require validation"
@@ -89,16 +100,17 @@ def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(g
                 False, "Remote deletion requires validated destructive-operation policy"
             ),
             "adopt": available(
-                False, "Choose an explicit adoption target through its normal governed update path"
+                enabled,
+                "Configure the publication destination before reviewed source-field adoption",
             ),
         },
         "delivery_modes": {
             "direct": available(enabled, "Knowledge destination is not enabled"),
             "indirect": available(
-                False, "Publication export adapter has not passed integration validation"
+                enabled, "Configure the publication destination before exporting reviewed plans"
             ),
             "manual": available(
-                False, "Durable publication task adapter has not passed integration validation"
+                enabled, "Configure the publication destination before creating delivery tasks"
             ),
         },
         "workflow": {"optional": True, "configured": None},
@@ -111,10 +123,15 @@ def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(g
 
 @router.post("/preview")
 async def preview(
-    config: PublicationConfig, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
+    config: PublicationConfig,
+    request: Request,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+    publication_id: str | None = None,
 ):
+    row = manager(db, user).get(publication_id) if publication_id else None
     data = await snapshots(request, db, user, config)
-    return await resolved_plan(request, db, user, config, data)
+    return await resolved_plan(request, db, user, config, data, row=row)
 
 
 @router.post("/suggest", dependencies=WRITE)
@@ -148,9 +165,9 @@ async def revise(
 ):
     try:
         service = manager(db, user)
-        service.get(publication_id)
+        row = service.get(publication_id)
         data = await snapshots(request, db, user, config)
-        plan = await resolved_plan(request, db, user, config, data)
+        plan = await resolved_plan(request, db, user, config, data, row=row)
         return service.revise(publication_id, config, data, resolved_plan=plan)
     except PublicationError as exc:
         raise_publication(exc)
@@ -199,7 +216,7 @@ async def confirm(
         row = service.get(publication_id)
         config = PublicationConfig.model_validate(repo.revision(db, row).config)
         data = await snapshots(request, db, user, config)
-        plan = await resolved_plan(request, db, user, config, data)
+        plan = await resolved_plan(request, db, user, config, data, row=row)
         return service.confirm(publication_id, payload, data, resolved_plan=plan)
     except PublicationError as exc:
         raise_publication(exc)
@@ -241,7 +258,7 @@ async def queue(
                 409, "Remote updates require an explicitly configured concurrency policy"
             )
         data = await snapshots(request, db, user, config)
-        plan = await resolved_plan(request, db, user, config, data)
+        plan = await resolved_plan(request, db, user, config, data, row=row)
         service.queue(publication_id, payload.plan_hash, data, resolved_plan=plan)
         # Commit the durable intent before dispatch. A failed on-demand request
         # leaves the same revision queued for an explicit retry.
@@ -340,7 +357,7 @@ async def queue_batch(
                         "Updates require a configured concurrency policy",
                     )
                 data = await snapshots(request, db, user, config)
-                plan = await resolved_plan(request, db, user, config, data)
+                plan = await resolved_plan(request, db, user, config, data, row=row)
                 record = service.queue(row.id, item.plan_hash, data, resolved_plan=plan)
                 if repo.revision(db, row).run_id is None:
                     dispatch_ids.append(row.id)
@@ -412,7 +429,7 @@ async def resolve(
         )
         revision = repo.revision(db, row)
         revised_config = PublicationConfig.model_validate(revision.config)
-        revised_plan = await resolved_plan(request, db, user, revised_config, data)
+        revised_plan = await resolved_plan(request, db, user, revised_config, data, row=row)
         revision.plan = revised_plan
         revision.plan_hash = revised_plan["plan_hash"]
         db.flush()
@@ -470,6 +487,9 @@ def register_routes(app):
     app.add_exception_handler(PublicationError, publication_error)
     app.add_exception_handler(ExecutionRefused, execution_error)
     app.add_exception_handler(PublicationPolicyError, policy_error)
+    from src.common.knowledge_templates import PublicationTemplateError
+
+    app.add_exception_handler(PublicationTemplateError, settings_error)
     app.add_exception_handler(PublicationSettingsError, settings_error)
     app.include_router(router)
 
@@ -561,7 +581,7 @@ async def apply_adoption(
             or row.domain not in settings.KNOWLEDGE_ALLOWED_DOMAINS
         ):
             raise HTTPException(403, "Destination is outside the configured publication scope")
-        plan = await resolved_plan(request, db, user, config, data)
+        plan = await resolved_plan(request, db, user, config, data, row=row)
         remote = remote_client(request).get_page(row.remote_name)
         expected = revision.plan["page"][mapping.remote_field]
         if remote.get(mapping.remote_field) != expected:

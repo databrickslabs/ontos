@@ -2,7 +2,8 @@
 
 from datetime import UTC, datetime
 
-from src.common.knowledge_composer import compose, three_way_diff
+from src.common.knowledge_composer import three_way_diff
+from src.common.knowledge_templates import compose_configuration
 from src.db_models.knowledge_publications import (
     KnowledgePublicationDb,
     KnowledgePublicationRevisionDb,
@@ -15,6 +16,13 @@ class PublicationError(ValueError):
     def __init__(self, code: str, message: str, status: int = 409):
         self.code, self.status = code, status
         super().__init__(message)
+
+
+def declared_configuration(config):
+    payload = config.model_dump(mode="json")
+    if "body_sections" not in config.model_fields_set:
+        payload.pop("body_sections", None)
+    return payload
 
 
 class KnowledgePublicationsManager:
@@ -50,7 +58,11 @@ class KnowledgePublicationsManager:
         }
 
     def create(self, config: PublicationConfig, sources, *, resolved_plan=None):
-        plan = resolved_plan if resolved_plan is not None else compose(config, sources)
+        plan = (
+            resolved_plan
+            if resolved_plan is not None
+            else compose_configuration(self.db, config, sources)
+        )
         row = KnowledgePublicationDb(
             account_id=config.destination.account_id,
             domain=config.destination.domain,
@@ -62,7 +74,7 @@ class KnowledgePublicationsManager:
             KnowledgePublicationRevisionDb(
                 publication_id=row.id,
                 revision=1,
-                config=config.model_dump(mode="json"),
+                config=declared_configuration(config),
                 plan=plan,
                 plan_hash=plan["plan_hash"],
             )
@@ -79,7 +91,13 @@ class KnowledgePublicationsManager:
             raise PublicationError(
                 "account_move_denied", "Create a separate publication for another account", 422
             )
-        plan = resolved_plan if resolved_plan is not None else compose(config, sources)
+        plan = (
+            resolved_plan
+            if resolved_plan is not None
+            else compose_configuration(
+                self.db, config, sources, remote_exists=bool(row.remote_name)
+            )
+        )
         row.current_revision += 1
         row.domain = config.destination.domain
         row.status = "draft"
@@ -87,7 +105,7 @@ class KnowledgePublicationsManager:
             KnowledgePublicationRevisionDb(
                 publication_id=row.id,
                 revision=row.current_revision,
-                config=config.model_dump(mode="json"),
+                config=declared_configuration(config),
                 plan=plan,
                 plan_hash=plan["plan_hash"],
             )
@@ -101,7 +119,12 @@ class KnowledgePublicationsManager:
         plan = (
             resolved_plan
             if resolved_plan is not None
-            else compose(PublicationConfig.model_validate(revision.config), sources)
+            else compose_configuration(
+                self.db,
+                PublicationConfig.model_validate(revision.config),
+                sources,
+                remote_exists=bool(row.remote_name),
+            )
         )
         if plan["plan_hash"] != revision.plan_hash:
             raise PublicationError(
@@ -236,7 +259,7 @@ class KnowledgePublicationsManager:
                 raise PublicationError(
                     "adoption_target_invalid", "Select a contributing source", 422
                 )
-            payload = config.model_dump(mode="json")
+            payload = declared_configuration(config)
             payload["operation"] = "adopt"
             payload["adoption_target"] = AdoptionMapping(
                 source=target.source, field=target.field, remote_field=field
@@ -246,12 +269,12 @@ class KnowledgePublicationsManager:
         elif action != "restore":
             raise PublicationError("resolution_invalid", "Choose a supported resolution", 422)
         row.current_revision += 1
-        plan = compose(config, sources)
+        plan = compose_configuration(self.db, config, sources, remote_exists=bool(row.remote_name))
         self.db.add(
             KnowledgePublicationRevisionDb(
                 publication_id=row.id,
                 revision=row.current_revision,
-                config=config.model_dump(mode="json"),
+                config=declared_configuration(config),
                 plan=plan,
                 plan_hash=plan["plan_hash"],
             )

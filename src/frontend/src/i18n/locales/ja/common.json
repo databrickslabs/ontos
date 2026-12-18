@@ -326,6 +326,7 @@
       "on_certify": "認定時",
       "on_decertify": "認定解除時",
       "before_status_change": "ステータス変更前",
+      "before_publish": "公開前",
       "on_publish": "公開時",
       "on_unpublish": "公開取り消し時",
       "on_job_success": "ジョブ成功",
@@ -388,6 +389,7 @@
       "generate_pdf": "PDF を生成",
       "deliver": "配信",
       "grant_permissions": "権限を付与",
+      "evaluate_asset_maturity": "アセットの成熟度を評価",
       "on_behalf_of": "代理として"
     }
   },
@@ -402,7 +404,10 @@
     "rolePlaceholder": "ロールを選択...",
     "assignedSuccess": "オーナーを正常に割り当てました。",
     "errorAssigning": "オーナーの割り当てエラー",
-    "ownerUserAria": "オーナーユーザー"
+    "ownerUserAria": "オーナーユーザー",
+    "errors": {
+      "business_role_inactive": "ビジネスロール「{{role}}」は非推奨です。有効なロールを選択してください。"
+    }
   },
   "assignOwnerRole": {
     "noRoles": "ビジネスロールが設定されていません。管理者に追加を依頼してください。",
@@ -747,7 +752,12 @@
     "create": "\"{{value}}\" を作成",
     "selectedCount_one": "{{count}} 件のタグを選択中",
     "selectedCount_other": "{{count}} 件のタグを選択中",
-    "selectedOfMax": "{{max}} 件中 {{count}} 件のタグを選択中"
+    "selectedOfMax": "{{max}} 件中 {{count}} 件のタグを選択中",
+    "valueLabel": "値",
+    "valuePlaceholder": "値を入力...",
+    "noValue": "値なし",
+    "valueLoading": "タグの値を読み込んでいます...",
+    "valueUnavailable": "値を利用できません: タグの定義を読み込めませんでした。"
   },
   "userInfo": {
     "actingAs": "{{label}} として操作中（テストモード）",
@@ -756,6 +766,11 @@
     "testPersona": "テストペルソナ",
     "noToken": "トークンなし",
     "noneRealIdentity": "なし（実際の ID）",
+    "testBadge": "テスト",
+    "nowViewingAs": "現在の表示ユーザー",
+    "stopActing": "なりすましを終了（自分の ID に戻る）",
+    "presenterSize": "プレゼンテーション サイズ",
+    "cycleShortcut": "Alt + ] 次のペルソナ、Alt + [ 前のペルソナ",
     "actual": " （実際）",
     "unknownRole": "不明なロール",
     "accessLevel": {
@@ -793,6 +808,20 @@
     "createdFailed": "作成: {{created}} 件、失敗: {{failed}} 件。",
     "createdSkippedFailed": "作成: {{created}} 件、スキップ: {{skipped}} 件、失敗: {{failed}} 件。"
   },
+  "importDelivery": {
+    "notDelivered": "配信: {{delivered}} 件、未配信: {{failed}} 件。",
+    "reason": {
+      "delivery_git_unavailable": "インポートしましたが配信されていません: Git リポジトリを利用できません。設定 > Git を確認してください。",
+      "delivery_git_write_failed": "インポートしましたが配信されていません: Git リポジトリにファイルを書き込めませんでした。",
+      "delivery_entity_not_found": "インポートしましたが配信されていません: インポート後にプロダクトが見つかりませんでした。",
+      "delivery_failed": "インポートしましたが配信されていません。詳細はサーバーログを確認してください。"
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "インポートしました。配信はキューに入っており、まもなく実行されます。",
+    "notDelivered": "未配信: {{count}} 件。Ontos が自動で再試行します。",
+    "openSettings": "設定 > 配信モードを開く"
+  },
   "deprecation": {
     "reason": "非推奨の理由",
     "reasonPlaceholder": "非推奨にする理由。利用者に表示されます。",
@@ -807,6 +836,7 @@
       "replacement_is_self": "エンティティを自身の後継にすることはできません。",
       "replacement_not_found": "後継 {{replacementId}} が見つかりません。",
       "replacement_retired": "後継 {{replacementId}} は廃止済みです。",
+      "replacement_not_active": "後継 {{replacementId}} は承認済みでもアクティブでもありません。",
       "replacement_deprecated": "後継 {{replacementId}} は非推奨です。",
       "replacement_deprecated_replaced": "後継 {{replacementId}} は非推奨です。その後継は {{replacedBy}} です。",
       "replacement_leads_back": "後継 {{replacementId}} をたどるとこのエンティティに戻ります: {{chain}}"
@@ -819,12 +849,42 @@
       "imported_replacement_leads_back": "後継 {{replacementId}} はこのエンティティに戻るため ({{chain}})、リンクされませんでした。",
       "imported_status_mapped": "「{{status}}」はライフサイクルのステータスではないため、「{{mappedTo}}」としてインポートしました。",
       "imported_legacy_status": "「{{status}}」は古いステータス名のため、「{{mappedTo}}」としてインポートしました。",
-      "imported_certified_as_active": "「{{status}}」はもうステータスではないため、「{{mappedTo}}」としてインポートしました。認証はインポートされません。Ontos でエンティティを認証してください。"
+      "imported_certified_as_active": "「{{status}}」はもうステータスではないため、「{{mappedTo}}」としてインポートしました。認証はインポートされません。Ontos でエンティティを認証してください。",
+      "imported_lifecycle_group_unknown": "ライフサイクル「{{group}}」はここに存在しないため、「{{mappedTo}}」にインポートしました。"
     },
     "notice": {
       "deprecated": "非推奨",
       "retired": "廃止",
       "noReason": "理由は記録されていません"
+    }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "このデータプロダクトをインポートできませんでした。詳細はサーバーログを確認してください。",
+      "DataContract": "このコントラクトをインポートできませんでした。詳細はサーバーログを確認してください。"
+    },
+    "wrong_entity_kind": {
+      "DataContract": "スキップ: これはデータプロダクトではなく ODCS データコントラクトです。データコントラクトのページからインポートしてください。",
+      "DataProduct": "スキップ: これはデータコントラクトではなく ODPS データプロダクトです。データプロダクトのページからインポートしてください。"
+    },
+    "not_recognized": {
+      "DataProduct": "スキップ: 認識できる ODPS データプロダクトではありません (kind DataProduct またはプロダクトポートが必要です)。",
+      "DataContract": "スキップ: 認識できる ODCS データコントラクトではありません (kind DataContract またはコントラクトスキーマが必要です)。"
+    },
+    "file_empty": {
+      "DataProduct": "ファイルにデータプロダクトが含まれていません。",
+      "DataContract": "ファイルにコントラクトが含まれていません。"
+    },
+    "duplicate_id": "スキップ: すでに存在します (同じ ID)。",
+    "id_not_adoptable": "スキップ: ファイルの ID は使用できません (インポートオプションまたは既存のエンティティにより使用できません)。",
+    "entity_not_mapping": "インポートされません: エントリがオブジェクトではありません。",
+    "file_unparseable": "ファイルを解析できませんでした。詳細はサーバーログを確認してください。",
+    "file_not_utf8": "ファイルが有効な UTF-8 テキストではありません (ODCS の .yaml、.yml、.json ファイルが必要です)。",
+    "odcs_fields_not_exported": "インポートしました。Ontos は {{fields}} を保持しますが、これらは ODCS {{apiVersion}} に含まれないため、エクスポートでは省略されます。エクスポートするには、コントラクトを {{latestVersion}} にアップグレードしてください。",
+    "status": {
+      "created": "作成済み",
+      "skipped": "スキップ",
+      "failed": "失敗"
     }
   }
 }

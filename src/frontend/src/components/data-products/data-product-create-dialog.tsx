@@ -32,7 +32,7 @@ import { Loader2 } from 'lucide-react';
 import { ConsumerPrincipal, DataProduct, DataProductStatus } from '@/types/data-product';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
 import { useTeams } from '@/hooks/use-teams';
-import TagSelector from '@/components/ui/tag-selector';
+import TagSelector, { TagPayload, toTagSelections } from '@/components/ui/tag-selector';
 import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload';
 import { ConsumerGroupsPicker } from '@/components/data-products/consumer-groups-picker';
 import { useProjectContext } from '@/stores/project-store';
@@ -43,6 +43,9 @@ import {
   defaultDataProductTypeKey,
   pickableDataProductTypes,
 } from '@/lib/data-product-types';
+import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
+import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
+import { stageLabel } from '@/lib/lifecycle-stages';
 
 /**
  * ODPS v1.0.0 Data Product Creation Dialog
@@ -85,6 +88,12 @@ interface DataProductCreateDialogProps {
   onSuccess: (product: DataProduct) => void;
   product?: DataProduct;
   mode?: 'create' | 'edit';
+  /**
+   * An edit the backend refused as a breaking change to a non-draft product (409
+   * `requires_versioning`). The caller owns the choice between updating in place
+   * and creating a new version, and gets the exact update that was refused.
+   */
+  onVersioningConflict?: (update: Record<string, unknown>, detail: any) => void;
 }
 
 export default function DataProductCreateDialog({
@@ -93,6 +102,7 @@ export default function DataProductCreateDialog({
   onSuccess,
   product,
   mode = 'create',
+  onVersioningConflict,
 }: DataProductCreateDialogProps) {
   const { t } = useTranslation(['data-products', 'common']);
   const { toast } = useToast();
@@ -106,6 +116,15 @@ export default function DataProductCreateDialog({
   defaultProductTypeKey.current = defaultDataProductTypeKey(productTypeList);
 
   const dataProductCreateSchema = useMemo(() => buildDataProductCreateSchema(t), [t]);
+  // The lifecycle stage group of a new product; the status picker offers its
+  // stages (create) or the product's current stage and allowed next ones (edit)
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const isEditing = mode === 'edit' && Boolean(product);
+  const statusOptions = useStatusOptions('data_product', {
+    entityId: isEditing ? product?.id : null, groupId: isEditing ? null : groupId, enabled: open,
+    currentStatus: isEditing ? product?.status : null,
+  });
+  const initialKey = statusOptions.initial?.key;
 
   const form = useForm<FormData>({
     resolver: zodResolver(dataProductCreateSchema),
@@ -153,11 +172,12 @@ export default function DataProductCreateDialog({
           purpose: product.description?.purpose || '',
           limitations: product.description?.limitations || '',
           usage: product.description?.usage || '',
-          tags: product.tags || [],
+          tags: toTagSelections(product.tags || []),
           consumer_principals: product.consumer_principals || [],
         });
       } else {
         // Reset to defaults for create mode, default to current project
+        setGroupId(null);
         form.reset({
           name: '',
           version: '0.0.1',
@@ -190,6 +210,12 @@ export default function DataProductCreateDialog({
 
   const selectedProductType = form.watch('productType');
   const productTypeOptions = pickableDataProductTypes(productTypeList, selectedProductType);
+  // A new product starts in its group's first stage
+  useEffect(() => {
+    if (open && !isEditing && initialKey) {
+      form.setValue('status', initialKey, { shouldDirty: false });
+    }
+  }, [open, isEditing, initialKey, groupId, form]);
 
   const handleCloseAttempt = () => {
     // Check if form has been modified
@@ -215,7 +241,7 @@ export default function DataProductCreateDialog({
       if (mode === 'edit' && product) {
         // Edit mode - prepare update payload
 
-        const updateData: Partial<DataProduct> = {
+        const updateData: Omit<Partial<DataProduct>, 'tags'> & { tags?: TagPayload[] } = {
           ...product,
           name: data.name,
           version: data.version,
@@ -227,7 +253,7 @@ export default function DataProductCreateDialog({
           project_id: data.projectId || undefined,
           // Only a changed selection is sent ([] removes every tag, #1435); the
           // spread product's loaded tags must not be sent back as they are.
-          tags: tagsForUpdate(data.tags, product.tags) as any,
+          tags: tagsForUpdate(data.tags, toTagSelections(product.tags || [])),
           consumer_principals: data.consumer_principals || [],
           description: {
             purpose: data.purpose || undefined,
@@ -259,6 +285,10 @@ export default function DataProductCreateDialog({
 
         if (!response.ok) {
           const body = await response.json().catch(() => null);
+          if (response.status === 409 && onVersioningConflict && body?.detail?.requires_versioning) {
+            onVersioningConflict(updateData as Record<string, unknown>, body.detail);
+            return;
+          }
           throw new Error(statusChangeErrorText(
             apiErrorOf(body, t('data-products:form.updateError')), t, 'data-products',
           ));
@@ -275,18 +305,19 @@ export default function DataProductCreateDialog({
       } else {
         // Create mode - construct new product
 
-        const productData: Partial<DataProduct> = {
+        const productData: Omit<Partial<DataProduct>, 'tags'> & { tags?: TagPayload[] } = {
           apiVersion: 'v1.0.0',
           kind: 'DataProduct',
           name: data.name,
           version: data.version,
           status: data.status,
+          ...(groupId ? { lifecycleStageGroupId: groupId } : {}),
           domain_ids: data.domain_ids || [],
           primary_domain_id: data.primary_domain_id ?? null,
           tenant: data.tenant || undefined,
           owner_team_id: data.ownerTeamId || undefined,
           project_id: data.projectId || undefined,
-          tags: tagsForCreate(data.tags) as any,
+          tags: tagsForCreate(data.tags),
           consumer_principals: (data.consumer_principals && data.consumer_principals.length > 0)
             ? data.consumer_principals
             : undefined,
@@ -388,6 +419,14 @@ export default function DataProductCreateDialog({
             )}
           </div>
 
+          {!isEditing && (
+            <LifecycleGroupPicker
+              groups={statusOptions.groups}
+              value={groupId}
+              onChange={setGroupId}
+              id="product-lifecycle-group"
+            />
+          )}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="version">
@@ -416,9 +455,9 @@ export default function DataProductCreateDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {Object.values(DataProductStatus).map((status) => (
-                    <SelectItem key={status} value={status}>
-                      {t(`data-products:status.${status}`, status.charAt(0).toUpperCase() + status.slice(1))}
+                  {statusOptions.options.map((stage) => (
+                    <SelectItem key={stage.key} value={stage.key}>
+                      {stageLabel(stage, t)}
                     </SelectItem>
                   ))}
                 </SelectContent>

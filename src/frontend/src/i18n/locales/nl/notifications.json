@@ -34,6 +34,11 @@
     "notApplied": "Uw reviewbeslissing is vastgelegd, maar het contract is niet op '{{toStatus}}' gezet: {{reason}}",
     "requesterNotApplied": "Over de review van uw contract is beslist, maar het contract is niet op '{{toStatus}}' gezet: {{reason}}"
   },
+  "deleteRefused": {
+    "notDeletable": "Deze melding vraagt om een reactie en kan niet worden genegeerd.",
+    "accessDenied": "Je kunt alleen je eigen meldingen verwijderen.",
+    "generic": "De melding kon niet worden verwijderd."
+  },
   "ui": {
     "tooltip": "Meldingen",
     "loading": "Meldingen laden...",
@@ -208,6 +213,10 @@
         "notify-requester": "Uw wijziging van de metric view '{{entity_name}}' is ter goedkeuring ingediend.",
         "notify-approved": "Uw wijziging van de metric view '{{entity_name}}' is goedgekeurd en wordt geleverd.",
         "notify-rejected": "Uw wijziging van de metric view '{{entity_name}}' is afgewezen."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Uw beoordelingsverzoek voor het toegangsbeleid is ingediend. Een data steward beoordeelt het binnenkort.",
+        "notify-stewards": "Er is een toegangsbeleid-item ter beoordeling ingediend. Open Toegangsbeleid om het goed te keuren of terug te sturen."
       }
     },
     "approval": {

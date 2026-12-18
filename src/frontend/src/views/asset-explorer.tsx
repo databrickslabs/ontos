@@ -34,6 +34,8 @@ import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { cn } from '@/lib/utils';
+import StageBadge from '@/components/lifecycle/stage-badge';
+import { useStageLookup } from '@/hooks/use-lifecycle-stage-groups';
 
 const ICON_MAP: Record<string, React.ElementType> = {
   Table2, Eye, Columns2, LayoutDashboard, Globe, FileCode, Brain, Activity,
@@ -46,13 +48,6 @@ const CATEGORY_META: Record<string, { label: string; icon: React.ElementType; or
   integration: { label: 'Integration', icon: Globe, order: 3 },
   system: { label: 'Systems', icon: Server, order: 4 },
   custom: { label: 'Custom', icon: Shapes, order: 5 },
-};
-
-const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'destructive'> = {
-  draft: 'outline',
-  active: 'default',
-  deprecated: 'secondary',
-  archived: 'destructive',
 };
 
 function getIconComponent(iconName?: string | null): React.ElementType {
@@ -69,6 +64,7 @@ const isStoredString = (v: unknown): v is string => typeof v === 'string';
 
 export default function AssetExplorerView() {
   const [assetTypes, setAssetTypes] = useState<AssetTypeRead[]>([]);
+  const [assetTypesLoaded, setAssetTypesLoaded] = useState(false);
   const [assets, setAssets] = useState<AssetRead[]>([]);
   const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -120,7 +116,8 @@ export default function AssetExplorerView() {
   const fetchAssetTypes = useCallback(async () => {
     if (!canRead && !permissionsLoading) return;
     try {
-      const response = await apiGet<AssetTypeRead[]>('/api/asset-types');
+      // Retired types (#970) are browsable here, marked with a badge.
+      const response = await apiGet<AssetTypeRead[]>('/api/asset-types?include_retired=true');
       if (response.error) throw new Error(response.error);
       const types = Array.isArray(response.data) ? response.data : [];
       setAssetTypes(types);
@@ -134,6 +131,8 @@ export default function AssetExplorerView() {
     } catch (err: any) {
       setComponentError(err.message || t('assets:explorer.loadTypesError'));
       toast({ variant: 'destructive', title: t('common:states.error'), description: err.message });
+    } finally {
+      setAssetTypesLoaded(true);
     }
   }, [canRead, permissionsLoading, apiGet, toast, searchParams, selectedTypeId]);
 
@@ -144,7 +143,12 @@ export default function AssetExplorerView() {
     limit: number;
   }
 
+  // Only the latest request may set the table: an earlier, slower one (e.g.
+  // all assets, sent before ?type= was resolved) would overwrite it otherwise
+  const latestAssetsRequest = useRef(0);
   const fetchAssets = useCallback(async (typeId: string | null, page: PaginationState, nameSearch?: string) => {
+    const request = ++latestAssetsRequest.current;
+    const isLatest = () => request === latestAssetsRequest.current;
     setAssetsLoading(true);
     try {
       const skip = page.pageIndex * page.pageSize;
@@ -152,16 +156,18 @@ export default function AssetExplorerView() {
       if (typeId) params.set('asset_type_id', typeId);
       if (nameSearch) params.set('name', nameSearch);
       const response = await apiGet<PaginatedResponse>(`/api/assets?${params}`);
+      if (!isLatest()) return;
       if (response.error) throw new Error(response.error);
       const data = response.data;
       setAssets(data?.items ?? []);
       setAssetsTotal(data?.total ?? 0);
     } catch (err: any) {
+      if (!isLatest()) return;
       setAssets([]);
       setAssetsTotal(0);
       toast({ variant: 'destructive', title: t('assets:explorer.errorLoadingAssets'), description: err.message });
     } finally {
-      setAssetsLoading(false);
+      if (isLatest()) setAssetsLoading(false);
     }
   }, [apiGet, toast]);
 
@@ -210,10 +216,14 @@ export default function AssetExplorerView() {
     }
   }, [assetsTotal, pagination, setPagination]);
 
+  // A type in the URL (e.g. after Back from an asset) is resolved once the
+  // types have loaded; don't load all assets before that
+  const typeFromUrlPending = !!searchParams.get('type') && selectedTypeId === null && !assetTypesLoaded;
   useEffect(() => {
+    if (typeFromUrlPending) return;
     fetchAssets(selectedTypeId, pagination, debouncedNameFilter);
     setRowSelection({});
-  }, [selectedTypeId, pagination, debouncedNameFilter, fetchAssets]);
+  }, [selectedTypeId, pagination, debouncedNameFilter, fetchAssets, typeFromUrlPending]);
 
   const handleTypeChange = useCallback((typeId: string | null, typeName?: string) => {
     setPagination(prev => ({ ...prev, pageIndex: 0 }));
@@ -282,6 +292,9 @@ export default function AssetExplorerView() {
     fetchAssetTypes();
   };
 
+  // Status badges from the stage data of each asset's lifecycle stage group
+  const stageOf = useStageLookup('asset');
+
   const columns = useMemo<ColumnDef<AssetRead>[]>(() => {
     const cols: ColumnDef<AssetRead>[] = [
     {
@@ -340,9 +353,10 @@ export default function AssetExplorerView() {
       accessorKey: 'status',
       header: t('common:labels.status'),
       cell: ({ row }) => (
-        <Badge variant={STATUS_VARIANT[row.original.status] ?? 'outline'}>
-          {row.original.status}
-        </Badge>
+        <StageBadge
+          stage={stageOf(row.original.lifecycle_stage_group_id, row.original.status)}
+          status={row.original.status}
+        />
       ),
     },
     {
@@ -431,7 +445,7 @@ export default function AssetExplorerView() {
     },
     ];
     return cols;
-  }, [canWrite, canAdmin, navigate, selectedTypeId]);
+  }, [canWrite, canAdmin, navigate, selectedTypeId, stageOf]);
 
   if (apiIsLoading && assetTypes.length === 0) {
     // Asset Explorer uses a sidebar (asset type nav) + main DataTable layout
@@ -542,6 +556,11 @@ export default function AssetExplorerView() {
                               >
                                 <TypeIcon className="h-4 w-4 flex-shrink-0" />
                                 <span className="flex-1 text-left truncate">{assetType.name}</span>
+                                {assetType.status === 'retired' && (
+                                  <Badge variant="outline" className="text-xs" title={t('assets:explorer.retiredHint')}>
+                                    {t('assets:explorer.retiredBadge')}
+                                  </Badge>
+                                )}
                                 <Badge
                                   variant={isSelected ? 'secondary' : 'outline'}
                                   className="text-xs ml-auto"
@@ -571,8 +590,13 @@ export default function AssetExplorerView() {
                     return <Icon className="h-5 w-5 text-muted-foreground" />;
                   })()}
                   <div>
-                    <CardTitle className="text-lg">
+                    <CardTitle className="text-lg flex items-center gap-2">
                       {selectedType ? selectedType.name : t('assets:explorer.allAssets')}
+                      {selectedType?.status === 'retired' && (
+                        <Badge variant="secondary" className="text-xs" title={t('assets:explorer.retiredHint')}>
+                          {t('assets:explorer.retiredBadge')}
+                        </Badge>
+                      )}
                     </CardTitle>
                     {selectedType?.description && (
                       <CardDescription className="text-xs mt-0.5">
@@ -631,7 +655,7 @@ export default function AssetExplorerView() {
                           {hasSelection ? t('assets:explorer.exportSelected', { count: selectedAssetIds.length }) : t('assets:explorer.importExport')}
                         </Button>
                       )}
-                      {canWrite && selectedType && (
+                      {canWrite && selectedType && selectedType.status !== 'retired' && (
                         <Button
                           size="sm"
                           className="h-9"

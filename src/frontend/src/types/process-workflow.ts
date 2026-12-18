@@ -16,6 +16,7 @@ export type TriggerType =
   | 'before_create'   // Pre-creation validation (inline/blocking)
   | 'before_update'   // Pre-update validation (inline/blocking)
   | 'before_status_change'  // Pre-status-change validation (inline/blocking)
+  | 'before_publish'  // Pre-publish gate: blocks until it succeeded for the current version (#996)
   // Request triggers
   | 'on_request_review'
   | 'on_request_access'
@@ -100,6 +101,7 @@ export type StepType =
   | 'generate_pdf'               // Approval: generate PDF artifact
   | 'deliver'                    // Approval: send agreement via channels (non-visual)
   | 'grant_permissions'          // Process: grant UC permissions via SP workspace client
+  | 'evaluate_asset_maturity'    // Process: bulk maturity evaluation of table/view assets
   | 'on_behalf_of';              // Approval: capture self/group/SP principal in wizard ()
 
 /** Canonical step type value for lifecycle actions on the trigger entity */

@@ -15,7 +15,8 @@
     "criticalIssues": "Kritische Probleme",
     "requireAttention": "Erfordern Aufmerksamkeit",
     "lastUpdated": "Zuletzt aktualisiert",
-    "today": "Heute"
+    "today": "Heute",
+    "basedOn": "Basis: {{scored}} aktive Richtlinien mit Ergebnis; {{notYetRun}} noch nicht ausgeführt, fließen nicht ein."
   },
   "form": {
     "name": "Name",
@@ -28,7 +29,11 @@
     "rulePlaceholder": "Compliance-Regel im DSL-Format eingeben",
     "failureMessage": "Fehlermeldung",
     "failureMessagePlaceholder": "z.B. Namen müssen snake_case verwenden (Kleinbuchstaben mit Unterstrichen)",
-    "failureMessageHint": "Benutzerfreundliche Nachricht, die angezeigt wird, wenn diese Richtlinie fehlschlägt. Erklärt, was falsch ist und wie es behoben werden kann."
+    "failureMessageHint": "Benutzerfreundliche Nachricht, die angezeigt wird, wenn diese Richtlinie fehlschlägt. Erklärt, was falsch ist und wie es behoben werden kann.",
+    "notifyRecipients": "Benachrichtigungsempfänger",
+    "insertNotifyRecipient": "NOTIFY für einen Empfänger einfügen",
+    "notifyRecipientsHint": "Fügt NOTIFY recipient:'Name' an der Cursorposition ein. Verwendbar sind die Empfänger, die die Rollen erlauben.",
+    "noNotifyRecipients": "Den Rollen stehen keine Benachrichtigungsempfänger zur Verfügung. Admins legen sie in den Einstellungen fest."
   },
   "categories": {
     "security": "Sicherheit",
@@ -198,6 +203,10 @@
       "query_failed": "die Abfrage ist fehlgeschlagen",
       "timed_out": "die Abfrage lief beim Zeitlimit noch",
       "budget_exceeded": "der Lauf hat sein Limit an Abfragen auf dem SQL-Warehouse erreicht",
+      "table_no_access": "kein Zugriff auf die Tabelle",
+      "table_not_found": "die Tabelle wurde nicht gefunden",
+      "table_read_failed": "die Tabelle konnte nicht gelesen werden",
+      "table_read_limit": "der Lauf hat sein Limit an Tabellenlesevorgängen erreicht",
       "transient": "das SQL-Warehouse war vorübergehend nicht verfügbar, auch nach erneuten Versuchen",
       "not_found": "die Systemtabelle wurde nicht gefunden (ist das Systemschema aktiviert?)",
       "not_loaded": "Tags werden für diesen Objekttyp noch nicht gelesen"
@@ -206,10 +215,13 @@
   "runScoreCoverage": {
     "noScore": "Keine Bewertung",
     "coverage": "{{evaluated}} von {{total}} Objekten bewertet; die übrigen zählen nicht zur Bewertung.",
-    "hiddenResults": "{{count}} Ergebnisse betreffen Unity-Catalog-Objekte, die Sie nicht lesen können, und werden daher nicht aufgeführt."
+    "hiddenResults": "{{count}} Ergebnisse betreffen Objekte, die Sie nicht lesen können, und werden daher nicht aufgeführt."
   },
   "saveErrors": {
     "rule_trailing_input": "Die Regel enthält ungültigen Text ab Zeile {{line}}, Spalte {{column}} ('{{text}}'). Alles ab dort würde ignoriert, die Regel würde also weniger prüfen, als sie angibt. Entfernen Sie den Text oder korrigieren Sie die Syntax.",
+    "notify_target_not_allowed": "Diese Richtlinie darf '{{target}}' nicht benachrichtigen. Admins dürfen jeden benachrichtigen. Andere dürfen sich selbst, die Eigentümer der Entität und die Empfänger ihrer Rollen benachrichtigen.",
+    "notify_recipient_not_allowed": "Die Rollen dieses Benutzers dürfen den Empfänger '{{recipient}}' nicht verwenden",
+    "notify_recipient_not_found": "Der Empfänger '{{recipient}}' existiert nicht",
     "llm_check_criterion_not_literal": "LLM_CHECK erwartet einen Text und ein Kriterium als String-Literal, zum Beispiel LLM_CHECK(t.comment, 'states the grain of the table')."
   },
   "runWarnings": {
@@ -237,8 +249,13 @@
       "tag_entity_without_id": "Das Objekt hat keine ID",
       "notification_manager_unavailable": "Benachrichtigungen sind in diesem Lauf nicht verfügbar",
       "notify_no_recipients": "{{recipients}} ergibt keinen Empfänger",
-      "notify_unknown_recipient": "{{recipient}} ist kein bekannter Empfänger: Verwenden Sie eine E-Mail-Adresse, group:<Name>, eine App-Rolle oder ein Empfänger-Schlüsselwort",
-      "action_failed": "Die Aktion ist fehlgeschlagen"
+      "action_failed": "Die Aktion ist fehlgeschlagen",
+      "notify_recipient_disabled": "Empfänger '{{recipient}}' ist deaktiviert",
+      "notify_recipient_not_allowed": "Der Autor der Richtlinie darf den Empfänger '{{recipient}}' nicht verwenden",
+      "notify_recipient_not_found": "Empfänger '{{recipient}}' existiert nicht",
+      "notify_target_not_allowed": "Der Autor der Richtlinie darf '{{target}}' nicht benachrichtigen",
+      "notify_audience_unavailable": "NOTIFY übersprungen: Die Berechtigungen des Autors der Richtlinie konnten in diesem Lauf nicht gelesen werden",
+      "notify_unknown_recipient": "{{recipient}} ist kein bekannter Empfänger: Verwenden Sie eine E-Mail-Adresse, group:<Name>, eine App-Rolle oder ein Empfänger-Schlüsselwort"
     }
   },
   "llmCheck": {
@@ -260,10 +277,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK wird nur in Compliance-Läufen ausgewertet, im ASSERT.",
       "llm_check_disabled": "Die LLM-Funktionen sind ausgeschaltet, daher schlägt LLM_CHECK fehl.",
-      "llm_check_no_endpoint": "Es ist kein Serving-Endpunkt konfiguriert, daher schlägt LLM_CHECK fehl.",
+      "llm_check_no_endpoint": "Kein Model Service oder Serving-Endpunkt ist konfiguriert, daher schlägt LLM_CHECK fehl.",
       "llm_check_budget_exceeded": "Nicht geprüft: Der Lauf hat sein Budget an Modellaufrufen erreicht.",
       "llm_check_text_too_long": "Nicht geprüft: Der Text ist zu lang.",
-      "llm_check_call_failed": "Der Serving-Endpunkt konnte nicht aufgerufen werden.",
+      "llm_check_call_failed": "Das Modell konnte nicht aufgerufen werden.",
       "llm_check_refused": "Das Modell hat es abgelehnt, den Text zu bewerten.",
       "llm_check_empty_reply": "Das Modell hat keine Antwort geliefert.",
       "llm_check_truncated": "Die Antwort des Modells wurde nicht abgeschlossen.",
@@ -273,7 +290,7 @@
       "rule_evaluation_failed": "Die Regel konnte für diese Entität nicht ausgewertet werden.",
       "llm_check_text_rejected": "Nicht geprüft: Die Sicherheitsprüfung hat den Text markiert (zum Beispiel Anweisungen an das Modell).",
       "llm_check_daily_quota_exceeded": "Nicht geprüft: Sie haben Ihre Modellaufrufe für heute aufgebraucht.",
-      "llm_check_external_endpoint": "Nicht geprüft: LLM_BASE_URL verweist außerhalb dieses Databricks-Workspace, und LLM_CHECK sendet Entitätstexte nur an die Serving-Endpunkte des Workspace."
+      "llm_check_external_endpoint": "Nicht geprüft: LLM_BASE_URL zeigt außerhalb dieses Databricks-Workspaces, und LLM_CHECK sendet Entitätstext nur an die Model Services oder Serving-Endpunkte des Workspaces."
     },
     "errors": {
       "sample_entity_not_found": "Es wurde keine Entität gefunden, auf die die Regel zutrifft. Prüfen Sie den Namen oder lassen Sie ihn leer, um den ersten Treffer zu verwenden.",
@@ -289,5 +306,32 @@
     "usage": "LLM_CHECK: {{calls}} Modellaufrufe, {{cached}} Urteile aus dem Cache.",
     "notEvaluated": "Nicht ausgewertet",
     "notEvaluatedCount": "Nicht ausgewertet: {{count}} (ein LLM_CHECK konnte nicht ausgeführt werden; zählt weder als fehlgeschlagen noch für die Bewertung)."
+  },
+  "kinds": {
+    "label": "Richtlinientyp",
+    "general": "Allgemein",
+    "maturity": "Reifegrad",
+    "all": "Alle",
+    "help": "Was die Typen bedeuten",
+    "helpGeneral": "Allgemein: Richtlinien zu Datenqualität, Sicherheit und Governance. Läufe bewerten sie, und sie bilden den Gesamtwert der Compliance.",
+    "helpMaturity": "Reifegrad: die Gates der Reifegradstufen. Sie werden je Entität geprüft und fließen nie in den Compliance-Wert ein.",
+    "notScored": "Nicht bewertet",
+    "notScoredHint": "Reifegrad-Prüfungen fließen in die Reifegradstufen ein, nicht in den Compliance-Wert.",
+    "kindLabel": "Typ",
+    "maturityManaged": "Reifegrad-Prüfungen werden über die Reifegradstufen verwaltet.",
+    "maturityLevelsLink": "Reifegradstufen öffnen"
+  },
+  "objectTypes": {
+    "data_product": "Datenprodukt",
+    "data_contract": "Datenvertrag",
+    "domain": "Domäne",
+    "review": "Asset-Prüfung",
+    "catalog": "Katalog",
+    "schema": "Schema",
+    "function": "Funktion",
+    "volume": "Volume",
+    "unknown": "Sonstiges",
+    "table": "Tabelle",
+    "view": "Ansicht"
   }
 }

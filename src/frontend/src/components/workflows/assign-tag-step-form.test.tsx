@@ -102,6 +102,16 @@ describe('AssignTagStepForm', () => {
     expect(onChange).toHaveBeenLastCalledWith({ key: 'owner', value_source: 'entity_name' });
   });
 
+  it('reads the whole catalog, so a tag after the first 1,000 keeps its possible values', async () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({ fully_qualified_name: `bulk/tag-${i}` }));
+    api.get.mockResolvedValue({ data: [...many, { fully_qualified_name: 'z/late', possible_values: ['a', 'b'] }] });
+    renderForm({ key: 'z/late', value: 'a' });
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Tag value' })).toBeInTheDocument());
+    expect(screen.queryByText(/no tag has this name/i)).not.toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/api/tags');
+  });
+
   it('says when no tag has the key', async () => {
     renderForm({ key: 'nope' });
 

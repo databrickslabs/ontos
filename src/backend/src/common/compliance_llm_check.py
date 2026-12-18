@@ -1,7 +1,8 @@
-"""LLM_CHECK: does a text meet a criterion, judged by the configured serving endpoint.
+"""LLM_CHECK: does a text meet a criterion, judged by the configured model.
 
 ``LLM_CHECK(<text>, '<criterion>')`` in a compliance rule asks the model
-(``LLM_ENDPOINT``) for a verdict and returns True or False; the model's short
+(``LLM_ENDPOINT``: a Unity Gateway model service or a legacy serving endpoint)
+for a verdict and returns True or False; the model's short
 reason goes with the result of the rule.
 
 Safety, in two phases as the other LLM features. The text under test is
@@ -14,8 +15,8 @@ the text goes in the user message between markers with a random nonce, and the
 system prompt tells the model to treat it as data. The reply's first line must
 be ``PASS: <reason>`` or ``FAIL: <reason>``. Everything else fails closed with
 a code (``LlmCheckError``): no text, no endpoint, an ``LLM_BASE_URL``
-outside the workspace (entity text only goes to the workspace's serving
-endpoints), a refusal (also next to a verdict), an empty reply, a reply that
+outside the workspace (entity text only goes to the workspace's model
+services or serving endpoints), a refusal (also next to a verdict), an empty reply, a reply that
 did not finish (``finish_reason != "stop"``), a first line in any other form,
 a failed call, and a run past its call budget. Those codes make the rule fail
 whatever the expression around the call is (``NOT LLM_CHECK(...)`` too): they
@@ -95,10 +96,10 @@ QUOTA_EXCEEDED = 'llm_check_daily_quota_exceeded'
 _MESSAGES = {
     NOT_AVAILABLE: "LLM_CHECK is only evaluated in compliance runs",
     DISABLED: "LLM_CHECK needs the LLM features enabled (LLM_ENABLED)",
-    NO_ENDPOINT: "LLM_CHECK needs a serving endpoint (LLM_ENDPOINT)",
+    NO_ENDPOINT: "LLM_CHECK needs a model service or serving endpoint (LLM_ENDPOINT)",
     BUDGET_EXCEEDED: "LLM_CHECK was not run: this run reached its budget of model calls",
     TEXT_TOO_LONG: "LLM_CHECK was not run: the text is too long",
-    CALL_FAILED: "LLM_CHECK failed: the serving endpoint could not be called",
+    CALL_FAILED: "LLM_CHECK failed: the model could not be called",
     REFUSED: "LLM_CHECK failed: the model refused to judge the text",
     EMPTY_REPLY: "LLM_CHECK failed: the model returned no answer",
     TRUNCATED: "LLM_CHECK failed: the model's reply did not finish",
@@ -108,7 +109,7 @@ _MESSAGES = {
     TEXT_REJECTED: "LLM_CHECK was not run: the safety check flagged the text",
     QUOTA_EXCEEDED: "LLM_CHECK was not run: you used your model calls for today",
     EXTERNAL_ENDPOINT: (
-        "LLM_CHECK was not run: LLM_BASE_URL is not the workspace's serving endpoints"
+        "LLM_CHECK was not run: LLM_BASE_URL is outside this Databricks workspace"
     ),
 }
 
@@ -247,10 +248,12 @@ def _host(url: Optional[str]) -> str:
 
 
 def workspace_serving_only(settings: Any) -> bool:
-    """Whether the model calls go to the workspace's own serving endpoints.
+    """Whether the model calls stay in the workspace (its model services or endpoints).
 
-    Without ``LLM_BASE_URL`` they go to ``<DATABRICKS_HOST>/serving-endpoints``.
-    An ``LLM_BASE_URL`` on another host (or with no ``DATABRICKS_HOST`` to
+    Without ``LLM_BASE_URL`` they go to ``<DATABRICKS_HOST>/ai-gateway/mlflow/v1``
+    (a Unity Gateway model service) or ``<DATABRICKS_HOST>/serving-endpoints``
+    (a legacy endpoint name); see ``resolve_llm_target``. Both are on the
+    workspace host. An ``LLM_BASE_URL`` on another host (or with no ``DATABRICKS_HOST`` to
     compare with) would send entity descriptions, and the app's token, outside
     the workspace, so LLM_CHECK refuses it.
     """
@@ -397,19 +400,25 @@ class LlmCheckQuotaExceededError(CodedValueError):
 
 
 def served_model_of(endpoint: str, workspace_client: Any = None) -> str:
-    """What a serving endpoint serves (entity names and versions), or '' if unknown.
+    """What the configured model serves (entity names and versions), or '' if unknown.
 
-    Part of the cache key, so repointing a custom endpoint at another model (or
-    version) asks again instead of reusing the old model's verdicts. One
-    ``serving_endpoints.get`` per checker. When it fails (or names no model),
-    the checker neither reads nor writes the cache: a key on the endpoint name
-    alone could serve another model's verdicts for 30 days.
+    Part of the cache key, so repointing a custom endpoint or model service at
+    another model (or version) asks again instead of reusing the old model's
+    verdicts. One lookup per checker: ``ai_gateway.get_model_service`` for a
+    three-part model-service name (``model_service_fingerprint``),
+    ``serving_endpoints.get`` for a legacy endpoint name. When it fails (or
+    names no model), the checker neither reads nor writes the cache: a key on
+    the name alone could serve another model's verdicts for 30 days.
     """
+    from src.common.llm_client import is_model_service_name
+
     try:
         if workspace_client is None:
             from src.common.workspace_client import get_workspace_client
 
             workspace_client = get_workspace_client()
+        if is_model_service_name(endpoint):
+            return model_service_fingerprint(endpoint, workspace_client)
         config = getattr(workspace_client.serving_endpoints.get(endpoint), 'config', None)
         entities = getattr(config, 'served_entities', None)
         if not isinstance(entities, (list, tuple)):
@@ -427,8 +436,34 @@ def served_model_of(endpoint: str, workspace_client: Any = None) -> str:
                              else name)
         return ','.join(sorted(parts))
     except Exception as e:
-        logger.warning("LLM_CHECK: could not read serving endpoint %s: %s", endpoint, e)
+        logger.warning("LLM_CHECK: could not read model target %s: %s", endpoint, e)
         return ''
+
+
+def model_service_fingerprint(name: str, workspace_client: Any) -> str:
+    """The model service's routing (its destinations), as ``<name>@<sha256 prefix>``.
+
+    Reads ``model-services/<catalog>.<schema>.<service>``. The routing decides
+    which model answers, so a change to it gives another key. A service whose
+    routing isn't readable gives its name and update time; one with neither
+    gives '' (no cache), as an unreadable serving endpoint does.
+    """
+    service = workspace_client.ai_gateway.get_model_service(name=f"model-services/{name}")
+    config = getattr(service, 'config', None)
+    routing = getattr(config, 'routing', None)
+    material: Any = None
+    if routing is not None:
+        as_dict = getattr(routing, 'as_dict', None)
+        material = as_dict() if callable(as_dict) else None
+    if not material:
+        updated = getattr(service, 'update_time', None)
+        material = {'update_time': str(updated)} if updated else None
+    if not material:
+        return ''
+    digest = hashlib.sha256(
+        json.dumps(material, sort_keys=True, default=str).encode('utf-8')
+    ).hexdigest()[:16]
+    return f"{name}@{digest}"
 
 
 class LlmChecker:

@@ -144,7 +144,6 @@
       "createProduct": "Dataproduct Aanmaken",
       "defineContract": "Datacontract Definiëren",
       "reviewAssets": "Data Assets Beoordelen",
-      "manageEntitlements": "Rechten Beheren",
       "catalogCommander": "Catalog Commander",
       "settings": "Instellingen"
     }
@@ -251,7 +250,8 @@
       "actions": "Acties"
     },
     "approveDenyRequest": "Verzoek goedkeuren/afwijzen",
-    "approveDenyWorkflow": "Workflowverzoek goedkeuren/afwijzen"
+    "approveDenyWorkflow": "Workflowverzoek goedkeuren/afwijzen",
+    "reviewButton": "Beoordelen"
   },
   "marketplace": {
     "welcome": "Hallo",
@@ -306,12 +306,62 @@
       "pills": "Lijst",
       "graph": "Grafiek"
     },
+    "details": {
+      "status": "Status",
+      "publishedTo": "Gepubliceerd voor",
+      "statusLabels": {
+        "sandbox": "Sandbox",
+        "draft": "Concept",
+        "proposed": "Voorgesteld",
+        "active": "Actief",
+        "deprecated": "Wordt uitgefaseerd",
+        "retired": "Uitgefaseerd",
+        "under_review": "In beoordeling",
+        "approved": "Goedgekeurd"
+      },
+      "scopes": {
+        "domain": "Domein",
+        "organization": "Organisatie",
+        "external": "Extern"
+      }
+    },
+    "filters": {
+      "activeDomains": "Gefilterd op:",
+      "removeDomain": "{{name}} uit het filter verwijderen",
+      "focusNotFiltering": "{{name}} staat in de grafiek maar filtert niet. Klik op een knooppunt om erop te filteren.",
+      "noDomainFilter": "Producten van alle domeinen worden getoond. Klik op een domein in de grafiek om te filteren.",
+      "advanced": "Geavanceerde filters"
+    },
+    "graph": {
+      "rootDomain": "Domein op hoogste niveau"
+    },
+    "trust": {
+      "retiring": "Wordt uitgefaseerd",
+      "preview": "Voorbeeld",
+      "retiringUseInstead": "Wordt uitgefaseerd, gebruik {{name}}",
+      "retiringNoReplacement": "Wordt uitgefaseerd, geen vervanger genoemd"
+    },
+    "search": {
+      "error": "Zoeken is momenteel niet beschikbaar.",
+      "clear": "Zoekopdracht wissen",
+      "searchAllDomains": "Zoeken in alle domeinen"
+    },
     "exactMatchOnly": "Alleen exacte overeenkomst",
     "selectDomainForGraph": "Selecteer een domein om de hiërarchie te bekijken.",
     "domainInfo": {
       "parentDomain": "Ouder",
       "childDomains": "{{count}} subdomein",
-      "childDomains_other": "{{count}} subdomeinen"
+      "childDomains_other": "{{count}} subdomeinen",
+      "open": "Domeininfo: {{name}}",
+      "loading": "Domein laden…",
+      "unavailable": "Domein niet beschikbaar",
+      "title": "Datadomein",
+      "subDomains": "Subdomeinen",
+      "ownerTeam": "Eigenaarsteam",
+      "teams": "Teams",
+      "publishedProducts": "Gepubliceerde producten",
+      "activeContracts": "Actieve contracten",
+      "assets": "Assets"
     },
     "tilesPerRow": {
       "placeholder": "Tegels",

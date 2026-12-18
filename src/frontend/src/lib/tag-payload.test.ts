@@ -1,42 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeTagsForPayload, omitTags, tagsForCreate, tagsForUpdate } from './tag-payload';
+import { omitTags, tagsForCreate, tagsForUpdate } from './tag-payload';
+import { toTagSelections } from '@/components/ui/tag-selector';
 
 const loaded = (fqn: string, value: string | null = null) => ({
   tag_id: `id-${fqn}`, fully_qualified_name: fqn, assigned_value: value,
 });
-
-describe('normalizeTagsForPayload', () => {
-  it('sends loaded tags by FQN and keeps plain strings', () => {
-    expect(normalizeTagsForPayload([loaded('ns/a', 'x'), 'ns/b'])).toEqual(['ns/a', 'ns/b']);
-  });
-
-  it('falls back to the tag id when a tag has no FQN', () => {
-    expect(normalizeTagsForPayload([{ tag_id: 't1', assigned_value: 'v' }])).toEqual([
-      { tag_id: 't1', assigned_value: 'v' },
-    ]);
-  });
-});
+const stored = (fqn: string, value?: string) => ({ fqn, storedValue: value });
 
 describe('tagsForUpdate', () => {
   it('sends an empty list when the user removed every tag (#1435)', () => {
-    expect(tagsForUpdate([], [loaded('ns/a')])).toEqual([]);
+    expect(tagsForUpdate([], [stored('ns/a')])).toEqual([]);
   });
 
   it('leaves tags out when they were not changed', () => {
-    expect(tagsForUpdate([loaded('ns/a', 'x')], [loaded('ns/a', 'x')])).toBeUndefined();
+    expect(tagsForUpdate([stored('ns/a', 'x')], [stored('ns/a', 'x')])).toBeUndefined();
   });
 
-  it('treats a re-selected tag as unchanged whatever form it is in', () => {
-    expect(tagsForUpdate(['ns/b', 'ns/a'], [loaded('ns/a'), loaded('ns/b')])).toBeUndefined();
+  it('treats a re-selected tag as unchanged whatever its order', () => {
+    expect(tagsForUpdate([stored('ns/b'), stored('ns/a')], [stored('ns/a'), stored('ns/b')])).toBeUndefined();
   });
 
-  it('sends the new set when a tag was added or removed', () => {
-    expect(tagsForUpdate([loaded('ns/a'), 'ns/c'], [loaded('ns/a'), loaded('ns/b')])).toEqual(['ns/a', 'ns/c']);
+  it('sends the new set by FQN, without the stored values, when a tag was added or removed', () => {
+    expect(tagsForUpdate([stored('ns/a', 'x'), { fqn: 'ns/c' }], [stored('ns/a', 'x'), stored('ns/b')])).toEqual([
+      { tag_fqn: 'ns/a' }, { tag_fqn: 'ns/c' },
+    ]);
   });
 
-  it('compares a tag known only by name the same way', () => {
-    expect(tagsForUpdate([{ tag_name: 'pii' }], [{ tag_name: 'pii' }])).toBeUndefined();
-    expect(tagsForUpdate([], [{ tag_name: 'pii' }])).toEqual([]);
+  it('sends the set when only a value was edited, with the edited value', () => {
+    expect(tagsForUpdate([{ fqn: 'ns/a', storedValue: 'x', value: 'y' }], [stored('ns/a', 'x')])).toEqual([
+      { tag_fqn: 'ns/a', assigned_value: 'y' },
+    ]);
+  });
+
+  it('treats a value edited back to the stored one as unchanged', () => {
+    expect(tagsForUpdate([{ fqn: 'ns/a', storedValue: 'x', value: 'x' }], [stored('ns/a', 'x')])).toBeUndefined();
+  });
+
+  it('compares selections built from FQN strings', () => {
+    expect(tagsForUpdate(toTagSelections(['ns/a']), toTagSelections(['ns/a']))).toBeUndefined();
   });
 
   it('leaves tags out when the entity had none and still has none', () => {
@@ -48,7 +49,8 @@ describe('tagsForUpdate', () => {
 describe('tagsForCreate', () => {
   it('omits an empty selection on create', () => {
     expect(tagsForCreate([])).toBeUndefined();
-    expect(tagsForCreate(['ns/a'])).toEqual(['ns/a']);
+    expect(tagsForCreate([{ fqn: 'ns/a' }])).toEqual([{ tag_fqn: 'ns/a' }]);
+    expect(tagsForCreate([{ fqn: 'ns/a', value: 'v' }])).toEqual([{ tag_fqn: 'ns/a', assigned_value: 'v' }]);
   });
 });
 

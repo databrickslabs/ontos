@@ -23,6 +23,14 @@
     "name": "プロダクト",
     "description": "関連する Databricks アセットをタグでグループ化して管理します。"
   },
+  "marketplace": {
+    "name": "マーケットプレイス",
+    "description": "利用可能なデータプロダクトを閲覧して購読します。"
+  },
+  "my-products": {
+    "name": "マイプロダクト",
+    "description": "購読中のデータプロダクトを表示して管理します。"
+  },
   "concepts": {
     "name": "コンセプト",
     "description": "ビジネスコンセプト、コンセプトスキーム、階層を閲覧、検索、管理します。"
@@ -67,13 +75,9 @@
     "name": "セキュリティ機能",
     "description": "差分プライバシーなどの高度なセキュリティを有効化します。"
   },
-  "entitlements": {
-    "name": "エンタイトルメント",
-    "description": "ペルソナとグループを通じてアクセス権限を管理します。"
-  },
-  "entitlements-sync": {
-    "name": "エンタイトルメント同期",
-    "description": "エンタイトルメントを外部システムと同期します。"
+  "access-policies": {
+    "name": "アクセスポリシー",
+    "description": "誰がどのデータに対して何をできるかを、W3C ODRL ポリシー、オーディエンス、アセットコレクションとして定義します。"
   },
   "search": {
     "name": "検索",

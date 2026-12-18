@@ -34,6 +34,11 @@
     "notApplied": "Votre décision de revue a été enregistrée, mais le contrat n'a pas été passé à « {{toStatus}} » : {{reason}}",
     "requesterNotApplied": "La revue de votre contrat a été décidée, mais le contrat n'a pas été passé à « {{toStatus}} » : {{reason}}"
   },
+  "deleteRefused": {
+    "notDeletable": "Cette notification attend une réponse et ne peut pas être ignorée.",
+    "accessDenied": "Vous ne pouvez supprimer que vos propres notifications.",
+    "generic": "La notification n'a pas pu être supprimée."
+  },
   "ui": {
     "tooltip": "Notifications",
     "loading": "Chargement des notifications...",
@@ -208,6 +213,10 @@
         "notify-requester": "Votre modification de la metric view '{{entity_name}}' a été soumise pour approbation.",
         "notify-approved": "Votre modification de la metric view '{{entity_name}}' a été approuvée et est en cours de livraison.",
         "notify-rejected": "Votre modification de la metric view '{{entity_name}}' a été rejetée."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Votre demande de revue de la politique d'accès a été soumise. Un data steward l'examinera prochainement.",
+        "notify-stewards": "Un élément des politiques d'accès a été soumis pour revue. Ouvrez Politiques d'accès pour l'approuver ou le renvoyer."
       }
     },
     "approval": {

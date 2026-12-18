@@ -236,13 +236,14 @@ class ProjectsManager(SearchableAsset):
             db_projects = []
         
         try:
-            tags_by_project = self.tags_manager.list_assigned_tags_for_entities(
-                db, entity_ids=[p.id for p in db_projects], entity_type="project",
-            )
+            with db.begin_nested():
+                tags_by_project = self.tags_manager.list_assigned_tags_for_entities(
+                    db, entity_ids=[p.id for p in db_projects], entity_type="project",
+                )
         except Exception as e:
             # Load them one by one instead: a project listed without its tags would be
             # saved with ``tags: []`` by the edit dialog
-            logger.warning(f"Failed to batch-load tags for the project list: {e}")
+            logger.warning("Failed to batch-load tags for the project list: %s", e)
             return [self._convert_db_to_read_model(project, db) for project in db_projects]
         return [
             self._convert_db_to_read_model(project, tags=tags_by_project.get(project.id, []))
@@ -278,9 +279,12 @@ class ProjectsManager(SearchableAsset):
         if not user_identifier or user_groups is None:
             return set()
         try:
-            visible_rows = self.project_repo.get_projects_by_domain_relationship(
-                db, user_identifier, user_groups
-            )
+            # In a savepoint: a failed query is rolled back here, so the caller's
+            # transaction (Postgres) stays usable after the fail-closed answer.
+            with db.begin_nested():
+                visible_rows = self.project_repo.get_projects_by_domain_relationship(
+                    db, user_identifier, user_groups
+                )
             visible = {str(p.id) for p in visible_rows}
             return candidate & visible
         except Exception as e:

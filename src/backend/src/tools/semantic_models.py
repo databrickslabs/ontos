@@ -19,6 +19,7 @@ class SearchGlossaryTermsTool(BaseTool):
     """Search the knowledge graph for business concepts, terms, and definitions."""
     
     name = "search_glossary_terms"
+    alternative_scopes = ("search:read",)  # #1871
     category = "semantic"
     description = "Search the knowledge graph for business concepts, terms, and definitions from ontologies and taxonomies."
     parameters = {
@@ -33,6 +34,7 @@ class SearchGlossaryTermsTool(BaseTool):
     }
     required_params = ["term"]
     required_scope = "semantic:read"
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
     
     async def execute(
         self,
@@ -226,6 +228,8 @@ class ListSemanticLinksTool(BaseTool):
     }
     required_params = ["entity_type", "entity_id"]
     required_scope = "semantic:read"
+    # Same level as GET /semantic-links/entity/... and /by-iri.
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
     
     async def execute(
         self,
@@ -391,6 +395,8 @@ class FindEntitiesByConceptTool(BaseTool):
     }
     required_params = ["concept_iri"]
     required_scope = "semantic:read"
+    # Same level as GET /semantic-links/entity/... and /by-iri.
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
     
     async def execute(
         self,
@@ -557,6 +563,7 @@ class GetConceptHierarchyTool(BaseTool):
     }
     required_params = ["concept_iri"]
     required_scope = "semantic:read"
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
     
     async def execute(
         self,
@@ -660,6 +667,7 @@ class GetConceptNeighborsTool(BaseTool):
     }
     required_params = ["concept_iri"]
     required_scope = "semantic:read"
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
     
     async def execute(
         self,

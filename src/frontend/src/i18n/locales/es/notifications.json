@@ -34,6 +34,11 @@
     "notApplied": "Su decisión de revisión se registró, pero el contrato no se cambió a «{{toStatus}}»: {{reason}}",
     "requesterNotApplied": "La revisión de su contrato se decidió, pero el contrato no se cambió a «{{toStatus}}»: {{reason}}"
   },
+  "deleteRefused": {
+    "notDeletable": "Esta notificación requiere una respuesta y no se puede descartar.",
+    "accessDenied": "Solo puedes eliminar tus propias notificaciones.",
+    "generic": "No se pudo eliminar la notificación."
+  },
   "ui": {
     "tooltip": "Notificaciones",
     "loading": "Cargando notificaciones...",
@@ -208,6 +213,10 @@
         "notify-requester": "Tu cambio en la metric view '{{entity_name}}' se envió para aprobación.",
         "notify-approved": "Tu cambio en la metric view '{{entity_name}}' se aprobó y se está entregando.",
         "notify-rejected": "Tu cambio en la metric view '{{entity_name}}' fue rechazado."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Su solicitud de revisión de la política de acceso se ha enviado. Un data steward la revisará en breve.",
+        "notify-stewards": "Se ha enviado a revisión un elemento de políticas de acceso. Abra Políticas de acceso para aprobarlo o devolverlo."
       }
     },
     "approval": {

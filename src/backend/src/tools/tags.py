@@ -11,6 +11,7 @@ from src.tools import read_access
 
 from src.common.logging import get_logger
 from src.tools.base import (
+    ANY_CALLER,
     BaseTool,
     ToolContext,
     ToolResult,
@@ -25,6 +26,7 @@ class SearchTagsTool(BaseTool):
     """Search for tags via the shared, tokenized search index."""
 
     name = "search_tags"
+    alternative_scopes = ("search:read",)  # #1871
     category = "tags"
     description = (
         "Search tags by name, namespace or description (tags categorize any app object). "
@@ -53,6 +55,7 @@ class SearchTagsTool(BaseTool):
     }
     required_params = ["query"]
     required_scope = "tags:read"
+    required_permission = ANY_CALLER
 
     async def execute(
         self,
@@ -119,6 +122,7 @@ class GetTagTool(BaseTool):
     }
     required_params = []
     required_scope = "tags:read"
+    required_permission = ANY_CALLER
     
     async def execute(
         self,
@@ -455,6 +459,7 @@ class ListEntityTagsTool(BaseTool):
     }
     required_params = ["entity_type", "entity_id"]
     required_scope = "tags:read"
+    required_permission = ANY_CALLER
     
     async def execute(
         self,

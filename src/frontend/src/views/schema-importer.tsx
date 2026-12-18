@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Import, Loader2, Eye } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,9 +22,11 @@ import SchemaBrowser from '@/components/schema-importer/schema-browser';
 import ImportPreviewDialog from '@/components/schema-importer/import-preview-dialog';
 import { useUICustomizationStore } from '@/stores/ui-customization-store';
 import { useToast } from '@/hooks/use-toast';
+import { errorText } from '@/lib/error-text';
 
 export default function SchemaImporterView() {
-  const { t } = useTranslation(['database-schema', 'settings', 'common']);
+  const { t } = useTranslation(['database-schema', 'settings', 'assets', 'concepts', 'common']);
+  const { pathname } = useLocation();
   const appName = useUICustomizationStore((s) => s.getAppName());
   const { get: apiGet } = useApi();
   const { toast } = useToast();
@@ -41,14 +43,24 @@ export default function SchemaImporterView() {
   // Result-only view for a completed run reopened from its notification (?runId=).
   const [runResult, setRunResult] = useState<ImportResult | null>(null);
 
+  // Anchor the trail to whichever shell opened the importer:
+  // Concepts > Define (/concepts/import) or Assets (/schema-importer).
+  const inConceptsShell = pathname.startsWith('/concepts');
   useEffect(() => {
-    setStaticSegments([]);
+    setStaticSegments(
+      inConceptsShell
+        ? [
+            { label: t('concepts:title'), path: '/concepts/browser' },
+            { label: t('concepts:sections.define'), path: '/concepts/define' },
+          ]
+        : [{ label: t('assets:title'), path: '/assets' }],
+    );
     setDynamicTitle(t('settings:schemaImporter.title', 'Schema Importer'));
     return () => {
       setStaticSegments([]);
       setDynamicTitle(null);
     };
-  }, [t, setStaticSegments, setDynamicTitle]);
+  }, [t, inConceptsShell, setStaticSegments, setDynamicTitle]);
 
   const fetchConnections = useCallback(async () => {
     setIsLoadingConnections(true);
@@ -82,6 +94,11 @@ export default function SchemaImporterView() {
       try {
         const resp = await apiGet<SchemaImportRunDetail>(`/api/schema-import/runs/${runIdParam}`);
         if (cancelled) return;
+        // useApi returns a failed request's error instead of throwing it
+        if (resp.error) {
+          toast({ title: 'Could not load import result', description: resp.error, variant: 'destructive' });
+          return;
+        }
         if (resp.data?.result) {
           setRunResult(resp.data.result);
         } else {
@@ -92,7 +109,7 @@ export default function SchemaImporterView() {
         }
       } catch (err) {
         console.error('Failed to load import run:', err);
-        toast({ title: 'Could not load import result', description: String(err), variant: 'destructive' });
+        toast({ title: 'Could not load import result', description: errorText(err), variant: 'destructive' });
       }
     })();
     return () => { cancelled = true; };

@@ -28,9 +28,7 @@
     "searchGraph": "Pesquisar no grafo",
     "assetTypes": "Tipos de ativos",
     "tags": "Tags",
-    "entitlements": "Direitos de acesso",
     "securityFeatures": "Recursos de segurança",
-    "entitlementsSync": "Sincronização de direitos de acesso",
     "general": "Geral",
     "uiCustomization": "Personalização da interface",
     "connectors": "Conectores",
@@ -114,7 +112,8 @@
     "dataProductTypes": "Tipos de produto de dados",
     "certificationLevels": "Níveis de certificação",
     "maturityLevels": "Níveis de maturidade",
-    "complianceTemplates": "Modelos de conformidade"
+    "complianceTemplates": "Modelos de conformidade",
+    "notificationRecipients": "Destinatários de notificações"
   },
   "accessDenied": {
     "title": "Acesso negado",
@@ -191,9 +190,11 @@
         "label": "Ativar recursos de IA"
       },
       "endpoint": {
-        "label": "Endpoint de LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nome do endpoint de serving do Databricks para o LLM."
+        "label": "Model service do LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service do Unity Gateway, pelo nome de três partes (ex.: system.ai.claude-sonnet-4-5). O app precisa de EXECUTE nele.",
+        "legacy": "Este é um serving endpoint legado; os endpoints pay-per-token legados chegam ao fim da vida útil. Use um model service do Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Este é um serving endpoint legado; os endpoints pay-per-token legados chegam ao fim da vida útil. Use o model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Prompt do sistema",
@@ -261,6 +262,8 @@
       "newFile": "Novo arquivo",
       "noChanges": "Nenhuma alteração pendente",
       "noDiff": "Nenhum diff disponível",
+      "orphaned": "Órfão",
+      "orphanedHint": "Nenhum registro tem mais este arquivo: Sincronizar tudo o excluiu",
       "title": "Alterações pendentes"
     },
     "errorTitle": "Erro",
@@ -270,6 +273,10 @@
       "cloneSuccess": "Repositório clonado com sucesso",
       "pullError": "Falha ao baixar as alterações",
       "pullSuccess": "Repositório atualizado",
+      "syncSuccess": "Sincronização concluída",
+      "syncPartial": "Sincronização concluída com erros",
+      "syncSummary": "{{written}} gravados, {{unchanged}} inalterados, {{deleted}} órfãos excluídos, {{errors}} com falha",
+      "syncError": "Falha ao sincronizar",
       "pushError": "Falha ao enviar as alterações",
       "pushSuccess": "Alterações enviadas com sucesso",
       "saveError": "Falha ao salvar as configurações do Git",
@@ -278,6 +285,18 @@
     },
     "pendingChanges": "Alterações pendentes",
     "pullButton": "Pull",
+    "syncAllButton": "Sincronizar tudo",
+    "syncAllHint": "Gravar todos os registros de governança na cópia de trabalho e excluir os arquivos órfãos",
+    "syncItems": {
+      "git_sync_read_failed": "Não foi possível ler os registros de {{entity_type}}; os arquivos em {{file}}/ ficam como estão.",
+      "git_sync_serialize_failed": "Não foi possível converter {{entity_type}} {{entity_id}} em YAML; o arquivo em {{file}}/ fica como está.",
+      "delivery_git_filename_taken": "{{file}} já é usado por outro registro ou por um arquivo que o aplicativo não gravou; {{entity_type}} {{entity_id}} não foi gravado.",
+      "delivery_git_write_failed": "Não foi possível gravar {{file}} ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Não foi possível excluir o arquivo órfão {{file}}.",
+      "git_sync_unknown_files_left": "{{count}} arquivo(s) sem registro não foram gravados pelo aplicativo e ficam como estão: {{files}}",
+      "git_sync_no_records_files_kept": "Nenhum registro de {{entity_type}} foi encontrado; os arquivos ficam como estão.",
+      "more": "…e mais {{count}}"
+    },
     "pushButton": "Push",
     "repoStatus": "Status do repositório",
     "saveButton": "Salvar configurações",
@@ -295,7 +314,14 @@
     "volumeSyncWarningTitle": "Exportação não gravada no volume",
     "errors": {
       "git_volume_invalid": "A configuração de volume \"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume com o catálogo e o schema definidos nas configurações gerais.",
-      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
+      "git_sync_in_progress": "Já há uma sincronização em andamento. Aguarde a conclusão e tente novamente.",
+      "git_sync_unavailable": "Clone o repositório Git antes de sincronizar.",
+      "git_push_conflict": "O branch remoto {{branch}} tem alterações que entram em conflito com as alterações locais em {{files}}. Nada foi enviado e as alterações continuam pendentes. Resolva o conflito no repositório remoto e envie novamente.",
+      "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo.",
+      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente.",
+      "git_clone_leftover_rebase_kept": "Uma alteração de um rebase interrompido está guardada na cópia de trabalho do Git em {{ref}}. Resolva-a (e depois envie) ou descarte-a no repositório primeiro: um novo clone a excluiria.",
+      "git_sync_failed": "Sincronizar tudo falhou. Nada foi enviado para commit; verifique os logs do aplicativo e tente novamente."
     },
     "removeTokenButton": "Remover token salvo"
   },
@@ -432,10 +458,12 @@
         "title": "Seções da página inicial",
         "description": "Selecione quais seções aparecem na página inicial para usuários com este papel.",
         "labels": {
-          "JOURNEY": "Início por jornada"
+          "JOURNEY": "Início por jornada",
+          "MARKETPLACE": "Início no Marketplace"
         },
         "descriptions": {
-          "JOURNEY": "Substitui a página inicial completa por Encontrar, Entender, Confiar, Publicar e Manter. Não pode ser combinada com outras seções."
+          "JOURNEY": "Substitui a página inicial completa por Encontrar, Entender, Confiar, Publicar e Manter. Não pode ser combinada com outras seções.",
+          "MARKETPLACE": "Substitui a página inicial completa pelo marketplace. Não pode ser combinada com outras seções."
         }
       },
       "approvalPrivileges": {
@@ -587,6 +615,62 @@
       "submitFailed": "Falha ao enviar a solicitação de acesso ao papel",
       "sending": "Enviando solicitação...",
       "send": "Enviar solicitação"
+    }
+  },
+  "navigationPresets": {
+    "title": "Predefinições de navegação",
+    "help": "Defina os menus e a página inicial dos papéis padrão em um só passo. Uma predefinição altera apenas o que os menus e a página inicial mostram, nunca os níveis de acesso. Os papéis são identificados pelo nome e cada papel continua editável depois.",
+    "loadFailed": "Não foi possível carregar as predefinições de navegação.",
+    "presets": {
+      "essentials": {
+        "name": "Essenciais",
+        "description": "Início por jornada e um menu enxuto: catálogo, ativos e conceitos, além de revisões e conformidade para curadores e governança."
+      },
+      "data-consumer": {
+        "name": "Consumidor de dados",
+        "description": "Início no Marketplace para consumidores de dados, com Marketplace e Meus produtos no menu."
+      }
+    },
+    "preview": {
+      "role": "Papel",
+      "menu": "Menu após aplicar",
+      "home": "Página inicial",
+      "status": "Status",
+      "menuEmpty": "Nenhuma entrada de menu",
+      "homeUnchanged": "Sem alteração",
+      "noAccess": "Não exibido: o papel não tem acesso a {{features}}."
+    },
+    "status": {
+      "changes": "Altera",
+      "noChange": "Sem alteração",
+      "notFound": "Papel não encontrado"
+    },
+    "actions": {
+      "apply": "Aplicar predefinição",
+      "undo": "Desfazer última predefinição"
+    },
+    "nothingToApply": "Todos os papéis já correspondem a esta predefinição.",
+    "lastApplied": "Última aplicação: {{preset}} por {{user}}, {{date}}",
+    "unknownUser": "usuário desconhecido",
+    "confirm": {
+      "applyTitle": "Aplicar a predefinição {{preset}}?",
+      "applyDescription_one": "Isso altera o menu e a página inicial de {{count}} papel. Os níveis de acesso não mudam e você pode desfazer depois.",
+      "applyDescription_other": "Isso altera os menus e as páginas iniciais de {{count}} papéis. Os níveis de acesso não mudam e você pode desfazer depois.",
+      "undoTitle": "Desfazer a última predefinição?",
+      "undoDescription_one": "Isso restaura o menu e a página inicial que {{preset}} alterou em {{count}} papel.",
+      "undoDescription_other": "Isso restaura os menus e as páginas iniciais que {{preset}} alterou em {{count}} papéis."
+    },
+    "applied": "Predefinição {{preset}} aplicada",
+    "nothingChanged": "Nada a alterar",
+    "appliedSummary": "Alterados: {{changed}}, sem alteração: {{unchanged}}, não encontrados: {{missing}}.",
+    "applyFailed": "Não foi possível aplicar a predefinição",
+    "undone": "Predefinição {{preset}} desfeita",
+    "undoneSummary": "Restaurados: {{restored}}, não encontrados: {{missing}}.",
+    "undoFailed": "Não foi possível desfazer a predefinição",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "Não há nenhuma aplicação de predefinição para desfazer.",
+      "navigation_preset_unknown": "Esta predefinição não existe.",
+      "generic": "A solicitação falhou. Tente novamente."
     }
   },
   "mcpTokens": {
@@ -917,7 +1001,23 @@
     "saveSuccess": "Configuração do fluxo de trabalho salva com sucesso",
     "selectOption": "Selecione uma opção",
     "noParameters": "Nenhum parâmetro configurável para este fluxo de trabalho.",
-    "saveButton": "Salvar configuração"
+    "saveButton": "Salvar configuração",
+    "noTeam": "Nenhuma equipe",
+    "teamsUnavailable": "Não foi possível carregar as equipes",
+    "unknownTeam": "Equipe desconhecida ({{teamId}})",
+    "errors": {
+      "teamNotFound": "A equipe {{teamId}} não existe. Escolha uma equipe existente ou nenhuma equipe."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvo, mas o job instalado não pôde ser atualizado e ainda não passa {{arguments}}. Reinstale o job."
+    },
+    "errorCodes": {
+      "jobs_config_stale": "Outra pessoa salvou esta configuração depois que você a abriu, então suas alterações não foram salvas. Feche e reabra a caixa de diálogo para carregar a versão mais recente e faça suas alterações novamente.",
+      "jobs_config_push_failed": "Não foi possível atualizar o job instalado com esta configuração, então o salvamento foi desfeito. Tente novamente.",
+      "jobs_schedule_cron_invalid": "O agendamento não é uma expressão cron do Quartz válida. Use 6 ou 7 campos, por exemplo \"0 30 2 * * ?\". Nada foi salvo.",
+      "jobs_schedule_cron_too_frequent": "O agendamento é executado mais de uma vez por hora. O intervalo mínimo é de 1 hora. Nada foi salvo.",
+      "jobs_run_as_unavailable": "Não foi possível atualizar o job instalado porque a entidade de serviço do app não está configurada (DATABRICKS_CLIENT_ID). O salvamento foi desfeito."
+    }
   },
   "tags": {
     "enable": "Ativar",
@@ -1189,6 +1289,13 @@
       "dataAssetReview": "Revisões de ativos",
       "tag": "Tags",
       "dataDomain": "Domínios de dados"
+    },
+    "engine": {
+      "title": "Motor de pesquisa",
+      "backend": "Backend (solicitado / ativo)",
+      "engine": "Motor (solicitado / ativo)",
+      "reason": "Motivo do fallback",
+      "lastProbe": "Última verificação"
     }
   },
   "ontologyLibrary": {
@@ -1235,6 +1342,55 @@
       "warningTitle": "Aviso",
       "importErrorTitle": "Erro na importação",
       "importErrorDescription": "Falha ao importar a ontologia"
+    }
+  },
+  "deliveryOutbox": {
+    "title": "Alterações ainda não entregues",
+    "description": "Alterações salvas no Ontos que um modo de entrega ainda não entregou. Uma entrega que falha é tentada de novo automaticamente, até {{max}} tentativas.",
+    "empty": "Todas as alterações foram entregues.",
+    "loadError": "Não foi possível carregar as alterações ainda não entregues.",
+    "refresh": "Atualizar",
+    "deletedEntity": "(não existe mais)",
+    "deliverAgain": "Entregar de novo",
+    "noRetry": "Sem novas tentativas automáticas",
+    "attempts": "{{attempts}} de {{max}}",
+    "columns": {
+      "entity": "Entidade",
+      "change": "Alteração",
+      "mode": "Modo",
+      "status": "Status",
+      "reason": "Motivo",
+      "attempts": "Tentativas",
+      "nextAttempt": "Próxima tentativa"
+    },
+    "status": {
+      "pending": "Pendente",
+      "failed": "Falhou",
+      "delivered": "Entregue"
+    },
+    "mode": {
+      "direct": "Direto",
+      "indirect": "Indireto",
+      "manual": "Manual"
+    },
+    "change": {
+      "product_create": "Produto de dados criado",
+      "product_update": "Produto de dados atualizado"
+    },
+    "result": {
+      "delivered": "Entregue.",
+      "skipped": "Nada a entregar: nenhum modo ativo se aplica.",
+      "pending": "Na fila: será entregue em instantes.",
+      "failed": "Ainda não entregue: {{reason}}",
+      "refused": "Não foi possível entregar de novo."
+    },
+    "reason": {
+      "delivery_git_unavailable": "O repositório Git não está disponível. Verifique Configurações > Git.",
+      "delivery_git_write_failed": "Não foi possível gravar o arquivo no repositório Git.",
+      "delivery_entity_not_found": "A entidade não existe mais.",
+      "delivery_entity_type_unsupported": "Este tipo de entidade não pode ser entregue de novo.",
+      "delivery_no_active_mode": "Nenhum modo de entrega está ativo.",
+      "delivery_failed": "A entrega falhou. Os logs do servidor têm os detalhes."
     }
   },
   "delivery": {
@@ -1321,6 +1477,25 @@
       "data_product_type_default_inactive": "\"{{key}}\" não pode ser padrão e inativo ao mesmo tempo. Torne outro tipo o padrão primeiro."
     }
   },
+  "delivery": {
+    "description": "Configure como as alterações de governança são propagadas para sistemas externos. Vários modos podem estar ativos simultaneamente.",
+    "direct": {
+      "description": "Aplicar alterações diretamente no Unity Catalog via SDK (GRANTs, atribuições de tags).",
+      "dryRun": "Modo de simulação (registrar alterações sem aplicar)",
+      "label": "Modo direto"
+    },
+    "indirect": {
+      "description": "Persistir alterações como arquivos YAML em um repositório Git para integração com CI/CD.",
+      "gitInfo": "Configure o repositório Git na guia Git. As alterações serão exportadas para o UC Volume configurado em /git-export/.",
+      "label": "Modo indireto"
+    },
+    "manual": {
+      "description": "Gerar notificações para que administradores apliquem as alterações manualmente em sistemas externos.",
+      "label": "Modo manual"
+    },
+    "saveButton": "Configurações de entrega salvas com sucesso",
+    "title": "Modos de entrega"
+  },
   "certificationLevels": {
     "title": "Níveis de certificação",
     "description": "Defina os níveis de certificação disponíveis para produtos de dados, contratos e ativos.",
@@ -1384,6 +1559,7 @@
       "maturity_bulk_skipped_not_stored": "Não armazenado: não foi possível ler a tabela",
       "maturity_bulk_evaluation_failed": "Falha na avaliação (veja o log do servidor)",
       "maturity_bulk_run_failed": "A execução parou (veja o log do servidor)",
+      "maturity_bulk_authentication_failed": "Interrompida: o Unity Catalog recusou o token (pode ter expirado); execute novamente",
       "maturity_bulk_run_in_progress": "Já há uma avaliação em massa em andamento.",
       "maturity_bulk_scope_invalid": "O escopo não é válido."
     }
@@ -1559,6 +1735,58 @@
       "saveError": "Falha ao salvar",
       "clearTitleError": "Falha ao limpar o título",
       "clearError": "Falha ao limpar"
+    },
+    "system": {
+      "title": "Ontologias do sistema",
+      "description": "Ontologias fornecidas com o Ontos. Desative uma para excluir seus conceitos do navegador de conceitos, da pesquisa e do mapeamento de termos.",
+      "required": "Obrigatória",
+      "requiredTooltip": "O Ontos precisa desta ontologia (os tipos de ativo são definidos nela), portanto ela não pode ser desativada.",
+      "toggleLabel": "Ativar {{name}}"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (grupo)",
+    "description": "Destinatários nomeados para a ação NOTIFY das políticas de conformidade. Uma política referencia-o como recipient:'Nome'. Só os membros das funções permitidas podem usar um destinatário nas suas políticas; os administradores podem sempre.",
+    "add": "Adicionar destinatário",
+    "edit": "Editar destinatário",
+    "delete": "Eliminar",
+    "deleteConfirm": "Eliminar o destinatário '{{name}}'? As políticas que o referenciam falharão as suas ações NOTIFY.",
+    "dialogDescription": "Utilizadores, grupos e funções que recebem a notificação, e as funções autorizadas a referenciar este destinatário nas suas políticas.",
+    "empty": "Ainda não há destinatários.",
+    "noAllowedRoles": "Apenas administradores",
+    "saved": "Destinatário guardado",
+    "deleted": "Destinatário eliminado",
+    "saveFailed": "Não foi possível guardar o destinatário",
+    "columns": {
+      "name": "Nome",
+      "targets": "Notifica",
+      "allowedRoles": "Pode ser usado por",
+      "status": "Estado"
+    },
+    "status": {
+      "active": "Ativo",
+      "disabled": "Desativado"
+    },
+    "fields": {
+      "name": "Nome",
+      "nameHint": "Usado nas regras como recipient:'Nome'. Sem vírgulas nem aspas.",
+      "namePlaceholder": "p. ex. Data Stewards",
+      "description": "Descrição",
+      "principals": "Utilizadores e grupos",
+      "principalsPlaceholder": "Adicionar utilizadores ou grupos",
+      "roleTargets": "Funções da aplicação a notificar",
+      "allowedRoles": "Funções autorizadas a usá-lo",
+      "allowedRolesHint": "Os membros destas funções podem referenciar este destinatário nas suas políticas de conformidade. Os administradores podem sempre.",
+      "active": "Ativo",
+      "activeHint": "Um destinatário desativado faz falhar, com um motivo, as ações NOTIFY que o referenciam."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Já existe um destinatário com este nome",
+      "notification_recipient_name_invalid": "O nome não pode estar vazio nem conter vírgulas, aspas ou caracteres de controlo",
+      "notification_recipient_target_invalid": "'{{target}}' não pode ser um destino: os destinos são e-mails, grupos, funções ou os proprietários da entidade",
+      "notification_recipient_role_unknown": "A função da aplicação '{{role}}' não existe",
+      "notification_recipient_in_use": "'{{recipient}}' é referenciado por políticas de conformidade ({{policyNames}}), por isso não pode ser excluído. Altere primeiro essas políticas.",
+      "notification_recipient_rename_failed": "A política '{{policy}}' referencia este destinatário, mas não pode ser atualizada para o novo nome. Corrija ou altere primeiro essa política."
     }
   },
   "complianceTemplates": {

@@ -40,6 +40,9 @@ UC_TABLE_CLIENT_UNAVAILABLE = "client_unavailable"
 # anyone whether the table exists
 UC_TABLE_UNREADABLE = "unreadable"
 UC_TABLE_READ_FAILED = "read_failed"
+# The reader's token was refused (expired or revoked): reported like ``unreadable``, but
+# a bulk evaluation stops on it instead of reading the remaining tables
+UC_TABLE_UNAUTHENTICATED = "unauthenticated"
 # Key of each gate result of a stored asset snapshot: the UC table it was evaluated
 # against (null for none)
 SNAPSHOT_UC_TABLE_KEY = "uc_table_name"
@@ -201,6 +204,7 @@ def build_data_contract_dicts(db: Session, contract_ids: Iterable[Any]) -> Dict[
 _ASSOCIATION_ENTITY_TYPES = {
     "DataProduct": "data_product",
     "DataContract": "data_contract",
+    "Asset": "asset",
 }
 
 
@@ -396,6 +400,25 @@ def _related_rows(db: Session, type_name: str, ids: Iterable[str]) -> Dict[str, 
     return rows_by_id
 
 
+def concept_iris_for(db: Session, entity_type: str, entity_id: str, rels) -> set:
+    """Concept IRIs an entity is linked to, from both stores, each concept once (#970).
+
+    ``rels`` are the entity's relationship rows; only its outgoing hasSemanticConcept
+    rows count. A concept linked in both stores appears once.
+    """
+    from src.db_models.semantic_links import EntitySemanticLinkDb
+
+    iris = {r.target_id for r in rels
+            if r.relationship_type == "hasSemanticConcept" and r.source_id == entity_id}
+    semantic_type = _ASSOCIATION_ENTITY_TYPES.get(entity_type)
+    if semantic_type:
+        iris |= {link.iri for link in db.query(EntitySemanticLinkDb).filter(
+            EntitySemanticLinkDb.entity_id == entity_id,
+            EntitySemanticLinkDb.entity_type == semantic_type,
+        ).all()}
+    return iris
+
+
 def _add_relationship_fields(db: Session, result: Dict[str, Dict[str, Any]], entity_type: str) -> None:
     """Count relationships by type and add to each dict of ``result`` (keyed by id)."""
     canonical = canonical_type_name(entity_type)
@@ -419,7 +442,15 @@ def _add_relationship_fields(db: Session, result: Dict[str, Dict[str, Any]], ent
 
         # Specific relationship counts
         d["dataset_count"] = sum(1 for r in outgoing if r.relationship_type == "hasDataset")
+        # Concept links (#970): semantic links are the store, hasSemanticConcept rows still count
+        # until they are migrated. The key keeps its old name because stored gate rules use it.
+        # Legacy hasTerm / relatesTo rows (BusinessTerm left the ontology) keep their score.
+        # ``concept_iris`` is the batch read of the semantic links (_common_fields), so no query here.
+        concepts = set(d.get("concept_iris") or ()) | {
+            r.target_id for r in outgoing if r.relationship_type == "hasSemanticConcept"
+        }
         d["business_term_count"] = (
+            len(concepts) +
             sum(1 for r in outgoing if r.relationship_type == "hasTerm") +
             sum(1 for r in incoming if r.relationship_type in ("relatesTo", "hasTerm"))
         )
@@ -511,7 +542,11 @@ def build_asset_dict(
     # Relationships are stored with the asset type name (``Table``/``View``)
     rels = _relationships_of(db, asset_type, entity_id)
     base["relationship_count"] = len(rels)
-    base["business_term_count"] = _business_term_count(rels, entity_id)
+    # Concept links (#970) count like the DataProduct/DataContract gate: each concept once
+    # across both stores, plus the legacy hasTerm/relatesTo rows of archived terms.
+    base["business_term_count"] = (
+        len(concept_iris_for(db, "Asset", entity_id, rels)) + _business_term_count(rels, entity_id)
+    )
     base["has_business_terms"] = base["business_term_count"] > 0
     _add_semantic_link_count(db, base, "asset", entity_id)
 
@@ -543,7 +578,9 @@ def uc_table_name(platform: Optional[str], location: Optional[str]) -> Optional[
 def _uc_read_status(error: Exception) -> str:
     from databricks.sdk.errors import NotFound, PermissionDenied, Unauthenticated
 
-    if isinstance(error, (NotFound, PermissionDenied, Unauthenticated)):
+    if isinstance(error, Unauthenticated):
+        return UC_TABLE_UNAUTHENTICATED
+    if isinstance(error, (NotFound, PermissionDenied)):
         return UC_TABLE_UNREADABLE
     return UC_TABLE_READ_FAILED
 

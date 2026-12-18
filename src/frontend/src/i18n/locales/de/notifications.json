@@ -34,6 +34,11 @@
     "notApplied": "Ihre Prüfentscheidung wurde gespeichert, aber der Vertrag wurde nicht auf „{{toStatus}}“ gesetzt: {{reason}}",
     "requesterNotApplied": "Über das Review Ihres Vertrags wurde entschieden, aber der Vertrag wurde nicht auf „{{toStatus}}“ gesetzt: {{reason}}"
   },
+  "deleteRefused": {
+    "notDeletable": "Diese Benachrichtigung erfordert eine Antwort und kann nicht verworfen werden.",
+    "accessDenied": "Sie können nur Ihre eigenen Benachrichtigungen löschen.",
+    "generic": "Die Benachrichtigung konnte nicht gelöscht werden."
+  },
   "ui": {
     "tooltip": "Benachrichtigungen",
     "loading": "Benachrichtigungen werden geladen...",
@@ -208,6 +213,10 @@
         "notify-requester": "Ihre Änderung an der Metric View '{{entity_name}}' wurde zur Genehmigung eingereicht.",
         "notify-approved": "Ihre Änderung an der Metric View '{{entity_name}}' wurde genehmigt und wird ausgeliefert.",
         "notify-rejected": "Ihre Änderung an der Metric View '{{entity_name}}' wurde abgelehnt."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Ihre Prüfanfrage für die Zugriffsrichtlinie wurde eingereicht. Ein Data Steward wird sie in Kürze prüfen.",
+        "notify-stewards": "Ein Element der Zugriffsrichtlinien wurde zur Prüfung eingereicht. Öffnen Sie Zugriffsrichtlinien, um es zu genehmigen oder zurückzusenden."
       }
     },
     "approval": {

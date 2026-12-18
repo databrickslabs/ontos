@@ -17,6 +17,31 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 ImportItemStatus = Literal["created", "skipped", "failed"]
+ImportDeliveryStatus = Literal["delivered", "failed", "skipped", "pending"]
+
+
+class UnparseableImportFile(ValueError):
+    """An uploaded file the YAML or JSON parser can't read.
+
+    Its text comes from the parser, so it stays in the server log: the item gets
+    the code ``file_unparseable``.
+    """
+
+
+class ImportDeliveryResult(BaseModel):
+    """Outcome of delivering a created entity (Unity Catalog, Git) once its import
+    committed it, read from its delivery outbox rows. A failed delivery doesn't undo
+    the import; the outbox retries it."""
+
+    status: ImportDeliveryStatus = Field(
+        ...,
+        description=(
+            "delivered | failed | skipped (no active mode applies to it) | pending "
+            "(not tried yet: the outbox delivers it later)"
+        ),
+    )
+    code: Optional[str] = Field(None, description="Code of the reason, for the UI to translate")
+    params: Optional[Dict[str, Any]] = Field(None, description="Parameters of the coded reason")
 
 
 class ImportItemResult(BaseModel):
@@ -29,11 +54,23 @@ class ImportItemResult(BaseModel):
     name: Optional[str] = Field(None, description="Entity name, best-effort")
     status: ImportItemStatus = Field(..., description="created | skipped | failed")
     message: Optional[str] = Field(None, description="Skip reason, error detail or note")
-    code: Optional[str] = Field(None, description="Code of the message, for the UI to translate")
+    code: Optional[str] = Field(
+        None,
+        description=(
+            "Code of the message, for the UI to translate: import_failed {expectedKind}, "
+            "wrong_entity_kind {kind}, not_recognized {expectedKind}, duplicate_id, "
+            "id_not_adoptable, file_empty {expectedKind}, entity_not_mapping, file_unparseable, "
+            "file_not_utf8, odcs_fields_not_exported {apiVersion, fields, latestVersion}, "
+            "or a lifecycle or status code"
+        ),
+    )
     params: Optional[Dict[str, Any]] = Field(None, description="Parameters of the coded message")
     notes: Optional[List[Dict[str, Any]]] = Field(
         None,
         description="Further coded notes ({code, params, message}) when an item has more than one",
+    )
+    delivery: Optional[ImportDeliveryResult] = Field(
+        None, description="Delivery of a created entity (None when no delivery mode is active)",
     )
 
 
@@ -46,6 +83,7 @@ class BatchImportResult(BaseModel):
     total: int = 0
     items: List[ImportItemResult] = Field(default_factory=list)
     created_ids: List[str] = Field(default_factory=list, description="Ids of successfully created entities")
+    delivery_failed: int = Field(0, description="Created entities whose delivery failed")
 
     def add(self, item: ImportItemResult) -> None:
         """Record one entity result and update the counters."""
@@ -55,6 +93,8 @@ class BatchImportResult(BaseModel):
             self.created += 1
             if item.entity_id:
                 self.created_ids.append(item.entity_id)
+            if item.delivery is not None and item.delivery.status == "failed":
+                self.delivery_failed += 1
         elif item.status == "skipped":
             self.skipped += 1
         else:

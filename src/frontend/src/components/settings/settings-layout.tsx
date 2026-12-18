@@ -27,6 +27,8 @@ import {
   Boxes,
   Activity,
   ClipboardCheck,
+  Bell,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -58,6 +60,13 @@ const settingsNavGroups: SettingsNavGroup[] = [
       { path: '/settings/data-product-types', labelKey: 'settings:tabs.dataProductTypes', defaultLabel: 'Data Product Types', icon: Boxes, permissionId: 'settings-data-product-types' },
       { path: '/settings/certification-levels', labelKey: 'settings:tabs.certificationLevels', defaultLabel: 'Certification Levels', icon: ShieldCheck, permissionId: 'settings-certification-levels' },
       { path: '/settings/maturity-levels', labelKey: 'settings:tabs.maturityLevels', defaultLabel: 'Maturity Levels', icon: Activity, permissionId: 'settings-maturity-levels' },
+      {
+        path: '/settings/lifecycle-stage-groups',
+        labelKey: 'lifecycle:settings.tab',
+        defaultLabel: 'Lifecycle Stage Groups',
+        icon: Workflow,
+        permissionId: 'settings-lifecycle-stage-groups',
+      },
     ],
   },
   {
@@ -69,6 +78,7 @@ const settingsNavGroups: SettingsNavGroup[] = [
       { path: '/settings/tags', labelKey: 'settings:tabs.tags', defaultLabel: 'Tags', icon: Tags, permissionId: 'tags' },
       { path: '/settings/compliance-templates', labelKey: 'settings:tabs.complianceTemplates', defaultLabel: 'Compliance Templates', icon: ClipboardCheck, permissionId: 'settings-compliance-templates' },
       { path: '/settings/connectors', labelKey: 'settings:tabs.connectors', defaultLabel: 'Connectors', icon: Plug2, permissionId: 'settings-connectors' },
+      { path: '/settings/notification-recipients', labelKey: 'settings:tabs.notificationRecipients', defaultLabel: 'Notification Recipients', icon: Bell, permissionId: 'settings-roles' },
     ],
   },
   {

@@ -23,6 +23,14 @@
     "name": "Prodotti",
     "description": "Raggruppa e gestisci risorse Databricks correlate con tag."
   },
+  "marketplace": {
+    "name": "Marketplace",
+    "description": "Sfoglia i prodotti dati disponibili e iscriviti."
+  },
+  "my-products": {
+    "name": "I miei prodotti",
+    "description": "Visualizza e gestisci i prodotti dati a cui sei iscritto."
+  },
   "concepts": {
     "name": "Concetti",
     "description": "Sfoglia, cerca e gestisci concetti aziendali, schemi di concetti e gerarchie."
@@ -67,13 +75,9 @@
     "name": "Funzionalità di sicurezza",
     "description": "Abilita sicurezza avanzata come la privacy differenziale."
   },
-  "entitlements": {
-    "name": "Diritti",
-    "description": "Gestisci privilegi di accesso tramite personas e gruppi."
-  },
-  "entitlements-sync": {
-    "name": "Sincronizzazione diritti",
-    "description": "Sincronizza i diritti con sistemi esterni."
+  "access-policies": {
+    "name": "Policy di accesso",
+    "description": "Definisci chi può fare cosa su quali dati come policy ODRL del W3C, destinatari e collezioni di asset."
   },
   "search": {
     "name": "Ricerca",

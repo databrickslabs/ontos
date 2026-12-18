@@ -1,4 +1,5 @@
 import React from 'react';
+import { useReportContentState, type OnContentState } from '@/hooks/use-report-content-state';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -8,14 +9,28 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
-import { Loader2, Plus, RefreshCcw, Trash2, Pencil, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Plus, RefreshCcw, Trash2, Pencil, ArrowLeft, ArrowRight } from 'lucide-react';
 import type { EntityKind, CostItem, CostItemCreate, CostItemUpdate, CostCenter, CostSummary } from '@/types/costs';
 import { formatCents } from '@/types/costs';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { readJsonResponse, responseErrorMessage } from '@/lib/http-response';
+import { errorText } from '@/lib/error-text';
 
-type Props = { entityId: string; entityType: EntityKind };
+// Stands in for the cost items while they load (see ContentSkeleton)
+const sampleCost = (id: string, title: string, amount: number): CostItem => ({
+  id, entity_id: 'sample', entity_type: 'data_product' as EntityKind, title, cost_center: 'INFRASTRUCTURE',
+  amount_cents: amount, currency: 'USD', start_month: '2026-01-01', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+});
+const COSTS_SAMPLE: CostItem[] = [sampleCost('c1', 'Sample compute cost', 125000), sampleCost('c2', 'Storage', 42000)];
+
+type Props = {
+  entityId: string;
+  entityType: EntityKind;
+  /** Reports whether the panel has data (see `SectionGate`). */
+  onContentState?: OnContentState;
+};
 
 const centers: CostCenter[] = ['INFRASTRUCTURE', 'HR', 'STORAGE', 'MAINTENANCE', 'OTHER'];
 
@@ -30,7 +45,7 @@ const centerColors: Record<string, string> = {
 
 function firstDay(year: number, month: number) { return `${year}-${String(month).padStart(2,'0')}-01`; }
 
-const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
+const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType, onContentState }) => {
   const { t } = useTranslation(['metadata', 'common']);
   const [items, setItems] = React.useState<CostItem[]>([]);
   const [summary, setSummary] = React.useState<CostSummary | null>(null);
@@ -69,11 +84,32 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
       setItems(Array.isArray(list) ? list : []);
       setSummary(sum || null);
     } catch (e: any) {
-      toast({ title: t('metadata:costs.messages.loadFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:costs.messages.loadFailed'), description: errorText(e), variant: 'destructive' });
     } finally { setLoading(false); }
   }, [entityId, entityType, month, responseMessages, t, toast]);
 
   React.useEffect(() => { fetchData(); }, [fetchData]);
+
+  // The list above is for one month only. Inside a SectionGate, also check the whole
+  // cost history, so an entity with costs only in earlier months still counts as content.
+  const entityKey = `${entityType}:${entityId}`;
+  const [anyItems, setAnyItems] = React.useState<{ entityKey: string; value: boolean } | null>(null);
+  const hasAnyItems = anyItems?.entityKey === entityKey ? anyItems.value : null;
+  React.useEffect(() => {
+    if (!onContentState) return;
+    let cancelled = false;
+    const key = `${entityType}:${entityId}`;
+    fetch(`/api/entities/${entityType}/${entityId}/cost-items`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((all) => { if (!cancelled) setAnyItems({ entityKey: key, value: Array.isArray(all) && all.length > 0 }); })
+      .catch(() => { if (!cancelled) setAnyItems({ entityKey: key, value: false }); });
+    return () => { cancelled = true; };
+  }, [entityType, entityId, onContentState]);
+
+  useReportContentState(
+    onContentState,
+    loading || hasAnyItems === null ? 'loading' : items.length > 0 || hasAnyItems ? 'content' : 'empty',
+  );
 
   const monthToPrev = () => {
     const [y,m] = month.split('-').map(Number); const d = new Date(y, m-2, 1); setMonth(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);
@@ -163,7 +199,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
       toast({ title: editing ? t('metadata:costs.messages.updated') : t('metadata:costs.messages.added') });
       setShowForm(false); resetForm(); fetchData();
     } catch (e: any) {
-      toast({ title: t('metadata:costs.messages.saveFailed'), description: e?.message || String(e), variant: 'destructive' });
+      toast({ title: t('metadata:costs.messages.saveFailed'), description: errorText(e), variant: 'destructive' });
     }
   };
 
@@ -230,11 +266,12 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
 
         <Separator />
 
-        {loading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> {t('metadata:costs.loading')}</div>
-        ) : items.length === 0 ? (
-          <div className="text-sm text-muted-foreground">{t('metadata:costs.noItemsForMonth')}</div>
-        ) : (
+        {/* While loading, a sample in skeleton mode (ContentSkeleton) */}
+        <ContentSkeleton
+          loading={loading}
+          empty={items.length === 0}
+          emptyMessage={<div className="text-sm text-muted-foreground">{t('metadata:costs.noItemsForMonth')}</div>}
+        >
           <Table>
             <TableHeader>
               <TableRow>
@@ -246,7 +283,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {items.map(it => (
+              {(loading ? COSTS_SAMPLE : items).map(it => (
                 <TableRow key={it.id}>
                   <TableCell className="font-medium">{it.title || '—'}</TableCell>
                   <TableCell className="text-xs text-muted-foreground">
@@ -277,7 +314,7 @@ const EntityCostsPanel: React.FC<Props> = ({ entityId, entityType }) => {
               ))}
             </TableBody>
           </Table>
-        )}
+        </ContentSkeleton>
 
         <Dialog open={showForm} onOpenChange={setShowForm}>
           <DialogContent className="max-w-xl">

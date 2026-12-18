@@ -58,6 +58,8 @@ export enum HomeSection {
     DISCOVERY = 'DISCOVERY',
     // Journey home (#1347): replaces the Full overview for the roles that have it.
     JOURNEY = 'JOURNEY',
+    // Marketplace home (#1325): the marketplace page replaces the home page.
+    MARKETPLACE = 'MARKETPLACE',
 }
 
 // --- Approval Privileges ---
@@ -143,6 +145,20 @@ export interface RankingConfig {
     primary_sort: SortField;
     secondary_sort: SortField;
     tertiary_sort: SortField;
+}
+
+/** Live search backend/engine state: requested vs active, and why they differ. */
+export interface SearchEngineStatus {
+    backend_requested?: string;
+    backend_active?: string;
+    engine_requested?: string | null;
+    engine_active?: string | null;
+    trgm?: boolean;
+    lakebase_installed?: string[];
+    reason?: string | null;
+    probe_last_at?: string | null;
+    probe_last_outcome?: string | null;
+    status?: string;
 }
 
 export interface SearchConfig {

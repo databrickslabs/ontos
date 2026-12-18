@@ -18,7 +18,7 @@ import { usePersistentState } from '@/hooks/use-persistent-state';
 
 const isStoredBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
 import { DataProduct, DataProductStatus, DataProductOwner } from '@/types/data-product';
-import { BatchImportResult, summarizeImport } from '@/types/import-results';
+import { BatchImportResult, summarizeDelivery, summarizeImport } from '@/types/import-results';
 import { productUploadSuccessText } from '@/lib/upload-text';
 import { importItemLine, reportedImportItems } from '@/lib/import-item-text';
 import { useToast } from "@/hooks/use-toast"
@@ -29,6 +29,7 @@ import { DataTable } from "@/components/ui/data-table";
 import DataProductCreateDialog from '@/components/data-products/data-product-create-dialog';
 import EntityInfoDialog from '@/components/metadata/entity-info-dialog';
 import ImportEntityDialog from '@/components/common/import-entity-dialog';
+import ImportDeliveryAlert from '@/components/common/import-delivery-alert';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { useNotificationsStore } from '@/stores/notifications-store';
@@ -42,6 +43,8 @@ import PublicationBadge from '@/components/common/publication-badge';
 import VersionCountBadge from '@/components/common/version-count-badge';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
+import StageBadge from '@/components/lifecycle/stage-badge';
+import { useStageLookup } from '@/hooks/use-lifecycle-stage-groups';
 import type { CertificationLevel } from '@/types/lifecycle';
 
 // --- Helper Function Type Definition --- 
@@ -93,6 +96,8 @@ export default function DataProducts() {
   const [importingProductPaste, setImportingProductPaste] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The last import with issues, for the dialog's "not delivered" line (#1688)
+  const [importResult, setImportResult] = useState<BatchImportResult | null>(null);
 
   // Use the imported types for state (values loaded but not directly consumed by UI)
   const [_statuses, setStatuses] = useState<DataProductStatus[]>([]);
@@ -247,6 +252,7 @@ export default function DataProducts() {
       setDuplicatesAsNew(false);
       setOdpsPaste('');
       setError(null);
+      setImportResult(null);
     }
   }, [uploadDialogOpen]);
 
@@ -487,15 +493,20 @@ export default function DataProducts() {
       const reportedItems = result ? reportedImportItems(result) : [];
       const detail = reportedItems.slice(0, 5).map((i) => importItemLine(i, t)).join('\n');
       const allCreated = !!result && result.failed === 0 && result.skipped === 0;
-      if (result && (result.failed > 0 || result.skipped > 0)) {
+      // Created products that weren't delivered (Git, Unity Catalog) are an issue too
+      const deliveryFailed = (result?.delivery_failed ?? 0) > 0;
+      if (result && (result.failed > 0 || result.skipped > 0 || deliveryFailed)) {
         // Partial success: surface the truthful summary plus the first issues.
+        const summary = [summarizeImport(result, t), summarizeDelivery(result, t)]
+          .filter(Boolean).join(' ');
         toast({
           title: result.created > 0 ? t('upload.partialSuccess', 'Imported with issues') : t('upload.failed'),
-          description: `${summarizeImport(result, t)}${detail ? `\n${detail}` : ''}`,
+          description: `${summary}${detail ? `\n${detail}` : ''}`,
           variant: result.failed > 0 && result.created === 0 ? 'destructive' : 'default',
           duration: 10000,
         });
-        if (reportedItems.length > 0) setError(`${summarizeImport(result, t)}\n${detail}`);
+        if (reportedItems.length > 0) setError(`${summary}\n${detail}`);
+        setImportResult(result);
       } else {
         setUploadDialogOpen(false);
         const success = productUploadSuccessText(files, result?.created ?? 0, t);
@@ -540,7 +551,7 @@ export default function DataProducts() {
     }
   };
 
-  // --- Genie Space Handler ---
+  // --- Genie Agent Handler ---
   const handleCreateGenieSpace = async (selectedRows: DataProduct[]) => {
       if (!canWrite) {
           toast({ title: t('permissions.denied'), description: t('permissions.noGenieSpace'), variant: "destructive" });
@@ -572,7 +583,7 @@ export default function DataProducts() {
           refreshNotifications();
 
       } catch (err: any) {
-          console.error('Error initiating Genie Space creation:', err);
+          console.error('Error initiating Genie Agent creation:', err);
           const errorMsg = err.message || t('genie.creationError');
           toast({ title: t('messages.error'), description: errorMsg, variant: 'destructive' });
           setError(errorMsg);
@@ -590,15 +601,8 @@ export default function DataProducts() {
        }
   };
 
-  // Keep Status Color Helper (used by table column)
-  const getStatusColor = (status: string | undefined): "default" | "secondary" | "destructive" | "outline" => {
-    const lowerStatus = status?.toLowerCase() || '';
-    if (lowerStatus.includes('active')) return 'default';
-    if (lowerStatus.includes('development')) return 'secondary';
-    if (lowerStatus.includes('retired') || lowerStatus.includes('deprecated')) return 'outline';
-    if (lowerStatus.includes('deleted') || lowerStatus.includes('archived')) return 'destructive';
-    return 'default';
-  };
+  // Status badges from the stage data of each product's lifecycle stage group
+  const stageOf = useStageLookup('data_product');
 
   // --- Column Definitions (Keep as they are for the DataTable) ---
   const columns = useMemo<ColumnDef<DataProduct>[]>(() => [
@@ -686,7 +690,10 @@ export default function DataProducts() {
       cell: ({ row }) => (
         row.original.status ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={getStatusColor(row.original.status)}>{row.original.status}</Badge>
+            <StageBadge
+              stage={stageOf(row.original.lifecycleStageGroupId, row.original.status)}
+              status={row.original.status}
+            />
             {row.original.draftOwnerId && (
               <Badge variant="secondary" className="bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300">{t('data-products:status.personalDraft')}</Badge>
             )}
@@ -783,7 +790,10 @@ export default function DataProducts() {
         );
       },
     },
-  ], [handleOpenCreateDialog, handleDeleteProduct, getStatusColor, canWrite, canAdmin, permissionsLoading, navigate, certificationLevels, getDomainIdByName, t]);
+  ], [
+    handleOpenCreateDialog, handleDeleteProduct, stageOf, canWrite, canAdmin, permissionsLoading,
+    navigate, certificationLevels, getDomainIdByName, t,
+  ]);
 
   // --- Button Variant Logic (Moved outside) ---
   // --- Render Logic ---
@@ -920,6 +930,7 @@ export default function DataProducts() {
                       'text/yaml': ['.yaml', '.yml'],
                     }}
                     onFiles={uploadProductFiles}
+                    alert={<ImportDeliveryAlert result={importResult} />}
                     toggles={{
                       createMissingDomains, setCreateMissingDomains,
                       adoptIds, setAdoptIds,

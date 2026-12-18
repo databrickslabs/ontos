@@ -15,7 +15,8 @@
     "criticalIssues": "Critical Issues",
     "requireAttention": "Require attention",
     "lastUpdated": "Last Updated",
-    "today": "Today"
+    "today": "Today",
+    "basedOn": "Based on {{scored}} active policies with a score; {{notYetRun}} not yet run are not counted."
   },
   "form": {
     "name": "Name",
@@ -28,7 +29,11 @@
     "rulePlaceholder": "Enter the compliance rule in Compliance DSL format",
     "failureMessage": "Failure Message",
     "failureMessagePlaceholder": "e.g., Names must use snake_case (lowercase with underscores)",
-    "failureMessageHint": "Human-readable message shown to users when this policy fails. Helps explain what went wrong and how to fix it."
+    "failureMessageHint": "Human-readable message shown to users when this policy fails. Helps explain what went wrong and how to fix it.",
+    "notifyRecipients": "Notification recipients",
+    "insertNotifyRecipient": "Insert a NOTIFY for a recipient",
+    "notifyRecipientsHint": "Inserts NOTIFY recipient:'Name' at the cursor. You can use the recipients your roles allow.",
+    "noNotifyRecipients": "No notification recipients are available to your roles. Admins define them in Settings."
   },
   "categories": {
     "security": "Security",
@@ -198,6 +203,10 @@
       "query_failed": "the query failed",
       "timed_out": "the query was still running at the time limit",
       "budget_exceeded": "the run reached its limit of statements on the SQL warehouse",
+      "table_no_access": "no access to the table",
+      "table_not_found": "the table was not found",
+      "table_read_failed": "the table could not be read",
+      "table_read_limit": "the run reached its limit of table reads",
       "transient": "the SQL warehouse was temporarily unavailable, also after retries",
       "not_found": "the system table was not found (is the system schema enabled?)",
       "not_loaded": "tags are not read for this type of object yet"
@@ -206,10 +215,13 @@
   "runScoreCoverage": {
     "noScore": "No score",
     "coverage": "{{evaluated}} of {{total}} objects evaluated; the others are not in the score.",
-    "hiddenResults": "{{count}} results are on Unity Catalog objects you can't read, so they are not listed."
+    "hiddenResults": "{{count}} results are on objects you can't read, so they are not listed."
   },
   "saveErrors": {
     "rule_trailing_input": "The rule has input that is not valid, starting at line {{line}}, column {{column}} ('{{text}}'). Everything from there on would be ignored, so the rule would check less than it says. Remove it or fix the syntax.",
+    "notify_target_not_allowed": "This policy may not notify '{{target}}'. Admins can notify anyone. Others can notify themselves, the entity's owners and the notification recipients their roles allow.",
+    "notify_recipient_not_allowed": "Your roles may not use the notification recipient '{{recipient}}'",
+    "notify_recipient_not_found": "The notification recipient '{{recipient}}' does not exist",
     "llm_check_criterion_not_literal": "LLM_CHECK takes a text and a criterion written as a string literal, for example LLM_CHECK(t.comment, 'states the grain of the table')."
   },
   "runWarnings": {
@@ -237,8 +249,13 @@
       "tag_entity_without_id": "The entity has no id",
       "notification_manager_unavailable": "Notifications are not available in this run",
       "notify_no_recipients": "{{recipients}} resolved to no recipient",
-      "notify_unknown_recipient": "{{recipient}} is not a known recipient: use an email, group:<name>, an app role or a recipient keyword",
-      "action_failed": "The action failed"
+      "action_failed": "The action failed",
+      "notify_recipient_disabled": "Notification recipient '{{recipient}}' is disabled",
+      "notify_recipient_not_allowed": "The policy's author may not use recipient '{{recipient}}'",
+      "notify_recipient_not_found": "Notification recipient '{{recipient}}' does not exist",
+      "notify_target_not_allowed": "The policy's author may not notify '{{target}}'",
+      "notify_audience_unavailable": "NOTIFY skipped: the permissions of the policy's author couldn't be read in this run",
+      "notify_unknown_recipient": "{{recipient}} is not a known recipient: use an email, group:<name>, an app role or a recipient keyword"
     }
   },
   "llmCheck": {
@@ -260,10 +277,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK is only evaluated in compliance runs, in ASSERT.",
       "llm_check_disabled": "The LLM features are turned off, so LLM_CHECK fails.",
-      "llm_check_no_endpoint": "No serving endpoint is configured, so LLM_CHECK fails.",
+      "llm_check_no_endpoint": "No model service or serving endpoint is configured, so LLM_CHECK fails.",
       "llm_check_budget_exceeded": "Not checked: the run reached its budget of model calls.",
       "llm_check_text_too_long": "Not checked: the text is too long.",
-      "llm_check_call_failed": "The serving endpoint could not be called.",
+      "llm_check_call_failed": "The model could not be called.",
       "llm_check_refused": "The model refused to judge the text.",
       "llm_check_empty_reply": "The model returned no answer.",
       "llm_check_truncated": "The model's reply did not finish.",
@@ -273,7 +290,7 @@
       "rule_evaluation_failed": "The rule could not be evaluated on this entity.",
       "llm_check_text_rejected": "Not checked: the safety check flagged the text (for example, instructions to the model).",
       "llm_check_daily_quota_exceeded": "Not checked: you used your model calls for today.",
-      "llm_check_external_endpoint": "Not checked: LLM_BASE_URL points outside this Databricks workspace, and LLM_CHECK only sends entity text to the workspace's serving endpoints."
+      "llm_check_external_endpoint": "Not checked: LLM_BASE_URL points outside this Databricks workspace, and LLM_CHECK only sends entity text to the workspace's model services or serving endpoints."
     },
     "errors": {
       "sample_entity_not_found": "No entity the rule matches was found. Check the name, or leave it empty to use the first match.",
@@ -289,5 +306,32 @@
     "usage": "LLM_CHECK: {{calls}} model calls, {{cached}} verdicts from the cache.",
     "notEvaluated": "Not evaluated",
     "notEvaluatedCount": "Not evaluated: {{count}} (an LLM_CHECK could not run; not counted as failed or in the score)."
+  },
+  "kinds": {
+    "label": "Policy kind",
+    "general": "General",
+    "maturity": "Maturity",
+    "all": "All",
+    "help": "What the kinds mean",
+    "helpGeneral": "General: data quality, security and governance policies. Runs score them, and they make up the Overall Compliance score.",
+    "helpMaturity": "Maturity: the gates of Maturity Levels. They are checked per entity and never add to the compliance score.",
+    "notScored": "Not scored",
+    "notScoredHint": "Maturity checks feed Maturity Levels, not the compliance score.",
+    "kindLabel": "Kind",
+    "maturityManaged": "Maturity checks are managed by Maturity Levels.",
+    "maturityLevelsLink": "Open Maturity Levels"
+  },
+  "objectTypes": {
+    "data_product": "Data product",
+    "data_contract": "Data contract",
+    "domain": "Domain",
+    "review": "Asset review",
+    "catalog": "Catalog",
+    "schema": "Schema",
+    "function": "Function",
+    "volume": "Volume",
+    "unknown": "Other",
+    "table": "Table",
+    "view": "View"
   }
 }

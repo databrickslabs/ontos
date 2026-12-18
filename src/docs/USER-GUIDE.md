@@ -2336,8 +2336,15 @@ click **Evaluate assets**. The card polls the run while it goes and then shows i
   visible after a restart.
 - **Permission.** Only users with Settings read/write access (admins) can start a run. The
   summary can be read by users with Settings read access.
-- **Scheduling.** A run is started from this card or from the API
-  (`POST /api/maturity-evaluations/assets`). It isn't scheduled yet.
+- **Scheduling.** A run is started from this card, from the API
+  (`POST /api/maturity-evaluations/assets`), or by a workflow with an **Evaluate Asset
+  Maturity** step on a schedule. The default workflow **Nightly Asset Maturity Evaluation**
+  (inactive) runs it every night at 02:00 UTC; set a catalog or schema on its step, change
+  the schedule, and activate it in **Settings → Workflows**. Saving, activating or running
+  such a workflow needs Settings read/write access as well. A scheduled run reads the Unity
+  Catalog tables with the app's identity, not an admin's, and is listed here like any other
+  run (started by `system:scheduler`). See the
+  [Workflow Authoring Guide](workflow-authoring-guide.md#asset-maturity-evaluation).
 
 ---
 
@@ -2559,7 +2566,7 @@ Create a copy of any workflow:
 #### How Workflows Run
 
 1. **Trigger Event**: An entity event matches a workflow's trigger
-2. **Scope Check**: Not applied yet. A workflow's scope (all, project, catalog, domain) is saved, but a workflow fires for every entity that matches its trigger (see [#1118](https://github.com/databrickslabs/ontos/issues/1118))
+2. **Scope Check**: A workflow scoped to domains, projects or catalogs runs only for entities inside one of them. A product or contract is in every domain assigned to it and in its project; an asset is in its domains and in its catalog; a catalog, schema, table or view is in its catalog; a domain or project is in itself. A domain scope covers the domain's whole subtree: a workflow scoped to a domain also runs for the entities of its child domains, at any depth (but one scoped to a child domain doesn't run for the parent's or a sibling's entities). An entity in none of the scope's ids (for example a product with no domain) gets only the workflows scoped to **all**.
 3. **Step Execution**: Steps run in sequence following on_pass/on_fail paths
 4. **Result**: Workflow ends at a Pass or Fail terminal step
 
@@ -2569,7 +2576,6 @@ A workflow whose trigger is **Manual** never fires on its own. To start it, open
 
 #### Known Limits
 
-- **Scope** is saved but not applied yet ([#1118](https://github.com/databrickslabs/ontos/issues/1118)).
 - **Scheduled** workflows run on their Quartz cron (`trigger.schedule`, in `trigger.timezone`, default UTC), each slot at most once across app instances. A slot is claimed before its run starts, so a slot whose instance stops right after the claim is not run again; on shutdown the app waits up to 30 seconds for the runs in progress. See the [Workflow Authoring Guide](/user-docs/workflow-authoring-guide) for the cron rules.
 - **Approval steps**: `timeout_days` is accepted but not enforced: a pending approval never expires ([#1119](https://github.com/databrickslabs/ontos/issues/1119)); an admin can cancel it. With `require_all`, every approver decides and any rejection fails the step.
 
@@ -2644,7 +2650,7 @@ Steps:
 #### Performance Considerations
 
 - Avoid complex workflows on high-frequency triggers (on_update)
-- Use the entity types of the trigger to limit workflow execution to relevant entities (scopes are not applied yet)
+- Use the entity types of the trigger and the workflow's scope to limit workflow execution to relevant entities
 - Disable unnecessary default workflows
 - Monitor workflow execution times in logs
 
@@ -2655,7 +2661,7 @@ Steps:
 1. Check workflow is **Active**
 2. Verify trigger type matches the event
 3. Check entity types include the affected entity
-4. A workflow's scope (project, catalog, domain) is not applied yet, so it cannot be the reason a workflow does not fire
+4. Check the workflow's scope: a workflow scoped to a domain, project or catalog doesn't fire for an entity outside it (for a domain: outside the domain and its child domains), nor for one with no domain (project, catalog)
 
 #### Step Failing Unexpectedly
 
@@ -2908,7 +2914,7 @@ Ontos uses Role-Based Access Control (RBAC) to manage permissions.
 **Purpose**: Security and access control
 
 **Permissions**:
-- Entitlements: Read/Write
+- Access Policies: Admin
 - Compliance (security policies): Read/Write
 - Audit trail: Read Only
 - Asset reviews (security): Read/Write

@@ -87,7 +87,7 @@ describe('LlmCheckTester', () => {
     await user.click(screen.getByRole('button', { name: 'Testar' }));
 
     expect(await screen.findByText(
-      'Nenhum endpoint de serving está configurado, então o LLM_CHECK falha.',
+      'Nenhum model service ou endpoint de serving está configurado, então o LLM_CHECK falha.',
     )).toBeInTheDocument();
   });
 

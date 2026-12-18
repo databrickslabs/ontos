@@ -170,7 +170,9 @@ class TestDataDomainsRoutes:
 
         # Assert
         assert response.status_code == 404
-        assert "not found" in response.json()["detail"].lower()
+        detail = response.json()["detail"]
+        assert detail["code"] == "domain_parent_not_found"
+        assert detail["params"]["parentId"] == sample_domain_data["parent_id"]
 
     def test_create_domain_validation_error(self, client):
         """Test that invalid data returns 422 validation error."""
@@ -262,6 +264,30 @@ class TestDataDomainsRoutes:
     # =================================================================
     # PUT /api/data-domains/{domain_id} - Update Domain
     # =================================================================
+
+    def test_create_domain_refuses_a_value_outside_the_tag_list_with_a_coded_422(self, client, db_session):
+        """A tag value outside possible_values answers 422 with a code, not a 500 (#1494)."""
+        from src.db_models.tags import TagDb
+        from src.repositories.tags_repository import tag_namespace_repo
+
+        namespace = tag_namespace_repo.get_or_create_default_namespace(db_session, user_email="test@example.com")
+        suffix = uuid.uuid4().hex[:8]
+        db_session.add(TagDb(
+            name=f"classification_{suffix}", namespace_id=namespace.id, status="active",
+            possible_values=["public", "confidential"],
+        ))
+        db_session.commit()
+
+        response = client.post("/api/data-domains", json={
+            "name": f"Refused {suffix}",
+            "tags": [{"tag_fqn": f"default/classification_{suffix}", "assigned_value": "secret"}],
+        })
+
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert detail["code"] == "tag_value_not_allowed"
+        assert detail["params"]["value"] == "secret"
+        assert detail["params"]["allowed"] == ["public", "confidential"]
 
     def test_update_domain_success(
         self, client, db_session, sample_domain_data, verify_audit_log
@@ -366,7 +392,73 @@ class TestDataDomainsRoutes:
 
         # Assert
         assert response.status_code == 400
-        assert "circular" in response.json()["detail"].lower()
+        assert response.json()["detail"]["code"] == "domain_parent_cycle"
+
+    def test_update_domain_own_parent_refused(self, client, sample_domain_data):
+        """A domain cannot be its own parent."""
+        domain_id = client.post("/api/data-domains", json=sample_domain_data).json()["id"]
+
+        response = client.put(f"/api/data-domains/{domain_id}", json={"parent_id": domain_id})
+
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "domain_parent_cycle"
+
+    def test_update_domain_deep_descendant_as_parent_refused(self, client):
+        """The whole ancestor chain is checked, not only the direct parent."""
+        ids = []
+        for name in ("Root", "Mid", "Leaf"):
+            body = {"name": name}
+            if ids:
+                body["parent_id"] = ids[-1]
+            ids.append(client.post("/api/data-domains", json=body).json()["id"])
+
+        response = client.put(f"/api/data-domains/{ids[0]}", json={"parent_id": ids[2]})
+
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "domain_parent_cycle"
+
+    @staticmethod
+    def _seed_stored_loop(db_session):
+        """A -> B -> A, written directly as older versions could store it (no check)."""
+        a = seed_domain(db_session, "Loop A")
+        b = seed_domain(db_session, "Loop B", parent=a)
+        a.parent_id = b.id
+        db_session.flush()
+        return a, b
+
+    def test_update_domain_parent_under_stored_loop_is_refused(self, client, db_session):
+        """A parent whose ancestors already loop is refused with a code, not walked forever."""
+        a, _ = self._seed_stored_loop(db_session)
+        other = seed_domain(db_session, "Outside")
+
+        response = client.put(f"/api/data-domains/{other.id}", json={"parent_id": a.id})
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["code"] == "domain_hierarchy_cycle"
+        assert detail["params"]["parentId"] == a.id
+
+    def test_update_domain_under_stored_loop_keeps_unchanged_parent(self, client, db_session):
+        """Editing a domain whose parent is in a stored loop still works if the parent stays."""
+        a, _ = self._seed_stored_loop(db_session)
+        child = seed_domain(db_session, "Child", parent=a)
+
+        response = client.put(
+            f"/api/data-domains/{child.id}", json={"name": "Child 2", "parent_id": a.id}
+        )
+
+        assert response.status_code == 200
+        assert response.json()["name"] == "Child 2"
+
+    def test_update_domain_with_nonexistent_parent_is_404(self, client, sample_domain_data):
+        domain_id = client.post("/api/data-domains", json=sample_domain_data).json()["id"]
+
+        response = client.put(
+            f"/api/data-domains/{domain_id}", json={"parent_id": str(uuid.uuid4())}
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"]["code"] == "domain_parent_not_found"
 
     def test_update_domain_requires_write_permission(
         self, client, mock_test_user, sample_domain_data

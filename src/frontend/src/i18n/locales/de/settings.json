@@ -28,9 +28,7 @@
     "searchGraph": "Graph durchsuchen",
     "assetTypes": "Asset-Typen",
     "tags": "Tags",
-    "entitlements": "Berechtigungen",
     "securityFeatures": "Sicherheitsfunktionen",
-    "entitlementsSync": "Berechtigungssynchronisierung",
     "general": "Allgemein",
     "uiCustomization": "UI-Anpassung",
     "connectors": "Konnektoren",
@@ -114,7 +112,8 @@
     "dataProductTypes": "Datenprodukttypen",
     "certificationLevels": "Zertifizierungsstufen",
     "maturityLevels": "Reifegradstufen",
-    "complianceTemplates": "Compliance-Vorlagen"
+    "complianceTemplates": "Compliance-Vorlagen",
+    "notificationRecipients": "Benachrichtigungsempfänger"
   },
   "accessDenied": {
     "title": "Zugriff verweigert",
@@ -184,9 +183,11 @@
         "label": "KI-Funktionen aktivieren"
       },
       "endpoint": {
-        "label": "LLM-Endpunkt",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Name des Databricks-Serving-Endpunkts für das LLM."
+        "label": "LLM-Model-Service",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Unity-Gateway-Model-Service mit dreiteiligem Namen (z. B. system.ai.claude-sonnet-4-5). Die App benötigt EXECUTE darauf.",
+        "legacy": "Dies ist ein veralteter Serving-Endpunkt; veraltete Pay-per-Token-Endpunkte erreichen ihr Lebensende. Verwenden Sie stattdessen einen Unity-Gateway-Model-Service (catalog.schema.service).",
+        "legacyWithSuggestion": "Dies ist ein veralteter Serving-Endpunkt; veraltete Pay-per-Token-Endpunkte erreichen ihr Lebensende. Verwenden Sie stattdessen den Model Service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "System-Prompt",
@@ -254,6 +255,8 @@
       "newFile": "Neue Datei",
       "noChanges": "Keine ausstehenden Änderungen",
       "noDiff": "Kein Diff verfügbar",
+      "orphaned": "Verwaist",
+      "orphanedHint": "Zu dieser Datei gibt es keinen Datensatz mehr: Alles synchronisieren hat sie gelöscht",
       "title": "Ausstehende Änderungen"
     },
     "errorTitle": "Fehler",
@@ -263,6 +266,10 @@
       "cloneSuccess": "Repository erfolgreich geklont",
       "pullError": "Änderungen konnten nicht abgerufen werden",
       "pullSuccess": "Repository aktualisiert",
+      "syncSuccess": "Synchronisierung abgeschlossen",
+      "syncPartial": "Synchronisierung mit Fehlern abgeschlossen",
+      "syncSummary": "{{written}} geschrieben, {{unchanged}} unverändert, {{deleted}} verwaiste gelöscht, {{errors}} fehlgeschlagen",
+      "syncError": "Synchronisierung fehlgeschlagen",
       "pushError": "Änderungen konnten nicht übertragen werden",
       "pushSuccess": "Änderungen erfolgreich übertragen",
       "saveError": "Git-Einstellungen konnten nicht gespeichert werden",
@@ -271,6 +278,18 @@
     },
     "pendingChanges": "Ausstehende Änderungen",
     "pullButton": "Pull",
+    "syncAllButton": "Alles synchronisieren",
+    "syncAllHint": "Alle Governance-Datensätze in die Arbeitskopie schreiben und verwaiste Dateien löschen",
+    "syncItems": {
+      "git_sync_read_failed": "Die {{entity_type}}-Datensätze konnten nicht gelesen werden; ihre Dateien in {{file}}/ bleiben unverändert.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} konnte nicht in YAML umgewandelt werden; die Datei in {{file}}/ bleibt unverändert.",
+      "delivery_git_filename_taken": "{{file}} ist durch einen anderen Datensatz oder eine Datei belegt, die die App nicht geschrieben hat; {{entity_type}} {{entity_id}} wurde nicht geschrieben.",
+      "delivery_git_write_failed": "{{file}} konnte nicht geschrieben werden ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Die verwaiste Datei {{file}} konnte nicht gelöscht werden.",
+      "git_sync_unknown_files_left": "{{count}} Datei(en) ohne Datensatz wurden nicht von der App geschrieben und bleiben unverändert: {{files}}",
+      "git_sync_no_records_files_kept": "Es wurden keine {{entity_type}}-Datensätze gefunden; ihre Dateien bleiben unverändert.",
+      "more": "…und {{count}} weitere"
+    },
     "pushButton": "Push",
     "repoStatus": "Repository-Status",
     "saveButton": "Einstellungen speichern",
@@ -288,7 +307,14 @@
     "volumeSyncWarningTitle": "Export nicht in das Volume geschrieben",
     "errors": {
       "git_volume_invalid": "Die Volume-Einstellung „{{value}}“ bezeichnet kein Unity-Catalog-Volume. Verwenden Sie /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> oder einen Volume-Namen mit Katalog und Schema aus den allgemeinen Einstellungen.",
-      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME).",
+      "git_sync_in_progress": "Eine Synchronisierung läuft bereits. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es erneut.",
+      "git_sync_unavailable": "Klonen Sie das Git-Repository vor dem Synchronisieren.",
+      "git_push_conflict": "Der Remote-Branch {{branch}} enthält Änderungen, die mit den lokalen Änderungen an {{files}} in Konflikt stehen. Es wurde nichts gepusht, die Änderungen sind weiterhin ausstehend. Lösen Sie den Konflikt im Remote-Repository und pushen Sie erneut.",
+      "git_push_rejected": "Das Remote-Repository hat den Push nach {{branch}} abgelehnt. Die Änderungen sind weiterhin ausstehend; prüfen Sie, ob der Branch Pushes der App annimmt.",
+      "git_leftover_rebase_conflict": "Änderungen, die während eines unterbrochenen Rebase in die Arbeitskopie geschrieben wurden, stehen in {{files}} im Konflikt mit {{branch}}. Es wurde nichts gepusht; die Änderungen bleiben in der Arbeitskopie und im Stash-Commit {{snapshot}} erhalten. Lösen Sie den Konflikt in der Arbeitskopie und pushen Sie dann erneut.",
+      "git_clone_leftover_rebase_kept": "Eine Änderung aus einem unterbrochenen Rebase ist in der Git-Arbeitskopie unter {{ref}} aufbewahrt. Lösen Sie sie zuerst im Repository auf (und pushen Sie dann) oder verwerfen Sie sie: Ein neuer Klon würde sie löschen.",
+      "git_sync_failed": "Alles synchronisieren ist fehlgeschlagen. Es wurde nichts committet; prüfen Sie die App-Logs und versuchen Sie es erneut."
     },
     "removeTokenButton": "Gespeichertes Token entfernen"
   },
@@ -425,10 +451,12 @@
         "title": "Startseiten-Bereiche",
         "description": "Wählen Sie, welche Bereiche auf der Startseite für Benutzer mit dieser Rolle angezeigt werden.",
         "labels": {
-          "JOURNEY": "Journey-Startseite"
+          "JOURNEY": "Journey-Startseite",
+          "MARKETPLACE": "Marktplatz-Startseite"
         },
         "descriptions": {
-          "JOURNEY": "Ersetzt die vollständige Startseite durch Finden, Verstehen, Vertrauen, Veröffentlichen und Pflegen. Es lässt sich nicht mit anderen Bereichen kombinieren."
+          "JOURNEY": "Ersetzt die vollständige Startseite durch Finden, Verstehen, Vertrauen, Veröffentlichen und Pflegen. Es lässt sich nicht mit anderen Bereichen kombinieren.",
+          "MARKETPLACE": "Ersetzt die vollständige Startseite durch den Marktplatz. Lässt sich nicht mit anderen Bereichen kombinieren."
         }
       },
       "approvalPrivileges": {
@@ -580,6 +608,62 @@
       "submitFailed": "Rollenzugriffsanfrage konnte nicht übermittelt werden",
       "sending": "Anfrage wird gesendet...",
       "send": "Anfrage senden"
+    }
+  },
+  "navigationPresets": {
+    "title": "Navigationsvorlagen",
+    "help": "Legt die Menüs und die Startseite der Standardrollen in einem Schritt fest. Eine Vorlage ändert nur, was die Menüs und die Startseite zeigen, nie die Zugriffsstufen. Rollen werden über ihren Namen zugeordnet und bleiben danach einzeln bearbeitbar.",
+    "loadFailed": "Die Navigationsvorlagen konnten nicht geladen werden.",
+    "presets": {
+      "essentials": {
+        "name": "Grundausstattung",
+        "description": "Startseite mit Journey und ein kurzes Menü: Katalog, Assets und Konzepte, dazu Reviews und Compliance für Stewards und Governance."
+      },
+      "data-consumer": {
+        "name": "Datenkonsument",
+        "description": "Marktplatz-Startseite für Datenkonsumenten, mit Marktplatz und Meine Produkte im Menü."
+      }
+    },
+    "preview": {
+      "role": "Rolle",
+      "menu": "Menü nach dem Anwenden",
+      "home": "Startseite",
+      "status": "Status",
+      "menuEmpty": "Keine Menüeinträge",
+      "homeUnchanged": "Unverändert",
+      "noAccess": "Nicht angezeigt: Die Rolle hat keinen Zugriff auf {{features}}."
+    },
+    "status": {
+      "changes": "Ändert",
+      "noChange": "Keine Änderung",
+      "notFound": "Rolle nicht gefunden"
+    },
+    "actions": {
+      "apply": "Vorlage anwenden",
+      "undo": "Letzte Vorlage rückgängig machen"
+    },
+    "nothingToApply": "Alle Rollen entsprechen bereits dieser Vorlage.",
+    "lastApplied": "Zuletzt angewendet: {{preset}} von {{user}}, {{date}}",
+    "unknownUser": "unbekannter Benutzer",
+    "confirm": {
+      "applyTitle": "Vorlage {{preset}} anwenden?",
+      "applyDescription_one": "Das ändert das Menü und die Startseite von {{count}} Rolle. Die Zugriffsstufen bleiben gleich, und Sie können es danach rückgängig machen.",
+      "applyDescription_other": "Das ändert die Menüs und Startseiten von {{count}} Rollen. Die Zugriffsstufen bleiben gleich, und Sie können es danach rückgängig machen.",
+      "undoTitle": "Letzte Vorlage rückgängig machen?",
+      "undoDescription_one": "Das stellt das Menü und die Startseite wieder her, die {{preset}} bei {{count}} Rolle geändert hat.",
+      "undoDescription_other": "Das stellt die Menüs und Startseiten wieder her, die {{preset}} bei {{count}} Rollen geändert hat."
+    },
+    "applied": "Vorlage {{preset}} angewendet",
+    "nothingChanged": "Nichts zu ändern",
+    "appliedSummary": "Geändert: {{changed}}, unverändert: {{unchanged}}, nicht gefunden: {{missing}}.",
+    "applyFailed": "Die Vorlage konnte nicht angewendet werden",
+    "undone": "Vorlage {{preset}} rückgängig gemacht",
+    "undoneSummary": "Wiederhergestellt: {{restored}}, nicht gefunden: {{missing}}.",
+    "undoFailed": "Die Vorlage konnte nicht rückgängig gemacht werden",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "Es gibt keine Vorlagenanwendung zum Rückgängigmachen.",
+      "navigation_preset_unknown": "Diese Vorlage existiert nicht.",
+      "generic": "Die Anfrage ist fehlgeschlagen. Versuchen Sie es erneut."
     }
   },
   "mcpTokens": {
@@ -899,7 +983,23 @@
     "saveSuccess": "Workflow-Konfiguration erfolgreich gespeichert",
     "selectOption": "Option auswählen",
     "noParameters": "Keine konfigurierbaren Parameter für diesen Workflow.",
-    "saveButton": "Konfiguration speichern"
+    "saveButton": "Konfiguration speichern",
+    "noTeam": "Kein Team",
+    "teamsUnavailable": "Teams konnten nicht geladen werden",
+    "unknownTeam": "Unbekanntes Team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Das Team {{teamId}} existiert nicht. Wählen Sie ein vorhandenes Team oder kein Team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Gespeichert, aber der installierte Job konnte nicht aktualisiert werden und übergibt {{arguments}} daher noch nicht. Installieren Sie den Job neu."
+    },
+    "errorCodes": {
+      "jobs_config_stale": "Jemand anderes hat diese Konfiguration gespeichert, nachdem Sie sie geöffnet haben. Ihre Änderungen wurden daher nicht gespeichert. Schließen Sie den Dialog und öffnen Sie ihn erneut, um die aktuelle Version zu laden, und nehmen Sie Ihre Änderungen dann erneut vor.",
+      "jobs_config_push_failed": "Der installierte Job konnte nicht mit dieser Konfiguration aktualisiert werden, daher wurde das Speichern rückgängig gemacht. Versuchen Sie es erneut.",
+      "jobs_schedule_cron_invalid": "Der Zeitplan ist kein gültiger Quartz-Cron-Ausdruck. Verwenden Sie 6 oder 7 Felder, zum Beispiel \"0 30 2 * * ?\". Es wurde nichts gespeichert.",
+      "jobs_schedule_cron_too_frequent": "Der Zeitplan läuft häufiger als einmal pro Stunde. Das Mindestintervall beträgt 1 Stunde. Es wurde nichts gespeichert.",
+      "jobs_run_as_unavailable": "Der installierte Job konnte nicht aktualisiert werden, weil der Service Principal der App nicht konfiguriert ist (DATABRICKS_CLIENT_ID). Das Speichern wurde rückgängig gemacht."
+    }
   },
   "tags": {
     "enable": "Aktivieren",
@@ -1171,6 +1271,13 @@
       "dataAssetReview": "Asset-Überprüfungen",
       "tag": "Tags",
       "dataDomain": "Datendomänen"
+    },
+    "engine": {
+      "title": "Suchmaschine",
+      "backend": "Backend (angefordert / aktiv)",
+      "engine": "Engine (angefordert / aktiv)",
+      "reason": "Grund für den Fallback",
+      "lastProbe": "Letzte Prüfung"
     }
   },
   "ontologyLibrary": {
@@ -1217,6 +1324,55 @@
       "warningTitle": "Warnung",
       "importErrorTitle": "Importfehler",
       "importErrorDescription": "Ontologie konnte nicht importiert werden"
+    }
+  },
+  "deliveryOutbox": {
+    "title": "Noch nicht zugestellte Änderungen",
+    "description": "In Ontos gespeicherte Änderungen, die ein Zustellmodus noch nicht zugestellt hat. Eine fehlgeschlagene Zustellung wird automatisch wiederholt, bis zu {{max}} Versuche.",
+    "empty": "Alle Änderungen wurden zugestellt.",
+    "loadError": "Die noch nicht zugestellten Änderungen konnten nicht geladen werden.",
+    "refresh": "Aktualisieren",
+    "deletedEntity": "(existiert nicht mehr)",
+    "deliverAgain": "Erneut zustellen",
+    "noRetry": "Keine weiteren automatischen Versuche",
+    "attempts": "{{attempts}} von {{max}}",
+    "columns": {
+      "entity": "Entität",
+      "change": "Änderung",
+      "mode": "Modus",
+      "status": "Status",
+      "reason": "Grund",
+      "attempts": "Versuche",
+      "nextAttempt": "Nächster Versuch"
+    },
+    "status": {
+      "pending": "Ausstehend",
+      "failed": "Fehlgeschlagen",
+      "delivered": "Zugestellt"
+    },
+    "mode": {
+      "direct": "Direkt",
+      "indirect": "Indirekt",
+      "manual": "Manuell"
+    },
+    "change": {
+      "product_create": "Datenprodukt erstellt",
+      "product_update": "Datenprodukt aktualisiert"
+    },
+    "result": {
+      "delivered": "Zugestellt.",
+      "skipped": "Nichts zuzustellen: Kein aktiver Modus gilt dafür.",
+      "pending": "In der Warteschlange: wird in Kürze zugestellt.",
+      "failed": "Immer noch nicht zugestellt: {{reason}}",
+      "refused": "Konnte nicht erneut zugestellt werden."
+    },
+    "reason": {
+      "delivery_git_unavailable": "Das Git-Repository ist nicht verfügbar. Prüfen Sie Einstellungen > Git.",
+      "delivery_git_write_failed": "Die Datei konnte nicht in das Git-Repository geschrieben werden.",
+      "delivery_entity_not_found": "Die Entität existiert nicht mehr.",
+      "delivery_entity_type_unsupported": "Diese Art von Entität kann nicht erneut zugestellt werden.",
+      "delivery_no_active_mode": "Kein Zustellmodus ist aktiv.",
+      "delivery_failed": "Die Zustellung ist fehlgeschlagen. Details stehen in den Serverprotokollen."
     }
   },
   "delivery": {
@@ -1303,6 +1459,25 @@
       "data_product_type_default_inactive": "„{{key}}“ kann nicht gleichzeitig Standard und inaktiv sein. Legen Sie zuerst einen anderen Typ als Standard fest."
     }
   },
+  "delivery": {
+    "description": "Konfigurieren Sie, wie Governance-Änderungen an externe Systeme weitergegeben werden. Mehrere Modi können gleichzeitig aktiv sein.",
+    "direct": {
+      "description": "Änderungen direkt über das SDK auf Unity Catalog anwenden (GRANTs, Tag-Zuweisungen).",
+      "dryRun": "Testlauf-Modus (Änderungen protokollieren, ohne sie anzuwenden)",
+      "label": "Direkter Modus"
+    },
+    "indirect": {
+      "description": "Änderungen als YAML-Dateien in einem Git-Repository für die CI/CD-Integration speichern.",
+      "gitInfo": "Konfigurieren Sie das Git-Repository im Git-Tab. Änderungen werden in das konfigurierte UC-Volume unter /git-export/ exportiert.",
+      "label": "Indirekter Modus"
+    },
+    "manual": {
+      "description": "Benachrichtigungen für Administratoren erstellen, um Änderungen in externen Systemen manuell anzuwenden.",
+      "label": "Manueller Modus"
+    },
+    "saveButton": "Zustellungseinstellungen erfolgreich gespeichert",
+    "title": "Zustellungsmodi"
+  },
   "certificationLevels": {
     "title": "Zertifizierungsstufen",
     "description": "Definieren Sie die Zertifizierungsstufen, die für Datenprodukte, Verträge und Assets verfügbar sind.",
@@ -1366,6 +1541,7 @@
       "maturity_bulk_skipped_not_stored": "Nicht gespeichert: Die Tabelle konnte nicht gelesen werden",
       "maturity_bulk_evaluation_failed": "Bewertung fehlgeschlagen (siehe Server-Log)",
       "maturity_bulk_run_failed": "Der Lauf wurde gestoppt (siehe Server-Log)",
+      "maturity_bulk_authentication_failed": "Gestoppt: Unity Catalog hat das Token abgelehnt (evtl. abgelaufen); erneut ausführen",
       "maturity_bulk_run_in_progress": "Eine Massenbewertung läuft bereits.",
       "maturity_bulk_scope_invalid": "Der Umfang ist ungültig."
     }
@@ -1541,6 +1717,58 @@
       "saveError": "Speichern fehlgeschlagen",
       "clearTitleError": "Titel konnte nicht gelöscht werden",
       "clearError": "Löschen fehlgeschlagen"
+    },
+    "system": {
+      "title": "Systemontologien",
+      "description": "Ontologien, die mit Ontos ausgeliefert werden. Schalten Sie eine aus, um ihre Konzepte aus dem Konzept-Browser, der Suche und dem Term-Mapping herauszunehmen.",
+      "required": "Erforderlich",
+      "requiredTooltip": "Ontos benötigt diese Ontologie (die Asset-Typen sind darin definiert), daher kann sie nicht ausgeschaltet werden.",
+      "toggleLabel": "{{name}} aktivieren"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (Gruppe)",
+    "description": "Benannte Empfänger für die NOTIFY-Aktion von Compliance-Richtlinien. Eine Richtlinie nennt sie als recipient:'Name'. Nur Mitglieder der erlaubten Rollen können einen Empfänger in ihren Richtlinien verwenden; Admins können das immer.",
+    "add": "Empfänger hinzufügen",
+    "edit": "Empfänger bearbeiten",
+    "delete": "Löschen",
+    "deleteConfirm": "Empfänger '{{name}}' löschen? Richtlinien, die ihn nennen, schlagen bei ihrer NOTIFY-Aktion fehl.",
+    "dialogDescription": "Benutzer, Gruppen und Rollen, die die Benachrichtigung erhalten, und die Rollen, die diesen Empfänger in ihren Richtlinien nennen dürfen.",
+    "empty": "Noch keine Empfänger.",
+    "noAllowedRoles": "Nur Admins",
+    "saved": "Empfänger gespeichert",
+    "deleted": "Empfänger gelöscht",
+    "saveFailed": "Empfänger konnte nicht gespeichert werden",
+    "columns": {
+      "name": "Name",
+      "targets": "Benachrichtigt",
+      "allowedRoles": "Verwendbar für",
+      "status": "Status"
+    },
+    "status": {
+      "active": "Aktiv",
+      "disabled": "Deaktiviert"
+    },
+    "fields": {
+      "name": "Name",
+      "nameHint": "Wird in Regeln als recipient:'Name' verwendet. Keine Kommas oder Anführungszeichen.",
+      "namePlaceholder": "z. B. Data Stewards",
+      "description": "Beschreibung",
+      "principals": "Benutzer und Gruppen",
+      "principalsPlaceholder": "Benutzer oder Gruppen hinzufügen",
+      "roleTargets": "Anzuweisende App-Rollen",
+      "allowedRoles": "Rollen, die ihn verwenden dürfen",
+      "allowedRolesHint": "Mitglieder dieser Rollen dürfen diesen Empfänger in ihren Compliance-Richtlinien nennen. Admins dürfen das immer.",
+      "active": "Aktiv",
+      "activeHint": "Ein deaktivierter Empfänger lässt die NOTIFY-Aktionen, die ihn nennen, mit einer Begründung fehlschlagen."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Ein Empfänger mit diesem Namen existiert bereits",
+      "notification_recipient_name_invalid": "Der Name darf nicht leer sein und keine Kommas, Anführungszeichen oder Steuerzeichen enthalten",
+      "notification_recipient_target_invalid": "'{{target}}' kann kein Ziel sein: Ziele sind E-Mails, Gruppen, Rollen oder die Besitzer der Entität",
+      "notification_recipient_role_unknown": "App-Rolle '{{role}}' existiert nicht",
+      "notification_recipient_in_use": "'{{recipient}}' wird von Compliance-Richtlinien genannt ({{policyNames}}), daher kann er nicht gelöscht werden. Ändern Sie zuerst diese Richtlinien.",
+      "notification_recipient_rename_failed": "Die Richtlinie '{{policy}}' nennt diesen Empfänger, kann aber nicht auf den neuen Namen umgestellt werden. Korrigieren oder ändern Sie zuerst diese Richtlinie."
     }
   },
   "complianceTemplates": {

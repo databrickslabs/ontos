@@ -1,12 +1,15 @@
 import uuid
-from typing import Any, Callable, List, Optional, Dict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Iterator, List, Optional, Dict
 import json
 
 from sqlalchemy.orm import Session # Import Session for type hinting
 from pydantic import ValidationError # Import for error handling
 
+from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
-from src.common.workflow_approvals import has_decided
+from src.common.workflow_approvals import decided_for, is_handled
 from src.models.notifications import Notification, NotificationType # Import the enum too
 # Import SettingsManager for role lookups
 from typing import TYPE_CHECKING
@@ -51,6 +54,12 @@ def principal_identity(recipient: str) -> str:
     if value.startswith(USER_PRINCIPAL_PREFIX):
         value = value[len(USER_PRINCIPAL_PREFIX):].strip()
     return value.lower()
+
+
+# The app roles read in the current ``NotificationsManager.roles_read_once`` block,
+# by manager (None: outside a block, the roles are read for each check)
+_ROLES_READ_ONCE: ContextVar[Optional[Dict[int, tuple]]] = ContextVar(
+    'notification_roles_read_once', default=None)
 
 
 class _RecipientMembership:
@@ -150,6 +159,25 @@ class _RecipientMembership:
         # A bare group name (stored before the designer sent ``group:``)
         return bool(not recipient_role_id and self.in_group(recipient))
 
+
+class NotificationNotDeletableError(CodedValueError):
+    """Raised when a notification is marked ``can_delete=False``.
+
+    Actionable notifications (approval requests, access grants, contract
+    deploy requests, role access requests) are created with
+    ``can_delete=False`` to mean "you must respond to this, you cannot
+    dismiss it". Only an admin may override.
+    """
+
+    code = 'notification_not_deletable'
+
+
+class NotificationAccessDeniedError(CodedValueError):
+    """Raised when a user acts on a notification that is not addressed to them."""
+
+    code = 'notification_access_denied'
+
+
 class NotificationsManager:
     def __init__(self, settings_manager: 'SettingsManager'):
         """Initialize the notification manager.
@@ -160,6 +188,15 @@ class NotificationsManager:
         # self.notifications: List[Notification] = [] # REMOVE In-memory list
         self._repo = notification_repo # Use the repository instance
         self._settings_manager = settings_manager # Store the manager
+
+    def find_notification(self, db: Session, notification_id: str) -> Optional[Notification]:
+        """A single notification by ID, or None when there is none.
+
+        Unlike ``get_notification_by_id``, a database error raises: a caller that
+        decides access on the result must not take a failed read for a missing row.
+        """
+        db_obj = self._repo.get(db=db, id=notification_id)
+        return Notification.model_validate(db_obj) if db_obj else None
 
     def get_notification_by_id(self, db: Session, notification_id: str) -> Optional[Notification]:
         """Get a single notification by ID."""
@@ -172,11 +209,17 @@ class NotificationsManager:
             logger.error(f"Error getting notification {notification_id}: {e}", exc_info=True)
             return None
 
-    def get_notifications(self, db: Session, user_info: Optional[UserInfo] = None) -> List[Notification]:
+    def get_notifications(
+        self, db: Session, user_info: Optional[UserInfo] = None, *, ontos_admin: bool = False,
+    ) -> List[Notification]:
         """Get the notifications addressed to the user, newest first.
 
         The repository selects the user's rows in SQL: every pending actionable one, and the
         newest BELL_HISTORY_LIMIT of the rest. The row-by-row check below is the final word (#1526).
+
+        ``ontos_admin`` (the caller holds a role flagged ``is_admin``, decided by the route with
+        the check DELETE uses) makes every listed notification deletable, so the bell offers
+        exactly the deletes the API accepts (#675).
         """
         membership = self._membership(user_info, "notification filtering") if user_info else None
         all_notifications_db = self._repo.get_addressed_to(
@@ -184,6 +227,8 @@ class NotificationsManager:
             keys=membership.recipient_keys() if membership else None,
             history_limit=BELL_HISTORY_LIMIT,
         )
+        # The paused steps, read only when a handled approval needs them (see decided_for)
+        waiting: Optional[Dict[str, str]] = None
         
         # Convert DB models to Pydantic models (handling potential errors)
         all_notifications_api: List[Notification] = []
@@ -206,15 +251,21 @@ class NotificationsManager:
                 n.recipient_role_name = target_role.name
             # Broadcast: no recipient and no known role
             broadcast = not n.recipient and membership.role_of(None, n.recipient_role_id) is None
-            # A role or group approval shared with others: not this user's once they
-            # decided its step through another target (one decision per person, #1552)
-            if n.action_type == 'workflow_approval' and has_decided(n, user_info):
+            if not (broadcast or membership.is_recipient(n.recipient, n.recipient_role_id)):
                 continue
-            if broadcast or membership.is_recipient(n.recipient, n.recipient_role_id):
-                # Admins can delete any notification they can see
-                if membership.is_admin:
-                    n.can_delete = True
-                filtered_notifications.append(n)
+            # A role or group approval shared with others: not this user's once they
+            # decided its step through another target (one decision per person, #1552).
+            # A decided approval leaves the bell once its step is decided (#1733, #1784);
+            # a shared row of a step still waiting for other approvers stays open for them
+            if n.action_type == 'workflow_approval':
+                if waiting is None and is_handled(n):
+                    waiting = self._repo.paused_steps(db)
+                if decided_for(n, user_info, waiting):
+                    continue
+            # Ontos admins can delete any notification they can see
+            if ontos_admin:
+                n.can_delete = True
+            filtered_notifications.append(n)
 
         # Newest first, id breaking a tie, as the repository orders each part
         filtered_notifications.sort(key=lambda x: (x.created_at, x.id), reverse=True)
@@ -223,7 +274,7 @@ class NotificationsManager:
 
     def can_user_access_notification(
         self, db: Session, notification: Notification, user_info: UserInfo,
-        *, strict: bool = False,
+        *, strict: bool = False, admin_fallback: bool = True,
     ) -> bool:
         """Check if a user can access/modify a specific notification.
         
@@ -240,6 +291,9 @@ class NotificationsManager:
                 business role, or a deleted role) only the user the
                 notification names, not the admins. The default (the bell)
                 treats an unresolvable role as a broadcast.
+            admin_fallback: Members of the role named Admin access any notification
+                (the default). The delete route turns it off and decides admins itself,
+                by the Ontos admin check (a role flagged ``is_admin``).
             
         Returns:
             True if user can access the notification, False otherwise
@@ -247,6 +301,27 @@ class NotificationsManager:
         if not user_info:
             return False
         membership = self._membership(user_info, "notification access check")
+        return self._membership_allows(membership, notification, strict, admin_fallback)
+
+    def accessible_notifications(
+        self, db: Session, notifications: List[Notification], user_info: Optional[UserInfo],
+        *, strict: bool = False, admin_fallback: bool = True,
+    ) -> List[Notification]:
+        """The ``notifications`` the user can access (``can_user_access_notification``),
+        with the user's roles loaded once for the whole list."""
+        if not user_info:
+            return []
+        membership = self._membership(user_info, "notification access check")
+        return [
+            n for n in notifications
+            if self._membership_allows(membership, n, strict, admin_fallback)
+        ]
+
+    @staticmethod
+    def _membership_allows(
+        membership: _RecipientMembership, notification: Notification, strict: bool, admin_fallback: bool,
+    ) -> bool:
+        """``can_user_access_notification`` for a membership already loaded."""
         if strict and not membership.roles_loaded:
             return False
         recipient = notification.recipient
@@ -262,12 +337,42 @@ class NotificationsManager:
         if membership.is_recipient(recipient, role_id):
             return True
         # Admins can access any notification
-        return membership.is_admin
+        return admin_fallback and membership.is_admin
+
+    @contextmanager
+    def roles_read_once(self) -> Iterator[None]:
+        """Within the block, the access and recipient checks read the app roles once.
+
+        A request that checks many notifications (the approvals queue, one approval
+        decision) reads the roles once instead of once per check (#1341). The roles
+        read are kept only for the block; a failed read is not kept (the next check
+        tries again, as without the block). Nested blocks share the outer one.
+        """
+        if _ROLES_READ_ONCE.get() is not None:
+            yield
+            return
+        token = _ROLES_READ_ONCE.set({})
+        try:
+            yield
+        finally:
+            _ROLES_READ_ONCE.reset(token)
+
+    def _app_roles(self) -> list:
+        """The app roles; once per ``roles_read_once`` block. Raises when they can't be read."""
+        scope = _ROLES_READ_ONCE.get()
+        entry = scope.get(id(self)) if scope is not None else None
+        # The manager is kept with its roles, so its id can't go to another one
+        if entry is not None and entry[0] is self:
+            return entry[1]
+        roles = list(self._settings_manager.list_app_roles())
+        if scope is not None:
+            scope[id(self)] = (self, roles)
+        return roles
 
     def _membership(self, user_info: UserInfo, purpose: str) -> _RecipientMembership:
         """The user's recipient membership, with the roles loaded once."""
         try:
-            roles = list(self._settings_manager.list_app_roles())
+            roles = self._app_roles()
         except Exception:
             logger.error("Failed to retrieve roles for %s", purpose, exc_info=True)
             return _RecipientMembership(user_info, [], roles_loaded=False)
@@ -344,11 +449,57 @@ class NotificationsManager:
              logger.error(f"Error creating notification in DB: {e}", exc_info=True)
              raise # Re-raise to be handled by the caller/route
 
-    def delete_notification(self, db: Session, notification_id: str) -> bool:
-        """Delete a notification by ID using the repository."""
+    def delete_notification(
+        self,
+        db: Session,
+        notification_id: str,
+        *,
+        is_admin: bool = False,
+    ) -> bool:
+        """Delete a notification by ID using the repository.
+
+        Enforces ``can_delete`` server-side. The flag was previously honoured
+        by the frontend alone, so a direct API call could dismiss a
+        notification that exists specifically to force a response.
+
+        Admins may override, matching ``get_notifications``, which reports
+        ``can_delete=True`` on every notification an admin can see. Without the
+        override an admin's UI would offer a delete button that always fails,
+        and orphaned notifications from dead workflows would be undeletable.
+
+        Args:
+            db: Database session
+            notification_id: ID of the notification to delete
+            is_admin: Whether the caller is an Ontos admin (decided by the route)
+
+        Returns:
+            True if the notification was deleted
+
+        Raises:
+            NotificationNotFoundError: No notification with that ID
+            NotificationNotDeletableError: ``can_delete`` is False and the
+                caller is not an admin
+        """
         try:
-             deleted_obj = self._repo.remove(db=db, id=notification_id)
-             return deleted_obj is not None
+            db_obj = self._repo.get(db=db, id=notification_id)
+            if not db_obj:
+                raise NotificationNotFoundError(f"Notification {notification_id} not found")
+
+            if not db_obj.can_delete and not is_admin:
+                raise NotificationNotDeletableError(
+                    "This notification requires a response and cannot be dismissed.",
+                    notification_id=notification_id,
+                )
+
+            if not db_obj.can_delete:
+                logger.info(
+                    f"Admin override: deleting non-deletable notification {notification_id}"
+                )
+
+            deleted_obj = self._repo.remove(db=db, id=notification_id)
+            return deleted_obj is not None
+        except (NotificationNotFoundError, NotificationNotDeletableError):
+            raise
         except Exception as e:
              logger.error(f"Error deleting notification {notification_id}: {e}", exc_info=True)
              raise
@@ -580,6 +731,7 @@ class NotificationsManager:
                 'product_update': "Update Data Product",
                 'dataset_update': "Update Dataset",
                 'role_update': "Update Role Permissions",
+                'policy_release': "Apply Access Policy Release",
             }
             title = title_map.get(change_type, f"Action Required: {change_type}")
             
@@ -595,6 +747,13 @@ class NotificationsManager:
                 principal = data.get('principal', 'Unknown')
                 target = data.get('target', entity_id)
                 description_parts.append(f"Revoke access from {principal} on {target}")
+            elif change_type == 'policy_release':
+                if data.get('summary'):
+                    description_parts.append(data['summary'])
+                statements = data.get('sql') or []
+                if statements:
+                    description_parts.append("Run in a SQL warehouse, then mark the release as applied in Ontos:")
+                    description_parts.extend(statements)
             else:
                 description_parts.append(f"Change type: {change_type}")
             
@@ -622,13 +781,14 @@ class NotificationsManager:
                 can_delete=True,
             )
             
-            created = self._repo.create(db=db, obj_in=notification)
-            db.commit()
+            # Savepoint + flush: the caller (DeliveryService) owns the transaction, so a
+            # failure here must not commit or roll back the caller's pending work.
+            with db.begin_nested():
+                created = self._repo.create(db=db, obj_in=notification)
             return Notification.model_validate(created)
             
         except Exception as e:
             logger.error(f"Error creating delivery notification: {e}", exc_info=True)
-            db.rollback()
             return None
 
     def complete_delivery_notification(
@@ -654,7 +814,10 @@ class NotificationsManager:
         """
         try:
             db_obj = self._repo.get(db=db, id=notification_id)
-            if not db_obj:
+            if not db_obj or db_obj.action_type != 'delivery_manual':
+                # Only a manual delivery task is completed here: never an approval
+                # request or another kind of notification (which would then count
+                # as read and decided)
                 raise NotificationNotFoundError(f"Notification {notification_id} not found")
             
             # Update the notification

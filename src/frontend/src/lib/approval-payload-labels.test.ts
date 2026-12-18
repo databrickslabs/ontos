@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import i18n from '@/i18n/config';
-import { approvalEntityTypeLabel, approvalFieldLabel, approvalFieldValue } from './approval-payload-labels';
+import { approvalEntityTypeLabel, approvalFieldLabel, approvalFieldValue, isEmptyApprovalValue } from './approval-payload-labels';
 
 afterEach(async () => {
   await i18n.changeLanguage('en');
@@ -41,5 +41,16 @@ describe('approval payload labels', () => {
     // A status field only goes through the status labels when it is a string
     expect(approvalFieldValue('status', 3, 'data_product', i18n.t)).toBe('3');
     expect(approvalFieldValue('status', { code: 'x' }, 'data_product', i18n.t)).toBe('{"code":"x"}');
+  });
+  it('shows list entries that are objects by their name', () => {
+    const port = { name: 'orders', catalog: 'c', schema: 's', table: 'orders', fqn: 'c.s.orders' };
+    expect(approvalFieldValue('output_ports', [port, { ...port, fqn: 'c.s.lines' }], 'data_product', i18n.t)).toBe('c.s.orders, c.s.lines');
+    expect(approvalFieldValue('consumer_principals', [{ type: 'group', value: 'analysts' }], 'data_product', i18n.t)).toBe('analysts (group)');
+    expect(approvalFieldValue('items', [{ name: 'A' }, { x: 1 }], 'data_product', i18n.t)).toBe('A, {"x":1}');
+  });
+
+  it('treats empty strings, lists and objects as nothing to show', () => {
+    for (const v of [null, undefined, '', [], {}]) expect(isEmptyApprovalValue(v)).toBe(true);
+    for (const v of [0, false, 'x', ['a'], { a: 1 }]) expect(isEmptyApprovalValue(v)).toBe(false);
   });
 });

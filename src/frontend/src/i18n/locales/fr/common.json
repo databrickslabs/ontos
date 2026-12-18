@@ -326,6 +326,7 @@
       "on_certify": "À la certification",
       "on_decertify": "À la décertification",
       "before_status_change": "Avant changement de statut",
+      "before_publish": "Avant publication",
       "on_publish": "À la publication",
       "on_unpublish": "À la dépublication",
       "on_job_success": "Job réussi",
@@ -388,6 +389,7 @@
       "generate_pdf": "Générer un PDF",
       "deliver": "Livrer",
       "grant_permissions": "Accorder les permissions",
+      "evaluate_asset_maturity": "Évaluer la maturité des actifs",
       "on_behalf_of": "Au nom de"
     }
   },
@@ -402,7 +404,10 @@
     "rolePlaceholder": "Sélectionner un rôle...",
     "assignedSuccess": "Propriétaire attribué avec succès.",
     "errorAssigning": "Erreur lors de l'attribution du propriétaire",
-    "ownerUserAria": "Utilisateur propriétaire"
+    "ownerUserAria": "Utilisateur propriétaire",
+    "errors": {
+      "business_role_inactive": "Le rôle métier « {{role}} » est obsolète. Choisissez un rôle actif."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Aucun rôle métier n'est configuré. Demandez à un administrateur d'en créer un.",
@@ -747,7 +752,12 @@
     "create": "Créer \"{{value}}\"",
     "selectedCount_one": "{{count}} étiquette sélectionnée",
     "selectedCount_other": "{{count}} étiquettes sélectionnées",
-    "selectedOfMax": "{{count}} sur {{max}} étiquettes sélectionnées"
+    "selectedOfMax": "{{count}} sur {{max}} étiquettes sélectionnées",
+    "valueLabel": "Valeur",
+    "valuePlaceholder": "Saisir une valeur",
+    "noValue": "Aucune valeur",
+    "valueLoading": "Chargement des valeurs de l'étiquette...",
+    "valueUnavailable": "Valeurs indisponibles : les définitions de l'étiquette n'ont pas pu être chargées."
   },
   "userInfo": {
     "actingAs": "Agissant en tant que {{label}} (mode test)",
@@ -756,6 +766,11 @@
     "testPersona": "Persona de test",
     "noToken": "Aucun jeton",
     "noneRealIdentity": "Aucun (identité réelle)",
+    "testBadge": "Test",
+    "nowViewingAs": "Vous voyez Ontos en tant que",
+    "stopActing": "Arrêter : revenir à votre identité",
+    "presenterSize": "Taille présentation",
+    "cycleShortcut": "Alt + ] persona suivante, Alt + [ précédente",
     "actual": " (Réel)",
     "unknownRole": "Rôle inconnu",
     "accessLevel": {
@@ -793,6 +808,20 @@
     "createdFailed": "Créés : {{created}}, en échec : {{failed}}.",
     "createdSkippedFailed": "Créés : {{created}}, ignorés : {{skipped}}, en échec : {{failed}}."
   },
+  "importDelivery": {
+    "notDelivered": "Livrés : {{delivered}}, non livrés : {{failed}}.",
+    "reason": {
+      "delivery_git_unavailable": "Importé, mais non livré : le dépôt Git n'est pas disponible. Vérifiez Paramètres > Git.",
+      "delivery_git_write_failed": "Importé, mais non livré : le fichier n'a pas pu être écrit dans le dépôt Git.",
+      "delivery_entity_not_found": "Importé, mais non livré : le produit n'existait plus après l'import.",
+      "delivery_failed": "Importé, mais non livré. Les journaux du serveur contiennent les détails."
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "Importé ; la livraison est en file d'attente et s'exécute sous peu.",
+    "notDelivered": "Pas encore livrés : {{count}}. Ontos les réessaie automatiquement.",
+    "openSettings": "Ouvrir Paramètres > Modes de livraison"
+  },
   "deprecation": {
     "reason": "Motif de dépréciation",
     "reasonPlaceholder": "Pourquoi est-il déprécié ? Les consommateurs verront ce texte.",
@@ -807,6 +836,7 @@
       "replacement_is_self": "Une entité ne peut pas être son propre remplacement.",
       "replacement_not_found": "Le remplacement {{replacementId}} est introuvable.",
       "replacement_retired": "Le remplacement {{replacementId}} est retiré.",
+      "replacement_not_active": "Le remplacement {{replacementId}} n'est ni approuvé ni actif.",
       "replacement_deprecated": "Le remplacement {{replacementId}} est obsolète.",
       "replacement_deprecated_replaced": "Le remplacement {{replacementId}} est obsolète ; il est remplacé par {{replacedBy}}.",
       "replacement_leads_back": "Le remplacement {{replacementId}} ramène à cette entité : {{chain}}."
@@ -819,12 +849,42 @@
       "imported_replacement_leads_back": "Le remplaçant {{replacementId}} ramène à cette entité ({{chain}}), il n'a donc pas été lié.",
       "imported_status_mapped": "'{{status}}' n'est pas un statut du cycle de vie, il a donc été importé comme '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' est un ancien nom de statut, il a donc été importé comme '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' n'est plus un statut, il a donc été importé comme '{{mappedTo}}'. La certification n'est pas importée : certifiez l'entité dans Ontos."
+      "imported_certified_as_active": "'{{status}}' n'est plus un statut, il a donc été importé comme '{{mappedTo}}'. La certification n'est pas importée : certifiez l'entité dans Ontos.",
+      "imported_lifecycle_group_unknown": "Le cycle de vie « {{group}} » n'existe pas ici, il a donc été importé dans « {{mappedTo}} »."
     },
     "notice": {
       "deprecated": "Obsolète",
       "retired": "Retiré",
       "noReason": "Aucune raison enregistrée"
+    }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Impossible d'importer ce produit de données. Les journaux du serveur contiennent les détails.",
+      "DataContract": "Impossible d'importer ce contrat. Les journaux du serveur contiennent les détails."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Ignoré : il s'agit d'un contrat de données ODCS, pas d'un produit de données. Importez-le depuis la page Contrats de données.",
+      "DataProduct": "Ignoré : il s'agit d'un produit de données ODPS, pas d'un contrat de données. Importez-le depuis la page Produits de données."
+    },
+    "not_recognized": {
+      "DataProduct": "Ignoré : produit de données ODPS non reconnu (attendu : kind DataProduct ou des ports de produit).",
+      "DataContract": "Ignoré : contrat de données ODCS non reconnu (attendu : kind DataContract ou un schéma de contrat)."
+    },
+    "file_empty": {
+      "DataProduct": "Le fichier ne contient aucun produit de données.",
+      "DataContract": "Le fichier ne contient aucun contrat."
+    },
+    "duplicate_id": "Ignoré : déjà présent (même id).",
+    "id_not_adoptable": "Ignoré : l'id du fichier ne peut pas être repris (les options d'import ou une entité existante l'empêchent).",
+    "entity_not_mapping": "Non importé : l'entrée n'est pas un objet.",
+    "file_unparseable": "Impossible d'analyser le fichier. Les journaux du serveur contiennent les détails.",
+    "file_not_utf8": "Le fichier n'est pas un texte UTF-8 valide (fichier ODCS .yaml, .yml ou .json attendu).",
+    "odcs_fields_not_exported": "Importé. Ontos conserve {{fields}}, mais ces champs ne font pas partie d'ODCS {{apiVersion}} : l'export les omet. Mettez le contrat à niveau vers {{latestVersion}} pour les exporter.",
+    "status": {
+      "created": "Créé",
+      "skipped": "Ignoré",
+      "failed": "Échec"
     }
   }
 }

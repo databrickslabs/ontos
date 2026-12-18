@@ -9,7 +9,9 @@ from sqlalchemy import text
 
 from src.common.config import get_settings
 from src.common.logging import get_logger
-from src.common.database import init_db, get_session_factory, Base, engine, cleanup_db
+from src.common.database import (
+    ManagerSession, init_db, get_session_factory, Base, engine, cleanup_db,
+)
 from src.common.workspace_client import get_workspace_client
 from src.common.features import FeatureAccessLevel, APP_FEATURES, get_feature_config
 from src.common.health_status import add_health_warning, set_seed_error
@@ -382,15 +384,20 @@ def initialize_database():
         raise RuntimeError("Application cannot start due to database initialization error.") from e
 
 def start_workflow_scheduler(app: FastAPI, settings) -> None:
-    """Start the workflow scheduler (#941) with its settings, unless it is turned off.
+    """Start the workflow scheduler (#941) with its settings.
 
-    A failure is logged and doesn't stop the startup.
+    Turned off, its thread still delivers the delivery outbox's pending rows
+    (#1688), with no workflow read or run. A failure is logged and doesn't stop
+    the startup.
     """
     try:
-        if not settings.WORKFLOW_SCHEDULER_ENABLED:
-            return
         from src.controller.workflow_scheduler import WorkflowScheduler
 
+        if not settings.WORKFLOW_SCHEDULER_ENABLED:
+            app.state.workflow_scheduler = WorkflowScheduler(run_workflows=False, max_workers=1)
+            app.state.workflow_scheduler.start()
+            logger.info("Workflow scheduler turned off: its thread delivers the outbox only")
+            return
         app.state.workflow_scheduler = WorkflowScheduler(
             change_check_seconds=settings.WORKFLOW_SCHEDULER_CHANGE_CHECK_SECONDS,
             idle_recheck_seconds=settings.WORKFLOW_SCHEDULER_IDLE_RECHECK_SECONDS,
@@ -450,8 +457,10 @@ def initialize_managers(app: FastAPI):
             logger.warning(f"Failed to initialize connector registry: {e}")
             # Don't fail startup if connector registry fails
 
-        # --- Initialize DB Session --- 
-        db_session = session_factory()
+        # --- Initialize DB Session ---
+        # The managers' session (#1152): one session per request (see ManagerSession);
+        # here, during startup, one for this thread, closed at the end of startup.
+        db_session = ManagerSession(session_factory)
         # Kept on app.state so a later re-initialization (POST /api/health/retry)
         # can close the session of the managers it replaces.
         app.state.manager_db_session = db_session
@@ -567,7 +576,7 @@ def initialize_managers(app: FastAPI):
         logger.info("Reference data managers initialized (Assets, Business Roles, Business Owners, Delivery Methods).")
 
         notifications_manager = getattr(app.state, 'notifications_manager', None)
-        # Add other managers: Compliance, Estate, MDM, Security, Entitlements, Catalog Commander...
+        # Add other managers: Compliance, Estate, MDM, Security, Catalog Commander...
 
         # (moved) SearchManager initialization now happens AFTER all feature managers are constructed
 
@@ -758,9 +767,13 @@ def initialize_managers(app: FastAPI):
         if db_session: db_session.rollback()
         add_health_warning(health, 'manager_init_failed')
     finally:
-        # Keep the DB session open for manager singletons that rely on it.
-        # It will be managed at application shutdown.
-        pass
+        # Startup runs in a manager session scope (app.py), which ends the session it
+        # used; called directly, without one, close this thread's session instead
+        if db_session is not None:
+            try:
+                db_session.close_thread_session()
+            except Exception:
+                logger.warning("Could not close the startup session of the managers", exc_info=True)
 
 async def startup_event_handler(app: FastAPI):
     """
@@ -832,7 +845,10 @@ async def startup_event_handler(app: FastAPI):
                 except Exception:
                     continue
 
+            previous_search_manager = getattr(app.state, "search_manager", None)
             app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+            if previous_search_manager is not None:
+                previous_search_manager.stop()  # a replaced manager must not keep recovering
             # As app.py does: code without app.state (e.g. a MetadataManager
             # owned by another manager) finds the index here.
             from src.common.app_state import set_app_state_manager

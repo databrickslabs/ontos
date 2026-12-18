@@ -8,6 +8,14 @@ env:
   - name: "APP_DB_DROP_ON_START"
     value: "false"
 
+  # DB-backed search over the search_documents table (no in-memory index, shared by
+  # all replicas). If Postgres isn't usable at startup, search falls back to the
+  # in-memory backend (reason on /api/health and Settings > Search). Rollback: set
+  # to "memory" and restart; the in-memory index is rebuilt from the managers at
+  # startup, no data is lost.
+  - name: "SEARCH_BACKEND"
+    value: "postgres"
+
   - name: "PYTHONPATH"
     value: "./backend:${PYTHONPATH}"
   - name: "PYTHONUNBUFFERED"
@@ -39,6 +47,10 @@ env:
 
   - name: "LLM_ENABLED"
     value: "True"
+  # Three-part name of the Unity Gateway model service (resource "model-service"),
+  # e.g. system.ai.claude-sonnet-4-5; calls go to <host>/ai-gateway/mlflow/v1.
+  # A legacy serving endpoint still works: replace the resource with a
+  # serving_endpoint one named "model-service" (deprecated, see CONFIGURING.md).
   - name: "LLM_ENDPOINT"
-    valueFrom: "serving-endpoint"
+    valueFrom: "model-service"
   

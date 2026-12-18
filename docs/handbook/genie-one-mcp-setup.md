@@ -191,7 +191,7 @@ The REST paths above are the source of truth if a typed method differs by versio
 ## Part 2 — Add the connection in Genie One (UI)
 
 1. Open **Genie One** — the workspace's Genie home page (the "How can I help you?" screen
-   with the lamp icon). This is **not** a classic Genie Space / Genie Agent.
+   with the lamp icon). This is **not** a classic Genie Agent (formerly Genie Agent).
 2. In the prompt bar, click the **+** button (next to **Search** / **Ask**).
 3. Choose **Connectors** → **Browse connectors** at the bottom.
    - The inline shortcut list only shows built-in first-party connectors (Google Drive,

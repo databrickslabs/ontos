@@ -30,6 +30,7 @@ import {
   complianceActionOutcomes,
 } from '@/lib/compliance-action-outcome';
 import { llmCheckText, llmUsageText, parseLlmChecks } from '@/lib/compliance-llm-checks';
+import { ComplianceObjectName, ComplianceObjectType } from '@/components/compliance/result-object';
 
 interface Run {
   id: string; // UUID
@@ -82,9 +83,15 @@ export default function ComplianceRunDetails() {
   const [loadingMore, setLoadingMore] = useState(false);
 
   const columns: ColumnDef<Result>[] = useMemo(() => [
-    { accessorKey: 'object_type', header: t('common:labels.type') },
+    { accessorKey: 'object_type', header: t('common:labels.type'), cell: ({ row }) => (
+      <ComplianceObjectType objectType={row.original.object_type} />
+    ) },
     { accessorKey: 'object_name', header: t('common:labels.name'), cell: ({ row }) => (
-      <code className="text-xs bg-muted px-2 py-1 rounded">{row.original.object_name || row.original.object_id}</code>
+      <ComplianceObjectName
+        objectType={row.original.object_type}
+        objectId={row.original.object_id}
+        objectName={row.original.object_name}
+      />
     ) },
     { accessorKey: 'passed', header: t('common:labels.status'), cell: ({ row }) => (
       <ResultStatusBadge

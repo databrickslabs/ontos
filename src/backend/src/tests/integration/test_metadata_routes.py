@@ -343,6 +343,25 @@ class TestAssetMetadataRoutes:
         mock_ws.files.delete.assert_called_once_with(uploaded)
         mock_ws.files.delete_directory.assert_called_once_with(uploaded.rsplit("/", 1)[0])
 
+    def test_a_file_is_kept_when_its_row_cant_be_checked(
+        self, client: TestClient, mock_ws, asset_id, monkeypatch,
+    ):
+        from src.controller.metadata_manager import MetadataManager
+
+        def _fail(*_args, **_kwargs):
+            raise RuntimeError("database down")
+
+        monkeypatch.setattr(MetadataManager, "create_document_record", _fail)
+        monkeypatch.setattr(MetadataManager, "_storage_path_in_use", staticmethod(_fail))
+        response = client.post(
+            "/api/entities/asset/documents",
+            params={"entity_id": asset_id},
+            data={"title": "Snapshot"},
+            files={"file": ("snapshot.png", b"\x89PNG", "image/png")},
+        )
+        assert response.status_code == 500, response.text
+        mock_ws.files.delete.assert_not_called()
+
 
     def test_upload_document_rejects_unknown_entity_type_before_writing(self, client: TestClient, mock_ws):
         response = client.post(
@@ -352,6 +371,7 @@ class TestAssetMetadataRoutes:
             files={"file": ("snapshot.png", b"\x89PNG", "image/png")},
         )
         assert response.status_code == 422, response.text
+        assert response.json()["detail"]["code"] == "entity_type_not_supported"
         mock_ws.files.upload.assert_not_called()
 
 
@@ -488,3 +508,16 @@ class TestDocumentUploadInvalidVolume:
             files={"file": ("shared.png", b"\x89PNG", "image/png")},
         )
         self._assert_coded(response)
+
+
+@pytest.mark.parametrize("entity_type", ["access_policy", "access_audience", "access_asset_collection", "access_policy_release"])
+def test_note_can_be_added_to_access_policy_entities(client: TestClient, entity_type):
+    """The Access Policies detail panels render the metadata panel for their kinds, releases included (feature access-policies)."""
+    entity_id = "access-entity-1"
+    response = client.post(
+        f"/api/entities/{entity_type}/rich-texts",
+        params={"entity_id": entity_id},
+        json={"entity_id": entity_id, "entity_type": entity_type, "title": "Steward note",
+              "content_markdown": "Context for stewards."},
+    )
+    assert response.status_code == 201, response.text

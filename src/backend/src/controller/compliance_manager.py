@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
 from src.common.logging import get_logger
-from src.db_models.compliance import CompliancePolicyDb, ComplianceRunDb, ComplianceResultDb
+from src.db_models.compliance import (
+    POLICY_KIND_GENERAL, POLICY_KIND_MATURITY, POLICY_KINDS, CompliancePolicyDb, ComplianceRunDb,
+    ComplianceResultDb,
+)
 from src.repositories.compliance_repository import (
     compliance_policy_repo,
     compliance_run_repo,
@@ -28,6 +31,8 @@ from src.common.compliance_actions import (
     APP_ENTITY_TYPES, ActionContext, ActionError, ActionExecutor, get_action_registry,
 )
 from src.common.compliance_notifications import ComplianceRunNotifier
+from src.common.notification_audience import NotifyAudience, audience_for
+from src.repositories.notification_recipient_repository import json_list
 from src.common.api_errors import CodedValueError, UserTokenRequiredError
 from src.common.run_identity import RunIdentity
 from src.common.compliance_llm_check import (
@@ -44,6 +49,8 @@ from src.common.compliance_entities import (
 )
 from src.common.uc_table_enrichment import (
     FIELD_GROUP,
+    KEYS,
+    TableConstraintsReader,
     NOT_EVALUATED_CODE,
     StatementCache,
     WarehouseSqlRunner,
@@ -86,19 +93,35 @@ def _result_details(action_outcomes, llm_checks) -> Optional[str]:
     return json.dumps(details) if details else None
 
 
-def _rule_actions(rule: Optional[str]) -> List[dict]:
+def _author_columns(author: Optional[Tuple[Optional[str], List[str]]]) -> dict:
+    """The policy columns that record the rule's author (email and groups)."""
+    email, groups = author or (None, [])
+    return {'rule_author_email': email, 'rule_author_groups': json.dumps(list(groups or []))}
+
+
+def _parse_or_none(rule: Optional[str]) -> Optional[dict]:
     if not rule:
-        return []
+        return None
     try:
-        parsed = parse_rule(rule)
+        return parse_rule(rule)
     except Exception:
-        return []
+        return None
+
+
+def _rule_actions(rule: Optional[str]) -> List[dict]:
+    parsed = _parse_or_none(rule) or {}
     return (parsed.get('on_pass_actions') or []) + (parsed.get('on_fail_actions') or [])
 
 
-def rule_sends_notifications(rule: Optional[str]) -> bool:
-    """Whether a rule has NOTIFY actions (False if it doesn't parse)."""
-    return any(action.get('type') == 'NOTIFY' for action in _rule_actions(rule))
+def notify_targets_of(parsed: Optional[dict]) -> List[str]:
+    """The recipients of each NOTIFY action of an already parsed rule."""
+    actions = ((parsed or {}).get('on_pass_actions') or []) + ((parsed or {}).get('on_fail_actions') or [])
+    return [action.get('recipients') or '' for action in actions if action.get('type') == 'NOTIFY']
+
+
+def rule_notify_targets(rule: Optional[str]) -> List[str]:
+    """The recipients of each NOTIFY action of a rule (empty if it doesn't parse)."""
+    return notify_targets_of(_parse_or_none(rule))
 
 
 def _yaml_rule_refusal(rule: Optional[str]) -> Optional[str]:
@@ -323,6 +346,33 @@ def _action_outcomes(action_results) -> List[Dict[str, object]]:
     return outcomes
 
 
+# Kinds the Overall Compliance score, Active Rules and Critical Issues count: general
+# policies only. Maturity checks are evaluated per entity by Maturity Levels, never as runs.
+GENERAL_POLICY_KINDS = frozenset({POLICY_KIND_GENERAL})
+
+
+def parse_policy_kinds(raw: Optional[str]) -> Optional[frozenset]:
+    """The kinds named by a ``?kind=`` value (comma-separated), or None for all kinds.
+
+    ``all`` (or an empty value) means every kind. Raises ValueError on an unknown kind.
+    """
+    if raw is None or not raw.strip():
+        return None
+    names = {part.strip().lower() for part in raw.split(',') if part.strip()}
+    if not names or 'all' in names:
+        return None
+    unknown = names - set(POLICY_KINDS)
+    if unknown:
+        raise ValueError(
+            f"Unknown policy kind: {', '.join(sorted(unknown))} (use {', '.join(POLICY_KINDS)} or all)"
+        )
+    return frozenset(names)
+
+
+def _in_kinds(policy: CompliancePolicyDb, kinds: Optional[frozenset]) -> bool:
+    return kinds is None or (policy.kind or POLICY_KIND_GENERAL) in kinds
+
+
 def _run_scored(run: ComplianceRunDb) -> bool:
     """Whether a run's score measures anything: it succeeded and evaluated at
     least one entity (passed or failed). A failed run, or one whose entities
@@ -374,6 +424,39 @@ def viewer_run_fields(run: ComplianceRunDb, counts: Dict[str, int]) -> Dict[str,
     }
 
 
+# The fields a YAML load writes that re-author a policy when they change (the API's
+# _POLICY_FIELDS, without failure_message, which the load doesn't write)
+_YAML_AUTHORED_FIELDS = ('name', 'description', 'rule', 'category', 'severity', 'is_active')
+
+
+def _notify_audience_of(db: Session, policy) -> Optional[NotifyAudience]:
+    """The NOTIFY audience of ``policy``'s author, or None when it can't be resolved.
+
+    Resolved in its own short-lived session, so a database error there (or the
+    permission resolution ending its session's transaction, as SettingsManager does)
+    can't touch the run's transaction. The session uses the run session's bind: a
+    connection of its own from the engine; when the run's session is bound to a
+    connection (tests), a savepoint on it. Read-only: whatever it didn't commit is
+    rolled back when it closes. On an error only the policy and the error's type are
+    logged (no SQL, no parameters, no author).
+    """
+    try:
+        with Session(
+            bind=db.get_bind(), autoflush=False, join_transaction_mode='create_savepoint',
+        ) as audience_db:
+            # getattr: a policy object without the author columns (a run from a bare policy) has no author
+            return audience_for(
+                audience_db, getattr(policy, 'rule_author_email', None),
+                json_list(getattr(policy, 'rule_author_groups', None)),
+            )
+    except Exception as e:
+        logger.warning(
+            "Could not resolve the NOTIFY audience of policy %s (%s); its NOTIFY actions are "
+            "skipped in this run", getattr(policy, 'id', None), type(e).__name__,
+        )
+        return None
+
+
 class ComplianceManager:
     def __init__(self):
         # Stateless; uses DB via repositories
@@ -398,6 +481,12 @@ class ComplianceManager:
                 # Upsert by id
                 existing = db.get(CompliancePolicyDb, str(model.id))
                 if existing:
+                    if any(getattr(existing, f) != getattr(model, f) for f in _YAML_AUTHORED_FIELDS):
+                        # The changed policy has no recorded author (as for a save through the API,
+                        # whose notifications these fields title); its NOTIFY targets are refused
+                        # until one saves it
+                        existing.rule_author_email = None
+                        existing.rule_author_groups = None
                     existing.name = model.name
                     existing.description = model.description
                     existing.rule = model.rule
@@ -521,8 +610,8 @@ class ComplianceManager:
                     db.flush()
             db.commit()
 
-    def list_policies(self, db: Session) -> List[CompliancePolicyDb]:
-        return compliance_policy_repo.list_all(db)
+    def list_policies(self, db: Session, kinds: Optional[frozenset] = None) -> List[CompliancePolicyDb]:
+        return [p for p in compliance_policy_repo.list_all(db) if _in_kinds(p, kinds)]
 
     def get_policy(self, db: Session, policy_id: str) -> Optional[CompliancePolicyDb]:
         return db.get(CompliancePolicyDb, policy_id)
@@ -532,6 +621,7 @@ class ComplianceManager:
         db: Session,
         policy: CompliancePolicyCreate,
         current_user: Optional[str] = None,
+        author: Optional[Tuple[Optional[str], List[str]]] = None,
     ) -> CompliancePolicyDb:
         db_obj = CompliancePolicyDb(
             id=str(uuid.uuid4()),  # Server-generated UUID
@@ -540,8 +630,11 @@ class ComplianceManager:
             failure_message=policy.failure_message,
             rule=policy.rule,
             category=policy.category,
+            # Maturity policies come from the maturity seeder only; the API creates general ones
+            kind=POLICY_KIND_GENERAL,
             severity=policy.severity,
             is_active=policy.is_active,
+            **_author_columns(author),
         )
         db.add(db_obj)
         
@@ -569,10 +662,15 @@ class ComplianceManager:
         policy_id: str, 
         policy: CompliancePolicy,
         current_user: Optional[str] = None,
+        author: Optional[Tuple[Optional[str], List[str]]] = None,
     ) -> Optional[CompliancePolicyDb]:
         existing = db.get(CompliancePolicyDb, policy_id)
         if not existing:
             return None
+        if author is not None:
+            columns = _author_columns(author)
+            existing.rule_author_email = columns['rule_author_email']
+            existing.rule_author_groups = columns['rule_author_groups']
         existing.name = policy.name
         existing.description = policy.description
         existing.failure_message = policy.failure_message
@@ -624,7 +722,7 @@ class ComplianceManager:
         except Exception as log_err:
             logger.warning(f"Failed to log change for policy deletion: {log_err}")
         
-        remove_entity_data(db, entity_type='compliance_policy', entity_id=policy_id)
+        remove_entity_data(db, entity_type='compliance_policy', entity_id=policy_id, user=current_user)
         db.delete(existing)
         db.commit()
         return True
@@ -640,20 +738,30 @@ class ComplianceManager:
         runs = compliance_run_repo.list_for_policy(db, policy_id=policy_id, limit=20)
         return next((r.score for r in runs if _run_scored(r)), None)
 
-    def get_compliance_stats(self, db: Session) -> Dict[str, Optional[float]]:
-        """Overall compliance, active policies and critical issues.
+    def get_compliance_stats(
+        self, db: Session, kinds: Optional[frozenset] = GENERAL_POLICY_KINDS,
+    ) -> Dict[str, Optional[float]]:
+        """Overall compliance, active policies, critical issues and the score's basis.
 
-        ``overall_compliance`` averages the policies that have a score (see
-        ``_latest_score``); a policy without one is left out, not counted as 0,
-        and with none at all it is None. ``critical_issues`` counts the critical
-        policies whose score is below 70: one without a score is not an issue
-        found, so it isn't counted.
+        Only the policies of ``kinds`` (None: all) count, and of those only the
+        active ones. ``overall_compliance`` averages the active policies that have
+        a score (see ``_latest_score``); a policy without one is left out, not
+        counted as 0, and with none at all it is None. A policy with no run at
+        all is reported as ``not_yet_run``. ``critical_issues`` counts the active
+        critical policies whose score is below 70.
         """
-        policies = self.list_policies(db)
-        # Use latest run score per policy
+        policies = self.list_policies(db, kinds)
         scores: List[float] = []
         critical_issues = 0
+        not_yet_run = 0
+        active = 0
         for p in policies:
+            if not p.is_active:
+                continue
+            active += 1
+            if not p.runs:
+                not_yet_run += 1
+                continue
             score = self._latest_score(db, p.id)
             if score is None:
                 continue
@@ -661,22 +769,26 @@ class ComplianceManager:
             if (p.severity or '').lower() == 'critical' and score < 70:
                 critical_issues += 1
         overall = sum(scores) / len(scores) if scores else None
-        active = len([p for p in policies if p.is_active])
         return {
             "overall_compliance": overall,
             "active_policies": active,
             "critical_issues": critical_issues,
+            "scored_policies": len(scores),
+            "not_yet_run": not_yet_run,
         }
 
-    def get_policies_with_stats(self, db: Session, yaml_path: Optional[str] = None) -> Dict:
-        """Get all policies with compliance stats and scores.
+    def get_policies_with_stats(
+        self, db: Session, yaml_path: Optional[str] = None, kinds: Optional[frozenset] = None,
+    ) -> Dict:
+        """Get the policies of ``kinds`` (None: all) with compliance stats and scores.
         
         Args:
             db: Database session
             yaml_path: Optional path to YAML file for lazy loading
+            kinds: Policy kinds to list and to count in the stats (None: all)
             
         Returns:
-            Dict with 'policies' list and 'stats' dict
+            Dict with 'policies' list, 'stats' dict and 'kind_counts' (all policies per kind)
         """
         # Lazy-load YAML into DB if DB has no policies yet
         if yaml_path:
@@ -689,8 +801,10 @@ class ComplianceManager:
             except Exception as e:
                 logger.exception(f"Failed preloading compliance YAML: {e}")
         
-        rows = self.list_policies(db)
-        stats = self.get_compliance_stats(db)
+        rows = self.list_policies(db, kinds)
+        stats = self.get_compliance_stats(db, kinds)
+        all_rows = self.list_policies(db)
+        kind_counts = {k: sum(1 for p in all_rows if (p.kind or POLICY_KIND_GENERAL) == k) for k in POLICY_KINDS}
         
         # Format policies with compliance scores
         policies = []
@@ -709,13 +823,15 @@ class ComplianceManager:
                 'is_active': r.is_active,
                 'severity': r.severity,
                 'category': r.category,
+                'kind': r.kind or POLICY_KIND_GENERAL,
                 'compliance': compliance_score,
                 'history': [],
             })
         
         return {
             "policies": policies,
-            "stats": stats
+            "stats": stats,
+            "kind_counts": kind_counts,
         }
     
     def get_policy_with_examples(self, db: Session, policy_id: str, yaml_path: Optional[str] = None) -> Optional[Dict]:
@@ -764,19 +880,21 @@ class ComplianceManager:
             'is_active': r.is_active,
             'severity': r.severity,
             'category': r.category,
+            'kind': r.kind or POLICY_KIND_GENERAL,
             'examples': examples,
         }
 
     def get_compliance_trend(
-        self, db: Session, days: int = 30
+        self, db: Session, days: int = 30, kinds: Optional[frozenset] = GENERAL_POLICY_KINDS,
     ) -> List[Dict[str, Optional[float]]]:
         end = datetime.utcnow().date()
         start = end - timedelta(days=days - 1)
+        in_scope = {p.id for p in self.list_policies(db, kinds)}
         # Gather runs within the window
         runs = db.query(ComplianceRunDb).all()
         by_date: Dict[str, List[float]] = {}
         for r in runs:
-            if not r.started_at or not _run_scored(r):
+            if not r.started_at or not _run_scored(r) or r.policy_id not in in_scope:
                 continue
             d = r.started_at.date()
             if d < start or d > end:
@@ -849,18 +967,18 @@ class ComplianceManager:
         """Per run id: ``success``, ``failure`` and ``not_evaluated`` over the results
         the viewer can read (``checks``), and ``hidden``, how many they can't.
 
-        The stored counts less the hidden results: only results on Unity Catalog
-        objects are checked (app entities are visible to compliance readers), and
-        runs seeded without results keep their counts.
+        The stored counts less the hidden results (Unity Catalog objects the
+        viewer can't list, app entities they can't open, see
+        ``compliance_result_visibility``); runs seeded without results keep
+        their counts.
         """
-        from src.common.compliance_result_visibility import (
-            UC_RESULT_TYPES, hidden_result_tallies,
-        )
+        from src.common.compliance_result_visibility import hidden_result_tallies
 
         ids = [r.id for r in runs]
         not_evaluated = self.not_evaluated_counts(db, ids)
+        only, except_ = checks.hideable_types()
         hidden = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, ids, UC_RESULT_TYPES), checks,
+            compliance_result_repo.typed_result_rows(db, ids, only, except_), checks,
         )
         counts: Dict[str, Dict[str, int]] = {}
         for run in runs:
@@ -882,12 +1000,12 @@ class ComplianceManager:
         Returns ``(page, total, hidden)``: ``total`` counts every visible result
         (all pages), ``hidden`` the results left out, both under ``only_failed``.
         """
-        from src.common.compliance_result_visibility import (
-            UC_RESULT_TYPES, hidden_result_tallies,
-        )
+        from src.common.compliance_result_visibility import hidden_result_tallies
 
+        # Also batches the app-entity checks of the rows ``iter_for_run`` reads below
+        only, except_ = checks.hideable_types()
         hidden_by_outcome = hidden_result_tallies(
-            compliance_result_repo.typed_result_rows(db, [run_id], UC_RESULT_TYPES), checks,
+            compliance_result_repo.typed_result_rows(db, [run_id], only, except_), checks,
         ).get(run_id, {})
         hidden = (hidden_by_outcome.get('failed', 0) if only_failed
                   else sum(hidden_by_outcome.values()))
@@ -1152,11 +1270,13 @@ class ComplianceManager:
         self, parsed_rule: Dict, entity_types: List[str], ws,
         statement_cache: Optional[StatementCache] = None,
     ) -> Optional[TableEnrichment]:
-        """Tags / lineage to load for a run, or None when the rule reads neither.
+        """Tags / lineage / key columns to load for a run, or None when the rule reads none.
 
-        They come from system tables through the SQL warehouse, so they are read
-        only for rules on tables or views that use them, and only for the tables
-        selected by the parts of the rule's WHERE that don't read them.
+        Tags and lineage come from system tables through the SQL warehouse, the
+        key columns from one ``tables.get`` per table (``tables.list`` has no
+        constraints). They are read only for rules on tables or views that use
+        them, and only for the tables selected by the parts of the rule's WHERE
+        that don't read them.
         """
         if ws is None or not any(t in ('table', 'view') for t in entity_types):
             return None
@@ -1174,8 +1294,11 @@ class ComplianceManager:
         if warehouse_id:
             cache = statement_cache or StatementCache()
             runner = cache.runner(WarehouseSqlRunner(ws, warehouse_id))
+        # Key columns are read per table with tables.get (tables.list has no constraints)
+        table_reader = TableConstraintsReader(ws) if KEYS in groups else None
         return TableEnrichment(
             groups=groups, runner=runner, scope=conditions_without(where, FIELD_GROUP),
+            table_reader=table_reader,
         )
 
     def run_policy_inline(
@@ -1224,8 +1347,12 @@ class ComplianceManager:
         # Tag actions (ASSIGN_TAG / REMOVE_TAG) need a tag manager in the context;
         # NOTIFY collects per recipient and sends one notification when the run ends
         tag_manager = TagsManagerTagAdapter(db, user_email=current_user)
+        # NOTIFY is checked against the policy's author, not the user who runs it (#1450).
+        # Until the rule is parsed (below) the notifier has no audience, so it refuses every target.
         notifier = ComplianceRunNotifier(
-            db, policy_id=policy.id, policy_name=policy.name, run_id=run.id, run_user=current_user,
+            db, policy_id=policy.id, policy_name=policy.name, run_id=run.id,
+            audience=NotifyAudience(email=None, is_admin=False, role_ids=frozenset()),
+            run_user=current_user,
         )
         # LLM_CHECK calls: one budget for this run (or the job run that passes
         # its checker), verdicts cached across runs
@@ -1246,6 +1373,14 @@ class ComplianceManager:
         try:
             # Parse the rule using enhanced DSL
             parsed_rule = parse_rule(policy.rule, source=f"policy '{policy.name}' ({policy.id})")
+            if notify_targets_of(parsed_rule):
+                audience = _notify_audience_of(db, policy)
+                if audience is None:
+                    # Only the NOTIFY actions depend on it: they are skipped (each fails with
+                    # a coded reason); the checks and the other actions still run
+                    notifier.audience_unavailable()
+                else:
+                    notifier.set_audience(audience)
             refused = llm_check_tag_actions(parsed_rule)
             if refused:
                 # Also refused on save and in the YAML load; a rule stored another way
@@ -1428,7 +1563,11 @@ class ComplianceManager:
                     entity_id=policy.id,
                     action='RUN',
                     username=current_user,
-                    details={"run_id": run.id, "status": run.status, "score": run.score}
+                    details={
+                        "run_id": run.id, "status": run.status, "score": run.score,
+                        # How many recipients were notified (counts only, no names)
+                        "notifications": notifier.sent,
+                    }
                 )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for policy run: {log_err}")

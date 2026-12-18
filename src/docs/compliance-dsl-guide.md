@@ -38,6 +38,8 @@ ON_FAIL action
 | Function | Description | Example |
 |----------|-------------|---------|
 | `HAS_TAG(key)` | Check if tag exists | `HAS_TAG('data-product')` |
+| `COLUMNS_WITHOUT_TAG_COUNT(key)` | Columns of a UC table without the tag | `COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0` |
+| `TAGGED_COLUMN_COUNT(key)` | Columns of a UC table with the tag | `TAGGED_COLUMN_COUNT('pii') > 0` |
 | `TAG(key)` | Get tag value | `TAG('domain') = 'finance'` |
 | `LENGTH(str)` | String length | `LENGTH(obj.name) <= 64` |
 | `UPPER(str)` | Convert to uppercase | `UPPER(obj.name)` |
@@ -57,7 +59,7 @@ has a tag of that name on the entity (see the
 | `FAIL` | `FAIL 'message'` | Mark as failed with custom message |
 | `ASSIGN_TAG` | `ASSIGN_TAG key: 'value'`, `ASSIGN_TAG 'namespace/name': 'value'`, `ASSIGN_TAG 'namespace/name'` | Add or update a tag on the entity. Quote the key for a tag outside the default namespace. Without a value only the tag is assigned and an existing value is kept; `''` clears the value |
 | `REMOVE_TAG` | `REMOVE_TAG key`, `REMOVE_TAG 'namespace/name'` | Remove a tag from the entity |
-| `NOTIFY` | `NOTIFY 'email@example.com'` | Send an in-app notification. Each recipient gets one notification per run that summarizes the entities |
+| `NOTIFY` | `NOTIFY 'email@example.com'` or `NOTIFY recipient:'Data Stewards'` | Send an in-app notification. Each recipient gets one notification per run that summarizes the entities. Non-admins may notify themselves (`self`), the entity's owners and the Notification Recipients their roles allow |
 
 ## Practical Examples
 
@@ -217,6 +219,10 @@ ON_FAIL FAIL 'Comment at least 80% of the columns and every partition column'
 - `column_comment_ratio` is the share of columns with a comment (blank comments count as
   missing); it is null for a table with no columns, so such a table fails
 - `partition_columns_without_comment_count` counts partition columns without a comment
+- `primary_key_columns_without_comment_count` and `foreign_key_columns_without_comment_count`
+  count the key columns of the table's constraints that have no comment; they are read with one
+  `tables.get` per table the rule selects, and a table whose constraints can't be read is
+  reported as not evaluated, not passed (scope such a rule with `WHERE t.catalog = ...`)
 - See the DSL reference for every column field
 
 ---
@@ -246,7 +252,29 @@ ON_FAIL FAIL 'Tag the table with data_classification and make sure its sources a
 
 ---
 
-### Example 9: Maturity Gates for Table and View Assets
+### Example 9: Every Column Classified
+
+**Scenario**: Every column of the CRM tables carries a `data_classification` tag.
+
+```
+MATCH (t:table)
+WHERE t.catalog = 'production' AND t.schema = 'crm'
+ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
+ON_FAIL FAIL 'Tag every column with data_classification'
+```
+
+**What it checks**:
+- `COLUMNS_WITHOUT_TAG_COUNT` counts the table's columns without the tag, read from
+  `system.information_schema.column_tags` in one statement per catalog through the app's SQL
+  warehouse; `TAGGED_COLUMN_COUNT` counts those with it
+- Without a warehouse or access to the system table, the tables are reported as *not
+  evaluated*, not failed or passed
+- The functions read the column tags in compliance runs only: in an asset's maturity gates
+  they give an evaluation error, so such a gate is not met
+
+---
+
+### Example 10: Maturity Gates for Table and View Assets
 
 **Scenario**: A maturity level for table assets requires a real description and documented
 columns. Like the default gates, it is a bare `ASSERT`: the maturity evaluator runs it
@@ -271,7 +299,7 @@ ASSERT LENGTH(obj.description) >= 50 AND obj.column_comment_ratio >= 0.5
 
 ---
 
-### Example 10: Concept Coverage for Data Products
+### Example 11: Concept Coverage for Data Products
 
 **Scenario**: Active data products must be linked to at least one business concept.
 

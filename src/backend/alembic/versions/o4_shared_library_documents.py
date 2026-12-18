@@ -17,6 +17,37 @@ down_revision: Union[str, None] = 'o3_canonical_cost_centers'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+
+# Twin revision. The v1.1.x release line carries this change as its own revision
+# (a ``v111_*`` copy in a chain off ``c5_merge_cv2_b8``); development carries both twins,
+# joined by ``v111_merge_t2_outbox``. A database applies the change once, from whichever twin
+# it reaches first, and skips the other one.
+_TWIN = 'v111_o4_shared_library_docs'
+_IS_COPY = False
+
+
+def _twin_applied() -> bool:
+    """Whether ``_TWIN`` is applied: a current version or an ancestor of one.
+
+    Offline (``--sql``) there is no database to ask, so the original runs, and a copy
+    runs only where its twin doesn't exist (the release line). Outside an Alembic run
+    (a test calling ``upgrade()`` directly) the twin isn't applied.
+    """
+    from alembic import context
+
+    try:
+        script = context.script
+    except (AttributeError, NameError):
+        return False
+    if context.is_offline_mode():
+        return _IS_COPY and any(rev.revision == _TWIN for rev in script.walk_revisions())
+    return any(
+        rev.revision == _TWIN
+        for head in context.get_context().get_current_heads()
+        for rev in script.iterate_revisions(head, 'base')
+    )
+
+
 _SHARED_ENTITY_ID = '__shared__'
 
 
@@ -32,6 +63,8 @@ def upgrade() -> None:
     ``uploads/<entity_type>/__shared__/`` and stays the entity's. Notes and
     links are not affected: their shared creates set the flag.
     """
+    if _twin_applied():
+        return
     op.get_bind().execute(
         sa.text(
             "UPDATE document_metadata SET is_shared = true "

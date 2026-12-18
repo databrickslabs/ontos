@@ -100,7 +100,16 @@ export default function ConceptSelectDialog({
   const scoped = !!scopeSourceKey && !!typeFilter && entityType !== 'property';
   const widened = scoped && allowOtherSchemes && includeOtherSchemes;
 
+  // The list is read only while the dialog is open: a closed dialog sits on detail pages
+  // whose caller may not read concepts (semantic-models), and must not request them.
+  // Closing drops the list, so a reopened dialog never shows one for other props.
   useEffect(() => {
+    if (!isOpen) {
+      setSuggested([]);
+      setOther([]);
+      setLoaded(false);
+      return;
+    }
     const run = async () => {
       const params = new URLSearchParams({
         q: q,
@@ -129,7 +138,7 @@ export default function ConceptSelectDialog({
     };
     const timer = setTimeout(run, 250);
     return () => clearTimeout(timer);
-  }, [q, parentConceptIris, entityType, typeFilter, scoped, widened, scopeSourceKey]);
+  }, [isOpen, q, parentConceptIris, entityType, typeFilter, scoped, widened, scopeSourceKey]);
 
   const excludeKey = (excludeIris || []).join('|');
   const excluded = useMemo(() => new Set(excludeKey ? excludeKey.split('|') : []), [excludeKey]);

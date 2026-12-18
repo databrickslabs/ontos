@@ -326,6 +326,7 @@
       "on_certify": "Bei Zertifizierung",
       "on_decertify": "Bei Dezertifizierung",
       "before_status_change": "Vor Statusänderung",
+      "before_publish": "Vor Veröffentlichung",
       "on_publish": "Bei Veröffentlichung",
       "on_unpublish": "Bei Zurückziehen",
       "on_job_success": "Job erfolgreich",
@@ -388,6 +389,7 @@
       "generate_pdf": "PDF generieren",
       "deliver": "Ausliefern",
       "grant_permissions": "Berechtigungen erteilen",
+      "evaluate_asset_maturity": "Asset-Reifegrad bewerten",
       "on_behalf_of": "Im Auftrag von"
     }
   },
@@ -402,7 +404,10 @@
     "rolePlaceholder": "Rolle auswählen...",
     "assignedSuccess": "Owner erfolgreich zugewiesen.",
     "errorAssigning": "Fehler beim Zuweisen des Owners",
-    "ownerUserAria": "Owner-Benutzer"
+    "ownerUserAria": "Owner-Benutzer",
+    "errors": {
+      "business_role_inactive": "Die Geschäftsrolle „{{role}}“ ist veraltet. Wählen Sie eine aktive Rolle."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Es sind keine Geschäftsrollen konfiguriert. Bitten Sie einen Administrator, eine anzulegen.",
@@ -747,7 +752,12 @@
     "create": "\"{{value}}\" erstellen",
     "selectedCount_one": "{{count}} Tag ausgewählt",
     "selectedCount_other": "{{count}} Tags ausgewählt",
-    "selectedOfMax": "{{count}} von {{max}} Tags ausgewählt"
+    "selectedOfMax": "{{count}} von {{max}} Tags ausgewählt",
+    "valueLabel": "Wert",
+    "valuePlaceholder": "Wert eingeben",
+    "noValue": "Kein Wert",
+    "valueLoading": "Tag-Werte werden geladen...",
+    "valueUnavailable": "Werte nicht verfügbar: Die Tag-Definitionen konnten nicht geladen werden."
   },
   "userInfo": {
     "actingAs": "Agiert als {{label}} (Testmodus)",
@@ -756,6 +766,11 @@
     "testPersona": "Test-Persona",
     "noToken": "Kein Token",
     "noneRealIdentity": "Keine (echte Identität)",
+    "testBadge": "Test",
+    "nowViewingAs": "Ontos wird jetzt angezeigt als",
+    "stopActing": "Nicht mehr simulieren: zurück zur eigenen Identität",
+    "presenterSize": "Präsentationsgröße",
+    "cycleShortcut": "Alt + ] nächste Persona, Alt + [ vorherige",
     "actual": " (Tatsächlich)",
     "unknownRole": "Unbekannte Rolle",
     "accessLevel": {
@@ -793,6 +808,20 @@
     "createdFailed": "Erstellt: {{created}}, fehlgeschlagen: {{failed}}.",
     "createdSkippedFailed": "Erstellt: {{created}}, übersprungen: {{skipped}}, fehlgeschlagen: {{failed}}."
   },
+  "importDelivery": {
+    "notDelivered": "Ausgeliefert: {{delivered}}, nicht ausgeliefert: {{failed}}.",
+    "reason": {
+      "delivery_git_unavailable": "Importiert, aber nicht ausgeliefert: Das Git-Repository ist nicht verfügbar. Prüfen Sie Einstellungen > Git.",
+      "delivery_git_write_failed": "Importiert, aber nicht ausgeliefert: Die Datei konnte nicht in das Git-Repository geschrieben werden.",
+      "delivery_entity_not_found": "Importiert, aber nicht ausgeliefert: Das Produkt war nach dem Import nicht mehr vorhanden.",
+      "delivery_failed": "Importiert, aber nicht ausgeliefert. Details stehen in den Server-Logs."
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "Importiert; die Zustellung steht in der Warteschlange und läuft in Kürze.",
+    "notDelivered": "Noch nicht zugestellt: {{count}}. Ontos wiederholt sie automatisch.",
+    "openSettings": "Einstellungen > Zustellmodi öffnen"
+  },
   "deprecation": {
     "reason": "Grund der Abkündigung",
     "reasonPlaceholder": "Warum wird es abgekündigt? Konsumenten sehen diesen Text.",
@@ -807,6 +836,7 @@
       "replacement_is_self": "Eine Entität kann nicht ihr eigener Ersatz sein.",
       "replacement_not_found": "Der Ersatz {{replacementId}} wurde nicht gefunden.",
       "replacement_retired": "Der Ersatz {{replacementId}} ist stillgelegt.",
+      "replacement_not_active": "Der Ersatz {{replacementId}} ist weder genehmigt noch aktiv.",
       "replacement_deprecated": "Der Ersatz {{replacementId}} ist veraltet.",
       "replacement_deprecated_replaced": "Der Ersatz {{replacementId}} ist veraltet; er wird durch {{replacedBy}} ersetzt.",
       "replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück: {{chain}}."
@@ -819,12 +849,42 @@
       "imported_replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück ({{chain}}) und wurde daher nicht verknüpft.",
       "imported_status_mapped": "'{{status}}' ist kein Lebenszyklus-Status und wurde daher als '{{mappedTo}}' importiert.",
       "imported_legacy_status": "'{{status}}' ist ein älterer Statusname und wurde daher als '{{mappedTo}}' importiert.",
-      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos."
+      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos.",
+      "imported_lifecycle_group_unknown": "Der Lebenszyklus „{{group}}“ existiert hier nicht und wurde daher in „{{mappedTo}}“ importiert."
     },
     "notice": {
       "deprecated": "Veraltet",
       "retired": "Stillgelegt",
       "noReason": "Kein Grund angegeben"
+    }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Dieses Datenprodukt konnte nicht importiert werden. Details stehen in den Server-Logs.",
+      "DataContract": "Dieser Vertrag konnte nicht importiert werden. Details stehen in den Server-Logs."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Übersprungen: Dies ist ein ODCS-Datenvertrag, kein Datenprodukt. Importieren Sie ihn auf der Seite „Datenverträge“.",
+      "DataProduct": "Übersprungen: Dies ist ein ODPS-Datenprodukt, kein Datenvertrag. Importieren Sie es auf der Seite „Datenprodukte“."
+    },
+    "not_recognized": {
+      "DataProduct": "Übersprungen: kein erkennbares ODPS-Datenprodukt (erwartet: kind DataProduct oder Produkt-Ports).",
+      "DataContract": "Übersprungen: kein erkennbarer ODCS-Datenvertrag (erwartet: kind DataContract oder ein Vertragsschema)."
+    },
+    "file_empty": {
+      "DataProduct": "Die Datei enthält keine Datenprodukte.",
+      "DataContract": "Die Datei enthält keine Verträge."
+    },
+    "duplicate_id": "Übersprungen: bereits vorhanden (gleiche ID).",
+    "id_not_adoptable": "Übersprungen: Die ID aus der Datei kann nicht übernommen werden (die Importoptionen oder eine vorhandene Entität verhindern es).",
+    "entity_not_mapping": "Nicht importiert: Der Eintrag ist kein Objekt.",
+    "file_unparseable": "Die Datei konnte nicht gelesen werden. Details stehen in den Server-Logs.",
+    "file_not_utf8": "Die Datei ist kein gültiger UTF-8-Text (erwartet wird eine ODCS-Datei .yaml, .yml oder .json).",
+    "odcs_fields_not_exported": "Importiert. Ontos behält {{fields}}, aber diese Felder gehören nicht zu ODCS {{apiVersion}}, daher lässt der Export sie weg. Aktualisieren Sie den Vertrag auf {{latestVersion}}, um sie zu exportieren.",
+    "status": {
+      "created": "Erstellt",
+      "skipped": "Übersprungen",
+      "failed": "Fehlgeschlagen"
     }
   }
 }

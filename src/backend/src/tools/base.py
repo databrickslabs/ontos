@@ -52,19 +52,23 @@ def tool_failure(tag: str, exc: BaseException) -> Dict[str, str]:
 INVALID_TRANSITION_CODE = "invalid_status_transition"
 
 
-def invalid_transition(current: str, new: str, allowed: List[str]) -> Dict[str, str]:
+def invalid_transition(
+    current: str, new: str, allowed: List[str], hint: str = ""
+) -> Dict[str, str]:
     """The client-facing part of a status change the lifecycle doesn't allow.
 
     Checked by the contract update tool before the manager, whose plain
     ValueError would only reach the client as the generic failure (the product
-    manager raises a coded ``InvalidStatusTransitionError`` itself). Spread
+    manager raises a coded ``InvalidStatusTransitionError`` itself). ``hint``
+    names the move that starts a legal path (``next_step_hint``). Spread
     like ``tool_failure``.
     """
+    message = (
+        f"Invalid status transition from '{current}' to '{new}'. "
+        f"Allowed transitions: {', '.join(allowed) if allowed else 'none'}"
+    )
     return {
-        "error": (
-            f"Invalid status transition from '{current}' to '{new}'. "
-            f"Allowed transitions: {', '.join(allowed) if allowed else 'none'}"
-        ),
+        "error": f"{message}. {hint}" if hint else message,
         "error_code": INVALID_TRANSITION_CODE,
     }
 
@@ -172,6 +176,15 @@ class ToolResult:
 # matching REST route requires (or the caller is unknown).
 TOOL_NOT_PERMITTED_CODE = "tool_not_permitted"
 
+# A tool that needs a signed-in user (``requires_user_identity``), run by a caller
+# with none (an MCP API key without a forwarded user token).
+USER_IDENTITY_REQUIRED_CODE = "user_identity_required"
+
+# Declared by a tool that needs no feature level: any caller may run it, with or
+# without an identity (the MCP API-key caller has none). It is an explicit
+# choice, never a default: a tool that declares nothing is refused.
+ANY_CALLER: tuple[str, FeatureAccessLevel] = ("*", FeatureAccessLevel.NONE)
+
 
 @dataclass
 class ToolCaller:
@@ -196,6 +209,11 @@ class ToolCaller:
     team_ids: set[str] = field(default_factory=set)
     # Projects the caller is a member of; None = every project (admin groups).
     project_ids: Optional[set[str]] = field(default_factory=set)
+    # Acting as a non-admin applied role (role switcher): not an admin for others' drafts, even for a
+    # workspace admin, as the REST routes' ``_is_admin`` resolves it.
+    acts_as_lower_role: bool = False
+    # Matched with ``email`` against a contract's ``created_by`` (its read rule)
+    username: Optional[str] = None
 
     def has_level(self, feature_id: str, required_level: FeatureAccessLevel) -> bool:
         if self.full_access:
@@ -241,10 +259,40 @@ def check_tool_permission(tool: "BaseTool", ctx: ToolContext) -> Optional[ToolRe
     """Apply a tool's declared ``required_permission``; ``None`` means it may run.
 
     Called by every runner (``ToolRegistry.execute`` and the MCP handler)
-    before ``execute``.
+    before ``execute``. Fails closed: a tool that declares nothing is refused
+    (``ANY_CALLER`` is the explicit "no feature level needed").
     """
     required = getattr(tool, "required_permission", None)
+    if (
+        required
+        and getattr(tool, "requires_user_identity", False)
+        and not (ctx.caller and ctx.caller.email)
+    ):
+        logger.warning(
+            "[%s] refused: the tool needs a user identity; caller=%s auth_path=%s",
+            getattr(tool, "name", type(tool).__name__),
+            ctx.caller.email if ctx.caller else None,
+            ctx.caller.auth_path if ctx.caller else None,
+        )
+        return ToolResult(
+            success=False,
+            error="Not allowed: this tool needs a signed-in user.",
+            error_code=USER_IDENTITY_REQUIRED_CODE,
+        )
     if not required:
+        logger.error(
+            "[%s] refused: the tool declares no required_permission (use ANY_CALLER "
+            "for a tool that needs no feature level); caller=%s auth_path=%s",
+            getattr(tool, "name", type(tool).__name__),
+            ctx.caller.email if ctx.caller else None,
+            ctx.caller.auth_path if ctx.caller else None,
+        )
+        return ToolResult(
+            success=False,
+            error="Not allowed: this tool declares no required permission.",
+            error_code=TOOL_NOT_PERMITTED_CODE,
+        )
+    if required == ANY_CALLER:
         return None
     feature_id, required_level = required
     return permission_refusal(ctx, feature_id, required_level, tool.name)
@@ -273,10 +321,17 @@ class BaseTool(ABC):
     parameters: Dict[str, Any] = {}
     required_params: List[str] = []
     required_scope: str = "*"  # Default: admin-only, subclasses should override
+    # Other MCP scopes that also allow this tool. The search_* tools of the searchable
+    # features accept search:read (#1871); their read levels come from the same scope.
+    alternative_scopes: tuple = ()
     category: str = "general"  # Tool category for query-based filtering
     # (feature_id, level) the caller needs, the same as the matching REST
-    # route's PermissionChecker. Every tool that changes data declares one.
+    # route's PermissionChecker, or ``ANY_CALLER``. Every tool declares one:
+    # a tool without it is refused (``check_tool_permission``).
     required_permission: Optional[tuple[str, FeatureAccessLevel]] = None
+    # True: the tool runs Unity Catalog or SQL as the user (on-behalf-of), so a
+    # caller with no user identity (an MCP API key alone) is refused.
+    requires_user_identity: bool = False
     
     @abstractmethod
     async def execute(self, ctx: ToolContext, **kwargs) -> ToolResult:

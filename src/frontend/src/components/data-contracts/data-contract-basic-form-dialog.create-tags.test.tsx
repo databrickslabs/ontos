@@ -23,14 +23,16 @@ vi.mock('@/stores/project-store', () => ({
 }));
 
 // Drive the picker directly: one button adds two tags.
-vi.mock('@/components/ui/tag-selector', () => ({
+// Keep the real selection helpers (toTagSelections, toTagPayload).
+vi.mock('@/components/ui/tag-selector', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/ui/tag-selector')>()),
   default: ({ onChange }: { onChange: (tags: unknown[]) => void }) => (
     <button
       type="button"
       onClick={() =>
         onChange([
-          { tag_id: 't1', fully_qualified_name: 'default/pii', assigned_value: null },
-          'default/finance',
+          { fqn: 'default/pii' },
+          { fqn: 'default/finance' },
         ])
       }
     >
@@ -42,7 +44,9 @@ vi.mock('@/components/ui/tag-selector', () => ({
 describe('DataContractBasicFormDialog — tags on create', () => {
   beforeEach(() => {
     global.fetch = vi.fn(() =>
-      Promise.resolve({ ok: true, json: () => Promise.resolve([]) } as Response),
+      Promise.resolve({
+        ok: true, status: 200, headers: new Headers(), json: () => Promise.resolve([]),
+      } as Response),
     ) as any;
   });
 
@@ -58,7 +62,7 @@ describe('DataContractBasicFormDialog — tags on create', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const payload = (onSubmit.mock.calls[0] as unknown[])[0] as { tags?: unknown[] };
-    expect(payload.tags).toEqual(['default/pii', 'default/finance']);
+    expect(payload.tags).toEqual([{ tag_fqn: 'default/pii' }, { tag_fqn: 'default/finance' }]);
   });
 
   it('sends no tags when none were picked', async () => {

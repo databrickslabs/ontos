@@ -151,6 +151,21 @@ UC tag `pii`, so a rule that covers both app entities and tables names the tag
 the way each one stores it. A tag without a value has the value `True`. See [Table and View Tags and
 Lineage](#table-and-view-tags-and-lineage) for where the tags come from.
 
+### Column Tag Functions
+- `COLUMNS_WITHOUT_TAG_COUNT(key)` - Number of the table's columns without the governed tag `key`
+- `TAGGED_COLUMN_COUNT(key)` - Number of the table's columns with the governed tag `key`
+
+```
+MATCH (t:table) ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
+MATCH (t:table) WHERE TAGGED_COLUMN_COUNT('pii') > 0 ASSERT HAS_TAG('contains_pii')
+```
+
+For Unity Catalog tables and views, in compliance runs. `key` is the column tag's key as Unity
+Catalog stores it, as for `HAS_TAG`; a tag without a value counts. See [Table and View Tags
+and Lineage](#table-and-view-tags-and-lineage) for where the column tags come from. Where they
+aren't read (other entity types, an asset's maturity gates), both functions give an evaluation
+error, so the rule fails (also under `!=` or `NOT`) instead of passing on tags nobody read.
+
 `TAG(key)` is `null` on an entity without that tag, and `null != ''` is true: `ASSERT
 TAG('data_classification') != ''` passes every untagged entity, and an entity with the tag
 but no value (`True`) as well. To require a tag, use `HAS_TAG('data_classification')`; to
@@ -182,7 +197,7 @@ ASSERT LOWER(obj.name) = obj.name  # Enforce lowercase
 ```
 
 ### LLM Check
-- `LLM_CHECK(text, 'criterion')` - Ask the configured serving endpoint (`LLM_ENDPOINT`)
+- `LLM_CHECK(text, 'criterion')` - Ask the configured model (`LLM_ENDPOINT`: a Unity Gateway model service, or a legacy serving endpoint)
   whether the text meets the criterion; true or false, with a short reason
 
 ```
@@ -236,7 +251,7 @@ daily quota is shared).
   types the rule matches (data products, contracts, domains, reviews) need read
   access to their feature (`llm_check_entity_read_required`). Scheduled runs use
   the app's identity.
-- The serving endpoint is called with the app's identity, also for runs and
+- The model is called with the app's identity, also for runs and
   tests a user starts: the user's token reads Unity Catalog, not the model. What
   bounds it is the admin gate above, the per-run budget and the user's daily quota.
 - Actions: a rule with `LLM_CHECK` can't have `ASSIGN_TAG` or `REMOVE_TAG`; saving
@@ -250,11 +265,14 @@ daily quota is shared).
   verdicts can be revisited once verdicts can go through Authority Resolution
   (#831) before anything is written.
 - Data leaves the compliance store: the text under test (descriptions, column
-  comments, owner text) goes to the serving endpoint, Foundation Model APIs or
-  the model behind `LLM_ENDPOINT`, with no redaction of personal data or
-  secrets. `LLM_CHECK` only calls the workspace's own serving endpoints
-  (`<DATABRICKS_HOST>/serving-endpoints`): with an `LLM_BASE_URL` on another
-  host it fails without a call (`llm_check_external_endpoint`).
+  comments, owner text) goes to the model behind `LLM_ENDPOINT` (a Unity
+  Gateway model service or a serving endpoint), with no redaction of personal
+  data or secrets. `LLM_CHECK` only calls the workspace's own routes
+  (`<DATABRICKS_HOST>/ai-gateway/mlflow/v1` for a model service,
+  `<DATABRICKS_HOST>/serving-endpoints` for a legacy endpoint): with an
+  `LLM_BASE_URL` on another host it fails without a call
+  (`llm_check_external_endpoint`). The app's service principal needs `EXECUTE`
+  on the model service.
 - There is no switch for `LLM_CHECK` alone: turning on the LLM features
   (`LLM_ENABLED`, used by Ask Ontos) also turns it on, for the compliance admins
   who may save and run such rules.
@@ -387,6 +405,8 @@ Send an in-app notification:
 ON_FAIL NOTIFY 'security-team@example.com'
 ON_FAIL NOTIFY 'compliance-alerts@example.com,data-governance@example.com'
 ON_FAIL NOTIFY 'entity_owner'
+ON_FAIL NOTIFY 'self'
+ON_FAIL NOTIFY recipient:'Data Stewards'
 ```
 
 - **Recipients** resolve as in workflow notification steps:
@@ -394,11 +414,21 @@ ON_FAIL NOTIFY 'entity_owner'
   - app role names or ids;
   - `entity_owner` (or `owner`), `domain_owners`, `business:<role id>`, resolved for each entity; on Unity Catalog objects `owner` is the object's UC owner;
     `domain_owners` (or `DomainOwner`) and `ContractApprover` and `AssetOwner` are the owners of the entity's domain / of the entity, the user who started the run included; unlike workflow approvals, nobody else is notified when there are none;
+  - `self`: the policy's author (see below), not the user who runs it;
+  - `recipient:'<name>'`: a Notification Recipient defined in Settings (see below);
   - a comma-separated list of these.
 
-  Keywords such as `owner`, `entity_owner` or `requester` match without case, spaces and underscores (`Owner`, `Entity Owner`). Any other name that is not an app role fails the action (*not a known recipient*); it doesn't become a recipient that no user matches.
+  Keywords such as `owner`, `entity_owner`, `self` or `requester` match without case, spaces and underscores (`Owner`, `Entity Owner`, `SELF`). Any other name that is not an email, a group or an app role fails the action (*not a known recipient*); it doesn't become a recipient that no user matches.
 
   `requester` / `trigger_user` is the user who started the run, so scheduled runs of the compliance-checks job have none. A recipient list that resolves to nobody for an entity fails the action for that entity.
+- **Who may notify whom.** The policy's author decides. An admin (compliance ADMIN, the feature level the app resolves for the user; a role's `is_admin` flag doesn't count) may notify any target. Anyone else may notify:
+  - `self`, which is the author, by their own email too;
+  - `entity_owner` / `owner`;
+  - a Notification Recipient whose allowed roles include one of the author's roles.
+
+  Any other target is refused. A save with such a target fails with a message per target (code `notify_target_not_allowed`, or `notify_recipient_not_allowed` / `notify_recipient_not_found` for a recipient). The check runs again at each run, against the author and the author's groups as they were when they last changed the policy. A scheduled run has no user, so it uses the author too. A target that is refused at run time fails its NOTIFY action with a reason (the other actions still run). The rule is kept, so an admin can fix the target or the recipient's allowed roles. Only the entity's owners are allowed by default for non-admins; `domain_owners` and `business:` targets need an admin or a recipient.
+- **Notification Recipients.** Admins define them in **Settings > Notification Recipients**: a name, the users, groups and app roles to notify (groups as `group:<name>`), the app roles allowed to use the recipient, and an active flag. Rules refer to a recipient by name, as `recipient:'Name'` (or `recipient:Name` when the name is one word of letters, digits and underscores; quote any other name, e.g. `recipient:'privacy-team'`). The name must be unique (case-insensitive), and must not contain commas or quotes.
+- **Authors.** A policy records who last saved a change to it, and that user's groups. Saving any change to a policy with `NOTIFY` (its name included, since the name titles the notifications) checks its NOTIFY targets against the editor, who becomes the author; a refused target fails the save. A policy saved before authors were recorded has none, so only the entity's owners are allowed for it until an admin saves it again.
 - **One notification per recipient per run.** A run can match many entities, so NOTIFY doesn't send one notification each. When the run ends, each recipient gets one notification:
   - it gives the run's totals of failed and passed entities;
   - it names up to 10 of the entities its NOTIFY actions ran for (each once), and counts the rest. It only names entities the recipient can read: a user is told the names of the data products and contracts they could open (the same checks as the product page and the contract list), a role or group only those every reader sees (published ones), and the names of Unity Catalog objects go only to their owner. The others are only counted;
@@ -406,7 +436,7 @@ ON_FAIL NOTIFY 'entity_owner'
 
   The notification is created even if the run is a scheduled job, and also for the entities evaluated before a run that stops with an error.
 - **Done** on a NOTIFY action means the recipient was queued for the run's notification. If the notifications can't be created when the run ends, the run reports the warning *notifications could not be sent*.
-- **Permission.** NOTIFY can reach any user, group or role, so saving, renaming (the name is the notifications' title) or running a policy that uses it needs **admin** access to compliance (Data Governance Officers and Admins by default). Scheduled runs use the rules as saved.
+
 - Notifications use the in-app channel.
 
 ### Action outcomes in run results
@@ -506,7 +536,7 @@ Entities have different properties based on their type:
 
 #### Table and View Columns
 Tables and views also carry fields computed from their columns, as returned by Unity Catalog
-when Ontos lists the tables (no extra call per table):
+when Ontos lists the tables (no extra call per table), plus the key column fields below:
 
 - `columns` - List of `{name, type, comment, is_partition_key}`
 - `column_count` - Number of columns
@@ -525,7 +555,30 @@ MATCH (t:table) ASSERT t.partition_columns_without_comment_count = 0
 MATCH (v:view) ASSERT v.columns_without_comment_count = 0
 ```
 
-Primary and foreign keys are not available yet.
+#### Table and View Key Columns
+The key column fields come from the table's constraints, which the table listing does not
+return. Ontos reads them with one `tables.get` per table, only for the tables the rule
+selects (the `AND`-ed parts of its `WHERE` that don't read these fields), and only for rules
+that read them:
+
+- `primary_key_columns`, `foreign_key_columns` - Names of the columns in the table's primary and
+  foreign key constraints, in constraint order, without repeats (empty lists when the table has
+  none)
+- `primary_key_columns_without_comment_count`, `foreign_key_columns_without_comment_count` - Key
+  columns with no comment (a blank comment counts as none)
+
+```
+MATCH (t:table) WHERE t.schema = 'sales' ASSERT t.primary_key_columns_without_comment_count = 0
+```
+
+When a table's constraints can't be read, its key fields are not set to empty lists (that would
+pass `... = 0` for a table that may have undocumented keys): the table is reported as not
+evaluated, like the fields of the next section, with source `unity_catalog.tables.get` and a
+reason: `table_no_access` (no grant on the table), `table_not_found`, `table_read_failed` or
+`table_read_limit`. A policy run makes at most 2000 `tables.get` calls and spends at most 10
+minutes on them, counted from the first of those calls (listing the tables and LLM checks don't
+consume it); past that, the remaining tables are not evaluated (reason
+`table_read_limit`). Scope a rule to a catalog or schema to stay within the limit.
 
 #### Table and View Tags and Lineage
 These fields come from system tables, read through the SQL warehouse the app is configured
@@ -544,7 +597,10 @@ past that, the fields are not read (reason `budget_exceeded`). A policy run spen
 and the one running are not waited for (reason `timed_out`):
 
 - `tags` - The table's governed tags as `{key: value}`, read with `HAS_TAG` / `TAG`. Source:
-  `system.information_schema.table_tags`. Column tags are not read
+  `system.information_schema.table_tags`
+- `column_tags` - Each column's governed tags as `{column: {key: value}}`, also on each entry of
+  `columns` as `tags`; counted with `COLUMNS_WITHOUT_TAG_COUNT(key)` / `TAGGED_COLUMN_COUNT(key)`
+  (rules can't iterate `columns`). Source: `system.information_schema.column_tags`
 - `upstream_count` - Distinct tables this table was written from in the last 90 days, in
   `system.access.table_lineage`
 - `downstream_count` - Distinct tables written from this table in the last 90 days
@@ -563,6 +619,7 @@ MATCH (t:table) ASSERT HAS_TAG('data_classification')
 MATCH (t:table) ASSERT TAG('data_classification') IN ['public', 'internal', 'confidential']
 MATCH (t:table) WHERE t.catalog = 'production' ASSERT t.upstream_count > 0
 MATCH (v:view) ASSERT v.downstream_count > 0 OR HAS_TAG('deprecated')
+MATCH (t:table) WHERE t.schema = 'crm' ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
 ```
 
 A statement that is still running after 50 seconds keeps running and is polled; one still
@@ -570,7 +627,7 @@ running after 5 minutes, or at the run's 15 minutes, is cancelled (reason `timed
 one whose polling fails, before it is retried.
 
 Only tables and views have tags in rules. On catalogs, schemas, functions and volumes, `tags`
-is not loaded: a rule that reads it (`MATCH (s:schema) ASSERT NOT HAS_TAG('x')`) reports
+and the column tags are not loaded: a rule that reads it (`MATCH (s:schema) ASSERT NOT HAS_TAG('x')`) reports
 each of them as not evaluated (reason `not_loaded`) instead of passing it.
 
 A transient error (the warehouse busy or starting, a rate limit, a network timeout) is

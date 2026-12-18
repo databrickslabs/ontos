@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import update as sa_update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -59,6 +60,9 @@ from src.common.workflow_notification_texts import (
 )
 
 logger = get_logger(__name__)
+
+# Statuses from which a recorded run may start its steps; any other is final or paused
+_STARTABLE_STATUSES = ('pending', 'running')
 
 
 def _render_template_value(value: Any) -> str:
@@ -493,6 +497,9 @@ UPDATE_GATE_REFUSED_STEP_TYPES = (
     'entity_action', 'delivery', 'create_asset_review', 'grant_permissions',
 )
 UPDATE_GATE_STEP_NOT_ALLOWED = 'update_gate_step_not_allowed'
+# A before_publish gate can't publish or unpublish: it would wait for its own run (#996)
+PUBLISH_GATE_STEP_NOT_ALLOWED = 'publish_gate_step_not_allowed'
+PUBLICATION_ENTITY_ACTIONS = ('publish', 'set_publication_scope', 'unpublish')
 
 
 def update_gate_step_refusal(step_type: Any, context: 'StepContext') -> Optional['StepResult']:
@@ -1215,10 +1222,122 @@ def _log_requester_fallback(context: 'StepContext') -> None:
 
 
 def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
-    """Owners of the trigger entity (see ``resolve_owner_emails``)."""
+    """Owners of the trigger entity (see ``resolve_owner_emails``), group owners expanded."""
     from src.repositories.entity_owners_repository import resolve_owner_emails
 
-    return resolve_owner_emails(db, *_underlying_entity(context))
+    entity_type, entity_id = _underlying_entity(context)
+    return _with_group_owner_members(
+        db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
+    )
+
+
+def _scim_quote(value: str) -> str:
+    """``value`` as a quoted SCIM string literal (backslash and double quote escaped)."""
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+# After a failed owner-group lookup, the workspace isn't asked again for this long
+_GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
+# The whole expansion (every group and member) gives up after this long
+_GROUP_LOOKUP_DEADLINE_SECONDS = 15.0
+# time.monotonic() until which owner-group lookups are skipped
+_group_lookup_down_until = 0.0
+
+
+def _reset_group_lookup_backoff() -> None:
+    """Forget an earlier failed lookup (tests)."""
+    global _group_lookup_down_until
+    _group_lookup_down_until = 0.0
+
+
+def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
+    """Back off after a failed lookup; the groups add nobody (``[]``)."""
+    global _group_lookup_down_until
+    _group_lookup_down_until = time.monotonic() + _GROUP_LOOKUP_BACKOFF_SECONDS
+    logger.warning(
+        "Owner groups %s not expanded: %s (not asked again for %ss)",
+        group_names, reason, _GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
+    )
+    return []
+
+
+def _group_member_user_names(group_names: List[str]) -> List[str]:
+    """User names of the direct members of the groups, looked up in the workspace.
+
+    The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
+    When the groups can't be read, they add nobody, not part of their members: the
+    caller then falls back to the stewards and admins (a part would leave the other
+    members without the approval, and skip the fallback).
+
+    This runs while recipients resolve, holding the step's DB session, so it must
+    not wait for long: the client gives up after a few seconds
+    (``get_directory_lookup_client``), the whole expansion after
+    ``_GROUP_LOOKUP_DEADLINE_SECONDS``, and after a failure the lookup is skipped for
+    ``_GROUP_LOOKUP_BACKOFF_SECONDS`` instead of waiting for the workspace again on
+    every step. A member the workspace doesn't have (``NotFound``) is only skipped.
+    """
+    from databricks.sdk.errors import NotFound
+
+    from src.common.workspace_client import get_directory_lookup_client
+
+    started = time.monotonic()
+    if started < _group_lookup_down_until:
+        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_names)
+        return []
+    try:
+        ws = get_directory_lookup_client()
+    except Exception:
+        return _group_lookup_failed('no workspace client', group_names)
+    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
+    user_names: List[str] = []
+    for group_name in group_names:
+        try:
+            groups = list(ws.groups.list(
+                filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
+            ))
+        except Exception:
+            return _group_lookup_failed('the group lookup failed', group_names)
+        if not groups:
+            logger.info("Owner group %s not found in the workspace: it adds nobody", group_name)
+        for group in groups[:1]:
+            for member in getattr(group, 'members', None) or []:
+                member_id = getattr(member, 'value', None)
+                if not member_id:
+                    continue
+                if time.monotonic() > deadline:
+                    return _group_lookup_failed('the lookup ran out of time', group_names)
+                try:
+                    user = ws.users.get(member_id)
+                except NotFound:
+                    logger.warning("A member of owner group %s was not found", group_name)
+                    continue
+                except Exception:
+                    return _group_lookup_failed('a member lookup failed', group_names)
+                if user and user.user_name:
+                    user_names.append(user.user_name)
+    return user_names
+
+
+def _with_group_owner_members(
+    db: Session, entity_type: str, entity_id: str, emails: List[str],
+) -> List[str]:
+    """``emails`` plus the direct members of the owner team's groups (#1784).
+
+    A group is not a user: the approval addressed to it would reach nobody, and
+    ``resolve_owner_emails`` skips it. Its members are the owners instead.
+    """
+    from src.repositories.entity_owners_repository import resolve_owner_group_names
+
+    group_names = resolve_owner_group_names(db, entity_type, entity_id)
+    if not group_names:
+        return list(emails)
+    merged = list(emails)
+    seen = {email.lower() for email in merged}
+    for user_name in _group_member_user_names(group_names):
+        if user_name.lower() not in seen:
+            seen.add(user_name.lower())
+            merged.append(user_name)
+    return merged
 
 
 # Approver tokens used by the default workflows that have no app role in a
@@ -1263,7 +1382,9 @@ def _owner_approvers(
     if role_name == 'DomainOwner':
         emails = resolve_domain_owner_emails(db, entity_type, entity_id)
     else:
-        emails = resolve_owner_emails(db, entity_type, entity_id)
+        emails = _with_group_owner_members(
+            db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
+        )
     # The requester is often an owner; they must not approve their own request.
     requester = (_requester_email(context) or '').lower()
     emails = [email for email in emails if email.lower() != requester]
@@ -1330,7 +1451,7 @@ def _resolve_role_to_users(
     - 'requester' / 'trigger_user' → original user email
     - 'entity_owner' → owners of the trigger entity (``resolve_owner_emails``)
     - 'owner' → ``owner`` field of the trigger entity, else as 'entity_owner'
-    - 'reviewer' → entity reviewer_email (falls back to the Admin role)
+    - 'reviewer' → entity reviewer_email (else the domain owners, else the Data Stewards and admins)
     - 'domain_owners' / 'DomainOwner' / 'ContractApprover' → see ``_owner_approvers``
     - 'business:<uuid>' → business role → look up entity owners from business_owners table
     - Legacy aliases like 'data_stewards', 'admins', etc.
@@ -1428,7 +1549,10 @@ def _resolve_role_to_users(
         reviewer = context.entity.get('reviewer_email') if context.entity else None
         if reviewer:
             return [(reviewer, None)]
-        return _resolve_role_to_users(db, 'admins', context)
+        # No reviewer was picked (#1783): the owners of the entity's domain, else
+        # the Data Stewards and admins (_owner_approvers), so the approval reaches
+        # someone who can decide it
+        return _owner_approvers(db, 'DomainOwner', context)
 
     if role_spec in role_aliases:
         role_name = role_aliases[role_spec]
@@ -2393,22 +2517,50 @@ class ConditionalStepHandler(StepHandler):
             return _rule_step_error(e)
 
 
+def _resolved_variable(name: str, context: StepContext) -> Optional[str]:
+    """The value of one template variable (``substitute_template``), None when unresolved."""
+    # The {{ }} form is substituted last, so a value is not substituted again
+    placeholder = '{{' + name + '}}'
+    resolved = substitute_template(placeholder, context)
+    return None if resolved == placeholder else resolved
+
+
+def _coded_step_failure(code: str, message: str, **params: Any) -> StepResult:
+    """A failed step with ``error_code`` / ``error_params`` in its data (the UI's text)."""
+    return StepResult(
+        passed=False, error=message, data={'error_code': code, 'error_params': params},
+    )
+
+
 class ScriptStepHandler(StepHandler):
-    """Handler for script execution steps."""
+    """Handler for script execution steps: SQL only.
+
+    Python steps are refused (``script_python_disabled``): ``exec()`` in the app's
+    process can't be sandboxed (a restricted ``__builtins__`` is escaped through
+    attribute access), so a stored one fails instead of running. A step without a
+    ``language`` was a Python step (the old default).
+    """
 
     def execute(self, context: StepContext) -> StepResult:
-        language = self._config.get('language', 'python')
+        from src.common.workflow_step_config import (
+            SCRIPT_PYTHON_DISABLED,
+            script_language_of,
+        )
+
+        language = script_language_of(self._config)
         code = self._config.get('code', '')
-        timeout_seconds = self._config.get('timeout_seconds', 60)
-        
+
         if not code:
             return StepResult(passed=False, error="No code configured")
-        
+
         try:
             if language == 'python':
-                result = self._execute_python(code, context, timeout_seconds)
+                return _coded_step_failure(
+                    SCRIPT_PYTHON_DISABLED,
+                    "Python script steps are disabled: rewrite the step in SQL or remove it",
+                )
             elif language == 'sql':
-                result = self._execute_sql(code, context, timeout_seconds)
+                result = self._execute_sql(code, context)
             else:
                 return StepResult(passed=False, error=f"Unsupported language: {language}")
             
@@ -2417,81 +2569,43 @@ class ScriptStepHandler(StepHandler):
             logger.exception(f"Script step failed: {e}")
             return StepResult(passed=False, error=str(e))
 
-    _SAFE_BUILTINS = {
-        'len': len, 'str': str, 'int': int, 'float': float, 'bool': bool,
-        'list': list, 'dict': dict, 'tuple': tuple, 'set': set,
-        'range': range, 'enumerate': enumerate, 'zip': zip,
-        'sorted': sorted, 'reversed': reversed,
-        'min': min, 'max': max, 'sum': sum, 'abs': abs, 'round': round,
-        'any': any, 'all': all,
-        'isinstance': isinstance, 'type': type,
-        'print': print, 'repr': repr, 'hasattr': hasattr, 'getattr': getattr,
-        'ValueError': ValueError, 'TypeError': TypeError, 'KeyError': KeyError,
-        'True': True, 'False': False, 'None': None,
-    }
-
-    def _execute_python(self, code: str, context: StepContext, timeout: int) -> StepResult:
-        """Execute Python code with safe builtins and a thread-based timeout."""
-        import threading
-
-        safe_globals = {
-            '__builtins__': self._SAFE_BUILTINS,
-            'entity': context.entity.copy(),
-            'entity_type': context.entity_type,
-            'entity_id': context.entity_id,
-            'entity_name': context.entity_name,
-            'user_email': context.user_email,
-            'step_results': context.step_results.copy(),
-        }
-
-        local_vars: Dict[str, Any] = {}
-        exec_error: List[Exception] = []
-
-        def _run():
-            try:
-                exec(code, safe_globals, local_vars)
-            except Exception as e:
-                exec_error.append(e)
-
-        thread = threading.Thread(target=_run, daemon=True)
-        thread.start()
-        thread.join(timeout=timeout)
-
-        if thread.is_alive():
-            return StepResult(passed=False, error=f"Script timed out after {timeout}s")
-
-        if exec_error:
-            return StepResult(passed=False, error=str(exec_error[0]))
-
-        result = local_vars.get('result', {'passed': True})
-        if isinstance(result, dict):
-            return StepResult(
-                passed=result.get('passed', True),
-                message=result.get('message'),
-                data=result.get('data'),
-            )
-        return StepResult(passed=bool(result))
-
-    def _execute_sql(self, code: str, context: StepContext, timeout: int) -> StepResult:
+    def _execute_sql(self, code: str, context: StepContext) -> StepResult:
         """Execute SQL via Databricks statement_execution API."""
-        try:
-            from src.common.workspace_client import get_workspace_client
-            ws = get_workspace_client()
+        from src.common.workflow_sql_params import (
+            bind_sql_placeholders,
+            check_sql_placeholders,
+        )
 
-            # Resolve SQL warehouse ID from settings
+        # A step stored before the placeholder rules: refused before it runs
+        issues = check_sql_placeholders(code)
+        if issues:
+            return _coded_step_failure(
+                issues[0]['code'], issues[0]['message'], **issues[0]['params'],
+            )
+        try:
+            # Resolve SQL warehouse ID from settings (before building a workspace client)
             from src.db_models.app_settings import AppSettingDb as SettingDb
-            import json as _json
             wh_row = self._db.query(SettingDb).filter(SettingDb.key == "sql_warehouse_id").first()
             if not wh_row or not wh_row.value:
                 return StepResult(passed=False, error="No SQL warehouse configured in Settings")
             warehouse_id = wh_row.value.strip().strip('"')
 
-            # Substitute variables in SQL
-            resolved_sql = substitute_template(code, context)
+            from src.common.workspace_client import get_workspace_client
+            ws = get_workspace_client()
+
+            # Values are bound as named parameters, never pasted into the SQL text
+            from databricks.sdk.service.sql import StatementParameterListItem
+            resolved_sql, bound = bind_sql_placeholders(
+                code, lambda name: _resolved_variable(name, context),
+            )
+            parameters = [
+                StatementParameterListItem(name=name, value=value) for name, value in bound
+            ]
 
             resp = ws.statement_execution.execute_statement(
                 statement=resolved_sql,
                 warehouse_id=warehouse_id,
+                parameters=parameters or None,
                 wait_timeout="50s",
             )
 
@@ -2898,6 +3012,11 @@ class CreateAssetReviewStepHandler(StepHandler):
             review = data_asset_review_repo.create_with_assets(db=self._db, obj_in=full_request)
             
             logger.info(f"Created asset review {review.id} for {asset_fqns} by {reviewer_email}")
+
+            # Make the review findable in search, as reviews created through the manager are
+            from src.common.app_state import get_app_state_manager
+            from src.controller.data_asset_reviews_manager import index_stored_review
+            index_stored_review(review, get_app_state_manager('search_manager'))
             
             return StepResult(
                 passed=True,
@@ -2981,8 +3100,39 @@ class CreateAssetReviewStepHandler(StepHandler):
                 logger.warning(f"Role not found: {role_identifier}")
                 return None
             
-            if not role.assigned_groups:
-                logger.warning(f"Role {role.name} has no assigned groups")
+            # Both columns hold JSON lists of strings: iterating the raw text would
+            # look up one group per character and never find a member
+            def _names(raw: Any, column: str) -> List[str]:
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw or '[]')
+                    except (TypeError, ValueError):
+                        logger.warning(f"Role {role.name}: {column} is not a JSON list; ignored")
+                        return []
+                if raw is None:
+                    return []
+                if isinstance(raw, str):
+                    raw = [raw]  # a single name stored as a JSON string
+                if not isinstance(raw, (list, tuple)):
+                    logger.warning(f"Role {role.name}: {column} is not a list; ignored")
+                    return []
+                return [str(n).strip() for n in raw if n and str(n).strip()]
+
+            excluded = (exclude or '').strip().lower()
+            # A user assigned to the role directly is a member too
+            direct_users = _names(getattr(role, 'assigned_users', None), 'assigned_users')
+            for email in direct_users:
+                if '@' in email and email.lower() != excluded:
+                    return email
+
+            group_names = _names(role.assigned_groups, 'assigned_groups')
+            if not group_names:
+                if any(email.lower() == excluded for email in direct_users):
+                    logger.warning(f"Role {role.name} has no member other than the requester")
+                elif direct_users:
+                    logger.warning(f"Role {role.name} has no assigned user with an email address")
+                else:
+                    logger.warning(f"Role {role.name} has no assigned groups")
                 return None
             
             # Get first user from first assigned group
@@ -2990,7 +3140,7 @@ class CreateAssetReviewStepHandler(StepHandler):
                 from src.common.workspace_client import get_workspace_client
                 ws = get_workspace_client()
                 
-                for group_name in role.assigned_groups:
+                for group_name in group_names:
                     # List group members
                     members = list(ws.groups.list(filter=f'displayName eq "{group_name}"'))
                     if members:
@@ -3003,7 +3153,7 @@ class CreateAssetReviewStepHandler(StepHandler):
                                         user = ws.users.get(member.value)
                                         if (
                                             user and user.user_name
-                                            and user.user_name.lower() != (exclude or '').lower()
+                                            and user.user_name.strip().lower() != excluded
                                         ):
                                             return user.user_name
                                     except Exception:
@@ -3623,6 +3773,10 @@ class EntityActionStepHandler(StepHandler):
             except CodedValueError as e:
                 return _rule_step_error(e)
         was_published = (getattr(db_entity, 'publication_scope', None) or 'none').lower() != 'none'
+        if scope != 'none' and not was_published:
+            blocked = self._publish_gates_refusal(resolved_type, entity_id, db_entity, context)
+            if blocked is not None:
+                return blocked
         db_entity.publication_scope = scope
         if scope == 'none':
             # Unpublishing: clear the publication metadata, as unpublish does
@@ -3646,6 +3800,42 @@ class EntityActionStepHandler(StepHandler):
             message += f"; the {failed_trigger} workflows did not run"
             data['trigger_failed'] = failed_trigger
         return StepResult(passed=True, message=message, data=data)
+
+    def _publish_gates_refusal(
+        self, entity_type: str, entity_id: str, db_entity: Any, context: StepContext,
+    ) -> Optional[StepResult]:
+        """A failed step when the ``before_publish`` gates (#996) refuse the publication.
+
+        The same gates as every other publish path, so a Publication Request Review
+        that is approved still waits for them: the step fails with their reasons
+        (``publish_blocked``, e.g. a gate's approval still open), nothing is written.
+        """
+        from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+        from src.models.process_workflows import EntityType as WFEntityType
+
+        if _trigger_type(context) == TriggerType.BEFORE_PUBLISH.value:
+            # Saving such a gate is refused; this stops one stored before that rule
+            return StepResult(
+                passed=False,
+                error="A before_publish gate can't publish: it would wait for its own run",
+                data={'error_code': PUBLISH_GATE_STEP_NOT_ALLOWED, 'error_params': {}},
+            )
+        wf_type = {
+            'data_product': WFEntityType.DATA_PRODUCT,
+            'data_contract': WFEntityType.DATA_CONTRACT,
+        }.get(entity_type)
+        if wf_type is None:
+            return None
+        inputs = {**publish_gate_inputs(db_entity), 'entity_id': str(entity_id)}
+        # For the requester (#996): after an approval, resume_workflow puts the
+        # approver in ``context.user_email``; the trigger keeps who asked
+        trigger = getattr(context, 'trigger_context', None)
+        requester = getattr(trigger, 'user_email', None) or context.user_email
+        try:
+            run_publish_gates(self._db, entity_type=wf_type, user_email=requester, **inputs)
+        except ValueError as e:
+            return _rule_step_error(e)
+        return None
 
     def _fire_publication_trigger(
         self, entity_type: str, entity_id: str, db_entity: Any, scope: str,
@@ -3832,7 +4022,9 @@ class GrantPermissionsStepHandler(StepHandler):
             # reliably across all SDK versions.
             import urllib.parse
 
-            securable_lower = securable_type_str.lower()  # e.g. "table", "schema"
+            from src.controller.grant_manager import permissions_securable_type
+
+            securable_lower = permissions_securable_type(securable_type_str)  # e.g. "table", "schema"
             encoded_name = urllib.parse.quote(target_full_name, safe='')
             path = f"/api/2.1/unity-catalog/permissions/{securable_lower}/{encoded_name}"
 
@@ -3948,6 +4140,47 @@ class GrantPermissionsStepHandler(StepHandler):
         return None
 
 
+class EvaluateAssetMaturityStepHandler(StepHandler):
+    """Runs the bulk maturity evaluation of table and view assets (#1414) and waits for it.
+
+    Config: optional ``catalog`` and ``schema_name`` (a schema needs its catalog); none
+    evaluates every table, view and metric view asset. The run is the one
+    ``POST /api/maturity-evaluations/assets`` starts, in this step's thread, with the
+    app's identity reading the UC tables. The result data has the run's counts. While
+    another run is going the step fails with ``maturity_bulk_run_in_progress``.
+    """
+
+    SUMMARY_KEYS = ('state', 'scope', 'total', 'processed', 'evaluated', 'changed', 'skipped',
+                    'error_count')
+
+    def execute(self, context: StepContext) -> StepResult:
+        from src.controller import maturity_bulk_evaluator as bulk
+        from src.controller.workflow_scheduler import SCHEDULER_USER
+
+        # The run takes minutes and this session would sit idle in the transaction its
+        # last read opened (the execution row's refresh); Lakebase ends such sessions
+        self._db.commit()
+        try:
+            scope = bulk.normalize_scope(self._config.get('catalog'),
+                                         self._config.get('schema_name'))
+            summary = bulk.run_now(scope, started_by=context.user_email or SCHEDULER_USER)
+        except (bulk.MaturityBulkScopeError, bulk.MaturityBulkRunInProgressError) as e:
+            return StepResult(passed=False, error=str(e),
+                              data={'error_code': e.code, 'error_params': e.params})
+        data = {'run_id': summary.get('id'), **{key: summary.get(key) for key in self.SUMMARY_KEYS}}
+        skipped = sum((summary.get('skipped') or {}).values())
+        message = (
+            f"Evaluated {summary.get('evaluated', 0)} of {summary.get('total', 0)} assets: "
+            f"{summary.get('changed', 0)} changed level, {skipped} skipped, "
+            f"{summary.get('error_count', 0)} errors"
+        )
+        if summary.get('state') != 'completed':
+            data.update(error_code=bulk.ERROR_RUN_FAILED, error_params={})
+            return StepResult(passed=False, message=message, data=data,
+                              error="The bulk maturity evaluation failed")
+        return StepResult(passed=True, message=message, data=data)
+
+
 class WorkflowExecutor:
     """Executes process workflows."""
 
@@ -3968,6 +4201,7 @@ class WorkflowExecutor:
         'webhook': WebhookStepHandler,
         'entity_action': EntityActionStepHandler,
         'grant_permissions': GrantPermissionsStepHandler,
+        'evaluate_asset_maturity': EvaluateAssetMaturityStepHandler,
     }
 
     def __init__(self, db: Session):
@@ -4011,13 +4245,33 @@ class WorkflowExecutor:
             db_execution = workflow_execution_repo.get(self._db, execution_id)
             if not db_execution:
                 raise ValueError(f"Execution {execution_id} not found")
-            # Reset execution state for retry
-            db_execution.status = ExecutionStatus.RUNNING.value
-            db_execution.started_at = utc_now()
-            db_execution.finished_at = None
-            db_execution.error_message = None
-            db_execution.current_step_id = None
+            # Take the record for this run only while it is still waiting to start
+            # (a retry resets a failed run to running before it gets here). One
+            # conditional UPDATE, so a cancel that landed after the run was queued
+            # is never turned back into running, nor lost to a racing worker.
+            claimed = self._db.execute(
+                sa_update(WorkflowExecutionDb)
+                .where(
+                    WorkflowExecutionDb.id == execution_id,
+                    WorkflowExecutionDb.status.in_(_STARTABLE_STATUSES),
+                )
+                .values(
+                    status=ExecutionStatus.RUNNING.value,
+                    started_at=utc_now(),
+                    finished_at=None,
+                    error_message=None,
+                    current_step_id=None,
+                ),
+                execution_options={'synchronize_session': False},
+            )
             self._db.commit()
+            self._db.refresh(db_execution)
+            if claimed.rowcount == 0:
+                logger.info(
+                    "Execution %s is %s, not waiting to start: no step runs",
+                    execution_id, db_execution.status,
+                )
+                return self._db_to_model(db_execution, workflow.name)
         else:
             # Create new execution record
             execution_create = WorkflowExecutionCreate(
@@ -4069,6 +4323,7 @@ class WorkflowExecutor:
         current_step_id = workflow.steps[0].step_id if workflow.steps else None
         final_status = ExecutionStatus.RUNNING
         error_message = None
+        first_step = True
         
         while current_step_id:
             step = steps_by_id.get(current_step_id)
@@ -4076,6 +4331,14 @@ class WorkflowExecutor:
                 error_message = f"Step not found: {current_step_id}"
                 final_status = ExecutionStatus.FAILED
                 break
+            
+            # An admin's cancel stops the run before its next step (#2088)
+            if not first_step and self._cancelled_mid_run(
+                db_execution.id, success_count, failure_count,
+            ):
+                final_status = ExecutionStatus.CANCELLED
+                break
+            first_step = False
             
             # Execute step
             start_time = time.time()
@@ -4110,14 +4373,14 @@ class WorkflowExecutor:
             # Check for blocking step (e.g., approval)
             if result.blocking:
                 final_status = ExecutionStatus.PAUSED
-                workflow_execution_repo.update_status(
-                    self._db,
+                if not self._write_while_running(
                     db_execution.id,
                     status=final_status.value,
                     current_step_id=current_step_id,
                     success_count=success_count,
                     failure_count=failure_count,
-                )
+                ):
+                    final_status = ExecutionStatus.CANCELLED
                 break
             
             # Determine next step
@@ -4133,10 +4396,9 @@ class WorkflowExecutor:
         
         _carry_to_later_gates(context)
 
-        # Finalize execution
-        if final_status != ExecutionStatus.PAUSED:
-            workflow_execution_repo.update_status(
-                self._db,
+        # Finalize execution (a cancelled one keeps what the cancel wrote)
+        if final_status not in (ExecutionStatus.PAUSED, ExecutionStatus.CANCELLED):
+            self._write_while_running(
                 db_execution.id,
                 status=final_status.value,
                 success_count=success_count,
@@ -4148,6 +4410,54 @@ class WorkflowExecutor:
         # Return execution with results
         db_execution = workflow_execution_repo.get(self._db, db_execution.id)
         return self._db_to_model(db_execution, workflow.name)
+
+    def _cancelled_mid_run(
+        self, execution_id: str, success_count: int, failure_count: int,
+    ) -> bool:
+        """Whether an admin cancelled the execution since its last step (#2088).
+
+        Read afresh (a column query, not the session's copy of the row). A
+        cancelled run stops before its next step; the cancel wrote the status,
+        message and ``finished_at``, the counters of the steps that ran are added.
+        """
+        if (
+            workflow_execution_repo.status_of(self._db, execution_id)
+            != ExecutionStatus.CANCELLED.value
+        ):
+            return False
+        self._keep_cancelled(execution_id, success_count, failure_count)
+        return True
+
+    def _keep_cancelled(self, execution_id: str, success_count: int, failure_count: int) -> None:
+        workflow_execution_repo.update_status_if(
+            self._db,
+            execution_id,
+            expected=ExecutionStatus.CANCELLED.value,
+            success_count=success_count,
+            failure_count=failure_count,
+        )
+        logger.info("Execution %s was cancelled while running: stopped", execution_id)
+
+    def _write_while_running(self, execution_id: str, **fields: Any) -> bool:
+        """Write the pause or final state only while the execution is ``running``.
+
+        One atomic ``UPDATE ... WHERE status = 'running'``, so a cancel that
+        lands between the last check and this write is kept (#2088). When it
+        lost, the counters are added to the cancelled record. Returns whether
+        the write applied.
+        """
+        if workflow_execution_repo.update_status_if(
+            self._db, execution_id, expected=ExecutionStatus.RUNNING.value, **fields,
+        ):
+            return True
+        if (
+            workflow_execution_repo.status_of(self._db, execution_id)
+            == ExecutionStatus.CANCELLED.value
+        ):
+            self._keep_cancelled(
+                execution_id, fields.get('success_count', 0), fields.get('failure_count', 0),
+            )
+        return False
 
     def _approval_pause_record(
         self, execution_id: str, step: Any, *, refresh: bool = False,
@@ -4268,6 +4578,28 @@ class WorkflowExecutor:
             except (TypeError, ValueError, AttributeError):
                 require_all = False
         return require_all is True or str(require_all).strip().lower() == 'true'
+
+    def start_execution_record(
+        self,
+        workflow: ProcessWorkflow,
+        *,
+        trigger_context: Optional[TriggerContext],
+        triggered_by: Optional[str],
+    ) -> WorkflowExecution:
+        """Record a manual run before its steps run, so the caller has its id (#1716).
+
+        The steps run later through ``execute_workflow(..., execution_id=...)``,
+        which reuses the record (as a retry does).
+        """
+        db_execution = workflow_execution_repo.create(
+            self._db,
+            WorkflowExecutionCreate(
+                workflow_id=workflow.id,
+                trigger_context=trigger_context,
+                triggered_by=triggered_by,
+            ),
+        )
+        return self._db_to_model(db_execution, workflow.name)
 
     def paused_at_required_approval(self, execution_id: str) -> bool:
         """Whether the execution waits at a ``require_all`` approval step,
@@ -4842,6 +5174,11 @@ class WorkflowExecutor:
                 final_status = ExecutionStatus.FAILED
                 break
             
+            # An admin's cancel stops the run before its next step (#2088)
+            if self._cancelled_mid_run(execution_id, success_count, failure_count):
+                final_status = ExecutionStatus.CANCELLED
+                break
+            
             # Execute step
             start_time = time.time()
             result = self._execute_step(step, context)
@@ -4875,14 +5212,14 @@ class WorkflowExecutor:
             # Check for another blocking step
             if result.blocking:
                 final_status = ExecutionStatus.PAUSED
-                workflow_execution_repo.update_status(
-                    self._db,
+                if not self._write_while_running(
                     execution_id,
                     status=final_status.value,
                     current_step_id=next_step_id,
                     success_count=success_count,
                     failure_count=failure_count,
-                )
+                ):
+                    final_status = ExecutionStatus.CANCELLED
                 break
             
             # Determine next step
@@ -4896,10 +5233,10 @@ class WorkflowExecutor:
                     final_status = ExecutionStatus.FAILED
                     error_message = result.message or result.error
         
-        # Finalize execution if not paused again
-        if final_status != ExecutionStatus.PAUSED:
-            workflow_execution_repo.update_status(
-                self._db,
+        # Finalize execution if not paused again; a cancelled run keeps what the
+        # cancel wrote and its outcome is not applied to the entity
+        if final_status not in (ExecutionStatus.PAUSED, ExecutionStatus.CANCELLED):
+            if not self._write_while_running(
                 execution_id,
                 status=final_status.value,
                 current_step_id=None,
@@ -4907,7 +5244,10 @@ class WorkflowExecutor:
                 failure_count=failure_count,
                 error_message=error_message,
                 finished_at=utc_now(),
-            )
+            ):
+                return self._db_to_model(
+                    workflow_execution_repo.get(self._db, execution_id), workflow.name,
+                )
             
             # Handle entity status updates based on workflow outcome
             self._handle_workflow_completion(
@@ -5174,6 +5514,8 @@ class WorkflowExecutor:
                         logger.info("Asset %s status set to '%s' after the review", entity_id,
                                     target)
                         self._db.commit()
+                        from src.common.search_live_index import reindex_asset
+                        reindex_asset(db_asset)
                     
             # Data contract deploy request decided by an approver: record it in
             # the change log, as the legacy handle-deploy flow does. A
@@ -5318,6 +5660,7 @@ class WorkflowExecutor:
         """
         from src.common.app_state import get_app_state_manager
         from src.controller.data_products_manager import DataProductsManager
+        from src.common.search_live_index import reindex_product
         from src.db_models.data_products import DataProductDb
 
         product = self._db.get(DataProductDb, product_id)
@@ -5376,6 +5719,8 @@ class WorkflowExecutor:
                 manager.fire_status_change_trigger(
                     product_id, product.name, current_status, reached_status, responded_by,
                 )
+                # Keep the search entry in step with the status written above
+                reindex_product(product, self._db)
         if reached_status == target_status:
             logger.info(
                 "Data product %s moved to '%s' after its review",

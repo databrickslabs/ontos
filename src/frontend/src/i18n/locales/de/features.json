@@ -23,6 +23,14 @@
     "name": "Produkte",
     "description": "Verwandte Databricks-Assets mit Tags gruppieren und verwalten."
   },
+  "marketplace": {
+    "name": "Marktplatz",
+    "description": "Verfügbare Datenprodukte durchsuchen und abonnieren."
+  },
+  "my-products": {
+    "name": "Meine Produkte",
+    "description": "Abonnierte Datenprodukte ansehen und verwalten."
+  },
   "concepts": {
     "name": "Konzepte",
     "description": "Durchsuchen, suchen und verwalten Sie Geschäftskonzepte, Konzeptschemata und Hierarchien."
@@ -67,13 +75,9 @@
     "name": "Sicherheitsfunktionen",
     "description": "Erweiterte Sicherheit wie Differenzialprivacy aktivieren."
   },
-  "entitlements": {
-    "name": "Berechtigungen",
-    "description": "Zugriffsrechte über Personas und Gruppen verwalten."
-  },
-  "entitlements-sync": {
-    "name": "Berechtigungsabgleich",
-    "description": "Berechtigungen mit externen Systemen synchronisieren."
+  "access-policies": {
+    "name": "Zugriffsrichtlinien",
+    "description": "Definieren Sie, wer was mit welchen Daten tun darf, als W3C-ODRL-Richtlinien, Zielgruppen und Asset-Sammlungen."
   },
   "search": {
     "name": "Suche",

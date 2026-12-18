@@ -242,5 +242,28 @@
     "policyDisabled": "Um administrador tem de ativar as atualizações não atómicas revistas antes da confirmação. As páginas novas não são afetadas.",
     "saveFirst": "Guarde esta revisão exata antes de aceitar a atualização.",
     "ack": "Revi estas alterações exatas e aceito o risco restante de substituição não atómica para esta página."
+  },
+  "service": {
+    "title": "Modo de serviço de publicação",
+    "authorizationTitle": "Autorização de publicação",
+    "loading": "A carregar a autorização de publicação…",
+    "disabled": "A autorização do serviço de publicação está desativada ou não foi comunicada. Configure-a em Definições > Tarefas antes de publicar.",
+    "configure": "Configurar autorização de publicação",
+    "writer": "Identidade do serviço de publicação",
+    "principal_id": "ID da entidade de serviço",
+    "client_id": "ID da aplicação (cliente)",
+    "workspace_id": "ID da área de trabalho de publicação",
+    "account_id": "ID da conta de publicação",
+    "requester": "Pessoa requerente",
+    "requester_user": "Nome",
+    "requester_email": "E-mail principal",
+    "requester_username": "Nome de utilizador / UPN",
+    "notProvided": "Não fornecido",
+    "requesterUnavailable": "Não foi possível carregar os dados da pessoa requerente. O servidor tem de verificar a identidade autenticada antes da confirmação.",
+    "permissions": "O serviço de publicação utiliza as suas próprias permissões de Page, não as permissões pessoais do utilizador. As listas de acesso de Page por utilizador não são aplicadas.",
+    "managed": "Apenas são suportadas Pages geridas. São necessárias uma vinculação de gestor atual e uma atribuição direta de função Ontos; permissões apenas de grupo não autorizam a publicação.",
+    "revocation": "Desativar apenas a conta da plataforma não cancela o trabalho do serviço em fila. Para revogar a sua autorização de publicação, remova a vinculação de gestor ou a atribuição direta de função, ou desative a publicação.",
+    "review": "Continua a ser necessário rever o conteúdo exato, o público e o âmbito. Mantêm-se as confirmações obrigatórias, a aceitação do risco de atualização não atómica e os fluxos configurados.",
+    "readUnavailable": "O acesso do serviço ao conteúdo de Pages geridas não está disponível ou não foi comunicado."
   }
 }

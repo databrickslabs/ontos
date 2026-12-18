@@ -116,12 +116,34 @@ beforeEach(() => {
       const path = String(input).replace('/api/knowledge-publications', '');
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       calls.push({ path, body });
+      if (path === '/api/user/details')
+        return respond({
+          user: 'Publication reviewer',
+          email: 'reviewer@example.invalid',
+          username: 'reviewer@directory.example',
+        });
       if (path === '/capabilities') {
         if (capabilitiesPending)
           await new Promise<void>((resolve) => {
             releaseCapabilities = resolve;
           });
         return respond({
+          authorization: {
+            mode: 'publisher_service',
+            enabled: true,
+            writer: {
+              principal_id: '424242',
+              client_id: 'publisher-client',
+              workspace_id: '123',
+              account_id: 'account-1',
+            },
+            requester_verification: 'authenticated_self_and_direct_bindings',
+            page_access: 'managed_pages_only',
+            per_user_page_acl: false,
+            platform_deactivation_revokes_queued_work: false,
+          },
+          service_remote_read: { available: true, reason: null },
+          user_remote_read: { available: false, reason: null },
           destination,
           templates,
           operations: {

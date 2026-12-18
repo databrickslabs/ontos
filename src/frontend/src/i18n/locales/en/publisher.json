@@ -242,5 +242,28 @@
     "policyDisabled": "An administrator must enable reviewed non-atomic updates before you can confirm this Page update. New Pages are unaffected.",
     "saveFirst": "Save this exact revision before acknowledging its update.",
     "ack": "I reviewed these exact field changes and accept the remaining non-atomic overwrite risk for this Page."
+  },
+  "service": {
+    "title": "Publisher service mode",
+    "authorizationTitle": "Publishing authorization",
+    "loading": "Loading publishing authorization…",
+    "disabled": "Publisher-service authorization is disabled or has not been reported. Configure it in Settings > Jobs before publishing.",
+    "configure": "Configure publishing authorization",
+    "writer": "Publisher service identity",
+    "principal_id": "Service principal ID",
+    "client_id": "Application (client) ID",
+    "workspace_id": "Publishing workspace ID",
+    "account_id": "Publishing account ID",
+    "requester": "Human requester",
+    "requester_user": "Name",
+    "requester_email": "Primary email",
+    "requester_username": "Username / UPN",
+    "notProvided": "Not supplied",
+    "requesterUnavailable": "Requester details could not be loaded. The server must verify your authenticated identity before confirmation.",
+    "permissions": "The publisher service uses its own Page permissions, not your personal Page permissions. Per-user Page ACLs are not enforced.",
+    "managed": "Only managed Pages are supported. A current manager binding and a direct Ontos role assignment are required; group-only grants do not authorize publishing.",
+    "revocation": "Deactivating your platform account alone does not cancel queued service work. To revoke queued publishing authority, remove the manager binding or direct role assignment, or disable publishing.",
+    "review": "You must still review the exact content, audience and scope. Required confirmations, acknowledgment of non-atomic update risk and configured workflows still apply.",
+    "readUnavailable": "Service access to managed Page content is unavailable or has not been reported."
   }
 }

@@ -120,7 +120,25 @@ export const fields = [
 ] as const;
 export const sourceKey = (ref: SourceRef) => `${ref.entity_type}:${ref.entity_id}`;
 
+export interface PublisherAuthorization {
+  mode: 'disabled' | 'publisher_service';
+  enabled: boolean;
+  writer: {
+    principal_id: string | number;
+    client_id: string;
+    workspace_id: string | number;
+    account_id: string;
+  } | null;
+  requester_verification: 'authenticated_self_and_direct_bindings';
+  page_access: 'managed_pages_only';
+  per_user_page_acl: false;
+  platform_deactivation_revokes_queued_work: false;
+}
+
 export interface Capabilities {
+  authorization?: PublisherAuthorization;
+  service_remote_read?: { available: boolean; reason: string | null };
+  user_remote_read?: { available: boolean; reason: string | null };
   update_policy?: {
     enabled: boolean;
     kind: 'reviewed_nonatomic';

@@ -242,5 +242,28 @@
     "policyDisabled": "Un administrateur doit activer les mises à jour non atomiques vérifiées avant cette confirmation. Les nouvelles pages ne sont pas concernées.",
     "saveFirst": "Enregistrez cette révision exacte avant d’accepter sa modification.",
     "ack": "J’ai vérifié ces modifications exactes et j’accepte le risque résiduel d’écrasement non atomique pour cette page."
+  },
+  "service": {
+    "title": "Mode service de publication",
+    "authorizationTitle": "Autorisation de publication",
+    "loading": "Chargement de l’autorisation de publication…",
+    "disabled": "L’autorisation du service de publication est désactivée ou non signalée. Configurez-la dans Paramètres > Tâches avant de publier.",
+    "configure": "Configurer l’autorisation de publication",
+    "writer": "Identité du service de publication",
+    "principal_id": "ID du principal de service",
+    "client_id": "ID d’application (client)",
+    "workspace_id": "ID de l’espace de travail de publication",
+    "account_id": "ID du compte de publication",
+    "requester": "Personne à l’origine de la demande",
+    "requester_user": "Nom",
+    "requester_email": "Adresse e-mail principale",
+    "requester_username": "Nom d’utilisateur / UPN",
+    "notProvided": "Non fourni",
+    "requesterUnavailable": "Les informations de la personne n’ont pas pu être chargées. Le serveur doit vérifier votre identité authentifiée avant la confirmation.",
+    "permissions": "Le service de publication utilise ses propres autorisations Page, pas vos autorisations personnelles. Les listes d’accès Page par utilisateur ne sont pas appliquées.",
+    "managed": "Seules les Pages gérées sont prises en charge. Une liaison de gestionnaire actuelle et une attribution directe de rôle Ontos sont requises ; les droits de groupe seuls n’autorisent pas la publication.",
+    "revocation": "La seule désactivation de votre compte de plateforme n’annule pas les tâches de service en attente. Pour révoquer leur autorisation de publication, supprimez la liaison de gestionnaire ou l’attribution directe de rôle, ou désactivez la publication.",
+    "review": "Vous devez toujours examiner le contenu exact, l’audience et le périmètre. Les confirmations obligatoires, l’acceptation du risque de mise à jour non atomique et les workflows configurés restent applicables.",
+    "readUnavailable": "L’accès du service au contenu des Pages gérées est indisponible ou non signalé."
   }
 }

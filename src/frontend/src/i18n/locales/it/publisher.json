@@ -242,5 +242,28 @@
     "policyDisabled": "Un amministratore deve abilitare gli aggiornamenti non atomici esaminati prima della conferma. Le nuove pagine non sono interessate.",
     "saveFirst": "Salva questa revisione esatta prima di accettarne l’aggiornamento.",
     "ack": "Ho esaminato queste modifiche esatte e accetto il rischio residuo di sovrascrittura non atomica per questa pagina."
+  },
+  "service": {
+    "title": "Modalità servizio di pubblicazione",
+    "authorizationTitle": "Autorizzazione alla pubblicazione",
+    "loading": "Caricamento dell’autorizzazione alla pubblicazione…",
+    "disabled": "L’autorizzazione del servizio di pubblicazione è disattivata o non è stata comunicata. Configurarla in Impostazioni > Processi prima di pubblicare.",
+    "configure": "Configura l’autorizzazione alla pubblicazione",
+    "writer": "Identità del servizio di pubblicazione",
+    "principal_id": "ID dell’entità servizio",
+    "client_id": "ID applicazione (client)",
+    "workspace_id": "ID dell’area di lavoro di pubblicazione",
+    "account_id": "ID dell’account di pubblicazione",
+    "requester": "Persona richiedente",
+    "requester_user": "Nome",
+    "requester_email": "E-mail principale",
+    "requester_username": "Nome utente / UPN",
+    "notProvided": "Non fornito",
+    "requesterUnavailable": "Impossibile caricare i dati della persona richiedente. Il server deve verificare l’identità autenticata prima della conferma.",
+    "permissions": "Il servizio di pubblicazione usa le proprie autorizzazioni Page, non quelle personali dell’utente. Gli elenchi di accesso Page per utente non vengono applicati.",
+    "managed": "Sono supportate solo le Pages gestite. Sono richiesti un collegamento di gestione attuale e un’assegnazione diretta di ruolo Ontos; i soli diritti di gruppo non autorizzano la pubblicazione.",
+    "revocation": "La sola disattivazione dell’account della piattaforma non annulla le attività del servizio in coda. Per revocarne l’autorizzazione alla pubblicazione, rimuovere il collegamento di gestione o l’assegnazione diretta di ruolo, oppure disattivare la pubblicazione.",
+    "review": "È comunque necessario esaminare contenuto esatto, destinatari e ambito. Restano validi le conferme obbligatorie, l’accettazione del rischio di aggiornamento non atomico e i flussi configurati.",
+    "readUnavailable": "L’accesso del servizio ai contenuti delle Pages gestite non è disponibile o non è stato comunicato."
   }
 }

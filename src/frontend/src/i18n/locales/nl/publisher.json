@@ -242,5 +242,28 @@
     "policyDisabled": "Een beheerder moet beoordeelde niet-atomaire updates inschakelen voordat u deze paginawijziging kunt bevestigen. Nieuwe pagina’s worden niet beïnvloed.",
     "saveFirst": "Sla deze exacte revisie op voordat u de wijziging erkent.",
     "ack": "Ik heb deze exacte veldwijzigingen beoordeeld en accepteer het resterende risico op niet-atomair overschrijven voor deze pagina."
+  },
+  "service": {
+    "title": "Publicatieservicemodus",
+    "authorizationTitle": "Publicatieautorisatie",
+    "loading": "Publicatieautorisatie laden…",
+    "disabled": "Autorisatie voor de publicatieservice is uitgeschakeld of niet gemeld. Configureer deze vóór publicatie via Instellingen > Taken.",
+    "configure": "Publicatieautorisatie configureren",
+    "writer": "Identiteit van de publicatieservice",
+    "principal_id": "Service-principal-ID",
+    "client_id": "Toepassings-ID (client)",
+    "workspace_id": "Werkruimte-ID voor publicatie",
+    "account_id": "Account-ID voor publicatie",
+    "requester": "Menselijke aanvrager",
+    "requester_user": "Naam",
+    "requester_email": "Primair e-mailadres",
+    "requester_username": "Gebruikersnaam / UPN",
+    "notProvided": "Niet verstrekt",
+    "requesterUnavailable": "De gegevens van de aanvrager konden niet worden geladen. De server moet uw aangemelde identiteit vóór bevestiging verifiëren.",
+    "permissions": "De publicatieservice gebruikt haar eigen Page-machtigingen, niet uw persoonlijke Page-machtigingen. Page-toegangsregels per gebruiker worden niet afgedwongen.",
+    "managed": "Alleen beheerde Pages worden ondersteund. Een actuele beheerderskoppeling en een directe Ontos-roltoewijzing zijn vereist; alleen groepsrechten geven geen publicatierecht.",
+    "revocation": "Alleen uw platformaccount deactiveren annuleert geen servicewerk in de wachtrij. Trek publicatierechten voor de wachtrij in door de beheerderskoppeling of directe roltoewijzing te verwijderen, of publicatie uit te schakelen.",
+    "review": "U moet de exacte inhoud, doelgroep en reikwijdte blijven controleren. Verplichte bevestigingen, erkenning van het risico bij niet-atomaire updates en ingestelde workflows blijven gelden.",
+    "readUnavailable": "Servicetoegang tot inhoud van beheerde Pages is niet beschikbaar of niet gemeld."
   }
 }

@@ -242,5 +242,28 @@
     "policyDisabled": "Ein Administrator muss geprüfte nicht atomare Updates aktivieren, bevor Sie diese Änderung bestätigen können. Neue Seiten sind nicht betroffen.",
     "saveFirst": "Speichern Sie diese genaue Revision, bevor Sie die Änderung bestätigen.",
     "ack": "Ich habe diese genauen Feldänderungen geprüft und akzeptiere das verbleibende Risiko nicht atomarer Überschreibungen für diese Seite."
+  },
+  "service": {
+    "title": "Veröffentlichungsdienst-Modus",
+    "authorizationTitle": "Veröffentlichungsberechtigung",
+    "loading": "Veröffentlichungsberechtigung wird geladen…",
+    "disabled": "Die Autorisierung des Veröffentlichungsdienstes ist deaktiviert oder wurde nicht gemeldet. Konfigurieren Sie sie vor der Veröffentlichung unter Einstellungen > Jobs.",
+    "configure": "Veröffentlichungsberechtigung konfigurieren",
+    "writer": "Identität des Veröffentlichungsdienstes",
+    "principal_id": "Dienstprinzipal-ID",
+    "client_id": "Anwendungs-ID (Client)",
+    "workspace_id": "Arbeitsbereichs-ID für Veröffentlichungen",
+    "account_id": "Konto-ID für Veröffentlichungen",
+    "requester": "Anfragende Person",
+    "requester_user": "Name",
+    "requester_email": "Primäre E-Mail-Adresse",
+    "requester_username": "Benutzername / UPN",
+    "notProvided": "Nicht angegeben",
+    "requesterUnavailable": "Die Angaben zur anfragenden Person konnten nicht geladen werden. Der Server muss Ihre angemeldete Identität vor der Bestätigung überprüfen.",
+    "permissions": "Der Veröffentlichungsdienst verwendet seine eigenen Page-Berechtigungen, nicht Ihre persönlichen. Benutzerbezogene Page-Zugriffslisten werden nicht durchgesetzt.",
+    "managed": "Es werden nur verwaltete Pages unterstützt. Eine aktuelle Verwaltungszuordnung und eine direkte Ontos-Rollenzuweisung sind erforderlich; reine Gruppenberechtigungen erlauben keine Veröffentlichung.",
+    "revocation": "Die Deaktivierung Ihres Plattformkontos allein beendet keine wartenden Dienstaufträge. Entfernen Sie zum Widerruf der Veröffentlichungsbefugnis die Verwaltungszuordnung oder direkte Rollenzuweisung, oder deaktivieren Sie Veröffentlichungen.",
+    "review": "Sie müssen weiterhin den genauen Inhalt, die Zielgruppe und den Umfang prüfen. Erforderliche Bestätigungen, die Anerkennung nicht-atomarer Aktualisierungsrisiken und konfigurierte Workflows gelten weiterhin.",
+    "readUnavailable": "Der Dienstzugriff auf Inhalte verwalteter Pages ist nicht verfügbar oder wurde nicht gemeldet."
   }
 }

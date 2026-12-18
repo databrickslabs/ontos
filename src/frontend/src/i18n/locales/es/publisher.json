@@ -242,5 +242,28 @@
     "policyDisabled": "Un administrador debe habilitar las actualizaciones no atómicas revisadas antes de confirmar. Las páginas nuevas no se ven afectadas.",
     "saveFirst": "Guarde esta revisión exacta antes de aceptar su actualización.",
     "ack": "He revisado estos cambios exactos y acepto el riesgo restante de sobrescritura no atómica para esta página."
+  },
+  "service": {
+    "title": "Modo de servicio de publicación",
+    "authorizationTitle": "Autorización de publicación",
+    "loading": "Cargando la autorización de publicación…",
+    "disabled": "La autorización del servicio de publicación está desactivada o no se ha comunicado. Configúrela en Configuración > Trabajos antes de publicar.",
+    "configure": "Configurar la autorización de publicación",
+    "writer": "Identidad del servicio de publicación",
+    "principal_id": "ID de entidad de servicio",
+    "client_id": "ID de aplicación (cliente)",
+    "workspace_id": "ID del espacio de trabajo de publicación",
+    "account_id": "ID de la cuenta de publicación",
+    "requester": "Persona solicitante",
+    "requester_user": "Nombre",
+    "requester_email": "Correo electrónico principal",
+    "requester_username": "Nombre de usuario / UPN",
+    "notProvided": "No proporcionado",
+    "requesterUnavailable": "No se pudieron cargar los datos de la persona solicitante. El servidor debe verificar su identidad autenticada antes de la confirmación.",
+    "permissions": "El servicio de publicación utiliza sus propios permisos de Page, no sus permisos personales. No se aplican listas de acceso de Page por usuario.",
+    "managed": "Solo se admiten Pages gestionadas. Se requieren una vinculación de gestor vigente y una asignación directa de rol de Ontos; los permisos concedidos solo por grupo no autorizan la publicación.",
+    "revocation": "Desactivar únicamente su cuenta de plataforma no cancela el trabajo del servicio en cola. Para revocar su autorización de publicación, elimine la vinculación de gestor o la asignación directa de rol, o desactive la publicación.",
+    "review": "Debe seguir revisando el contenido exacto, la audiencia y el alcance. Siguen siendo obligatorias las confirmaciones, la aceptación del riesgo de actualización no atómica y los flujos configurados.",
+    "readUnavailable": "El acceso del servicio al contenido de Pages gestionadas no está disponible o no se ha comunicado."
   }
 }

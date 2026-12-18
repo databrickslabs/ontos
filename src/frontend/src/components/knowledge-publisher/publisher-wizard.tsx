@@ -5,6 +5,7 @@ import { readScopes, writeScopes, type SavedScope } from './saved-scopes';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useApi, type ApiResponse } from '@/hooks/use-api';
+import type { UserInfo } from '@/types/user';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -105,6 +106,13 @@ export function PublisherWizard({
   const [updateAcknowledgements, setUpdateAcknowledgements] = useState<Record<string, boolean>>({});
   const [destructiveAck, setDestructiveAck] = useState(false);
   const [capabilities, setCapabilities] = useState<Capabilities>();
+  const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
+  const [requester, setRequester] = useState<Pick<UserInfo, 'user' | 'email' | 'username'>>();
+  const [requesterUnavailable, setRequesterUnavailable] = useState(false);
+  const serviceMode = capabilities?.authorization?.mode === 'publisher_service';
+  const serviceEnabled = serviceMode && capabilities?.authorization?.enabled === true;
+  const serviceRemoteRead = serviceEnabled && capabilities?.service_remote_read?.available === true;
+
   const [history, setHistory] = useState<Publication[]>([]);
   const [batchRunId, setBatchRunId] = useState<string>();
   const [filter, setFilter] = useState('');
@@ -140,6 +148,7 @@ export function PublisherWizard({
     }
     void get<Capabilities>(`${base}/capabilities`).then((r) => {
       if (mounted) {
+        setCapabilitiesLoaded(true);
         if (r.error) setError(r.error);
         else {
           setCapabilities(r.data);
@@ -159,6 +168,29 @@ export function PublisherWizard({
       searchSequence.current++;
     };
   }, [get]);
+  useEffect(() => {
+    if (!serviceMode) return;
+    let mounted = true;
+    setRequester(undefined);
+    setRequesterUnavailable(false);
+    void get<UserInfo>('/api/user/details').then((response) => {
+      if (!mounted) return;
+      const details = response.data;
+      if (response.error || !details || (!details.email && !details.username)) {
+        setRequesterUnavailable(true);
+        return;
+      }
+      const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
+      setRequester({
+        user: text(details.user),
+        email: text(details.email),
+        username: text(details.username),
+      });
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [get, serviceMode]);
   useEffect(() => {
     setLocalScopeAck(false);
   }, [selected]);
@@ -625,6 +657,68 @@ export function PublisherWizard({
           </p>
         )}
         {!canWrite && <p role="status">{t('readOnly')}</p>}
+        <section
+          aria-label={t(serviceMode ? 'service.title' : 'service.authorizationTitle')}
+          className="rounded-md border-2 border-primary/40 bg-muted/50 p-4 space-y-3 text-sm"
+        >
+          <h2 className="text-base font-semibold">
+            {t(serviceMode ? 'service.title' : 'service.authorizationTitle')}
+          </h2>
+          {!capabilitiesLoaded ? (
+            <p role="status">{t('service.loading')}</p>
+          ) : (
+            !serviceEnabled && <p role="status">{t('service.disabled')}</p>
+          )}
+          {!serviceEnabled && (
+            <a className="underline" href="/settings/jobs">
+              {t('service.configure')}
+            </a>
+          )}
+          {serviceMode && (
+            <>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div>
+                  <h3 className="font-semibold">{t('service.writer')}</h3>
+                  <dl className="break-all space-y-1">
+                    {(['principal_id', 'client_id', 'workspace_id', 'account_id'] as const).map(
+                      (key) => {
+                        const value = capabilities?.authorization?.writer?.[key];
+                        const visible =
+                          typeof value === 'string' && value.trim()
+                            ? value
+                            : typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+                              ? String(value)
+                              : t('service.notProvided');
+                        return (
+                          <div key={key}>
+                            <dt>{t(`service.${key}`)}</dt>
+                            <dd className="font-mono">{visible}</dd>
+                          </div>
+                        );
+                      }
+                    )}
+                  </dl>
+                </div>
+                <div>
+                  <h3 className="font-semibold">{t('service.requester')}</h3>
+                  <dl className="break-all space-y-1">
+                    {(['user', 'email', 'username'] as const).map((key) => (
+                      <div key={key}>
+                        <dt>{t(`service.requester_${key}`)}</dt>
+                        <dd>{requester?.[key] || t('service.notProvided')}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {requesterUnavailable && <p role="status">{t('service.requesterUnavailable')}</p>}
+                </div>
+              </div>
+              <p>{t('service.permissions')}</p>
+              <p>{t('service.managed')}</p>
+              <p className="font-semibold">{t('service.revocation')}</p>
+              <p>{t('service.review')}</p>
+            </>
+          )}
+        </section>
         <details>
           <summary>{t('capabilities')}</summary>
           {capabilities ? <Json value={capabilities} /> : <p>{t('unknown')}</p>}
@@ -1814,7 +1908,7 @@ export function PublisherWizard({
                   </Button>
                   <Button
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || !serviceRemoteRead}
                     onClick={() =>
                       void run(async () =>
                         setDiff({
@@ -1832,6 +1926,9 @@ export function PublisherWizard({
                   >
                     {t('reconcile')}
                   </Button>
+                  {!serviceRemoteRead && (
+                    <p className="text-sm text-muted-foreground">{t('service.readUnavailable')}</p>
+                  )}
                   <Button
                     variant="outline"
                     disabled={busy}

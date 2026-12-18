@@ -329,3 +329,126 @@ def validate_job_targets(
         raise
     except Exception:
         _deny("target_access_denied")
+
+
+# Exact catalog asset-type vocabulary; never classify by title or substring.
+_SOURCE_TYPES = {
+    "Table": "table",
+    "Dashboard": "dashboard",
+    "Notebook": "notebook",
+    "App": "app",
+    "Query": "query",
+    "GenieSpace": "genie_space",
+    "Page": "page",
+}
+
+
+def _source_identity(kind, target):
+    # Normalize UUID spelling only, never names/FQNs, URL paths or display text.
+    if kind in {"dashboard", "query", "page", "genie_space"}:
+        try:
+            return UUID(target).hex
+        except (ValueError, TypeError, AttributeError):
+            return None
+    return target
+
+
+def validate_source_linked_job_targets(client, links, account_id, sources) -> list[dict]:
+    """Authorize *metadata links* derived exactly from freshly authorized Assets.
+
+    This establishes Ontos catalog visibility, NOT UC SELECT, native content
+    access, or permission to execute/open the target as the actor. It never calls
+    a native asset metadata/content API under the SP. Confirmation must already
+    have passed the real author's OBO preflight. The executor must reload source
+    visibility/eligibility and compare source/config versions with the confirmed
+    plan immediately before calling this function; cached/browser snapshots are
+    not authority.
+
+    Each source must be a SourceSnapshot with ref.entity_type='asset', a stable
+    ref/entity_id and version, and authoritative attributes: platform=databricks,
+    asset_type (exact catalog type), location (bare native ID/FQN), asset_scope_id
+    (explicit containing scope). A related product Asset must be independently
+    loaded into such a snapshot through its exact SourceRef; nested summaries,
+    output-port strings, source names and arbitrary target associations do not
+    authorize anything. Scope cannot be inferred from the destination or client.
+
+    Unmatched native links fail with target_source_binding_required. They must
+    use validate_job_targets with current actor ACL/grant proof instead. Never
+    catch other failures as permission to publish. No persistence or Page writes.
+    """
+    from src.models.knowledge_publications import SourceSnapshot
+
+    links = _links(links, account_id)
+    if not isinstance(sources, list) or len(sources) > 200:
+        _deny("target_source_input_invalid", 422)
+    bindings = set()
+    seen_refs = set()
+    for source in sources:
+        if not isinstance(source, SourceSnapshot):
+            _deny("target_source_input_invalid", 422)
+        if source.ref.entity_type != "asset":
+            continue
+        if source.ref.key in seen_refs:
+            _deny("target_source_ambiguous", 422)
+        seen_refs.add(source.ref.key)
+        if not source.ref.entity_id or not source.version:
+            _deny("target_source_input_invalid", 422)
+        attributes = source.attributes
+        platform = attributes.get("platform")
+        if not isinstance(platform, str) or platform.casefold() != "databricks":
+            continue
+        asset_type = attributes.get("asset_type")
+        kind = _SOURCE_TYPES.get(asset_type) if isinstance(asset_type, str) else None
+        location, scope = attributes.get("location"), attributes.get("asset_scope_id")
+        if not kind or not isinstance(location, str) or not isinstance(scope, str):
+            continue
+        # Apply the same strict target syntax/scope validation to source identity.
+        candidate = _links(
+            [
+                {
+                    "category": "SOURCE",
+                    "target_type": kind,
+                    "target": location,
+                    "asset_scope_id": scope,
+                }
+            ],
+            account_id,
+        )[0]
+        identity = _source_identity(kind, candidate.target)
+        if identity is not None:
+            bindings.add((kind, scope, identity))
+
+    descriptors = []
+    workspace_scope = None
+    metastore_scope = None
+    for link in links:
+        kind, target, scope = link.target_type, link.target, link.asset_scope_id
+        if kind != "external_url":
+            if (kind, scope, _source_identity(kind, target)) not in bindings:
+                _deny("target_source_binding_required")
+            try:
+                if kind in _WORKSPACE:
+                    if workspace_scope is None:
+                        workspace_scope = str(client.get_workspace_id())
+                    if scope != workspace_scope:
+                        _deny("target_workspace_mismatch")
+                elif kind == "table":
+                    if metastore_scope is None:
+                        metastore_scope = client.metastores.current().metastore_id
+                    if scope != metastore_scope:
+                        _deny("target_metastore_mismatch")
+                elif kind == "page" and client.config.account_id != account_id:
+                    _deny("target_account_unverified")
+            except HTTPException:
+                raise
+            except Exception:
+                _deny("target_scope_unavailable")
+        descriptors.append(
+            {
+                "category": link.category,
+                "asset_type": _TYPES[kind],
+                "asset_scope_id": scope,
+                "asset_id": target,
+            }
+        )
+    return descriptors

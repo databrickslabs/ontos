@@ -360,3 +360,134 @@ def test_native_acl_lookup_error_never_dispatches(case):
         dispatch(descriptors)
     assert "SECRET" not in str(exc.value.detail)
     dispatch.assert_not_called()
+
+
+def asset_snapshot(kind="Table", location="catalog.schema.inventory", scope=META, **overrides):
+    from src.models.knowledge_publications import SourceRef, SourceSnapshot
+
+    attributes = {
+        "platform": "databricks",
+        "asset_type": kind,
+        "location": location,
+        "asset_scope_id": scope,
+    }
+    attributes.update(overrides)
+    return SourceSnapshot(
+        ref=SourceRef(entity_type="asset", entity_id=ID),
+        name="Unrelated display title",
+        version="v2",
+        attributes=attributes,
+    )
+
+
+def derived(case, links, sources):
+    from src.common.knowledge_targets import validate_source_linked_job_targets
+
+    return validate_source_linked_job_targets(case.client, links, ACCOUNT, sources)
+
+
+@pytest.mark.parametrize(
+    "catalog_type,kind,target,scope",
+    [
+        ("Table", "table", "catalog.schema.inventory", META),
+        ("Dashboard", "dashboard", ID, "123"),
+        ("Notebook", "notebook", "456", "123"),
+        ("App", "app", "inventory-app", "123"),
+        ("Query", "query", ID, "123"),
+        ("GenieSpace", "genie_space", "a" * 32, "123"),
+        ("Page", "page", ID, ACCOUNT),
+    ],
+)
+def test_exact_source_link_metadata_needs_no_sp_native_read(
+    case, catalog_type, kind, target, scope
+):
+    case.client.tables.get.side_effect = RuntimeError("UC data access unavailable")
+    result = derived(
+        case, [link(kind, target, scope)], [asset_snapshot(catalog_type, target, scope)]
+    )
+    assert result[0]["asset_id"] == target
+    for service in [
+        "tables",
+        "lakeview",
+        "queries",
+        "apps",
+        "genie",
+        "permissions",
+        "current_user",
+        "users",
+        "api_client",
+    ]:
+        assert not getattr(case.client, service).mock_calls
+    case.client.statement_execution.execute_statement.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"location": "catalog.schema.other"},
+        {"platform": "snowflake"},
+        {"asset_type": "Dashboard"},
+        {"location": None},
+        {"asset_scope_id": None},
+        {"asset_scope_id": ACCOUNT},
+        {"asset_type": "Table inventory"},
+    ],
+)
+def test_unmatched_or_incomplete_source_cannot_authorize_link(case, overrides):
+    source = asset_snapshot(**overrides)
+    source.name = "catalog.schema.inventory"
+    with pytest.raises(HTTPException):
+        derived(case, [link()], [source])
+
+
+def test_product_summary_does_not_authorize_related_asset(case):
+    from src.models.knowledge_publications import SourceRef, SourceSnapshot
+
+    product = SourceSnapshot(
+        ref=SourceRef(entity_type="data_product", entity_id="product"),
+        name="Inventory",
+        version="1",
+        attributes={
+            "assets": [asset_snapshot().model_dump()],
+            "location": "catalog.schema.inventory",
+            "platform": "databricks",
+            "asset_type": "Table",
+            "asset_scope_id": META,
+        },
+    )
+    with pytest.raises(HTTPException):
+        derived(case, [link()], [product])
+    assert derived(case, [link()], [product, asset_snapshot()])
+
+
+def test_uuid_normalization_only_never_title_matching(case):
+    source = asset_snapshot("Dashboard", ID, "123")
+    compact = ID.replace("-", "")
+    assert derived(case, [link("dashboard", compact, "123")], [source])
+    source.attributes["location"] = "Inventory dashboard"
+    with pytest.raises(HTTPException):
+        derived(case, [link("dashboard", compact, "123")], [source])
+
+
+def test_duplicate_source_identity_and_browser_snapshot_are_refused(case):
+    source = asset_snapshot()
+    with pytest.raises(HTTPException):
+        derived(case, [link()], [source, source])
+    with pytest.raises(HTTPException):
+        derived(case, [link()], [source.model_dump()])
+
+
+def test_changed_source_binding_and_scope_never_dispatch_partial_batch(case):
+    source = asset_snapshot()
+    source.attributes["location"] = "catalog.schema.changed"
+    dispatch = MagicMock()
+    with pytest.raises(HTTPException):
+        descriptors = derived(
+            case, [link("external_url", "https://docs.example.invalid", ACCOUNT), link()], [source]
+        )
+        dispatch(descriptors)
+    dispatch.assert_not_called()
+    source = asset_snapshot()
+    case.client.metastores.current.return_value.metastore_id = ACCOUNT
+    with pytest.raises(HTTPException):
+        derived(case, [link()], [source])

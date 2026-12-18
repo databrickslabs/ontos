@@ -1,7 +1,6 @@
 import os
 import threading
 from contextlib import contextmanager
-from functools import lru_cache
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -1633,12 +1632,23 @@ async def upload_data_products(
 _PRODUCT_LIST_ADAPTER = TypeAdapter(List[DataProduct])
 
 
-@lru_cache(maxsize=1)
+_PRODUCT_LIST_SLOTS = None
+_PRODUCT_LIST_SLOTS_LOCK = threading.Lock()
+
+
 def _product_list_slots():
-    # Full lists materialize many rows. Queue them before checkout, reserving
-    # overflow connections for permission checks and the small metadata reads.
-    from src.common.config import get_settings
-    return threading.BoundedSemaphore(max(1, get_settings().DB_POOL_SIZE))
+    # lru_cache alone allows simultaneous first misses to create separate gates.
+    # Serialize initialization as well as sharing the gate across ASGI loops.
+    global _PRODUCT_LIST_SLOTS
+    with _PRODUCT_LIST_SLOTS_LOCK:
+        if _PRODUCT_LIST_SLOTS is None:
+            from src.common.config import get_settings
+            settings = get_settings()
+            # Admit long reads through the base pool plus half the overflow;
+            # reserve the rest of the overflow for auth and metadata reads.
+            slots = max(1, settings.DB_POOL_SIZE) + max(0, settings.DB_MAX_OVERFLOW // 2)
+            _PRODUCT_LIST_SLOTS = threading.BoundedSemaphore(slots)
+        return _PRODUCT_LIST_SLOTS
 
 
 @contextmanager

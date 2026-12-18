@@ -69,3 +69,35 @@ def test_membership_connection_return_and_dependency_teardown(tmp_path, monkeypa
         assert engine.pool.checkedout() == 0
     finally:
         engine.dispose()
+
+
+def test_concurrent_first_reads_share_one_admission_gate(monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from src.common import config
+    import src.routes.data_product_routes as routes
+    calls = []
+    barrier = threading.Barrier(16)
+
+    def settings():
+        calls.append(True)
+        time.sleep(.02)  # force concurrent first misses without the init lock
+        return SimpleNamespace(DB_POOL_SIZE=5, DB_MAX_OVERFLOW=10)
+
+    monkeypatch.setattr(routes, '_PRODUCT_LIST_SLOTS', None)
+    monkeypatch.setattr(config, 'get_settings', settings)
+
+    def first_call(_):
+        barrier.wait()
+        return routes._product_list_slots()
+
+    with ThreadPoolExecutor(16) as pool:
+        gates = list(pool.map(first_call, range(16)))
+    assert len({id(gate) for gate in gates}) == 1
+    assert len(calls) == 1
+    gate = gates[0]
+    assert all(gate.acquire(blocking=False) for _ in range(10))
+    assert not gate.acquire(blocking=False)
+    for _ in range(10):
+        gate.release()

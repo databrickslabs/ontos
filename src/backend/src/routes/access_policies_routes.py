@@ -1,33 +1,43 @@
-"""API routes for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections."""
+"""API routes for Access Policies (W3C ODRL 2.2): policies, audiences, asset collections, targets."""
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from src.common import odrl
+from src.common.odrl_shacl import shapes_turtle, validate_jsonld
+from src.common import policy_targets as pt
 from src.common.authorization import (
     PermissionChecker,
     applied_role_for,
     can_waive_separation_of_duties,
+    enforce_feature_permission,
     is_user_feature_admin,
 )
 from src.common.dependencies import AuditCurrentUserDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
+from src.common.manager_dependencies import get_delivery_service
 from src.controller.access_policies_manager import (
     KIND_ASSET_COLLECTION,
     KIND_AUDIENCE,
     KIND_POLICY,
+    KIND_TARGET,
     AccessPoliciesManager,
     AccessPolicyError,
 )
-from src.common.manager_dependencies import get_delivery_service
-from src.controller.access_policy_releases_manager import TARGETS, PolicyReleaseManager, uc_object_kind_resolver
+from src.controller.access_policy_releases_manager import (
+    PolicyReleaseManager,
+    uc_object_kind_resolver,
+)
 from src.models.access_policies import (
     AccessPolicyCreate,
     AccessPolicyUpdate,
     CheckAccessRequest,
     CollectionCreate,
     CollectionUpdate,
+    DutyFulfillRequest,
     NewVersionRequest,
     PolicyImportRequest,
     PolicyValidateRequest,
@@ -37,6 +47,8 @@ from src.models.access_policies import (
     ReleasePreviewRequest,
     RevokeExpiredRequest,
     StatusChangeRequest,
+    TargetCreate,
+    TargetUpdate,
 )
 
 logger = get_logger(__name__)
@@ -96,12 +108,63 @@ async def _is_admin(request: Request, user: Any) -> bool:
         return False
 
 
+async def _subject_guard(request: Request, db: Any, user: Any) -> Any:
+    """Who may make an Offer the terms of a Data Product: an Access Policies admin, or the
+    product's owners — a member of its owner team or of its project (membership-based, no
+    substring-admin shortcut). A deleted product (``None``) is for admins only.
+
+    The caller's team memberships are looked up once per request, on first use, and reused by every
+    check the returned callable makes (an update can check both the old and the new product).
+    """
+    from src.common.config import get_settings
+    from src.controller.projects_manager import projects_manager
+    from src.controller.teams_manager import teams_manager
+    email = _email(user)
+    is_admin = await _is_admin(request, user)
+    try:
+        groups = list(getattr(user, "groups", None) or []) if email else []
+    except Exception:  # pragma: no cover - auth backends vary per env
+        groups = []
+    team_ids: Optional[set] = None
+    project_member: dict = {}
+
+    def can_manage(product: Any) -> bool:
+        nonlocal team_ids
+        if is_admin:
+            return True
+        if product is None or not email:
+            return False
+        try:
+            if team_ids is None:
+                team_ids = {str(t.id) for t in teams_manager.get_teams_for_user(db, email, groups)}
+            if product.owner_team_id and str(product.owner_team_id) in team_ids:
+                return True
+            if product.project_id:
+                pid = str(product.project_id)
+                if pid not in project_member:
+                    project_member[pid] = bool(projects_manager.is_user_project_member(
+                        db=db, user_identifier=email, user_groups=groups or [],
+                        project_id=pid, settings=get_settings()))
+                return project_member[pid]
+        except Exception:  # pragma: no cover - fail closed
+            logger.exception("Ownership check for Offer subject failed")
+        return False
+    return can_manage
+
+
 # ------------------------------------------------------------------ profile
 
 @router.get("/profile")
 async def get_profile(_: bool = _READ):
     """The Ontos ODRL profile vocabulary (actions, left operands, operators)."""
     return odrl.profile_vocabulary()
+
+
+@router.get("/profile/shacl")
+async def get_profile_shacl(_: bool = _READ):
+    """SHACL shapes (Turtle) that validate ODRL policies against the Ontos profile in any SHACL engine."""
+    return Response(shapes_turtle(), media_type="text/turtle",
+                    headers={"Content-Disposition": 'attachment; filename="ontos-odrl-shapes.ttl"'})
 
 
 @router.post("/validate")
@@ -137,6 +200,22 @@ async def export_policy(entity_id: str, request: Request, db: DBSessionDep, curr
     return manager.to_jsonld(db, row)
 
 
+@router.get("/policies/{entity_id}/shacl")
+async def validate_policy_shacl(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                                _: bool = _READ):
+    """The policy's JSON-LD export validated against the Ontos ODRL SHACL shapes (pySHACL, offline)."""
+    try:
+        row = manager.require_visible(db, KIND_POLICY, entity_id, _email(current_user), await _is_admin(request, current_user))
+    except AccessPolicyError as e:
+        raise _http(e)
+    doc = manager.to_jsonld(db, row)
+    try:
+        return await run_in_threadpool(validate_jsonld, doc)
+    except Exception as e:  # pragma: no cover - malformed stored body
+        logger.warning("SHACL validation failed for policy %s: %s", row.id, type(e).__name__)
+        raise HTTPException(status_code=422, detail="The policy could not be validated against the SHACL shapes")
+
+
 @router.get("/policies/{entity_id}/validation")
 async def policy_validation(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             _: bool = _READ):
@@ -153,6 +232,88 @@ async def policy_validation(entity_id: str, request: Request, db: DBSessionDep, 
     }
 
 
+@router.get("/agreements/{entity_id}")
+async def agreement_for_party(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep):
+    """An Agreement as its party sees it: what it grants, the terms it binds, and the open duties."""
+    from src.controller import access_agreements
+    is_admin = await _is_admin(request, current_user)
+    row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
+    body = row.body or {}
+
+    def brief(rules: List[Any]) -> List[Any]:
+        return [{"action": r.get("action"), "target": r.get("target"),
+                 "constraint": r.get("constraint") or []} for r in rules or []]
+    return {
+        "id": row.id, "name": row.name, "description": row.description, "status": row.status,
+        "policy_type": row.policy_type, "access_grant_id": row.access_grant_id,
+        "permissions": brief(body.get("permission")), "prohibitions": brief(body.get("prohibition")),
+        "obligations": brief(body.get("obligation")),
+        "duties": access_agreements.duty_status(row, _email(current_user), is_admin),
+    }
+
+
+@router.get("/policies/{entity_id}/duties")
+async def agreement_duties(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep):
+    """Duties on an Agreement: which are fulfilled, and which the caller may fulfil.
+
+    Readable by the Agreement's own assignee (consumers usually lack the Access Policies feature)
+    or with Access Policies read access."""
+    from src.controller import access_agreements
+    is_admin = await _is_admin(request, current_user)
+    row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
+    return access_agreements.duty_status(row, _email(current_user), is_admin)
+
+
+async def _agreement_for_party(request: Request, db: Any, user: Any, entity_id: str, is_admin: bool) -> Any:
+    """The Agreement if the caller is its assignee or may read Access Policies; 404 otherwise."""
+    from src.controller import access_agreements
+    from src.db_models.access_policies import AccessPolicyDb
+    row = db.get(AccessPolicyDb, entity_id)
+    email = (_email(user) or "").lower()
+    if row is not None and row.policy_type == "Agreement" and email in access_agreements._assignee_emails(row):
+        return row
+    try:
+        await enforce_feature_permission(FEATURE_ID, FeatureAccessLevel.READ_ONLY, user, request)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="Access Policy not found") from None
+    try:
+        return manager.require_visible(db, KIND_POLICY, entity_id, _email(user), is_admin)
+    except AccessPolicyError as e:
+        raise _http(e) from None
+
+
+@router.post("/policies/{entity_id}/duties/fulfill")
+async def fulfill_agreement_duty(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                                 payload: DutyFulfillRequest = Body(...)):
+    """Fulfil a duty: the grantee accepts the terms (read access is enough — it's their own deal);
+    other duties need an Access Policies admin. With auto-delivery on, now-unconditional grants ship."""
+    from src.controller import access_agreements
+    is_admin = await _is_admin(request, current_user)
+    try:
+        row = await _agreement_for_party(request, db, current_user, entity_id, is_admin)
+        row = access_agreements.fulfill_duty(db, row, payload.action, _email(current_user), is_admin, payload.note)
+        db.commit()
+    except AccessPolicyError as e:
+        raise _http(e)
+    # auto_deliver holds a self-approved Agreement back (it ships with the next reviewed policy release)
+    if not access_agreements.open_duties(row):
+        access_agreements.auto_deliver(db, [row], _email(current_user), revoke=False)
+    return access_agreements.duty_status(row, _email(current_user), is_admin)
+
+
+@router.get("/offers")
+async def offers_for_entity(request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                            entity_type: str = Query(..., description="data_product"),
+                            entity_id: str = Query(...),
+                            include_inactive: bool = Query(False), _: bool = _READ):
+    """Offers (terms of use) stated for an entity, e.g. a Data Product's access terms."""
+    is_admin = await _is_admin(request, current_user)
+    rows = [r for r in manager.offers_for(db, entity_type, entity_id, active_only=not include_inactive)
+            if manager._visible(r, _email(current_user), is_admin)]
+    manager.prefetch_subject_names(db, rows)
+    return [manager.to_read_dict(db, KIND_POLICY, r) for r in rows]
+
+
 # ------------------------------------------------- releases & ledger (Phase 2)
 
 def _grant_manager(delivery_service: Any) -> Any:
@@ -166,17 +327,26 @@ def _grant_manager(delivery_service: Any) -> Any:
     return gm
 
 
-def _kind_resolver(delivery_service: Any) -> Any:
+def _kind_resolver(delivery_service: Any, db: Any = None) -> Any:
+    """Object kinds of 3-part UC names: the products' output ports first, then Unity Catalog — the same resolution
+    as agreement releases, so a volume is a volume in every release (#1193 review)."""
     gm = _grant_manager(delivery_service)
     ws = getattr(gm, "workspace_client", None) if gm else None
+    if db is not None:
+        from types import SimpleNamespace
+
+        from src.controller.access_agreements import object_kind_resolver
+        return object_kind_resolver(db, SimpleNamespace(grant_manager=gm))
     return uc_object_kind_resolver(ws) if ws else None
 
 
-@router.get("/targets")
-async def list_targets(delivery_service: Any = Depends(get_delivery_service), _: bool = _READ):
-    """Compile targets and the Delivery Modes currently enabled in Settings."""
+@router.get("/compile-targets")
+async def list_compile_targets(db: DBSessionDep, delivery_service: Any = Depends(get_delivery_service),
+                               _: bool = _READ):
+    """Targets releases can compile for, the available adapters, and the Delivery Modes enabled in Settings."""
     modes = [m.value for m in delivery_service.get_active_modes()] if delivery_service else []
-    return {"targets": [{"key": t, "label": "Unity Catalog"} for t in TARGETS], "delivery_modes": modes}
+    return {"targets": [t.to_dict() for t in releases.targets(db)],
+            "systems": [a.describe() for a in pt.adapters() if pt.adapter_enabled(a.system)], "delivery_modes": modes}
 
 
 # Endpoints below that call the Databricks SDK (grants, object-kind lookups) are plain ``def``
@@ -186,7 +356,7 @@ def preview_release(db: DBSessionDep, payload: ReleasePreviewRequest = Body(...)
                           delivery_service: Any = Depends(get_delivery_service), _: bool = _READ):
     """Compile active policies for a target and diff against the Grant Ledger, without saving."""
     try:
-        return releases.compile(db, payload.target, resolve_object_kind=_kind_resolver(delivery_service))
+        return releases.compile(db, payload.target, resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
 
@@ -203,7 +373,7 @@ def create_release(db: DBSessionDep, current_user: AuditCurrentUserDep,
                          delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
         row = releases.create_release(db, payload.target, _email(current_user), payload.notes,
-                                      resolve_object_kind=_kind_resolver(delivery_service))
+                                      resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -221,7 +391,7 @@ async def get_release(release_id: str, db: DBSessionDep, _: bool = _READ):
 def recompile_release(release_id: str, db: DBSessionDep, current_user: AuditCurrentUserDep,
                             delivery_service: Any = Depends(get_delivery_service), _: bool = _WRITE):
     try:
-        row = releases.recompile(db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service))
+        row = releases.recompile(db, release_id, _email(current_user), resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -234,7 +404,7 @@ async def change_release_status(release_id: str, request: Request, db: DBSession
     try:
         row = releases.change_status(db, release_id, payload.status, _email(current_user), payload.comment,
                                      may_waive_sod=await _is_sod_waiver(request, current_user),
-                                     resolve_object_kind=_kind_resolver(delivery_service))
+                                     resolve_object_kind=_kind_resolver(delivery_service, db))
     except AccessPolicyError as e:
         raise _http(e)
     return releases.to_read_dict(row)
@@ -247,9 +417,13 @@ def deliver_release(release_id: str, db: DBSessionDep, current_user: AuditCurren
     """Ship an approved release through the chosen Delivery Modes."""
     try:
         row = releases.deliver(db, release_id, _email(current_user), delivery_service, payload.modes,
-                               resolve_object_kind=_kind_resolver(delivery_service))
-    except (AccessPolicyError, ValueError) as e:
-        raise _http(e if isinstance(e, AccessPolicyError) else AccessPolicyError(str(e)))
+                               resolve_object_kind=_kind_resolver(delivery_service, db))
+    except AccessPolicyError as e:
+        raise _http(e)
+    except ValueError as e:
+        # Raw text stays in the log; the client gets a fixed message (#1247 review).
+        logger.warning("Release %s could not be delivered: %s", release_id, e)
+        raise HTTPException(status_code=400, detail="The release could not be delivered: check its target and delivery modes")
     return releases.to_read_dict(row)
 
 
@@ -273,7 +447,7 @@ def release_live_diff(release_id: str, db: DBSessionDep,
     if gm is None:
         raise HTTPException(status_code=503, detail="Grant manager is not configured")
     try:
-        return releases.live_diff(db, release_id, gm.get_grants)
+        return releases.live_diff(db, release_id, gm.get_grants, gm.get_abac_policies)
     except AccessPolicyError as e:
         raise _http(e)
 
@@ -299,10 +473,39 @@ def revoke_expired(db: DBSessionDep, current_user: AuditCurrentUserDep,
             "revoked": (row.changes or {}).get("remove", []) if row else []}
 
 
+# ------------------------------------------------- drift (report only, Phase 4)
+
+@router.get("/drift-reports")
+async def list_drift_reports(db: DBSessionDep, target: Optional[str] = Query(None),
+                             limit: int = Query(50, ge=1, le=500), _: bool = _READ):
+    return [releases.drift_to_dict(r) for r in releases.drift_reports(db, target, limit)]
+
+
+@router.get("/drift-reports/{report_id}")
+async def get_drift_report(report_id: str, db: DBSessionDep, _: bool = _READ):
+    try:
+        return releases.drift_to_dict(releases.drift_report(db, report_id), full=True)
+    except AccessPolicyError as e:
+        raise _http(e)
+
+
+@router.post("/drift-reports", status_code=201)
+def reconcile_target(db: DBSessionDep, current_user: AuditCurrentUserDep,
+                     payload: RevokeExpiredRequest = Body(default_factory=RevokeExpiredRequest),
+                     delivery_service: Any = Depends(get_delivery_service), _: bool = _ADMIN):
+    """Read live grants for a target's ledger and store a drift report (changes nothing)."""
+    try:
+        # The target's adapter picks the reader (UC: the GrantManager) — never UC for another platform.
+        row = releases.reconcile(db, payload.target, _grant_manager(delivery_service), _email(current_user))
+    except AccessPolicyError as e:
+        raise _http(e)
+    return releases.drift_to_dict(row, full=True)
+
+
 # ------------------------------------------------- generic per-kind CRUD
 
-def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any) -> None:
-    """Register list/get/create/update/delete/versions/status for one entity kind."""
+def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any, write: Any = _WRITE) -> None:
+    """Register list/get/create/update/delete/versions/status for one entity kind (``write`` guards changes)."""
 
     async def _visible_row(request: Request, db: Any, current_user: Any, entity_id: str) -> Any:
         return manager.require_visible(db, kind, entity_id, _email(current_user), await _is_admin(request, current_user))
@@ -316,6 +519,12 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         is_admin = await _is_admin(request, current_user)
         rows = manager.list(db, kind, include_history=include_history, status=status,
                             viewer=_email(current_user), is_admin=is_admin)
+        if kind == KIND_POLICY:
+            manager.prefetch_subject_names(db, rows)
+        elif kind == KIND_TARGET:
+            counts = manager.tracked_counts(db)
+            for r in rows:
+                r._tracked_grants = counts.get(r.key, 0)
         return [manager.to_read_dict(db, kind, r) for r in rows]
 
     async def get_entity(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
@@ -326,25 +535,27 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
             raise _http(e)
         return manager.to_read_dict(db, kind, row)
 
-    async def create_entity(db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            payload: create_model = Body(...), _: bool = _WRITE):  # type: ignore[valid-type]
+    async def create_entity(request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
+                            payload: create_model = Body(...), _: bool = write):  # type: ignore[valid-type]
         try:
-            row = manager.create(db, kind, payload, _email(current_user))
+            guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
+            row = manager.create(db, kind, payload, _email(current_user), can_manage_subject=guard)
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)
 
     async def update_entity(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            payload: update_model = Body(...), _: bool = _WRITE):  # type: ignore[valid-type]
+                            payload: update_model = Body(...), _: bool = write):  # type: ignore[valid-type]
         try:
             await _visible_row(request, db, current_user, entity_id)
-            row = manager.update(db, kind, entity_id, payload, _email(current_user))
+            guard = await _subject_guard(request, db, current_user) if kind == KIND_POLICY else None
+            row = manager.update(db, kind, entity_id, payload, _email(current_user), can_manage_subject=guard)
         except AccessPolicyError as e:
             raise _http(e)
         return manager.to_read_dict(db, kind, row)
 
     async def delete_entity(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            _: bool = _WRITE):
+                            _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
             manager.delete(db, kind, entity_id, _email(current_user))
@@ -372,7 +583,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         ]
 
     async def new_version(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                          payload: NewVersionRequest = Body(...), _: bool = _WRITE):
+                          payload: NewVersionRequest = Body(...), _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
             row = manager.create_new_version(db, kind, entity_id, payload.new_version,
@@ -382,7 +593,7 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
         return manager.to_read_dict(db, kind, row)
 
     async def change_status(entity_id: str, request: Request, db: DBSessionDep, current_user: AuditCurrentUserDep,
-                            payload: StatusChangeRequest = Body(...), _: bool = _WRITE):
+                            payload: StatusChangeRequest = Body(...), _: bool = write):
         try:
             await _visible_row(request, db, current_user, entity_id)
             row = manager.change_status(db, kind, entity_id, payload.status, _email(current_user), payload.comment,
@@ -414,6 +625,8 @@ def _register_kind(segment: str, kind: str, create_model: Any, update_model: Any
 _register_kind("policies", KIND_POLICY, AccessPolicyCreate, AccessPolicyUpdate)
 _register_kind("audiences", KIND_AUDIENCE, CollectionCreate, CollectionUpdate)
 _register_kind("asset-collections", KIND_ASSET_COLLECTION, CollectionCreate, CollectionUpdate)
+# Where grants get pushed is an administrative decision.
+_register_kind("targets", KIND_TARGET, TargetCreate, TargetUpdate, write=_ADMIN)
 
 
 def register_routes(app):

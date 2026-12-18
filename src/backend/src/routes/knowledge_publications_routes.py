@@ -1,5 +1,6 @@
 """Authenticated publication planning and durable confirmation endpoints."""
 
+from databricks.sdk.errors import PermissionDenied
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -274,6 +275,14 @@ async def confirm(
                     policy_fingerprint=revision.policy_fingerprint,
                 )
             except ActorIdentityError as exc:
+                if isinstance(exc.__cause__, PermissionDenied):
+                    raise PublicationError(
+                        "actor_directory_access_unavailable",
+                        "The app identity cannot read the SCIM directory subject required to "
+                        "confirm this publication. Ask an administrator to review the app "
+                        "identity's directory access.",
+                        409,
+                    ) from exc
                 raise PublicationError(
                     "actor_identity_unavailable",
                     "Current directory identity could not be verified; refresh sign-in and confirm again",

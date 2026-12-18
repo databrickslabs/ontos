@@ -14,6 +14,7 @@ set. It never writes to the repository.
 from __future__ import annotations
 
 import ipaddress
+import socket
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
@@ -61,9 +62,32 @@ class OdfConnectorConfig(ConnectorConfig):
     model_config = {"from_attributes": True}
 
 
+def is_blocked_address(ip: "ipaddress.IPv4Address | ipaddress.IPv6Address") -> bool:
+    """Link-local (cloud metadata, 169.254.0.0/16 and fe80::/10), unspecified and
+    multicast addresses. An IPv4-mapped IPv6 address is judged by its IPv4 part."""
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return ip.is_link_local or ip.is_unspecified or ip.is_multicast
+
+
+def _host_is_blocked_or_unresolved(host: str, port: Optional[int]) -> bool:
+    """True if the host does not resolve or any address it resolves to is blocked."""
+    try:
+        infos = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+        return not infos or any(
+            is_blocked_address(ipaddress.ip_address(info[4][0].split("%", 1)[0]))
+            for info in infos
+        )
+    except (OSError, ValueError):
+        return True
+
+
 def validate_repository_url(url: Optional[str]) -> str:
-    """Accept http(s) URLs without credentials, query or fragment, and not aimed
-    at link-local / unspecified addresses (cloud metadata endpoints)."""
+    """Accept http(s) URLs without credentials, query or fragment whose host is
+    not an IP literal in a blocked range (link-local, unspecified, multicast,
+    including IPv4-mapped IPv6 forms). Host names are NOT resolved here: the
+    reader resolves and checks them before every request."""
     if not url:
         raise ConnectorError("odf_repository_url_missing", "odf")
     parts = urlsplit(url.strip())
@@ -81,14 +105,21 @@ def validate_repository_url(url: Optional[str]) -> str:
         ip = ipaddress.ip_address(host)
     except ValueError:
         ip = None
-    if ip is not None and (ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+    if ip is not None and is_blocked_address(ip):
         raise ConnectorError("odf_repository_url_invalid", "odf")
     return url.strip().rstrip("/")
 
 
 class OdfRepositoryReader:
     """Reads ``refs/head`` and ``blocks/<hash>`` with GET only. Redirects are not
-    followed, responses are size-capped and any failure is a coded error."""
+    followed, responses are size-capped and any failure is a coded error.
+
+    Before every request the host is resolved and the request is refused
+    (``odf_repository_url_invalid``) if it does not resolve or any resolved
+    address is link-local, unspecified or multicast. Remaining gap: the client
+    resolves the name again when it connects, so a DNS answer that changes
+    between the check and the connection (DNS rebinding) is not caught; private
+    ranges are allowed on purpose, since a node may run on an internal network."""
 
     def __init__(
         self,
@@ -99,7 +130,13 @@ class OdfRepositoryReader:
         self._base = base_url
         self._client = client or httpx.Client(timeout=timeout, follow_redirects=False)
 
+    def _check_host(self) -> None:
+        parts = urlsplit(self._base)
+        if not parts.hostname or _host_is_blocked_or_unresolved(parts.hostname, parts.port):
+            raise ConnectorError("odf_repository_url_invalid", "odf")
+
     def _get(self, path: str) -> bytes:
+        self._check_host()
         try:
             with self._client.stream("GET", f"{self._base}/{path}") as resp:
                 if resp.status_code == 404:

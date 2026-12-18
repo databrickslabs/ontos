@@ -238,6 +238,18 @@ def test_undecodable_or_malformed_block(raw):
 REPO = "https://odf.example.org/datasets/orders"
 
 
+def _resolve_to(monkeypatch, *addresses):
+    def fake(host, port, *a, **k):
+        return [(2, 1, 6, "", (addr, port)) for addr in addresses]
+    monkeypatch.setattr("src.connectors.odf.socket.getaddrinfo", fake)
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    """Host names in these tests resolve to a public address, never to real DNS."""
+    _resolve_to(monkeypatch, "93.184.216.34")
+
+
 def make_connector(chain, status=200, extra=None, max_blocks=5000):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
@@ -403,3 +415,42 @@ def test_odf_config_is_validated_on_update_too(db_session):
             created.id, ConnectionUpdate(config={"repository_url": "file:///etc"}))
     ok = manager.update_connection(created.id, ConnectionUpdate(description="x"))
     assert ok.config["repository_url"] == "https://odf.example.org/ds"
+
+
+# ------------------------------------------------------------ address blocking
+
+@pytest.mark.parametrize("url", [
+    "http://[::ffff:169.254.169.254]/x", "http://[::ffff:a9fe:a9fe]/x", "http://[fe80::1]/x",
+    "http://[::]/x", "http://224.0.0.1/x",
+])
+def test_blocked_literals_incl_ipv4_mapped_are_refused_on_save(url):
+    with pytest.raises(ConnectorError):
+        validate_repository_url(url)
+
+
+@pytest.mark.parametrize("addrs", [
+    ["169.254.169.254"], ["93.184.216.34", "169.254.169.254"], ["::ffff:169.254.169.254"],
+    ["fe80::1"], ["0.0.0.0"], [],
+])
+def test_host_resolving_to_a_blocked_address_is_refused(monkeypatch, addrs):
+    _resolve_to(monkeypatch, *addrs)
+    requests = []
+    reader = OdfRepositoryReader(REPO, client=httpx.Client(transport=httpx.MockTransport(
+        lambda r: requests.append(r) or httpx.Response(200, text="x"))))
+    with pytest.raises(ConnectorError) as e:
+        reader.read_head()
+    assert "odf_repository_url_invalid" in str(e.value)
+    assert requests == []
+
+
+def test_unresolvable_host_is_refused(monkeypatch):
+    def fail(*a, **k):
+        raise OSError("no such host")
+    monkeypatch.setattr("src.connectors.odf.socket.getaddrinfo", fail)
+    assert make_connector(root_chain()).health_check()["error"] == "odf_repository_url_invalid"
+
+
+def test_public_and_private_resolutions_still_pass(monkeypatch):
+    assert make_connector(root_chain()).health_check()["healthy"] is True
+    _resolve_to(monkeypatch, "10.1.2.3")  # internal node: allowed on purpose
+    assert make_connector(root_chain()).health_check()["healthy"] is True

@@ -333,12 +333,13 @@ class ComplianceTemplatesManager:
             except ValueTypeError as e:
                 raise ComplianceTemplateError(f"Default value error: {e}")
 
-        if "value_type" in changes or "possible_values" in changes:
-            self._drop_stale_defaults(
-                db, field=field,
-                value_type=changes.get("value_type", field.value_type),
-                vocabulary=changes.get("possible_values", field.possible_values),
-            )
+        # The editor sends value_type and possible_values on every save: only a changed type or a
+        # vocabulary that lost values can leave a stored default behind.
+        new_value_type = changes.get("value_type", field.value_type)
+        new_vocabulary = changes.get("possible_values", field.possible_values)
+        vocabulary_shrank = bool(set(field.possible_values or []) - set(new_vocabulary or []))
+        if new_value_type != field.value_type or vocabulary_shrank:
+            self._drop_stale_defaults(db, field=field, value_type=new_value_type, vocabulary=new_vocabulary)
 
         updated = compliance_templates_repo.update_field(db, field_id=field_id, update_data=changes)
         read = ComplianceFieldRead.model_validate(updated)

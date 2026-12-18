@@ -582,3 +582,34 @@ class TestUpdateFieldValueTypeValidation(unittest.TestCase):
                 self.manager.update_field(db, field_id=self.field_id, payload={"value_type": "numeric"})
         self.assertEqual(repo_update.call_args.kwargs["update_data"]["value_type"], "numeric")
         db.commit.assert_called_once()
+
+
+class TestStaleDefaultsOnlyWhenNeeded(TestUpdateFieldPersistsVocabulary):
+    """The editor sends value_type and possible_values on every save: the field's default rows
+    are only reloaded (and pruned) when the type changes or the vocabulary loses values."""
+
+    def _defaults_loaded(self, field, payload):
+        with patch.object(compliance_templates_repo, "list_default_values", return_value=[]) as listed:
+            self._update(field, payload, stored_values=0)
+        return listed.called
+
+    def test_an_unchanged_type_and_vocabulary_does_not_load_the_defaults(self):
+        field = self._field(possible_values=("a", "b"))
+        self.assertFalse(self._defaults_loaded(field, {"value_type": "enum", "possible_values": ["b", "a"],
+                                                       "label": "Renamed"}))
+
+    def test_a_grown_vocabulary_does_not_load_the_defaults(self):
+        field = self._field(possible_values=("a", "b"))
+        self.assertFalse(self._defaults_loaded(field, {"value_type": "enum", "possible_values": ["a", "b", "c"]}))
+
+    def test_a_string_field_saved_as_is_does_not_load_the_defaults(self):
+        field = self._field(value_type="string", possible_values=None)
+        self.assertFalse(self._defaults_loaded(field, {"value_type": "string", "possible_values": None}))
+
+    def test_a_narrowed_vocabulary_loads_the_defaults(self):
+        field = self._field(possible_values=("a", "b"))
+        self.assertTrue(self._defaults_loaded(field, {"value_type": "enum", "possible_values": ["a"]}))
+
+    def test_a_type_change_loads_the_defaults(self):
+        field = self._field(value_type="string", possible_values=None)
+        self.assertTrue(self._defaults_loaded(field, {"value_type": "numeric", "possible_values": None}))

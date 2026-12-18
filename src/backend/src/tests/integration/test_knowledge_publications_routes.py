@@ -14,7 +14,14 @@ BASE = "/api/knowledge-publications"
 
 
 @pytest.fixture
-def source(monkeypatch):
+def source(monkeypatch, mock_test_user, mock_workspace_client):
+    mock_test_user.username = mock_test_user.email
+    mock_workspace_client.users.list.return_value = [SimpleNamespace(id="subject-id")]
+    mock_workspace_client.users.get.return_value = SimpleNamespace(
+        id="subject-id", user_name=mock_test_user.email, active=True,
+        emails=[SimpleNamespace(value=mock_test_user.email, primary=True)],
+        groups=[SimpleNamespace(display=group) for group in mock_test_user.groups],
+    )
     ref = SourceRef(entity_type="asset", entity_id="59fb2569-33fd-4707-97aa-ce0486e809e8")
     snapshot = SourceSnapshot(
         ref=ref,

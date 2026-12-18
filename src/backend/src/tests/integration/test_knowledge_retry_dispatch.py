@@ -41,7 +41,7 @@ def wedged(context):
     )
     assert queued.status_code == 200, queued.text
     assert queued.json()["run_id"] == "249"
-    assert queued.json()["checkpoint"] == {}
+    assert set(queued.json()["checkpoint"]) == {"actor_subject"}
     ctx.jobs.run_job.reset_mock()
     ctx.jobs.run_job.return_value = 250
     ctx.jobs.get_job_status.side_effect = lambda run_id: {
@@ -67,7 +67,7 @@ def assert_untouched(ctx):
     revision = repo.revision(ctx.db, row)
     assert row.status == revision.status == "queued"
     assert revision.run_id == "249"
-    assert revision.checkpoint == {}
+    assert set(revision.checkpoint) == {"actor_subject"}
     assert revision.error_code is None
     assert (
         ctx.db.query(KnowledgePublicationEventDb)

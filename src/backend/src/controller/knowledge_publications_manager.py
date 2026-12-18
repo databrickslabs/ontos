@@ -145,7 +145,15 @@ class KnowledgePublicationsManager:
             )
         return revision
 
-    def confirm(self, publication_id: str, payload, sources, *, resolved_plan=None):
+    def confirm(
+        self,
+        publication_id: str,
+        payload,
+        sources,
+        *,
+        resolved_plan=None,
+        actor_subject_factory=None,
+    ):
         row = self.get(publication_id, lock=True)
         if row.status not in ("draft", "confirmed", "awaiting_approval", "failed", "partial"):
             raise PublicationError(
@@ -177,6 +185,11 @@ class KnowledgePublicationsManager:
             }
         action = self.action(row, revision)
         revision.policy_fingerprint = self.policy.fingerprint(action, row.domain)
+        progress = dict(revision.checkpoint or {})
+        progress.pop("actor_subject", None)
+        if actor_subject_factory is not None:
+            progress["actor_subject"] = actor_subject_factory(revision)
+        revision.checkpoint = progress
         if not revision.workflow_execution_ids:
             revision.workflow_execution_ids = self.policy.request(
                 action,

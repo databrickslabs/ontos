@@ -31,6 +31,7 @@ REVIEWER = "publication-reviewer@example.org"
 
 @pytest.fixture
 def context(client, db_session, mock_test_user, mock_workspace_client, monkeypatch):
+    mock_test_user.username = mock_test_user.email
     owner = copy.deepcopy(mock_test_user)
     db_session.add(
         WorkflowConfigurationDb(
@@ -75,6 +76,7 @@ def context(client, db_session, mock_test_user, mock_workspace_client, monkeypat
         active=True,
         id="123",
         user_name=owner.email,
+        emails=[SimpleNamespace(value=owner.email, primary=True)],
         display_name="Publication author",
         groups=[SimpleNamespace(display=g) for g in owner.groups],
     )

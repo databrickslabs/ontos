@@ -37,6 +37,7 @@ _WORKSPACE = {"dashboard", "notebook", "app", "query", "genie_space"}
 @dataclass(frozen=True)
 class TargetActorContext:
     actor: str
+    subject_context: dict | None = None
     # Backward-compatible context fields; neither grants authorization.
     # The current actor and groups are always reloaded when using an SP.
     delegated_principal_id: str | None = None
@@ -177,9 +178,9 @@ def _table_actor_readable(client, target, principal, table):
             _deny("target_access_denied")
 
 
-def _live_actor(client, actor):
+def _live_actor(client, actor, *, subject_context=None):
     try:
-        return resolve_actor(client, actor)
+        return resolve_actor(client, actor, **(subject_context or {}))
     except Exception:
         _deny("target_identity_unavailable")
 
@@ -351,7 +352,11 @@ def validate_job_targets(
         return _validate(None, links, account_id, None)
     try:
         principal = _principal(client)
-        actor = _live_actor(client, actor_identity_context.actor)
+        actor = _live_actor(
+            client,
+            actor_identity_context.actor,
+            subject_context=actor_identity_context.subject_context,
+        )
         if principal.id == actor.id and principal_identifiers(principal) == principal_identifiers(
             actor
         ):

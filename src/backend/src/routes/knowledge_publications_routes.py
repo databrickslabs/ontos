@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from src.common.authorization import PermissionChecker
 from src.common.config import get_settings
 from src.common.database import get_db
-from src.common.dependencies import CurrentUserDep, WorkspaceClientDep
+from src.common.dependencies import CurrentUserDep, SettingsManagerDep, WorkspaceClientDep
 from src.common.features import FeatureAccessLevel
 from src.common.knowledge_proposals import suggest_configuration
 from src.common.knowledge_settings import publication_settings
@@ -68,6 +68,21 @@ async def resolved_plan(request, db, user, config, data, *, row=None):
 
 def raise_publication(exc):
     raise HTTPException(exc.status, {"code": exc.code, "message": str(exc)}) from exc
+
+
+def require_subject(revision):
+    from src.common.knowledge_execution import ExecutionRefused, _subject_context
+
+    try:
+        _subject_context(revision)
+    except ExecutionRefused as exc:
+        raise HTTPException(
+            409,
+            {
+                "code": "actor_reconfirmation_required",
+                "message": "Confirm this revision again to verify its current directory identity",
+            },
+        ) from exc
 
 
 @router.get("/sources")
@@ -236,6 +251,7 @@ async def confirm(
     payload: PublicationConfirm,
     request: Request,
     user: CurrentUserDep,
+    settings_manager: SettingsManagerDep,
     db: Session = Depends(get_db),
 ):
     try:
@@ -244,7 +260,28 @@ async def confirm(
         config = PublicationConfig.model_validate(repo.revision(db, row).config)
         data = await snapshots(request, db, user, config)
         plan = await resolved_plan(request, db, user, config, data, row=row)
-        return service.confirm(publication_id, payload, data, resolved_plan=plan)
+        from src.common.knowledge_actor import ActorIdentityError
+        from src.common.knowledge_subjects import capture_authenticated_subject
+
+        def capture(revision):
+            try:
+                return capture_authenticated_subject(
+                    settings_manager._client,
+                    user,
+                    revision.plan_hash,
+                    revision_id=revision.id,
+                    revision=revision.revision,
+                    policy_fingerprint=revision.policy_fingerprint,
+                )
+            except ActorIdentityError as exc:
+                raise PublicationError(
+                    "actor_identity_unavailable",
+                    "Current directory identity could not be verified; refresh sign-in and confirm again",
+                ) from exc
+
+        return service.confirm(
+            publication_id, payload, data, resolved_plan=plan, actor_subject_factory=capture
+        )
     except PublicationError as exc:
         raise_publication(exc)
 
@@ -287,6 +324,7 @@ async def queue(
             )
         data = await snapshots(request, db, user, config)
         plan = await resolved_plan(request, db, user, config, data, row=row)
+        require_subject(repo.revision(db, row))
         service.queue(publication_id, payload.plan_hash, data, resolved_plan=plan)
         # Commit the durable intent before dispatch. A failed on-demand request
         # leaves the same revision queued for an explicit retry.
@@ -472,6 +510,7 @@ async def queue_batch(
                     )
                 data = await snapshots(request, db, user, config)
                 plan = await resolved_plan(request, db, user, config, data, row=row)
+                require_subject(repo.revision(db, row))
                 record = service.queue(row.id, item.plan_hash, data, resolved_plan=plan)
                 if repo.revision(db, row).run_id is None:
                     dispatch_ids.append(row.id)

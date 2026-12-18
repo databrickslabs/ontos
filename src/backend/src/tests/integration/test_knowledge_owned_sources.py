@@ -27,7 +27,7 @@ DOMAIN = "domains/system-general-domain-" + ACCOUNT
 
 
 @pytest.fixture(params=["data_product", "ontology_concept"])
-def owned_source(request, client, db_session, mock_test_user, monkeypatch):
+def owned_source(request, client, db_session, mock_test_user, mock_workspace_client, monkeypatch):
     group = "owned-source-reviewers"
     role = AppRoleDb(
         name="Owned source reviewer " + str(uuid4()),
@@ -43,6 +43,13 @@ def owned_source(request, client, db_session, mock_test_user, monkeypatch):
     db_session.add(role)
     # Exercise actual source visibility as a non-admin publication writer.
     monkeypatch.setattr(mock_test_user, "groups", [group])
+    mock_test_user.username = mock_test_user.email
+    mock_workspace_client.users.list.return_value = [SimpleNamespace(id="subject-id")]
+    mock_workspace_client.users.get.return_value = SimpleNamespace(
+        id="subject-id", user_name=mock_test_user.email, active=True,
+        emails=[SimpleNamespace(value=mock_test_user.email, primary=True)],
+        groups=[SimpleNamespace(display=group)],
+    )
     member = None
     if request.param == "data_product":
         team = TeamDb(

@@ -51,6 +51,8 @@ def context(monkeypatch):
     monkeypatch.setattr(execution, '_publication_settings', lambda db: settings)
     source_loader = Mock(return_value=snapshots)
     monkeypatch.setattr(execution, '_live_sources', source_loader)
+    # State/transport tests replace live identity together with source authorization.
+    monkeypatch.setattr(execution, '_subject_context', lambda revision: {})
     monkeypatch.setattr(execution, '_live_plan', lambda db, client, actor, config, **kwargs: compose(config, source_loader(db, client, actor, config)))
     policy = Mock()
     policy.fingerprint.return_value = 'current'
@@ -513,7 +515,7 @@ def app_target_context(context, monkeypatch):
     c.client.apps.get.return_value = SimpleNamespace(name="inventory-app", id=c.app_id)
     monkeypatch.setattr(execution, "_live_plan", _REAL_LIVE_PLAN)
     monkeypatch.setattr(
-        execution, "_live_source_context", lambda *args: (None, SimpleNamespace(email=ACTOR))
+        execution, "_live_source_context", lambda *args, **kwargs: (None, SimpleNamespace(email=ACTOR))
     )
     c.remote_exists_calls = []
 

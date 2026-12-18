@@ -149,13 +149,25 @@ def test_resolution_does_not_mutate_source_entities(service, inputs):
 
 
 def test_republish_revision_preserves_remote_identity_and_requires_new_confirmation(
-    service, inputs
+    service, inputs, monkeypatch
 ):
     config, sources = inputs
+    from src.repositories.knowledge_publications_repository import (
+        knowledge_publications_repo as repo,
+    )
+
+    config.fields["description"] = FieldRule(value="Original reviewed description")
     draft = service.create(config, sources)
     row = service.get(draft["id"])
-    row.remote_name = "pages/5ca3b216-1b1e-42be-94a4-7f8ed77a2073"
     service.confirm(row.id, confirmation(draft), sources)
+    revision = repo.revision(service.db, row)
+    row.remote_name = "pages/5ca3b216-1b1e-42be-94a4-7f8ed77a2073"
+    row.status = revision.status = "succeeded"
+    row.baseline = draft["plan"]["page"]
+    service.db.flush()
+    monkeypatch.setattr(
+        "src.controller.knowledge_publications_manager.reviewed_updates_enabled", lambda db: True
+    )
     config.fields["description"] = FieldRule(value="Reviewed revision")
     revised = service.revise(row.id, config, sources)
     assert revised["id"] == draft["id"]

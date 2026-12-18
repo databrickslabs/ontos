@@ -28,6 +28,7 @@ DOMAIN = "domains/system-general-domain-998020d2-ef6f-4f43-abd7-781f4c3da4cb"
 
 @pytest.fixture
 def context(client, db_session, mock_workspace_client, mock_test_user, test_settings, monkeypatch):
+    mock_test_user.username = mock_test_user.email
     db_session.add(
         WorkflowConfigurationDb(
             workflow_id="knowledge_page_sync",
@@ -58,6 +59,7 @@ def context(client, db_session, mock_workspace_client, mock_test_user, test_sett
         active=True,
         id="123",
         user_name=mock_test_user.email,
+        emails=[SimpleNamespace(value=mock_test_user.email, primary=True)],
         display_name="Publication reviewer",
         groups=[SimpleNamespace(display=group) for group in mock_test_user.groups],
     )

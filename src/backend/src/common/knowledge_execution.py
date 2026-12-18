@@ -92,7 +92,7 @@ def _publication_lock(db, publication_id):
             connection.close()
 
 
-def _live_source_context(db, client, actor, config):
+def _live_source_context(db, client, actor, config, *, subject_context=None):
     """No cached user lookup or permissive implicit-group fallback in a job."""
     from src.common.asset_access import user_has_feature
     from src.common.features import FeatureAccessLevel
@@ -102,7 +102,7 @@ def _live_source_context(db, client, actor, config):
     from src.models.users import UserInfo
 
     try:
-        principal = resolve_actor(client, actor)
+        principal = resolve_actor(client, actor, **(subject_context or {}))
     except ActorIdentityError as exc:
         raise ExecutionRefused("actor_identity_unavailable") from exc
     user = UserInfo(
@@ -143,10 +143,10 @@ def _live_source_context(db, client, actor, config):
     return request, user
 
 
-def _live_sources(db, client, actor, config):
+def _live_sources(db, client, actor, config, *, subject_context=None):
     from src.common.knowledge_sources import load_source
 
-    request, user = _live_source_context(db, client, actor, config)
+    request, user = _live_source_context(db, client, actor, config, subject_context=subject_context)
 
     async def collect():
         return [await load_source(request, db, user, ref) for ref in config.sources]
@@ -154,10 +154,10 @@ def _live_sources(db, client, actor, config):
     return asyncio.run(collect())
 
 
-def _live_plan(db, client, actor, config, *, remote_exists=False):
+def _live_plan(db, client, actor, config, *, remote_exists=False, subject_context=None):
     from src.common.knowledge_sources import compose_authorized_sources
 
-    request, user = _live_source_context(db, client, actor, config)
+    request, user = _live_source_context(db, client, actor, config, subject_context=subject_context)
     plan = asyncio.run(
         compose_authorized_sources(
             request,
@@ -168,7 +168,9 @@ def _live_plan(db, client, actor, config, *, remote_exists=False):
         )
     )
     plan["target_identities"] = canonical_target_identities(
-        _authorized_job_links(db, client, actor, config, plan["links"])
+        _authorized_job_links(
+            db, client, actor, config, plan["links"], subject_context=subject_context
+        )
     )
     plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
     return plan
@@ -178,6 +180,34 @@ def _publication_settings(db):
     from src.common.knowledge_settings import publication_settings
 
     return publication_settings(db)
+
+
+def _subject_context(revision):
+    from src.common.knowledge_actor import ActorIdentityError
+    from src.common.knowledge_subjects import validate_subject_binding
+
+    subject = (revision.checkpoint or {}).get("actor_subject")
+    if subject is None:
+        raise ExecutionRefused("actor_reconfirmation_required")
+    context = {
+        "trusted_subject": subject,
+        "plan_hash": revision.confirmed_hash,
+        "expected_revision_id": revision.id,
+        "expected_revision": revision.revision,
+        "expected_policy_fingerprint": revision.policy_fingerprint,
+    }
+    try:
+        validate_subject_binding(
+            subject,
+            revision.confirmed_by,
+            revision.confirmed_hash,
+            expected_revision_id=revision.id,
+            expected_revision=revision.revision,
+            expected_policy_fingerprint=revision.policy_fingerprint,
+        )
+    except ActorIdentityError as exc:
+        raise ExecutionRefused("actor_reconfirmation_required") from exc
+    return context
 
 
 def _validate(db, row, revision, client):
@@ -209,8 +239,24 @@ def _validate(db, row, revision, client):
         != revision.plan_hash
     ):
         raise ExecutionRefused("publication_plan_corrupt")
+    subject_context = _subject_context(revision)
+    action = (
+        "adopt"
+        if config.operation == "adopt"
+        else "create"
+        if not row.remote_name or (revision.checkpoint or {}).get("page")
+        else "update"
+    )
+    policy = PublicationPolicy(db)
+    if revision.policy_fingerprint != policy.fingerprint(action, row.domain):
+        raise ExecutionRefused("policy_changed")
     fresh = _live_plan(
-        db, client, revision.confirmed_by, config, remote_exists=bool(row.remote_name)
+        db,
+        client,
+        revision.confirmed_by,
+        config,
+        remote_exists=bool(row.remote_name),
+        subject_context=subject_context,
     )
     from src.common.knowledge_updates import bind_reviewed_update, update_review_evidence
 
@@ -220,18 +266,6 @@ def _validate(db, row, revision, client):
         raise ExecutionRefused("publication_sources_changed")
     if any(issue["blocking"] for issue in fresh["issues"]):
         raise ExecutionRefused("publication_invalid")
-    # Use the same action binding as the confirming manager, including retries
-    # whose create checkpoint has since populated remote_name.
-    action = (
-        "adopt"
-        if config.operation == "adopt"
-        else (
-            "create" if not row.remote_name or (revision.checkpoint or {}).get("page") else "update"
-        )
-    )
-    policy = PublicationPolicy(db)
-    if revision.policy_fingerprint != policy.fingerprint(action, row.domain):
-        raise ExecutionRefused("policy_changed")
     policy.ensure_approved(
         action,
         row.id,
@@ -310,7 +344,7 @@ def _record(row, revision):
     }
 
 
-def _authorized_job_links(db, client, actor, config, planned_links):
+def _authorized_job_links(db, client, actor, config, planned_links, *, subject_context=None):
     """Reauthorize exact metadata targets before any Page or Asset Link write."""
     from fastapi import HTTPException
 
@@ -348,7 +382,7 @@ def _authorized_job_links(db, client, actor, config, planned_links):
             continue
         target_revision = repo.revision(db, known)
         target_config = PublicationConfig.model_validate(target_revision.config)
-        _live_sources(db, client, actor, target_config)
+        _live_sources(db, client, actor, target_config, subject_context=subject_context)
         # This proves access to a known managed metadata association, never
         # native Page body access or UC data grants. The Page API resolves the
         # immutable target again; no remote body is copied under the job SP.
@@ -360,7 +394,7 @@ def _authorized_job_links(db, client, actor, config, planned_links):
                 "asset_id": link["target"],
             }
         )
-    sources = _live_sources(db, client, actor, config)
+    sources = _live_sources(db, client, actor, config, subject_context=subject_context)
     try:
         descriptors = validate_source_linked_job_targets(
             client,
@@ -380,7 +414,7 @@ def _authorized_job_links(db, client, actor, config, planned_links):
             client,
             other_links,
             config.destination.account_id,
-            TargetActorContext(actor=actor),
+            TargetActorContext(actor=actor, subject_context=subject_context),
         )
     descriptors += known_pages
     return [
@@ -462,7 +496,12 @@ def execute_queued(db, publication_id, client):
             links = []
             if direct:
                 fresh_links = _authorized_job_links(
-                    db, client, revision.confirmed_by, config, revision.plan["links"]
+                    db,
+                    client,
+                    revision.confirmed_by,
+                    config,
+                    revision.plan["links"],
+                    subject_context=_subject_context(revision),
                 )
                 _check_frozen_targets(
                     revision.plan, canonical_target_identities(fresh_links), revision.plan["links"]
@@ -497,20 +536,44 @@ def execute_queued(db, publication_id, client):
                     update = progress.setdefault("update", {})
                     stage = event["operation"].removeprefix("update_page_")
                     if stage == "intent":
+                        reviewed = rev.plan.get("remote_update", {})
+                        if (
+                            event.get("patch") != reviewed.get("patch")
+                            or event.get("update_mask") != reviewed.get("update_mask")
+                            or event.get("baseline")
+                            != {
+                                **reviewed.get("baseline", {}),
+                                "name": latest.remote_name,
+                            }
+                        ):
+                            raise ExecutionRefused("update_checkpoint_invalid")
                         if update.get("intent") and not update.get("aborted"):
                             raise ExecutionRefused("update_outcome_unknown")
                         update.clear()
                         update["intent"] = deepcopy(event)
                         update["outcome"] = "unknown"
                     elif stage == "aborted":
+                        if (
+                            not update.get("intent")
+                            or update.get("ack")
+                            or event.get("reason") != "drift"
+                        ):
+                            raise ExecutionRefused("update_checkpoint_invalid")
                         update["aborted"] = deepcopy(event)
                         update["outcome"] = "not_written"
                     elif stage == "ack":
+                        if not update.get("intent") or update.get("aborted"):
+                            raise ExecutionRefused("update_checkpoint_invalid")
                         if event.get("page", {}).get("name") != latest.remote_name:
                             raise ExecutionRefused("remote_identity_changed")
                         update["ack"] = deepcopy(event)
                         update["outcome"] = "acknowledged"
                     elif stage == "observed":
+                        if (
+                            not update.get("ack")
+                            or event.get("page", {}).get("name") != latest.remote_name
+                        ):
+                            raise ExecutionRefused("update_checkpoint_invalid")
                         update["observed"] = deepcopy(event)
                         update["outcome"] = "observed"
                     else:

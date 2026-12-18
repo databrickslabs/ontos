@@ -16,6 +16,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from starlette.concurrency import run_in_threadpool
 
 from src.common.api_errors import CodedValueError
 from src.common.authorization import PermissionChecker, get_user_details_from_sdk
@@ -144,7 +145,9 @@ async def decide_batch(
     """The same decision on several candidates; the ones that fail come back in ``errors``."""
     await _check_action_permission(request, payload.action, user_details)
     try:
-        return _manager(request, db).decide_batch(
+        # Database and Unity Catalog reads stay off the event loop
+        return await run_in_threadpool(
+            _manager(request, db).decide_batch,
             payload, getattr(user, 'email', None) or getattr(user, 'username', None),
             _readable_as_user(request),
         )
@@ -163,7 +166,8 @@ async def decide(
     409 wrong state."""
     await _check_action_permission(request, payload.action, user_details)
     try:
-        return _manager(request, db).decide(
+        return await run_in_threadpool(
+            _manager(request, db).decide,
             candidate_id, payload, getattr(user, 'email', None) or getattr(user, 'username', None),
             _readable_as_user(request),
         )

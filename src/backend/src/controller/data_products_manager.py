@@ -8,7 +8,6 @@ Handles product creation, updates, versioning, contract integration, and search 
 import asyncio
 import json
 import uuid
-from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 from uuid import UUID
@@ -157,7 +156,7 @@ def _upsert_custom_property(data: Dict[str, Any], prop: str, value: Any) -> None
 import yaml
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import ResourceClosedError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound, PermissionDenied
@@ -476,6 +475,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         import_links: Optional[ImportLinks] = None,
         workflow_user: Optional[str] = None,
         create_missing_type: bool = False,
+        commit: bool = True,
     ) -> DataProductApi:
         """Creates a new ODPS v1.0.0 data product via the repository.
 
@@ -509,6 +509,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             create_missing_type: Set by the imports (batch upload, ODPS files): an
                 unknown productType becomes a new imported type. Otherwise the type
                 must exist and be active (UnknownDataProductTypeError).
+            commit: Commit once all the product's rows (tags and change log
+                included) are written in the caller's session, before delivery,
+                the search index and the workflows. With False (the ODPS import)
+                nothing here commits or rolls back: the caller owns the transaction.
         """
         from src.controller.delivery_service import DeliveryChangeType
 
@@ -647,22 +651,22 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     domain_ids=prod_domain_ids, primary_domain_id=prod_primary, assigned_by=user,
                 )
 
-            # Handle tag assignments
+            # Handle tag assignments: in the caller's transaction, committed below
             if tags_data and self._tags_manager:
                 try:
-                    # An import commits each product once it is complete
                     self._assign_tags_to_product(
-                        created_db_obj.id, tags_data, commit=import_links is None,
+                        created_db_obj.id, tags_data, commit=False, db=db_session,
                     )
                 except Exception as e:
                     logger.error(f"Failed to assign tags to product {created_db_obj.id}: {e}")
 
             # Load product with tags
-            result = self._load_product_with_tags(created_db_obj, db=db_session)
+            result = self._load_product_with_tags(
+                created_db_obj, db=db_session, tags_db=db_session,
+            )
             
-            # Log to change log for timeline. An import commits each product
-            # once it is complete: there the entry is only flushed, in a
-            # savepoint, so a failed write doesn't abort the import's
+            # Log to change log for timeline. The entry is only flushed, in a
+            # savepoint, so a failed write doesn't abort the caller's
             # transaction (Postgres).
             importing = import_links is not None
             try:
@@ -677,14 +681,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                         for column, value in lifecycle_columns.items()
                     },
                 }
-                with db_session.begin_nested() if importing else nullcontext():
+                with db_session.begin_nested():
                     change_log_manager.log_change_with_details(
                         db_session, entity_type="data_product",
                         entity_id=str(created_db_obj.id), action="CREATE", username=user,
-                        details=details, commit=not importing,
+                        details=details, commit=False,
                     )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for product creation: {log_err}")
+            if commit:
+                db_session.commit()
 
             # Queue delivery for active modes. An import delivers once the
             # product is committed: a product that is rolled back must not
@@ -2648,7 +2654,6 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 parsed_files.append((filename, None, e))
         links = ImportLinks('data_product')
         links.plan(self._import_replacement_entries(parsed_files))
-        self._ensure_default_tag_namespace(parsed_files, user)
         index = 0
         for filename, data_list, parse_error in parsed_files:
             if isinstance(parse_error, UnparseableImportFile):
@@ -3915,37 +3920,41 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     def _create_imported_product(self, product_data: Dict[str, Any], **kwargs) -> DataProductApi:
         """Create and commit one product of a batch import, in its own savepoint.
 
-        A product that fails after its first flush leaves nothing, and on
-        Postgres its failed statement doesn't abort the transaction of the rest
-        of the import. Each product is committed once created, so a
-        session-wide rollback inside (a repository's error path) only loses
-        this one. Raises when the product isn't created, with the session
-        usable for the next product.
+        ``create_product`` runs with ``commit=False``: nothing it writes commits
+        or rolls back the session, so a product that fails leaves nothing and,
+        on Postgres, doesn't abort the transaction of the rest of the import.
+        Raises when the product isn't created, with the session usable for the
+        next product.
+
+        Two things can still end the import's transaction inside (#1386): an
+        ``on_create`` workflow, whose executor commits its run, and the error
+        path of a repository that rolls the session back. The product is then
+        kept only if its row was committed. (No ``with`` block: after such a
+        commit the workflow goes on writing, which a savepoint's context
+        manager refuses.)
         """
         savepoint = self._db.begin_nested()
+        transaction = savepoint.parent
         try:
-            created = self.create_product(product_data, create_missing_type=True, **kwargs)
+            created = self.create_product(
+                product_data, create_missing_type=True, commit=False, **kwargs,
+            )
             if savepoint.is_active:
                 savepoint.commit()
-            else:
-                # Deactivated by a failed flush a helper swallowed, or ended by
-                # a commit or a session-wide rollback inside (nothing to undo)
-                self._end_savepoint(savepoint)
-                if not self._product_row_exists(created.id):
-                    # Writes made after that rollback are in a new transaction
-                    # holding only this product's work: drop them too
-                    self._db.rollback()
-                    raise RuntimeError(
-                        f"Product {created.id} was rolled back while it was imported"
-                    )
+            elif transaction.is_active or not self._product_row_exists(created.id):
+                # Deactivated by a failed flush a helper swallowed, or rolled
+                # back with the whole transaction
+                raise RuntimeError(
+                    f"Product {created.id} was rolled back while it was imported"
+                )
             self._db.commit()
             return created
         except Exception:
-            already_ended = self._end_savepoint(savepoint)
-            if already_ended or not self._db.is_active:
-                # e.g. the commit failed, or create_product kept writing after a
-                # session-wide rollback a helper swallowed: only this product's
-                # work is uncommitted
+            if self._db.get_nested_transaction() is savepoint:
+                savepoint.rollback()
+            else:
+                # Released before a failed commit, or ended inside: what is
+                # still uncommitted is this product's work only
                 self._db.rollback()
             raise
 
@@ -3966,17 +3975,6 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                             port.name, port.deliveryMethodId)
                 port.deliveryMethodId = None
 
-    @staticmethod
-    def _end_savepoint(savepoint) -> bool:
-        """Roll back a savepoint that is still open, also when a failed flush
-        deactivated it (``is_active`` is then False, but it needs a rollback).
-        Returns True when it had already ended."""
-        try:
-            savepoint.rollback()
-        except ResourceClosedError:
-            return True  # already ended by a commit or a session-wide rollback
-        return False
-
     def _product_row_exists(self, product_id: str) -> bool:
         """Whether the product's row is in the database (not just in the session)."""
         from src.db_models.data_products import DataProductDb
@@ -3985,33 +3983,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
     # --- Tag integration helpers ---
 
-    def _ensure_default_tag_namespace(self, parsed_files, user: Optional[str]) -> None:
-        """Create the default tag namespace before an import's products are, if
-        one of them has tags: creating it commits, which would end the
-        savepoint of the product being imported."""
-        if not self._tags_manager:
-            return
-        if not any(
-            isinstance(entity, dict) and entity.get('tags')
-            for _filename, entities, _error in parsed_files for entity in entities or []
-        ):
-            return
-        try:
-            self._tags_manager.get_or_create_default_namespace(self._db, user_email=user)
-        except Exception as e:
-            # The tags of the products then fail on their own, as before
-            self._db.rollback()
-            logger.warning(f"Could not create the default tag namespace for the import: {e}")
-
     def _assign_tags_to_product(
         self, product_id: str, tags_data: List[Dict[str, Any]], commit: bool = True,
+        db: Optional[Session] = None,
     ) -> None:
-        """Helper to assign tags to an ODPS data product.
+        """Helper to assign tags to an ODPS data product, in ``db`` (default: the
+        manager's session).
 
-        With ``commit=False`` (a batch import) the tags are only flushed, in a
-        savepoint, so a failure is rolled back without aborting the import's
-        transaction (Postgres).
+        With ``commit=False`` (a create, which commits once itself) the tags are
+        only flushed, in a savepoint, so a failure is rolled back without
+        aborting the caller's transaction (Postgres).
         """
+        session = db if db is not None else self._db
         if not self._tags_manager:
             logger.warning("TagsManager not available, cannot assign tags")
             return
@@ -4040,16 +4023,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
             if commit:
                 self._tags_manager.set_tags_for_entity(
-                    db=self._db,
+                    db=session,
                     entity_id=product_id,
                     entity_type="data_product",
                     tags=assigned_tags,
                     user_email="system"
                 )
             else:
-                with self._db.begin_nested():
+                with session.begin_nested():
                     self._tags_manager.set_tags_for_entity(
-                        db=self._db, entity_id=product_id, entity_type="data_product",
+                        db=session, entity_id=product_id, entity_type="data_product",
                         tags=assigned_tags, user_email="system", commit=False,
                     )
             logger.debug(f"Successfully assigned {len(assigned_tags)} tags to ODPS product {product_id}")
@@ -4061,8 +4044,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self, db_obj, db: Optional[Session] = None, preloaded_domains=None,
         preloaded_contracts: Optional[Dict[str, Any]] = None,
         preloaded_owner_team_names: Optional[Dict[str, str]] = None,
+        tags_db: Optional[Session] = None,
     ) -> DataProductApi:
         """Helper to load an ODPS data product with its associated tags.
+
+        ``tags_db``: the session the tags were just written in, when they aren't
+        committed yet (a create); otherwise they are read in the manager's session.
 
         ``db`` must be the caller's request session on write paths (create/update) so the
         domains just written in that transaction are visible; otherwise the manager's
@@ -4083,7 +4070,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             if self._tags_manager:
                 try:
                     assigned_tags = self._entity_tag_repo.get_assigned_tags_for_entity(
-                        db=self._db,
+                        db=tags_db if tags_db is not None else self._db,
                         entity_id=db_obj.id,
                         entity_type="data_product"
                     )

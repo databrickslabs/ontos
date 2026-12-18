@@ -137,6 +137,19 @@ class RelationEdge(PublicationModel):
     predicate: str = Field(min_length=1)
 
 
+class AdoptionMapping(PublicationModel):
+    source: SourceRef
+    field: str = Field(min_length=1)
+    remote_field: NativeField
+
+    @field_validator("field")
+    @classmethod
+    def nonblank_field(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Adoption requires a named source field")
+        return value
+
+
 class PublicationConfig(PublicationModel):
     preset: Literal["concept", "product", "combined", "custom"] = "custom"
     destination: Destination
@@ -152,6 +165,7 @@ class PublicationConfig(PublicationModel):
         "create_or_update"
     )
     relation_rules: list[RelationRule] = Field(default_factory=list)
+    adoption_target: AdoptionMapping | None = None
 
     @field_validator("sources")
     @classmethod
@@ -159,6 +173,24 @@ class PublicationConfig(PublicationModel):
         if len({ref.key for ref in value}) != len(value):
             raise ValueError("Sources must be distinct")
         return value
+
+    @model_validator(mode="after")
+    def selected_adoption_target(self) -> "PublicationConfig":
+        if self.adoption_target is not None and self.adoption_target.source not in self.sources:
+            raise ValueError("Adoption target must belong to the selected sources")
+        if self.operation == "adopt":
+            if self.adoption_target is None:
+                raise ValueError("Adoption requires an explicit source-field target")
+            rule = self.fields.get(self.adoption_target.remote_field)
+            if rule is None or rule.mode != "resolve":
+                raise ValueError("Adoption remote field must have a resolving field rule")
+            if (
+                "value" not in rule.model_fields_set
+                or rule.value is None
+                or rule.format is not None
+            ):
+                raise ValueError("Adoption requires the explicit unformatted remote value")
+        return self
 
 
 class CompositionIssue(PublicationModel):
@@ -193,3 +225,5 @@ class PublicationQueue(PublicationModel):
 class PublicationResolution(PublicationModel):
     field: NativeField
     action: Literal["keep_external", "restore", "adopt"]
+    target_source: SourceRef | None = None
+    target_field: str | None = Field(default=None, min_length=1)

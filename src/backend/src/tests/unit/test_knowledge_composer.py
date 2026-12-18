@@ -500,3 +500,102 @@ def test_composed_relation_plan_binds_resolved_links_and_requires_graph():
     assert len(plan["links"]) == 3
     assert "relation_resolution_required" not in codes(plan)
     assert plan["plan_hash"] != compose(cfg, [root], relation_edges=[])["plan_hash"]
+
+
+def test_adoption_mapping_defaults_and_resolution_optional_target():
+    from src.models.knowledge_publications import PublicationResolution
+
+    cfg = config(fields=title_fields())
+    assert cfg.adoption_target is None
+    resolution = PublicationResolution(
+        field="description",
+        action="adopt",
+        target_source=cfg.sources[0],
+        target_field="description.purpose",
+    )
+    assert resolution.target_source == cfg.sources[0]
+    assert resolution.target_field == "description.purpose"
+    assert PublicationResolution(field="body", action="restore").target_source is None
+
+
+def test_adopt_plan_contains_only_reviewed_remote_value_and_no_outbound_mask():
+    from src.models.knowledge_publications import AdoptionMapping
+
+    ref = SourceRef(entity_type="asset", entity_id="table")
+    cfg = config(
+        sources=[ref],
+        operation="adopt",
+        adoption_target=AdoptionMapping(
+            source=ref, field="description", remote_field="description"
+        ),
+        fields={
+            "description": FieldRule(value="Reviewed external edit"),
+            "body": FieldRule(value="Unrelated local body"),
+        },
+    )
+    plan = compose(cfg, [SourceSnapshot(ref=ref, name="Table", version="1")])
+    assert plan["page"] == {"description": "Reviewed external edit"}
+    assert plan["update_mask"] == []
+    assert plan["links"] == []
+    assert not any(i["blocking"] for i in plan["issues"])
+    assert "explicit_operation_review" not in codes(plan)
+    assert (
+        compose(
+            PublicationConfig.model_validate_json(cfg.model_dump_json()),
+            [SourceSnapshot(ref=ref, name="Table", version="1")],
+        )
+        == plan
+    )
+    changed = cfg.model_copy(deep=True)
+    changed.adoption_target.field = "other_field"
+    assert (
+        compose(changed, [SourceSnapshot(ref=ref, name="Table", version="1")])["config_hash"]
+        != plan["config_hash"]
+    )
+
+
+@pytest.mark.parametrize(
+    "remote_rule",
+    [
+        None,
+        FieldRule(mode="omit"),
+        FieldRule(mode="preserve"),
+        FieldRule(mode="clear"),
+        FieldRule(source="data_product:one.description"),
+        FieldRule(value=None),
+        FieldRule(value="Remote", format="Prefix: {value}"),
+    ],
+)
+def test_adopt_requires_explicit_resolved_remote_override(remote_rule):
+    from src.models.knowledge_publications import AdoptionMapping
+
+    ref = SourceRef(entity_type="data_product", entity_id="one")
+    with pytest.raises(ValidationError):
+        config(
+            operation="adopt",
+            adoption_target=AdoptionMapping(
+                source=ref, field="description.purpose", remote_field="description"
+            ),
+            fields={} if remote_rule is None else {"description": remote_rule},
+        )
+
+
+def test_adopt_rejects_unrelated_target_and_missing_target():
+    from src.models.knowledge_publications import AdoptionMapping
+
+    with pytest.raises(ValidationError):
+        config(operation="adopt", fields={"description": FieldRule(value="Remote")})
+    unrelated = SourceRef(entity_type="asset", entity_id="unrelated")
+    with pytest.raises(ValidationError):
+        config(
+            operation="adopt",
+            fields={"description": FieldRule(value="Remote")},
+            adoption_target=AdoptionMapping(
+                source=unrelated, field="description", remote_field="description"
+            ),
+        )
+    cfg = config(fields=title_fields())
+    cfg.operation = "adopt"
+    # Revalidate even an in-memory model mutated after initial validation.
+    with pytest.raises(ValidationError):
+        compose(cfg, [snapshot()])

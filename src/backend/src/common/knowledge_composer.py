@@ -83,7 +83,7 @@ def compose(
     keys use ``entity_type:entity_id.attribute``; nested attributes are traversed
     through dictionaries only. Formats accept literal text and ``{value}`` only.
     """
-    config = config.model_copy(deep=True)
+    config = PublicationConfig.model_validate(config.model_dump(mode="json"))
     issues: list[CompositionIssue] = []
     page: dict[str, Any] = {}
     provenance: dict[str, Any] = {}
@@ -188,9 +188,15 @@ def compose(
             value = rule.format.replace("{value}", str(value))
         return True, value
 
-    fields = _defaults(config, ordered)
-    fields.update(config.fields)
-    if config.preset != "custom":
+    adopting = config.operation == "adopt"
+    fields = (
+        {config.adoption_target.remote_field: config.fields[config.adoption_target.remote_field]}
+        if adopting
+        else _defaults(config, ordered)
+    )
+    if not adopting:
+        fields.update(config.fields)
+    if not adopting and config.preset != "custom":
         primary_type = "ontology_concept" if config.preset == "concept" else "data_product"
         primaries = [s for s in ordered if s.ref.entity_type == primary_type]
         if len(primaries) > 1:
@@ -202,13 +208,13 @@ def compose(
                         "Multiple primary entities require an explicit field mapping.",
                     )
     # Placement is explicit. Destination domain supplies the default placement.
-    if "domain" not in fields:
+    if not adopting and "domain" not in fields:
         fields["domain"] = FieldRule(value=config.destination.domain)
     for field in sorted(fields):
         included, value = resolve(field, fields[field])
         if included:
             page[field] = value
-    if config.body_sections:
+    if config.body_sections and not adopting:
         body_rule = config.fields.get("body")
         if body_rule is not None:
             issue("ambiguous_body", "body", "Choose a body field rule or body sections, not both.")
@@ -233,14 +239,14 @@ def compose(
     if config.operation == "unpublish":
         page["state"] = "DRAFT"
         provenance["state"] = {"mode": "resolve", "origin": "operation:unpublish"}
-    elif config.operation in ("unlink", "delete", "adopt"):
+    elif config.operation in ("unlink", "delete"):
         issue(
             "explicit_operation_review",
             "operation",
             "Review the remote identity and operation-specific authorization before execution.",
         )
     relation_links = []
-    for i, rule in enumerate(config.relation_rules):
+    for i, rule in enumerate([] if adopting else config.relation_rules):
         if relation_edges is None:
             issue(
                 "relation_resolution_required",
@@ -295,7 +301,7 @@ def compose(
             "owner_ids",
             "Selected owner updates require exactly one decimal principal ID.",
         )
-    for field in ("display_name", "domain"):
+    for field in () if adopting else ("display_name", "domain"):
         rule = fields.get(field)
         if rule and rule.mode == "preserve":
             continue
@@ -309,7 +315,7 @@ def compose(
         or any(c.isspace() for c in domain)
     ):
         issue("invalid_domain", "domain", "Use the full domains/{domain_id} resource name.")
-    if page.get("domain") and page["domain"] != config.destination.domain:
+    if not adopting and page.get("domain") and page["domain"] != config.destination.domain:
         issue(
             "destination_mismatch",
             "domain",
@@ -317,7 +323,8 @@ def compose(
         )
     links = sorted(
         {
-            canonical_hash(link.model_dump()): link for link in [*config.links, *relation_links]
+            canonical_hash(link.model_dump()): link
+            for link in ([] if adopting else [*config.links, *relation_links])
         }.values(),
         key=lambda link: (link.category, link.target_type, link.target),
     )
@@ -332,7 +339,7 @@ def compose(
         issue("ambiguous_source_link", "links", "Select one authoritative SOURCE link.")
     plan = CompositionPlan(
         page=page,
-        update_mask=sorted(page),
+        update_mask=[] if adopting else sorted(page),
         links=links,
         provenance=provenance,
         ignored_candidates=ignored,

@@ -264,6 +264,10 @@
     "managed": "Seules les Pages gérées sont prises en charge. Une liaison de gestionnaire actuelle et une attribution directe de rôle Ontos sont requises ; les droits de groupe seuls n’autorisent pas la publication.",
     "revocation": "La seule désactivation de votre compte de plateforme n’annule pas les tâches de service en attente. Pour révoquer leur autorisation de publication, supprimez la liaison de gestionnaire ou l’attribution directe de rôle, ou désactivez la publication.",
     "review": "Vous devez toujours examiner le contenu exact, l’audience et le périmètre. Les confirmations obligatoires, l’acceptation du risque de mise à jour non atomique et les workflows configurés restent applicables.",
-    "readUnavailable": "L’accès du service au contenu des Pages gérées est indisponible ou non signalé."
+    "readUnavailable": "L’accès du service au contenu des Pages gérées est indisponible ou non signalé.",
+    "planned": "Autorisation enregistrée dans cet aperçu",
+    "beforePreview": "Configuration actuelle du service avant l’aperçu",
+    "policyHash": "Empreinte de la politique de l’aperçu",
+    "previewMissing": "Cet aperçu ne fournit pas son autorisation de publication. Générez un nouvel aperçu avant de confirmer."
   }
 }

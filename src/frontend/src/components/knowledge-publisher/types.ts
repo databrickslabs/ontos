@@ -68,6 +68,7 @@ export interface RemoteUpdate {
   concurrency: 'reviewed_nonatomic';
 }
 export interface Plan {
+  authorization?: Capabilities['authorization'] & { policy_hash: string };
   remote_update?: RemoteUpdate;
   page: Record<string, unknown>;
   update_mask: string[];

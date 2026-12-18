@@ -264,6 +264,10 @@
     "managed": "Apenas são suportadas Pages geridas. São necessárias uma vinculação de gestor atual e uma atribuição direta de função Ontos; permissões apenas de grupo não autorizam a publicação.",
     "revocation": "Desativar apenas a conta da plataforma não cancela o trabalho do serviço em fila. Para revogar a sua autorização de publicação, remova a vinculação de gestor ou a atribuição direta de função, ou desative a publicação.",
     "review": "Continua a ser necessário rever o conteúdo exato, o público e o âmbito. Mantêm-se as confirmações obrigatórias, a aceitação do risco de atualização não atómica e os fluxos configurados.",
-    "readUnavailable": "O acesso do serviço ao conteúdo de Pages geridas não está disponível ou não foi comunicado."
+    "readUnavailable": "O acesso do serviço ao conteúdo de Pages geridas não está disponível ou não foi comunicado.",
+    "planned": "Autorização registada nesta pré-visualização",
+    "beforePreview": "Configuração atual do serviço antes da pré-visualização",
+    "policyHash": "Hash da política da pré-visualização",
+    "previewMissing": "Esta pré-visualização não apresenta a sua autorização de publicação. Gere uma nova pré-visualização antes de confirmar."
   }
 }

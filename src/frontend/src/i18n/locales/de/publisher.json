@@ -264,6 +264,10 @@
     "managed": "Es werden nur verwaltete Pages unterstützt. Eine aktuelle Verwaltungszuordnung und eine direkte Ontos-Rollenzuweisung sind erforderlich; reine Gruppenberechtigungen erlauben keine Veröffentlichung.",
     "revocation": "Die Deaktivierung Ihres Plattformkontos allein beendet keine wartenden Dienstaufträge. Entfernen Sie zum Widerruf der Veröffentlichungsbefugnis die Verwaltungszuordnung oder direkte Rollenzuweisung, oder deaktivieren Sie Veröffentlichungen.",
     "review": "Sie müssen weiterhin den genauen Inhalt, die Zielgruppe und den Umfang prüfen. Erforderliche Bestätigungen, die Anerkennung nicht-atomarer Aktualisierungsrisiken und konfigurierte Workflows gelten weiterhin.",
-    "readUnavailable": "Der Dienstzugriff auf Inhalte verwalteter Pages ist nicht verfügbar oder wurde nicht gemeldet."
+    "readUnavailable": "Der Dienstzugriff auf Inhalte verwalteter Pages ist nicht verfügbar oder wurde nicht gemeldet.",
+    "planned": "In dieser Vorschau gespeicherte Autorisierung",
+    "beforePreview": "Aktuelle Dienstkonfiguration vor der Vorschau",
+    "policyHash": "Richtlinien-Hash der Vorschau",
+    "previewMissing": "Diese Vorschau enthält keine Veröffentlichungsautorisierung. Erstellen Sie vor der Bestätigung eine neue Vorschau."
   }
 }

@@ -20,6 +20,21 @@ const sources: SourceSnapshot[] = ['one', 'two'].map((id) => ({
   attributes: { name: `Table ${id}` },
 }));
 const plan: Plan = {
+  authorization: {
+    mode: 'publisher_service',
+    enabled: true,
+    writer: {
+      principal_id: '424242',
+      client_id: 'publisher-client',
+      workspace_id: '123',
+      account_id: 'account-1',
+    },
+    requester_verification: 'authenticated_self_and_direct_bindings',
+    page_access: 'managed_pages_only',
+    per_user_page_acl: false,
+    platform_deactivation_revokes_queued_work: false,
+    policy_hash: 'policy-current',
+  },
   page: { display_name: 'Reviewed title' },
   update_mask: ['display_name'],
   links: [],

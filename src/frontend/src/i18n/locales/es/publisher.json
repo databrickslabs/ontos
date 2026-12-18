@@ -264,6 +264,10 @@
     "managed": "Solo se admiten Pages gestionadas. Se requieren una vinculación de gestor vigente y una asignación directa de rol de Ontos; los permisos concedidos solo por grupo no autorizan la publicación.",
     "revocation": "Desactivar únicamente su cuenta de plataforma no cancela el trabajo del servicio en cola. Para revocar su autorización de publicación, elimine la vinculación de gestor o la asignación directa de rol, o desactive la publicación.",
     "review": "Debe seguir revisando el contenido exacto, la audiencia y el alcance. Siguen siendo obligatorias las confirmaciones, la aceptación del riesgo de actualización no atómica y los flujos configurados.",
-    "readUnavailable": "El acceso del servicio al contenido de Pages gestionadas no está disponible o no se ha comunicado."
+    "readUnavailable": "El acceso del servicio al contenido de Pages gestionadas no está disponible o no se ha comunicado.",
+    "planned": "Autorización registrada en esta vista previa",
+    "beforePreview": "Configuración actual del servicio antes de la vista previa",
+    "policyHash": "Hash de la política de la vista previa",
+    "previewMissing": "Esta vista previa no incluye su autorización de publicación. Genere una nueva vista previa antes de confirmar."
   }
 }

@@ -70,6 +70,12 @@ beforeEach(async () => {
     discovery: { available: false, reason: null },
     audience_warning: 'Review the audience.',
   };
+  plan.authorization = {
+    ...caps.authorization!,
+    writer: { ...caps.authorization!.writer! },
+    policy_hash: 'policy-current',
+  };
+  plan.plan_hash = 'plan';
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -142,14 +148,21 @@ it.each(['disabled', 'unset'] as const)(
       mode === 'unset'
         ? undefined
         : { ...caps.authorization!, mode: 'disabled', enabled: false, writer: null };
+    plan.authorization = caps.authorization
+      ? { ...caps.authorization, policy_hash: 'disabled-policy' }
+      : undefined;
     caps.operations.create_or_update.available = false;
     caps.delivery_modes.direct.available = false;
     const user = await review();
     const panel = screen.getByRole('region', { name: 'Publishing authorization' });
-    expect(within(panel).getByText(/disabled or has not been reported/)).toBeVisible();
-    expect(
-      within(panel).getByRole('link', { name: 'Configure publishing authorization' })
-    ).toHaveAttribute('href', '/settings/jobs');
+    if (mode === 'unset') {
+      expect(within(panel).getByText(/does not report its publishing authorization/)).toBeVisible();
+    } else {
+      expect(within(panel).getByText(/disabled or has not been reported/)).toBeVisible();
+      expect(
+        within(panel).getByRole('link', { name: 'Configure publishing authorization' })
+      ).toHaveAttribute('href', '/settings/jobs');
+    }
     await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
     expect(await screen.findByRole('button', { name: 'Inspect remote changes' })).toBeDisabled();
     expect(requests).not.toContain('/api/user/details');
@@ -218,3 +231,56 @@ it.each(languages)(
     if (language !== 'en') expect(t('permissions')).not.toBe(english.permissions);
   }
 );
+
+it('reviews planned writer and policy even when capabilities report another identity', async () => {
+  plan.authorization = {
+    ...plan.authorization!,
+    writer: {
+      principal_id: '919191',
+      client_id: 'planned-client',
+      workspace_id: '789',
+      account_id: 'planned-account',
+    },
+    policy_hash: 'planned-policy-hash',
+  };
+  await review();
+  const panel = screen.getByRole('region', { name: 'Publisher service mode' });
+  for (const text of [
+    '919191',
+    'planned-client',
+    '789',
+    'planned-account',
+    'planned-policy-hash',
+    'Authorization recorded in this preview',
+  ])
+    expect(within(panel).getByText(text)).toBeVisible();
+  expect(within(panel).queryByText('424242')).not.toBeInTheDocument();
+  expect(within(panel).queryByText('service-client-7')).not.toBeInTheDocument();
+});
+
+it('does not substitute capability identity for a preview missing authorization', async () => {
+  plan.authorization = undefined;
+  await review();
+  const panel = screen.getByRole('region', { name: 'Publishing authorization' });
+  expect(within(panel).getByText(/does not report its publishing authorization/)).toBeVisible();
+  expect(within(panel).queryByText('424242')).not.toBeInTheDocument();
+});
+
+it('a newly previewed policy hash clears standard review acknowledgments', async () => {
+  const user = await review();
+  await user.click(screen.getByLabelText(/I reviewed the exact/));
+  await user.click(screen.getByLabelText(/I acknowledge the external/));
+  expect(screen.getByRole('button', { name: 'Create drafts' })).toBeEnabled();
+  plan.authorization = {
+    ...plan.authorization!,
+    policy_hash: 'new-policy-hash',
+    writer: { ...plan.authorization!.writer!, principal_id: '919191' },
+  };
+  plan.plan_hash = 'new-plan-hash';
+  await user.click(screen.getByRole('button', { name: 'Configure' }));
+  await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+  await screen.findByText('new-policy-hash');
+  expect(screen.getByLabelText(/I reviewed the exact/)).not.toBeChecked();
+  expect(screen.getByLabelText(/I acknowledge the external/)).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Create drafts' })).toBeDisabled();
+});

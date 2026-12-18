@@ -264,6 +264,10 @@
     "managed": "Only managed Pages are supported. A current manager binding and a direct Ontos role assignment are required; group-only grants do not authorize publishing.",
     "revocation": "Deactivating your platform account alone does not cancel queued service work. To revoke queued publishing authority, remove the manager binding or direct role assignment, or disable publishing.",
     "review": "You must still review the exact content, audience and scope. Required confirmations, acknowledgment of non-atomic update risk and configured workflows still apply.",
-    "readUnavailable": "Service access to managed Page content is unavailable or has not been reported."
+    "readUnavailable": "Service access to managed Page content is unavailable or has not been reported.",
+    "planned": "Authorization recorded in this preview",
+    "beforePreview": "Current service configuration before preview",
+    "policyHash": "Preview policy hash",
+    "previewMissing": "This preview does not report its publishing authorization. Generate a fresh preview before confirming."
   }
 }

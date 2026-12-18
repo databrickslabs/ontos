@@ -264,6 +264,10 @@
     "managed": "Sono supportate solo le Pages gestite. Sono richiesti un collegamento di gestione attuale e un’assegnazione diretta di ruolo Ontos; i soli diritti di gruppo non autorizzano la pubblicazione.",
     "revocation": "La sola disattivazione dell’account della piattaforma non annulla le attività del servizio in coda. Per revocarne l’autorizzazione alla pubblicazione, rimuovere il collegamento di gestione o l’assegnazione diretta di ruolo, oppure disattivare la pubblicazione.",
     "review": "È comunque necessario esaminare contenuto esatto, destinatari e ambito. Restano validi le conferme obbligatorie, l’accettazione del rischio di aggiornamento non atomico e i flussi configurati.",
-    "readUnavailable": "L’accesso del servizio ai contenuti delle Pages gestite non è disponibile o non è stato comunicato."
+    "readUnavailable": "L’accesso del servizio ai contenuti delle Pages gestite non è disponibile o non è stato comunicato.",
+    "planned": "Autorizzazione registrata in questa anteprima",
+    "beforePreview": "Configurazione attuale del servizio prima dell’anteprima",
+    "policyHash": "Hash dei criteri dell’anteprima",
+    "previewMissing": "Questa anteprima non riporta l’autorizzazione alla pubblicazione. Generare una nuova anteprima prima di confermare."
   }
 }

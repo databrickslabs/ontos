@@ -109,9 +109,17 @@ export function PublisherWizard({
   const [capabilitiesLoaded, setCapabilitiesLoaded] = useState(false);
   const [requester, setRequester] = useState<Pick<UserInfo, 'user' | 'email' | 'username'>>();
   const [requesterUnavailable, setRequesterUnavailable] = useState(false);
-  const serviceMode = capabilities?.authorization?.mode === 'publisher_service';
-  const serviceEnabled = serviceMode && capabilities?.authorization?.enabled === true;
-  const serviceRemoteRead = serviceEnabled && capabilities?.service_remote_read?.available === true;
+  const hasPreview = !!items[active]?.plan;
+  const plannedAuthorization = items[active]?.plan?.authorization;
+  // After preview, never replace missing or stale review evidence with live capabilities.
+  const authorization = hasPreview ? plannedAuthorization : capabilities?.authorization;
+  const serviceMode = authorization?.mode === 'publisher_service';
+  const serviceEnabled = serviceMode && authorization?.enabled === true;
+  const serviceRemoteRead =
+    serviceEnabled &&
+    capabilities?.authorization?.mode === 'publisher_service' &&
+    capabilities.authorization.enabled === true &&
+    capabilities?.service_remote_read?.available === true;
 
   const [history, setHistory] = useState<Publication[]>([]);
   const [batchRunId, setBatchRunId] = useState<string>();
@@ -664,15 +672,25 @@ export function PublisherWizard({
           <h2 className="text-base font-semibold">
             {t(serviceMode ? 'service.title' : 'service.authorizationTitle')}
           </h2>
-          {!capabilitiesLoaded ? (
+          {!hasPreview && !capabilitiesLoaded ? (
             <p role="status">{t('service.loading')}</p>
+          ) : hasPreview && !authorization ? (
+            <p>{t('service.previewMissing')}</p>
           ) : (
             !serviceEnabled && <p role="status">{t('service.disabled')}</p>
           )}
-          {!serviceEnabled && (
+          {!serviceEnabled && (!hasPreview || authorization) && (
             <a className="underline" href="/settings/jobs">
               {t('service.configure')}
             </a>
+          )}
+          <p className="font-medium">
+            {t(hasPreview ? 'service.planned' : 'service.beforePreview')}
+          </p>
+          {plannedAuthorization?.policy_hash && (
+            <p className="break-all">
+              {t('service.policyHash')}: <code>{plannedAuthorization.policy_hash}</code>
+            </p>
           )}
           {serviceMode && (
             <>
@@ -682,7 +700,7 @@ export function PublisherWizard({
                   <dl className="break-all space-y-1">
                     {(['principal_id', 'client_id', 'workspace_id', 'account_id'] as const).map(
                       (key) => {
-                        const value = capabilities?.authorization?.writer?.[key];
+                        const value = authorization?.writer?.[key];
                         const visible =
                           typeof value === 'string' && value.trim()
                             ? value

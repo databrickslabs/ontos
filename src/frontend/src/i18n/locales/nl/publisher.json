@@ -264,6 +264,10 @@
     "managed": "Alleen beheerde Pages worden ondersteund. Een actuele beheerderskoppeling en een directe Ontos-roltoewijzing zijn vereist; alleen groepsrechten geven geen publicatierecht.",
     "revocation": "Alleen uw platformaccount deactiveren annuleert geen servicewerk in de wachtrij. Trek publicatierechten voor de wachtrij in door de beheerderskoppeling of directe roltoewijzing te verwijderen, of publicatie uit te schakelen.",
     "review": "U moet de exacte inhoud, doelgroep en reikwijdte blijven controleren. Verplichte bevestigingen, erkenning van het risico bij niet-atomaire updates en ingestelde workflows blijven gelden.",
-    "readUnavailable": "Servicetoegang tot inhoud van beheerde Pages is niet beschikbaar of niet gemeld."
+    "readUnavailable": "Servicetoegang tot inhoud van beheerde Pages is niet beschikbaar of niet gemeld.",
+    "planned": "Autorisatie vastgelegd in deze voorvertoning",
+    "beforePreview": "Huidige serviceconfiguratie vóór de voorvertoning",
+    "policyHash": "Beleidshash van de voorvertoning",
+    "previewMissing": "Deze voorvertoning bevat geen publicatieautorisatie. Genereer een nieuwe voorvertoning voordat u bevestigt."
   }
 }

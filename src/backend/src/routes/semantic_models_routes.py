@@ -19,7 +19,9 @@ from src.utils.semantic_model_title_candidates import (
 )
 from src.utils.rdf_serialization_display import serialization_label_for_graph_taxonomy
 from src.common.dependencies import CurrentUserDep, AuditManagerDep, DBSessionDep, AuditCurrentUserDep, AuthorizationManagerDep
-from src.common.authorization import PermissionChecker
+from src.common.authorization import PermissionChecker, get_user_details_from_sdk, has_feature_permission
+from src.common.principal_match import identity_keys, names_one_of
+from src.models.users import UserInfo
 # Module-level so the review-bypass guard can reference them (and tests can
 # monkeypatch them). WorkflowsManager gives a NON-firing existence check for a
 # governing concept workflow; AuthorizationManager gates the admin override.
@@ -938,13 +940,30 @@ def _get_concept_details_payload(
 
 @router.get('/semantic-models/concepts/by-iri')
 async def get_concept_details_by_iri(
+    current_user: CurrentUserDep,
     concept_iri: str = Query(..., alias="iri", min_length=1, description="Concept IRI"),
     manager: SemanticModelsManager = Depends(get_semantic_models_manager),
     _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_ONLY))
 ) -> dict:
-    """Get detailed information about a specific concept (canonical, query-param form)."""
+    """Get detailed information about a specific concept (canonical, query-param form).
+
+    ``concept.viewer_is_author`` says whether the caller authored it, so the
+    page can offer the review request to a read-only author (#1783).
+    """
     try:
-        return _get_concept_details_payload(manager, concept_iri)
+        payload = _get_concept_details_payload(manager, concept_iri)
+        concept = payload.get('concept') if isinstance(payload, dict) else None
+        if isinstance(concept, dict):
+            # Only enables an optional action: a failure here must not cost the page.
+            try:
+                concept['viewer_is_author'] = manager.is_concept_author(
+                    concept_iri, current_user.email, concept=concept,
+                    username=current_user.username,
+                )
+            except Exception:
+                logger.warning("Could not tell whether the caller authored %s", concept_iri, exc_info=True)
+                concept['viewer_is_author'] = False
+        return payload
     except HTTPException:
         raise
     except Exception:
@@ -1876,12 +1895,24 @@ async def _submit_concept_for_review_payload(
     concept_iri: str,
     request: Request,
     submitted_by: str,
+    submitter_username: Optional[str] = None,
 ) -> dict:
     try:
         try:
             data = await request.json()
         except Exception:
             data = {}
+        if not isinstance(data, dict):
+            data = {}
+        # The reviewer decides the review, so it can't be the author asking for
+        # it (#1895 review): the username or email, trimmed, any case.
+        if names_one_of(
+            data.get('reviewer_email'), identity_keys(submitted_by, submitter_username)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="You can't pick yourself as the reviewer; pick someone else or leave it empty.",
+            )
         # Real submission: computes the diff, fires the governance trigger,
         # opens a backing DataAssetReview (when a reviewer is supplied and the
         # review manager is reachable) and transitions draft -> under_review.
@@ -2315,14 +2346,56 @@ async def preview_submit_concept_for_review_by_iri(
 async def submit_concept_for_review_by_iri(
     request: Request,
     current_user: CurrentUserDep,
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
     concept_iri: str = Query(..., alias="iri", min_length=1, description="Concept IRI"),
     manager: SemanticModelsManager = Depends(get_semantic_models_manager),
-    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_ONLY))
 ) -> dict:
-    """Submit a concept for review."""
+    """Submit a concept for review.
+
+    Writers may submit any draft. Read-only users may submit a draft they
+    authored (its owners, or its creator when it has none) in an editable
+    collection: the author asks for the review, the reviewer decides (#1783).
+    """
+    if not await has_feature_permission(
+        'semantic-models', FeatureAccessLevel.READ_WRITE, user_details, request
+    ):
+        concept = manager.get_concept(concept_iri)
+        if not manager.is_concept_author(
+            concept_iri, current_user.email, concept=concept, username=current_user.username,
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the concept's author or a writer can submit it for review",
+            )
+        # The page offers the request only in an editable collection; so does the
+        # API, and a collection it can't find isn't one.
+        collection_iri = (concept or {}).get('source_context')
+        collection = manager.get_collection(collection_iri) if collection_iri else None
+        if not collection or not collection.get('is_editable'):
+            raise HTTPException(
+                status_code=403,
+                detail="This concept's collection is not editable",
+            )
     return await _submit_concept_for_review_payload(
-        manager, concept_iri, request, current_user.email
+        manager, concept_iri, request, current_user.email, current_user.username
     )
+
+
+@router.get('/knowledge/principals/suggest')
+async def suggest_review_principals(
+    db: DBSessionDep,
+    q: str = Query('', max_length=200, description="Case-insensitive part of the e-mail or name"),
+    limit: int = Query(50, ge=1, le=1000),
+    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_ONLY)),
+) -> List[dict]:
+    """Users to suggest as a reviewer: team members and active business owners (#1783).
+
+    A read-only answer for the reviewer picker, so users who can't read teams
+    still get suggestions. Returns ``{email, display_name}`` only.
+    """
+    from src.repositories.entity_owners_repository import suggest_user_principals
+    return suggest_user_principals(db, q, limit)
 
 
 @router.post('/knowledge/concepts/by-iri/withdraw-review')
@@ -2556,7 +2629,7 @@ async def submit_concept_for_review(
 ) -> dict:
     """DEPRECATED: use ``POST /knowledge/concepts/by-iri/submit-review?iri=<urlencoded-iri>``."""
     return await _submit_concept_for_review_payload(
-        manager, concept_iri, request, current_user.email
+        manager, concept_iri, request, current_user.email, current_user.username
     )
 
 

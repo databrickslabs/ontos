@@ -1,3 +1,4 @@
+import { DeliveryArtifacts } from './delivery-artifacts';
 import { DriftResolution } from './drift-resolution';
 import { readScopes, writeScopes, type SavedScope } from './saved-scopes';
 import { useEffect, useRef, useState } from 'react';
@@ -30,7 +31,14 @@ import {
 } from './types';
 
 const base = '/api/knowledge-publications';
-type Item = { config: PublicationConfig; plan?: Plan; record?: Publication; error?: string };
+type Item = {
+  config: PublicationConfig;
+  plan?: Plan;
+  record?: Publication;
+  error?: string;
+  dirty?: boolean;
+  forceRevision?: boolean;
+};
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 function Json({ value }: { value: unknown }) {
   return (
@@ -52,7 +60,7 @@ export function PublisherWizard({
   canWrite?: boolean;
 }) {
   const { t } = useTranslation('publisher');
-  const { get, post } = useApi();
+  const { get, post, put } = useApi();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [configInvalid, setConfigInvalid] = useState(false);
@@ -133,7 +141,13 @@ export function PublisherWizard({
     if (sequence === searchSequence.current) setResults(sources);
   };
   const update = (config: PublicationConfig) => {
-    setItems((old) => old.map((item, i) => (i === active ? { config } : item)));
+    setItems((old) =>
+      old.map((item, i) =>
+        i === active
+          ? { config, record: item.record, dirty: !!item.record, forceRevision: item.forceRevision }
+          : item
+      )
+    );
     setProposal(undefined);
     setScopeAck(false);
     setAudienceAck(false);
@@ -148,15 +162,28 @@ export function PublisherWizard({
         grouping === 'combined' ? 'combined' : groups[sourceKey(ref)]?.trim() || sourceKey(ref);
       buckets.set(key, [...(buckets.get(key) || []), ref]);
     });
+    const editingRecord = items.length === 1 ? items[0].record : undefined;
+    if (editingRecord && buckets.size !== 1) {
+      setError(t('existingScope'));
+      return;
+    }
+    if (items.length > 1 && items.some((item) => item.record)) {
+      setError(t('existingScope'));
+      return;
+    }
     setItems(
       [...buckets.values()].map((sources): Item => ({
+        record: editingRecord,
+        dirty: !!editingRecord,
+        forceRevision: !!editingRecord,
         config: {
           preset,
           destination: { account_id: account.trim(), domain: domain.trim() },
           sources,
           grouping: sources.length > 1 ? 'combined' : 'individual',
-          fields:
-            preset === 'custom'
+          fields: editingRecord
+            ? items[0].config.fields
+            : preset === 'custom'
               ? {
                   display_name: {
                     mode: 'resolve',
@@ -165,11 +192,14 @@ export function PublisherWizard({
                   },
                 }
               : {},
-          body_sections: [],
-          links: [],
-          operation: 'create_or_update',
-          delivery_modes: ['direct'],
-          relation_rules: [],
+          body_sections: editingRecord ? items[0].config.body_sections : [],
+          links: editingRecord ? items[0].config.links : [],
+          operation: editingRecord ? items[0].config.operation : 'create_or_update',
+          delivery_modes: editingRecord ? items[0].config.delivery_modes : ['direct'],
+          relation_rules: editingRecord ? items[0].config.relation_rules : [],
+          ...(editingRecord && items[0].config.adoption_target
+            ? { adoption_target: items[0].config.adoption_target }
+            : {}),
         },
       }))
     );
@@ -187,9 +217,18 @@ export function PublisherWizard({
       try {
         const plan = valueOf(await post<Plan>(`${base}/preview`, item.config));
         if (!plan.plan_hash || !Array.isArray(plan.issues)) throw new Error(t('invalidResponse'));
-        next.push({ config: item.config, plan });
+        next.push({
+          ...item,
+          plan,
+          error: undefined,
+          dirty:
+            !!item.record &&
+            (!!item.forceRevision ||
+              plan.plan_hash !== item.record.plan.plan_hash ||
+              plan.config_hash !== item.record.plan.config_hash),
+        });
       } catch (e) {
-        next.push({ config: item.config, error: (e as Error).message });
+        next.push({ ...item, plan: undefined, error: (e as Error).message });
       }
     }
     setItems(next);
@@ -202,14 +241,27 @@ export function PublisherWizard({
     const next = [...items];
     for (let i = 0; i < next.length; i++) {
       const item = next[i];
-      if (!item.plan || item.plan.issues.some((issue) => issue.blocking) || item.record) continue;
+      if (
+        !item.plan ||
+        item.plan.issues.some((issue) => issue.blocking) ||
+        (item.record && !item.dirty)
+      )
+        continue;
       try {
-        const record = valueOf(await post<Publication>(`${base}/publications`, item.config));
+        const record = valueOf(
+          item.record
+            ? await put<Publication>(
+                `${base}/publications/${encodeURIComponent(item.record.id)}`,
+                item.config
+              )
+            : await post<Publication>(`${base}/publications`, item.config)
+        );
+        if (item.record && record.id !== item.record.id) throw new Error(t('invalidResponse'));
         if (!record.id || !record.plan?.plan_hash) throw new Error(t('invalidResponse'));
         // Never confirm a newly composed revision which differs from the reviewed preview.
         if (record.plan.plan_hash !== item.plan.plan_hash) {
-          next[i] = { ...item, record, error: t('stale') };
-        } else next[i] = { ...item, record, error: undefined };
+          next[i] = { ...item, record, dirty: false, forceRevision: false, error: t('stale') };
+        } else next[i] = { ...item, record, dirty: false, forceRevision: false, error: undefined };
       } catch (e) {
         next[i] = { ...item, error: (e as Error).message };
       }
@@ -223,6 +275,8 @@ export function PublisherWizard({
         .map((item, index) => ({ item, index }))
         .filter(
           ({ item }) =>
+            !item.dirty &&
+            item.config.operation !== 'adopt' &&
             item.record &&
             item.plan &&
             item.record.plan.plan_hash === item.plan.plan_hash &&
@@ -272,6 +326,7 @@ export function PublisherWizard({
             next[index] = { ...item, error: (e as Error).message };
         }
         // Never fall back to one queue request/job per item, including after transport failure.
+        await applyAdoptions(next);
         setItems(next);
         setStep(3);
         return;
@@ -282,12 +337,17 @@ export function PublisherWizard({
       const record = item.record;
       if (
         !record ||
+        item.dirty ||
         !item.plan ||
         record.plan.plan_hash !== item.plan.plan_hash ||
         item.plan.issues.some((issue) => issue.blocking)
       )
         continue;
-      if (action === 'queue' && (!available(item.config) || !queueable(record))) continue;
+      if (
+        action === 'queue' &&
+        (item.config.operation === 'adopt' || !available(item.config) || !queueable(record))
+      )
+        continue;
       if (
         action === 'confirm' &&
         !['draft', 'confirmed', 'awaiting_approval', 'failed'].includes(record.status)
@@ -321,8 +381,39 @@ export function PublisherWizard({
         };
       }
     }
+    if (action === 'queue') await applyAdoptions(next);
     setItems(next);
     if (action === 'queue') setStep(3);
+  };
+  const applyAdoptions = async (next: Item[]) => {
+    for (let index = 0; index < next.length; index++) {
+      const item = next[index];
+      const record = item.record;
+      if (
+        item.dirty ||
+        item.config.operation !== 'adopt' ||
+        !record ||
+        !item.plan ||
+        !queueable(record) ||
+        !supported('operations', 'adopt') ||
+        item.plan.plan_hash !== record.plan.plan_hash ||
+        item.plan.issues.some((issue) => issue.blocking)
+      )
+        continue;
+      try {
+        const updated = valueOf(
+          await post<Publication>(
+            `${base}/publications/${encodeURIComponent(record.id)}/apply-adoption`,
+            { plan_hash: item.plan.plan_hash }
+          )
+        );
+        if (updated.id !== record.id || updated.plan?.plan_hash !== item.plan.plan_hash)
+          throw new Error(t('invalidResponse'));
+        next[index] = { ...item, record: updated, error: undefined };
+      } catch (error) {
+        next[index] = { ...item, error: (error as Error).message };
+      }
+    }
   };
   const refresh = async () => {
     const records = valueOf(await get<Publication[]>(`${base}/publications`));
@@ -343,7 +434,9 @@ export function PublisherWizard({
       old.map((item) => {
         const record = item.record && byId.get(item.record.id);
         return record
-          ? { config: record.config, plan: record.plan, record, error: undefined }
+          ? item.dirty
+            ? { ...item, record }
+            : { config: record.config, plan: record.plan, record, error: undefined }
           : item;
       })
     );
@@ -353,6 +446,11 @@ export function PublisherWizard({
     ['confirmed', 'awaiting_approval', 'failed'].includes(record.status) &&
     !/rejected|stale|policy_changed|confirmation_required/i.test(String(record.error_code || ''));
   const resume = (record: Publication) => {
+    setSelected(record.config.sources);
+    setAccount(record.config.destination.account_id);
+    setDomain(record.config.destination.domain);
+    setPreset(record.config.preset);
+    setGrouping(record.config.sources.length > 1 ? 'combined' : 'individual');
     setItems([{ config: record.config, plan: record.plan, record }]);
     setActive(0);
     setStep(2);
@@ -370,9 +468,11 @@ export function PublisherWizard({
     return options?.[name]?.available === true;
   };
   const available = (config: PublicationConfig) =>
-    supported('operations', config.operation || 'create_or_update') &&
-    (config.delivery_modes || ['direct']).length > 0 &&
-    (config.delivery_modes || ['direct']).every((mode) => supported('delivery_modes', mode));
+    config.operation === 'adopt'
+      ? supported('operations', 'adopt')
+      : supported('operations', config.operation || 'create_or_update') &&
+        (config.delivery_modes || ['direct']).length > 0 &&
+        (config.delivery_modes || ['direct']).every((mode) => supported('delivery_modes', mode));
   const destructive = items.some((item) =>
     ['delete', 'unlink'].includes(item.config.operation || '')
   );
@@ -1345,10 +1445,10 @@ export function PublisherWizard({
               </label>
             )}
             <Button
-              disabled={!editable || !reviewed || !eligible.some((i) => !i.record)}
+              disabled={!editable || !reviewed || !eligible.some((i) => !i.record || i.dirty)}
               onClick={() => void run(save)}
             >
-              {t('save')}
+              {items.some((item) => item.record && item.dirty) ? t('saveRevisions') : t('save')}
             </Button>
             <Button
               disabled={
@@ -1357,6 +1457,7 @@ export function PublisherWizard({
                 !items.some(
                   (i) =>
                     !!i.record &&
+                    !i.dirty &&
                     ['draft', 'confirmed', 'awaiting_approval', 'failed'].includes(
                       i.record.status
                     ) &&
@@ -1371,15 +1472,28 @@ export function PublisherWizard({
               disabled={
                 !editable ||
                 !reviewed ||
-                !items.some((i) => !!i.record && queueable(i.record) && available(i.config))
+                !items.some(
+                  (i) =>
+                    !!i.record &&
+                    !i.dirty &&
+                    queueable(i.record) &&
+                    (i.config.operation === 'adopt'
+                      ? supported('operations', 'adopt')
+                      : available(i.config))
+                )
               }
               onClick={() => void run(() => transition('queue'))}
             >
-              {t('queue')}
+              {items.some((item) => item.config.operation === 'adopt')
+                ? t('executeReviewed')
+                : t('queue')}
             </Button>
             <Button variant="outline" disabled={busy} onClick={() => void run(refresh)}>
               {t('refresh')}
             </Button>
+            {items.some((item) => item.config.operation === 'adopt') && (
+              <p>{t('adoptionExecutionNotice')}</p>
+            )}
             <p>{t('workflow')}</p>
             <p>
               {capabilities?.workflow?.configured === true
@@ -1420,6 +1534,29 @@ export function PublisherWizard({
                     {record.id} — {t(`statuses.${record.status}`, { defaultValue: record.status })}
                   </h3>
                   <Json value={record} />
+                  {(record.checkpoint?.modes ||
+                    ['exported', 'awaiting_ack', 'acknowledged'].includes(record.status)) && (
+                    <DeliveryArtifacts
+                      key={`${record.id}:${record.plan.plan_hash}`}
+                      record={record}
+                      busy={busy}
+                      canWrite={canWrite}
+                      canExport={supported('delivery_modes', 'indirect')}
+                      canAcknowledge={supported('delivery_modes', 'manual')}
+                      onAction={(action) => void run(action)}
+                      onUpdate={(updated) => {
+                        setHistory((old) =>
+                          old.map((item) => (item.id === updated.id ? updated : item))
+                        );
+                        setItems((old) =>
+                          old.map((item) =>
+                            item.record?.id === updated.id ? { ...item, record: updated } : item
+                          )
+                        );
+                      }}
+                    />
+                  )}
+
                   <Button variant="outline" disabled={busy} onClick={() => resume(record)}>
                     {t('resume')}
                   </Button>
@@ -1447,7 +1584,14 @@ export function PublisherWizard({
                     variant="outline"
                     disabled={busy}
                     onClick={() => {
-                      setItems([{ config: record.config }]);
+                      setItems([
+                        { config: record.config, record, dirty: true, forceRevision: true },
+                      ]);
+                      setSelected(record.config.sources);
+                      setAccount(record.config.destination.account_id);
+                      setDomain(record.config.destination.domain);
+                      setPreset(record.config.preset);
+                      setGrouping(record.config.sources.length > 1 ? 'combined' : 'individual');
                       setActive(0);
                       setStep(1);
                       setScopeAck(false);

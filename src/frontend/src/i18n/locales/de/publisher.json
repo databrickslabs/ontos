@@ -104,7 +104,10 @@
     "succeeded": "Erfolgreich",
     "awaiting_approval": "Wartet auf Freigabe",
     "rejected": "Abgelehnt",
-    "stale": "Veraltete Prüfung"
+    "stale": "Veraltete Prüfung",
+    "exported": "Exportiert",
+    "awaiting_ack": "Wartet auf Bedienerbestätigung",
+    "acknowledged": "Vom Bediener bestätigt"
   },
   "operation": "Veröffentlichungsoperation",
   "unavailable": "Nicht verfügbar / ungeprüft",
@@ -196,5 +199,20 @@
   "adoptionField": "Zielfeld der Entität",
   "chooseAdoptionField": "Explizites Feld wählen",
   "adoptionUnavailable": "Entitätsübernahme ist erst nach Verifizierung verfügbar.",
-  "inboundReview": "Benanntes Übernahmeziel und serverseitig gelesenen Wert prüfen"
+  "inboundReview": "Benanntes Übernahmeziel und serverseitig gelesenen Wert prüfen",
+  "deliveryArtifacts": "Übermittlungsartefakte und Aufgaben",
+  "manifestNotice": "Ein Manifest ist ein versionierter Export, kein Nachweis externer Veröffentlichung. Der Download gehört zu diesem exakten Plan-Hash.",
+  "prepareDownload": "Manifest-Download vorbereiten",
+  "downloadManifest": "{{filename}} herunterladen",
+  "manifestHash": "Vom Server gemeldeter SHA-256: {{hash}}",
+  "manualTask": "Manuelle Aufgabe: {{id}}",
+  "attestationNotice": "Manuelle Bestätigung erfasst nur eine Bedienerbescheinigung. Sie prüft weder externe Seiteninhalte noch den Abschluss anderer Modi.",
+  "attestationAck": "Ich habe diesen exakten Plan und die dauerhafte Aufgabe geprüft und bestätige den Abschluss gemäß Anleitung.",
+  "acknowledgeTask": "Geprüfte manuelle Aufgabe bestätigen",
+  "acknowledgedNotice": "Bedienerbescheinigung erfasst. Der externe Seitenstatus bleibt dadurch ungeprüft.",
+  "executeReviewed": "Geprüfte Übernahmen anwenden / Veröffentlichungen einreihen",
+  "adoptionExecutionNotice": "Quellinterne Übernahme wendet jede geprüfte Entitätsänderung einzeln mit normalen Berechtigungen und optionaler Übernahmerichtlinie an. Sie gelangt nie in den externen Seitenjob oder Batch.",
+  "missingManualTask": "Die dauerhafte Aufgaben-ID fehlt. Status aktualisieren; ohne serverseitige Aufgabe ist keine Bestätigung möglich.",
+  "saveRevisions": "Geprüfte Revisionen speichern",
+  "existingScope": "Für eine bestehende Seite eine kombinierte Gruppe beibehalten. Mehrere bestehende Veröffentlichungen einzeln im Status bearbeiten."
 }

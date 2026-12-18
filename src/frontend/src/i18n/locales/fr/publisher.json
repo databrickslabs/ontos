@@ -104,7 +104,10 @@
     "succeeded": "Réussite",
     "awaiting_approval": "En attente d’approbation",
     "rejected": "Rejeté",
-    "stale": "Vérification périmée"
+    "stale": "Vérification périmée",
+    "exported": "Exporté",
+    "awaiting_ack": "En attente d’attestation",
+    "acknowledged": "Attesté par l’opérateur"
   },
   "operation": "Opération de publication",
   "unavailable": "Indisponible / non vérifié",
@@ -196,5 +199,20 @@
   "adoptionField": "Champ cible de l’entité",
   "chooseAdoptionField": "Choisir un champ explicite",
   "adoptionUnavailable": "L’adoption dans une entité reste indisponible avant vérification.",
-  "inboundReview": "Vérifier la cible entrante nommée et la valeur lue par le serveur"
+  "inboundReview": "Vérifier la cible entrante nommée et la valeur lue par le serveur",
+  "deliveryArtifacts": "Artefacts et tâches de livraison",
+  "manifestNotice": "Un manifeste est un export versionné, pas une preuve de publication externe. Le téléchargement correspond à cette empreinte exacte du plan.",
+  "prepareDownload": "Préparer le téléchargement du manifeste",
+  "downloadManifest": "Télécharger {{filename}}",
+  "manifestHash": "SHA-256 indiqué par le serveur : {{hash}}",
+  "manualTask": "Tâche manuelle : {{id}}",
+  "attestationNotice": "L’accusé manuel enregistre seulement une attestation de l’opérateur. Il ne vérifie ni le contenu de la page externe ni les autres modes.",
+  "attestationAck": "J’ai vérifié ce plan exact et cette tâche durable et j’atteste leur exécution selon les instructions.",
+  "acknowledgeTask": "Accuser réception de la tâche manuelle vérifiée",
+  "acknowledgedNotice": "Attestation enregistrée. L’état de la page externe reste non vérifié par cet accusé.",
+  "executeReviewed": "Appliquer les adoptions vérifiées / mettre les publications en file",
+  "adoptionExecutionNotice": "L’adoption locale applique chaque modification d’entité vérifiée séparément, avec ses autorisations normales et sa politique facultative. Elle ne passe jamais par le job de pages externes ni par le lot.",
+  "missingManualTask": "L’identifiant durable de la tâche manque. Actualisez ; aucun accusé ne peut être envoyé sans tâche fournie par le serveur.",
+  "saveRevisions": "Enregistrer les révisions vérifiées",
+  "existingScope": "Pour une page existante, conservez un groupe combiné. Modifiez les publications existantes séparément depuis leur état."
 }

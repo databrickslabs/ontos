@@ -8,6 +8,7 @@ import type {
   EntityType,
   Plan,
   PublicationConfig,
+  Publication,
   SourceSnapshot,
 } from './types';
 
@@ -42,6 +43,11 @@ let listedStatus: string;
 let currentConfig: PublicationConfig;
 let adoptionAvailable: boolean;
 let adoptionMisbound: boolean;
+let artifactCapabilities: boolean;
+let checkpoint: Publication['checkpoint'];
+let resolvedPublication: Publication | undefined;
+let artifactFailure: boolean;
+let revisionFailure: boolean;
 let batchResponse: 'mixed' | 'transport' | 'omitted';
 let storedConfigs: Record<string, PublicationConfig>;
 let sourceResults: SourceSnapshot[];
@@ -51,6 +57,11 @@ const respond = (body: unknown, status = 200) =>
 beforeEach(() => {
   i18n.changeLanguage('en');
   localStorage.clear();
+  revisionFailure = false;
+  artifactCapabilities = false;
+  artifactFailure = false;
+  checkpoint = undefined;
+  resolvedPublication = undefined;
   adoptionAvailable = false;
   adoptionMisbound = false;
   batchResponse = 'mixed';
@@ -99,8 +110,8 @@ beforeEach(() => {
           },
           delivery_modes: {
             direct: { available: verified, reason: verified ? null : 'Direct writer not verified' },
-            indirect: { available: false, reason: 'Export unavailable' },
-            manual: { available: false, reason: 'Task adapter unavailable' },
+            indirect: { available: artifactCapabilities, reason: 'Export unavailable' },
+            manual: { available: artifactCapabilities, reason: 'Task adapter unavailable' },
           },
           workflow: { optional: true, configured: false },
           audience_warning: 'Effective external access is unknown',
@@ -172,7 +183,7 @@ beforeEach(() => {
         ]);
       if (path.endsWith('/resolve')) {
         const adopted = body.action === 'adopt';
-        return respond({
+        resolvedPublication = {
           id: 'pub-1',
           config: {
             ...currentConfig,
@@ -191,13 +202,59 @@ beforeEach(() => {
           },
           plan: { ...plan, page: { description: 'Fresh server value' }, plan_hash: 'inbound-plan' },
           status: 'draft',
+        };
+        return respond(resolvedPublication);
+      }
+      if (path === '/publications/pub-1' && init?.method === 'PUT') {
+        if (revisionFailure) return respond({ detail: 'Revision conflict' }, 409);
+        currentConfig = body;
+        storedConfigs['pub-1'] = body;
+        return respond({
+          id: 'pub-1',
+          config: body,
+          plan,
+          status: 'draft',
+          revision: 2,
+          remote_name: 'pages/stable-page',
         });
       }
+      if (path.endsWith('/apply-adoption'))
+        return respond({
+          ...(resolvedPublication || { id: 'pub-1', config: currentConfig, plan }),
+          status: 'succeeded',
+        });
+      if (path.includes('/manifest?'))
+        return artifactFailure
+          ? respond({ detail: 'Manifest is stale' }, 409)
+          : respond({
+              media_type: 'application/json',
+              filename: 'knowledge-pub-1-r1.json',
+              sha256: 'manifest-sha',
+              content: JSON.stringify({ plan_hash: 'plan-1', remote_applied: false }),
+            });
+      if (path.endsWith('/acknowledge'))
+        return artifactFailure
+          ? respond({ detail: 'Manual task no longer matches revision' }, 409)
+          : respond({
+              id: 'pub-1',
+              config: currentConfig,
+              plan,
+              status: 'acknowledged',
+              checkpoint: {
+                modes: {
+                  manual: {
+                    status: 'acknowledged',
+                    notification_id: 'task-1',
+                    remote_applied: false,
+                  },
+                },
+              },
+            });
       if (path.endsWith('/confirm'))
         return respond({
           id: path.split('/')[2],
-          config: storedConfigs[path.split('/')[2]] || currentConfig,
-          plan,
+          config: resolvedPublication?.config || storedConfigs[path.split('/')[2]] || currentConfig,
+          plan: resolvedPublication?.plan || plan,
           status: confirmationStatus,
         });
       if (path.endsWith('/queue'))
@@ -216,6 +273,8 @@ beforeEach(() => {
             config: currentConfig,
             plan,
             status: listedStatus,
+            checkpoint,
+            remote_name: 'pages/stable-page',
             mode_results: { direct: 'links_failed', indirect: 'exported' },
           },
         ]);
@@ -633,6 +692,13 @@ describe('Knowledge Publisher HTTP user journeys', () => {
         acknowledge_audience: true,
         reviewed_llm: true,
       });
+      await user.click(
+        screen.getByRole('button', { name: 'Apply reviewed adoptions / queue publications' })
+      );
+      expect(calls.find((call) => call.path.endsWith('/apply-adoption'))?.body).toEqual({
+        plan_hash: 'inbound-plan',
+      });
+      expect(calls.some((call) => call.path.endsWith('/queue'))).toBe(false);
     }
   );
   it('keeps unverified entity adoption disabled while allowing a distinct publication override', async () => {
@@ -676,5 +742,130 @@ describe('Knowledge Publisher HTTP user journeys', () => {
     expect(
       calls.some((call) => call.path.endsWith('/confirm') || call.path.endsWith('/queue'))
     ).toBe(false);
+  });
+  it('downloads the server manifest for the exact plan without claiming remote publication', async () => {
+    artifactCapabilities = true;
+    listedStatus = 'exported';
+    currentConfig.delivery_modes = ['indirect'];
+    checkpoint = { modes: { indirect: { status: 'exported', remote_applied: false } } };
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(await screen.findByRole('button', { name: 'Prepare manifest download' }));
+    const link = await screen.findByRole('link', { name: 'Download knowledge-pub-1-r1.json' });
+    expect(link).toHaveAttribute('download', 'knowledge-pub-1-r1.json');
+    const content = decodeURIComponent(link.getAttribute('href')!.split(',')[1]);
+    expect(JSON.parse(content)).toEqual({ plan_hash: 'plan-1', remote_applied: false });
+    expect(
+      calls.some((call) => call.path === '/publications/pub-1/manifest?plan_hash=plan-1')
+    ).toBe(true);
+    expect(screen.getByText(/A manifest is a versioned export, not evidence/)).toBeInTheDocument();
+    expect(
+      calls.some((call) => call.path.endsWith('/queue') || call.path.endsWith('/acknowledge'))
+    ).toBe(false);
+  });
+  it('acknowledges only the durable task after explicit operator attestation', async () => {
+    artifactCapabilities = true;
+    listedStatus = 'awaiting_ack';
+    currentConfig.delivery_modes = ['manual'];
+    checkpoint = {
+      modes: {
+        manual: { status: 'awaiting_ack', notification_id: 'task-1', remote_applied: false },
+      },
+    };
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    const button = await screen.findByRole('button', { name: 'Acknowledge reviewed manual task' });
+    expect(button).toBeDisabled();
+    expect(screen.getByText(/Manual task: task-1/)).toBeInTheDocument();
+    await user.click(screen.getByLabelText(/I reviewed this exact plan and durable task/));
+    await user.click(button);
+    expect(await screen.findByRole('status')).toHaveTextContent('Operator attestation recorded');
+    expect(calls.find((call) => call.path.endsWith('/acknowledge'))?.body).toEqual({
+      plan_hash: 'plan-1',
+      notification_id: 'task-1',
+    });
+    expect(screen.getByText('pub-1 — Operator acknowledged')).toBeInTheDocument();
+    expect(screen.queryByText('pub-1 — Succeeded')).not.toBeInTheDocument();
+  });
+  it('does not invent a manual task ID when progress is missing', async () => {
+    artifactCapabilities = true;
+    listedStatus = 'awaiting_ack';
+    currentConfig.delivery_modes = ['manual'];
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    expect(
+      await screen.findByText(/The durable manual task ID is unavailable/)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Acknowledge reviewed manual task' })
+    ).not.toBeInTheDocument();
+    expect(calls.some((call) => call.path.endsWith('/acknowledge'))).toBe(false);
+  });
+  it('surfaces artifact refusals without offering a stale download', async () => {
+    artifactCapabilities = true;
+    artifactFailure = true;
+    listedStatus = 'exported';
+    currentConfig.delivery_modes = ['indirect'];
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(await screen.findByRole('button', { name: 'Prepare manifest download' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Manifest is stale');
+    expect(screen.queryByRole('link', { name: /Download knowledge/ })).not.toBeInTheDocument();
+  });
+  it.each(['create_or_update', 'unpublish', 'delete'] as const)(
+    'saves an existing Page %s revision by PUT and never creates a replacement publication',
+    async (operation) => {
+      allowDestructive = true;
+      listedStatus = 'succeeded';
+      currentConfig.operation = operation;
+      const user = userEvent.setup();
+      render(<PublisherWizard onClose={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+      await user.click(await screen.findByRole('button', { name: 'Review revised configuration' }));
+      const modeSelects = screen.getAllByLabelText('Field operation');
+      await user.selectOptions(modeSelects[0], 'resolve');
+      await user.type(screen.getAllByLabelText(/Custom value/)[0], 'Revised existing Page');
+      await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+      await acknowledge(user);
+      if (operation === 'delete')
+        await user.click(screen.getByLabelText(/I explicitly authorize the reviewed unlink/));
+      expect(screen.getByRole('button', { name: 'Confirm reviewed drafts' })).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: 'Save reviewed revisions' }));
+      expect(
+        calls.find((call) => call.path === '/publications/pub-1' && call.body.fields)?.body
+      ).toMatchObject({ operation });
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/knowledge-publications/publications/pub-1',
+        expect.objectContaining({ method: 'PUT' })
+      );
+      expect(calls.some((call) => call.path === '/publications' && call.body.sources)).toBe(false);
+      await user.click(screen.getByRole('button', { name: 'Confirm reviewed drafts' }));
+      expect(calls.find((call) => call.path.endsWith('/confirm'))?.path).toBe(
+        '/publications/pub-1/confirm'
+      );
+    }
+  );
+  it('never falls back to POST or confirms an unsaved existing revision after PUT refusal', async () => {
+    revisionFailure = true;
+    listedStatus = 'succeeded';
+    const user = userEvent.setup();
+    render(<PublisherWizard onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+    await user.click(await screen.findByRole('button', { name: 'Review revised configuration' }));
+    await user.click(screen.getByRole('button', { name: 'Generate exact preview' }));
+    await acknowledge(user);
+    await user.click(screen.getByRole('button', { name: 'Save reviewed revisions' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Revision conflict');
+    expect(screen.getByRole('button', { name: 'Confirm reviewed drafts' })).toBeDisabled();
+    expect(calls.some((call) => call.path === '/publications' && call.body.sources)).toBe(false);
+    expect(calls.some((call) => call.path.endsWith('/confirm'))).toBe(false);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/knowledge-publications/publications/pub-1',
+      expect.objectContaining({ method: 'PUT' })
+    );
   });
 });

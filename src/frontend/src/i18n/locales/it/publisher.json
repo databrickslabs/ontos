@@ -104,7 +104,10 @@
     "succeeded": "Riuscito",
     "awaiting_approval": "In attesa di approvazione",
     "rejected": "Respinto",
-    "stale": "Verifica obsoleta"
+    "stale": "Verifica obsoleta",
+    "exported": "Esportato",
+    "awaiting_ack": "In attesa dell’attestazione",
+    "acknowledged": "Attestato dall’operatore"
   },
   "operation": "Operazione di pubblicazione",
   "unavailable": "Non disponibile / non verificato",
@@ -196,5 +199,20 @@
   "adoptionField": "Campo di destinazione dell’entità",
   "chooseAdoptionField": "Scegli un campo esplicito",
   "adoptionUnavailable": "L’adozione in un’entità resta indisponibile fino alla verifica.",
-  "inboundReview": "Verifica destinazione in entrata e valore letto dal server"
+  "inboundReview": "Verifica destinazione in entrata e valore letto dal server",
+  "deliveryArtifacts": "Artefatti e attività di consegna",
+  "manifestNotice": "Un manifesto è un’esportazione versionata, non prova di pubblicazione remota. Il download corrisponde all’hash esatto del piano.",
+  "prepareDownload": "Prepara download del manifesto",
+  "downloadManifest": "Scarica {{filename}}",
+  "manifestHash": "SHA-256 dichiarato dal server: {{hash}}",
+  "manualTask": "Attività manuale: {{id}}",
+  "attestationNotice": "La conferma manuale registra solo un’attestazione dell’operatore. Non verifica il contenuto remoto né il completamento di altre modalità.",
+  "attestationAck": "Ho verificato questo piano esatto e questa attività persistente e ne attesto il completamento secondo le istruzioni.",
+  "acknowledgeTask": "Conferma attività manuale verificata",
+  "acknowledgedNotice": "Attestazione registrata. Lo stato della pagina remota resta non verificato da questa conferma.",
+  "executeReviewed": "Applica adozioni verificate / accoda pubblicazioni",
+  "adoptionExecutionNotice": "L’adozione locale applica ogni modifica di entità verificata separatamente tramite autorizzazione normale e policy facoltativa. Non entra mai nel processo remoto o nel batch.",
+  "missingManualTask": "Manca l’ID persistente dell’attività. Aggiorna: non è possibile confermare senza l’attività del server.",
+  "saveRevisions": "Salva revisioni verificate",
+  "existingScope": "Per modificare una pagina esistente mantieni un gruppo combinato. Modifica pubblicazioni esistenti separatamente dallo stato."
 }

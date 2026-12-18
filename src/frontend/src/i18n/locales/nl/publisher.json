@@ -104,7 +104,10 @@
     "succeeded": "Geslaagd",
     "awaiting_approval": "Wacht op goedkeuring",
     "rejected": "Afgewezen",
-    "stale": "Verouderde controle"
+    "stale": "Verouderde controle",
+    "exported": "Geëxporteerd",
+    "awaiting_ack": "Wacht op uitvoerdersbevestiging",
+    "acknowledged": "Door uitvoerder bevestigd"
   },
   "operation": "Publicatiebewerking",
   "unavailable": "Niet beschikbaar / niet geverifieerd",
@@ -196,5 +199,20 @@
   "adoptionField": "Doelveld van entiteit",
   "chooseAdoptionField": "Kies een expliciet veld",
   "adoptionUnavailable": "Overnemen in een entiteit is pas beschikbaar na verificatie.",
-  "inboundReview": "Benoemd inkomend doel en servergelezen waarde controleren"
+  "inboundReview": "Benoemd inkomend doel en servergelezen waarde controleren",
+  "deliveryArtifacts": "Leveringsartefacten en taken",
+  "manifestNotice": "Een manifest is een versie-export, geen bewijs van externe publicatie. De download hoort bij deze exacte planhash.",
+  "prepareDownload": "Manifestdownload voorbereiden",
+  "downloadManifest": "{{filename}} downloaden",
+  "manifestHash": "Door server gemelde SHA-256: {{hash}}",
+  "manualTask": "Handmatige taak: {{id}}",
+  "attestationNotice": "Handmatige bevestiging registreert alleen een verklaring van de uitvoerder. Externe pagina-inhoud en andere leveringsmodi worden hiermee niet geverifieerd.",
+  "attestationAck": "Ik heb dit exacte plan en deze duurzame taak gecontroleerd en verklaar voltooiing volgens de instructies.",
+  "acknowledgeTask": "Gecontroleerde handmatige taak bevestigen",
+  "acknowledgedNotice": "Uitvoerdersverklaring vastgelegd. De externe paginastatus blijft hiermee ongeverifieerd.",
+  "executeReviewed": "Gecontroleerde overnames toepassen / publicaties in wachtrij zetten",
+  "adoptionExecutionNotice": "Lokale overname past elke gecontroleerde entiteitswijziging afzonderlijk toe via normale autorisatie en optioneel overnamebeleid. Dit gaat nooit via de externe paginataak of batch.",
+  "missingManualTask": "De duurzame taak-ID ontbreekt. Vernieuw de status; zonder servertaak kan geen bevestiging worden verstuurd.",
+  "saveRevisions": "Gecontroleerde revisies opslaan",
+  "existingScope": "Behoud één gecombineerde groep voor een bestaande pagina. Bewerk meerdere bestaande publicaties afzonderlijk via status."
 }

@@ -74,6 +74,21 @@ export interface Publication {
   config: PublicationConfig;
   plan: Plan;
   status: string;
+  checkpoint?: {
+    modes?: Partial<
+      Record<
+        DeliveryMode,
+        {
+          status?: string;
+          notification_id?: string;
+          manifest_sha256?: string;
+          remote_applied?: boolean;
+          writer?: string;
+        }
+      >
+    >;
+    [key: string]: unknown;
+  } | null;
   [key: string]: unknown;
 }
 export interface Proposal {
@@ -103,4 +118,11 @@ export interface Capabilities {
 export interface BatchQueueResponse {
   items: { publication_id: string; record?: Publication; error?: string }[];
   run_id?: string | null;
+}
+
+export interface ManifestArtifact {
+  media_type: string;
+  filename: string;
+  sha256: string;
+  content: string;
 }

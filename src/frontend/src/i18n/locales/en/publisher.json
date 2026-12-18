@@ -104,7 +104,10 @@
     "succeeded": "Succeeded",
     "awaiting_approval": "Waiting for approval",
     "rejected": "Rejected",
-    "stale": "Stale review"
+    "stale": "Stale review",
+    "exported": "Exported",
+    "awaiting_ack": "Awaiting operator acknowledgment",
+    "acknowledged": "Operator acknowledged"
   },
   "operation": "Publication operation",
   "unavailable": "Unavailable / unverified",
@@ -196,5 +199,20 @@
   "adoptionField": "Target entity field",
   "chooseAdoptionField": "Choose an explicit field",
   "adoptionUnavailable": "Entity adoption is unavailable until its capability is verified.",
-  "inboundReview": "Review named inbound target and server-read value"
+  "inboundReview": "Review named inbound target and server-read value",
+  "deliveryArtifacts": "Delivery artifacts and tasks",
+  "manifestNotice": "A manifest is a versioned export, not evidence of remote publication. Download applies to this exact plan hash.",
+  "prepareDownload": "Prepare manifest download",
+  "downloadManifest": "Download {{filename}}",
+  "manifestHash": "Server-reported SHA-256: {{hash}}",
+  "manualTask": "Manual task: {{id}}",
+  "attestationNotice": "Manual acknowledgment records an operator attestation only. It does not verify remote Page content or completion of another delivery mode.",
+  "attestationAck": "I reviewed this exact plan and durable task and attest completion according to its instructions.",
+  "acknowledgeTask": "Acknowledge reviewed manual task",
+  "acknowledgedNotice": "Operator attestation recorded. Remote Page state remains unverified by this acknowledgment.",
+  "executeReviewed": "Apply reviewed adoptions / queue publications",
+  "adoptionExecutionNotice": "Source-local adoption applies each reviewed named entity update independently through its normal authorization and optional adoption policy. It never enters the remote Page job or a remote batch.",
+  "missingManualTask": "The durable manual task ID is unavailable. Refresh status; no acknowledgment can be submitted without the server-provided task.",
+  "saveRevisions": "Save reviewed revisions",
+  "existingScope": "To edit an existing Page, keep one combined group. Edit multiple existing publications individually from status."
 }

@@ -104,7 +104,10 @@
     "succeeded": "Concluído",
     "awaiting_approval": "Aguardando aprovação",
     "rejected": "Rejeitado",
-    "stale": "Revisão desatualizada"
+    "stale": "Revisão desatualizada",
+    "exported": "Exportado",
+    "awaiting_ack": "Aguardando declaração do operador",
+    "acknowledged": "Declarado pelo operador"
   },
   "operation": "Operação de publicação",
   "unavailable": "Indisponível / não verificado",
@@ -196,5 +199,20 @@
   "adoptionField": "Campo da entidade de destino",
   "chooseAdoptionField": "Escolher um campo explícito",
   "adoptionUnavailable": "A adoção em entidade fica indisponível até sua verificação.",
-  "inboundReview": "Revisar destino de entrada nomeado e valor lido pelo servidor"
+  "inboundReview": "Revisar destino de entrada nomeado e valor lido pelo servidor",
+  "deliveryArtifacts": "Artefatos e tarefas de entrega",
+  "manifestNotice": "Um manifesto é uma exportação versionada, não prova de publicação remota. O download corresponde ao hash exato do plano.",
+  "prepareDownload": "Preparar download do manifesto",
+  "downloadManifest": "Baixar {{filename}}",
+  "manifestHash": "SHA-256 informado pelo servidor: {{hash}}",
+  "manualTask": "Tarefa manual: {{id}}",
+  "attestationNotice": "A confirmação manual registra apenas uma declaração do operador. Não verifica o conteúdo remoto nem a conclusão de outros modos.",
+  "attestationAck": "Revisei este plano exato e esta tarefa persistente e atesto a conclusão conforme as instruções.",
+  "acknowledgeTask": "Confirmar tarefa manual revisada",
+  "acknowledgedNotice": "Declaração do operador registrada. O estado remoto permanece não verificado por esta confirmação.",
+  "executeReviewed": "Aplicar adoções revisadas / enfileirar publicações",
+  "adoptionExecutionNotice": "A adoção local aplica cada alteração revisada de entidade separadamente com autorização normal e política opcional. Nunca entra no trabalho remoto nem em seu lote.",
+  "missingManualTask": "O ID persistente da tarefa está ausente. Atualize; não é possível confirmar sem a tarefa do servidor.",
+  "saveRevisions": "Salvar revisões revisadas",
+  "existingScope": "Para editar uma página existente, mantenha um grupo combinado. Edite publicações existentes separadamente pelo status."
 }

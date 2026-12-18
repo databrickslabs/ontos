@@ -104,7 +104,10 @@
     "succeeded": "Correcto",
     "awaiting_approval": "Esperando aprobación",
     "rejected": "Rechazado",
-    "stale": "Revisión obsoleta"
+    "stale": "Revisión obsoleta",
+    "exported": "Exportado",
+    "awaiting_ack": "Esperando declaración del operador",
+    "acknowledged": "Declarado por el operador"
   },
   "operation": "Operación de publicación",
   "unavailable": "No disponible / sin verificar",
@@ -196,5 +199,20 @@
   "adoptionField": "Campo de entidad de destino",
   "chooseAdoptionField": "Elegir un campo explícito",
   "adoptionUnavailable": "La adopción en una entidad no está disponible hasta verificarse.",
-  "inboundReview": "Revisar destino entrante identificado y valor leído por el servidor"
+  "inboundReview": "Revisar destino entrante identificado y valor leído por el servidor",
+  "deliveryArtifacts": "Artefactos y tareas de entrega",
+  "manifestNotice": "Un manifiesto es una exportación versionada, no prueba de publicación remota. La descarga corresponde al hash exacto del plan.",
+  "prepareDownload": "Preparar descarga del manifiesto",
+  "downloadManifest": "Descargar {{filename}}",
+  "manifestHash": "SHA-256 informado por el servidor: {{hash}}",
+  "manualTask": "Tarea manual: {{id}}",
+  "attestationNotice": "El reconocimiento manual solo registra una declaración del operador. No verifica el contenido remoto ni la finalización de otros modos.",
+  "attestationAck": "He revisado este plan exacto y esta tarea persistente y certifico su finalización según las instrucciones.",
+  "acknowledgeTask": "Reconocer tarea manual revisada",
+  "acknowledgedNotice": "Declaración del operador registrada. El estado remoto sigue sin verificar por este reconocimiento.",
+  "executeReviewed": "Aplicar adopciones revisadas / encolar publicaciones",
+  "adoptionExecutionNotice": "La adopción local aplica cada cambio de entidad revisado por separado con su autorización normal y política opcional. Nunca entra en el trabajo remoto ni en su lote.",
+  "missingManualTask": "Falta el ID persistente de la tarea. Actualice; no se puede reconocer sin la tarea del servidor.",
+  "saveRevisions": "Guardar revisiones verificadas",
+  "existingScope": "Para editar una página existente, mantenga un grupo combinado. Edite las publicaciones existentes por separado desde su estado."
 }

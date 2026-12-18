@@ -104,7 +104,10 @@
     "succeeded": "成功",
     "awaiting_approval": "承認待ち",
     "rejected": "拒否",
-    "stale": "古い確認"
+    "stale": "古い確認",
+    "exported": "出力済み",
+    "awaiting_ack": "担当者の完了申告待ち",
+    "acknowledged": "担当者が申告済み"
   },
   "operation": "公開操作",
   "unavailable": "利用不可 / 未検証",
@@ -196,5 +199,20 @@
   "adoptionField": "対象エンティティのフィールド",
   "chooseAdoptionField": "明示的なフィールドを選択",
   "adoptionUnavailable": "エンティティへの取り込みは機能の検証完了まで利用できません。",
-  "inboundReview": "指定した取り込み先とサーバー取得値を確認"
+  "inboundReview": "指定した取り込み先とサーバー取得値を確認",
+  "deliveryArtifacts": "配信成果物とタスク",
+  "manifestNotice": "マニフェストはバージョン付き出力であり、リモート公開の証拠ではありません。ダウンロードはこの正確なプランハッシュに対応します。",
+  "prepareDownload": "マニフェストのダウンロードを準備",
+  "downloadManifest": "{{filename}} をダウンロード",
+  "manifestHash": "サーバー報告の SHA-256: {{hash}}",
+  "manualTask": "手動タスク: {{id}}",
+  "attestationNotice": "手動の確認は担当者の申告のみ記録します。リモートページ内容や他の配信モードの完了は検証しません。",
+  "attestationAck": "この正確なプランと永続タスクを確認し、指示に従って完了したことを申告します。",
+  "acknowledgeTask": "確認済み手動タスクの完了を申告",
+  "acknowledgedNotice": "担当者の申告を記録しました。この確認によってリモートページの状態は検証されません。",
+  "executeReviewed": "確認済み取り込みを適用 / 公開をキューに追加",
+  "adoptionExecutionNotice": "ソース内の取り込みは、通常の権限と任意の取り込みポリシーを通じて、確認した各エンティティ変更を個別に適用します。リモートページのジョブやバッチには含めません。",
+  "missingManualTask": "永続タスク ID がありません。状態を更新してください。サーバーから提供されたタスクなしでは完了申告できません。",
+  "saveRevisions": "確認済みリビジョンを保存",
+  "existingScope": "既存ページの編集では1つの統合グループを維持してください。複数の既存公開は状態画面から個別に編集してください。"
 }

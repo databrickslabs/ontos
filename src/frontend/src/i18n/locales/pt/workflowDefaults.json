@@ -100,7 +100,8 @@
       "rejected": "A solicitação de alteração da metric view foi rejeitada"
     },
     "metadataGenerationReview": {
-      "rejected": "As descrições geradas foram rejeitadas"
+      "rejected": "As descrições geradas foram rejeitadas",
+      "notApplied": "Não foi possível aplicar as descrições aprovadas"
     }
   },
   "workflowNames": {

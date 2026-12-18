@@ -100,7 +100,8 @@
       "rejected": "Het wijzigingsverzoek voor de metric view is afgewezen"
     },
     "metadataGenerationReview": {
-      "rejected": "Gegenereerde beschrijvingen zijn afgewezen"
+      "rejected": "Gegenereerde beschrijvingen zijn afgewezen",
+      "notApplied": "Goedgekeurde beschrijvingen konden niet worden toegepast"
     }
   },
   "workflowNames": {

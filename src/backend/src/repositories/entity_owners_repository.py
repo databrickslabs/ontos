@@ -394,7 +394,8 @@ def _metadata_generation_run_domain_owner_emails(db: Session, run_id: str) -> li
 def resolve_domain_owner_group_ids(db: Session, entity_type: str, entity_id: str) -> list[str]:
     """Workspace ids of the group owners of an entity's domain (#1795).
 
-    The same owners as ``resolve_domain_owner_emails``; the workflow expands their members.
+    The same owners as ``resolve_domain_owner_emails``; the owner notices and the workflow
+    expand their members (``common/owner_groups``).
     """
     kind = _kind(entity_type)
     if kind == 'metadata_generation_run':
@@ -411,7 +412,8 @@ def resolve_domain_owner_group_ids(db: Session, entity_type: str, entity_id: str
 
 def resolve_owner_group_ids(db: Session, entity_type: str, entity_id: str) -> list[str]:
     """Workspace ids of the groups that are active Business Owners of the entity with an
-    owner role (``resolve_owner_emails`` rule, #1795). Read-only; the workflow expands them."""
+    owner role (``resolve_owner_emails`` rule, #1795). Read-only; the owner notices and the
+    workflow expand them (``common/owner_groups``)."""
     from src.db_models.business_owners import BusinessOwnerDb
     from src.db_models.business_roles import BusinessRoleDb
 

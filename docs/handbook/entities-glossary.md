@@ -230,11 +230,14 @@ story.
   contacts and active business-owner records merged into YAML
   exports for standards compliance.
   An owner can be a workspace group as well as a user (#1795): the
-  group is stored by its workspace id, and its members are the owners
-  for owner notifications and owner approvals. A group owner is not a
-  person: it grants no access through business-role attributes, isn't
-  in the "my assets" list, and isn't written to the ODCS or team YAML
-  exports.
+  group is stored by its workspace id, and its members are the owners.
+  They get the owner notices (compliance notices, metric-view and
+  agreement notices) and the owner approvals. If a group can't be read,
+  a notice still goes to the user owners and the failure is logged; an
+  approval adds nobody and the stewards and admins take it instead. A
+  group owner is not a person: it grants no access through business-role
+  attributes, isn't in the "my assets" list, and isn't written to the
+  ODCS or team YAML exports.
 - **Business Role** {#business-role} — A configurable business-side
   role (e.g., "Head of Sales Analytics") that can be assigned to a
   person and referenced by workflows. Distinct from Ontos's

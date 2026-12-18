@@ -38,7 +38,7 @@ Downgrade is a no-op: a grant made here is indistinguishable from an admin's lat
 This revision is re-parented onto development's head before it merges (see the PR).
 
 Revision ID: ab5_officer_projects_read
-Revises: t4_gate_open_run_unique
+Revises: v81_drop_retired_entitlements
 Create Date: 2026-12-17
 """
 import json
@@ -50,7 +50,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'ab5_officer_projects_read'
-down_revision: Union[str, None] = 't4_gate_open_run_unique'
+down_revision: Union[str, None] = 'v81_drop_retired_entitlements'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -1653,3 +1653,20 @@ def test_time_in_the_job_queue_does_not_count_towards_giving_up(db_session, inst
     manager.refresh_run(db_session, run)
 
     assert run.status == "running"
+
+
+def test_non_ascii_names_count_as_their_characters_against_the_cap(db_session, installation, monkeypatch):
+    import json
+    import src.controller.metadata_generation_manager as mgm
+
+    name = "main.sales.bestellübersicht_größe"
+    caller = FakeUserUC([name])
+    # Fits as characters; \\uXXXX escapes would make it 10 characters longer
+    monkeypatch.setattr(mgm, "MAX_TABLE_NAMES_CHARS", len(name) + 4)
+    jobs = _jobs()
+
+    _manager(jobs=jobs).start_run(db_session, user_workspace_client=caller, user_id="a@x.com", request=_request())
+
+    raw = jobs.run_job.call_args.kwargs["job_parameters"]["table_names"]
+    assert raw == f'["{name}"]'
+    assert json.loads(raw) == [name]

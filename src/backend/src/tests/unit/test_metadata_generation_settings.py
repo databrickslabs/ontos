@@ -387,3 +387,40 @@ def test_settings_routes(db_session):
     kwargs = audit.log_action.call_args.kwargs
     assert kwargs["action"] == "UPDATE_METADATA_GENERATION_SETTINGS" and kwargs["success"] is True
     assert kwargs["details"]["allow_data_sampling"] is True
+
+
+# --- #1227 Isaac review (2026-12-18) -------------------------------------------
+
+def test_any_too_high_limit_gets_the_coded_refusal_not_a_validation_error(db_session):
+    # Above the old le=5000 bound too
+    with pytest.raises(ValueError) as exc_info:
+        _manager().update_feature_settings(db_session, MetadataGenerationSettings(max_tables_per_run=9000))
+    assert getattr(exc_info.value, "code", None) == "metadata_generation_table_limit_too_high"
+
+
+def test_a_stored_limit_above_the_old_bound_keeps_the_other_settings(db_session):
+    from src.controller.metadata_generation_manager import MAX_TABLES_PER_RUN
+
+    app_settings_repo.set(db_session, SETTINGS_KEY, '{"max_tables_per_run": 9000, "allowed_endpoints": ["other-endpoint"]}')
+    settings = _manager().get_feature_settings(db_session)
+    assert (settings.max_tables_per_run, settings.allowed_endpoints) == (MAX_TABLES_PER_RUN, ["other-endpoint"])
+
+
+def test_the_settings_response_carries_the_table_limit_cap():
+    from src.controller.metadata_generation_manager import MAX_TABLES_PER_RUN
+
+    response = _manager().settings_response(MetadataGenerationSettings())
+    assert response.max_tables_per_run_limit == MAX_TABLES_PER_RUN
+
+
+def test_the_job_defaults_to_the_table_limit_cap():
+    import re
+    from pathlib import Path
+
+    import yaml
+    from src.controller.metadata_generation_manager import MAX_TABLES_PER_RUN
+
+    folder = Path(__file__).resolve().parents[2] / "workflows" / "metagen_generate"
+    assert yaml.safe_load((folder / "metagen_generate.yaml").read_text())["parameters"]["max_tables"] == str(MAX_TABLES_PER_RUN)
+    source = (folder / "metagen_generate.py").read_text()
+    assert re.search(r'"--max_tables", type=str, default="(\d+)"', source).group(1) == str(MAX_TABLES_PER_RUN)

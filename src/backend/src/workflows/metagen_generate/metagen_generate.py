@@ -155,7 +155,7 @@ def main():
     parser.add_argument("--allow_data", type=str, default="false")
     parser.add_argument("--sample_size", type=str, default="0")
     parser.add_argument("--add_metadata", type=str, default="true")
-    parser.add_argument("--max_tables", type=str, default="500")
+    parser.add_argument("--max_tables", type=str, default="199")
     parser.add_argument("--regenerate_existing", type=str, default="false")
     args, _ = parser.parse_known_args()
 

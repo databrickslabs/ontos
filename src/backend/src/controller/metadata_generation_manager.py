@@ -499,6 +499,7 @@ class MetadataGenerationManager:
         default = self.default_endpoint()
         return MetadataGenerationSettingsResponse(
             **settings.model_dump(),
+            max_tables_per_run_limit=MAX_TABLES_PER_RUN,
             default_endpoint=default,
             endpoints=[default] + [e for e in settings.allowed_endpoints if e != default],
         )

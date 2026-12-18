@@ -17,6 +17,7 @@ vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 const SETTINGS = {
   max_tables_per_run: 199,
+  max_tables_per_run_limit: 199,
   max_active_runs_per_user: 1,
   allow_data_sampling: false,
   sample_size: 5,
@@ -100,6 +101,31 @@ describe('SettingsDialog', () => {
     expect(
       await screen.findByText('A run can cover at most 199 tables, so that their names fit one job parameter.'),
     ).toBeInTheDocument();
+  });
+
+  it('takes the highest table limit from the server', async () => {
+    api.get.mockResolvedValue({ data: { ...SETTINGS, max_tables_per_run: 80, max_tables_per_run_limit: 120 } });
+    render(<SettingsDialog isOpen onOpenChange={vi.fn()} />);
+
+    const maxTables = await screen.findByLabelText('Tables per run');
+    await userEvent.clear(maxTables);
+    await userEvent.type(maxTables, '121');
+
+    expect(screen.getByText('Enter a whole number from 1 to 120.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('does not send a sample size left invalid while sampling was on, once it is off again', async () => {
+    render(<SettingsDialog isOpen onOpenChange={vi.fn()} />);
+
+    await screen.findByLabelText('Tables per run');
+    await userEvent.click(screen.getByLabelText('Allow sample data'));
+    await userEvent.clear(screen.getByLabelText('Sample rows per table'));
+    await userEvent.click(screen.getByLabelText('Allow sample data'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(api.put.mock.calls[0][1]).toMatchObject({ allow_data_sampling: false, sample_size: 5 });
   });
 
   it('shows only the error when the settings fail to load, not a form of placeholder values', async () => {

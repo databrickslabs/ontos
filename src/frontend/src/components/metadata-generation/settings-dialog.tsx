@@ -27,10 +27,6 @@ import type {
   MetadataGenerationSettingsResponse,
 } from '@/types/metadata-generation';
 
-// Tables one run may cover: what fits the job's table-list parameter (backend
-// MAX_TABLES_PER_RUN in metadata_generation_manager.py)
-const MAX_TABLES_PER_RUN = 199;
-
 interface Props {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -44,7 +40,7 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
   const { get, put } = useApi();
   const { toast } = useToast();
   const [loaded, setLoaded] = useState<MetadataGenerationSettingsResponse | null>(null);
-  const [maxTables, setMaxTables] = useState(String(MAX_TABLES_PER_RUN));
+  const [maxTables, setMaxTables] = useState('');
   const [maxActive, setMaxActive] = useState('1');
   const [allowSampling, setAllowSampling] = useState(false);
   const [sampleSize, setSampleSize] = useState('5');
@@ -84,7 +80,9 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
   // A whole number in the field's range; an emptied field is not 0
   const inRange = (value: string, min: number, max: number) =>
     value.trim() !== '' && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max;
-  const maxTablesValid = inRange(maxTables, 1, MAX_TABLES_PER_RUN);
+  // The server's cap: what fits the job's table-list parameter
+  const maxTablesLimit = loaded?.max_tables_per_run_limit ?? 1;
+  const maxTablesValid = inRange(maxTables, 1, maxTablesLimit);
   const maxActiveValid = inRange(maxActive, 1, 20);
   const sampleSizeValid = !allowSampling || inRange(sampleSize, 1, 50);
   const formValid = maxTablesValid && maxActiveValid && sampleSizeValid;
@@ -101,7 +99,8 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
       max_tables_per_run: Number(maxTables),
       max_active_runs_per_user: Number(maxActive),
       allow_data_sampling: allowSampling,
-      sample_size: Number(sampleSize),
+      // A size left invalid while sampling was on is hidden now: keep the saved one
+      sample_size: inRange(sampleSize, 1, 50) ? Number(sampleSize) : (loaded?.sample_size ?? 5),
       send_column_metadata: sendMetadata,
       allowed_endpoints: endpoints
         .split(/[\n,]/)
@@ -138,13 +137,13 @@ export default function SettingsDialog({ isOpen, onOpenChange }: Props) {
                   id="metagen-max-tables"
                   type="number"
                   min={1}
-                  max={MAX_TABLES_PER_RUN}
+                  max={maxTablesLimit}
                   value={maxTables}
                   onChange={(e) => setMaxTables(e.target.value)}
                   aria-invalid={!maxTablesValid}
                   aria-describedby={maxTablesValid ? undefined : 'metagen-max-tables-error'}
                 />
-                {invalidHint(maxTablesValid, 'metagen-max-tables-error', 1, MAX_TABLES_PER_RUN)}
+                {invalidHint(maxTablesValid, 'metagen-max-tables-error', 1, maxTablesLimit)}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="metagen-max-active">{t('settings.maxActiveRuns')}</Label>

@@ -66,7 +66,7 @@ class MetadataGenerationSettings(BaseModel):
     """Admin settings of the feature (GET/PUT /settings)."""
     # At most what fits the job's table-list parameter: MAX_TABLES_PER_RUN (199) in
     # metadata_generation_manager; a higher value is refused with a coded error
-    max_tables_per_run: int = Field(199, ge=1, le=5000)
+    max_tables_per_run: int = Field(199, ge=1)
     max_active_runs_per_user: int = Field(1, ge=1, le=20)
     # Whether runs may send sample rows (and column min/max values) to the LLM
     allow_data_sampling: bool = False
@@ -93,6 +93,8 @@ class MetadataGenerationSettings(BaseModel):
 
 
 class MetadataGenerationSettingsResponse(MetadataGenerationSettings):
+    # The highest max_tables_per_run that may be saved (MAX_TABLES_PER_RUN)
+    max_tables_per_run_limit: int
     default_endpoint: str
     # Endpoints a run can pick, the default first
     endpoints: List[str]

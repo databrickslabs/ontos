@@ -46,7 +46,7 @@ parameters:
   allow_data: "false"
   sample_size: "0"
   add_metadata: "true"
-  max_tables: "500"
+  max_tables: "199"
   regenerate_existing: "false"
 
 timeout_seconds: 7200

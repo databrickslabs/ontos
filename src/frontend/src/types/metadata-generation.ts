@@ -40,6 +40,8 @@ export interface MetadataGenerationSettings {
 }
 
 export interface MetadataGenerationSettingsResponse extends MetadataGenerationSettings {
+  /** The highest max_tables_per_run that may be saved */
+  max_tables_per_run_limit: number;
   default_endpoint: string;
   /** Endpoints a run can pick, the default first */
   endpoints: string[];

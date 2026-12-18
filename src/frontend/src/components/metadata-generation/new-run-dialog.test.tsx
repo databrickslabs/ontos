@@ -37,7 +37,8 @@ vi.mock('@/components/ui/tree-view', () => ({
 }));
 
 const SETTINGS = {
-  max_tables_per_run: 500,
+  max_tables_per_run: 199,
+  max_tables_per_run_limit: 199,
   max_active_runs_per_user: 1,
   allow_data_sampling: false,
   sample_size: 5,
@@ -111,7 +112,7 @@ describe('NewRunDialog', () => {
     api.post.mockResolvedValue({ data: { run_id: 'run-1', status: 'running' } });
     const { unmount } = render(<NewRunDialog isOpen onOpenChange={vi.fn()} onStarted={vi.fn()} />);
     await screen.findByRole('button', { name: 'main' });
-    expect(screen.getByText('Up to 500 tables per run.')).toBeInTheDocument();
+    expect(screen.getByText('Up to 199 tables per run.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Include sample data')).not.toBeInTheDocument();
     unmount();
 

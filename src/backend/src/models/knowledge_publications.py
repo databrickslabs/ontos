@@ -217,6 +217,7 @@ class PublicationConfirm(PublicationModel):
     plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     acknowledge_audience: Literal[True]
     reviewed_llm: Literal[True]
+    acknowledge_nonatomic_update: bool = False
 
 
 class PublicationQueue(PublicationModel):

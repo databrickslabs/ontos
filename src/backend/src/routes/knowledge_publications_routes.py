@@ -61,7 +61,9 @@ async def resolved_plan(request, db, user, config, data, *, row=None):
         else []
     )
     plan["plan_hash"] = canonical_hash({k: v for k, v in plan.items() if k != "plan_hash"})
-    return plan
+    from src.common.knowledge_updates import bind_reviewed_update
+
+    return bind_reviewed_update(db, row, plan, operation=config.operation)
 
 
 def raise_publication(exc):
@@ -81,6 +83,8 @@ async def sources(
 @router.get("/capabilities")
 def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(get_db)):
     settings = publication_settings(db, base=get_settings())
+    from src.common.knowledge_updates import reviewed_updates_enabled
+
     enabled = settings.KNOWLEDGE_PUBLISHING_ENABLED
     from src.common.knowledge_templates import available_templates
 
@@ -108,8 +112,8 @@ def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(g
                 False, "Remote deletion requires validated destructive-operation policy"
             ),
             "adopt": available(
-                enabled,
-                "Configure the publication destination before reviewed source-field adoption",
+                False,
+                "User-authorized Knowledge reads are unavailable; source adoption cannot use service-principal content",
             ),
         },
         "delivery_modes": {
@@ -120,6 +124,21 @@ def capabilities(request: Request, user: CurrentUserDep, db: Session = Depends(g
             "manual": available(
                 enabled, "Configure the publication destination before creating delivery tasks"
             ),
+        },
+        "update_policy": {
+            "enabled": reviewed_updates_enabled(db),
+            "kind": "reviewed_nonatomic",
+            "atomic": False,
+            "requires_human_confirmation": True,
+        },
+        "user_remote_read": {
+            **available(
+                False,
+                "The live Apps API rejects the Knowledge user scope; user-authorized Page reads and adoption are unavailable",
+            ),
+            "evidence_date": "2026-12-18",
+            "documentation_url": "https://docs.databricks.com/aws/en/dev-tools/databricks-apps/auth#supported-scopes",
+            "evidence": "Live Apps user_api_scopes update rejected knowledge; the official supported Apps scope list excludes it",
         },
         "workflow": {"optional": True, "configured": None},
         "discovery": available(
@@ -259,6 +278,7 @@ async def queue(
             raise HTTPException(403, "Destination is outside the configured publication scope")
         if (
             row.remote_name
+            and operation == "create_or_update"
             and not (repo.revision(db, row).checkpoint or {}).get("page")
             and not settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES
         ):
@@ -383,12 +403,10 @@ async def retry_dispatch(
 
 
 def remote_client(request):
-    from src.common.knowledge_remote import KnowledgeRemote
-    from src.common.workspace_client import get_obo_workspace_client
-
-    if not request.headers.get("x-forwarded-access-token"):
-        raise HTTPException(403, "A user Knowledge API token is required")
-    return KnowledgeRemote(get_obo_workspace_client(request))
+    raise HTTPException(
+        409,
+        "User-authorized Knowledge reads are unavailable in Databricks Apps; service-principal fallback is forbidden",
+    )
 
 
 class BatchQueueItem(BaseModel):

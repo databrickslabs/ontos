@@ -4,6 +4,11 @@ from datetime import datetime, timezone
 
 from src.common.knowledge_composer import three_way_diff
 from src.common.knowledge_templates import compose_configuration
+from src.common.knowledge_updates import (
+    bind_reviewed_update,
+    reviewed_updates_enabled,
+    update_review_evidence,
+)
 from src.db_models.knowledge_publications import (
     KnowledgePublicationDb,
     KnowledgePublicationRevisionDb,
@@ -98,6 +103,7 @@ class KnowledgePublicationsManager:
                 self.db, config, sources, remote_exists=bool(row.remote_name)
             )
         )
+        plan = bind_reviewed_update(self.db, row, plan, operation=config.operation)
         row.current_revision += 1
         row.domain = config.destination.domain
         row.status = "draft"
@@ -126,6 +132,9 @@ class KnowledgePublicationsManager:
                 remote_exists=bool(row.remote_name),
             )
         )
+        plan = bind_reviewed_update(
+            self.db, row, plan, operation=revision.config.get("operation", "create_or_update")
+        )
         if plan["plan_hash"] != revision.plan_hash:
             raise PublicationError(
                 "publication_stale", "Sources changed; preview and confirm a new revision"
@@ -149,6 +158,23 @@ class KnowledgePublicationsManager:
             raise PublicationError(
                 "confirmation_required", "Review content and acknowledge its audience", 422
             )
+        if revision.plan.get("remote_update"):
+            if not reviewed_updates_enabled(self.db):
+                raise PublicationError(
+                    "nonatomic_update_disabled",
+                    "Enable the reviewed non-atomic update policy in Settings before confirming",
+                    409,
+                )
+            if not payload.acknowledge_nonatomic_update:
+                raise PublicationError(
+                    "nonatomic_acknowledgment_required",
+                    "Review the exact old/new values and acknowledge the non-atomic overwrite risk",
+                    422,
+                )
+            revision.checkpoint = {
+                **(revision.checkpoint or {}),
+                "update_review": update_review_evidence(self.actor, revision.plan),
+            }
         action = self.action(row, revision)
         revision.policy_fingerprint = self.policy.fingerprint(action, row.domain)
         if not revision.workflow_execution_ids:
@@ -178,6 +204,8 @@ class KnowledgePublicationsManager:
 
     @staticmethod
     def action(row, revision):
+        if revision.plan.get("remote_update"):
+            return "update"
         operation = revision.config.get("operation", "create_or_update")
         return (
             "adopt"
@@ -192,6 +220,18 @@ class KnowledgePublicationsManager:
     def queue(self, publication_id: str, plan_hash: str, sources, *, resolved_plan=None):
         row = self.get(publication_id, lock=True)
         revision = self._current_plan(row, sources, resolved_plan=resolved_plan)
+        if revision.plan.get("remote_update"):
+            if not reviewed_updates_enabled(self.db):
+                raise PublicationError(
+                    "nonatomic_update_disabled",
+                    "Reviewed non-atomic updates are currently disabled",
+                )
+            if revision.confirmed_by != self.actor or (revision.checkpoint or {}).get(
+                "update_review"
+            ) != update_review_evidence(self.actor, revision.plan):
+                raise PublicationError(
+                    "update_review_required", "Confirm the exact reviewed update before queuing"
+                )
         if (
             row.status in ("queued", "running", "succeeded")
             and revision.confirmed_hash == plan_hash

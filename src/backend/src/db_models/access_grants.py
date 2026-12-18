@@ -150,11 +150,14 @@ class AccessGrantDb(Base):
         return f"<AccessGrantDb(id={self.id}, grantee='{self.grantee_email}', entity={self.entity_type}/{self.entity_id}, status={self.status})>"
     
     @property
+    def expires_utc(self) -> datetime:
+        """``expires_at`` as an aware instant: some stores hand back naive datetimes, which are UTC."""
+        return self.expires_at if self.expires_at.tzinfo else self.expires_at.replace(tzinfo=timezone.utc)
+
+    @property
     def is_expired(self) -> bool:
         """Check if the grant has expired based on current time."""
-        if self.expires_at is None:
-            return False
-        return datetime.now(timezone.utc) > self.expires_at
+        return datetime.now(timezone.utc) > self.expires_utc
     
     @property
     def is_active(self) -> bool:

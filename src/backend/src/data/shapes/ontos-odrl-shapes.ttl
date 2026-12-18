@@ -26,8 +26,8 @@ ontos:PolicyShape a sh:NodeShape ;
 
 ontos:ActionShape a sh:NodeShape ;
     rdfs:comment "A profile action, or a refined action whose rdf:value is one."@en ;
-    sh:or ( [ sh:in ( odrl:aggregate odrl:anonymize odrl:delete odrl:derive odrl:distribute odrl:inform odrl:modify ontos:acknowledgeTerms ontos:browse ontos:create ontos:manage ontos:obtainApproval ontos:recertify odrl:read odrl:transfer odrl:use ) ]
-            [ sh:property [ sh:path rdf:value ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( odrl:aggregate odrl:anonymize odrl:delete odrl:derive odrl:distribute odrl:inform odrl:modify ontos:acknowledgeTerms ontos:browse ontos:create ontos:manage ontos:obtainApproval ontos:recertify odrl:read odrl:transfer odrl:use ) ] ;
+    sh:or ( [ sh:in ( odrl:aggregate odrl:anonymize odrl:attribute odrl:delete odrl:derive odrl:distribute odrl:inform odrl:modify ontos:acknowledgeTerms ontos:browse ontos:create ontos:manage ontos:obtainApproval ontos:recertify odrl:read odrl:transfer odrl:use ) ]
+            [ sh:property [ sh:path rdf:value ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( odrl:aggregate odrl:anonymize odrl:attribute odrl:delete odrl:derive odrl:distribute odrl:inform odrl:modify ontos:acknowledgeTerms ontos:browse ontos:create ontos:manage ontos:obtainApproval ontos:recertify odrl:read odrl:transfer odrl:use ) ] ;
               sh:property [ sh:path odrl:refinement ; sh:node ontos:ConstraintShape ] ] ) .
 
 ontos:CollectionRefShape a sh:NodeShape ;

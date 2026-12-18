@@ -26,6 +26,7 @@ import { DetailViewSkeleton } from '@/components/common/list-view-skeleton';
 import { CommentSidebar } from '@/components/comments';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import ReleaseStatusBadge from '@/components/access-policies/release-status-badge';
+import { errorText, issueText, ruleLabel } from '@/lib/access-policy-text';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
@@ -84,7 +85,7 @@ function GrantTable({ grants, empty }: { grants: UcGrant[]; empty: string }) {
               </TableCell>
               <TableCell className="text-xs">—</TableCell>
               <TableCell className="text-xs text-muted-foreground">
-                {(g.sources || []).map((s) => `${s.policy_name} · ${s.rule_kind} #${s.rule_index + 1}`).join('; ')}
+                {(g.sources || []).map((s) => ruleLabel(t, s)).join('; ')}
               </TableCell>
             </TableRow>
           ) : (
@@ -106,7 +107,7 @@ function GrantTable({ grants, empty }: { grants: UcGrant[]; empty: string }) {
             </TableCell>
             <TableCell className="text-xs">{g.expires_at ? new Date(g.expires_at).toLocaleString() : '—'}</TableCell>
             <TableCell className="text-xs text-muted-foreground">
-              {(g.sources || []).map((s) => `${s.policy_name} · ${s.rule_kind} #${s.rule_index + 1}`).join('; ')}
+              {(g.sources || []).map((s) => ruleLabel(t, s)).join('; ')}
             </TableCell>
           </TableRow>
           ),
@@ -125,6 +126,10 @@ function KV({ label, value }: { label: string; value?: React.ReactNode }) {
   );
 }
 
+/** Not known to be in sync, but nothing found out of sync either: unknown, not drift. */
+const partialOnly = (live: LiveDiffReport): boolean =>
+  !!live.partial && !live.missing.length && !live.unmanaged.length && !live.stale.length;
+
 export default function AccessPolicyReleaseDetails() {
   const { releaseId } = useParams<{ releaseId: string }>();
   const { t } = useTranslation(['access-policies', 'common']);
@@ -132,7 +137,6 @@ export default function AccessPolicyReleaseDetails() {
   const { toast } = useToast();
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission(FEATURE_ID, FeatureAccessLevel.READ_WRITE);
-  const canAdmin = hasPermission(FEATURE_ID, FeatureAccessLevel.ADMIN);
   const setStaticSegments = useBreadcrumbStore((s) => s.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((s) => s.setDynamicTitle);
 
@@ -172,7 +176,7 @@ export default function AccessPolicyReleaseDetails() {
     const res = await post<AccessRelease>(`${base}/${path}`, body);
     setBusy(false);
     if (res.error || !res.data) {
-      toast({ title: t('access-policies:releases.actionFailed'), description: res.error || '', variant: 'destructive' });
+      toast({ title: t('access-policies:releases.actionFailed'), description: errorText(t, res), variant: 'destructive' });
       return false;
     }
     setRelease(res.data);
@@ -195,7 +199,7 @@ export default function AccessPolicyReleaseDetails() {
     const res = await post<LiveDiffReport>(`${base}/live-diff`, {});
     setBusy(false);
     if (res.error || !res.data) {
-      toast({ title: t('access-policies:releases.liveDiffFailed'), description: res.error || '', variant: 'destructive' });
+      toast({ title: t('access-policies:releases.liveDiffFailed'), description: errorText(t, res), variant: 'destructive' });
       return;
     }
     setRelease((r) => (r ? { ...r, live_diff: res.data } : r));
@@ -237,15 +241,33 @@ export default function AccessPolicyReleaseDetails() {
               {t(`access-policies:releases.transition.${s}`)}
             </Button>
           ))}
-        {canAdmin && release.deliverable && (
-          <Button size="sm" disabled={busy} onClick={openDeliver}>
-            <Truck className="mr-1 h-4 w-4" /> {t('access-policies:releases.deliver')}
-          </Button>
+        {canWrite && release.deliverable && (
+          release.delivery_blocked_by_sod ? (
+            // Separation of duties: the author or submitter can't deliver it (#1775). Explain, don't hide.
+            <span title={t('access-policies:releases.deliverBlockedSod')} className="inline-flex">
+              <Button size="sm" disabled>
+                <Truck className="mr-1 h-4 w-4" /> {t('access-policies:releases.deliver')}
+              </Button>
+            </span>
+          ) : (
+            <Button size="sm" disabled={busy} onClick={openDeliver}>
+              <Truck className="mr-1 h-4 w-4" /> {t('access-policies:releases.deliver')}
+            </Button>
+          )
         )}
-        {canAdmin && release.confirmable && (
-          <Button size="sm" disabled={busy} onClick={() => setConfirmOpen(true)}>
-            <PackageCheck className="mr-1 h-4 w-4" /> {t('access-policies:releases.confirmApplied')}
-          </Button>
+        {canWrite && release.confirmable && (
+          release.confirm_blocked_by_sod ? (
+            // Separation of duties: whoever approved or submitted it can't confirm it applied (#1775).
+            <span title={t('access-policies:releases.confirmBlockedSod')} className="inline-flex">
+              <Button size="sm" disabled>
+                <PackageCheck className="mr-1 h-4 w-4" /> {t('access-policies:releases.confirmApplied')}
+              </Button>
+            </span>
+          ) : (
+            <Button size="sm" disabled={busy} onClick={() => setConfirmOpen(true)}>
+              <PackageCheck className="mr-1 h-4 w-4" /> {t('access-policies:releases.confirmApplied')}
+            </Button>
+          )
         )}
         {canWrite && (
           <Button size="sm" variant="outline" disabled={busy} onClick={runLiveDiff}>
@@ -341,7 +363,7 @@ export default function AccessPolicyReleaseDetails() {
                 <Badge variant={ISSUE_VARIANT[i.severity]} className="shrink-0 text-[10px]">
                   {t(`access-policies:releases.severity.${i.severity}`)}
                 </Badge>
-                <span>{i.message}</span>
+                <span>{issueText(t, i)}</span>
               </div>
             ))}
           </CardContent>
@@ -421,7 +443,7 @@ export default function AccessPolicyReleaseDetails() {
                 </Badge>
                 <span>
                   <span className="font-medium">
-                    {g.source.policy_name} · {g.source.rule_kind} #{g.source.rule_index + 1}
+                    {ruleLabel(t, g.source)}
                   </span>
                   : {g.reason}
                 </span>
@@ -437,8 +459,12 @@ export default function AccessPolicyReleaseDetails() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
               <Radar className="h-5 w-5" /> {t('access-policies:releases.liveState')}
-              <Badge variant={live.in_sync ? 'secondary' : 'destructive'}>
-                {live.in_sync ? t('access-policies:releases.inSync') : t('access-policies:releases.drift')}
+              <Badge variant={live.in_sync ? 'secondary' : partialOnly(live) ? 'outline' : 'destructive'}>
+                {live.in_sync
+                  ? t('access-policies:releases.inSync')
+                  : partialOnly(live)
+                    ? t('access-policies:releases.partial')
+                    : t('access-policies:releases.drift')}
               </Badge>
             </CardTitle>
             <CardDescription>

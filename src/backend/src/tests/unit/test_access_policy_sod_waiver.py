@@ -1,9 +1,6 @@
-"""Separation of duties for access policy approvals and activations: who may waive it.
-
-Only a workspace admin (APP_ADMIN_DEFAULT_GROUPS) or a direct Ontos admin may waive it, never through a
-team role override, and never while acting as a non-admin applied role (role switcher). An Access Policies
-feature admin without a workspace or Ontos admin right (e.g. a Data Governance Officer) can't waive it.
-"""
+"""The separation-of-duties waiver for access policy approvals (#1776) is refused while the caller
+acts as a lower applied role (the role switcher), even for a workspace admin or a direct Ontos admin.
+An applied admin role does not refuse it, and a dangling applied role counts as no override."""
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -12,6 +9,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 import src.routes.access_policies_routes as routes
+from src.controller.access_policy_releases_manager import PolicyReleaseManager
 from src.controller.access_policies_manager import KIND_POLICY, AccessPoliciesManager
 from src.models.access_policies import AccessPolicyCreate, StatusChangeRequest
 
@@ -164,6 +162,11 @@ def test_workspace_admin_is_an_access_policies_admin_without_an_applied_role(wor
     assert _is_admin(_request(None, _auth(False)), _user(['admins'])) is True
 
 
+def test_admin_applied_role_keeps_access_policies_admin(workspace_admin, monkeypatch):
+    async def feature_admin(*args):
+        return True
+    monkeypatch.setattr(routes, 'is_user_feature_admin', feature_admin)
+    assert _is_admin(_request('role-admin-id', _auth(False), role=ADMIN_ROLE), _user(['admins'])) is True
 # ------------------------------------------------ route level, real database
 
 AUTHOR = 'author@example.com'
@@ -232,10 +235,15 @@ class _FakeReleases:
 
     def change_status(self, db, release_id, status, user, comment=None, **kwargs):
         self.kwargs = kwargs
-        return SimpleNamespace()
+        return SimpleNamespace(created_by=None, submitted_by=None, approved_by=None, plan={}, changes={})
 
     def to_read_dict(self, row):
         return {}
+
+    # The real predicates: the route asks them for the SoD flags it returns with every release.
+    is_revocation_only = staticmethod(lambda row: False)  # these tests are never revocation-only
+    release_authors = staticmethod(lambda db, row: (row.created_by, row.submitted_by, None))  # no recompiler here
+    is_approver_or_submitter = staticmethod(PolicyReleaseManager.is_approver_or_submitter)
 
 
 def _release_approval(request, user):

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -34,6 +35,7 @@ import type {
 import { KIND_SEGMENT } from '@/types/access-policy';
 import ConstraintEditor from './constraint-editor';
 import RuleBuilder from './rule-builder';
+import { errorText, issueText } from '@/lib/access-policy-text';
 import { constraintToForm, formRuleProblems, formToConstraint, formToRules, rulesToForm, type FormConstraint, type FormRule } from './odrl-helpers';
 
 interface Props {
@@ -300,7 +302,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
     try {
       const url = `/api/access-policies/${KIND_SEGMENT[kind]}${isEdit ? `/${entity!.id}` : ''}`;
       const res = isEdit ? await put<AccessEntity>(url, base) : await post<AccessEntity>(url, base);
-      if (res.error || !res.data) throw new Error(res.error || t('access-policies:form.saveFailed'));
+      if (res.error || !res.data) throw new Error(errorText(t, res, t('access-policies:form.saveFailed')));
       toast({ title: isEdit ? t('access-policies:form.updated') : t('access-policies:form.created') });
       onSaved(res.data);
       onOpenChange(false);
@@ -516,7 +518,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
                     validation.issues.map((i, idx) => (
                       <p key={idx} className={i.severity === 'error' ? 'text-destructive' : 'text-amber-700 dark:text-amber-400'}>
                         <AlertTriangle className="mr-1 inline h-3 w-3" />
-                        <code className="text-xs">{i.path || 'policy'}</code> — {i.message}
+                        <code className="text-xs">{i.path || 'policy'}</code> — {issueText(t, i)}
                       </p>
                     ))
                   )}
@@ -680,7 +682,7 @@ export default function AccessEntityFormDialog({ kind, open, onOpenChange, entit
             {t('common:actions.cancel')}
           </Button>
           <Button onClick={save} disabled={saving}>
-            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {saving && <ActionSpinner className="mr-2" />}
             {isEdit ? t('common:actions.save') : t('common:actions.create')}
           </Button>
         </DialogFooter>

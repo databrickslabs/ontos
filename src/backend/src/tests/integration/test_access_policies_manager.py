@@ -55,7 +55,7 @@ def mgr():
 def _activate(mgr, db, kind, row):
     row = mgr.change_status(db, kind, row.id, "under_review", USER)
     row = mgr.change_status(db, kind, row.id, "approved", APPROVER)
-    return mgr.change_status(db, kind, row.id, "active", APPROVER)
+    return mgr.change_status(db, kind, row.id, "active", APPROVER)  # the author can't activate (#1776 rule)
 
 
 def _approve(mgr, db, kind, row):
@@ -92,7 +92,7 @@ def test_create_assigns_family_uid_and_defaults(mgr, db_session: Session):
 def test_status_transitions_and_edit_lock(mgr, db_session: Session):
     p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main.sales", "action": "read"}]})
     with pytest.raises(AccessPolicyError) as e:
-        mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER)
+        mgr.change_status(db_session, KIND_POLICY, p.id, "active", APPROVER)
     assert e.value.status_code == 409
     p = _activate(mgr, db_session, KIND_POLICY, p)
     assert p.status == "active"
@@ -305,6 +305,122 @@ def test_stored_logical_constraints_and_refinements_survive_resave(mgr, db_sessi
     p = mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(rules=p.body), USER)  # JSON-tab round trip
     assert p.body["permission"][0] == rule
 
+
+def test_the_author_cannot_activate_or_approve_their_own_version_unless_waived(mgr, db_session: Session):
+    """#1776 rule on policy activation: the author or submitter can't approve or activate. A waiver (workspace
+    admin or direct Ontos Admin, decided by the route) lets them, and the waiver is on the timeline."""
+    from src.db_models.comments import CommentDb
+    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read", "assignee": "everyone"}]})
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", USER)
+    assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
+    mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER)
+    assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
+    assert mgr.change_status(db_session, KIND_POLICY, p.id, "active", USER, may_waive_sod=True).status == "active"
+    timeline = [c.comment for c in db_session.query(CommentDb).filter(CommentDb.entity_id == p.id).all()]
+    assert any("Separation of duties waived" in (c or "") and "active" in (c or "") for c in timeline), timeline
+
+
+def test_activation_refuses_an_inherited_parent_that_is_not_active(mgr, db_session: Session):
+    """#1084 review: a parent that exists but isn't active is never applied, so activation refuses it."""
+    parent = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]}, name="Parent")
+    child = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales.orders", "action": "read"}]},
+                    name="Child", inherit_from=[parent.uid])
+    mgr.change_status(db_session, KIND_POLICY, child.id, "under_review", USER)
+    mgr.change_status(db_session, KIND_POLICY, child.id, "approved", APPROVER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, child.id, "active", APPROVER)
+    assert e.value.status_code == 409 and "parent_not_active" in [p.code for p in e.value.details]
+
+
+def test_a_new_version_keeps_the_recorded_fulfilments_and_an_editor_cannot_approve_their_edit(mgr, db_session: Session):
+    """Isaac review: a new version must not lose recorded duty fulfilments (its duties would gate again), and an
+    approver who edited the version isn't a separate, clean approver."""
+    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]})
+    p.fulfilled_duties = [{"action": "ontos:recertify", "fulfilled_by": APPROVER, "fulfilled_at": "2026-01-01T00:00:00Z"}]
+    db_session.flush()
+    newer = mgr.create_new_version(db_session, KIND_POLICY, p.id, "2.0.0", None, USER)
+    assert [d["action"] for d in newer.fulfilled_duties or []] == ["ontos:recertify"]
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    p = mgr.require(db_session, KIND_POLICY, p.id)
+    p.content_updated_by = APPROVER  # the approver edited the draft's content
+    db_session.flush()
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
+    assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
+
+
+@pytest.mark.parametrize("edit", ["description", "name", "tags"])
+def test_a_metadata_edit_does_not_make_the_approver_an_author(mgr, db_session: Session, sensitivity_tag, edit):
+    """#1904 review: tagging, renaming or describing a submitted version isn't a content edit, so the steward
+    who did it can still approve it (separation of duties counts content editors only)."""
+    p = _policy(mgr, db_session, {"permission": [{"target": "uc:main.sales", "action": "read"}]})
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    fqn = f"{sensitivity_tag.namespace.name}/{sensitivity_tag.name}"
+    change = {"description": "Who may read sales", "name": "Sales read (EU)", "tags": [fqn]}[edit]
+    mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(**{edit: change}), APPROVER)
+    assert mgr.require(db_session, KIND_POLICY, p.id).content_updated_by is None
+    assert mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER).status == "approved"
+
+
+def test_a_content_edit_makes_the_editor_an_author_and_resending_the_same_rules_does_not(mgr, db_session: Session):
+    """The content editor is whoever changed the terms; a save that sends the rules back unchanged (the
+    editor's form does) changes nothing and records no one."""
+    rules = {"permission": [{"target": "uc:main.sales", "action": "read"}]}
+    p = _policy(mgr, db_session, rules)
+    mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(rules=p.body, description="Same rules"), APPROVER)
+    assert mgr.require(db_session, KIND_POLICY, p.id).content_updated_by is None
+    mgr.update(db_session, KIND_POLICY, p.id, AccessPolicyUpdate(
+        rules={"permission": [{"target": "uc:main.sales", "action": "modify"}]}), APPROVER)
+    assert mgr.require(db_session, KIND_POLICY, p.id).content_updated_by == APPROVER
+    mgr.change_status(db_session, KIND_POLICY, p.id, "under_review", USER)
+    with pytest.raises(AccessPolicyError) as e:
+        mgr.change_status(db_session, KIND_POLICY, p.id, "approved", APPROVER)
+    assert e.value.code == "separation_of_duties"
+
+
+def test_a_collection_member_edit_records_the_content_editor_and_a_rename_does_not(mgr, db_session: Session):
+    row = mgr.create(db_session, KIND_ASSET_COLLECTION, CollectionCreate(name="Sales", members=["uc:main.sales"]), USER)
+    mgr.update(db_session, KIND_ASSET_COLLECTION, row.id, CollectionUpdate(name="Sales EU"), APPROVER)
+    assert mgr.require(db_session, KIND_ASSET_COLLECTION, row.id).content_updated_by is None
+    mgr.update(db_session, KIND_ASSET_COLLECTION, row.id, CollectionUpdate(members=["uc:main.sales", "uc:main.hr"]),
+               APPROVER)
+    assert mgr.require(db_session, KIND_ASSET_COLLECTION, row.id).content_updated_by == APPROVER
+
+
+def test_separation_of_duties_is_one_rule_for_versions_and_releases():
+    """#1776: the shared helper policy versions and releases both call."""
+    from src.controller.access_policies_manager import separation_of_duties
+
+    kw = dict(message="no", code="separation_of_duties")
+    assert separation_of_duties("bob@x.com", ("Ana@X.com", None), may_waive=False, **kw) is False  # not an author
+    assert separation_of_duties(" ANA@x.com ", ("ana@x.com",), may_waive=True, **kw) is True  # waived, on the record
+    with pytest.raises(AccessPolicyError) as e:
+        separation_of_duties("ana@x.com", ("", "ana@x.com"), may_waive=False, **kw)
+    assert e.value.status_code == 403 and e.value.code == "separation_of_duties"
+    assert separation_of_duties(None, ("ana@x.com",), may_waive=False, **kw) is False  # releases: no user, no check
+    with pytest.raises(AccessPolicyError):
+        separation_of_duties("", ("ana@x.com",), may_waive=True, no_user_message="sign in", **kw)
+
+
+def test_deleting_a_draft_removes_its_notes_and_links(mgr, db_session: Session):
+    """The Access Policies pages show the metadata panel (access-policies feature): a deleted version's notes
+    and links go with it, another version's stay (#1431)."""
+    from src.db_models.metadata import LinkMetadataDb, RichTextMetadataDb
+
+    keep = _policy(mgr, db_session, {"permission": [{"target": "uc:main", "action": "read"}]})
+    gone = _policy(mgr, db_session, {"permission": [{"target": "uc:main.x", "action": "read"}]})
+    for row in (keep, gone):
+        db_session.add(RichTextMetadataDb(entity_id=row.id, entity_type="access_policy", title="Note", content_markdown="n"))
+        db_session.add(LinkMetadataDb(entity_id=row.id, entity_type="access_policy", title="Wiki", url="https://example.com"))
+    db_session.flush()
+    mgr.delete(db_session, KIND_POLICY, gone.id, USER)
+    db_session.flush()
+    for model in (RichTextMetadataDb, LinkMetadataDb):
+        assert [r.entity_id for r in db_session.query(model).filter(model.entity_type == "access_policy").all()] == [keep.id]
 
 def test_metadata_only_edit_does_not_rebuild_the_term_index(mgr, db_session: Session, monkeypatch):
     p = _policy(mgr, db_session, {"permission": [{"assignee": "everyone", "target": "uc:main", "action": "read"}]})
@@ -581,14 +697,17 @@ def test_what_if_resolves_a_draft_parent_so_its_prohibition_applies(mgr, db_sess
     assert decision["unresolved_inheritance"] == []
 
 
-def test_active_check_still_fails_closed_on_a_draft_parent(mgr, db_session: Session):
-    parent = _policy(mgr, db_session, DENY_READ, name="Draft parent")
+def test_active_check_still_fails_closed_on_a_retired_parent(mgr, db_session: Session):
+    """Rule 3: a child keeps its parent's prohibitions while the parent is live. Activation refuses a draft
+    parent (above), so the fail-closed case is a parent that is retired after the child went live."""
+    parent = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="Parent"))
     _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="Child allow",
                                                     inherit_from=[parent.uid]))
+    mgr.change_status(db_session, KIND_POLICY, parent.id, "deprecated", USER)
+    mgr.change_status(db_session, KIND_POLICY, parent.id, "retired", USER)
     decision = _check(mgr, db_session)
     assert decision["verdict"] == "deny"
     assert len(decision["unresolved_inheritance"]) == 1
-
 
 def test_mcp_what_if_ignores_another_users_personal_draft(mgr, db_session: Session):
     p = mgr.create(db_session, KIND_POLICY, AccessPolicyCreate(
@@ -758,35 +877,40 @@ def _cycle_pair(mgr, db):
 
 
 def test_inheritance_cycle_is_refused_on_validate_and_activation(mgr, db_session: Session):
-    a, b = _cycle_pair(mgr, db_session)
-    _activate(mgr, db_session, KIND_POLICY, a)  # B is not live yet, so no live cycle exists
-    issues = mgr.validate_body(db_session, "Set", "prohibit", b.inherit_from, b.body, uid=b.uid)
+    # Here a policy activates only once its parents are active, so a cycle can't go live by activation alone; the way
+    # in is a new version of a live parent that inherits back from its child.
+    b = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="B"))
+    a = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, DENY_READ, name="A", inherit_from=[b.uid]))
+    b2 = mgr.create_new_version(db_session, KIND_POLICY, b.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, b2.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    issues = mgr.validate_body(db_session, "Set", "prohibit", b2.inherit_from, b2.body, uid=b2.uid)
     cycle = [i for i in issues if i.get("code") == "inherit_cycle"]
     assert cycle and cycle[0]["severity"] == "error"
-    assert cycle[0]["params"]["cycle"] == [b.uid, a.uid, b.uid]
+    # A string, so the translated message can show it ({{cycle}}).
+    assert cycle[0]["params"]["cycle"] == " -> ".join([b.uid, a.uid, b.uid])
     with pytest.raises(AccessPolicyError) as e:
-        _activate(mgr, db_session, KIND_POLICY, b)
-    assert e.value.status_code == 409 and any("Circular inheritance" in p for p in e.value.details)
-    assert b.status == "approved"
+        _activate(mgr, db_session, KIND_POLICY, b2)
+    assert e.value.status_code == 409 and "Circular inheritance" in str(e.value)
+    assert b2.status == "approved" and b.status == "active"
 
 
 def test_self_and_three_step_inheritance_cycles_are_refused(mgr, db_session: Session):
     me = _policy(mgr, db_session, PERMIT_READ, name="Me")
     issues = mgr.validate_body(db_session, "Set", "prohibit", [me.uid], PERMIT_READ, uid=me.uid)
     assert any(i.get("code") == "inherit_cycle" for i in issues)
-    c = _policy(mgr, db_session, PERMIT_READ, name="C")
-    b = _policy(mgr, db_session, PERMIT_READ, name="B", inherit_from=[c.uid])
-    a = _policy(mgr, db_session, PERMIT_READ, name="A", inherit_from=[b.uid])
-    mgr.update(db_session, KIND_POLICY, c.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
-    _activate(mgr, db_session, KIND_POLICY, a)
-    _activate(mgr, db_session, KIND_POLICY, b)
-    with pytest.raises(AccessPolicyError):
-        _activate(mgr, db_session, KIND_POLICY, c)
+    c = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="C"))
+    b = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="B", inherit_from=[c.uid]))
+    a = _activate(mgr, db_session, KIND_POLICY, _policy(mgr, db_session, PERMIT_READ, name="A", inherit_from=[b.uid]))
+    c2 = mgr.create_new_version(db_session, KIND_POLICY, c.id, "1.1.0", None, USER)
+    mgr.update(db_session, KIND_POLICY, c2.id, AccessPolicyUpdate(inherit_from=[a.uid]), USER)
+    with pytest.raises(AccessPolicyError) as e:
+        _activate(mgr, db_session, KIND_POLICY, c2)
+    assert "Circular inheritance" in str(e.value)
     # A diamond is not a cycle.
     d = _policy(mgr, db_session, PERMIT_READ, name="D")
     diamond = mgr.validate_body(
         db_session, "Set", "prohibit", [d.uid, d.uid], PERMIT_READ, uid="urn:ontos:policy:new")
-    assert not [i for i in diamond if i.get("code")]
+    assert not [i for i in diamond if i.get("code") == "inherit_cycle"]
 
 
 def test_a_stored_inheritance_cycle_keeps_failing_closed(mgr, db_session: Session):

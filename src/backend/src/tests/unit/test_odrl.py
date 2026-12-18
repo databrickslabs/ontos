@@ -11,6 +11,11 @@ from src.common import odrl
 from src.common.odrl import AccessRequest, CollectionDef, Resolver
 
 
+def _with_fulfilments(pol, parties=(), policy=()):
+    """A policy doc as the manager hands it to the evaluator: fulfilment keys ride along, unnormalised."""
+    return {**pol, "fulfilledDuties": list(policy), "fulfilledParties": list(parties)}
+
+
 def _req(**kw):
     base = dict(principal="ana@example.com", action="read", asset="uc:main.sales.orders")
     base.update(kw)
@@ -175,11 +180,33 @@ def test_datetime_constraint_and_missing_context():
 
 
 def test_duties_make_permission_conditional():
-    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{"assignee": "everyone",
-        "target": "uc:main", "action": "read", "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
+    pol = _pol({"uid": "p", "conflict": "prohibit", "permission": [{
+        "target": "uc:main", "action": "read", "assignee": "user:ana@example.com",
+        "duty": [{"action": "ontos:acknowledgeTerms"}]}]})
     d = odrl.evaluate([pol], _req())
     assert d.verdict == "conditional" and d.pending_duties == ["ontos:acknowledgeTerms"]
-    assert odrl.evaluate([pol], _req(fulfilled_duties=["ontos:acknowledgeTerms"])).verdict == "allow"
+    # A caller's assertion never fulfils a duty (#1195): only a recorded fulfilment does.
+    assert odrl.evaluate([pol], _req(fulfilled_duties=["ontos:acknowledgeTerms"])).verdict == "conditional"
+    recorded = _with_fulfilments(pol, parties=[{"action": "ontos:acknowledgeTerms", "party": "user:ana@example.com"}])
+    assert odrl.evaluate([recorded], _req()).verdict == "allow"
+
+
+def test_a_fulfilment_by_one_party_does_not_unlock_another_party():
+    """#1195: Ana accepting the terms unlocks Ana's permission, not Bob's with the same duty."""
+    pol = _with_fulfilments(_pol({"uid": "p", "conflict": "prohibit", "permission": [
+        {"target": "uc:main", "action": "read", "assignee": "user:bob@example.com",
+         "duty": [{"action": "ontos:acknowledgeTerms"}]}]}), parties=[
+        {"action": "ontos:acknowledgeTerms", "party": "user:ana@example.com"}])
+    assert odrl.evaluate([pol], _req(principal="bob@example.com")).verdict == "conditional"
+    assert odrl.evaluate([pol], _req(principal="ana@example.com")).verdict != "allow"
+
+
+def test_a_group_assignee_cannot_be_fulfilled_by_a_party_record():
+    pol = _with_fulfilments(_pol({"uid": "p", "conflict": "prohibit", "permission": [
+        {"target": "uc:main", "action": "read", "assignee": "group:contractors",
+         "duty": [{"action": "ontos:acknowledgeTerms"}]}]}), parties=[
+        {"action": "ontos:acknowledgeTerms", "party": "user:ana@example.com"}])
+    assert odrl.evaluate([pol], _req()).verdict != "allow"
 
 
 def test_logical_xone():
@@ -439,6 +466,122 @@ def test_grant_manager_passes_string_securable_types():
     assert calls == [("update", "table", "c.s.v"), ("get", "catalog", "c")]
     assert permissions_securable_type("model") == "function" and permissions_securable_type("SCHEMA") == "schema"
 
+
+def test_issues_and_problems_carry_codes_for_translation():
+    issues = odrl.validate_policy({"uid": "x", "@type": "Set", "profile": [odrl.ONTOS_PROFILE], "conflict": "prohibit",
+                                   "permission": [{"action": "fly", "target": "uc:a.b"}]})
+    unknown = [i.to_dict() for i in issues if i.code == "unknown_action"]
+    assert unknown and unknown[0]["params"] == {"action": "fly"} and "fly" in unknown[0]["message"]
+    assert all(i.code for i in issues)
+    p = odrl.Problem("An audience needs members", "audience_empty")
+    assert p == "An audience needs members" and "; ".join([p, p]).startswith("An audience")
+    assert odrl.problem_dicts([p, "plain"]) == [
+        {"code": "audience_empty", "params": {}, "message": "An audience needs members"},
+        {"code": "message", "params": {}, "message": "plain"}]
+
+
+def test_fulfilments_are_attributed_to_their_fulfiller_and_admin_duties_stay_policy_wide():
+    from src.common import odrl
+    h = "terms-1"
+    policy, parties = odrl.fulfilment_split([
+        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "Ana@Example.com", "terms_hash": h},  # no party: the fulfiller
+        {"action": "ontos:recertify", "fulfilled_by": "approver@example.com", "party": "", "terms_hash": h},
+        {"action": "ontos:acknowledgeTerms", "fulfilled_by": "", "party": "", "terms_hash": h},  # unclear: stays open
+        "ontos:acknowledgeTerms",                                                              # bare name: unclear
+    ], h)
+    assert parties == {("ontos:acknowledgeTerms", "user:ana@example.com")}
+    assert policy == {"ontos:recertify"}
+
+
+def test_fulfilments_count_only_against_the_terms_they_were_made_for():
+    """#1195: an acceptance is keyed to the terms; edited terms or duties void it (fail closed)."""
+    from src.common import odrl
+    v1 = {"conflict": "prohibit", "permission": [{"target": "uc:a.b.c", "action": "read", "assignee": "user:ana@x.com",
+                                                  "duty": [{"action": "ontos:acknowledgeTerms"}]}]}
+    v2 = {**v1, "permission": v1["permission"] + [{"target": "uc:a.b.d", "action": "read", "assignee": "user:ana@x.com",
+                                                   "duty": [{"action": "ontos:acknowledgeTerms"}]}]}
+    # Identity fields don't count: a new version with the same terms keeps its fulfilments.
+    assert odrl.terms_hash({**v1, "uid": "u", "name": "A v1", "version": "1"}) == odrl.terms_hash({**v1, "uid": "w"})
+    assert odrl.terms_hash(v1) != odrl.terms_hash(v2)
+    assert odrl.terms_hash(v1) != odrl.terms_hash({**v1, "permission": [{**v1["permission"][0], "duty": []}]})
+    rec = [{"action": "ontos:acknowledgeTerms", "fulfilled_by": "ana@x.com", "party": "user:ana@x.com",
+            "terms_hash": odrl.terms_hash(v1)}]
+    assert odrl.fulfilment_split(rec, odrl.terms_hash(v1))[1] == {("ontos:acknowledgeTerms", "user:ana@x.com")}
+    assert odrl.fulfilment_split(rec, odrl.terms_hash(v2)) == (set(), set())
+    # Records without a terms digest, or no current terms, never count.
+    assert odrl.fulfilment_split([{k: v for k, v in rec[0].items() if k != "terms_hash"}], odrl.terms_hash(v1)) == (set(), set())
+    assert odrl.fulfilment_split(rec, None) == (set(), set())
+
+
+def test_a_legacy_inform_or_attribute_is_unattributed_and_only_grandfathered_for_non_user_permissions():
+    """#1777 made inform / attribute grantee duties. A party-less record from before was an admin's fulfilment:
+    the migration stamps it with the one user assignee (v11); an ambiguous one stays unattributed (fail closed),
+    and it counts at policy level only, which user permissions ignore (see _duties_done_for)."""
+    from src.common import odrl
+    h = "terms-1"
+    legacy = {"action": "inform", "fulfilled_by": "admin@example.com", "party": "", "terms_hash": h}
+    assert odrl.fulfilment_split([legacy], h) == ({"inform"}, set())
+    assert odrl._duties_done_for({"assignee": "user:ana@example.com"}, {"fulfilledDuties": ["inform"]}) == set()
+    assert odrl._duties_done_for({"assignee": "group:finance"}, {"fulfilledDuties": ["inform"]}) == {"inform"}
+    stamped = {**legacy, "party": "  User:Ana@Example.com "}
+    assert odrl.fulfilment_split([stamped], h) == (set(), {("inform", "user:ana@example.com")})
+    assert odrl.fulfilment_split([legacy], None) == (set(), set())
+
+
+def test_an_acknowledgement_is_its_fulfillers_only():
+    """acknowledgeTerms keeps fulfiller == party for a party-less (pre-#1195) record; it never falls back to the
+    grant's assignee, so one made by someone else unlocks nobody's permission."""
+    from src.common import odrl
+    h = "terms-1"
+    ack = {"action": "ontos:acknowledgeTerms", "fulfilled_by": "Bob@Example.com", "party": "", "terms_hash": h}
+    assert odrl.fulfilment_split([ack], h) == (set(), {("ontos:acknowledgeTerms", "user:bob@example.com")})
+    assert odrl._duties_done_for({"assignee": "user:ana@example.com"},
+                                 {"fulfilledParties": [{"action": "ontos:acknowledgeTerms",
+                                                        "party": "user:bob@example.com"}]}) == set()
+    assert odrl.fulfilment_split([{**ack, "fulfilled_by": ""}], h) == (set(), set())
+
+
+def test_a_record_without_the_party_key_is_read_the_same_way():
+    """Records from before #1195 have no ``party`` key at all."""
+    from src.common import odrl
+    h = "terms-1"
+    no_key = {"action": "ontos:acknowledgeTerms", "fulfilled_by": "ana@example.com", "terms_hash": h}
+    assert odrl.fulfilment_split([no_key], h) == (set(), {("ontos:acknowledgeTerms", "user:ana@example.com")})
+    assert odrl.fulfilment_split([{**no_key, "action": "inform"}], h) == ({"inform"}, set())
+
+
+def test_a_multi_permission_agreement_with_one_inform_keeps_the_other_users_permissions_closed():
+    """Only one permission carries inform: a stamped record unlocks that user's permission alone."""
+    from src.common import odrl
+    h = "terms-1"
+    stamped = {"action": "inform", "fulfilled_by": "admin@example.com", "party": "user:ana@example.com", "terms_hash": h}
+    policy, parties = odrl.fulfilment_split([stamped], h)
+    assert odrl._duties_done_for({"assignee": "user:ana@example.com"}, {"fulfilledParties": [
+        {"action": a, "party": p} for a, p in parties]}) == {"inform"}
+    assert odrl._duties_done_for({"assignee": "user:bob@example.com"}, {"fulfilledParties": [
+        {"action": a, "party": p} for a, p in parties]}) == set()
+    assert policy == set()
+
+
+
+def test_check_access_a_products_unbound_offer_terms_bind_agreements_not_set_grants():
+    """#1194 review: Check Access matches the compiler — a subject's Offer binds every Agreement, an Offer
+    without a subject binds everyone."""
+    def offer(subject):
+        o = odrl.normalize_policy({"@type": "Offer", "uid": "urn:ontos:policy:o", "conflict": "prohibit",
+                                   "permission": [{"target": "uc:main.sales", "action": "read", "assigner": "user:o@x.com"}],
+                                   "prohibition": [{"target": "uc:main.sales.orders", "action": "read",
+                                                    "assigner": "user:o@x.com"}]})
+        return {**o, odrl.SUBJECT_KEY: "data_product:p"} if subject else o
+
+    def grant(kind):
+        return odrl.normalize_policy({"@type": kind, "uid": f"urn:ontos:policy:{kind}", "conflict": "prohibit",
+                                      "permission": [{"target": "uc:main.sales.orders", "action": "read",
+                                                      "assignee": "user:ana@x.com", "assigner": "user:o@x.com"}]})
+    req = odrl.AccessRequest(principal="ana@x.com", action="read", asset="uc:main.sales.orders")
+    assert odrl.evaluate([offer(True), grant("Set")], req).verdict == odrl.VERDICT_ALLOW
+    assert odrl.evaluate([offer(True), grant("Agreement")], req).verdict == odrl.VERDICT_DENY
+    assert odrl.evaluate([offer(False), grant("Set")], req).verdict == odrl.VERDICT_DENY
 
 # ------------------------------------------- fail-closed rules (the #1084 review)
 

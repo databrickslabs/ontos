@@ -117,19 +117,32 @@ export function DeliveryArtifacts({
                 disabled={busy || !canWrite || !canAcknowledge || !attested}
                 onClick={() =>
                   onAction(async () => {
-                    const result = await post<Publication>(
+                    const result = await post<
+                      Partial<Publication> & Pick<Publication, 'id' | 'status'>
+                    >(
                       `/api/knowledge-publications/publications/${encodeURIComponent(record.id)}/acknowledge`,
                       { plan_hash: hash, notification_id: task!.notification_id }
                     );
                     if (result.error) throw new Error(result.error);
+                    if (result.data.id !== record.id || result.data.status !== 'acknowledged')
+                      throw new Error(t('invalidResponse'));
+                    // Executor acknowledgment responses may contain progress only. Reload the canonical revision.
+                    let updated: Publication;
+                    if (!result.data.config || !result.data.plan) {
+                      const current = await get<Publication>(
+                        `/api/knowledge-publications/publications/${encodeURIComponent(record.id)}`
+                      );
+                      if (current.error) throw new Error(current.error);
+                      updated = current.data;
+                    } else updated = result.data as Publication;
                     if (
-                      result.data.id !== record.id ||
-                      result.data.plan?.plan_hash !== hash ||
-                      result.data.status !== 'acknowledged'
+                      updated.id !== record.id ||
+                      updated.plan?.plan_hash !== hash ||
+                      updated.status !== 'acknowledged'
                     )
                       throw new Error(t('invalidResponse'));
                     setAttested(false);
-                    onUpdate(result.data);
+                    onUpdate(updated);
                   })
                 }
               >

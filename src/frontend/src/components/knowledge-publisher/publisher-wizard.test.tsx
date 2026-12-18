@@ -48,6 +48,7 @@ let checkpoint: Publication['checkpoint'];
 let resolvedPublication: Publication | undefined;
 let artifactFailure: boolean;
 let revisionFailure: boolean;
+let partialAcknowledgment: boolean;
 let batchResponse: 'mixed' | 'transport' | 'omitted';
 let storedConfigs: Record<string, PublicationConfig>;
 let sourceResults: SourceSnapshot[];
@@ -58,6 +59,7 @@ beforeEach(() => {
   i18n.changeLanguage('en');
   localStorage.clear();
   revisionFailure = false;
+  partialAcknowledgment = false;
   artifactCapabilities = false;
   artifactFailure = false;
   checkpoint = undefined;
@@ -232,6 +234,25 @@ beforeEach(() => {
               sha256: 'manifest-sha',
               content: JSON.stringify({ plan_hash: 'plan-1', remote_applied: false }),
             });
+      if (path.endsWith('/acknowledge') && partialAcknowledgment)
+        return respond({
+          id: 'pub-1',
+          revision: 1,
+          status: 'acknowledged',
+          checkpoint: { modes: { manual: { status: 'acknowledged', notification_id: 'task-1' } } },
+        });
+      if (path === '/publications/pub-1' && !init?.method)
+        return respond({
+          id: 'pub-1',
+          config: currentConfig,
+          plan,
+          status: 'acknowledged',
+          checkpoint: {
+            modes: {
+              manual: { status: 'acknowledged', notification_id: 'task-1', remote_applied: false },
+            },
+          },
+        });
       if (path.endsWith('/acknowledge'))
         return artifactFailure
           ? respond({ detail: 'Manual task no longer matches revision' }, 409)
@@ -764,31 +785,37 @@ describe('Knowledge Publisher HTTP user journeys', () => {
       calls.some((call) => call.path.endsWith('/queue') || call.path.endsWith('/acknowledge'))
     ).toBe(false);
   });
-  it('acknowledges only the durable task after explicit operator attestation', async () => {
-    artifactCapabilities = true;
-    listedStatus = 'awaiting_ack';
-    currentConfig.delivery_modes = ['manual'];
-    checkpoint = {
-      modes: {
-        manual: { status: 'awaiting_ack', notification_id: 'task-1', remote_applied: false },
-      },
-    };
-    const user = userEvent.setup();
-    render(<PublisherWizard onClose={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
-    const button = await screen.findByRole('button', { name: 'Acknowledge reviewed manual task' });
-    expect(button).toBeDisabled();
-    expect(screen.getByText(/Manual task: task-1/)).toBeInTheDocument();
-    await user.click(screen.getByLabelText(/I reviewed this exact plan and durable task/));
-    await user.click(button);
-    expect(await screen.findByRole('status')).toHaveTextContent('Operator attestation recorded');
-    expect(calls.find((call) => call.path.endsWith('/acknowledge'))?.body).toEqual({
-      plan_hash: 'plan-1',
-      notification_id: 'task-1',
-    });
-    expect(screen.getByText('pub-1 — Operator acknowledged')).toBeInTheDocument();
-    expect(screen.queryByText('pub-1 — Succeeded')).not.toBeInTheDocument();
-  });
+  it.each([false, true])(
+    'acknowledges only the durable task after explicit operator attestation (partial response: %s)',
+    async (partial) => {
+      partialAcknowledgment = partial;
+      artifactCapabilities = true;
+      listedStatus = 'awaiting_ack';
+      currentConfig.delivery_modes = ['manual'];
+      checkpoint = {
+        modes: {
+          manual: { status: 'awaiting_ack', notification_id: 'task-1', remote_applied: false },
+        },
+      };
+      const user = userEvent.setup();
+      render(<PublisherWizard onClose={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: 'Status and exceptions' }));
+      const button = await screen.findByRole('button', {
+        name: 'Acknowledge reviewed manual task',
+      });
+      expect(button).toBeDisabled();
+      expect(screen.getByText(/Manual task: task-1/)).toBeInTheDocument();
+      await user.click(screen.getByLabelText(/I reviewed this exact plan and durable task/));
+      await user.click(button);
+      expect(await screen.findByRole('status')).toHaveTextContent('Operator attestation recorded');
+      expect(calls.find((call) => call.path.endsWith('/acknowledge'))?.body).toEqual({
+        plan_hash: 'plan-1',
+        notification_id: 'task-1',
+      });
+      expect(screen.getByText('pub-1 — Operator acknowledged')).toBeInTheDocument();
+      expect(screen.queryByText('pub-1 — Succeeded')).not.toBeInTheDocument();
+    }
+  );
   it('does not invent a manual task ID when progress is missing', async () => {
     artifactCapabilities = true;
     listedStatus = 'awaiting_ack';

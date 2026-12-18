@@ -1,6 +1,7 @@
 import os
+import asyncio
 import threading
-from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -31,6 +32,7 @@ from src.models.data_products import (
 from src.models.users import UserInfo
 from databricks.sdk.errors import PermissionDenied
 
+from src.common.async_work import run_request_worker
 from src.common.database import manager_session_scope
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import effective_permissions_for_request, has_feature_permission
@@ -1644,21 +1646,46 @@ def _product_list_slots():
         if _PRODUCT_LIST_SLOTS is None:
             from src.common.config import get_settings
             settings = get_settings()
-            # Admit long reads through the base pool plus half the overflow;
-            # reserve the rest of the overflow for auth and metadata reads.
-            slots = max(1, settings.DB_POOL_SIZE) + max(0, settings.DB_MAX_OVERFLOW // 2)
+            base = max(1, settings.DB_POOL_SIZE)
+            overflow = settings.DB_MAX_OVERFLOW
+            if settings.DB_POOL_SIZE == 0 or overflow == -1:
+                # SQLAlchemy's unlimited pool/overflow still needs bounded CPU work.
+                slots = 2 * base
+            else:
+                total = base + max(0, overflow)
+                # Reserve two connections where possible (one for a two-slot pool).
+                reserve = min(2, total - 1)
+                slots = max(1, min(base + max(0, overflow // 2), total - reserve))
             _PRODUCT_LIST_SLOTS = threading.BoundedSemaphore(slots)
         return _PRODUCT_LIST_SLOTS
 
 
-@contextmanager
-def _product_list_read_slot():
-    with _product_list_slots():
+async def _product_list_read_slot(request: Request):
+    """Wait on the ASGI loop, before auth/DB dependencies consume worker capacity."""
+    gate = _product_list_slots()
+    acquired = False
+    try:
+        while not acquired:
+            if await request.is_disconnected():
+                raise HTTPException(status_code=499, detail="Client disconnected.")
+            acquired = gate.acquire(blocking=False)
+            if not acquired:
+                await asyncio.sleep(0.01)
         yield
+    finally:
+        if acquired:
+            gate.release()
 
 
-@router.get('/data-products', response_model=Any)
-@_product_list_read_slot()
+def _product_list_worker(func):
+    @wraps(func)
+    async def offloaded(*args, **kwargs):
+        return await run_request_worker(func, *args, **kwargs)
+    return offloaded
+
+
+@router.get('/data-products', response_model=Any, dependencies=[Depends(_product_list_read_slot)])
+@_product_list_worker
 @manager_session_scope(independent=True)
 def get_data_products(
     request: Request,
@@ -1671,7 +1698,7 @@ def get_data_products(
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
-    # FastAPI runs this synchronous DB path in its request-context threadpool.
+    # The async wrapper runs this DB path in a request-context worker thread.
     try:
         logger.info(f"Retrieving data products via get_data_products route (project_id: {project_id})...")
 

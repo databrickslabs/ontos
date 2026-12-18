@@ -495,3 +495,22 @@ class TestDataProductRepository:
         # Manager layer handles conversion to API models
         assert isinstance(fetched, DataProductDb)
         assert fetched.id == sample_create_model.id
+
+
+@pytest.mark.parametrize("skip,limit", [(0, 3), (2, 3), (2, None)])
+def test_paged_products_keep_their_own_loaded_relationships(db_session, skip, limit):
+    from src.db_models.data_products import CustomPropertyDb, DescriptionDb
+    rows = []
+    for i in range(8):
+        row = DataProductDb(id=str(uuid.uuid4()), name=f"Page {i}", status="active", version="1.0.0")
+        row.description = DescriptionDb(purpose=f"purpose-{row.id}")
+        row.custom_properties = [CustomPropertyDb(property="parent", value=row.id)]
+        db_session.add(row)
+        rows.append(row)
+    db_session.flush()
+    db_session.expire_all()
+    result = data_product_repo.get_multi(db_session, skip=skip, limit=limit, is_admin=True)
+    assert len(result) == (len(rows) - skip if limit is None else limit)
+    for row in result:
+        assert row.description.purpose == f"purpose-{row.id}"
+        assert [prop.value for prop in row.custom_properties] == [row.id]

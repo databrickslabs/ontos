@@ -14,7 +14,12 @@ from src.db_models.data_contracts import DataContractDb
 from src.db_models.data_domains import DataDomain
 from src.db_models.data_products import DataProductDb
 from src.db_models.domain_associations import EntityDomainAssociationDb
-from src.models.knowledge_publications import RelationEdge, SourceRef, SourceSnapshot
+from src.models.knowledge_publications import (
+    PublicationLink,
+    RelationEdge,
+    SourceRef,
+    SourceSnapshot,
+)
 
 SOURCE_FEATURES = {
     "asset": "assets",
@@ -42,7 +47,7 @@ def _project(row, keys):
     }
 
 
-def _issue(code, field, blocking=True):
+def _issue(code, field, blocking=False):
     return {"code": code, "field": field, "message": code.replace("_", " "), "blocking": blocking}
 
 
@@ -259,7 +264,12 @@ async def load_source(request, db, user, ref: SourceRef, *, expand_related=True)
         else:
             attributes["description"] = _get(row, "description")
             if ref.entity_type == "asset":
-                attributes.update(_project(row, ("platform",)))
+                attributes.update(_project(row, ("platform", "location")))
+                properties = _get(row, "properties") or {}
+                if isinstance(properties, dict) and isinstance(
+                    properties.get("asset_scope_id"), str
+                ):
+                    attributes["asset_scope_id"] = properties["asset_scope_id"]
                 attributes["asset_type"] = _get(_get(row, "asset_type"), "name")
                 issues.append(_issue("asset_target_scope_requires_resolution", "location"))
             else:
@@ -282,8 +292,9 @@ async def load_source(request, db, user, ref: SourceRef, *, expand_related=True)
         if assignments:
             issues.append(_issue("destination_domain_requires_explicit_mapping", "domains"))
         version = str(_get(row, "updated_at") or _get(row, "version") or "")
-    relationship_manager = getattr(request.app.state, "entity_relationships_manager", None)
-    if relationship_manager and ref.entity_type != "ontology_concept":
+    if ref.entity_type != "ontology_concept":
+        from src.repositories.entity_relationships_repository import entity_relationship_repo
+
         source_type = {
             "asset": "Asset",
             "data_product": "DataProduct",
@@ -297,7 +308,7 @@ async def load_source(request, db, user, ref: SourceRef, *, expand_related=True)
             "DataDomain": "data_domain",
             "Concept": "ontology_concept",
         }
-        for rel in relationship_manager.get_outgoing(
+        for rel in entity_relationship_repo.get_by_source(
             db, source_type=source_type, source_id=ref.entity_id
         ):
             kind = type_map.get(rel.target_type)
@@ -310,8 +321,6 @@ async def load_source(request, db, user, ref: SourceRef, *, expand_related=True)
                 )
             else:
                 issues.append(_issue("unsupported_relation_target_type", "relations"))
-    elif ref.entity_type != "ontology_concept":
-        issues.append(_issue("relationship_service_unavailable", "relations"))
     # Reading source metadata does not establish account-level publication eligibility.
     if attributes.get("owners") or attributes.get("owner_team_id"):
         issues.append(_issue("owner_principal_resolution_required", "owners"))
@@ -402,9 +411,49 @@ async def search_sources_page(request, db, user, query: str, limit=50, offset=0)
     }
 
 
-async def compose_authorized_sources(request, db, user, config, *, pages=None, external_links=None):
+async def compose_authorized_sources(
+    request, db, user, config, *, pages=None, external_links=None, source_snapshots=None
+):
     """Load graph nodes through the same read/eligibility gate before pure planning."""
-    snapshots = [await load_source(request, db, user, ref) for ref in config.sources]
+    if config.relation_rules and pages is None:
+        from src.db_models.knowledge_publications import KnowledgePublicationDb
+        from src.repositories.knowledge_publications_repository import knowledge_publications_repo
+
+        # A title never identifies a canonical Page. Only a unique, persisted,
+        # published single-source binding supplies a relation link automatically.
+        candidates = {}
+        records = (
+            db.query(KnowledgePublicationDb)
+            .filter_by(
+                account_id=config.destination.account_id,
+                created_by=user.email,
+            )
+            .filter(KnowledgePublicationDb.remote_name.isnot(None))
+            .limit(MAX_SCAN)
+            .all()
+        )
+        for record in records:
+            if (record.baseline or {}).get("state") != "PUBLISHED":
+                continue
+            revision = knowledge_publications_repo.revision(db, record)
+            refs = revision.config.get("sources", [])
+            if len(refs) != 1:
+                continue
+            ref = SourceRef.model_validate(refs[0])
+            candidates.setdefault(ref.key, []).append(
+                PublicationLink(
+                    category="RELATED_ASSETS",
+                    target_type="page",
+                    target=record.remote_name.removeprefix("pages/"),
+                    asset_scope_id=config.destination.account_id,
+                )
+            )
+        pages = {key: links[0] for key, links in candidates.items() if len(links) == 1}
+    snapshots = (
+        source_snapshots
+        if source_snapshots is not None
+        else [await load_source(request, db, user, ref) for ref in config.sources]
+    )
     graph = []
     versions = {s.ref.key: s.version for s in snapshots}
     issues = [i for s in snapshots for i in s.attributes.get("_issues", [])]
@@ -444,7 +493,9 @@ async def compose_authorized_sources(request, db, user, config, *, pages=None, e
                             if exc.status_code not in (403, 404, 422):
                                 raise
                             issues.append(
-                                _issue("related_source_unavailable_or_ineligible", "relations")
+                                _issue(
+                                    "related_source_unavailable_or_ineligible", "relations", True
+                                )
                             )
                             continue
                         relation = {"predicate": predicate, "target": target.model_dump()}
@@ -460,7 +511,7 @@ async def compose_authorized_sources(request, db, user, config, *, pages=None, e
             if target.key in seen or depth >= max_depth:
                 continue
             if len(seen) - len(config.sources) >= max_items:
-                issues.append(_issue("relation_source_limit", "relations"))
+                issues.append(_issue("relation_source_limit", "relations", True))
                 continue
             related = await load_source(request, db, user, target)
             seen.add(target.key)

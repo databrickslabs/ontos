@@ -71,6 +71,31 @@ class KnowledgePublicationsManager:
         self.db.flush()
         return self.read(row)
 
+    def revise(self, publication_id, config, sources, *, resolved_plan=None):
+        row = self.get(publication_id, lock=True)
+        if row.status in ("queued", "running"):
+            raise PublicationError("publication_busy", "Wait for the current execution to finish")
+        if config.destination.account_id != row.account_id:
+            raise PublicationError(
+                "account_move_denied", "Create a separate publication for another account", 422
+            )
+        plan = resolved_plan if resolved_plan is not None else compose(config, sources)
+        row.current_revision += 1
+        row.domain = config.destination.domain
+        row.status = "draft"
+        self.db.add(
+            KnowledgePublicationRevisionDb(
+                publication_id=row.id,
+                revision=row.current_revision,
+                config=config.model_dump(mode="json"),
+                plan=plan,
+                plan_hash=plan["plan_hash"],
+            )
+        )
+        repo.event(self.db, row, "revision_created", self.actor, plan_hash=plan["plan_hash"])
+        self.db.flush()
+        return self.read(row)
+
     def _current_plan(self, row, sources, *, resolved_plan=None):
         revision = repo.revision(self.db, row)
         plan = (
@@ -90,7 +115,7 @@ class KnowledgePublicationsManager:
 
     def confirm(self, publication_id: str, payload, sources, *, resolved_plan=None):
         row = self.get(publication_id, lock=True)
-        if row.status not in ("draft", "confirmed", "awaiting_approval", "failed"):
+        if row.status not in ("draft", "confirmed", "awaiting_approval", "failed", "partial"):
             raise PublicationError(
                 "publication_state", "This publication cannot accept confirmation now"
             )
@@ -131,7 +156,15 @@ class KnowledgePublicationsManager:
     @staticmethod
     def action(row, revision):
         operation = revision.config.get("operation", "create_or_update")
-        return "adopt" if operation == "adopt" else "update" if row.remote_name else "create"
+        return (
+            "adopt"
+            if operation == "adopt"
+            else "create"
+            if (revision.checkpoint or {}).get("page")
+            else "update"
+            if row.remote_name
+            else "create"
+        )
 
     def queue(self, publication_id: str, plan_hash: str, sources, *, resolved_plan=None):
         row = self.get(publication_id, lock=True)
@@ -141,7 +174,7 @@ class KnowledgePublicationsManager:
             and revision.confirmed_hash == plan_hash
         ):
             return self.read(row)
-        if row.status not in ("confirmed", "awaiting_approval", "failed"):
+        if row.status not in ("confirmed", "awaiting_approval", "failed", "partial"):
             raise PublicationError("confirmation_required", "Confirm this revision before queuing")
         if plan_hash != revision.plan_hash or revision.confirmed_hash != plan_hash:
             raise PublicationError("confirmation_required", "Confirm the current plan")
@@ -155,6 +188,8 @@ class KnowledgePublicationsManager:
             {**revision.plan, "requester": revision.confirmed_by},
             revision.workflow_execution_ids,
         )
+        if row.status in ("failed", "partial"):
+            revision.run_id = None
         row.status = revision.status = "queued"
         revision.error_code = None
         repo.event(self.db, row, "queued", self.actor, plan_hash=revision.plan_hash)

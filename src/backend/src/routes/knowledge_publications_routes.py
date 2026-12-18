@@ -7,9 +7,8 @@ from sqlalchemy.orm import Session
 from src.common.authorization import PermissionChecker
 from src.common.config import get_settings
 from src.common.database import get_db
-from src.common.dependencies import CurrentUserDep
+from src.common.dependencies import CurrentUserDep, WorkspaceClientDep
 from src.common.features import FeatureAccessLevel
-from src.common.knowledge_composer import compose
 from src.common.knowledge_proposals import suggest_configuration
 from src.common.knowledge_settings import publication_settings
 from src.common.knowledge_sources import compose_authorized_sources, load_source, search_sources
@@ -30,8 +29,9 @@ logger = get_logger(__name__)
 router = APIRouter(
     prefix="/api/knowledge-publications",
     tags=["Knowledge Publisher"],
-    dependencies=[Depends(PermissionChecker("knowledge-publisher", FeatureAccessLevel.READ_WRITE))],
+    dependencies=[Depends(PermissionChecker("knowledge-publisher", FeatureAccessLevel.READ_ONLY))],
 )
+WRITE = [Depends(PermissionChecker("knowledge-publisher", FeatureAccessLevel.READ_WRITE))]
 
 
 def manager(db, user):
@@ -43,10 +43,7 @@ async def snapshots(request, db, user, config):
 
 
 async def resolved_plan(request, db, user, config, data):
-    if config.relation_rules:
-        plan = await compose_authorized_sources(request, db, user, config)
-    else:
-        plan = compose(config, data)
+    plan = await compose_authorized_sources(request, db, user, config, source_snapshots=data)
     if plan["links"]:
         from src.common.knowledge_targets import validate_targets
 
@@ -120,7 +117,7 @@ async def preview(
     return await resolved_plan(request, db, user, config, data)
 
 
-@router.post("/suggest")
+@router.post("/suggest", dependencies=WRITE)
 async def suggest(
     config: PublicationConfig, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
 ):
@@ -132,13 +129,31 @@ async def suggest(
     return await run_in_threadpool(suggest_configuration, config, data, get_settings(), token)
 
 
-@router.post("/publications", status_code=201)
+@router.post("/publications", dependencies=WRITE, status_code=201)
 async def create(
     config: PublicationConfig, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
 ):
     data = await snapshots(request, db, user, config)
     plan = await resolved_plan(request, db, user, config, data)
     return manager(db, user).create(config, data, resolved_plan=plan)
+
+
+@router.put("/publications/{publication_id}", dependencies=WRITE)
+async def revise(
+    publication_id: str,
+    config: PublicationConfig,
+    request: Request,
+    user: CurrentUserDep,
+    db: Session = Depends(get_db),
+):
+    try:
+        service = manager(db, user)
+        service.get(publication_id)
+        data = await snapshots(request, db, user, config)
+        plan = await resolved_plan(request, db, user, config, data)
+        return service.revise(publication_id, config, data, resolved_plan=plan)
+    except PublicationError as exc:
+        raise_publication(exc)
 
 
 @router.get("/publications")
@@ -171,7 +186,7 @@ async def publication(
         raise_publication(exc)
 
 
-@router.post("/publications/{publication_id}/confirm")
+@router.post("/publications/{publication_id}/confirm", dependencies=WRITE)
 async def confirm(
     publication_id: str,
     payload: PublicationConfirm,
@@ -190,7 +205,7 @@ async def confirm(
         raise_publication(exc)
 
 
-@router.post("/publications/{publication_id}/queue")
+@router.post("/publications/{publication_id}/queue", dependencies=WRITE)
 async def queue(
     publication_id: str,
     payload: PublicationQueue,
@@ -217,7 +232,11 @@ async def queue(
             or config.destination.domain not in settings.KNOWLEDGE_ALLOWED_DOMAINS
         ):
             raise HTTPException(403, "Destination is outside the configured publication scope")
-        if row.remote_name and not settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES:
+        if (
+            row.remote_name
+            and not (repo.revision(db, row).checkpoint or {}).get("page")
+            and not settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES
+        ):
             raise HTTPException(
                 409, "Remote updates require an explicitly configured concurrency policy"
             )
@@ -270,7 +289,7 @@ class BatchQueue(BaseModel):
     items: list[BatchQueueItem] = Field(min_length=1, max_length=100)
 
 
-@router.post("/batch/queue")
+@router.post("/batch/queue", dependencies=WRITE)
 async def queue_batch(
     payload: BatchQueue, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
 ):
@@ -311,7 +330,11 @@ async def queue_batch(
                     raise PublicationError(
                         "destination_denied", "Destination is outside the configured scope", 403
                     )
-                if row.remote_name and not settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES:
+                if (
+                    row.remote_name
+                    and not (repo.revision(db, row).checkpoint or {}).get("page")
+                    and not settings.KNOWLEDGE_ALLOW_NONATOMIC_UPDATES
+                ):
                     raise PublicationError(
                         "concurrency_policy_required",
                         "Updates require a configured concurrency policy",
@@ -348,19 +371,21 @@ async def queue_batch(
 
 
 @router.post("/publications/{publication_id}/reconcile")
-def reconcile(
+async def reconcile(
     publication_id: str, request: Request, user: CurrentUserDep, db: Session = Depends(get_db)
 ):
     try:
         service = manager(db, user)
         row = service.get(publication_id)
+        config = PublicationConfig.model_validate(repo.revision(db, row).config)
+        await snapshots(request, db, user, config)
         remote = remote_client(request).get_page(row.remote_name) if row.remote_name else None
         return service.reconcile(publication_id, remote)
     except PublicationError as exc:
         raise_publication(exc)
 
 
-@router.post("/publications/{publication_id}/resolve")
+@router.post("/publications/{publication_id}/resolve", dependencies=WRITE)
 async def resolve(
     publication_id: str,
     payload: PublicationResolution,
@@ -376,7 +401,7 @@ async def resolve(
         remote = remote_client(request).get_page(row.remote_name)
         config = PublicationConfig.model_validate(repo.revision(db, row).config)
         data = await snapshots(request, db, user, config)
-        return service.resolve(
+        service.resolve(
             publication_id,
             payload.field,
             payload.action,
@@ -385,11 +410,67 @@ async def resolve(
             target_source=payload.target_source,
             target_field=payload.target_field,
         )
+        revision = repo.revision(db, row)
+        revised_config = PublicationConfig.model_validate(revision.config)
+        revised_plan = await resolved_plan(request, db, user, revised_config, data)
+        revision.plan = revised_plan
+        revision.plan_hash = revised_plan["plan_hash"]
+        db.flush()
+        return service.read(row)
+
     except PublicationError as exc:
         raise_publication(exc)
 
 
 def register_routes(app):
+    from fastapi.responses import JSONResponse
+
+    from src.common.knowledge_execution import ExecutionRefused
+    from src.common.knowledge_policy import PublicationPolicyError
+    from src.common.knowledge_settings import PublicationSettingsError
+
+    def publication_error(_request, exc):
+        return JSONResponse(
+            status_code=exc.status, content={"detail": {"code": exc.code, "message": str(exc)}}
+        )
+
+    def execution_error(_request, exc):
+        return JSONResponse(
+            status_code=404 if exc.code == "publication_not_found" else 409,
+            content={
+                "detail": {
+                    "code": exc.code,
+                    "message": "Publication evidence is unavailable or stale; review before retrying",
+                }
+            },
+        )
+
+    def policy_error(_request, _exc):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": {
+                    "code": "publication_policy_required",
+                    "message": "Complete the current publication workflow before continuing",
+                }
+            },
+        )
+
+    def settings_error(_request, _exc):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": {
+                    "code": "publication_settings_unavailable",
+                    "message": "Publication configuration is unavailable",
+                }
+            },
+        )
+
+    app.add_exception_handler(PublicationError, publication_error)
+    app.add_exception_handler(ExecutionRefused, execution_error)
+    app.add_exception_handler(PublicationPolicyError, policy_error)
+    app.add_exception_handler(PublicationSettingsError, settings_error)
     app.include_router(router)
 
 
@@ -402,6 +483,7 @@ def manifest(
     publication_id: str,
     request: Request,
     user: CurrentUserDep,
+    workspace_client: WorkspaceClientDep,
     plan_hash: str = Query(..., pattern=r"^[0-9a-f]{64}$"),
     db: Session = Depends(get_db),
 ):
@@ -416,18 +498,19 @@ def manifest(
     return export_manifest(
         db,
         publication_id,
-        request.app.state.workspace_client,
+        workspace_client,
         actor=user.email,
         plan_hash=plan_hash,
     )
 
 
-@router.post("/publications/{publication_id}/acknowledge")
+@router.post("/publications/{publication_id}/acknowledge", dependencies=WRITE)
 def acknowledge(
     publication_id: str,
     payload: ManualAcknowledgment,
     request: Request,
     user: CurrentUserDep,
+    workspace_client: WorkspaceClientDep,
     db: Session = Depends(get_db),
 ):
     from src.common.knowledge_execution import acknowledge_manual
@@ -441,14 +524,14 @@ def acknowledge(
     return acknowledge_manual(
         db,
         publication_id,
-        request.app.state.workspace_client,
+        workspace_client,
         actor=user.email,
         plan_hash=payload.plan_hash,
         notification_id=payload.notification_id,
     )
 
 
-@router.post("/publications/{publication_id}/apply-adoption")
+@router.post("/publications/{publication_id}/apply-adoption", dependencies=WRITE)
 async def apply_adoption(
     publication_id: str,
     payload: PublicationQueue,
@@ -468,6 +551,7 @@ async def apply_adoption(
         mapping = config.adoption_target
         if config.operation != "adopt" or mapping is None or not row.remote_name:
             raise HTTPException(409, "This revision has no explicit inbound adoption target")
+        data = await snapshots(request, db, user, config)
         if row.status == "succeeded" and revision.confirmed_hash == payload.plan_hash:
             return service.read(row)
         settings = publication_settings(db, base=get_settings())
@@ -477,7 +561,6 @@ async def apply_adoption(
             or row.domain not in settings.KNOWLEDGE_ALLOWED_DOMAINS
         ):
             raise HTTPException(403, "Destination is outside the configured publication scope")
-        data = await snapshots(request, db, user, config)
         plan = await resolved_plan(request, db, user, config, data)
         remote = remote_client(request).get_page(row.remote_name)
         expected = revision.plan["page"][mapping.remote_field]

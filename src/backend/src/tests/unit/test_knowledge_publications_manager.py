@@ -146,3 +146,29 @@ def test_resolution_does_not_mutate_source_entities(service, inputs):
         draft["id"], "display_name", "keep_external", {"display_name": "Override"}, sources
     )
     assert sources[0].attributes["name"] == "Governance validation"
+
+
+def test_republish_revision_preserves_remote_identity_and_requires_new_confirmation(
+    service, inputs
+):
+    config, sources = inputs
+    draft = service.create(config, sources)
+    row = service.get(draft["id"])
+    row.remote_name = "pages/5ca3b216-1b1e-42be-94a4-7f8ed77a2073"
+    service.confirm(row.id, confirmation(draft), sources)
+    config.fields["description"] = FieldRule(value="Reviewed revision")
+    revised = service.revise(row.id, config, sources)
+    assert revised["id"] == draft["id"]
+    assert revised["remote_name"] == row.remote_name
+    assert revised["revision"] == 2
+    assert revised["status"] == "draft"
+    with pytest.raises(PublicationError, match="Confirm"):
+        service.queue(row.id, draft["plan"]["plan_hash"], sources)
+
+
+def test_republish_cannot_move_existing_page_to_another_account(service, inputs):
+    config, sources = inputs
+    draft = service.create(config, sources)
+    config.destination.account_id = "other-account"
+    with pytest.raises(PublicationError, match="another account"):
+        service.revise(draft["id"], config, sources)

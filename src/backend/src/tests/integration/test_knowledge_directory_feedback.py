@@ -1,4 +1,4 @@
-"""HTTP directory-denial feedback; real capture, policy and persistence boundaries."""
+"""Service confirmation verifies authenticated self, without directory authority."""
 
 # ruff: noqa: F811 - imported pytest fixture registration
 import pytest
@@ -9,12 +9,20 @@ from src.db_models.knowledge_publications import (
     KnowledgePublicationEventDb,
 )
 from src.repositories.knowledge_publications_repository import knowledge_publications_repo as repo
-from src.tests.integration.test_knowledge_publications_acceptance import BASE, create
-from src.tests.integration.test_knowledge_publications_acceptance import context as context
+from src.tests.knowledge_service_fixtures import BASE, SUBJECT_ID, config_for
+from src.tests.knowledge_service_fixtures import service_context as context  # noqa: F401
 
 SECRET = "secret-directory-token"
 DIRECTORY_ID = "confidential-scim-subject-id"
 RAW_QUERY = 'userName eq "private@example.invalid"'
+
+
+def create_draft(ctx):
+    config = config_for(ctx)
+    config["delivery_modes"] = ["indirect"]
+    response = ctx.client.post(BASE + "/publications", json=config)
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
 def confirm_response(ctx, record):
@@ -28,6 +36,12 @@ def confirm_response(ctx, record):
     )
 
 
+def assert_no_directory_access(ctx):
+    ctx.sp.users.list.assert_not_called()
+    ctx.sp.users.get.assert_not_called()
+    ctx.sp.current_user.me.assert_not_called()
+
+
 def assert_not_confirmed_or_dispatched(ctx, record):
     ctx.db.expire_all()
     row = ctx.db.get(KnowledgePublicationDb, record["id"])
@@ -37,6 +51,7 @@ def assert_not_confirmed_or_dispatched(ctx, record):
     assert revision.confirmed_by is None
     assert revision.confirmed_hash is None
     assert "actor_subject" not in (revision.checkpoint or {})
+    assert "publisher_service" not in (revision.checkpoint or {})
     assert not revision.workflow_execution_ids
     assert (
         ctx.db.query(KnowledgePublicationEventDb)
@@ -45,69 +60,64 @@ def assert_not_confirmed_or_dispatched(ctx, record):
         == 0
     )
     ctx.jobs.run_job.assert_not_called()
+    assert_no_directory_access(ctx)
 
 
-def test_scim_get_denial_is_actionable_safe_and_cannot_confirm_or_queue(context):
+def test_service_confirmation_does_not_require_sp_directory_access(context):
     ctx = context
-    record = create(ctx, ["indirect"])
-    # Give failed HTTP requests their own savepoint rather than rolling back
-    # the integration fixture's shared outer transaction and the existing draft.
-    ctx.db.connection().begin_nested()
-    ctx.transport.users.list.reset_mock()
-    ctx.transport.users.get.reset_mock()
-    ctx.transport.users.get.side_effect = PermissionDenied(
+    ctx.sp.users.get.side_effect = PermissionDenied(
         f"{SECRET} {DIRECTORY_ID} {RAW_QUERY} {ctx.user.email}",
         error_code="PERMISSION_DENIED",
     )
-    denied = confirm_response(ctx, record)
-    assert denied.status_code == 409, denied.text
-    assert denied.json()["detail"] == {
-        "code": "actor_directory_access_unavailable",
-        "message": "The app identity cannot read the SCIM directory subject required to "
-        "confirm this publication. Ask an administrator to review the app identity's directory access.",
+    record = create_draft(ctx)
+    response = confirm_response(ctx, record)
+    assert response.status_code == 200, response.text
+    confirmed = response.json()
+    assert confirmed["status"] == "confirmed"
+    assert confirmed["checkpoint"]["actor_subject"]["id"] == SUBJECT_ID
+    assert confirmed["checkpoint"]["publisher_service"]["mode"] == "publisher_service"
+    assert "groups" not in confirmed["checkpoint"]["actor_subject"]
+    assert ctx.obo.current_user.me.called
+    assert_no_directory_access(ctx)
+    ctx.jobs.run_job.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["inactive", "bad_request", "permission_denied"])
+def test_failed_authenticated_self_is_safe_and_cannot_confirm_or_queue(context, failure):
+    ctx = context
+    record = create_draft(ctx)
+    ctx.db.connection().begin_nested()
+    self_api = ctx.obo.current_user.me
+    if failure == "inactive":
+        self_api.return_value.active = False
+    else:
+        error_type = BadRequest if failure == "bad_request" else PermissionDenied
+        self_api.side_effect = error_type(
+            f"{SECRET} {DIRECTORY_ID} {RAW_QUERY} {ctx.user.email}",
+            error_code="PERMISSION_DENIED",
+        )
+    response = confirm_response(ctx, record)
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == {
+        "code": "authenticated_requester_unavailable",
+        "message": "Current publisher-service policy or identity does not authorize this operation",
     }
-    assert "sign-in" not in denied.text and "refresh" not in denied.text
     for value in (SECRET, DIRECTORY_ID, RAW_QUERY, ctx.user.email, "PERMISSION_DENIED"):
-        assert value not in denied.text
-    ctx.transport.users.list.assert_called_once_with(
-        filter=f'userName eq "{ctx.user.username}"',
-        attributes="id",
-        count=2,
-    )
-    ctx.transport.users.get.assert_called_once_with("123")
+        assert value not in response.text
+    assert "directory" not in response.text.lower()
     assert_not_confirmed_or_dispatched(ctx, record)
     queued = ctx.client.post(
         BASE + "/publications/" + record["id"] + "/queue",
         json={"plan_hash": record["plan"]["plan_hash"]},
     )
-    assert queued.status_code == 409, queued.text
+    assert queued.status_code == 403, queued.text
+    assert queued.json() == response.json()
     assert_not_confirmed_or_dispatched(ctx, record)
-    # Positive control: the SAME real capture/HTTP path works when GET is allowed.
-    ctx.transport.users.get.side_effect = None
+    # Restoring authenticated self permits explicit confirmation of the same draft.
+    self_api.side_effect = None
+    self_api.return_value.active = True
     allowed = confirm_response(ctx, record)
     assert allowed.status_code == 200, allowed.text
-    assert allowed.json()["status"] == "confirmed"
-    assert allowed.json()["checkpoint"]["actor_subject"]["id"] == "123"
+    assert allowed.json()["checkpoint"]["actor_subject"]["id"] == SUBJECT_ID
+    assert_no_directory_access(ctx)
     ctx.jobs.run_job.assert_not_called()
-
-
-@pytest.mark.parametrize("failure", ["inactive", "bad_request"])
-def test_other_identity_errors_keep_existing_generic_response(context, failure):
-    ctx = context
-    record = create(ctx, ["indirect"])
-    # Give failed HTTP requests their own savepoint rather than rolling back
-    # the integration fixture's shared outer transaction and the existing draft.
-    ctx.db.connection().begin_nested()
-    if failure == "inactive":
-        ctx.transport.users.get.return_value.active = False
-    else:
-        # Vendor text/code alone must never trigger the PermissionDenied mapping.
-        ctx.transport.users.get.side_effect = BadRequest(SECRET, error_code="PERMISSION_DENIED")
-    response = confirm_response(ctx, record)
-    assert response.status_code == 409, response.text
-    assert response.json()["detail"] == {
-        "code": "actor_identity_unavailable",
-        "message": "Current directory identity could not be verified; refresh sign-in and confirm again",
-    }
-    assert SECRET not in response.text
-    assert_not_confirmed_or_dispatched(ctx, record)

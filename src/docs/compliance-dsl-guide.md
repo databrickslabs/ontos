@@ -269,8 +269,9 @@ ON_FAIL FAIL 'Tag every column with data_classification'
   warehouse; `TAGGED_COLUMN_COUNT` counts those with it
 - Without a warehouse or access to the system table, the tables are reported as *not
   evaluated*, not failed or passed
-- The functions read the column tags in compliance runs only: in an asset's maturity gates
-  they give an evaluation error, so such a gate is not met
+- In an asset's maturity gates the functions read the column tags too, when
+  `MATURITY_UC_DATA_ENABLED` is on (see the User Guide, *Maturity Levels for Tables and Views*);
+  with the setting off the gate is not met
 
 ---
 
@@ -289,6 +290,9 @@ ASSERT LENGTH(obj.description) >= 50 AND obj.column_comment_ratio >= 0.5
   `has_description`, `business_term_count`, `tag_count`, `HAS_TAG('x')`,
   `effective_certification`, `is_certification_expired`, `quality_check_count`, and one
   `prop_<key>` per custom property
+- With `MATURITY_UC_DATA_ENABLED` on, the governed tags (`HAS_TAG`, `TAG`), the column tags
+  (`COLUMNS_WITHOUT_TAG_COUNT`, `TAGGED_COLUMN_COUNT`) and the lineage counts
+  (`upstream_count`, `downstream_count`) of the table, as in Examples 8 and 9
 - The column fields of the Unity Catalog table it points to (`column_count`,
   `columns_without_comment_count`, `column_comment_ratio`, the partition fields); they
   are missing when the table can't be read, so the gate fails

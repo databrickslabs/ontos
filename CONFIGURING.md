@@ -95,6 +95,7 @@ DB_POOL_TIMEOUT=10
 | `APP_DEMO_MODE` | Enable demo mode (loads sample data on startup) | `False` | No |
 | `APP_DB_DROP_ON_START` | **DANGER:** Drop and recreate database on startup | `False` | No |
 | `APP_DB_ECHO` | Log SQLAlchemy SQL statements (debugging) | `False` | No |
+| `MATURITY_UC_DATA_ENABLED` | Asset maturity gates may read the tags, column tags and lineage of the table an asset points to, from Unity Catalog's system tables through `DATABRICKS_WAREHOUSE_ID`: one statement per field group and catalog in a bulk run, at most one per group for one asset. Off: gates on column tags or lineage are not met, and `HAS_TAG` on an asset checks its own tags only. See the User Guide, *Maturity Levels for Tables and Views* | `False` | No |
 
 ### Git Integration (Optional)
 

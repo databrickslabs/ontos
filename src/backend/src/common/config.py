@@ -335,6 +335,11 @@ class Settings(BaseSettings):
     # At most this many rows of a bulk import are tried in Unity Catalog (a row counts
     # whether its comment is written, kept or skipped), so it caps attempts, not writes
     UC_DESCRIPTION_IMPORT_WRITE_LIMIT: int = Field(100, env='UC_DESCRIPTION_IMPORT_WRITE_LIMIT')
+    # Asset maturity gates may read the tags, column tags and lineage of the Unity Catalog
+    # table an asset points to, from the system tables through the SQL warehouse (a few
+    # statements per catalog and bulk run, see maturity_evaluator). Off: those gates are
+    # not evaluated, and HAS_TAG on an asset checks its own tags only.
+    MATURITY_UC_DATA_ENABLED: bool = Field(False, env='MATURITY_UC_DATA_ENABLED')
 
     # Delivery Mode settings
     # Controls how governance changes (GRANTs, tag assignments, etc.) are propagated

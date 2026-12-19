@@ -237,6 +237,7 @@ def create_default_registry() -> ToolRegistry:
         GetConceptNeighborsTool
     )
     from src.tools.search import GlobalSearchTool
+    from src.tools.metric_views import GetMetricViewTool, SearchMetricViewsTool
     from src.tools.handbook import SearchOntosHandbookTool
     from src.tools.app_state import GetAppStateTool
     from src.tools.analytics import (
@@ -352,6 +353,10 @@ def create_default_registry() -> ToolRegistry:
     
     # Search tools
     registry.register(GlobalSearchTool())
+
+    # Metric views (read)
+    registry.register(SearchMetricViewsTool())
+    registry.register(GetMetricViewTool())
 
     # Handbook search — grounds the LLM in docs/handbook/ for any
     # "what is X" / "how does Y work" question. New `handbook` category;

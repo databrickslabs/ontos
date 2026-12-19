@@ -398,6 +398,41 @@ Delete a project by its ID. This will also remove all team assignments for this 
 
 ---
 
+## Metric View Tools (Read)
+
+Both tools need the `assets:read` scope on an MCP token (`search:read` also allows
+`search_metric_views`), apply the asset read rule of `GET /api/assets/{id}`, and answer a
+view the caller can't read like a missing one (`metric_view_not_found`). Errors carry a
+code, never exception text.
+
+### `search_metric_views`
+
+Search the metric views Ontos knows by name, location, description, and the name, display
+name, synonyms or comment of their dimensions and measures (hidden fields are not matched).
+
+**Parameters:**
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `query` | string | ✅ | Search terms; empty or `*` lists all |
+| `status` | string | ❌ | Filter by the asset's status |
+| `limit` / `offset` | integer | ❌ | Pagination (default 25, max 100) |
+| `fields` | string[] | ❌ | Row keys to keep (`id` is always kept) |
+
+**Returns:** `metric_views` (id, name, fqn, description, status, certification_level,
+matched_fields, has_usage_metadata, has_ai_context), `total_found`, `returned`, `has_more`.
+
+### `get_metric_view`
+
+Read a metric view by asset `id` or `fqn` (`catalog.schema.view`): the parsed definition as
+Ontos last stored it (dimensions and measures with display_name, comment, format, synonyms),
+the concept links (with Read-only on the Concept Browser), status and certification, and the
+metadata stored in Ontos: per field `usage` (`desired_direction`, `default_aggregation`,
+`default_time_granularity`, `hidden`) and `ai_context` (`instructions`, `examples`), plus the
+view's own `ai_context`. Hidden fields are left out unless `include_hidden` is true; metadata
+of fields no longer in the definition is listed in `orphaned_fields`.
+
+---
+
 ## Discovery Tools
 
 ### 26. `search_glossary_terms`

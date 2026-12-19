@@ -19,6 +19,7 @@ Measures may carry a ``window`` (``order``, ``range``, ``semiadditive``,
 (``name``, ``data_type``, ``default``): see the YAML reference,
 https://docs.databricks.com/aws/en/metric-views/data-modeling/syntax
 """
+import re
 from datetime import date
 from typing import Any, Dict, List, Optional
 
@@ -184,3 +185,34 @@ def metric_view_entity_id(fqn: str) -> str:
     the definition (``catalog.schema.view.field``).
     """
     return fqn.strip().lower()
+
+
+# Functions that return a date or timestamp (a metric view's YAML has no column types)
+_TIME_FUNCTIONS = re.compile(
+    r'\b(date_trunc|trunc|to_date|to_timestamp|date_add|date_sub|dateadd|make_date|'
+    r'make_timestamp|from_unixtime|current_date|current_timestamp|timestamp|date)\s*\(',
+    re.IGNORECASE,
+)
+_TIME_CAST = re.compile(r'(::|\bas\s+)(date|timestamp|timestamp_ntz)\b', re.IGNORECASE)
+# A bare column named like a date: order_date, created_at, event_ts, event_time
+_TIME_COLUMN = re.compile(r'(^|_)(date|dt|time|timestamp|ts|at)$')
+_TIME_COLUMN_CAMEL = re.compile(r'[a-z](Date|Time|Timestamp|At)$')
+
+
+def is_time_dimension(field: Dict[str, Any]) -> bool:
+    """Whether a dimension of a parsed spec looks like a time dimension.
+
+    The YAML spec carries no types, so this reads the expression: a date or
+    timestamp function (``DATE_TRUNC('MONTH', order_date)``), a cast to one, or a
+    bare column named like a date (``order_date``, ``created_at``). Only such a
+    dimension takes a default time granularity (#2107).
+    """
+    expr = str(field.get('expr') or '').strip()
+    if not expr:
+        return False
+    if _TIME_FUNCTIONS.search(expr) or _TIME_CAST.search(expr):
+        return True
+    column = expr.rsplit('.', 1)[-1].strip('`" ')
+    if not re.fullmatch(r'\w+', column):
+        return False
+    return bool(_TIME_COLUMN.search(column.lower()) or _TIME_COLUMN_CAMEL.search(column))

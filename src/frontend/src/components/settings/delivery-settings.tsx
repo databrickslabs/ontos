@@ -68,6 +68,8 @@ export default function DeliverySettings() {
     fetchSettings();
   }, []);
 
+  // The interval is shown (edited and checked) only while indirect mode and auto-commit are on
+  const intervalShown = settings.deliveryModeIndirect && settings.gitAutoCommit;
   const intervalValid =
     Number.isInteger(settings.gitAutoCommitInterval) &&
     settings.gitAutoCommitInterval >= AUTO_COMMIT_MIN &&
@@ -85,8 +87,8 @@ export default function DeliverySettings() {
           delivery_mode_manual: settings.deliveryModeManual,
           delivery_direct_dry_run: settings.deliveryDirectDryRun,
           git_auto_commit: settings.gitAutoCommit,
-          // The interval is only edited (and checked) while auto-commit is on
-          ...(settings.gitAutoCommit ? { git_auto_commit_interval: settings.gitAutoCommitInterval } : {}),
+          // The interval is only edited (and checked) while it is shown
+          ...(intervalShown ? { git_auto_commit_interval: settings.gitAutoCommitInterval } : {}),
         }),
       });
       if (response.ok) {
@@ -262,7 +264,7 @@ export default function DeliverySettings() {
         </div>
         {hasWriteAccess && (
           <div className="pt-4">
-            <Button onClick={handleSave} disabled={isSaving || (settings.gitAutoCommit && !intervalValid)}>
+            <Button onClick={handleSave} disabled={isSaving || (intervalShown && !intervalValid)}>
               {isSaving ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : (

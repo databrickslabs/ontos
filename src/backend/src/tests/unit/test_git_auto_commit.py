@@ -212,6 +212,10 @@ def test_the_settings_save_persists_validates_and_applies(db_session, monkeypatc
         with pytest.raises(ValueError):
             # Refused before anything is saved: the delivery mode isn't changed either
             manager._update_settings({'delivery_mode_indirect': True, **bad}, [])
+    # Unicode digits get the coded message, not int()'s (Isaac review)
+    for bad in ('²', '١٢٠'):
+        with pytest.raises(ValueError, match='whole number of seconds'):
+            manager._update_settings({'git_auto_commit_interval': bad}, [])
     assert settings.DELIVERY_MODE_INDIRECT is False
     assert 'DELIVERY_MODE_INDIRECT' not in app_settings_repo.get_all(db_session)
     manager._update_settings({'git_auto_commit': 'false'}, [])
@@ -282,3 +286,68 @@ def test_a_commit_whose_push_failed_is_pushed_by_the_next_tick(tmp_path):
     assert run('show', 'main:contracts/orders-v1-0-0.yaml', cwd=bare) == 'v: 1\n'
     # Nothing left: the tick after does nothing
     assert _worker(git).commit_pending() is None
+
+
+def _cloned(tmp_path):
+    """A bare remote with one commit, the app's clone of it, and a ``run`` helper."""
+    import subprocess
+
+    from src.common.git import GitService
+
+    no_hooks = tmp_path / 'no-hooks'
+    no_hooks.mkdir()
+
+    def run(*args, cwd=None):
+        return subprocess.run(('git', '-c', f'core.hooksPath={no_hooks}', '-c', 'user.email=t@x',
+                               '-c', 'user.name=t', *args), cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout
+
+    bare, seed = tmp_path / 'remote.git', tmp_path / 'seed'
+    run('init', '--bare', '-b', 'main', str(bare))
+    run('init', '-b', 'main', str(seed))
+    (seed / 'readme.yaml').write_text('a: 1\n')
+    run('add', '.', cwd=seed)
+    run('commit', '-m', 'init', cwd=seed)
+    run('push', str(bare), 'main', cwd=seed)
+    git = GitService(SimpleNamespace(
+        DATABRICKS_VOLUME=str(tmp_path / 'volume'), DATABRICKS_CATALOG='main', DATABRICKS_SCHEMA='gov',
+        GIT_WORK_DIR=None, GIT_REPO_URL=f'file://{bare}', GIT_BRANCH='main',
+        GIT_USERNAME=None, GIT_PASSWORD=None))
+    assert git.clone().clone_status.value == 'cloned'
+    for key, value in (('core.hooksPath', str(no_hooks)), ('user.email', 'o@x'), ('user.name', 'o')):
+        run('config', key, value, cwd=git.repo_dir)
+    return git, run, seed, bare
+
+
+def test_unpushed_commits_on_a_remote_that_moved_on_are_not_taken_back(tmp_path):
+    """Isaac review: the remote branch moved ahead (and was fetched) while a local commit
+    is unpushed. A soft reset onto it would stage a revert of the remote's commits."""
+    git, run, seed, bare = _cloned(tmp_path)
+    git.save_text('orders-v1-0-0.yaml', 'v: 1\n', subdir='contracts')
+    run('add', '-A', cwd=git.repo_dir)
+    run('commit', '-m', 'push failed', cwd=git.repo_dir)
+    # Someone else pushes, and the working copy fetches it
+    run('pull', str(bare), 'main', cwd=seed)
+    (seed / 'other.yaml').write_text('b: 2\n')
+    run('add', '.', cwd=seed)
+    run('commit', '-m', 'remote change', cwd=seed)
+    run('push', str(bare), 'main', cwd=seed)
+    run('fetch', 'origin', cwd=git.repo_dir)
+    head = run('rev-parse', 'HEAD', cwd=git.repo_dir)
+
+    assert git.requeue_unpushed_commits() == 0
+
+    assert run('rev-parse', 'HEAD', cwd=git.repo_dir) == head
+    assert run('diff', '--cached', '--name-only', cwd=git.repo_dir) == ''
+
+
+def test_unpushed_commits_are_not_taken_back_during_a_rebase(tmp_path):
+    """Isaac review: a leftover rebase (detached HEAD) is the abort's to undo, not the requeue's."""
+    git, run, _seed, _bare = _cloned(tmp_path)
+    git.save_text('orders-v1-0-0.yaml', 'v: 1\n', subdir='contracts')
+    run('add', '-A', cwd=git.repo_dir)
+    run('commit', '-m', 'local', cwd=git.repo_dir)
+    run('checkout', '--detach', cwd=git.repo_dir)
+
+    assert git.requeue_unpushed_commits() == 0
+    assert run('diff', '--cached', '--name-only', cwd=git.repo_dir) == ''

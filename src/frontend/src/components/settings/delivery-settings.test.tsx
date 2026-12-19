@@ -80,4 +80,18 @@ describe('DeliverySettings auto-commit', () => {
     await waitFor(() => expect(saved).toMatchObject({ git_auto_commit: false }));
     expect(saved).not.toHaveProperty('git_auto_commit_interval');
   });
+
+  it('does not block the save with an interval hidden by turning the indirect mode off', async () => {
+    respond({ delivery_mode_indirect: true, git_auto_commit: true, git_auto_commit_interval: 60 });
+    render(<DeliverySettings />);
+
+    fireEvent.change(await screen.findByLabelText('Interval (seconds)'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Indirect Mode' }));
+
+    const save = screen.getByRole('button', { name: SAVE });
+    expect(save).not.toBeDisabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(saved).toMatchObject({ delivery_mode_indirect: false }));
+    expect(saved).not.toHaveProperty('git_auto_commit_interval');
+  });
 });

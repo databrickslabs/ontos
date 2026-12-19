@@ -1885,7 +1885,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         interval = settings.get('git_auto_commit_interval')
         if interval is not None:
             if isinstance(interval, bool) or not (
-                isinstance(interval, int) or (isinstance(interval, str) and interval.strip().isdigit())
+                isinstance(interval, int) or (isinstance(interval, str) and interval.strip().isascii() and interval.strip().isdigit())
             ) or not (MIN_INTERVAL <= int(interval) <= MAX_INTERVAL):
                 raise ValueError(
                     f"git_auto_commit_interval must be a whole number of seconds from "

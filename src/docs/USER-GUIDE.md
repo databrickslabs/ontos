@@ -3304,7 +3304,8 @@ The following tools are available through the MCP endpoint:
 
 | Tool | Description | Required Scope |
 |------|-------------|----------------|
-| `search_glossary_terms` | Search business concepts and properties | `semantic:read` |
+| `search_glossary_terms` | Search business concepts and properties (matches synonyms; `domain`, `limit`, `fields`) | `semantic:read` |
+| `get_glossary_term` | Read one term: synonyms, status, version, related terms, linked entities | `semantic:read` |
 | `list_semantic_links` | List semantic links for an entity | `semantic:read` |
 | `find_entities_by_concept` | Find all entities linked to a concept | `semantic:read` |
 | `get_concept_hierarchy` | Navigate concept hierarchies | `semantic:read` |

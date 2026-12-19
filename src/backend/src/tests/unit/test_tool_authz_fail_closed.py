@@ -63,6 +63,7 @@ CATALOG_TOOLS = {
 SEMANTIC_READS = {
     'search_glossary_terms': {'term': 'Customer'},
     'get_concept_hierarchy': {'concept_iri': 'http://example.com/onto#Customer'},
+    'get_glossary_term': {'iri': 'http://example.com/onto#Customer'},
     'get_concept_neighbors': {'concept_iri': 'http://example.com/onto#Customer'},
     'list_semantic_links': {'entity_type': 'data_product', 'entity_id': 'p1'},
     'find_entities_by_concept': {'concept_iri': 'http://example.com/onto#Customer'},

@@ -329,6 +329,7 @@
           "cancelled": "Cancelada"
         },
         "deliveryModes": {
+          "direct": "ejecutada en el SQL warehouse",
           "indirect": "archivos en Git",
           "manual": "notificación a los propietarios"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "Proponer un cambio de definición",
-          "description": "Edita la definición YAML de la metric view. El cambio se revisa y se aprueba antes de entregarse; Ontos no lo aplica en Unity Catalog.",
+          "description": "Edita la definición YAML de la metric view. El cambio se revisa y aprueba antes de entregarse; Ontos solo lo aplica en Unity Catalog cuando la entrega directa está activada.",
           "definition": "Definición YAML",
           "justification": "Justificación",
           "justificationPlaceholder": "¿Por qué es necesario este cambio?",
@@ -377,7 +378,12 @@
           "metric_view_delivery_no_recipient": "No se pudo notificar a nadie para ejecutar la sentencia.",
           "metric_view_delivery_failed": "No se pudo entregar el cambio.",
           "metric_view_linked_field_removed": "El campo {{field}} tiene vínculos con conceptos ({{links}}) y se elimina.",
-          "metric_view_source_not_checked": "No se pudo comprobar si la source {{source}} tiene filtros de filas, máscaras de columna o políticas ABAC."
+          "metric_view_source_not_checked": "No se pudo comprobar si la source {{source}} tiene filtros de filas, máscaras de columna o políticas ABAC.",
+          "metric_view_delivery_direct_unavailable": "La entrega directa no está disponible.",
+          "metric_view_delivery_no_warehouse": "No hay ningún SQL warehouse configurado para la entrega directa.",
+          "metric_view_delivery_statement_failed": "No se pudo ejecutar la instrucción en el SQL warehouse.",
+          "metric_view_direct_not_owner": "La entrega directa se ejecuta como la app, que no es propietaria de esta metric view ({{owner}}) ni está en su grupo propietario, por lo que la instrucción puede ser rechazada.",
+          "metric_view_delivery_base_unreadable": "No se pudo leer la definición actual, por lo que no se aplicó nada."
         }
       }
     }

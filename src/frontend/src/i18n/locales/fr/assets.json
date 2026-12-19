@@ -329,6 +329,7 @@
           "cancelled": "Annulée"
         },
         "deliveryModes": {
+          "direct": "exécutée sur le SQL warehouse",
           "indirect": "fichiers dans Git",
           "manual": "notification aux propriétaires"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "Proposer une modification de la définition",
-          "description": "Modifiez la définition YAML de la metric view. La modification est revue et approuvée avant d’être livrée ; Ontos ne l’applique pas dans Unity Catalog.",
+          "description": "Modifiez la définition YAML de la metric view. Le changement est examiné et approuvé avant d'être livré ; Ontos ne l'applique à Unity Catalog que si la livraison directe est activée.",
           "definition": "Définition YAML",
           "justification": "Justification",
           "justificationPlaceholder": "Pourquoi cette modification est-elle nécessaire ?",
@@ -377,7 +378,12 @@
           "metric_view_delivery_no_recipient": "Personne n’a pu être notifié pour exécuter l’instruction.",
           "metric_view_delivery_failed": "La modification n’a pas pu être livrée.",
           "metric_view_linked_field_removed": "Le champ {{field}} a des liens vers des concepts ({{links}}) et est supprimé.",
-          "metric_view_source_not_checked": "La source {{source}} n’a pas pu être vérifiée (filtres de lignes, masques de colonne, politiques ABAC)."
+          "metric_view_source_not_checked": "La source {{source}} n’a pas pu être vérifiée (filtres de lignes, masques de colonne, politiques ABAC).",
+          "metric_view_delivery_direct_unavailable": "La livraison directe n'est pas disponible.",
+          "metric_view_delivery_no_warehouse": "Aucun SQL warehouse n'est configuré pour la livraison directe.",
+          "metric_view_delivery_statement_failed": "L'instruction n'a pas pu être exécutée sur le SQL warehouse.",
+          "metric_view_direct_not_owner": "La livraison directe s'exécute en tant qu'application, qui n'est pas propriétaire de cette metric view ({{owner}}) et n'est pas dans son groupe propriétaire ; l'instruction peut donc être refusée.",
+          "metric_view_delivery_base_unreadable": "La définition actuelle n'a pas pu être lue ; rien n'a été appliqué."
         }
       }
     }

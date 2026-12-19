@@ -329,6 +329,7 @@
           "cancelled": "Annullata"
         },
         "deliveryModes": {
+          "direct": "eseguita sullo SQL warehouse",
           "indirect": "file in Git",
           "manual": "notifica ai proprietari"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "Proponi una modifica della definizione",
-          "description": "Modifica la definizione YAML della metric view. La modifica viene revisionata e approvata prima di essere consegnata; Ontos non la applica in Unity Catalog.",
+          "description": "Modifica la definizione YAML della metric view. La modifica viene rivista e approvata prima della consegna; Ontos la applica a Unity Catalog solo quando la consegna diretta è attiva.",
           "definition": "Definizione YAML",
           "justification": "Motivazione",
           "justificationPlaceholder": "Perché serve questa modifica?",
@@ -377,7 +378,12 @@
           "metric_view_delivery_no_recipient": "Non è stato possibile notificare nessuno per eseguire l’istruzione.",
           "metric_view_delivery_failed": "Impossibile consegnare la modifica.",
           "metric_view_linked_field_removed": "Il campo {{field}} ha collegamenti a concetti ({{links}}) e viene rimosso.",
-          "metric_view_source_not_checked": "Non è stato possibile verificare filtri di riga, maschere di colonna e policy ABAC della source {{source}}."
+          "metric_view_source_not_checked": "Non è stato possibile verificare filtri di riga, maschere di colonna e policy ABAC della source {{source}}.",
+          "metric_view_delivery_direct_unavailable": "La consegna diretta non è disponibile.",
+          "metric_view_delivery_no_warehouse": "Nessuno SQL warehouse è configurato per la consegna diretta.",
+          "metric_view_delivery_statement_failed": "Non è stato possibile eseguire l'istruzione sullo SQL warehouse.",
+          "metric_view_direct_not_owner": "La consegna diretta viene eseguita come l'app, che non è proprietaria di questa metric view ({{owner}}) e non fa parte del gruppo proprietario, quindi l'istruzione potrebbe essere rifiutata.",
+          "metric_view_delivery_base_unreadable": "Non è stato possibile leggere la definizione attuale, quindi non è stato applicato nulla."
         }
       }
     }

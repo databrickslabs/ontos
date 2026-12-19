@@ -430,11 +430,17 @@ def _insert_role(conn, role_id, name, fp):
         {'id': role_id, 'name': name, 'fp': json.dumps(fp), 'admin': name == 'Admin'})
 
 
+# The top of development's own chain. The head merges in other chains (ARF's, ap1), whose
+# migrations create tables this fixture already built from today's models; o5 is tested on
+# its own chain, as a development install runs it.
+_DEV_CHAIN_HEAD = 'o6_compliance_value_is_default'
+
+
 def _upgrade_to_head(engine, schema, config, script):
     def steps(rev, _context):
-        return script._upgrade_revs('head', rev)
+        return script._upgrade_revs(_DEV_CHAIN_HEAD, rev)
 
-    with engine.connect() as conn, EnvironmentContext(config, script, fn=steps, destination_rev='head'):
+    with engine.connect() as conn, EnvironmentContext(config, script, fn=steps, destination_rev=_DEV_CHAIN_HEAD):
         context.configure(connection=conn, transactional_ddl=False, transaction_per_migration=False,
                           version_table_schema=schema)
         context.run_migrations()
@@ -457,7 +463,7 @@ def test_upgrade_from_developments_head_grants_the_seeded_roles(dev_db):
     _upgrade_to_head(engine, schema, config, script)
 
     with engine.connect() as conn:
-        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalars().all() == [script.get_current_head()]
+        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalars().all() == [_DEV_CHAIN_HEAD]
         stored = {i: json.loads(fp) for i, fp in conn.execute(text('SELECT id, feature_permissions FROM app_roles'))}
     for role in rows:
         assert stored[role] == {**rows[role], _FEATURE: EXPECTED_GRANTS[role]}

@@ -214,6 +214,9 @@
         "notify-approved": "Uw wijziging van de metric view '{{entity_name}}' is goedgekeurd en wordt geleverd.",
         "notify-rejected": "Uw wijziging van de metric view '{{entity_name}}' is afgewezen."
       },
+      "authority-relation-review-request": {
+        "notify-reviewer": "Je bent gevraagd de Authority Relation '{{entity_name}}' te beoordelen. Rond je Asset Review af om te bevestigen dat ze de werkelijkheid weergeeft."
+      },
       "metadata-generation-review": {
         "notify-requester": "Uw gegenereerde beschrijvingen zijn ter beoordeling ingediend.",
         "notify-approved": "De beoordelaar heeft uw gegenereerde beschrijvingen goedgekeurd.",

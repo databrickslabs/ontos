@@ -29,6 +29,7 @@ export type EntityVersionRow = {
   versionFamilyId?: string
   parentContractId?: string
   parentProductId?: string
+  parentRelationId?: string
   baseName?: string
   changeSummary?: string
   draftOwnerId?: string
@@ -37,7 +38,7 @@ export type EntityVersionRow = {
   updatedAt?: string
 }
 
-export type EntityKind = 'contract' | 'product' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target'
+export type EntityKind = 'contract' | 'product' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target' | 'authority_relation' | 'authority_policy'
 
 type VersionSelectorProps = {
   entityKind: EntityKind
@@ -64,6 +65,8 @@ function endpointFor(kind: EntityKind, id: string): string {
   if (kind === 'access_audience') return `/api/access-policies/audiences/${id}/versions`
   if (kind === 'access_asset_collection') return `/api/access-policies/asset-collections/${id}/versions`
   if (kind === 'access_target') return `/api/access-policies/targets/${id}/versions`
+  if (kind === 'authority_relation') return `/api/authority/relations/${id}/versions`
+  if (kind === 'authority_policy') return `/api/authority/policies/${id}/versions`
   return `/api/data-contracts/${id}/versions`
 }
 

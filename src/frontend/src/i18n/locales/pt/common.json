@@ -779,6 +779,7 @@
       "admin": "Acesso de administrador",
       "readWrite": "Acesso de leitura/gravação",
       "readOnly": "Acesso somente leitura",
+      "use": "Acesso de uso",
       "none": "Sem acesso",
       "unknown": "Acesso desconhecido"
     }

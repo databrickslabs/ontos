@@ -1,7 +1,7 @@
 """Move asset tags onto the shared tag store and drop assets.tags
 
 Revision ID: s4_asset_tags_shared_store
-Revises: v111_merge_t2_outbox
+Revises: o6_compliance_value_is_default
 Create Date: 2026-11-12
 
 #1422: assets kept their tags in ``assets.tags``, a JSON list of plain strings
@@ -44,7 +44,7 @@ logger = logging.getLogger('alembic.runtime.migration')
 
 
 revision: str = 's4_asset_tags_shared_store'
-down_revision: Union[str, None] = 'v111_merge_t2_outbox'
+down_revision: Union[str, None] = 'o6_compliance_value_is_default'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

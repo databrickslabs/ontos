@@ -75,13 +75,9 @@
     "name": "セキュリティ機能",
     "description": "差分プライバシーなどの高度なセキュリティを有効化します。"
   },
-  "entitlements": {
-    "name": "エンタイトルメント",
-    "description": "ペルソナとグループを通じてアクセス権限を管理します。"
-  },
-  "entitlements-sync": {
-    "name": "エンタイトルメント同期",
-    "description": "エンタイトルメントを外部システムと同期します。"
+  "access-policies": {
+    "name": "アクセスポリシー",
+    "description": "誰がどのデータに対して何をできるかを、W3C ODRL ポリシー、オーディエンス、アセットコレクションとして定義します。"
   },
   "search": {
     "name": "検索",
@@ -98,5 +94,9 @@
   "about": {
     "name": "概要",
     "description": "アプリケーションと機能に関する情報。"
+  },
+  "metadata-generation": {
+    "name": "メタデータ生成",
+    "description": "dbxmetagen で Unity Catalog の説明を生成、レビュー、適用します。"
   }
 }

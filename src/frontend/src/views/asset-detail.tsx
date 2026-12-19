@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, AlertCircle, Pencil, Trash2,
@@ -25,6 +25,7 @@ import DomainBadgeList from '@/components/ui/domain-badge-list';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AssetRead } from '@/types/asset';
 import { EntityTypeDefinition } from '@/types/ontology-schema';
+import EntityLifecycleStatus from '@/components/lifecycle/entity-lifecycle-status';
 import { AssetFormDialog } from '@/components/common/asset-form-dialog';
 import { BusinessLineageGraph } from '@/components/common/business-lineage-graph';
 import { ImpactAnalysisPanel } from '@/components/common/impact-analysis-panel';
@@ -41,21 +42,16 @@ import { RatingPanel } from '@/components/ratings';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import EntityTagsPanel from '@/components/metadata/entity-tags-panel';
 import EntityQualityPanel from '@/components/quality/entity-quality-panel';
+import { SectionGate } from '@/components/common/section-gate';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
 import AssetMetricViewCard, { mayBeMetricView } from '@/components/assets/asset-metric-view-card';
 import type { EntitySemanticLink } from '@/types/semantic-link';
+import { useEntitySemanticLinks } from '@/hooks/use-entity-semantic-links';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
-
-const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'destructive'> = {
-  draft: 'outline',
-  active: 'default',
-  deprecated: 'secondary',
-  archived: 'destructive',
-};
 
 function PropertyValue({ value }: { value: any }) {
   const { t } = useTranslation(['assets', 'common']);
@@ -120,7 +116,12 @@ export default function AssetDetailView() {
   const [ontologyIri, setOntologyIri] = useState<string | null>(null);
   const [isLineageEditorOpen, setIsLineageEditorOpen] = useState(false);
   const [relViewMode, setRelViewMode] = useState<'table' | 'graph'>('table');
-  const [semanticLinks, setSemanticLinks] = useState<EntitySemanticLink[]>([]);
+  // Linked concepts: read only with semantic-models Read-only, edited with Read/Write
+  const {
+    links: semanticLinks, canWrite: canEditSemanticLinks, reload: reloadSemanticLinks,
+  } = useEntitySemanticLinks('asset', assetId);
+  // The asset last read, so fetchAsset knows a refresh from the first read
+  const assetReadFor = useRef<string | null>(null);
   const [iriDialogOpen, setIriDialogOpen] = useState(false);
   const [isDescriptionResetOpen, setIsDescriptionResetOpen] = useState(false);
 
@@ -134,13 +135,14 @@ export default function AssetDetailView() {
   const featureId = 'assets';
   const canWrite = !permissionsLoading && hasPermission(featureId, FeatureAccessLevel.READ_WRITE);
   const canAdmin = !permissionsLoading && hasPermission(featureId, FeatureAccessLevel.ADMIN);
-  const canEditSemanticLinks = !permissionsLoading && hasPermission('semantic-models', FeatureAccessLevel.READ_WRITE);
+  // The description history needs assets Read-only (GET .../description/history)
+  const canReadAssets = !permissionsLoading && hasPermission(featureId, FeatureAccessLevel.READ_ONLY);
 
   const entityType = asset?.asset_type_name || 'Asset';
 
   const ontologyTypeName = useMemo(() => {
     const typeMap: Record<string, string> = {
-      'Business Term': 'BusinessTerm',
+      'Legacy Business Term': 'LegacyBusinessTerm',
       'Logical Entity': 'LogicalEntity',
       'Logical Attribute': 'LogicalAttribute',
       'Delivery Channel': 'DeliveryChannel',
@@ -155,7 +157,7 @@ export default function AssetDetailView() {
 
   const showLineageTab = true;
 
-  const isBusinessTerm = ontologyTypeName === 'BusinessTerm';
+  const isBusinessTerm = ontologyTypeName === 'LegacyBusinessTerm';
   const isPolicy = ontologyTypeName === 'Policy';
   // Maturity levels apply to table and view assets (MATURITY_ASSET_TYPES in the backend)
   const hasMaturity = entityType === 'Table' || entityType === 'View';
@@ -173,13 +175,15 @@ export default function AssetDetailView() {
       setError(null);
     }
     try {
-      const [assetRes, linksRes] = await Promise.all([
+      // The hook reads the links when the asset opens; a refresh reads them again
+      const refresh = assetReadFor.current === assetId;
+      const [assetRes] = await Promise.all([
         apiGet<AssetRead>(`/api/assets/${assetId}`),
-        apiGet<EntitySemanticLink[]>(`/api/semantic-links/entity/asset/${assetId}`),
+        refresh ? reloadSemanticLinks() : Promise.resolve(),
       ]);
       if (assetRes.error) throw new Error(assetRes.error);
+      assetReadFor.current = assetId;
       setAsset(assetRes.data ?? null);
-      setSemanticLinks(Array.isArray(linksRes.data) ? linksRes.data : []);
     } catch (err: any) {
       if (background) {
         console.error('Could not refresh the asset', assetId, err);
@@ -189,7 +193,7 @@ export default function AssetDetailView() {
     } finally {
       if (!background) setLoading(false);
     }
-  }, [assetId, apiGet]);
+  }, [assetId, apiGet, reloadSemanticLinks]);
 
   useEffect(() => {
     fetchAsset();
@@ -204,28 +208,26 @@ export default function AssetDetailView() {
         iri,
       });
       if (res.error) throw new Error(res.error);
-      // Optimistically refresh just the links rather than re-loading the whole asset
-      const refreshed = await apiGet<EntitySemanticLink[]>(`/api/semantic-links/entity/asset/${assetId}`);
-      setSemanticLinks(Array.isArray(refreshed.data) ? refreshed.data : []);
+      // Refresh just the links rather than re-loading the whole asset
+      await reloadSemanticLinks();
       setIriDialogOpen(false);
       toast({ title: t('common:toast.linked'), description: t('assets:detail.conceptLinked') });
     } catch (e: any) {
       toast({ title: t('common:states.error'), description: e?.message || t('assets:detail.linkConceptError'), variant: 'destructive' });
     }
-  }, [assetId, apiPost, apiGet, toast]);
+  }, [assetId, apiPost, reloadSemanticLinks, toast]);
 
   const removeSemanticLink = useCallback(async (linkId: string) => {
     if (!assetId) return;
     try {
       const res = await apiDelete(`/api/semantic-links/${linkId}`);
       if (res.error) throw new Error(res.error);
-      const refreshed = await apiGet<EntitySemanticLink[]>(`/api/semantic-links/entity/asset/${assetId}`);
-      setSemanticLinks(Array.isArray(refreshed.data) ? refreshed.data : []);
+      await reloadSemanticLinks();
       toast({ title: t('assets:detail.removed'), description: t('assets:detail.conceptLinkRemoved') });
     } catch (e: any) {
       toast({ title: t('common:states.error'), description: e?.message || t('assets:detail.removeLinkError'), variant: 'destructive' });
     }
-  }, [assetId, apiDelete, apiGet, toast]);
+  }, [assetId, apiDelete, reloadSemanticLinks, toast]);
 
   useEffect(() => {
     if (asset) {
@@ -319,9 +321,14 @@ export default function AssetDetailView() {
       <div>
         <div className="flex items-center gap-3">
           <h1 className="text-2xl font-bold">{asset.name}</h1>
-          <Badge variant={STATUS_VARIANT[asset.status] ?? 'outline'}>
-            {asset.status}
-          </Badge>
+          {/* Status from the stage data, its lifecycle group and "Change lifecycle" */}
+          <EntityLifecycleStatus
+            entityType="asset"
+            entityId={asset.id}
+            status={asset.status}
+            refreshKey={`${asset.status}|${asset.lifecycle_stage_group_id ?? ''}`}
+            onChanged={() => { fetchAsset(); }}
+          />
         </div>
         <div className="flex items-center gap-2 mt-1 text-sm text-muted-foreground">
           <Badge variant="outline" className="text-xs">{entityType}</Badge>
@@ -441,7 +448,7 @@ export default function AssetDetailView() {
               {(semanticLinks.length > 0 || canEditSemanticLinks) && (
                 <>
                   <Separator className="my-4" />
-                  <div>
+                  <div data-testid="asset-linked-concepts">
                     <Label className="text-xs text-muted-foreground mb-2 block">{t('assets:detail.linkedConcepts')}</Label>
                     <LinkedConceptChips
                       links={semanticLinks}
@@ -464,7 +471,7 @@ export default function AssetDetailView() {
           )}
 
           {/* Who changed the description of a table, view or column, and restore a version */}
-          {hasDescriptionHistory(entityType) && (
+          {hasDescriptionHistory(entityType) && canReadAssets && (
             <DescriptionHistoryPanel
               assetId={asset.id}
               currentDescription={asset.description}
@@ -642,8 +649,12 @@ export default function AssetDetailView() {
       {/* Asset tag writes need assets write access too (tags_routes), so the editor follows canWrite */}
       <EntityTagsPanel entityId={assetId!} entityType="asset" canEdit={canWrite} onSaved={() => fetchAsset(true)} />
 
-      {/* Metadata Panel */}
-      <EntityMetadataPanel entityId={assetId!} entityType="asset" />
+      {/* Quality Panel (hidden when empty for users who can't add measurements) */}
+      <SectionGate section="quality" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>
+        {(onContentState) => (
+          <EntityQualityPanel entityId={assetId!} entityType="asset" onContentState={onContentState} />
+        )}
+      </SectionGate>
 
       {/* Ratings Panel */}
       <RatingPanel
@@ -654,8 +665,12 @@ export default function AssetDetailView() {
         allowSubmit
       />
 
-      {/* Quality Panel */}
-      <EntityQualityPanel entityId={assetId!} entityType="asset" />
+      {/* Metadata Panel (always last; hidden when empty for users who can't add metadata) */}
+      <SectionGate section="metadata" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>
+        {(onContentState) => (
+          <EntityMetadataPanel entityId={assetId!} entityType="asset" onContentState={onContentState} />
+        )}
+      </SectionGate>
 
       {/* Edit dialog */}
       {asset && (

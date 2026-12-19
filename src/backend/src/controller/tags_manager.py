@@ -156,7 +156,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         
         return result
 
-    def delete_namespace(self, db: Session, *, namespace_id: UUID, user_email: Optional[str] = None) -> bool:
+    def delete_namespace(
+        self, db: Session, *, namespace_id: UUID, user_email: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
+    ) -> bool:
         # Ensure it's not the default namespace
         db_namespace = self._namespace_repo.get(db, id=namespace_id)
         if db_namespace and db_namespace.name == DEFAULT_NAMESPACE_NAME:
@@ -192,6 +195,8 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id.in_(tag_ids)).delete(
                 synchronize_session=False,
             )
+        # Its Git file name, read while the namespace is there
+        delivery_snapshot = self._delivery_snapshot(db_namespace) if db_namespace else None
         deleted_count = self._namespace_repo.remove(db, id=namespace_id)
         if deleted_count:
             # One TAG_REMOVE per entity and tag, as a tag delete logs them, in this transaction
@@ -205,6 +210,13 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                         + (f" by {user_email}" if user_email else "")
                         + " (namespace deleted)",
                     },
+                )
+            if delivery_snapshot:
+                # The file goes once the delete is committed
+                from src.controller.delivery_service import DeliveryChangeType
+                self._queue_delivery(
+                    entity=delivery_snapshot, change_type=DeliveryChangeType.TAG_DELETE, db=db,
+                    user=user_email, background_tasks=background_tasks,
                 )
             db.commit()
             self._refresh_asset_search(db, carrying_assets)
@@ -601,7 +613,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         return self._namespace_repo.get_or_create_default_namespace(db, user_email=user_email)
 
     # --- Tag Methods ---
-    def create_tag(self, db: Session, *, tag_in: TagCreate, user_email: Optional[str]) -> Tag:
+    def create_tag(
+        self, db: Session, *, tag_in: TagCreate, user_email: Optional[str],
+        background_tasks: Optional[Any] = None,
+    ) -> Tag:
         namespace_id_to_use: Optional[UUID] = tag_in.namespace_id
         
         if not namespace_id_to_use:
@@ -634,6 +649,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         db_tag = self._tag_repo.create_with_namespace(db, obj_in=tag_in, namespace_id=namespace_id_to_use, user_email=user_email)
         db.commit()
+        self._deliver_namespace_of_tag(db, namespace_id_to_use, user_email, background_tasks)
         db.refresh(db_tag)
         # Eager load namespace for the response model
         db.refresh(db_tag, attribute_names=['namespace'])
@@ -666,7 +682,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         )
         return [Tag.from_orm(tag) for tag in db_tags]
 
-    def update_tag(self, db: Session, *, tag_id: UUID, tag_in: TagUpdate, user_email: Optional[str]) -> Optional[Tag]:
+    def update_tag(
+        self, db: Session, *, tag_id: UUID, tag_in: TagUpdate, user_email: Optional[str],
+        background_tasks: Optional[Any] = None,
+    ) -> Optional[Tag]:
         db_tag = self._tag_repo.get(db, id=tag_id)
         if not db_tag:
             return None
@@ -694,13 +713,17 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         updated_db_tag = self._tag_repo.update(db, db_obj=db_tag, obj_in=tag_in, user_email=user_email)
         db.commit()
+        self._deliver_namespace_of_tag(db, updated_db_tag.namespace_id, user_email, background_tasks)
         db.refresh(updated_db_tag)
         db.refresh(updated_db_tag, attribute_names=['namespace']) # Ensure namespace is loaded for FQN
         self._update_search_index(updated_db_tag)
         self._refresh_asset_search(db, carrying_assets)
         return Tag.from_orm(updated_db_tag)
 
-    def delete_tag(self, db: Session, *, tag_id: UUID, user_email: Optional[str] = None) -> bool:
+    def delete_tag(
+        self, db: Session, *, tag_id: UUID, user_email: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
+    ) -> bool:
         # Check if tag is a parent to any other tags
         children_count = db.query(func.count(TagDb.id)).filter(TagDb.parent_id == tag_id).scalar()
         if children_count > 0:
@@ -723,6 +746,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             synchronize_session=False,
         )
 
+        namespace_id = db.query(TagDb.namespace_id).filter(TagDb.id == tag_id).scalar()
         deleted_count = self._tag_repo.remove(db, id=tag_id)
         if deleted_count:
             self._notify_index_remove(f"tag::{tag_id}")
@@ -742,6 +766,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             db.commit()
             self._refresh_asset_search(db, carrying_assets)
             self._refresh_tagged_search_entries(db, affected)
+            self._deliver_namespace_of_tag(db, namespace_id, user_email, background_tasks)
             return True
         return False
 
@@ -786,6 +811,26 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                             reindex_contract_in_search_index(row, db)
             except Exception as e:
                 logger.warning(f"Search entry of {entity_type} {entity_id} not refreshed after tag delete: {e}")
+
+    def _deliver_namespace_of_tag(
+        self, db: Session, namespace_id: Optional[UUID], user_email: Optional[str],
+        background_tasks: Optional[Any] = None,
+    ) -> None:
+        """A tag changed: its namespace's file, which lists the tags, is delivered again.
+
+        Called after the commit. With ``background_tasks`` (the routes) the delivery
+        runs after the response, off the event loop: a Git write can wait for the
+        working-copy lock during a push. Without them it runs inline.
+        """
+        if namespace_id is None:
+            return
+        from src.controller.delivery_service import DeliveryChangeType
+        db_namespace = self._namespace_repo.get(db, id=namespace_id)
+        if db_namespace is not None:
+            self._queue_delivery(
+                entity=db_namespace, change_type=DeliveryChangeType.TAG_UPDATE, user=user_email,
+                background_tasks=background_tasks,
+            )
 
     # --- Namespace Permission Methods ---
     def add_permission_to_namespace(self, db: Session, *, namespace_id: UUID, perm_in: TagNamespacePermissionCreate, user_email: Optional[str]) -> TagNamespacePermission:

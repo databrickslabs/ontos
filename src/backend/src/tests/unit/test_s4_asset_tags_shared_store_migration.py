@@ -54,7 +54,7 @@ def _assigned(conn, entity_id):
 
 
 def test_upgrade_moves_entries_onto_associations_and_drops_the_column(tmp_path, migration):
-    assert migration.down_revision == 'v111_merge_t2_outbox'
+    assert migration.down_revision == 'o6_compliance_value_is_default'
     engine = create_engine(f"sqlite:///{tmp_path / 'u3.db'}")
     with engine.begin() as conn:
         _create_schema(conn)

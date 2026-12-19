@@ -28,9 +28,7 @@
     "searchGraph": "Graph durchsuchen",
     "assetTypes": "Asset-Typen",
     "tags": "Tags",
-    "entitlements": "Berechtigungen",
     "securityFeatures": "Sicherheitsfunktionen",
-    "entitlementsSync": "Berechtigungssynchronisierung",
     "general": "Allgemein",
     "uiCustomization": "UI-Anpassung",
     "connectors": "Konnektoren",
@@ -113,7 +111,9 @@
     "schemaImporter": "Schema-Importer",
     "dataProductTypes": "Datenprodukttypen",
     "certificationLevels": "Zertifizierungsstufen",
-    "maturityLevels": "Reifegradstufen"
+    "maturityLevels": "Reifegradstufen",
+    "complianceTemplates": "Compliance-Vorlagen",
+    "notificationRecipients": "Benachrichtigungsempfänger"
   },
   "accessDenied": {
     "title": "Zugriff verweigert",
@@ -255,6 +255,8 @@
       "newFile": "Neue Datei",
       "noChanges": "Keine ausstehenden Änderungen",
       "noDiff": "Kein Diff verfügbar",
+      "orphaned": "Verwaist",
+      "orphanedHint": "Zu dieser Datei gibt es keinen Datensatz mehr: Alles synchronisieren hat sie gelöscht",
       "title": "Ausstehende Änderungen"
     },
     "errorTitle": "Fehler",
@@ -264,6 +266,10 @@
       "cloneSuccess": "Repository erfolgreich geklont",
       "pullError": "Änderungen konnten nicht abgerufen werden",
       "pullSuccess": "Repository aktualisiert",
+      "syncSuccess": "Synchronisierung abgeschlossen",
+      "syncPartial": "Synchronisierung mit Fehlern abgeschlossen",
+      "syncSummary": "{{written}} geschrieben, {{unchanged}} unverändert, {{deleted}} verwaiste gelöscht, {{errors}} fehlgeschlagen",
+      "syncError": "Synchronisierung fehlgeschlagen",
       "pushError": "Änderungen konnten nicht übertragen werden",
       "pushSuccess": "Änderungen erfolgreich übertragen",
       "saveError": "Git-Einstellungen konnten nicht gespeichert werden",
@@ -272,6 +278,18 @@
     },
     "pendingChanges": "Ausstehende Änderungen",
     "pullButton": "Pull",
+    "syncAllButton": "Alles synchronisieren",
+    "syncAllHint": "Alle Governance-Datensätze in die Arbeitskopie schreiben und verwaiste Dateien löschen",
+    "syncItems": {
+      "git_sync_read_failed": "Die {{entity_type}}-Datensätze konnten nicht gelesen werden; ihre Dateien in {{file}}/ bleiben unverändert.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} konnte nicht in YAML umgewandelt werden; die Datei in {{file}}/ bleibt unverändert.",
+      "delivery_git_filename_taken": "{{file}} ist durch einen anderen Datensatz oder eine Datei belegt, die die App nicht geschrieben hat; {{entity_type}} {{entity_id}} wurde nicht geschrieben.",
+      "delivery_git_write_failed": "{{file}} konnte nicht geschrieben werden ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Die verwaiste Datei {{file}} konnte nicht gelöscht werden.",
+      "git_sync_unknown_files_left": "{{count}} Datei(en) ohne Datensatz wurden nicht von der App geschrieben und bleiben unverändert: {{files}}",
+      "git_sync_no_records_files_kept": "Es wurden keine {{entity_type}}-Datensätze gefunden; ihre Dateien bleiben unverändert.",
+      "more": "…und {{count}} weitere"
+    },
     "pushButton": "Push",
     "repoStatus": "Repository-Status",
     "saveButton": "Einstellungen speichern",
@@ -289,7 +307,14 @@
     "volumeSyncWarningTitle": "Export nicht in das Volume geschrieben",
     "errors": {
       "git_volume_invalid": "Die Volume-Einstellung „{{value}}“ bezeichnet kein Unity-Catalog-Volume. Verwenden Sie /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> oder einen Volume-Namen mit Katalog und Schema aus den allgemeinen Einstellungen.",
-      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} konnte nicht in das Volume geschrieben werden. Die Änderung ist im Repository und wird wie gewohnt gepusht; prüfen Sie, ob die App in das Volume schreiben darf (WRITE VOLUME).",
+      "git_sync_in_progress": "Eine Synchronisierung läuft bereits. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es erneut.",
+      "git_sync_unavailable": "Klonen Sie das Git-Repository vor dem Synchronisieren.",
+      "git_push_conflict": "Der Remote-Branch {{branch}} enthält Änderungen, die mit den lokalen Änderungen an {{files}} in Konflikt stehen. Es wurde nichts gepusht, die Änderungen sind weiterhin ausstehend. Lösen Sie den Konflikt im Remote-Repository und pushen Sie erneut.",
+      "git_push_rejected": "Das Remote-Repository hat den Push nach {{branch}} abgelehnt. Die Änderungen sind weiterhin ausstehend; prüfen Sie, ob der Branch Pushes der App annimmt.",
+      "git_leftover_rebase_conflict": "Änderungen, die während eines unterbrochenen Rebase in die Arbeitskopie geschrieben wurden, stehen in {{files}} im Konflikt mit {{branch}}. Es wurde nichts gepusht; die Änderungen bleiben in der Arbeitskopie und im Stash-Commit {{snapshot}} erhalten. Lösen Sie den Konflikt in der Arbeitskopie und pushen Sie dann erneut.",
+      "git_clone_leftover_rebase_kept": "Eine Änderung aus einem unterbrochenen Rebase ist in der Git-Arbeitskopie unter {{ref}} aufbewahrt. Lösen Sie sie zuerst im Repository auf (und pushen Sie dann) oder verwerfen Sie sie: Ein neuer Klon würde sie löschen.",
+      "git_sync_failed": "Alles synchronisieren ist fehlgeschlagen. Es wurde nichts committet; prüfen Sie die App-Logs und versuchen Sie es erneut."
     },
     "removeTokenButton": "Gespeichertes Token entfernen"
   },
@@ -958,7 +983,23 @@
     "saveSuccess": "Workflow-Konfiguration erfolgreich gespeichert",
     "selectOption": "Option auswählen",
     "noParameters": "Keine konfigurierbaren Parameter für diesen Workflow.",
-    "saveButton": "Konfiguration speichern"
+    "saveButton": "Konfiguration speichern",
+    "noTeam": "Kein Team",
+    "teamsUnavailable": "Teams konnten nicht geladen werden",
+    "unknownTeam": "Unbekanntes Team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Das Team {{teamId}} existiert nicht. Wählen Sie ein vorhandenes Team oder kein Team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Gespeichert, aber der installierte Job konnte nicht aktualisiert werden und übergibt {{arguments}} daher noch nicht. Installieren Sie den Job neu."
+    },
+    "errorCodes": {
+      "jobs_config_stale": "Jemand anderes hat diese Konfiguration gespeichert, nachdem Sie sie geöffnet haben. Ihre Änderungen wurden daher nicht gespeichert. Schließen Sie den Dialog und öffnen Sie ihn erneut, um die aktuelle Version zu laden, und nehmen Sie Ihre Änderungen dann erneut vor.",
+      "jobs_config_push_failed": "Der installierte Job konnte nicht mit dieser Konfiguration aktualisiert werden, daher wurde das Speichern rückgängig gemacht. Versuchen Sie es erneut.",
+      "jobs_schedule_cron_invalid": "Der Zeitplan ist kein gültiger Quartz-Cron-Ausdruck. Verwenden Sie 6 oder 7 Felder, zum Beispiel \"0 30 2 * * ?\". Es wurde nichts gespeichert.",
+      "jobs_schedule_cron_too_frequent": "Der Zeitplan läuft häufiger als einmal pro Stunde. Das Mindestintervall beträgt 1 Stunde. Es wurde nichts gespeichert.",
+      "jobs_run_as_unavailable": "Der installierte Job konnte nicht aktualisiert werden, weil der Service Principal der App nicht konfiguriert ist (DATABRICKS_CLIENT_ID). Das Speichern wurde rückgängig gemacht."
+    }
   },
   "tags": {
     "enable": "Aktivieren",
@@ -1230,6 +1271,13 @@
       "dataAssetReview": "Asset-Überprüfungen",
       "tag": "Tags",
       "dataDomain": "Datendomänen"
+    },
+    "engine": {
+      "title": "Suchmaschine",
+      "backend": "Backend (angefordert / aktiv)",
+      "engine": "Engine (angefordert / aktiv)",
+      "reason": "Grund für den Fallback",
+      "lastProbe": "Letzte Prüfung"
     }
   },
   "ontologyLibrary": {
@@ -1669,6 +1717,140 @@
       "saveError": "Speichern fehlgeschlagen",
       "clearTitleError": "Titel konnte nicht gelöscht werden",
       "clearError": "Löschen fehlgeschlagen"
+    },
+    "system": {
+      "title": "Systemontologien",
+      "description": "Ontologien, die mit Ontos ausgeliefert werden. Schalten Sie eine aus, um ihre Konzepte aus dem Konzept-Browser, der Suche und dem Term-Mapping herauszunehmen.",
+      "required": "Erforderlich",
+      "requiredTooltip": "Ontos benötigt diese Ontologie (die Asset-Typen sind darin definiert), daher kann sie nicht ausgeschaltet werden.",
+      "toggleLabel": "{{name}} aktivieren"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (Gruppe)",
+    "description": "Benannte Empfänger für die NOTIFY-Aktion von Compliance-Richtlinien. Eine Richtlinie nennt sie als recipient:'Name'. Nur Mitglieder der erlaubten Rollen können einen Empfänger in ihren Richtlinien verwenden; Admins können das immer.",
+    "add": "Empfänger hinzufügen",
+    "edit": "Empfänger bearbeiten",
+    "delete": "Löschen",
+    "deleteConfirm": "Empfänger '{{name}}' löschen? Richtlinien, die ihn nennen, schlagen bei ihrer NOTIFY-Aktion fehl.",
+    "dialogDescription": "Benutzer, Gruppen und Rollen, die die Benachrichtigung erhalten, und die Rollen, die diesen Empfänger in ihren Richtlinien nennen dürfen.",
+    "empty": "Noch keine Empfänger.",
+    "noAllowedRoles": "Nur Admins",
+    "saved": "Empfänger gespeichert",
+    "deleted": "Empfänger gelöscht",
+    "saveFailed": "Empfänger konnte nicht gespeichert werden",
+    "columns": {
+      "name": "Name",
+      "targets": "Benachrichtigt",
+      "allowedRoles": "Verwendbar für",
+      "status": "Status"
+    },
+    "status": {
+      "active": "Aktiv",
+      "disabled": "Deaktiviert"
+    },
+    "fields": {
+      "name": "Name",
+      "nameHint": "Wird in Regeln als recipient:'Name' verwendet. Keine Kommas oder Anführungszeichen.",
+      "namePlaceholder": "z. B. Data Stewards",
+      "description": "Beschreibung",
+      "principals": "Benutzer und Gruppen",
+      "principalsPlaceholder": "Benutzer oder Gruppen hinzufügen",
+      "roleTargets": "Anzuweisende App-Rollen",
+      "allowedRoles": "Rollen, die ihn verwenden dürfen",
+      "allowedRolesHint": "Mitglieder dieser Rollen dürfen diesen Empfänger in ihren Compliance-Richtlinien nennen. Admins dürfen das immer.",
+      "active": "Aktiv",
+      "activeHint": "Ein deaktivierter Empfänger lässt die NOTIFY-Aktionen, die ihn nennen, mit einer Begründung fehlschlagen."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Ein Empfänger mit diesem Namen existiert bereits",
+      "notification_recipient_name_invalid": "Der Name darf nicht leer sein und keine Kommas, Anführungszeichen oder Steuerzeichen enthalten",
+      "notification_recipient_target_invalid": "'{{target}}' kann kein Ziel sein: Ziele sind E-Mails, Gruppen, Rollen oder die Besitzer der Entität",
+      "notification_recipient_role_unknown": "App-Rolle '{{role}}' existiert nicht",
+      "notification_recipient_in_use": "'{{recipient}}' wird von Compliance-Richtlinien genannt ({{policyNames}}), daher kann er nicht gelöscht werden. Ändern Sie zuerst diese Richtlinien.",
+      "notification_recipient_rename_failed": "Die Richtlinie '{{policy}}' nennt diesen Empfänger, kann aber nicht auf den neuen Namen umgestellt werden. Korrigieren oder ändern Sie zuerst diese Richtlinie."
+    }
+  },
+  "complianceTemplates": {
+    "title": "Compliance-Vorlagen",
+    "intro": "Definiere typisierte, gruppierte Governance-Felder, die an einen Entitätstyp gebunden sind. Pro Entitätstyp kann genau eine Vorlage aktiv sein.",
+    "addTemplate": "Vorlage hinzufügen",
+    "columns": {
+      "name": "Name",
+      "entityType": "Entitätstyp",
+      "fields": "Felder",
+      "status": "Status",
+      "actions": "Aktionen"
+    },
+    "entityTypes": {
+      "data_product": "Datenprodukte"
+    },
+    "status": {
+      "active": "Aktiv",
+      "inactive": "Inaktiv"
+    },
+    "actions": {
+      "edit": "Bearbeiten",
+      "activate": "Aktivieren",
+      "deactivate": "Deaktivieren"
+    },
+    "emptyState": "Keine Compliance-Vorlagen konfiguriert. Klicke auf „Vorlage hinzufügen“, um eine anzulegen.",
+    "dialog": {
+      "editTitle": "Compliance-Vorlage bearbeiten",
+      "createTitle": "Compliance-Vorlage hinzufügen",
+      "editDescription": "Bearbeite Felder, Standardwerte, Hinweise und Pflichtkennzeichen. Das Ändern des Typs eines Feldes oder das Entfernen eines Felds bzw. Enum-Werts ist blockiert, wenn Produkte bereits gespeicherte Werte haben.",
+      "createDescription": "Lege eine Vorlage an und füge optional Felder hinzu. Aktiviere sie, damit sie für den verknüpften Entitätstyp verfügbar ist.",
+      "name": "Name",
+      "namePlaceholder": "z. B. Nutzungsbedingungen",
+      "description": "Beschreibung",
+      "descriptionPlaceholder": "Was diese Vorlage erfasst …",
+      "entityType": "Entitätstyp",
+      "fields": "Felder",
+      "addField": "Feld hinzufügen",
+      "noFields": "Noch keine Felder. Klicke auf „Feld hinzufügen“, um eines zu definieren.",
+      "fieldLabelPlaceholder": "Feldbezeichnung",
+      "groupPlaceholder": "Gruppe (optional)",
+      "optionsPlaceholder": "Optionen (durch Kommas getrennt)",
+      "hintPlaceholder": "Hinweistext (optional)",
+      "defaultPlaceholder": "Standardwert (optional)",
+      "referencePlaceholder": "Referenz-ID (automatisch)",
+      "mandatory": "Pflichtfeld",
+      "mandatoryWithDefault": "Dieses Feld ist ein Pflichtfeld, hat aber einen Standardwert. Der Standardwert erfüllt die Anforderung, sodass Verantwortliche ohne Änderung veröffentlichen können.",
+      "cancel": "Abbrechen",
+      "saveChanges": "Änderungen speichern",
+      "create": "Erstellen"
+    },
+    "valueTypes": {
+      "string": "Text",
+      "numeric": "Zahl",
+      "boolean": "Ja/Nein",
+      "date": "Datum",
+      "enum": "Einzelauswahl",
+      "multi_enum": "Mehrfachauswahl",
+      "range": "Bereich (untere–obere Grenze)"
+    },
+    "deleteDialog": {
+      "title": "Compliance-Vorlage löschen?",
+      "description": "Möchtest du „{{name}}“ wirklich löschen? Die zugehörigen Felder werden entfernt. Eine Vorlage, deren Produkte bereits gespeicherte Werte haben, kann nicht gelöscht werden. Dies kann nicht rückgängig gemacht werden.",
+      "confirm": "Löschen",
+      "cancel": "Abbrechen"
+    },
+    "toast": {
+      "created": "Erstellt",
+      "createdDescription": "Vorlage „{{name}}“ erstellt.",
+      "saved": "Gespeichert",
+      "savedDescription": "Vorlage „{{name}}“ aktualisiert.",
+      "activated": "Aktiviert",
+      "activatedDescription": "Vorlage „{{name}}“ ist jetzt aktiv.",
+      "deactivated": "Deaktiviert",
+      "deactivatedDescription": "Vorlage „{{name}}“ deaktiviert.",
+      "deleted": "Gelöscht",
+      "deletedDescription": "Vorlage „{{name}}“ gelöscht.",
+      "cannotDelete": "Löschen nicht möglich",
+      "saveFailed": "Speichern fehlgeschlagen",
+      "cannotAdd": "„{{label}}“ kann nicht hinzugefügt werden: {{error}}",
+      "cannotUpdate": "„{{label}}“ kann nicht aktualisiert werden: {{error}}",
+      "cannotRemove": "„{{label}}“ kann nicht entfernt werden: {{error}}"
     }
   }
 }

@@ -20,14 +20,19 @@ import { Separator } from '@/components/ui/separator';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
 import TagSelector, { TagSelection, toTagSelections } from '@/components/ui/tag-selector';
 import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload';
-import { AssetRead, AssetCreate, AssetUpdate, AssetUpdateResult } from '@/types/asset';
+import { AssetRead, AssetCreate, AssetUpdate, AssetUpdateResult, AssetTypeRead } from '@/types/asset';
 import { descriptionSyncText } from '@/components/assets/description-sync-notice';
 import { EntityFieldDefinition, EntityTypeSchema } from '@/types/ontology-schema';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { assetSaveErrorText } from '@/lib/asset-type-error';
+import { fieldsFromAssetType } from '@/lib/asset-type-fields';
 import { useFormatLabel } from '@/lib/format-label';
-import { mergeEditedProperties, newAssetProperties } from './asset-form-properties';
+import { editedProperties, newAssetProperties } from './asset-form-properties';
+import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
+import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
+import { stageLabel } from '@/lib/lifecycle-stages';
 
 interface AssetFormDialogProps {
   isOpen: boolean;
@@ -82,7 +87,8 @@ export function AssetFormDialog({
   isOpen, onOpenChange, onSuccess,
   assetTypeId, assetTypeName, assetTypeIri, asset,
 }: AssetFormDialogProps) {
-  const [schema, setSchema] = useState<EntityTypeSchema | null>(null);
+  // Ontology fields, or for an archived type (no IRI) the schema kept on the asset type
+  const [schema, setSchema] = useState<Pick<EntityTypeSchema, 'fields'> | null>(null);
   const [schemaLoading, setSchemaLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -96,8 +102,9 @@ export function AssetFormDialog({
   });
   // The values the form opened with, to send only the properties the user edited
   const openedWith = useRef<Record<string, any>>({});
-  // The asset's stored properties. A list row (Asset Explorer) carries none, so they
-  // are read from the asset; undefined until known (then the update leaves them out).
+  // The asset's stored properties, shown in the form (and the values an edit is
+  // compared with). A list row (Asset Explorer) carries none, so they are read from
+  // the asset; undefined until known.
   const [storedProperties, setStoredProperties] = useState<
     Record<string, any> | null | undefined
   >(undefined);
@@ -129,6 +136,22 @@ export function AssetFormDialog({
     });
     return () => { cancelled = true; };
   }, [isOpen, asset, apiGet]);
+  // The lifecycle stage group of a new asset; the status picker offers its
+  // stages (new asset) or the asset's current stage and allowed next ones
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const statusOptions = useStatusOptions('asset', {
+    entityId: isEdit ? asset?.id : null, groupId: isEdit ? null : groupId, enabled: isOpen,
+    currentStatus: isEdit ? asset?.status : null,
+  });
+  const initialKey = statusOptions.initial?.key;
+  // A new asset starts in the default group; only when the dialog opens, so a
+  // group picked before the type's schema loads is kept
+  useEffect(() => {
+    if (isOpen && !isEdit) setGroupId(null);
+  }, [isOpen, isEdit]);
+  useEffect(() => {
+    if (isOpen && !isEdit && initialKey) form.setValue('status', initialKey);
+  }, [isOpen, isEdit, initialKey, groupId, form]);
 
   const fetchSchema = useCallback(async () => {
     if (!assetTypeIri) return;
@@ -146,11 +169,33 @@ export function AssetFormDialog({
     }
   }, [assetTypeIri, apiGet, i18n.language]);
 
-  useEffect(() => {
-    if (isOpen && assetTypeIri) {
-      fetchSchema();
+  // Archived types (#970) have no ontology IRI: edit reads the schema the type row kept.
+  // Create has no fields for them, and the backend refuses new assets of a retired type.
+  const fetchPreservedSchema = useCallback(async () => {
+    setSchemaLoading(true);
+    try {
+      const response = await apiGet<AssetTypeRead>(`/api/asset-types/${assetTypeId}`);
+      if (response.error) throw new Error(response.error);
+      // Only an archived type keeps a schema for edit; other IRI-less types show no fields
+      const retired = response.data?.status === 'retired';
+      setSchema(retired && response.data ? { fields: fieldsFromAssetType(response.data) } : null);
+    } catch {
+      setSchema(null);
+    } finally {
+      setSchemaLoading(false);
     }
-  }, [isOpen, assetTypeIri, fetchSchema]);
+  }, [assetTypeId, apiGet]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (assetTypeIri) {
+      fetchSchema();
+    } else if (isEdit) {
+      fetchPreservedSchema();
+    } else {
+      setSchema(null);
+    }
+  }, [isOpen, assetTypeIri, isEdit, fetchSchema, fetchPreservedSchema]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -178,7 +223,7 @@ export function AssetFormDialog({
     } else {
       defaults.name = '';
       defaults.description = '';
-      defaults.status = 'draft';
+      defaults.status = initialKey || 'draft';
       defaults.platform = '';
       defaults.location = '';
       defaults.domain_ids = [];
@@ -206,11 +251,10 @@ export function AssetFormDialog({
   const onSubmit = async (values: Record<string, any>) => {
     setIsSubmitting(true);
     try {
-      // On edit, keep the stored properties: the form shows only the ontology fields
+      // On edit, send only the properties the user changed: the server merges them
+      // into the stored ones (the form shows only the ontology fields)
       if (isEdit && asset) {
-        const properties = storedProperties === undefined
-          ? undefined
-          : mergeEditedProperties(storedProperties, values, openedWith.current);
+        const properties = editedProperties(values, openedWith.current);
         const payload: AssetUpdate = {
           name: values.name || null,
           description: values.description || null,
@@ -221,11 +265,11 @@ export function AssetFormDialog({
           primary_domain_id: values.primary_domain_id ?? null,
           // Only a changed selection is sent ([] removes every tag, #1435)
           tags: tagsForUpdate((values.tags || []) as TagSelection[], toTagSelections(asset.tags || [])),
-          // {} clears the properties; left out (stored ones unknown), they are kept
-          ...(properties === undefined ? {} : { properties }),
+          // Left out when no property changed: the stored ones are kept
+          ...(properties === undefined ? {} : { properties, properties_mode: 'merge' as const }),
         };
         const response = await apiPut<AssetUpdateResult>(`/api/assets/${asset.id}`, payload);
-        if (response.error) throw new Error(response.error);
+        if (response.error) throw new Error(assetSaveErrorText(response, t));
         // Saved, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {
@@ -244,6 +288,7 @@ export function AssetFormDialog({
           description: values.description || null,
           asset_type_id: assetTypeId,
           status: values.status || 'draft',
+          ...(groupId ? { lifecycle_stage_group_id: groupId } : {}),
           platform: values.platform || null,
           location: values.location || null,
           domain_ids: values.domain_ids || [],
@@ -252,7 +297,7 @@ export function AssetFormDialog({
           properties: Object.keys(properties).length > 0 ? properties : null,
         };
         const response = await apiPost<AssetUpdateResult>('/api/assets', payload);
-        if (response.error) throw new Error(response.error);
+        if (response.error) throw new Error(assetSaveErrorText(response, t));
         // Created, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {
@@ -331,6 +376,14 @@ export function AssetFormDialog({
                     </FormItem>
                   )}
                 />
+                {!isEdit && (
+                  <LifecycleGroupPicker
+                    groups={statusOptions.groups}
+                    value={groupId}
+                    onChange={setGroupId}
+                    id="asset-lifecycle-group"
+                  />
+                )}
                 <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
@@ -346,10 +399,11 @@ export function AssetFormDialog({
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="draft">{t('common:assetForm.status.draft')}</SelectItem>
-                            <SelectItem value="active">{t('common:assetForm.status.active')}</SelectItem>
-                            <SelectItem value="deprecated">{t('common:assetForm.status.deprecated')}</SelectItem>
-                            <SelectItem value="retired">{t('common:assetForm.status.retired')}</SelectItem>
+                            {statusOptions.options.map((stage) => (
+                              <SelectItem key={stage.key} value={stage.key}>
+                                {stageLabel(stage, t)}
+                              </SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                         <FormMessage />

@@ -44,7 +44,8 @@ def test_metadata_rejects_other_entity_types(build, entity_type):
 def test_frontend_metadata_kinds_are_accepted():
     # Mirrors the EntityKind union in components/metadata/entity-metadata-panel.tsx.
     for kind in ("data_domain", "data_product", "data_contract", "concept",
-                 "collection", "compliance_policy", "asset"):
+                 "collection", "compliance_policy", "access_policy", "access_audience",
+                 "access_asset_collection", "access_target", "access_policy_release", "asset"):
         assert kind in METADATA_ENTITY_TYPES
 
 

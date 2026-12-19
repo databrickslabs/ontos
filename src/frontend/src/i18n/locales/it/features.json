@@ -75,13 +75,9 @@
     "name": "Funzionalità di sicurezza",
     "description": "Abilita sicurezza avanzata come la privacy differenziale."
   },
-  "entitlements": {
-    "name": "Diritti",
-    "description": "Gestisci privilegi di accesso tramite personas e gruppi."
-  },
-  "entitlements-sync": {
-    "name": "Sincronizzazione diritti",
-    "description": "Sincronizza i diritti con sistemi esterni."
+  "access-policies": {
+    "name": "Policy di accesso",
+    "description": "Definisci chi può fare cosa su quali dati come policy ODRL del W3C, destinatari e collezioni di asset."
   },
   "search": {
     "name": "Ricerca",
@@ -98,5 +94,9 @@
   "about": {
     "name": "Informazioni",
     "description": "Informazioni sull'applicazione e le sue funzionalità."
+  },
+  "metadata-generation": {
+    "name": "Generazione di metadati",
+    "description": "Genera, rivedi e applica descrizioni di Unity Catalog con dbxmetagen."
   }
 }

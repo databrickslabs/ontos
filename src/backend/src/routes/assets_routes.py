@@ -18,7 +18,8 @@ from src.controller.assets_manager import (
 from src.controller.metric_views_manager import (
     MetricViewNotFoundError, MetricViewsManager, UserClientUnavailableError, UserTokenRequiredError,
 )
-from src.common.workspace_client import get_obo_workspace_client
+from src.common.config import get_settings
+from src.common.workspace_client import get_obo_workspace_client, sp_fallback_allowed
 from src.common.run_identity import RunIdentity
 from src.controller.semantic_links_manager import SemanticLinksManager
 from src.controller.uc_description_reset_manager import (
@@ -160,9 +161,12 @@ def get_all_asset_types(
     limit: Optional[int] = None,
     category: Optional[str] = Query(None),
     type_status: Optional[str] = Query(None, alias="status"),
+    include_retired: bool = Query(False),
 ):
-    """Lists all asset types."""
-    return manager.get_all_asset_types(db=db, skip=skip, limit=limit, category=category, status=type_status)
+    """Lists all asset types. Retired types (#970) only with include_retired or status."""
+    return manager.get_all_asset_types(
+        db=db, skip=skip, limit=limit, category=category, status=type_status, include_retired=include_retired,
+    )
 
 
 @asset_types_router.get(
@@ -327,7 +331,10 @@ def create_asset(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ValidationError as e:
         details["exception"] = {"type": "ValidationError", "message": str(e)}
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=e.detail if isinstance(e.detail, dict) else str(e),
+        )
     except ConflictError as e:
         details["exception"] = {"type": "ConflictError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
@@ -491,7 +498,27 @@ def update_asset(
     background_tasks: BackgroundTasks,
     manager=Depends(get_assets_manager),
 ):
-    """Updates an existing asset; a table or view is re-evaluated for maturity afterwards."""
+    """Updates an existing asset; a table or view is re-evaluated for maturity afterwards.
+
+    Only the fields sent are changed. ``properties`` (#1629):
+
+    - ``properties_mode: "replace"`` (default, unchanged behaviour): the sent object
+      replaces the stored properties; ``{}`` or ``null`` clears them.
+    - ``properties_mode: "merge"``: each sent key is set, a key sent as ``null`` is
+      removed, unsent keys are kept; ``{}`` or ``null`` changes nothing. A client that
+      knows only some keys doesn't need to read and send back the others.
+    - Omitted: the stored properties are kept (both modes).
+    - The internal keys Ontos keeps for itself (e.g. ``uc_description_sync``) are never
+      returned, can't be set or removed, and are kept in both modes.
+    - Schema check: the values the update changes are checked against the asset type's
+      schema (all of them when the type changes); 422 on a violation.
+
+    ``expected_updated_at`` (optional): the ``updated_at`` the client read. When the
+    asset has changed since, nothing is saved and the answer is 409.
+
+    Bulk import update rows use ``replace``: a non-empty properties cell replaces the
+    stored properties, an empty cell keeps them, ``{}`` clears them.
+    """
     success = False
     details = {"params": {"asset_id": str(asset_id)}}
     if asset_in.properties is not None:
@@ -509,7 +536,10 @@ def update_asset(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ValidationError as e:
         details["exception"] = {"type": "ValidationError", "message": str(e)}
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=e.detail if isinstance(e.detail, dict) else str(e),
+        )
     except ConflictError as e:
         details["exception"] = {"type": "ConflictError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
@@ -555,6 +585,12 @@ def _save_asset_edit(
         .with_for_update().populate_existing().one_or_none()
     )
     previous_description = existing.description if existing is not None else None
+    if existing is not None and asset_in.expected_updated_at is not None:
+        # Checked here, once, before anything is written: a stale read saves nothing
+        # (409). Not again in update_asset: keep_baseline below may write the row
+        # (moving updated_at) as part of this very save.
+        manager.check_unchanged_since(existing, asset_in.expected_updated_at)
+        asset_in = asset_in.model_copy(update={'expected_updated_at': None})
     if existing is not None and 'description' in asset_in.model_fields_set:
         UcDescriptionSyncManager(settings).keep_baseline(db, existing)
     result = manager.update_asset(
@@ -572,6 +608,11 @@ def _save_asset_edit(
     )
     result = AssetUpdateResult(**result.model_dump(), warnings=_warnings_of(outcome))
     result.description_sync = outcome.state
+    # The write-back may have stored its outcome on the row: answer with the
+    # updated_at a next expected_updated_at must match
+    stored_at = db.query(AssetDb.updated_at).filter(AssetDb.id == asset_id).scalar()
+    if stored_at is not None:
+        result.updated_at = stored_at
     if outcome.warning:
         details["uc_description_warning"] = outcome.warning.code
     if outcome.audit:
@@ -1062,6 +1103,25 @@ def _user_workspace_client(request: Request):
         )
 
 
+def _metric_view_read_client(request: Request):
+    """The client a metric view's definition is read with: the user's.
+
+    Unlike ``_user_workspace_client`` (which also serves writes to Unity Catalog),
+    a read without the user's token follows the Schema Importer's policy: the app's
+    own client with ENV=LOCAL or OBO_ALLOW_SP_FALLBACK (``sp_fallback_allowed``),
+    403 ``user_token_required`` otherwise. Only reads use it, never writes.
+    """
+    if request.headers.get('x-forwarded-access-token') or not sp_fallback_allowed(get_settings()):
+        return _user_workspace_client(request)
+    try:
+        return get_obo_workspace_client(request)
+    except Exception:
+        logger.warning("Could not build the app's workspace client", exc_info=True)
+        raise UserClientUnavailableError(
+            "The Databricks workspace client could not be created."
+        )
+
+
 @assets_router.get(
     "/{asset_id}/metric-view",
     response_model=MetricViewRead,
@@ -1089,7 +1149,7 @@ def get_asset_metric_view(
     """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
     try:
-        ws_client = _user_workspace_client(request)
+        ws_client = _metric_view_read_client(request)
     except UserTokenRequiredError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except UserClientUnavailableError as e:
@@ -1152,9 +1212,9 @@ def _change_request_call(action: str, asset_id: UUID, call):
         )
 
 
-def _user_client_or_raise(request: Request):
+def _user_client_or_raise(request: Request, *, read_only: bool = False):
     try:
-        return _user_workspace_client(request)
+        return _metric_view_read_client(request) if read_only else _user_workspace_client(request)
     except UserTokenRequiredError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except UserClientUnavailableError as e:
@@ -1178,7 +1238,7 @@ def list_metric_view_change_requests(
     (read as the user, as ``GET /{asset_id}/metric-view``).
     """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
-    ws_client = _user_client_or_raise(request)
+    ws_client = _user_client_or_raise(request, read_only=True)
     requests = _change_requests(request, db)
 
     def call():
@@ -1229,7 +1289,7 @@ def get_metric_view_change_request(
 ):
     """One change request with its base and proposed definitions, parsed, for the review."""
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
-    ws_client = _user_client_or_raise(request)
+    ws_client = _user_client_or_raise(request, read_only=True)
     requests = _change_requests(request, db)
 
     def call():

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from src.common.errors import ValidationError
 from src.common.logging import get_logger
 from src.controller.asset_description_history import SOURCE_BULK_IMPORT, record_description_change
-from src.controller.assets_manager import AssetsManager
+from src.controller.assets_manager import AssetsManager, _retired_type_detail
 from src.controller.tags_manager import TagsManager
 from src.controller.uc_description_sync_manager import (
     preview_import_warning, uc_comment_target_for,
@@ -143,6 +143,9 @@ class ImportPreviewItem(BaseModel):
     asset_type: str = Field("", description="Asset type name from the row")
     action: ImportAction = Field(..., description="What will happen with this row")
     message: Optional[str] = Field(None, description="Error or info message")
+    # A coded error the UI translates (e.g. asset_type_retired); message is its English text
+    code: Optional[str] = Field(None, description="Code of the error, when it has one")
+    params: Dict[str, Any] = Field(default_factory=dict, description="Parameters of the coded error")
     existing_asset_id: Optional[str] = Field(None, description="ID of existing asset if updating")
     # What the row will do beyond its action, e.g. write its description to Unity Catalog
     warnings: List[CodedWarning] = Field(default_factory=list)
@@ -165,6 +168,9 @@ class ImportResultItem(BaseModel):
     action: ImportAction
     asset_id: Optional[str] = None
     message: Optional[str] = None
+    # A coded error the UI translates (e.g. asset_type_retired); message is its English text
+    code: Optional[str] = None
+    params: Dict[str, Any] = Field(default_factory=dict)
     # What the row's save could not do (it still succeeded), e.g. a description
     # that was not written to Unity Catalog
     warnings: List[CodedWarning] = Field(default_factory=list)
@@ -567,10 +573,35 @@ class AssetBulkManager:
     # Import - Validate & Preview
     # ------------------------------------------------------------------
 
-    def _resolve_asset_types(self, db: Session) -> Dict[str, UUID]:
-        """Build name->id map for all asset types."""
-        all_types = self._type_repo.get_multi_filtered(db, limit=10000)
-        return {t.name.lower(): t.id for t in all_types}
+    def _resolve_asset_types(self, db: Session) -> Tuple[Dict[str, UUID], Dict[UUID, str]]:
+        """The name->id map of all asset types, and the names of the retired ones by id.
+
+        Retired types are in the map (#970): an exported file must re-import to
+        update its archived assets (e.g. Legacy Business Term). A row may only
+        update an asset that already has such a type; see ``_retired_row_refusal``.
+        """
+        all_types = self._type_repo.get_multi_filtered(db, limit=10000, include_retired=True)
+        type_map = {t.name.lower(): t.id for t in all_types}
+        retired = {t.id: t.name for t in all_types if t.status == "retired"}
+        return type_map, retired
+
+    @staticmethod
+    def _retired_row_refusal(
+        item: Any, type_id: UUID, retired: Dict[UUID, str], existing: Any,
+    ) -> bool:
+        """Refuse a row that would create an asset of a retired type, or move an asset
+        to one, with the coded ``asset_type_retired`` (as POST/PUT /api/assets do).
+        Updating an asset that already has the type is allowed. True when refused."""
+        name = retired.get(type_id)
+        if name is None:
+            return False
+        if existing is not None and str(existing.asset_type_id) == str(type_id):
+            return False
+        detail = _retired_type_detail(name, "new assets" if existing is None else "assets")
+        item.message = detail["message"]
+        item.code = detail["code"]
+        item.params = detail["params"]
+        return True
 
     def _detect_duplicates(self, rows: List[Dict[str, str]]) -> Dict[str, int]:
         """Find duplicate identity tuples within the file. Returns identity_key -> first_row (1-based)."""
@@ -698,7 +729,7 @@ class AssetBulkManager:
             )
             return result
 
-        type_map = self._resolve_asset_types(db)
+        type_map, retired_types = self._resolve_asset_types(db)
 
         # Duplicate detection within file
         dup_first_rows = self._detect_duplicates(rows)
@@ -801,6 +832,10 @@ class AssetBulkManager:
                 except (ValueError, Exception):
                     existing = None
                 if existing:
+                    if self._retired_row_refusal(item, type_id, retired_types, existing):
+                        result.errors += 1
+                        result.items.append(item)
+                        continue
                     try:
                         self._validate_kept_properties(db, type_id, preview_props, existing)
                     except ValidationError as e:
@@ -828,6 +863,10 @@ class AssetBulkManager:
                     item.existing_asset_id = str(existing.id)
                     result.will_update += 1
                 else:
+                    if self._retired_row_refusal(item, type_id, retired_types, None):
+                        result.errors += 1
+                        result.items.append(item)
+                        continue
                     create_error = _new_asset_status_error(db, status_raw)
                     if create_error:
                         item.message = create_error
@@ -873,7 +912,7 @@ class AssetBulkManager:
             )
             return result
 
-        type_map = self._resolve_asset_types(db)
+        type_map, retired_types = self._resolve_asset_types(db)
         dup_first_rows = self._detect_duplicates(rows)
         cycles = self._detect_parent_cycles(rows)
         has_cycles = len(cycles) > 0
@@ -976,6 +1015,10 @@ class AssetBulkManager:
                             result.errors += 1
                             result.items.append(item)
                             continue
+                        if self._retired_row_refusal(item, type_id, retired_types, existing):
+                            result.errors += 1
+                            result.items.append(item)
+                            continue
                         try:
                             self._validate_kept_properties(db, type_id, properties, existing)
                         except ValidationError as e:
@@ -1040,6 +1083,10 @@ class AssetBulkManager:
                             created_assets[name.lower()] = updated.id
                         else:
                             previous_description = None
+                            if self._retired_row_refusal(item, type_id, retired_types, None):
+                                result.errors += 1
+                                result.items.append(item)
+                                continue
                             create_error = _new_asset_status_error(db, status_val)
                             if create_error:
                                 item.message = create_error

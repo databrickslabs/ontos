@@ -129,9 +129,9 @@ def test_a_team_override_admin_cannot_waive_the_rule(db_session, monkeypatch):
     policy = _policy(pm, db_session, key="POL-TEAM")
     rel = _relation_citing(mgr, db_session, policy.id, [POLICY_AUTHOR])
     manager = MagicMock()
-    manager.is_direct_ontos_admin.return_value = False
+    manager.is_user_ontos_admin.return_value = False
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(authorization_manager=manager)))
-    monkeypatch.setattr(routes, "is_user_admin", lambda groups, settings: False)
+    monkeypatch.setattr("src.common.authorization.is_user_admin", lambda groups, settings: False)
 
     waiver = routes.is_sod_waiver(request, _user(POLICY_AUTHOR, groups=["team-with-override"]))
     assert waiver is False
@@ -142,9 +142,9 @@ def test_a_team_override_admin_cannot_waive_the_rule(db_session, monkeypatch):
 
 def test_a_workspace_admin_waiver_is_recognised_by_the_route_helper(monkeypatch):
     manager = MagicMock()
-    manager.is_direct_ontos_admin.return_value = False
+    manager.is_user_ontos_admin.return_value = False
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(authorization_manager=manager)))
-    monkeypatch.setattr(routes, "is_user_admin", lambda groups, settings: "admins" in groups)
+    monkeypatch.setattr("src.common.authorization.is_user_admin", lambda groups, settings: "admins" in groups)
 
     assert routes.is_sod_waiver(request, _user(POLICY_AUTHOR, groups=["admins"])) is True
     assert routes.is_sod_waiver(request, _user(POLICY_AUTHOR, groups=["data-stewards"])) is False
@@ -152,9 +152,9 @@ def test_a_workspace_admin_waiver_is_recognised_by_the_route_helper(monkeypatch)
 
 def test_a_direct_ontos_admin_passes_the_route_helper(monkeypatch):
     manager = MagicMock()
-    manager.is_direct_ontos_admin.return_value = True
+    manager.is_user_ontos_admin.return_value = True
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(authorization_manager=manager)))
-    monkeypatch.setattr(routes, "is_user_admin", lambda groups, settings: False)
+    monkeypatch.setattr("src.common.authorization.is_user_admin", lambda groups, settings: False)
 
     assert routes.is_sod_waiver(request, _user(POLICY_AUTHOR, groups=["ontos-admins"])) is True
-    manager.is_direct_ontos_admin.assert_called_once_with(POLICY_AUTHOR, ["ontos-admins"])
+    manager.is_user_ontos_admin.assert_called_once_with(["ontos-admins"], POLICY_AUTHOR, POLICY_AUTHOR)

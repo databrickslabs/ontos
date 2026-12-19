@@ -28,9 +28,8 @@ from fastapi.responses import PlainTextResponse
 
 from src.common.api_errors import CodedValueError, client_failure, coded_http_error
 from src.common.authorization import (
-    PermissionChecker, get_user_details_from_sdk, is_user_admin, user_has_feature_level,
+    PermissionChecker, can_waive_separation_of_duties, get_user_details_from_sdk, user_has_feature_level,
 )
-from src.common.config import get_settings
 from src.common.dependencies import DBSessionDep, AuditCurrentUserDep, DataAssetReviewManagerDep
 from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_auth_manager
@@ -393,19 +392,14 @@ def clear_basis_exception(
 def is_sod_waiver(request: Request, user: Any) -> bool:
     """May the caller break the separation of duties on the record (#1776 rule, #859 review)?
 
-    Yes for a workspace admin, or for someone who holds an Ontos Admin app role directly.
-    Never through a team or applied-role override: those don't waive it.
+    The shared check (``can_waive_separation_of_duties``): a workspace admin, or someone who
+    holds an Ontos Admin app role directly, by group, email or username. Never through a team
+    or applied-role override: those don't waive it.
     """
-    email = getattr(user, "email", None)
-    if not email:
-        return False
-    groups = list(getattr(user, "groups", None) or [])
     try:
-        if is_user_admin(groups, get_settings()):
-            return True
-        manager_ = getattr(request.app.state, "authorization_manager", None)
-        return bool(manager_ is not None and manager_.is_direct_ontos_admin(email, groups))
+        return bool(can_waive_separation_of_duties(request, user))
     except Exception:  # pragma: no cover - auth backends vary per env
+        logger.warning("Separation-of-duties waiver check failed, refusing the waiver.", exc_info=True)
         return False
 
 

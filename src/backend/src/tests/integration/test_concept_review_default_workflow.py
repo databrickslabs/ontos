@@ -10,8 +10,8 @@ Covers:
   * the seeded definition passes ``WorkflowsManager.validate_workflow``;
   * submit with a reviewer -> governed=True + an actionable approval
     notification addressed to that reviewer;
-  * submit without a reviewer -> still governed, approval falls back to the
-    Admin role.
+  * submit without a reviewer -> still governed, approval goes to the Data
+    Stewards and admins (#1783).
 """
 import json
 import uuid
@@ -138,7 +138,9 @@ def test_submit_with_reviewer_is_governed_and_notifies_reviewer(client, smm, db_
     assert _payload(notes[0])["requester_email"] == "author@example.com"
 
 
-def test_submit_without_reviewer_falls_back_to_admin_role(client, smm, db_session):
+def test_submit_without_reviewer_falls_back_to_the_stewards_and_admins(client, smm, db_session):
+    """No reviewer picked (#1783): the term has no domain association, so the
+    approval goes to the Data Stewards and the admins, who all get a bell entry."""
     _seeded_workflow(db_session)
     iri = _make_draft_concept(client, "Revenue")
 
@@ -150,8 +152,8 @@ def test_submit_without_reviewer_falls_back_to_admin_role(client, smm, db_sessio
 
     assert out["governed"] is True
     notes = _approval_notifications(db_session, iri)
-    assert len(notes) == 1
-    assert notes[0].recipient == "Admin"
+    assert sorted(n.recipient for n in notes) == ["Admin", "Data Steward"]
+    assert all(n.recipient_role_id for n in notes)
 
 
 def test_governed_submit_skips_parallel_data_asset_review(client, smm, db_session):
@@ -319,3 +321,245 @@ def test_a_group_named_like_a_role_decides_not_the_role(
     _act_as(email, groups)
     response = client.post("/api/workflows/handle-approval", json=body)
     assert response.status_code == status, response.text
+
+
+def _business_owner(db_session: Session, iri: str, email: str, *, active: bool = True):
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+
+    role = BusinessRoleDb(id=uuid.uuid4(), name=f"Concept Owner {uuid.uuid4().hex[:6]}")
+    db_session.add(role)
+    db_session.flush()
+    db_session.add(BusinessOwnerDb(
+        id=uuid.uuid4(), object_type="business_term", object_id=iri, user_email=email,
+        role_id=role.id, is_active=active,
+    ))
+    db_session.flush()
+
+
+def test_author_is_the_creator_of_a_concept_without_owners(client, smm, db_session):
+    """#1783: a read-only user may request the review of a draft they created
+    (no Business Owners on it); anyone else may not."""
+    iri = _make_draft_concept(client, "Gross Margin")
+    creator = smm.get_concept(iri)["created_by"]
+
+    assert creator
+    assert smm.is_concept_author(iri, creator) is True
+    assert smm.is_concept_author(iri, creator.upper()) is True
+    assert smm.is_concept_author(iri, "someone.else@example.com") is False
+    assert smm.is_concept_author(iri, None) is False
+
+
+def test_business_owners_are_the_authors_once_a_concept_has_them(client, smm, db_session):
+    """#1783: with active Business Owners on the term, they author it, not its creator."""
+    iri = _make_draft_concept(client, "Net Revenue")
+    creator = smm.get_concept(iri)["created_by"]
+    _business_owner(db_session, iri, "owner@example.com")
+
+    assert smm.is_concept_author(iri, "owner@example.com") is True
+    assert smm.is_concept_author(iri, creator) is False
+
+
+def test_a_removed_business_owner_does_not_author_the_concept(client, smm, db_session):
+    iri = _make_draft_concept(client, "Churn Rate")
+    creator = smm.get_concept(iri)["created_by"]
+    _business_owner(db_session, iri, "former@example.com", active=False)
+
+    # an inactive owner doesn't count, so the creator is the author again
+    assert smm.is_concept_author(iri, "former@example.com") is False
+    assert smm.is_concept_author(iri, creator) is True
+
+
+def test_an_owner_stored_as_a_user_urn_authors_the_concept(client, smm, db_session):
+    """#1895 review: owner identifiers compare without ``urn:user:``, like the caller's."""
+    iri = _make_draft_concept(client, "Urn Owner")
+    _business_owner(db_session, iri, "urn:user:Owner@Example.com")
+
+    assert smm.is_concept_author(iri, "owner@example.com") is True
+    assert smm.is_concept_author(iri, "urn:user:owner@example.com") is True
+    assert smm.is_concept_author(iri, "other@example.com") is False
+
+
+def test_the_author_check_reuses_the_loaded_concept(client, smm, db_session, monkeypatch):
+    """#1895 review: the detail GET passes its concept, so it isn't loaded twice."""
+    iri = _make_draft_concept(client, "Loaded Once")
+    concept = smm.get_concept(iri)
+
+    def _no_reload(*_a, **_k):
+        raise AssertionError("get_concept called again")
+
+    monkeypatch.setattr(smm, "get_concept", _no_reload)
+    assert smm.is_concept_author(iri, concept["created_by"], concept=concept) is True
+
+
+def test_a_failing_author_check_does_not_cost_the_concept_page(client, smm, monkeypatch):
+    """#1895 review: the flag defaults to False; the detail GET still answers."""
+    iri = _make_draft_concept(client, "Still Shown")
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("owners table unavailable")
+
+    monkeypatch.setattr(smm, "is_concept_author", _boom)
+    r = client.get("/api/semantic-models/concepts/by-iri", params={"iri": iri})
+    assert r.status_code == 200, r.text
+    assert r.json()["concept"]["viewer_is_author"] is False
+
+
+@pytest.mark.parametrize("editable, status", [(True, 200), (False, 403)])
+def test_a_read_only_author_submits_only_in_an_editable_collection(
+    client, smm, db_session, monkeypatch, editable, status,
+):
+    """#1895 review: the API refuses what the page hides (a non-editable collection)."""
+    from src.routes import semantic_models_routes
+
+    iri = _make_draft_concept(client, f"Editable {editable}")
+    concept = smm.get_concept(iri)
+    if not editable:
+        smm.update_collection(concept["source_context"], is_editable=False)
+
+    async def _read_only(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(semantic_models_routes, "has_feature_permission", _read_only)
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri}, json={},
+    )
+    assert r.status_code == status, r.text
+    assert (smm.get_concept(iri)["status"] == "draft") is (not editable)
+
+
+def _read_only(monkeypatch):
+    from src.routes import semantic_models_routes
+
+    async def _no_write(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(semantic_models_routes, "has_feature_permission", _no_write)
+
+
+@pytest.mark.parametrize("reviewer", [
+    "test@example.com",        # the author's email
+    "test_user",               # the author's username
+    "  Test@Example.COM ",     # padded, other case
+    "user:test_user",          # a picker principal
+])
+def test_a_read_only_author_cannot_pick_themselves_as_the_reviewer(
+    client, smm, db_session, monkeypatch, reviewer,
+):
+    """#1895 review (P1): with the read-only-author submit path, an author who
+    picked themselves would receive the approval and approve their own concept.
+    The submit is refused and the concept stays a draft with no approval."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Self Review {uuid.uuid4().hex[:6]}")
+    _read_only(monkeypatch)
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": reviewer},
+    )
+    assert r.status_code == 400, r.text
+    # A stable code the UI translates (semantic-models:submitReviewErrors.*).
+    detail = r.json()["detail"]
+    assert detail["code"] == "self_review_reviewer"
+    assert detail["params"] == {"reviewer": reviewer.strip()}
+    assert "yourself" in detail["message"]
+    assert smm.get_concept(iri)["status"] == "draft"
+    assert _approval_notifications(db_session, iri) == []
+
+    # Picking someone else still works, and only they are asked.
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": "reviewer@example.com"},
+    )
+    assert r.status_code == 200, r.text
+    assert smm.get_concept(iri)["status"] == "under_review"
+    assert [n.recipient for n in _approval_notifications(db_session, iri)] == ["reviewer@example.com"]
+
+
+def test_the_requester_cannot_decide_a_review_they_picked_themselves_for(
+    client, smm, db_session, monkeypatch,
+):
+    """#1895 review (P1): a review already addressed to its own requester (made
+    before the submit refused it) can't be approved by them: 403, and the
+    concept stays under review."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Legacy Self {uuid.uuid4().hex[:6]}")
+    smm.submit_concept_for_review(
+        concept_iri=iri, reviewer_email="Test@Example.com", submitted_by="test@example.com",
+    )
+    notes = _approval_notifications(db_session, iri)
+    assert [n.recipient for n in notes] == ["Test@Example.com"]
+    _read_only(monkeypatch)
+
+    r = client.post("/api/workflows/handle-approval", json={
+        "execution_id": _payload(notes[0])["execution_id"], "approved": True, "message": "OK",
+    })
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "own_review_approval"
+    assert smm.get_concept(iri)["status"] == "under_review"
+
+
+def test_a_writer_cannot_pick_themselves_as_the_reviewer_either(client, smm, db_session):
+    """Independence holds for every submitter, not only read-only authors."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Writer Self {uuid.uuid4().hex[:6]}")
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": "test_user"},
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["code"] == "self_review_reviewer"
+    assert smm.get_concept(iri)["status"] == "draft"
+
+
+def test_the_requester_cannot_decide_a_review_sent_to_their_group(client, smm, db_session, monkeypatch):
+    """#1895 Isaac review: a group the author belongs to as the reviewer. Its other
+    members may decide; the author may not, and the concept stays under review."""
+    _seeded_workflow(db_session)
+    iri = _make_draft_concept(client, f"Group Self {uuid.uuid4().hex[:6]}")
+    _read_only(monkeypatch)
+    _act_as("test@example.com", ["test_admins", "concept-authors"])
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri},
+        json={"reviewer_email": "group:concept-authors"},
+    )
+    assert r.status_code == 200, r.text
+    notes = _approval_notifications(db_session, iri)
+    assert [n.recipient for n in notes] == ["group:concept-authors"]
+
+    r = client.post("/api/workflows/handle-approval", json={
+        "execution_id": _payload(notes[0])["execution_id"], "approved": True, "message": "OK",
+    })
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "own_review_approval"
+    assert smm.get_concept(iri)["status"] == "under_review"
+
+
+def test_a_read_only_author_cannot_submit_outside_a_known_collection(
+    client, smm, db_session, monkeypatch,
+):
+    """#1895 Isaac review: a collection the API can't find counts as not editable,
+    as on the page (fails closed)."""
+    iri = _make_draft_concept(client, f"No Collection {uuid.uuid4().hex[:6]}")
+    monkeypatch.setattr(smm, "get_collection", lambda *_a, **_k: None)
+    _read_only(monkeypatch)
+
+    r = client.post(
+        "/api/knowledge/concepts/by-iri/submit-review", params={"iri": iri}, json={},
+    )
+    assert r.status_code == 403, r.text
+    assert smm.get_concept(iri)["status"] == "draft"
+
+
+def test_the_author_matches_by_username_and_user_prefix(client, smm, db_session):
+    """#1895 Isaac review: owners stored as ``user:<name>`` or the username are
+    the author's, like the email."""
+    iri = _make_draft_concept(client, "Username Owner")
+    _business_owner(db_session, iri, "user:Rita")
+
+    assert smm.is_concept_author(iri, "rita@example.com", username="rita") is True
+    assert smm.is_concept_author(iri, "rita@example.com") is False
+    assert smm.is_concept_author(iri, None, username=" RITA ") is True
+    assert smm.is_concept_author(iri, "other@example.com", username="other") is False

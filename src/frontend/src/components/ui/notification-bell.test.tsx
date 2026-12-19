@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import i18n from '@/i18n/config';
 import { renderWithProviders } from '@/test/utils';
@@ -139,5 +139,36 @@ describe('NotificationBell', () => {
     await user.keyboard('{Escape}');
 
     expect(clearDeleteError).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/x', true],
+    ['/\\host/evil', false],
+    ['//host/evil', false],
+  ])('treats %s as in-app: %s', async (link, inApp) => {
+    useNotificationsStore.setState({
+      notifications: [{ ...plain, link }],
+      unreadCount: 1,
+    } as never);
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationBell />);
+    await user.click(screen.getByRole('button', { name: /1/ }));
+
+    const open = await screen.findByRole('link', { name: 'Open' });
+    if (inApp) expect(open).not.toHaveAttribute('target');
+    else expect(open).toHaveAttribute('target', '_blank');
+  });
+
+  it('closes the menu when an Open link is followed', async () => {
+    useNotificationsStore.setState({
+      notifications: [{ ...plain, link: '/x' }],
+      unreadCount: 1,
+    } as never);
+    const user = userEvent.setup();
+    renderWithProviders(<NotificationBell />);
+    await user.click(screen.getByRole('button', { name: /1/ }));
+    await user.click(await screen.findByRole('link', { name: 'Open' }));
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   });
 });

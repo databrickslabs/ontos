@@ -98,6 +98,9 @@
     },
     "metricViewChangeRequest": {
       "rejected": "Die Änderungsanfrage für die Metric View wurde abgelehnt"
+    },
+    "metadataGenerationReview": {
+      "rejected": "Generierte Beschreibungen wurden abgelehnt"
     }
   },
   "workflowNames": {
@@ -134,6 +137,7 @@
     "publication-request-review": "Prüfung von Veröffentlichungsanfragen",
     "first-access-welcome": "Willkommen: Nutzungsbedingungen",
     "on-request-access-grant-permissions-reference": "Referenz: UC SELECT an den Anfragenden vergeben (on_request_access)",
-    "metric-view-change-request": "Metric-View-Änderungsanfrage"
+    "metric-view-change-request": "Metric-View-Änderungsanfrage",
+    "metadata-generation-review": "Prüfung der Metadatengenerierung"
   }
 }

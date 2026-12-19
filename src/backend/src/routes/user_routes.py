@@ -140,6 +140,7 @@ async def get_current_user_permissions(
     try:
         return await resolve_effective_permissions(
             user_details.email, user_details.groups or [], request, auth_manager,
+            user_username=user_details.username,
         )
 
     except HTTPException:
@@ -175,6 +176,7 @@ async def get_actual_user_permissions(
         return auth_manager.get_user_effective_permissions(
             user_details.groups,
             user_email=user_details.email,
+            user_username=user_details.username,
         )
 
     except HTTPException:
@@ -205,6 +207,7 @@ async def get_current_user_navigation(
             user_details.groups,
             applied_role_override_id=applied_role_id,
             user_email=user_details.email,
+            user_username=user_details.username,
             # An applied override pins one role, so team roles only matter without it
             team_role_ids=(
                 [] if applied_role_id
@@ -245,7 +248,9 @@ async def set_role_override(
     # Determine if caller is an Ontos admin (holder of an AppRole flagged is_admin).
     # Computed from the roles held (by group or user), so the override cannot bootstrap
     # admin, and intentionally decoupled from settings:ADMIN (see issue #404).
-    caller_is_admin = auth_manager.is_user_ontos_admin(user_details.groups, user_details.email)
+    caller_is_admin = auth_manager.is_user_ontos_admin(
+        user_details.groups, user_details.email, user_details.username,
+    )
 
     try:
         settings_manager.set_applied_role_override_for_user(
@@ -253,6 +258,7 @@ async def set_role_override(
             role_id,
             caller_groups=user_details.groups,
             caller_is_admin=caller_is_admin,
+            user_username=user_details.username,
         )
 
         audit_manager.log_action(
@@ -301,7 +307,7 @@ async def get_actual_role(
 ):
     """Return the canonical role determined from the user's groups (ignores override)."""
     role = settings_manager.get_canonical_role_for_groups(
-        user_details.groups, user_details.email
+        user_details.groups, user_details.email, user_details.username,
     )
     return {"role": role.dict() if role else None}
 
@@ -321,7 +327,9 @@ async def get_requestable_roles(
     logger.info(f"Request received for /api/user/requestable-roles for user '{user_details.user or user_details.email}'")
     
     try:
-        requestable_roles = settings_manager.get_requestable_roles_for_user(user_details.groups, user_email=user_details.email)
+        requestable_roles = settings_manager.get_requestable_roles_for_user(
+            user_details.groups, user_email=user_details.email, user_username=user_details.username,
+        )
         logger.info(f"User '{user_details.email}' can request {len(requestable_roles)} roles")
         return requestable_roles
     except Exception as e:
@@ -362,7 +370,10 @@ async def request_role_access(
         raise HTTPException(status_code=500, detail="Error retrieving role details.")
 
     # Validate that the user can request this role based on their current roles
-    if not settings_manager.can_user_request_role(role_id, user_details.groups, user_email=user_details.email):
+    if not settings_manager.can_user_request_role(
+        role_id, user_details.groups, user_email=user_details.email,
+        user_username=user_details.username,
+    ):
         logger.warning(f"User '{requester_email}' is not authorized to request role '{role_name}'")
         raise HTTPException(
             status_code=403,

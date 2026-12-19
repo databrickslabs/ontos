@@ -32,6 +32,7 @@ class CompliancePolicy(BaseModel):
     is_active: bool = Field(default=True, description="Whether the policy is active")
     severity: str = Field(default="medium", description="Severity level: low, medium, high")
     category: str = Field(default="general", description="Category of the policy")
+    kind: str = Field(default="general", description="general or maturity (see ComplianceManager)")
 
 
 class ComplianceRun(BaseModel):

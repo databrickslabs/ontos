@@ -60,6 +60,7 @@ def user_has_feature(
             return False
         effective = effective_permissions_for_request(
             request, current_user.email, current_user.groups or [], auth_manager,
+            user_username=current_user.username,
         )
         return auth_manager.has_permission(effective, feature_id, level)
     except Exception:

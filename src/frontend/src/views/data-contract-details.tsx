@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { buildContractMetadataUpdate } from '@/lib/contract-metadata-payload'
 import { contractDomainErrorText } from '@/lib/contract-domain-error'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
@@ -8,7 +8,10 @@ import type { TFunction } from 'i18next'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus, Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2 } from 'lucide-react'
+import {
+  AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus,
+  Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2, ArrowUpCircle,
+} from 'lucide-react'
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
@@ -26,18 +29,24 @@ import { ColumnDef } from '@tanstack/react-table'
 import { useToast } from '@/hooks/use-toast'
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel'
 import EntityQualityPanel from '@/components/quality/entity-quality-panel'
+import EntityCostsPanel from '@/components/costs/entity-costs-panel'
+import { RatingPanel } from '@/components/ratings'
+import { DATA_CONTRACT_SECTIONS, VIEW_MODES, getSectionRender, type ViewMode } from '@/lib/detail-sections'
+import { SectionGate } from '@/components/common/section-gate'
 import { OwnershipPanel } from '@/components/common/ownership-panel'
 import { EntityTreePanel } from '@/components/common/entity-tree-panel'
 import { MaturityInline } from '@/components/common/maturity-inline'
 import { CommentSidebar } from '@/components/comments'
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog'
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips'
+import ConceptLink from '@/components/semantic/concept-link'
 import TagChip from '@/components/ui/tag-chip'
 import { useDomains } from '@/hooks/use-domains'
 import { usePermissions } from '@/stores/permissions-store'
 import { useUserStore } from '@/stores/user-store'
 import { FeatureAccessLevel } from '@/types/settings'
 import type { EntitySemanticLink } from '@/types/semantic-link'
+import { useEntitySemanticLinks } from '@/hooks/use-entity-semantic-links'
 import type { DataContract, SchemaObject, QualityRule, TeamMember, ServerConfig, SLARequirements } from '@/types/data-contract'
 import useBreadcrumbStore from '@/stores/breadcrumb-store'
 import { useJobCapabilitiesStore } from '@/stores/job-capabilities-store'
@@ -49,6 +58,8 @@ import QualityRuleFormDialog from '@/components/data-contracts/quality-rule-form
 import TeamMemberFormDialog from '@/components/data-contracts/team-member-form-dialog'
 import ServerConfigFormDialog from '@/components/data-contracts/server-config-form-dialog'
 import SLAFormDialog from '@/components/data-contracts/sla-form-dialog'
+import ContractContextSection from '@/components/data-contracts/contract-context-section'
+import { hasContractContext } from '@/components/data-contracts/contract-context'
 import InferFromCatalogDialog from '@/components/data-contracts/infer-from-catalog-dialog'
 import type { CatalogSchemaResult } from '@/components/data-contracts/infer-from-catalog-dialog'
 import InferFromAssetDialog from '@/components/data-contracts/infer-from-asset-dialog'
@@ -61,6 +72,8 @@ import LinkProductToContractDialog from '@/components/data-contracts/link-produc
 import VersioningRecommendationDialog from '@/components/common/versioning-recommendation-dialog'
 import CustomPropertyFormDialog from '@/components/data-contracts/custom-property-form-dialog'
 import CommitDraftDialog from '@/components/data-contracts/commit-draft-dialog'
+import UpgradeVersionDialog from '@/components/data-contracts/upgrade-version-dialog'
+import { canUpgradeOdcsVersion } from '@/lib/odcs-versions'
 import VersionNavigator from '@/components/common/version-navigator'
 import { contractActionErrorText } from '@/lib/contract-action-error'
 import type { DataProduct } from '@/types/data-product'
@@ -71,19 +84,20 @@ import { contractDraftErrorText, contractVersionErrorText } from '@/lib/contract
 import CertificationBadge from '@/components/common/certification-badge'
 import PublicationScopeBadge from '@/components/common/publication-scope-badge'
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs'
+import EntityLifecycleStatus from '@/components/lifecycle/entity-lifecycle-status'
+import {
+  awaitsReviewDecision, contractEditableInPlace, isActiveStage, isContractPublishable,
+} from '@/lib/lifecycle-stages'
+import { useLifecycleStageGroups } from '@/hooks/use-lifecycle-stage-groups'
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle'
 import { userHasApprovalPrivilege } from '@/lib/permissions'
-import { contractActionVisibility } from '@/lib/action-visibility'
+import { contractActionVisibility, isContractPersonalDraft, isDraftOwner } from '@/lib/action-visibility'
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
 
-// Status-based editability constants
-// Only draft/proposed contracts can be edited in place
-const EDITABLE_STATUSES = ['draft', 'proposed']
 
 // View mode for filtering contract details sections
-type ViewMode = 'minimal' | 'medium' | 'large'
 const VIEW_MODE_STORAGE_KEY = 'data-contract-view-mode'
 
 // Define column structure for schema properties
@@ -114,7 +128,6 @@ const createSchemaPropertyColumns = (
       const propertyKey = `${schemaName}#${property.name}`
       const links = propertyLinks[propertyKey] || []
 
-      const getLabel = (iri: string, label?: string) => (label && !/^https?:\/\//.test(label) && !/^urn:/.test(label)) ? label : (iri.split(/[\/#]/).pop() || iri)
       return (
         <div>
           <span className="font-mono font-medium">{property.name}</span>
@@ -123,21 +136,12 @@ const createSchemaPropertyColumns = (
           )}
           {links.length > 0 && (
             <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-              {links.map((link, idx) => {
-                const displayLabel = getLabel(link.iri, link.label)
-                return (
-                  <span key={idx} className="inline-flex items-center gap-1">
-                    <Columns2 className="h-3 w-3" />
-                    <span
-                      className="cursor-pointer hover:underline"
-                      onClick={() => window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')}
-                      title={link.iri}
-                    >
-                      {displayLabel}
-                    </span>
-                  </span>
-                )
-              })}
+              {links.map((link, idx) => (
+                <span key={idx} className="inline-flex items-center gap-1">
+                  <Columns2 className="h-3 w-3" />
+                  <ConceptLink iri={link.iri} label={link.label} />
+                </span>
+              ))}
             </div>
           )}
         </div>
@@ -224,14 +228,6 @@ const formatDate = (dateString: string | undefined, fallback: string = 'N/A'): s
   }
 };
 
-const getStatusColor = (status: string | undefined): 'default' | 'secondary' | 'destructive' | 'outline' => {
-  const lowerStatus = status?.toLowerCase() || '';
-  if (lowerStatus === 'active' || lowerStatus === 'approved') return 'default';
-  if (lowerStatus === 'draft' || lowerStatus === 'proposed') return 'secondary';
-  if (lowerStatus === 'retired' || lowerStatus === 'deprecated' || lowerStatus === 'rejected') return 'outline';
-  return 'default';
-};
-
 export default function DataContractDetails() {
   const { t } = useTranslation(['data-contracts', 'common'])
   const { contractId } = useParams<{ contractId: string }>()
@@ -265,10 +261,23 @@ export default function DataContractDetails() {
   const [versioningAnalysis, setVersioningAnalysis] = useState<any>(null)
   const [versioningUserCanOverride, setVersioningUserCanOverride] = useState(false)
   const [pendingUpdate, setPendingUpdate] = useState<any>(null)
-  const [links, setLinks] = useState<EntitySemanticLink[]>([])
+  // Linked concepts (contract, schema and column level): read only with semantic-models
+  // Read-only, edited with Read/Write; without the read nothing is requested
+  const {
+    links, canRead: canReadConcepts, canWrite: canWriteConcepts, reload: reloadLinks,
+  } = useEntitySemanticLinks('data_contract', contractId)
   const [selectedSchemaIndex, setSelectedSchemaIndex] = useState(0)
   const [schemaLinks, setSchemaLinks] = useState<Record<string, EntitySemanticLink[]>>({})
   const [propertyLinks, setPropertyLinks] = useState<Record<string, EntitySemanticLink[]>>({})
+  // The contract last read, so fetchDetails knows a refresh from the first read
+  const contractReadFor = useRef<string | null>(null)
+  // Without the read, no schema or column links from before stay on the page
+  useEffect(() => {
+    if (!canReadConcepts) {
+      setSchemaLinks({})
+      setPropertyLinks({})
+    }
+  }, [canReadConcepts])
 
   // Lazy-loaded schema properties with pagination
   const [schemaProperties, setSchemaProperties] = useState<Record<string, SchemaProperty[]>>({})
@@ -300,6 +309,7 @@ export default function DataContractDetails() {
 
   // Commit draft dialog state
   const [isCommitDraftDialogOpen, setIsCommitDraftDialogOpen] = useState(false)
+  const [isUpgradeDialogOpen, setIsUpgradeDialogOpen] = useState(false)
 
   const [certificationLevels, setCertificationLevels] = useState<CertificationLevel[]>([])
   const [certifyDialogOpen, setCertifyDialogOpen] = useState(false)
@@ -313,6 +323,8 @@ export default function DataContractDetails() {
   const isContractAdmin = contractPermissionLevel === FeatureAccessLevel.ADMIN || contractPermissionLevel === FeatureAccessLevel.FULL
   const canWriteContracts =
     !permissionsLoading && hasPermission('data-contracts', FeatureAccessLevel.READ_WRITE)
+  const canRead =
+    !permissionsLoading && hasPermission('data-contracts', FeatureAccessLevel.READ_ONLY)
   const canApproveContractLifecycle = userHasApprovalPrivilege(
     ApprovalEntity.CONTRACTS,
     userInfo?.groups,
@@ -323,9 +335,14 @@ export default function DataContractDetails() {
 
   // Computed properties for status-based editability
   // Admins bypass status restrictions; others need draft/proposed
-  const canEditInPlace = isContractAdmin || !!(contract?.status && EDITABLE_STATUSES.includes(contract.status.toLowerCase()))
-  // Personal drafts are editable since they have draft status
-  const isPersonalDraft = contract?.draftOwnerId != null
+  // Editable in place in a draft stage or the stage submit-review reaches (draft /
+  // proposed by default), the backend's editable_in_place
+  const { groups: contractGroups } = useLifecycleStageGroups('data_contract')
+  const canEditInPlace = isContractAdmin
+    || !!(contract?.status && contractEditableInPlace(contract, contractGroups))
+  // A personal draft: an owner stamp in the draft stage, not a stale stamp on a
+  // contract that moved on (#2002)
+  const isPersonalDraft = isContractPersonalDraft(contract)
   // Contract is read-only if it's not editable and not a personal draft
   const isReadOnly = !canEditInPlace
   // Header actions: status AND the caller's permission (#1730)
@@ -335,12 +352,15 @@ export default function DataContractDetails() {
     canApprove: canApproveContractLifecycle,
     canEditInPlace,
     isPersonalDraft,
+    isDraftOwner: isDraftOwner(contract?.draftOwnerId, userInfo),
+    statusCategory: contract?.status_category,
+    awaitingReview: contract ? awaitsReviewDecision(contract, contractGroups) : false,
   })
 
   // View mode state for filtering sections - initialize from localStorage
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const stored = localStorage.getItem(VIEW_MODE_STORAGE_KEY)
-    if (stored && ['minimal', 'medium', 'large'].includes(stored)) {
+    if (stored && (VIEW_MODES as ReadonlyArray<string>).includes(stored)) {
       return stored as ViewMode
     }
     return 'minimal' // Default, will be updated by getDefaultViewMode effect if needed
@@ -470,7 +490,7 @@ export default function DataContractDetails() {
   }
 
   const fetchSchemaSemanticLinks = useCallback(async (schemaName: string) => {
-    if (!contractId || !schemaName) return
+    if (!contractId || !schemaName || !canReadConcepts) return
     try {
       const schemaEntityId = `${contractId}#${schemaName}`
       const schemaLinksRes = await fetch(`/api/semantic-links/entity/data_contract_schema/${encodeURIComponent(schemaEntityId)}`)
@@ -481,13 +501,13 @@ export default function DataContractDetails() {
     } catch (e) {
       console.warn('Failed to fetch schema links for', schemaName, ':', e)
     }
-  }, [contractId])
+  }, [contractId, canReadConcepts])
 
   // Fetch column-level concept assignments for a schema in one call. Links are
   // stored with entity_id "{contractId}#{schema}#{property}"; we key state by
   // "{schema}#{property}" to match the column renderer (see propertyLinks use).
   const fetchPropertySemanticLinks = useCallback(async (schemaName: string) => {
-    if (!contractId || !schemaName) return
+    if (!contractId || !schemaName || !canReadConcepts) return
     try {
       const prefix = `${contractId}#${schemaName}#`
       const res = await fetch(`/api/semantic-links/entity-prefix/data_contract_property/${encodeURIComponent(prefix)}`)
@@ -516,7 +536,7 @@ export default function DataContractDetails() {
     } catch (e) {
       console.warn('Failed to fetch property links for', schemaName, ':', e)
     }
-  }, [contractId])
+  }, [contractId, canReadConcepts])
 
   const fetchSchemaProperties = useCallback(async (schemaName: string, page: number = 0) => {
     if (!contractId || !schemaName) return
@@ -567,10 +587,7 @@ export default function DataContractDetails() {
     setError(null)
     setDynamicTitle(t('common:actions.loading', 'Loading...'))
     try {
-      const [contractRes, linksRes] = await Promise.all([
-        fetch(`/api/data-contracts/${contractId}`),
-        fetch(`/api/semantic-links/entity/data_contract/${contractId}`)
-      ])
+      const contractRes = await fetch(`/api/data-contracts/${contractId}`)
 
       if (!contractRes.ok) throw new Error(t('data-contracts:detailsView.errors.loadContractFailed', 'Failed to load contract'))
       const contractData: DataContract = await contractRes.json()
@@ -584,6 +601,10 @@ export default function DataContractDetails() {
       })
       setContract(contractData)
       setDynamicTitle(contractData.name)
+      // The hook reads the links when the contract opens. A refresh reads them again,
+      // because a save can add links (authoritative definitions).
+      if (contractReadFor.current === contractId) await reloadLinks()
+      contractReadFor.current = contractId
 
       // Fetch team metadata (ODCS v3.1.0)
       try {
@@ -595,13 +616,6 @@ export default function DataContractDetails() {
           setTeamMetaDesc(tm?.description || '')
         }
       } catch { /* ignore */ }
-
-      if (linksRes.ok) {
-        const linksData = await linksRes.json()
-        setLinks(Array.isArray(linksData) ? linksData : [])
-      } else {
-        setLinks([])
-      }
 
       // Schema and property semantic links are now fetched on-demand
       // when the user selects a schema (see fetchSchemaSemanticLinks)
@@ -642,7 +656,8 @@ export default function DataContractDetails() {
         scope: selectedPublishScope,
       })
       if (response.error) {
-        throw new Error(typeof response.error === 'string' ? response.error : t('data-contracts:detailsView.errors.publishScopeUpdateFailed', 'Publish scope update failed'))
+        // A before_publish gate's reasons (e.g. waiting for approval) in the user's language
+        throw new Error(statusChangeErrorText(response, t, 'data-contracts') || t('data-contracts:detailsView.errors.publishScopeUpdateFailed', 'Publish scope update failed'))
       }
       toast({ title: t('data-contracts:detailsView.toast.publicationUpdatedTitle', 'Publication updated'), description: t('data-contracts:detailsView.toast.publicationUpdatedDesc', 'Publication scope has been saved.') })
       setPublishDialogOpen(false)
@@ -1155,6 +1170,11 @@ export default function DataContractDetails() {
     await updateContract({ servers: updatedServers })
   }
 
+  // Context handler: a save replaces the stored context, `{}` removes it
+  const handleUpdateContext = async (context: Record<string, unknown>) => {
+    await updateContract({ context })
+  }
+
   // SLA handler
   const handleUpdateSLA = async (sla: SLARequirements) => {
     await updateContract({ sla })
@@ -1479,6 +1499,8 @@ export default function DataContractDetails() {
             required: p.required,
             description: p.description,
             partitioned: p.partitioned,
+            primaryKey: p.primaryKey,
+            primaryKeyPosition: p.primaryKeyPosition,
           })),
         }
         await handleAddSchema(newSchema)
@@ -1645,27 +1667,9 @@ export default function DataContractDetails() {
   }
 
 
-  // Helper functions for conditional rendering based on view mode
-  const shouldShowSection = (section: string): boolean => {
-    switch (viewMode) {
-      case 'minimal':
-        return ['metadata', 'description', 'schemas'].includes(section)
-      case 'medium':
-        return !['quality-rules', 'sla', 'access-control', 'custom-properties', 'support', 'authoritative-definitions'].includes(section)
-      case 'large':
-        return true
-      default:
-        return false
-    }
-  }
-
-  // Special case for linked products in minimal mode
-  const shouldShowLinkedProducts = (): boolean => {
-    if (viewMode === 'minimal') {
-      return linkedProducts.length > 0
-    }
-    return shouldShowSection('linked-products')
-  }
+  // Order and S|M|L visibility come from DATA_CONTRACT_SECTIONS (#1828).
+  const sectionRender = (key: string, hasData?: boolean) =>
+    getSectionRender(DATA_CONTRACT_SECTIONS, key, viewMode, { canRead, canWrite: canWriteContracts }, hasData)
 
   if (loading) {
     return (
@@ -1790,7 +1794,7 @@ export default function DataContractDetails() {
               <Button size="sm" variant="destructive" onClick={handleReject}>{t('data-contracts:detailsView.header.reject', 'Reject')}</Button>
             </>
           )}
-          {contract && contract.status?.toLowerCase() === 'active' && canApproveContractLifecycle && (
+          {contract && isActiveStage(contract) && canApproveContractLifecycle && (
             <Button
               variant="outline"
               size="sm"
@@ -1804,7 +1808,7 @@ export default function DataContractDetails() {
             </Button>
           )}
           {contract &&
-            ['active', 'approved'].includes((contract.status || '').toLowerCase()) &&
+            isContractPublishable(contract, contractGroups) &&
             canWriteContracts && (
               <Button
                 variant="outline"
@@ -1826,8 +1830,8 @@ export default function DataContractDetails() {
             onToggle={() => setIsCommentSidebarOpen(!isCommentSidebarOpen)}
             className="h-8"
           />
-          {/* Personal draft actions */}
-          {isPersonalDraft && (
+          {/* Personal draft actions (the owner's) */}
+          {contractActions.commitDiscard && (
             <>
               <Button variant="default" onClick={() => setIsCommitDraftDialogOpen(true)} size="sm">
                 <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.commitChanges', 'Commit Changes')}
@@ -1847,6 +1851,16 @@ export default function DataContractDetails() {
           {contractActions.newVersion && (
             <Button variant="outline" onClick={handleCreateNewVersion} size="sm">
               <CopyPlus className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.createNewVersion', 'Create New Version')}
+            </Button>
+          )}
+          {/* Upgrade ODCS version (when a newer standard is available) */}
+          {/* Only once the contract has loaded: the header renders before it (#1661),
+              and an empty apiVersion would otherwise read as upgradable. */}
+          {contract && contractActions.newVersion && !isPersonalDraft
+            && canUpgradeOdcsVersion(contract.apiVersion) && (
+            <Button variant="outline" onClick={() => setIsUpgradeDialogOpen(true)} size="sm">
+              <ArrowUpCircle className="mr-2 h-4 w-4" />
+              {t('data-contracts:upgradeDialog.title')}
             </Button>
           )}
           {/* Edit metadata only if editable */}
@@ -1905,9 +1919,15 @@ export default function DataContractDetails() {
             </div>
             <div className="flex items-end gap-5 shrink-0">
               <div className="flex flex-col items-center gap-1">
-                <Badge variant={getStatusColor(contract.status)}>
-                  {contract.status || '—'}
-                </Badge>
+                {/* Status from the stage data, its lifecycle group and "Change lifecycle" */}
+                <EntityLifecycleStatus
+                  entityType="data_contract"
+                  entityId={contract.id}
+                  status={contract.status}
+                  refreshKey={`${contract.status}|${contract.lifecycle_stage_group_id ?? ''}`}
+                  onChanged={() => { fetchDetails(); }}
+                  layout="badge"
+                />
                 <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('data-contracts:detailsView.metadata.status', 'Status')}</span>
               </div>
               {contract.id && (
@@ -2075,1136 +2095,1203 @@ export default function DataContractDetails() {
                   )}
                 </div>
               </div>
-              <div className="flex-1 min-w-0">
-                <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-contracts:detailsView.metadata.linkedBusinessConcepts', 'Linked Business Concepts')}:</Label>
-                <LinkedConceptChips
-                  links={links}
-                  onRemove={canEditInPlace ? (id) => removeLink(id) : undefined}
-                  trailing={canEditInPlace ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add', 'Add')}</Button> : undefined}
-                />
-              </div>
+              {canReadConcepts && (
+                <div className="flex-1 min-w-0" data-testid="contract-linked-concepts">
+                  <Label className="text-xs text-muted-foreground mb-1.5 block">{t('data-contracts:detailsView.metadata.linkedBusinessConcepts', 'Linked Business Concepts')}:</Label>
+                  <LinkedConceptChips
+                    links={links}
+                    onRemove={canEditInPlace && canWriteConcepts ? (id) => removeLink(id) : undefined}
+                    trailing={canEditInPlace && canWriteConcepts ? <Button size="sm" variant="outline" onClick={() => setIriDialogOpen(true)} className="h-6 text-xs">{t('common:actions.add', 'Add')}</Button> : undefined}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </CardContent>
       </Card>
 
       {/* Structured Description (ODCS) */}
-      {shouldShowSection('description') && contract.description && (contract.description.purpose || contract.description.usage || contract.description.limitations) && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              <span className="flex items-center">
-                <FileText className="mr-2 h-5 w-5" />
-                {t('common:labels.description', 'Description')}
-              </span>
-              {canEditInPlace && (
-                <Button size="sm" variant="outline" onClick={() => setIsBasicFormOpen(true)}>
-                  <Pencil className="h-4 w-4" />
-                </Button>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {contract.description.purpose && (
-              <div>
-                <Label>{t('data-contracts:detailsView.description.purpose', 'Purpose')}:</Label>
-                <p className="text-sm mt-1">{contract.description.purpose}</p>
-              </div>
-            )}
-            {contract.description.limitations && (
-              <div>
-                <Label>{t('data-contracts:detailsView.description.limitations', 'Limitations')}:</Label>
-                <p className="text-sm mt-1">{contract.description.limitations}</p>
-              </div>
-            )}
-            {contract.description.usage && (
-              <div>
-                <Label>{t('data-contracts:detailsView.description.usage', 'Usage')}:</Label>
-                <p className="text-sm mt-1">{contract.description.usage}</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Schemas Section */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-xl">{t('data-contracts:detailsView.schemas.title', 'Schemas ({{count}})', { count: contract.schema?.length || 0 })}</CardTitle>
-              <CardDescription>{t('data-contracts:detailsView.schemas.subtitle', 'Database schema definitions')}</CardDescription>
-            </div>
-            <div className="flex gap-2">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  {/* Wrapper span: a disabled button emits no pointer events of its own. */}
-                  <span tabIndex={isDqxJobInstalled ? -1 : 0}>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setIsDqxSchemaSelectOpen(true)}
-                      disabled={!contract.schema || contract.schema.length === 0 || !isDqxJobInstalled}
-                    >
-                      <Sparkles className="h-4 w-4 mr-1.5" />
-                      {t('data-contracts:detailsView.schemas.profileWithDqx', 'Profile with DQX')}
-                    </Button>
+      <SectionGate section="description" resetKey={contract.id} render={sectionRender('description')}>
+        {() => (
+          contract.description && (contract.description.purpose || contract.description.usage || contract.description.limitations) && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between">
+                  <span className="flex items-center">
+                    <FileText className="mr-2 h-5 w-5" />
+                    {t('common:labels.description', 'Description')}
                   </span>
-                </TooltipTrigger>
-                {!isDqxJobInstalled && (
-                  <TooltipContent className="max-w-xs">
-                    <p>{t('data-contracts:detailsView.schemas.dqxAdminHint', 'Ask your admin to enable the background job.')}</p>
-                    {canRequestJobEnablement && (
-                      <button
-                        type="button"
-                        onClick={handleRequestDqxJob}
-                        disabled={isRequestingDqxJob}
-                        className="mt-1 inline-flex items-center underline underline-offset-2 hover:no-underline disabled:opacity-60"
-                      >
-                        {isRequestingDqxJob && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
-                        {isRequestingDqxJob ? t('data-contracts:detailsView.schemas.notifyingAdmin', 'Notifying admin...') : t('data-contracts:detailsView.schemas.notifyAdmin', 'Notify admin')}
-                      </button>
-                    )}
-                  </TooltipContent>
-                )}
-              </Tooltip>
-              {canEditInPlace && (
-                <>
-                  <Button size="sm" variant="outline" onClick={() => setIsInferFromCatalogOpen(true)} disabled={isInferringSchema}>
-                    {isInferringSchema ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Database className="h-4 w-4 mr-1.5" />}
-                    {isInferringSchema ? t('data-contracts:detailsView.schemas.inferring', 'Inferring...') : t('data-contracts:detailsView.schemas.inferFromCatalog', 'Infer from Catalog')}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setIsInferFromAssetOpen(true)} disabled={isInferringSchema}>
-                    <Package className="h-4 w-4 mr-1.5" />
-                    {t('data-contracts:detailsView.schemas.inferFromAsset', 'Infer from Asset')}
-                  </Button>
-                  <Button size="sm" onClick={() => { setEditingSchemaIndex(null); setIsSchemaFormOpen(true); }}>
-                    <Plus className="h-4 w-4 mr-1.5" />
-                    {t('data-contracts:schemaEditor.addSchema', 'Add Schema')}
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {isProfilingRunning && (
-            <Alert className="mb-4">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <AlertDescription className="flex items-center justify-between">
-                <span>
-                  {t('data-contracts:detailsView.schemas.profilingInProgress', 'DQX profiling in progress... Results will appear here when complete.')}
-                </span>
-              </AlertDescription>
-            </Alert>
-          )}
-          {!isProfilingRunning && pendingSuggestionsCount > 0 && (
-            <Alert className="mb-4">
-              <Sparkles className="h-4 w-4" />
-              <AlertDescription className="flex items-center justify-between">
-                <span>
-                  {t('data-contracts:detailsView.schemas.suggestionsAvailable', '{{count}} quality check suggestions available from DQX profiling', { count: pendingSuggestionsCount })}
-                </span>
-                <Button 
-                  size="sm" 
-                  variant="outline" 
-                  onClick={() => handleOpenSuggestions()}
-                >
-                  {t('data-contracts:detailsView.schemas.reviewSuggestions', 'Review Suggestions')}
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )}
-          {isInferringSchema && (
-            <Alert className="mb-4">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <AlertDescription>
-                {t('data-contracts:detailsView.schemas.inferringSchemaWait', 'Inferring schema... This may take a moment.')}
-              </AlertDescription>
-            </Alert>
-          )}
-          {!contract.schema || contract.schema.length === 0 ? (
-            <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
-              <div className="text-muted-foreground mb-2">{t('data-contracts:detailsView.schemas.noSchemasYet', 'No schemas defined yet')}</div>
-              <div className="text-sm text-muted-foreground mb-4">
-                {canEditInPlace
-                  ? t('data-contracts:detailsView.schemas.defineStructure', 'Define the structure of your data by adding schemas')
-                  : t('data-contracts:detailsView.schemas.noSchemasReadOnly', 'This contract has no schemas defined')}
-              </div>
-              {canEditInPlace && (
-                <div className="flex gap-3 justify-center flex-wrap">
-                  <Button variant="outline" onClick={() => setIsInferFromCatalogOpen(true)} disabled={isInferringSchema}>
-                    {isInferringSchema ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Database className="h-4 w-4 mr-2" />}
-                    {isInferringSchema ? t('data-contracts:detailsView.schemas.inferringSchema', 'Inferring Schema...') : t('data-contracts:detailsView.schemas.inferFromCatalog', 'Infer from Catalog')}
-                  </Button>
-                  <Button variant="outline" onClick={() => setIsInferFromAssetOpen(true)} disabled={isInferringSchema}>
-                    <Package className="h-4 w-4 mr-2" />
-                    {t('data-contracts:detailsView.schemas.inferFromAsset', 'Infer from Asset')}
-                  </Button>
-                  <Button onClick={() => { setEditingSchemaIndex(null); setIsSchemaFormOpen(true); }}>
-                    <Plus className="h-4 w-4 mr-2" />
-                    {t('data-contracts:detailsView.schemas.addSchemaManually', 'Add Schema Manually')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          ) : contract.schema.length === 1 ? (
-              // Single schema - simple view
-              <div className="space-y-4">
-                <div className="flex items-center gap-4 justify-between">
-                  <div>
-                    <Label className="text-base font-semibold">{contract.schema[0].name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: 1 })}</Label>
-                    {contract.schema[0].name && schemaLinks[contract.schema[0].name] && schemaLinks[contract.schema[0].name].length > 0 && (
-                      <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-                        {schemaLinks[contract.schema[0].name].map((link, idx) => (
-                          <span key={idx} className="inline-flex items-center gap-1">
-                            <Shapes className="h-3 w-3" />
-                            <span
-                              className="cursor-pointer hover:underline"
-                              onClick={() => {
-                                const displayLabel = (link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)
-                                window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')
-                              }}
-                              title={link.iri}
-                            >
-                              {(link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    {contract.schema[0].physicalName && (
-                      <a
-                        href={`/catalog-commander?table=${encodeURIComponent(contract.schema[0].physicalName)}`}
-                        className="flex items-center gap-1.5 text-sm text-primary hover:underline"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[0].physicalName })}
-                      >
-                        <Database className="h-4 w-4" />
-                        {contract.schema[0].physicalName}
-                      </a>
-                    )}
-                    {canEditInPlace && (
-                      <>
-                        <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(0)}>
-                          {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(0)} className="text-destructive hover:text-destructive">
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-                {renderSchemaPropertiesTable()}
-
-                {/* Schema Authoritative Definitions */}
-                {shouldShowSection('authoritative-definitions') && (() => {
-                  const schemaId = (contract.schema[0] as any).id || contract.schema[0].name
-                  const defs = schemaAuthDefs[schemaId] || []
-                  return (
-                    <div className="mt-4 pt-4 border-t">
-                      <div className="flex items-center justify-between mb-3">
-                        <h4 className="text-sm font-semibold">{t('data-contracts:detailsView.authDefs.schemaTitle', 'Authoritative Definitions ({{count}})', { count: defs.length })}</h4>
-                        {canEditInPlace && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setActiveSchemaIdForAuthDef(schemaId)
-                              setEditingSchemaAuthDef(null)
-                              setIsSchemaAuthDefFormOpen(true)
-                            }}
-                          >
-                            <Plus className="h-3 w-3 mr-1" />
-                            {t('common:actions.add', 'Add')}
-                          </Button>
-                        )}
-                      </div>
-                      {defs.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneForSchema', 'No authoritative definitions for this schema.')}</p>
-                      ) : (
-                        <div className="space-y-2">
-                          {defs.map((def, idx) => (
-                            <div key={def.id} className="flex items-start justify-between p-2 border rounded text-xs">
-                              <div className="space-y-1 flex-1">
-                                <Badge variant="secondary" className="text-xs">{def.type}</Badge>
-                                <a href={def.url} target="_blank" rel="noreferrer" className="text-primary hover:underline block break-all">
-                                  {def.url}
-                                </a>
-                              </div>
-                              {canEditInPlace && (
-                                <div className="flex gap-1 ml-2">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setEditingSchemaAuthDef({ schemaId, index: idx })
-                                      setIsSchemaAuthDefFormOpen(true)
-                                    }}
-                                    className="h-6 w-6 p-0"
-                                  >
-                                    <Pencil className="h-3 w-3" />
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => handleDeleteSchemaAuthDef(schemaId, idx)}
-                                    className="h-6 w-6 p-0 text-destructive hover:text-destructive"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </Button>
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })()}
-              </div>
-            ) : contract.schema.length > 6 ? (
-              // Many schemas - use dropdown selector
-              <div className="space-y-4">
-                <div className="flex items-center gap-4">
-                  <Label>{t('data-contracts:detailsView.schemas.selectSchema', 'Select Schema')}:</Label>
-                  <Select value={selectedSchemaIndex.toString()} onValueChange={(value) => setSelectedSchemaIndex(parseInt(value))}>
-                    <SelectTrigger className="w-80">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="max-h-[40vh] overflow-y-auto" position="popper" sideOffset={5}>
-                      {contract.schema.map((schemaObj, idx) => (
-                        <SelectItem key={idx} value={idx.toString()}>
-                          {schemaObj.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: idx + 1 })} {t('data-contracts:detailsView.schemas.columnsCount', '({{count}} columns)', { count: schemaPropTotal[schemaObj.name] ?? schemaObj.propertyCount ?? 0 })}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-4">
-                  <div className="flex items-center gap-4 justify-between">
-                    <div>
-                      <Label className="text-base font-semibold">{contract.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
-                      {contract.schema[selectedSchemaIndex]?.stableId && (
-                        <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{contract.schema[selectedSchemaIndex].stableId}</span>
-                      )}
-                      {contract.schema[selectedSchemaIndex]?.relationships && contract.schema[selectedSchemaIndex].relationships!.length > 0 && (
-                        <Badge variant="outline" className="ml-2 text-xs">
-                          <Link2 className="h-3 w-3 mr-1" />
-                          {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: contract.schema[selectedSchemaIndex].relationships!.length })}
-                        </Badge>
-                      )}
-                      {contract.schema[selectedSchemaIndex]?.name && schemaLinks[contract.schema[selectedSchemaIndex].name] && schemaLinks[contract.schema[selectedSchemaIndex].name].length > 0 && (
-                        <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-                          {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
-                            <span key={idx} className="inline-flex items-center gap-1">
-                              <Shapes className="h-3 w-3" />
-                              <span
-                                className="cursor-pointer hover:underline"
-                                onClick={() => {
-                                  const displayLabel = (link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)
-                                  window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')
-                                }}
-                                title={link.iri}
-                              >
-                                {(link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)}
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex gap-2">
-                      {contract.schema[selectedSchemaIndex]?.physicalName && (
-                        <a
-                          href={`/catalog-commander?table=${encodeURIComponent(contract.schema[selectedSchemaIndex].physicalName)}`}
-                          className="flex items-center gap-1.5 text-sm text-primary hover:underline"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[selectedSchemaIndex].physicalName })}
-                        >
-                          <Database className="h-4 w-4" />
-                          {contract.schema[selectedSchemaIndex].physicalName}
-                        </a>
-                      )}
-                      {canEditInPlace && (
-                        <>
-                          <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(selectedSchemaIndex)}>
-                            {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(selectedSchemaIndex)} className="text-destructive hover:text-destructive">
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  {renderSchemaPropertiesTable()}
-
-                  {/* Schema Authoritative Definitions */}
-                  {shouldShowSection('authoritative-definitions') && (() => {
-                    const schemaId = (contract.schema[selectedSchemaIndex] as any).id || contract.schema[selectedSchemaIndex].name
-                    const defs = schemaAuthDefs[schemaId] || []
-                    return (
-                      <div className="mt-4 pt-4 border-t">
-                        <div className="flex items-center justify-between mb-3">
-                          <h4 className="text-sm font-semibold">{t('data-contracts:detailsView.authDefs.schemaTitle', 'Authoritative Definitions ({{count}})', { count: defs.length })}</h4>
-                          {canEditInPlace && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                setActiveSchemaIdForAuthDef(schemaId)
-                                setEditingSchemaAuthDef(null)
-                                setIsSchemaAuthDefFormOpen(true)
-                              }}
-                            >
-                              <Plus className="h-3 w-3 mr-1" />
-                              {t('common:actions.add', 'Add')}
-                            </Button>
-                          )}
-                        </div>
-                        {defs.length === 0 ? (
-                          <p className="text-xs text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneForSchema', 'No authoritative definitions for this schema.')}</p>
-                        ) : (
-                          <div className="space-y-2">
-                            {defs.map((def, idx) => (
-                              <div key={def.id} className="flex items-start justify-between p-2 border rounded text-xs">
-                                <div className="space-y-1 flex-1">
-                                  <Badge variant="secondary" className="text-xs">{def.type}</Badge>
-                                  <a href={def.url} target="_blank" rel="noreferrer" className="text-primary hover:underline block break-all">
-                                    {def.url}
-                                  </a>
-                                </div>
-                                {canEditInPlace && (
-                                  <div className="flex gap-1 ml-2">
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        setEditingSchemaAuthDef({ schemaId, index: idx })
-                                        setIsSchemaAuthDefFormOpen(true)
-                                      }}
-                                      className="h-6 w-6 p-0"
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => handleDeleteSchemaAuthDef(schemaId, idx)}
-                                      className="h-6 w-6 p-0 text-destructive hover:text-destructive"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })()}
-                </div>
-              </div>
-            ) : (
-              // Few schemas - use tabs with custom scrollable container
-              <div className="space-y-4">
-                <div className="w-full overflow-x-auto">
-                  <div className="flex border-b border-border">
-                    {contract.schema.map((schemaObj, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => setSelectedSchemaIndex(idx)}
-                        className={`flex-shrink-0 px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
-                          selectedSchemaIndex === idx
-                            ? 'border-primary text-primary'
-                            : 'border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground'
-                        }`}
-                      >
-                        {schemaObj.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: idx + 1 })}
-                        <span className="ml-2 text-xs">
-                          ({schemaPropTotal[schemaObj.name] ?? schemaObj.propertyCount ?? schemaObj.properties?.length ?? 0})
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-4">
-                  <div className="flex items-center gap-4 justify-between">
-                    <div>
-                      <Label className="text-base font-semibold">{contract.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
-                      {contract.schema[selectedSchemaIndex]?.stableId && (
-                        <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{contract.schema[selectedSchemaIndex].stableId}</span>
-                      )}
-                      {contract.schema[selectedSchemaIndex]?.relationships && contract.schema[selectedSchemaIndex].relationships!.length > 0 && (
-                        <Badge variant="outline" className="ml-2 text-xs">
-                          <Link2 className="h-3 w-3 mr-1" />
-                          {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: contract.schema[selectedSchemaIndex].relationships!.length })}
-                        </Badge>
-                      )}
-                      {contract.schema[selectedSchemaIndex]?.name && schemaLinks[contract.schema[selectedSchemaIndex].name] && schemaLinks[contract.schema[selectedSchemaIndex].name].length > 0 && (
-                        <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
-                          {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
-                            <span key={idx} className="inline-flex items-center gap-1">
-                              <Shapes className="h-3 w-3" />
-                              <span
-                                className="cursor-pointer hover:underline"
-                                onClick={() => {
-                                  const displayLabel = (link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)
-                                  window.open(`/data-catalog?concept=${encodeURIComponent(displayLabel)}`, '_blank')
-                                }}
-                                title={link.iri}
-                              >
-                                {(link.label && !/^https?:\/\//.test(link.label) && !/^urn:/.test(link.label)) ? link.label : (link.iri.split(/[\/#]/).pop() || link.iri)}
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex gap-2">
-                      {contract.schema[selectedSchemaIndex]?.physicalName && (
-                        <a
-                          href={`/catalog-commander?table=${encodeURIComponent(contract.schema[selectedSchemaIndex].physicalName)}`}
-                          className="flex items-center gap-1.5 text-sm text-primary hover:underline"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[selectedSchemaIndex].physicalName })}
-                        >
-                          <Database className="h-4 w-4" />
-                          {contract.schema[selectedSchemaIndex].physicalName}
-                        </a>
-                      )}
-                      {canEditInPlace && (
-                        <>
-                          <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(selectedSchemaIndex)}>
-                            {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(selectedSchemaIndex)} className="text-destructive hover:text-destructive">
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  {renderSchemaPropertiesTable()}
-
-                  {/* Schema Authoritative Definitions */}
-                  {shouldShowSection('authoritative-definitions') && (() => {
-                    const schemaId = (contract.schema[selectedSchemaIndex] as any).id || contract.schema[selectedSchemaIndex].name
-                    const defs = schemaAuthDefs[schemaId] || []
-                    return (
-                      <div className="mt-4 pt-4 border-t">
-                        <div className="flex items-center justify-between mb-3">
-                          <h4 className="text-sm font-semibold">{t('data-contracts:detailsView.authDefs.schemaTitle', 'Authoritative Definitions ({{count}})', { count: defs.length })}</h4>
-                          {canEditInPlace && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                setActiveSchemaIdForAuthDef(schemaId)
-                                setEditingSchemaAuthDef(null)
-                                setIsSchemaAuthDefFormOpen(true)
-                              }}
-                            >
-                              <Plus className="h-3 w-3 mr-1" />
-                              {t('common:actions.add', 'Add')}
-                            </Button>
-                          )}
-                        </div>
-                        {defs.length === 0 ? (
-                          <p className="text-xs text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneForSchema', 'No authoritative definitions for this schema.')}</p>
-                        ) : (
-                          <div className="space-y-2">
-                            {defs.map((def, idx) => (
-                              <div key={def.id} className="flex items-start justify-between p-2 border rounded text-xs">
-                                <div className="space-y-1 flex-1">
-                                  <Badge variant="secondary" className="text-xs">{def.type}</Badge>
-                                  <a href={def.url} target="_blank" rel="noreferrer" className="text-primary hover:underline block break-all">
-                                    {def.url}
-                                  </a>
-                                </div>
-                                {canEditInPlace && (
-                                  <div className="flex gap-1 ml-2">
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        setEditingSchemaAuthDef({ schemaId, index: idx })
-                                        setIsSchemaAuthDefFormOpen(true)
-                                      }}
-                                      className="h-6 w-6 p-0"
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => handleDeleteSchemaAuthDef(schemaId, idx)}
-                                      className="h-6 w-6 p-0 text-destructive hover:text-destructive"
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })()}
-                </div>
-              </div>
-            )
-          }
-        </CardContent>
-      </Card>
-
-      {/* Linked Data Products Section */}
-      {shouldShowLinkedProducts() && (
-        <Card>
-          <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-xl flex items-center gap-2">
-                <Package className="h-5 w-5 text-primary" />
-                {t('data-contracts:detailsView.linkedProducts.title', 'Linked Data Products ({{count}})', { count: linkedProducts.length })}
-              </CardTitle>
-              <CardDescription>{t('data-contracts:detailsView.linkedProducts.subtitle', 'Data Products using this contract for deliverables')}</CardDescription>
-            </div>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setIsLinkProductDialogOpen(true)}
-                disabled={!contract || !['active', 'approved'].includes((contract.status || '').toLowerCase())}
-              >
-                <Plus className="h-4 w-4 mr-1.5" />
-                {t('data-contracts:detailsView.linkedProducts.linkExisting', 'Link to Existing Product')}
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => setIsCreateProductDialogOpen(true)}
-                disabled={!contract || !['active', 'approved'].includes((contract.status || '').toLowerCase())}
-              >
-                <Plus className="h-4 w-4 mr-1.5" />
-                {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {loadingProducts ? (
-            <div className="flex justify-center py-8">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
-            </div>
-          ) : linkedProducts.length === 0 ? (
-            <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
-              <Package className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
-              <div className="text-muted-foreground mb-2">{t('data-contracts:detailsView.linkedProducts.noneYet', 'No linked data products yet')}</div>
-              <div className="text-sm text-muted-foreground mb-4">
-                {t('data-contracts:detailsView.linkedProducts.emptyHint', 'Create a data product that uses this contract to govern a deliverable')}
-              </div>
-              {contract && ['active', 'approved'].includes((contract.status || '').toLowerCase()) ? (
-                <Button onClick={() => setIsCreateProductDialogOpen(true)}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
-                </Button>
-              ) : (
-                <div className="text-sm text-muted-foreground italic">
-                  {t('data-contracts:detailsView.linkedProducts.statusRequirement', "Contract must be in 'active' or 'approved' status")}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {linkedProducts.map((product) => {
-                // Find output ports that use this contract
-                const linkedPorts = product.outputPorts?.filter(port => port.contractId === contractId) || [];
-                return (
-                  <div
-                    key={product.id}
-                    className="p-4 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer"
-                    onClick={() => navigate(`${productBasePath}/${product.id}`)}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <div className="font-medium text-base">{product.name || t('data-contracts:detailsView.linkedProducts.unnamedProduct', 'Unnamed Product')}</div>
-                        {product.description?.purpose && (
-                          <p className="text-sm text-muted-foreground mt-1">{product.description.purpose}</p>
-                        )}
-                        <div className="flex items-center gap-3 mt-2">
-                          <Badge variant="outline" className="text-xs">
-                            v{product.version}
-                          </Badge>
-                          <Badge variant="secondary" className="text-xs">
-                            {product.status}
-                          </Badge>
-                        </div>
-                        {linkedPorts.length > 0 && (
-                          <div className="mt-2 text-xs text-muted-foreground">
-                            {t('data-contracts:detailsView.linkedProducts.deliverables', 'Deliverables: {{ports}}', { count: linkedPorts.length, ports: linkedPorts.map(port => `${port.name} (v${port.version})`).join(', ') })}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      )}
-
-      {/* Quality Rules Section */}
-      {shouldShowSection('quality-rules') && (
-        <Card>
-          <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-xl">{t('data-contracts:detailsView.qualityRules.title', 'Quality Rules ({{count}})', { count: contract.qualityRules?.length || 0 })}</CardTitle>
-              <CardDescription>{t('data-contracts:detailsView.qualityRules.subtitle', 'Data quality checks and validations')}</CardDescription>
-            </div>
-            {canEditInPlace && (
-              <Button size="sm" onClick={() => { setEditingQualityRuleIndex(null); setIsQualityRuleFormOpen(true); }}>
-                <Plus className="h-4 w-4 mr-1.5" />
-                {t('data-contracts:details.qualityRules.addRule', 'Add Rule')}
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          {contract.qualityRules && contract.qualityRules.length > 0 ? (
-            <div className="space-y-3">
-              {contract.qualityRules.map((rule, idx) => (
-                <div key={idx} className="border rounded-lg p-3 flex items-center justify-between">
-                  <div>
-                    <div className="font-medium">{rule.name}</div>
-                    <div className="text-sm text-muted-foreground flex gap-2 mt-1">
-                      <Badge variant="outline" className="text-xs">{rule.dimension}</Badge>
-                      <Badge variant="secondary" className="text-xs">{rule.severity}</Badge>
-                      <span>{rule.type}</span>
-                    </div>
-                  </div>
                   {canEditInPlace && (
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => { setEditingQualityRuleIndex(idx); setIsQualityRuleFormOpen(true); }}>
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleDeleteQualityRule(idx)} className="text-destructive hover:text-destructive">
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
+                    <Button size="sm" variant="outline" onClick={() => setIsBasicFormOpen(true)}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
                   )}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.qualityRules.empty', 'No quality rules defined. Click "Add Rule" to create one.')}</p>
-          )}
-        </CardContent>
-      </Card>
-      )}
-
-      {/* ODCS Team Metadata (read-only provenance) */}
-      {shouldShowSection('team-members') && (contract.team?.length || teamMetaName || teamMetaDesc) && (
-        <Card>
-          <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-xl">{t('data-contracts:detailsView.teamMetadata.title', 'ODCS Team Metadata')}</CardTitle>
-              <CardDescription>{t('data-contracts:detailsView.teamMetadata.subtitle', 'Read-only provenance from imported contract YAML. Manage ownership via the Owners panel above.')}</CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {/* Team metadata (ODCS v3.1.0) */}
-          {(teamMetaName || teamMetaDesc) && (
-            <div className="grid grid-cols-2 gap-4 border rounded-lg p-4 bg-muted/30">
-              <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">{t('data-contracts:detailsView.teamMetadata.teamName', 'Team Name')}</Label>
-                <p className="text-sm">{teamMetaName || '—'}</p>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">{t('data-contracts:detailsView.teamMetadata.teamDescription', 'Team Description')}</Label>
-                <p className="text-sm">{teamMetaDesc || '—'}</p>
-              </div>
-            </div>
-          )}
-
-          {/* Team members list (read-only) */}
-          {contract.team && contract.team.length > 0 ? (
-            <div className="space-y-2">
-              {contract.team.map((member, idx) => (
-                <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
-                  <div className="flex items-center gap-3">
-                    <Badge variant="outline">{member.role}</Badge>
-                    <span className="text-sm">{member.name || member.username || member.email}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground text-center py-4">{t('data-contracts:detailsView.teamMetadata.noMembers', 'No imported team members.')}</p>
-          )}
-        </CardContent>
-      </Card>
-      )}
-
-      {/* SLA & Infrastructure Section */}
-      {shouldShowSection('sla') && (
-        <Card>
-          <CardHeader>
-          <CardTitle className="text-xl">{t('data-contracts:detailsView.sla.title', 'SLA & Infrastructure')}</CardTitle>
-          <CardDescription>{t('data-contracts:detailsView.sla.subtitle', 'Service level agreements and server configurations')}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {/* SLA Requirements */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <Label className="text-base font-semibold">{t('data-contracts:detailsView.sla.requirements', 'SLA Requirements')}</Label>
-              {canEditInPlace && (
-                <Button size="sm" variant="outline" onClick={() => setIsSLAFormOpen(true)}>
-                  <Pencil className="h-4 w-4 mr-1.5" />
-                  {t('data-contracts:detailsView.sla.editSla', 'Edit SLA')}
-                </Button>
-              )}
-            </div>
-            {contract.sla && Object.values(contract.sla).some(v => v != null) ? (
-              <div className="grid grid-cols-2 gap-3 pl-4">
-                {contract.sla.uptimeTarget != null && (
-                  <div className="space-y-1">
-                    <Label className="text-sm">{t('data-contracts:detailsView.sla.uptimeTarget', 'Uptime Target')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{contract.sla.uptimeTarget}%</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {contract.description.purpose && (
+                  <div>
+                    <Label>{t('data-contracts:detailsView.description.purpose', 'Purpose')}:</Label>
+                    <p className="text-sm mt-1">{contract.description.purpose}</p>
                   </div>
                 )}
-                {contract.sla.maxDowntimeMinutes != null && (
-                  <div className="space-y-1">
-                    <Label className="text-sm">{t('data-contracts:detailsView.sla.maxDowntime', 'Max Downtime')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: contract.sla.maxDowntimeMinutes })}</span>
+                {contract.description.limitations && (
+                  <div>
+                    <Label>{t('data-contracts:detailsView.description.limitations', 'Limitations')}:</Label>
+                    <p className="text-sm mt-1">{contract.description.limitations}</p>
                   </div>
                 )}
-                {contract.sla.queryResponseTimeMs != null && (
-                  <div className="space-y-1">
-                    <Label className="text-sm">{t('data-contracts:detailsView.sla.queryResponseTime', 'Query Response Time')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.msUnit', '{{value}} ms', { value: contract.sla.queryResponseTimeMs })}</span>
+                {contract.description.usage && (
+                  <div>
+                    <Label>{t('data-contracts:detailsView.description.usage', 'Usage')}:</Label>
+                    <p className="text-sm mt-1">{contract.description.usage}</p>
                   </div>
                 )}
-                {contract.sla.dataFreshnessMinutes != null && (
-                  <div className="space-y-1">
-                    <Label className="text-sm">{t('data-contracts:detailsView.sla.dataFreshness', 'Data Freshness')}:</Label>
-                    <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: contract.sla.dataFreshnessMinutes })}</span>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground pl-4">{t('data-contracts:detailsView.sla.noRequirements', 'No SLA requirements defined.')}</p>
-            )}
-          </div>
-
-          {/* Server Configurations */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <Label className="text-base font-semibold">{t('data-contracts:detailsView.sla.serverConfigs', 'Server Configurations ({{count}})', { count: serversList.length })}</Label>
-              {canEditInPlace && (
-                <Button size="sm" onClick={() => { setEditingServerIndex(null); setIsServerConfigFormOpen(true); }}>
-                  <Plus className="h-4 w-4 mr-1.5" />
-                  {t('data-contracts:detailsView.sla.addServer', 'Add Server')}
-                </Button>
-              )}
-            </div>
-            {serversList.length > 0 ? (
-              <div className="space-y-2 pl-4">
-                {serversList.map((server, idx) => (
-                  <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
-                    <div>
-                      <div className="font-medium">{server.server}</div>
-                      <div className="text-sm text-muted-foreground flex gap-2 mt-1">
-                        <Badge variant="outline" className="text-xs">{server.type}</Badge>
-                        <Badge variant="secondary" className="text-xs">{server.environment}</Badge>
-                        {server.host && <span>{server.host}</span>}
-                      </div>
-                    </div>
-                    {canEditInPlace && (
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="ghost" onClick={() => { setEditingServerIndex(idx); setIsServerConfigFormOpen(true); }}>
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => handleDeleteServer(idx)} className="text-destructive hover:text-destructive">
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground pl-4">{t('data-contracts:detailsView.sla.noServers', 'No server configurations defined.')}</p>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-      )}
-
-      {/* Access Control (read-only for now, can add edit later) */}
-      {shouldShowSection('access-control') && contract.accessControl && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-xl">{t('data-contracts:details.accessControl.title', 'Access Control')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid md:grid-cols-2 gap-3">
-              {contract.accessControl.classification && (
-                <div className="space-y-1">
-                  <Label>{t('data-contracts:detailsView.accessControl.classification', 'Classification')}:</Label>
-                  <Badge variant="secondary">{contract.accessControl.classification}</Badge>
-                </div>
-              )}
-              <div className="space-y-1">
-                <Label>{t('data-contracts:detailsView.accessControl.containsPii', 'Contains PII')}:</Label>
-                <span className="text-sm">{contract.accessControl.containsPii ? t('data-contracts:detailsView.common.yes', 'Yes') : t('data-contracts:detailsView.common.no', 'No')}</span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-
-      {/* Custom Properties */}
-      {shouldShowSection('custom-properties') && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="text-xl">{t('data-contracts:detailsView.customProperties.title', 'Custom Properties ({{count}})', { count: Object.keys(contract.customProperties || {}).length })}</CardTitle>
-                <CardDescription>{t('data-contracts:detailsView.customProperties.subtitle', 'Additional metadata and configuration')}</CardDescription>
-              </div>
-              {canEditInPlace && (
-                <Button size="sm" onClick={() => { setEditingCustomPropertyKey(null); setIsCustomPropertyFormOpen(true); }}>
-                  <Plus className="h-4 w-4 mr-1.5" />
-                  {t('data-contracts:detailsView.customProperties.addProperty', 'Add Property')}
-                </Button>
-              )}
-            </div>
-          </CardHeader>
-          <CardContent>
-            {!contract.customProperties || Object.keys(contract.customProperties).length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.customProperties.empty', 'No custom properties defined. Click "Add Property" to create one.')}</p>
-            ) : (
-              <div className="border rounded-lg overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/50">
-                    <tr>
-                      <th className="text-left p-3 font-medium w-48">{t('data-contracts:detailsView.customProperties.property', 'Property')}</th>
-                      <th className="text-left p-3 font-medium">{t('data-contracts:detailsView.customProperties.value', 'Value')}</th>
-                      <th className="text-right p-3 font-medium w-24">{t('common:labels.actions', 'Actions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {Object.entries(contract.customProperties).map(([key, value]) => {
-                      const valueStr = String(value)
-                      const isJson = valueStr.startsWith('[') || valueStr.startsWith('{')
-                      return (
-                        <tr key={key} className="border-t hover:bg-muted/30">
-                          <td className="p-3 align-top">
-                            <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-medium">{key}</code>
-                          </td>
-                          <td className="p-3 align-top">
-                            {isJson ? (
-                              <pre className="text-xs bg-muted/50 p-2 rounded overflow-x-auto max-h-32 whitespace-pre-wrap break-all font-mono">
-                                {(() => {
-                                  try {
-                                    return JSON.stringify(JSON.parse(valueStr), null, 2)
-                                  } catch {
-                                    return valueStr
-                                  }
-                                })()}
-                              </pre>
-                            ) : (
-                              <span className="text-muted-foreground break-all">{valueStr}</span>
-                            )}
-                          </td>
-                          {canEditInPlace && (
-                            <td className="p-3 align-top text-right">
-                              <div className="flex justify-end gap-1">
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => {
-                                    setEditingCustomPropertyKey(key)
-                                    setIsCustomPropertyFormOpen(true)
-                                  }}
-                                  className="h-7 w-7 p-0"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => handleDeleteCustomProperty(key)}
-                                  className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
-                              </div>
-                            </td>
-                          )}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Support Channels (read-only for now) */}
-      {shouldShowSection('support') && contract.support && Object.keys(contract.support).length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-xl">{t('data-contracts:detailsView.support.title', 'Support')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              {Object.entries(contract.support).map(([channel, url]) => (
-                <div key={channel} className="flex items-center gap-3">
-                  <Badge variant="outline" className="text-xs capitalize">{channel}</Badge>
-                  {url ? (
-                    <a href={url} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline break-all">{url}</a>
-                  ) : (
-                    <span className="text-sm text-muted-foreground">{t('common:states.notAvailable', 'N/A')}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Authoritative Definitions - Contract Level (ODCS) */}
-      {shouldShowSection('authoritative-definitions') && (
-        <Card>
-          <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-xl">{t('data-contracts:detailsView.authDefs.title', 'Authoritative Definitions')}</CardTitle>
-              <CardDescription>{t('data-contracts:detailsView.authDefs.subtitle', 'ODCS authoritative sources for this contract ({{count}})', { count: contractAuthDefs.length })}</CardDescription>
-            </div>
-            {canEditInPlace && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setEditingContractAuthDefIndex(null)
-                  setIsContractAuthDefFormOpen(true)
-                }}
-              >
-                <Plus className="h-4 w-4 mr-1.5" />
-                {t('data-contracts:detailsView.authDefs.addDefinition', 'Add Definition')}
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          {contractAuthDefs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneYet', 'No authoritative definitions defined yet.')}</p>
-          ) : (
-            <div className="space-y-3">
-              {contractAuthDefs.map((def, idx) => (
-                <div key={def.id} className="flex items-start justify-between p-3 border rounded-md">
-                  <div className="space-y-1 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary" className="text-xs">{def.type}</Badge>
-                    </div>
-                    <a
-                      href={def.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-sm text-primary hover:underline break-all block"
-                    >
-                      {def.url}
-                    </a>
-                  </div>
-                  {canEditInPlace && (
-                    <div className="flex gap-1 ml-3">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditingContractAuthDefIndex(idx)
-                          setIsContractAuthDefFormOpen(true)
-                        }}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleDeleteContractAuthDef(idx)}
-                        className="text-destructive hover:text-destructive"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      )}
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
 
       {/* Ownership Panel (with imported ODCS contacts) */}
-      {shouldShowSection('metadata-panel') && contract.id && (
-        <OwnershipPanel
-          objectType="data_contract"
-          objectId={contract.id}
-          canAssign={canEditInPlace}
-          className="mb-6"
-          importedContacts={contract.team?.map((m) => ({
-            username: m.username,
-            name: m.name,
-            email: m.email,
-            role: m.role,
-            description: m.description,
-            dateIn: m.dateIn,
-            dateOut: m.dateOut,
-          }))}
-          importedContactsLabel={t('data-contracts:detailsView.panels.importedContacts', 'Imported Contacts')}
-          ownerTeamId={contract.owner_team_id}
-          ownerTeamName={contract.owner_team_name}
-        />
-      )}
+      <SectionGate section="ownership" resetKey={contract.id} render={sectionRender('ownership')}>
+        {() => (
+          contract.id && (
+            <OwnershipPanel
+              objectType="data_contract"
+              objectId={contract.id}
+              canAssign={canEditInPlace}
+              className="mb-6"
+              importedContacts={contract.team?.map((m) => ({
+                username: m.username,
+                name: m.name,
+                email: m.email,
+                role: m.role,
+                description: m.description,
+                dateIn: m.dateIn,
+                dateOut: m.dateOut,
+              }))}
+              importedContactsLabel={t('data-contracts:detailsView.panels.importedContacts', 'Imported Contacts')}
+              ownerTeamId={contract.owner_team_id}
+              ownerTeamName={contract.owner_team_name}
+            />
+          )
+        )}
+      </SectionGate>
+
+      {/* Schemas Section */}
+      <SectionGate section="schemas" resetKey={contract.id} render={sectionRender('schemas')}>
+        {() => (
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-xl">{t('data-contracts:detailsView.schemas.title', 'Schemas ({{count}})', { count: contract.schema?.length || 0 })}</CardTitle>
+                  <CardDescription>{t('data-contracts:detailsView.schemas.subtitle', 'Database schema definitions')}</CardDescription>
+                </div>
+                <div className="flex gap-2">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      {/* Wrapper span: a disabled button emits no pointer events of its own. */}
+                      <span tabIndex={isDqxJobInstalled ? -1 : 0}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setIsDqxSchemaSelectOpen(true)}
+                          disabled={!contract.schema || contract.schema.length === 0 || !isDqxJobInstalled}
+                        >
+                          <Sparkles className="h-4 w-4 mr-1.5" />
+                          {t('data-contracts:detailsView.schemas.profileWithDqx', 'Profile with DQX')}
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    {!isDqxJobInstalled && (
+                      <TooltipContent className="max-w-xs">
+                        <p>{t('data-contracts:detailsView.schemas.dqxAdminHint', 'Ask your admin to enable the background job.')}</p>
+                        {canRequestJobEnablement && (
+                          <button
+                            type="button"
+                            onClick={handleRequestDqxJob}
+                            disabled={isRequestingDqxJob}
+                            className="mt-1 inline-flex items-center underline underline-offset-2 hover:no-underline disabled:opacity-60"
+                          >
+                            {isRequestingDqxJob && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+                            {isRequestingDqxJob ? t('data-contracts:detailsView.schemas.notifyingAdmin', 'Notifying admin...') : t('data-contracts:detailsView.schemas.notifyAdmin', 'Notify admin')}
+                          </button>
+                        )}
+                      </TooltipContent>
+                    )}
+                  </Tooltip>
+                  {canEditInPlace && (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => setIsInferFromCatalogOpen(true)} disabled={isInferringSchema}>
+                        {isInferringSchema ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Database className="h-4 w-4 mr-1.5" />}
+                        {isInferringSchema ? t('data-contracts:detailsView.schemas.inferring', 'Inferring...') : t('data-contracts:detailsView.schemas.inferFromCatalog', 'Infer from Catalog')}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setIsInferFromAssetOpen(true)} disabled={isInferringSchema}>
+                        <Package className="h-4 w-4 mr-1.5" />
+                        {t('data-contracts:detailsView.schemas.inferFromAsset', 'Infer from Asset')}
+                      </Button>
+                      <Button size="sm" onClick={() => { setEditingSchemaIndex(null); setIsSchemaFormOpen(true); }}>
+                        <Plus className="h-4 w-4 mr-1.5" />
+                        {t('data-contracts:schemaEditor.addSchema', 'Add Schema')}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {isProfilingRunning && (
+                <Alert className="mb-4">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <AlertDescription className="flex items-center justify-between">
+                    <span>
+                      {t('data-contracts:detailsView.schemas.profilingInProgress', 'DQX profiling in progress... Results will appear here when complete.')}
+                    </span>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {!isProfilingRunning && pendingSuggestionsCount > 0 && (
+                <Alert className="mb-4">
+                  <Sparkles className="h-4 w-4" />
+                  <AlertDescription className="flex items-center justify-between">
+                    <span>
+                      {t('data-contracts:detailsView.schemas.suggestionsAvailable', '{{count}} quality check suggestions available from DQX profiling', { count: pendingSuggestionsCount })}
+                    </span>
+                    <Button 
+                      size="sm" 
+                      variant="outline" 
+                      onClick={() => handleOpenSuggestions()}
+                    >
+                      {t('data-contracts:detailsView.schemas.reviewSuggestions', 'Review Suggestions')}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {isInferringSchema && (
+                <Alert className="mb-4">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <AlertDescription>
+                    {t('data-contracts:detailsView.schemas.inferringSchemaWait', 'Inferring schema... This may take a moment.')}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {!contract.schema || contract.schema.length === 0 ? (
+                <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
+                  <div className="text-muted-foreground mb-2">{t('data-contracts:detailsView.schemas.noSchemasYet', 'No schemas defined yet')}</div>
+                  <div className="text-sm text-muted-foreground mb-4">
+                    {canEditInPlace
+                      ? t('data-contracts:detailsView.schemas.defineStructure', 'Define the structure of your data by adding schemas')
+                      : t('data-contracts:detailsView.schemas.noSchemasReadOnly', 'This contract has no schemas defined')}
+                  </div>
+                  {canEditInPlace && (
+                    <div className="flex gap-3 justify-center flex-wrap">
+                      <Button variant="outline" onClick={() => setIsInferFromCatalogOpen(true)} disabled={isInferringSchema}>
+                        {isInferringSchema ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Database className="h-4 w-4 mr-2" />}
+                        {isInferringSchema ? t('data-contracts:detailsView.schemas.inferringSchema', 'Inferring Schema...') : t('data-contracts:detailsView.schemas.inferFromCatalog', 'Infer from Catalog')}
+                      </Button>
+                      <Button variant="outline" onClick={() => setIsInferFromAssetOpen(true)} disabled={isInferringSchema}>
+                        <Package className="h-4 w-4 mr-2" />
+                        {t('data-contracts:detailsView.schemas.inferFromAsset', 'Infer from Asset')}
+                      </Button>
+                      <Button onClick={() => { setEditingSchemaIndex(null); setIsSchemaFormOpen(true); }}>
+                        <Plus className="h-4 w-4 mr-2" />
+                        {t('data-contracts:detailsView.schemas.addSchemaManually', 'Add Schema Manually')}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : contract.schema.length === 1 ? (
+                  // Single schema - simple view
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-4 justify-between">
+                      <div>
+                        <Label className="text-base font-semibold">{contract.schema[0].name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: 1 })}</Label>
+                        {contract.schema[0].name && schemaLinks[contract.schema[0].name] && schemaLinks[contract.schema[0].name].length > 0 && (
+                          <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
+                            {schemaLinks[contract.schema[0].name].map((link, idx) => (
+                              <span key={idx} className="inline-flex items-center gap-1">
+                                <Shapes className="h-3 w-3" />
+                                <ConceptLink iri={link.iri} label={link.label} />
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        {contract.schema[0].physicalName && (
+                          <a
+                            href={`/catalog-commander?table=${encodeURIComponent(contract.schema[0].physicalName)}`}
+                            className="flex items-center gap-1.5 text-sm text-primary hover:underline"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[0].physicalName })}
+                          >
+                            <Database className="h-4 w-4" />
+                            {contract.schema[0].physicalName}
+                          </a>
+                        )}
+                        {canEditInPlace && (
+                          <>
+                            <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(0)}>
+                              {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(0)} className="text-destructive hover:text-destructive">
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    {renderSchemaPropertiesTable()}
+
+                    {/* Schema Authoritative Definitions */}
+                    {sectionRender('authoritative-definitions') === 'show' && (() => {
+                      const schemaId = (contract.schema[0] as any).id || contract.schema[0].name
+                      const defs = schemaAuthDefs[schemaId] || []
+                      return (
+                        <div className="mt-4 pt-4 border-t">
+                          <div className="flex items-center justify-between mb-3">
+                            <h4 className="text-sm font-semibold">{t('data-contracts:detailsView.authDefs.schemaTitle', 'Authoritative Definitions ({{count}})', { count: defs.length })}</h4>
+                            {canEditInPlace && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setActiveSchemaIdForAuthDef(schemaId)
+                                  setEditingSchemaAuthDef(null)
+                                  setIsSchemaAuthDefFormOpen(true)
+                                }}
+                              >
+                                <Plus className="h-3 w-3 mr-1" />
+                                {t('common:actions.add', 'Add')}
+                              </Button>
+                            )}
+                          </div>
+                          {defs.length === 0 ? (
+                            <p className="text-xs text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneForSchema', 'No authoritative definitions for this schema.')}</p>
+                          ) : (
+                            <div className="space-y-2">
+                              {defs.map((def, idx) => (
+                                <div key={def.id} className="flex items-start justify-between p-2 border rounded text-xs">
+                                  <div className="space-y-1 flex-1">
+                                    <Badge variant="secondary" className="text-xs">{def.type}</Badge>
+                                    <a href={def.url} target="_blank" rel="noreferrer" className="text-primary hover:underline block break-all">
+                                      {def.url}
+                                    </a>
+                                  </div>
+                                  {canEditInPlace && (
+                                    <div className="flex gap-1 ml-2">
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => {
+                                          setEditingSchemaAuthDef({ schemaId, index: idx })
+                                          setIsSchemaAuthDefFormOpen(true)
+                                        }}
+                                        className="h-6 w-6 p-0"
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => handleDeleteSchemaAuthDef(schemaId, idx)}
+                                        className="h-6 w-6 p-0 text-destructive hover:text-destructive"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
+                  </div>
+                ) : contract.schema.length > 6 ? (
+                  // Many schemas - use dropdown selector
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-4">
+                      <Label>{t('data-contracts:detailsView.schemas.selectSchema', 'Select Schema')}:</Label>
+                      <Select value={selectedSchemaIndex.toString()} onValueChange={(value) => setSelectedSchemaIndex(parseInt(value))}>
+                        <SelectTrigger className="w-80">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-[40vh] overflow-y-auto" position="popper" sideOffset={5}>
+                          {contract.schema.map((schemaObj, idx) => (
+                            <SelectItem key={idx} value={idx.toString()}>
+                              {schemaObj.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: idx + 1 })} {t('data-contracts:detailsView.schemas.columnsCount', '({{count}} columns)', { count: schemaPropTotal[schemaObj.name] ?? schemaObj.propertyCount ?? 0 })}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-4">
+                      <div className="flex items-center gap-4 justify-between">
+                        <div>
+                          <Label className="text-base font-semibold">{contract.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
+                          {contract.schema[selectedSchemaIndex]?.stableId && (
+                            <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{contract.schema[selectedSchemaIndex].stableId}</span>
+                          )}
+                          {contract.schema[selectedSchemaIndex]?.relationships && contract.schema[selectedSchemaIndex].relationships!.length > 0 && (
+                            <Badge variant="outline" className="ml-2 text-xs">
+                              <Link2 className="h-3 w-3 mr-1" />
+                              {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: contract.schema[selectedSchemaIndex].relationships!.length })}
+                            </Badge>
+                          )}
+                          {contract.schema[selectedSchemaIndex]?.name && schemaLinks[contract.schema[selectedSchemaIndex].name] && schemaLinks[contract.schema[selectedSchemaIndex].name].length > 0 && (
+                            <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
+                              {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
+                                <span key={idx} className="inline-flex items-center gap-1">
+                                  <Shapes className="h-3 w-3" />
+                                  <ConceptLink iri={link.iri} label={link.label} />
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          {contract.schema[selectedSchemaIndex]?.physicalName && (
+                            <a
+                              href={`/catalog-commander?table=${encodeURIComponent(contract.schema[selectedSchemaIndex].physicalName)}`}
+                              className="flex items-center gap-1.5 text-sm text-primary hover:underline"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[selectedSchemaIndex].physicalName })}
+                            >
+                              <Database className="h-4 w-4" />
+                              {contract.schema[selectedSchemaIndex].physicalName}
+                            </a>
+                          )}
+                          {canEditInPlace && (
+                            <>
+                              <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(selectedSchemaIndex)}>
+                                {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(selectedSchemaIndex)} className="text-destructive hover:text-destructive">
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      {renderSchemaPropertiesTable()}
+
+                      {/* Schema Authoritative Definitions */}
+                      {sectionRender('authoritative-definitions') === 'show' && (() => {
+                        const schemaId = (contract.schema[selectedSchemaIndex] as any).id || contract.schema[selectedSchemaIndex].name
+                        const defs = schemaAuthDefs[schemaId] || []
+                        return (
+                          <div className="mt-4 pt-4 border-t">
+                            <div className="flex items-center justify-between mb-3">
+                              <h4 className="text-sm font-semibold">{t('data-contracts:detailsView.authDefs.schemaTitle', 'Authoritative Definitions ({{count}})', { count: defs.length })}</h4>
+                              {canEditInPlace && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setActiveSchemaIdForAuthDef(schemaId)
+                                    setEditingSchemaAuthDef(null)
+                                    setIsSchemaAuthDefFormOpen(true)
+                                  }}
+                                >
+                                  <Plus className="h-3 w-3 mr-1" />
+                                  {t('common:actions.add', 'Add')}
+                                </Button>
+                              )}
+                            </div>
+                            {defs.length === 0 ? (
+                              <p className="text-xs text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneForSchema', 'No authoritative definitions for this schema.')}</p>
+                            ) : (
+                              <div className="space-y-2">
+                                {defs.map((def, idx) => (
+                                  <div key={def.id} className="flex items-start justify-between p-2 border rounded text-xs">
+                                    <div className="space-y-1 flex-1">
+                                      <Badge variant="secondary" className="text-xs">{def.type}</Badge>
+                                      <a href={def.url} target="_blank" rel="noreferrer" className="text-primary hover:underline block break-all">
+                                        {def.url}
+                                      </a>
+                                    </div>
+                                    {canEditInPlace && (
+                                      <div className="flex gap-1 ml-2">
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => {
+                                            setEditingSchemaAuthDef({ schemaId, index: idx })
+                                            setIsSchemaAuthDefFormOpen(true)
+                                          }}
+                                          className="h-6 w-6 p-0"
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => handleDeleteSchemaAuthDef(schemaId, idx)}
+                                          className="h-6 w-6 p-0 text-destructive hover:text-destructive"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </Button>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </div>
+                  </div>
+                ) : (
+                  // Few schemas - use tabs with custom scrollable container
+                  <div className="space-y-4">
+                    <div className="w-full overflow-x-auto">
+                      <div className="flex border-b border-border">
+                        {contract.schema.map((schemaObj, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setSelectedSchemaIndex(idx)}
+                            className={`flex-shrink-0 px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+                              selectedSchemaIndex === idx
+                                ? 'border-primary text-primary'
+                                : 'border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground'
+                            }`}
+                          >
+                            {schemaObj.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: idx + 1 })}
+                            <span className="ml-2 text-xs">
+                              ({schemaPropTotal[schemaObj.name] ?? schemaObj.propertyCount ?? schemaObj.properties?.length ?? 0})
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-4">
+                      <div className="flex items-center gap-4 justify-between">
+                        <div>
+                          <Label className="text-base font-semibold">{contract.schema[selectedSchemaIndex]?.name || t('data-contracts:detailsView.schemas.tableFallback', 'Table {{number}}', { number: selectedSchemaIndex + 1 })}</Label>
+                          {contract.schema[selectedSchemaIndex]?.stableId && (
+                            <span className="ml-2 text-xs font-mono text-muted-foreground" title={t('data-contracts:detailsView.stableIdTitle', 'ODCS StableId')}>{contract.schema[selectedSchemaIndex].stableId}</span>
+                          )}
+                          {contract.schema[selectedSchemaIndex]?.relationships && contract.schema[selectedSchemaIndex].relationships!.length > 0 && (
+                            <Badge variant="outline" className="ml-2 text-xs">
+                              <Link2 className="h-3 w-3 mr-1" />
+                              {t('data-contracts:detailsView.schemas.fkCount', '{{count}} FK', { count: contract.schema[selectedSchemaIndex].relationships!.length })}
+                            </Badge>
+                          )}
+                          {contract.schema[selectedSchemaIndex]?.name && schemaLinks[contract.schema[selectedSchemaIndex].name] && schemaLinks[contract.schema[selectedSchemaIndex].name].length > 0 && (
+                            <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-2">
+                              {schemaLinks[contract.schema[selectedSchemaIndex].name].map((link, idx) => (
+                                <span key={idx} className="inline-flex items-center gap-1">
+                                  <Shapes className="h-3 w-3" />
+                                  <ConceptLink iri={link.iri} label={link.label} />
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          {contract.schema[selectedSchemaIndex]?.physicalName && (
+                            <a
+                              href={`/catalog-commander?table=${encodeURIComponent(contract.schema[selectedSchemaIndex].physicalName)}`}
+                              className="flex items-center gap-1.5 text-sm text-primary hover:underline"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={t('data-contracts:detailsView.schemas.openInCatalogCommander', 'Open {{name}} in Catalog Commander', { name: contract.schema[selectedSchemaIndex].physicalName })}
+                            >
+                              <Database className="h-4 w-4" />
+                              {contract.schema[selectedSchemaIndex].physicalName}
+                            </a>
+                          )}
+                          {canEditInPlace && (
+                            <>
+                              <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(selectedSchemaIndex)}>
+                                {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(selectedSchemaIndex)} className="text-destructive hover:text-destructive">
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      {renderSchemaPropertiesTable()}
+
+                      {/* Schema Authoritative Definitions */}
+                      {sectionRender('authoritative-definitions') === 'show' && (() => {
+                        const schemaId = (contract.schema[selectedSchemaIndex] as any).id || contract.schema[selectedSchemaIndex].name
+                        const defs = schemaAuthDefs[schemaId] || []
+                        return (
+                          <div className="mt-4 pt-4 border-t">
+                            <div className="flex items-center justify-between mb-3">
+                              <h4 className="text-sm font-semibold">{t('data-contracts:detailsView.authDefs.schemaTitle', 'Authoritative Definitions ({{count}})', { count: defs.length })}</h4>
+                              {canEditInPlace && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setActiveSchemaIdForAuthDef(schemaId)
+                                    setEditingSchemaAuthDef(null)
+                                    setIsSchemaAuthDefFormOpen(true)
+                                  }}
+                                >
+                                  <Plus className="h-3 w-3 mr-1" />
+                                  {t('common:actions.add', 'Add')}
+                                </Button>
+                              )}
+                            </div>
+                            {defs.length === 0 ? (
+                              <p className="text-xs text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneForSchema', 'No authoritative definitions for this schema.')}</p>
+                            ) : (
+                              <div className="space-y-2">
+                                {defs.map((def, idx) => (
+                                  <div key={def.id} className="flex items-start justify-between p-2 border rounded text-xs">
+                                    <div className="space-y-1 flex-1">
+                                      <Badge variant="secondary" className="text-xs">{def.type}</Badge>
+                                      <a href={def.url} target="_blank" rel="noreferrer" className="text-primary hover:underline block break-all">
+                                        {def.url}
+                                      </a>
+                                    </div>
+                                    {canEditInPlace && (
+                                      <div className="flex gap-1 ml-2">
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => {
+                                            setEditingSchemaAuthDef({ schemaId, index: idx })
+                                            setIsSchemaAuthDefFormOpen(true)
+                                          }}
+                                          className="h-6 w-6 p-0"
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => handleDeleteSchemaAuthDef(schemaId, idx)}
+                                          className="h-6 w-6 p-0 text-destructive hover:text-destructive"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                        </Button>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
+                    </div>
+                  </div>
+                )
+              }
+            </CardContent>
+          </Card>
+        )}
+      </SectionGate>
+
+      {/* Linked Data Products Section */}
+      <SectionGate section="linked-products" resetKey={contract.id} render={sectionRender('linked-products', linkedProducts.length > 0)}>
+        {() => (
+          (
+            <Card>
+              <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-xl flex items-center gap-2">
+                    <Package className="h-5 w-5 text-primary" />
+                    {t('data-contracts:detailsView.linkedProducts.title', 'Linked Data Products ({{count}})', { count: linkedProducts.length })}
+                  </CardTitle>
+                  <CardDescription>{t('data-contracts:detailsView.linkedProducts.subtitle', 'Data Products using this contract for deliverables')}</CardDescription>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIsLinkProductDialogOpen(true)}
+                    disabled={!contract || !isContractPublishable(contract, contractGroups)}
+                  >
+                    <Plus className="h-4 w-4 mr-1.5" />
+                    {t('data-contracts:detailsView.linkedProducts.linkExisting', 'Link to Existing Product')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => setIsCreateProductDialogOpen(true)}
+                    disabled={!contract || !isContractPublishable(contract, contractGroups)}
+                  >
+                    <Plus className="h-4 w-4 mr-1.5" />
+                    {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {loadingProducts ? (
+                <div className="flex justify-center py-8">
+                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                </div>
+              ) : linkedProducts.length === 0 ? (
+                <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
+                  <Package className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
+                  <div className="text-muted-foreground mb-2">{t('data-contracts:detailsView.linkedProducts.noneYet', 'No linked data products yet')}</div>
+                  <div className="text-sm text-muted-foreground mb-4">
+                    {t('data-contracts:detailsView.linkedProducts.emptyHint', 'Create a data product that uses this contract to govern a deliverable')}
+                  </div>
+                  {contract && isContractPublishable(contract, contractGroups) ? (
+                    <Button onClick={() => setIsCreateProductDialogOpen(true)}>
+                      <Plus className="h-4 w-4 mr-2" />
+                      {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
+                    </Button>
+                  ) : (
+                    <div className="text-sm text-muted-foreground italic">
+                      {t('data-contracts:detailsView.linkedProducts.statusRequirement', "Contract must be in 'active' or 'approved' status")}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {linkedProducts.map((product) => {
+                    // Find output ports that use this contract
+                    const linkedPorts = product.outputPorts?.filter(port => port.contractId === contractId) || [];
+                    return (
+                      <div
+                        key={product.id}
+                        className="p-4 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer"
+                        onClick={() => navigate(`${productBasePath}/${product.id}`)}
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="flex-1">
+                            <div className="font-medium text-base">{product.name || t('data-contracts:detailsView.linkedProducts.unnamedProduct', 'Unnamed Product')}</div>
+                            {product.description?.purpose && (
+                              <p className="text-sm text-muted-foreground mt-1">{product.description.purpose}</p>
+                            )}
+                            <div className="flex items-center gap-3 mt-2">
+                              <Badge variant="outline" className="text-xs">
+                                v{product.version}
+                              </Badge>
+                              <Badge variant="secondary" className="text-xs">
+                                {product.status}
+                              </Badge>
+                            </div>
+                            {linkedPorts.length > 0 && (
+                              <div className="mt-2 text-xs text-muted-foreground">
+                                {t('data-contracts:detailsView.linkedProducts.deliverables', 'Deliverables: {{ports}}', { count: linkedPorts.length, ports: linkedPorts.map(port => `${port.name} (v${port.version})`).join(', ') })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Quality Rules Section */}
+      <SectionGate section="quality-rules" resetKey={contract.id} render={sectionRender('quality-rules', (contract.qualityRules?.length ?? 0) > 0)}>
+        {() => (
+          (
+            <Card>
+              <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-xl">{t('data-contracts:detailsView.qualityRules.title', 'Quality Rules ({{count}})', { count: contract.qualityRules?.length || 0 })}</CardTitle>
+                  <CardDescription>{t('data-contracts:detailsView.qualityRules.subtitle', 'Data quality checks and validations')}</CardDescription>
+                </div>
+                {canEditInPlace && (
+                  <Button size="sm" onClick={() => { setEditingQualityRuleIndex(null); setIsQualityRuleFormOpen(true); }}>
+                    <Plus className="h-4 w-4 mr-1.5" />
+                    {t('data-contracts:details.qualityRules.addRule', 'Add Rule')}
+                  </Button>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent>
+              {contract.qualityRules && contract.qualityRules.length > 0 ? (
+                <div className="space-y-3">
+                  {contract.qualityRules.map((rule, idx) => (
+                    <div key={idx} className="border rounded-lg p-3 flex items-center justify-between">
+                      <div>
+                        <div className="font-medium">{rule.name}</div>
+                        <div className="text-sm text-muted-foreground flex gap-2 mt-1">
+                          <Badge variant="outline" className="text-xs">{rule.dimension}</Badge>
+                          <Badge variant="secondary" className="text-xs">{rule.severity}</Badge>
+                          <span>{rule.type}</span>
+                        </div>
+                      </div>
+                      {canEditInPlace && (
+                        <div className="flex gap-2">
+                          <Button size="sm" variant="ghost" onClick={() => { setEditingQualityRuleIndex(idx); setIsQualityRuleFormOpen(true); }}>
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => handleDeleteQualityRule(idx)} className="text-destructive hover:text-destructive">
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.qualityRules.empty', 'No quality rules defined. Click "Add Rule" to create one.')}</p>
+              )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* ODCS Team Metadata (read-only provenance) */}
+      <SectionGate section="team" resetKey={contract.id} render={sectionRender('team')}>
+        {() => (
+          (contract.team?.length || teamMetaName || teamMetaDesc) && (
+            <Card>
+              <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-xl">{t('data-contracts:detailsView.teamMetadata.title', 'ODCS Team Metadata')}</CardTitle>
+                  <CardDescription>{t('data-contracts:detailsView.teamMetadata.subtitle', 'Read-only provenance from imported contract YAML. Manage ownership via the Owners panel above.')}</CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {/* Team metadata (ODCS v3.1.0) */}
+              {(teamMetaName || teamMetaDesc) && (
+                <div className="grid grid-cols-2 gap-4 border rounded-lg p-4 bg-muted/30">
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">{t('data-contracts:detailsView.teamMetadata.teamName', 'Team Name')}</Label>
+                    <p className="text-sm">{teamMetaName || '—'}</p>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">{t('data-contracts:detailsView.teamMetadata.teamDescription', 'Team Description')}</Label>
+                    <p className="text-sm">{teamMetaDesc || '—'}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Team members list (read-only) */}
+              {contract.team && contract.team.length > 0 ? (
+                <div className="space-y-2">
+                  {contract.team.map((member, idx) => (
+                    <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
+                      <div className="flex items-center gap-3">
+                        <Badge variant="outline">{member.role}</Badge>
+                        <span className="text-sm">{member.name || member.username || member.email}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground text-center py-4">{t('data-contracts:detailsView.teamMetadata.noMembers', 'No imported team members.')}</p>
+              )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* SLA & Infrastructure Section */}
+      <SectionGate section="sla" resetKey={contract.id} render={sectionRender('sla', (!!contract.sla && Object.values(contract.sla).some((v) => v != null)) || serversList.length > 0)}>
+        {() => (
+          (
+            <Card>
+              <CardHeader>
+              <CardTitle className="text-xl">{t('data-contracts:detailsView.sla.title', 'SLA & Infrastructure')}</CardTitle>
+              <CardDescription>{t('data-contracts:detailsView.sla.subtitle', 'Service level agreements and server configurations')}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              {/* SLA Requirements */}
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <Label className="text-base font-semibold">{t('data-contracts:detailsView.sla.requirements', 'SLA Requirements')}</Label>
+                  {canEditInPlace && (
+                    <Button size="sm" variant="outline" onClick={() => setIsSLAFormOpen(true)}>
+                      <Pencil className="h-4 w-4 mr-1.5" />
+                      {t('data-contracts:detailsView.sla.editSla', 'Edit SLA')}
+                    </Button>
+                  )}
+                </div>
+                {contract.sla && Object.values(contract.sla).some(v => v != null) ? (
+                  <div className="grid grid-cols-2 gap-3 pl-4">
+                    {contract.sla.uptimeTarget != null && (
+                      <div className="space-y-1">
+                        <Label className="text-sm">{t('data-contracts:detailsView.sla.uptimeTarget', 'Uptime Target')}:</Label>
+                        <span className="text-sm text-muted-foreground block">{contract.sla.uptimeTarget}%</span>
+                      </div>
+                    )}
+                    {contract.sla.maxDowntimeMinutes != null && (
+                      <div className="space-y-1">
+                        <Label className="text-sm">{t('data-contracts:detailsView.sla.maxDowntime', 'Max Downtime')}:</Label>
+                        <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: contract.sla.maxDowntimeMinutes })}</span>
+                      </div>
+                    )}
+                    {contract.sla.queryResponseTimeMs != null && (
+                      <div className="space-y-1">
+                        <Label className="text-sm">{t('data-contracts:detailsView.sla.queryResponseTime', 'Query Response Time')}:</Label>
+                        <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.msUnit', '{{value}} ms', { value: contract.sla.queryResponseTimeMs })}</span>
+                      </div>
+                    )}
+                    {contract.sla.dataFreshnessMinutes != null && (
+                      <div className="space-y-1">
+                        <Label className="text-sm">{t('data-contracts:detailsView.sla.dataFreshness', 'Data Freshness')}:</Label>
+                        <span className="text-sm text-muted-foreground block">{t('data-contracts:detailsView.sla.minutesUnit', '{{value}} min', { value: contract.sla.dataFreshnessMinutes })}</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground pl-4">{t('data-contracts:detailsView.sla.noRequirements', 'No SLA requirements defined.')}</p>
+                )}
+              </div>
+
+              {/* Server Configurations */}
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <Label className="text-base font-semibold">{t('data-contracts:detailsView.sla.serverConfigs', 'Server Configurations ({{count}})', { count: serversList.length })}</Label>
+                  {canEditInPlace && (
+                    <Button size="sm" onClick={() => { setEditingServerIndex(null); setIsServerConfigFormOpen(true); }}>
+                      <Plus className="h-4 w-4 mr-1.5" />
+                      {t('data-contracts:detailsView.sla.addServer', 'Add Server')}
+                    </Button>
+                  )}
+                </div>
+                {serversList.length > 0 ? (
+                  <div className="space-y-2 pl-4">
+                    {serversList.map((server, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-3 border rounded-lg">
+                        <div>
+                          <div className="font-medium">{server.server}</div>
+                          <div className="text-sm text-muted-foreground flex gap-2 mt-1">
+                            <Badge variant="outline" className="text-xs">{server.type}</Badge>
+                            <Badge variant="secondary" className="text-xs">{server.environment}</Badge>
+                            {server.host && <span>{server.host}</span>}
+                          </div>
+                        </div>
+                        {canEditInPlace && (
+                          <div className="flex gap-2">
+                            <Button size="sm" variant="ghost" onClick={() => { setEditingServerIndex(idx); setIsServerConfigFormOpen(true); }}>
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => handleDeleteServer(idx)} className="text-destructive hover:text-destructive">
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground pl-4">{t('data-contracts:detailsView.sla.noServers', 'No server configurations defined.')}</p>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Context Section (ODCS v3.2.0, RFC-0038) */}
+      <SectionGate section="context" resetKey={contract.id} render={sectionRender('context', hasContractContext(contract.context))}>
+        {() => (
+          <ContractContextSection
+            context={contract.context}
+            apiVersion={contract.apiVersion}
+            canEdit={canEditInPlace && canWriteContracts}
+            onSave={handleUpdateContext}
+          />
+        )}
+      </SectionGate>
+
+      {/* Access Control (read-only for now, can add edit later) */}
+      <SectionGate section="access-control" resetKey={contract.id} render={sectionRender('access-control')}>
+        {() => (
+          contract.accessControl && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-xl">{t('data-contracts:details.accessControl.title', 'Access Control')}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid md:grid-cols-2 gap-3">
+                  {contract.accessControl.classification && (
+                    <div className="space-y-1">
+                      <Label>{t('data-contracts:detailsView.accessControl.classification', 'Classification')}:</Label>
+                      <Badge variant="secondary">{contract.accessControl.classification}</Badge>
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <Label>{t('data-contracts:detailsView.accessControl.containsPii', 'Contains PII')}:</Label>
+                    <span className="text-sm">{contract.accessControl.containsPii ? t('data-contracts:detailsView.common.yes', 'Yes') : t('data-contracts:detailsView.common.no', 'No')}</span>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Custom Properties */}
+      <SectionGate section="custom-properties" resetKey={contract.id} render={sectionRender('custom-properties')}>
+        {() => (
+          (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-xl">{t('data-contracts:detailsView.customProperties.title', 'Custom Properties ({{count}})', { count: Object.keys(contract.customProperties || {}).length })}</CardTitle>
+                    <CardDescription>{t('data-contracts:detailsView.customProperties.subtitle', 'Additional metadata and configuration')}</CardDescription>
+                  </div>
+                  {canEditInPlace && (
+                    <Button size="sm" onClick={() => { setEditingCustomPropertyKey(null); setIsCustomPropertyFormOpen(true); }}>
+                      <Plus className="h-4 w-4 mr-1.5" />
+                      {t('data-contracts:detailsView.customProperties.addProperty', 'Add Property')}
+                    </Button>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent>
+                {!contract.customProperties || Object.keys(contract.customProperties).length === 0 ? (
+                  <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.customProperties.empty', 'No custom properties defined. Click "Add Property" to create one.')}</p>
+                ) : (
+                  <div className="border rounded-lg overflow-hidden">
+                    <table className="w-full text-sm">
+                      <thead className="bg-muted/50">
+                        <tr>
+                          <th className="text-left p-3 font-medium w-48">{t('data-contracts:detailsView.customProperties.property', 'Property')}</th>
+                          <th className="text-left p-3 font-medium">{t('data-contracts:detailsView.customProperties.value', 'Value')}</th>
+                          <th className="text-right p-3 font-medium w-24">{t('common:labels.actions', 'Actions')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Object.entries(contract.customProperties).map(([key, value]) => {
+                          const valueStr = String(value)
+                          const isJson = valueStr.startsWith('[') || valueStr.startsWith('{')
+                          return (
+                            <tr key={key} className="border-t hover:bg-muted/30">
+                              <td className="p-3 align-top">
+                                <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-medium">{key}</code>
+                              </td>
+                              <td className="p-3 align-top">
+                                {isJson ? (
+                                  <pre className="text-xs bg-muted/50 p-2 rounded overflow-x-auto max-h-32 whitespace-pre-wrap break-all font-mono">
+                                    {(() => {
+                                      try {
+                                        return JSON.stringify(JSON.parse(valueStr), null, 2)
+                                      } catch {
+                                        return valueStr
+                                      }
+                                    })()}
+                                  </pre>
+                                ) : (
+                                  <span className="text-muted-foreground break-all">{valueStr}</span>
+                                )}
+                              </td>
+                              {canEditInPlace && (
+                                <td className="p-3 align-top text-right">
+                                  <div className="flex justify-end gap-1">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setEditingCustomPropertyKey(key)
+                                        setIsCustomPropertyFormOpen(true)
+                                      }}
+                                      className="h-7 w-7 p-0"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => handleDeleteCustomProperty(key)}
+                                      className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                </td>
+                              )}
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Support Channels (read-only for now) */}
+      <SectionGate section="support-channels" resetKey={contract.id} render={sectionRender('support-channels')}>
+        {() => (
+          contract.support && Object.keys(contract.support).length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-xl">{t('data-contracts:detailsView.support.title', 'Support')}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-2">
+                  {Object.entries(contract.support).map(([channel, url]) => (
+                    <div key={channel} className="flex items-center gap-3">
+                      <Badge variant="outline" className="text-xs capitalize">{channel}</Badge>
+                      {url ? (
+                        <a href={url} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline break-all">{url}</a>
+                      ) : (
+                        <span className="text-sm text-muted-foreground">{t('common:states.notAvailable', 'N/A')}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )
+        )}
+      </SectionGate>
+
+      {/* Authoritative Definitions - Contract Level (ODCS) */}
+      <SectionGate section="authoritative-definitions" resetKey={contract.id} render={sectionRender('authoritative-definitions')}>
+        {() => (
+          (
+            <Card>
+              <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-xl">{t('data-contracts:detailsView.authDefs.title', 'Authoritative Definitions')}</CardTitle>
+                  <CardDescription>{t('data-contracts:detailsView.authDefs.subtitle', 'ODCS authoritative sources for this contract ({{count}})', { count: contractAuthDefs.length })}</CardDescription>
+                </div>
+                {canEditInPlace && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEditingContractAuthDefIndex(null)
+                      setIsContractAuthDefFormOpen(true)
+                    }}
+                  >
+                    <Plus className="h-4 w-4 mr-1.5" />
+                    {t('data-contracts:detailsView.authDefs.addDefinition', 'Add Definition')}
+                  </Button>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent>
+              {contractAuthDefs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t('data-contracts:detailsView.authDefs.noneYet', 'No authoritative definitions defined yet.')}</p>
+              ) : (
+                <div className="space-y-3">
+                  {contractAuthDefs.map((def, idx) => (
+                    <div key={def.id} className="flex items-start justify-between p-3 border rounded-md">
+                      <div className="space-y-1 flex-1">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="secondary" className="text-xs">{def.type}</Badge>
+                        </div>
+                        <a
+                          href={def.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sm text-primary hover:underline break-all block"
+                        >
+                          {def.url}
+                        </a>
+                      </div>
+                      {canEditInPlace && (
+                        <div className="flex gap-1 ml-3">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingContractAuthDefIndex(idx)
+                              setIsContractAuthDefFormOpen(true)
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleDeleteContractAuthDef(idx)}
+                            className="text-destructive hover:text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          )
+        )}
+      </SectionGate>
 
       {/* Entity Relationships Panel */}
-      {shouldShowSection('metadata-panel') && contract.id && (
-        <EntityTreePanel
-          entityType="DataContract"
-          entityId={contract.id}
-          title={t('data-contracts:detailsView.panels.relatedEntities', 'Related Entities')}
-          canEdit={canEditInPlace}
-        />
-      )}
+      <SectionGate section="entity-relationships" resetKey={contract.id} render={sectionRender('entity-relationships')}>
+        {(onContentState) => (
+          contract.id && (
+            <EntityTreePanel
+              onContentState={onContentState}
+              entityType="DataContract"
+              entityId={contract.id}
+              title={t('data-contracts:detailsView.panels.relatedEntities', 'Related Entities')}
+              canEdit={canEditInPlace}
+            />
+          )
+        )}
+      </SectionGate>
 
-      {/* Metadata Panel */}
-      {shouldShowSection('metadata-panel') && contract.id && (
-        <EntityMetadataPanel entityId={contract.id} entityType="data_contract" />
-      )}
+      {/* Costs Panel */}
+      <SectionGate section="costs" resetKey={contract.id} render={sectionRender('costs')}>
+        {(onContentState) => (
+          contract.id && (
+            <EntityCostsPanel entityId={contract.id} entityType="data_contract" onContentState={onContentState} />
+          )
+        )}
+      </SectionGate>
 
       {/* Quality Panel */}
-      {contract.id && (
-        <EntityQualityPanel entityId={contract.id} entityType="data_contract" />
-      )}
+      <SectionGate section="quality" resetKey={contract.id} render={sectionRender('quality')}>
+        {(onContentState) => (
+          contract.id && (
+            <EntityQualityPanel entityId={contract.id} entityType="data_contract" onContentState={onContentState} />
+          )
+        )}
+      </SectionGate>
+
+      {/* Ratings Panel */}
+      <SectionGate section="ratings" resetKey={contract.id} render={sectionRender('ratings')}>
+        {() => (
+          contract.id && (
+            <RatingPanel
+              entityType="data_contract"
+              entityId={contract.id}
+              title={t('data-contracts:detailsView.panels.ratings', 'Ratings & Reviews')}
+              showDistribution
+              allowSubmit={canRead}
+            />
+          )
+        )}
+      </SectionGate>
+
+      {/* Metadata Panel */}
+      <SectionGate section="metadata" resetKey={contract.id} render={sectionRender('metadata')}>
+        {(onContentState) => (
+          contract.id && (
+            <EntityMetadataPanel entityId={contract.id} entityType="data_contract" onContentState={onContentState} />
+          )
+        )}
+      </SectionGate>
 
       {/* Dialogs */}
       <DataContractBasicFormDialog
@@ -3214,6 +3301,7 @@ export default function DataContractDetails() {
           name: contract.name,
           version: contract.version,
           status: contract.status,
+          lifecycle_stage_group_id: contract.lifecycle_stage_group_id,
           owner_team_id: contract.owner_team_id,
           project_id: (contract as any).project_id,
           domain: contract.domainId,
@@ -3422,6 +3510,16 @@ export default function DataContractDetails() {
         contractId={contractId!}
         contractName={contract?.name || t('data-contracts:detailsView.common.thisContract', 'this contract')}
         onSuccess={handleCommitSuccess}
+      />
+
+      {/* Upgrade ODCS Version Dialog */}
+      <UpgradeVersionDialog
+        isOpen={isUpgradeDialogOpen}
+        onOpenChange={setIsUpgradeDialogOpen}
+        contractId={contractId!}
+        contractName={contract?.name || 'this contract'}
+        currentApiVersion={contract?.apiVersion || ''}
+        onSuccess={(newId) => navigate(`${listPath}/${newId}`)}
       />
 
       <DirectCertifyDialog

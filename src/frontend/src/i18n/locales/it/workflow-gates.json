@@ -1,5 +1,7 @@
 {
   "blocked": "Un workflow ha bloccato il cambio di stato da {{fromStatus}} a {{toStatus}}: {{reasons}}",
+  "createBlocked": "La creazione è stata bloccata da un workflow: {{reasons}}",
+  "updateBlocked": "L'aggiornamento è stato bloccato da un workflow: {{reasons}}",
   "reasons": {
     "waitingForApproval": "in attesa di approvazione ({{step}})",
     "entityLoadFailed": "impossibile caricare {{entityType}} {{entityId}} per valutare la regola",
@@ -18,6 +20,9 @@
   "invalidStatus": "{{status}} non è uno stato del ciclo di vita. Usa uno di: {{allowed}}.",
   "gateError": "Il cambio di stato da {{fromStatus}} a {{toStatus}} è stato rifiutato: non è stato possibile valutare il gate del workflow {{workflows}}. Chiedi a un amministratore di controllare il workflow.",
   "gateErrorUnnamed": "Il cambio di stato da {{fromStatus}} a {{toStatus}} è stato rifiutato: non è stato possibile valutare un gate del workflow. Chiedi a un amministratore di controllare il workflow.",
+  "publishBlocked": "La pubblicazione è stata bloccata da un workflow: {{reasons}}",
+  "publishGateError": "La pubblicazione è stata rifiutata: non è stato possibile valutare il gate del workflow {{workflows}}. Chiedi a un amministratore di controllare il workflow.",
+  "publishGateErrorUnnamed": "La pubblicazione è stata rifiutata: non è stato possibile valutare un gate del workflow. Chiedi a un amministratore di controllare il workflow.",
   "updateGate": {
     "error": "L'aggiornamento è stato rifiutato: non è stato possibile valutare il gate di workflow {{workflows}}. Chiedi a un amministratore di controllare il workflow.",
     "errorUnnamed": "L'aggiornamento è stato rifiutato: non è stato possibile valutare un gate di workflow. Chiedi a un amministratore di controllare il workflow.",

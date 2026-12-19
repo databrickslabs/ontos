@@ -18,10 +18,18 @@ export interface ContractActionInput {
   /** Editable in place: admin, or draft/proposed status */
   canEditInPlace: boolean;
   isPersonalDraft: boolean;
+  /** The caller owns the personal draft (isDraftOwner) */
+  isDraftOwner?: boolean;
+  /** Stage Category of ``status`` (``status_category`` of the contract GET) */
+  statusCategory?: string | null;
+  /** The stage awaits a steward's decision (by stage category); default: proposed / under_review */
+  awaitingReview?: boolean;
 }
 
 export interface ContractActionVisibility {
   approveReject: boolean;
+  /** Commit Changes / Discard Draft: the owner's, as the commit and discard routes */
+  commitDiscard: boolean;
   cloneForEditing: boolean;
   newVersion: boolean;
   editMetadata: boolean;
@@ -30,14 +38,53 @@ export interface ContractActionVisibility {
 
 export function contractActionVisibility(args: ContractActionInput): ContractActionVisibility {
   const status = (args.status || '').toLowerCase();
-  const awaitingReview = status === 'proposed' || status === 'under_review';
+  const awaitingReview = args.awaitingReview
+    ?? (status === 'proposed' || status === 'under_review');
   return {
     approveReject: awaitingReview && args.canApprove,
+    commitDiscard: args.isPersonalDraft && !!args.isDraftOwner
+      && inPersonalDraftStage(args.status, args.statusCategory),
     cloneForEditing: args.canWrite && !args.canEditInPlace && !args.isPersonalDraft,
     newVersion: args.canWrite && !args.isPersonalDraft,
     editMetadata: args.canWrite && args.canEditInPlace,
     delete: args.canWrite && args.canEditInPlace,
   };
+}
+
+/**
+ * Whether a contract is in the stage a personal draft lives in: the first, draft stage
+ * of its lifecycle. The GET sends ``draftOwnerId`` only there; the UI checks the stage
+ * as well, so a stamp left on a proposed or active contract never shows the "Personal
+ * Draft" banner or Discard (#2002). The Stage Category when known, else the status key.
+ */
+export function inPersonalDraftStage(
+  status: string | null | undefined,
+  statusCategory?: string | null,
+): boolean {
+  const category = (statusCategory || '').toLowerCase();
+  if (category) return category === 'draft';
+  return (status || '').toLowerCase() === 'draft';
+}
+
+/** A personal draft: stamped with an owner, and in the draft stage (#2002). */
+export function isContractPersonalDraft(contract: {
+  draftOwnerId?: string | null;
+  status?: string | null;
+  status_category?: string | null;
+} | null | undefined): boolean {
+  return contract?.draftOwnerId != null
+    && inPersonalDraftStage(contract.status, contract.status_category);
+}
+
+/**
+ * Whether the caller owns a personal draft. The commit and discard routes compare
+ * ``draft_owner_id`` with the caller's username, so this does too (#2002).
+ */
+export function isDraftOwner(
+  draftOwnerId: string | null | undefined,
+  user: { username?: string | null } | null | undefined,
+): boolean {
+  return !!draftOwnerId && !!user?.username && draftOwnerId === user.username;
 }
 
 export interface ProductActionInput {

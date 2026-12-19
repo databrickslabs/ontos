@@ -28,9 +28,7 @@
     "searchGraph": "Pesquisar no grafo",
     "assetTypes": "Tipos de ativos",
     "tags": "Tags",
-    "entitlements": "Direitos de acesso",
     "securityFeatures": "Recursos de segurança",
-    "entitlementsSync": "Sincronização de direitos de acesso",
     "general": "Geral",
     "uiCustomization": "Personalização da interface",
     "connectors": "Conectores",
@@ -113,7 +111,9 @@
     "schemaImporter": "Importador de esquemas",
     "dataProductTypes": "Tipos de produto de dados",
     "certificationLevels": "Níveis de certificação",
-    "maturityLevels": "Níveis de maturidade"
+    "maturityLevels": "Níveis de maturidade",
+    "complianceTemplates": "Modelos de conformidade",
+    "notificationRecipients": "Destinatários de notificações"
   },
   "accessDenied": {
     "title": "Acesso negado",
@@ -262,6 +262,8 @@
       "newFile": "Novo arquivo",
       "noChanges": "Nenhuma alteração pendente",
       "noDiff": "Nenhum diff disponível",
+      "orphaned": "Órfão",
+      "orphanedHint": "Nenhum registro tem mais este arquivo: Sincronizar tudo o excluiu",
       "title": "Alterações pendentes"
     },
     "errorTitle": "Erro",
@@ -271,6 +273,10 @@
       "cloneSuccess": "Repositório clonado com sucesso",
       "pullError": "Falha ao baixar as alterações",
       "pullSuccess": "Repositório atualizado",
+      "syncSuccess": "Sincronização concluída",
+      "syncPartial": "Sincronização concluída com erros",
+      "syncSummary": "{{written}} gravados, {{unchanged}} inalterados, {{deleted}} órfãos excluídos, {{errors}} com falha",
+      "syncError": "Falha ao sincronizar",
       "pushError": "Falha ao enviar as alterações",
       "pushSuccess": "Alterações enviadas com sucesso",
       "saveError": "Falha ao salvar as configurações do Git",
@@ -279,6 +285,18 @@
     },
     "pendingChanges": "Alterações pendentes",
     "pullButton": "Pull",
+    "syncAllButton": "Sincronizar tudo",
+    "syncAllHint": "Gravar todos os registros de governança na cópia de trabalho e excluir os arquivos órfãos",
+    "syncItems": {
+      "git_sync_read_failed": "Não foi possível ler os registros de {{entity_type}}; os arquivos em {{file}}/ ficam como estão.",
+      "git_sync_serialize_failed": "Não foi possível converter {{entity_type}} {{entity_id}} em YAML; o arquivo em {{file}}/ fica como está.",
+      "delivery_git_filename_taken": "{{file}} já é usado por outro registro ou por um arquivo que o aplicativo não gravou; {{entity_type}} {{entity_id}} não foi gravado.",
+      "delivery_git_write_failed": "Não foi possível gravar {{file}} ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Não foi possível excluir o arquivo órfão {{file}}.",
+      "git_sync_unknown_files_left": "{{count}} arquivo(s) sem registro não foram gravados pelo aplicativo e ficam como estão: {{files}}",
+      "git_sync_no_records_files_kept": "Nenhum registro de {{entity_type}} foi encontrado; os arquivos ficam como estão.",
+      "more": "…e mais {{count}}"
+    },
     "pushButton": "Push",
     "repoStatus": "Status do repositório",
     "saveButton": "Salvar configurações",
@@ -296,7 +314,14 @@
     "volumeSyncWarningTitle": "Exportação não gravada no volume",
     "errors": {
       "git_volume_invalid": "A configuração de volume \"{{value}}\" não indica um volume do Unity Catalog. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> ou o nome de um volume com o catálogo e o schema definidos nas configurações gerais.",
-      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Não foi possível gravar {{path}} no volume. A mudança está no repositório e é enviada normalmente; verifique se o app pode gravar no volume (WRITE VOLUME).",
+      "git_sync_in_progress": "Já há uma sincronização em andamento. Aguarde a conclusão e tente novamente.",
+      "git_sync_unavailable": "Clone o repositório Git antes de sincronizar.",
+      "git_push_conflict": "O branch remoto {{branch}} tem alterações que entram em conflito com as alterações locais em {{files}}. Nada foi enviado e as alterações continuam pendentes. Resolva o conflito no repositório remoto e envie novamente.",
+      "git_push_rejected": "O remoto recusou o envio para {{branch}}. As alterações continuam pendentes; verifique se o branch aceita envios do aplicativo.",
+      "git_leftover_rebase_conflict": "As alterações gravadas na cópia de trabalho durante um rebase interrompido entram em conflito com {{branch}} em {{files}}. Nada foi enviado; as alterações ficam guardadas na cópia de trabalho e no commit de stash {{snapshot}}. Resolva o conflito na cópia de trabalho e depois envie novamente.",
+      "git_clone_leftover_rebase_kept": "Uma alteração de um rebase interrompido está guardada na cópia de trabalho do Git em {{ref}}. Resolva-a (e depois envie) ou descarte-a no repositório primeiro: um novo clone a excluiria.",
+      "git_sync_failed": "Sincronizar tudo falhou. Nada foi enviado para commit; verifique os logs do aplicativo e tente novamente."
     },
     "removeTokenButton": "Remover token salvo"
   },
@@ -976,7 +1001,23 @@
     "saveSuccess": "Configuração do fluxo de trabalho salva com sucesso",
     "selectOption": "Selecione uma opção",
     "noParameters": "Nenhum parâmetro configurável para este fluxo de trabalho.",
-    "saveButton": "Salvar configuração"
+    "saveButton": "Salvar configuração",
+    "noTeam": "Nenhuma equipe",
+    "teamsUnavailable": "Não foi possível carregar as equipes",
+    "unknownTeam": "Equipe desconhecida ({{teamId}})",
+    "errors": {
+      "teamNotFound": "A equipe {{teamId}} não existe. Escolha uma equipe existente ou nenhuma equipe."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvo, mas o job instalado não pôde ser atualizado e ainda não passa {{arguments}}. Reinstale o job."
+    },
+    "errorCodes": {
+      "jobs_config_stale": "Outra pessoa salvou esta configuração depois que você a abriu, então suas alterações não foram salvas. Feche e reabra a caixa de diálogo para carregar a versão mais recente e faça suas alterações novamente.",
+      "jobs_config_push_failed": "Não foi possível atualizar o job instalado com esta configuração, então o salvamento foi desfeito. Tente novamente.",
+      "jobs_schedule_cron_invalid": "O agendamento não é uma expressão cron do Quartz válida. Use 6 ou 7 campos, por exemplo \"0 30 2 * * ?\". Nada foi salvo.",
+      "jobs_schedule_cron_too_frequent": "O agendamento é executado mais de uma vez por hora. O intervalo mínimo é de 1 hora. Nada foi salvo.",
+      "jobs_run_as_unavailable": "Não foi possível atualizar o job instalado porque a entidade de serviço do app não está configurada (DATABRICKS_CLIENT_ID). O salvamento foi desfeito."
+    }
   },
   "tags": {
     "enable": "Ativar",
@@ -1248,6 +1289,13 @@
       "dataAssetReview": "Revisões de ativos",
       "tag": "Tags",
       "dataDomain": "Domínios de dados"
+    },
+    "engine": {
+      "title": "Motor de pesquisa",
+      "backend": "Backend (solicitado / ativo)",
+      "engine": "Motor (solicitado / ativo)",
+      "reason": "Motivo do fallback",
+      "lastProbe": "Última verificação"
     }
   },
   "ontologyLibrary": {
@@ -1687,6 +1735,140 @@
       "saveError": "Falha ao salvar",
       "clearTitleError": "Falha ao limpar o título",
       "clearError": "Falha ao limpar"
+    },
+    "system": {
+      "title": "Ontologias do sistema",
+      "description": "Ontologias fornecidas com o Ontos. Desative uma para excluir seus conceitos do navegador de conceitos, da pesquisa e do mapeamento de termos.",
+      "required": "Obrigatória",
+      "requiredTooltip": "O Ontos precisa desta ontologia (os tipos de ativo são definidos nela), portanto ela não pode ser desativada.",
+      "toggleLabel": "Ativar {{name}}"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (grupo)",
+    "description": "Destinatários nomeados para a ação NOTIFY das políticas de conformidade. Uma política referencia-o como recipient:'Nome'. Só os membros das funções permitidas podem usar um destinatário nas suas políticas; os administradores podem sempre.",
+    "add": "Adicionar destinatário",
+    "edit": "Editar destinatário",
+    "delete": "Eliminar",
+    "deleteConfirm": "Eliminar o destinatário '{{name}}'? As políticas que o referenciam falharão as suas ações NOTIFY.",
+    "dialogDescription": "Utilizadores, grupos e funções que recebem a notificação, e as funções autorizadas a referenciar este destinatário nas suas políticas.",
+    "empty": "Ainda não há destinatários.",
+    "noAllowedRoles": "Apenas administradores",
+    "saved": "Destinatário guardado",
+    "deleted": "Destinatário eliminado",
+    "saveFailed": "Não foi possível guardar o destinatário",
+    "columns": {
+      "name": "Nome",
+      "targets": "Notifica",
+      "allowedRoles": "Pode ser usado por",
+      "status": "Estado"
+    },
+    "status": {
+      "active": "Ativo",
+      "disabled": "Desativado"
+    },
+    "fields": {
+      "name": "Nome",
+      "nameHint": "Usado nas regras como recipient:'Nome'. Sem vírgulas nem aspas.",
+      "namePlaceholder": "p. ex. Data Stewards",
+      "description": "Descrição",
+      "principals": "Utilizadores e grupos",
+      "principalsPlaceholder": "Adicionar utilizadores ou grupos",
+      "roleTargets": "Funções da aplicação a notificar",
+      "allowedRoles": "Funções autorizadas a usá-lo",
+      "allowedRolesHint": "Os membros destas funções podem referenciar este destinatário nas suas políticas de conformidade. Os administradores podem sempre.",
+      "active": "Ativo",
+      "activeHint": "Um destinatário desativado faz falhar, com um motivo, as ações NOTIFY que o referenciam."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Já existe um destinatário com este nome",
+      "notification_recipient_name_invalid": "O nome não pode estar vazio nem conter vírgulas, aspas ou caracteres de controlo",
+      "notification_recipient_target_invalid": "'{{target}}' não pode ser um destino: os destinos são e-mails, grupos, funções ou os proprietários da entidade",
+      "notification_recipient_role_unknown": "A função da aplicação '{{role}}' não existe",
+      "notification_recipient_in_use": "'{{recipient}}' é referenciado por políticas de conformidade ({{policyNames}}), por isso não pode ser excluído. Altere primeiro essas políticas.",
+      "notification_recipient_rename_failed": "A política '{{policy}}' referencia este destinatário, mas não pode ser atualizada para o novo nome. Corrija ou altere primeiro essa política."
+    }
+  },
+  "complianceTemplates": {
+    "title": "Modelos de conformidade",
+    "intro": "Defina campos de governança tipados e agrupados, vinculados a um tipo de entidade. Apenas um modelo pode estar ativo por tipo de entidade.",
+    "addTemplate": "Adicionar modelo",
+    "columns": {
+      "name": "Nome",
+      "entityType": "Tipo de entidade",
+      "fields": "Campos",
+      "status": "Status",
+      "actions": "Ações"
+    },
+    "entityTypes": {
+      "data_product": "Produtos de dados"
+    },
+    "status": {
+      "active": "Ativo",
+      "inactive": "Inativo"
+    },
+    "actions": {
+      "edit": "Editar",
+      "activate": "Ativar",
+      "deactivate": "Desativar"
+    },
+    "emptyState": "Nenhum modelo de conformidade configurado. Clique em «Adicionar modelo» para criar um.",
+    "dialog": {
+      "editTitle": "Editar modelo de conformidade",
+      "createTitle": "Adicionar modelo de conformidade",
+      "editDescription": "Edite campos, valores padrão, dicas e marcações de obrigatoriedade. Alterar o tipo de um campo ou remover um campo/valor de enumeração é bloqueado quando os produtos já têm valores armazenados.",
+      "createDescription": "Crie um modelo e, opcionalmente, adicione campos. Ative-o para torná-lo disponível no tipo de entidade vinculado.",
+      "name": "Nome",
+      "namePlaceholder": "ex.: Termos de uso",
+      "description": "Descrição",
+      "descriptionPlaceholder": "O que este modelo captura…",
+      "entityType": "Tipo de entidade",
+      "fields": "Campos",
+      "addField": "Adicionar campo",
+      "noFields": "Nenhum campo ainda. Clique em «Adicionar campo» para definir um.",
+      "fieldLabelPlaceholder": "Rótulo do campo",
+      "groupPlaceholder": "Grupo (opcional)",
+      "optionsPlaceholder": "Opções (separadas por vírgulas)",
+      "hintPlaceholder": "Texto de dica (opcional)",
+      "defaultPlaceholder": "Padrão (opcional)",
+      "referencePlaceholder": "ID de referência (automático)",
+      "mandatory": "Obrigatório",
+      "mandatoryWithDefault": "Este campo é obrigatório, mas tem um padrão: o padrão atende ao requisito, então os responsáveis podem publicar sem alterá-lo.",
+      "cancel": "Cancelar",
+      "saveChanges": "Salvar alterações",
+      "create": "Criar"
+    },
+    "valueTypes": {
+      "string": "Texto",
+      "numeric": "Número",
+      "boolean": "Sim/Não",
+      "date": "Data",
+      "enum": "Escolha única",
+      "multi_enum": "Escolha múltipla",
+      "range": "Intervalo (mínimo–máximo)"
+    },
+    "deleteDialog": {
+      "title": "Excluir modelo de conformidade?",
+      "description": "Tem certeza de que deseja excluir \"{{name}}\"? Os campos dele serão removidos. Um modelo cujos produtos já têm valores armazenados não pode ser excluído. Esta ação não pode ser desfeita.",
+      "confirm": "Excluir",
+      "cancel": "Cancelar"
+    },
+    "toast": {
+      "created": "Criado",
+      "createdDescription": "Modelo \"{{name}}\" criado.",
+      "saved": "Salvo",
+      "savedDescription": "Modelo \"{{name}}\" atualizado.",
+      "activated": "Ativado",
+      "activatedDescription": "O modelo \"{{name}}\" agora está ativo.",
+      "deactivated": "Desativado",
+      "deactivatedDescription": "Modelo \"{{name}}\" desativado.",
+      "deleted": "Excluído",
+      "deletedDescription": "Modelo \"{{name}}\" excluído.",
+      "cannotDelete": "Não é possível excluir",
+      "saveFailed": "Falha ao salvar",
+      "cannotAdd": "Não é possível adicionar \"{{label}}\": {{error}}",
+      "cannotUpdate": "Não é possível atualizar \"{{label}}\": {{error}}",
+      "cannotRemove": "Não é possível remover \"{{label}}\": {{error}}"
     }
   }
 }

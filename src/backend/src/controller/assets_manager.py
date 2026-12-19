@@ -669,7 +669,12 @@ class AssetsManager(SearchableAsset):
                     updated.updated_at = func.now()
                     db.flush()
             if asset_in.tags is not None:
+                tags_before = self._tag_assignment(db, updated.id)
                 self._set_asset_tags(db, updated.id, asset_in.tags, current_user_id)
+                if self._tag_assignment(db, updated.id) != tags_before:
+                    # Tags live on the shared tag store, another table: as for domains
+                    updated.updated_at = func.now()
+                    db.flush()
             updated = self._asset_repo.get_with_relationships(db, updated.id)
             logger.info(f"Updated asset '{updated.name}' (id: {asset_id})")
             if 'description' in update_data:
@@ -708,6 +713,11 @@ class AssetsManager(SearchableAsset):
         rows = entity_domain_repo.get_associations_for_entity(
             db, entity_type="asset", entity_id=str(asset_id))
         return tuple(sorted((str(r.domain_id), bool(r.is_primary)) for r in rows))
+
+    def _tag_assignment(self, db: Session, asset_id) -> tuple:
+        """The asset's assigned tags and their values, comparable."""
+        rows = self._tags_manager.list_assigned_tags(db, entity_id=str(asset_id), entity_type="asset")
+        return tuple(sorted((str(t.tag_id), t.assigned_value or "") for t in rows))
 
     @staticmethod
     def check_unchanged_since(db_asset: AssetDb, expected_updated_at) -> None:

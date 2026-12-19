@@ -15,6 +15,10 @@ class OwnerObjectType(str, Enum):
     BUSINESS_TERM = "business_term"
     ASSET = "asset"
     TAG = "tag"
+    ACCESS_POLICY = "access_policy"
+    ACCESS_AUDIENCE = "access_audience"
+    ACCESS_ASSET_COLLECTION = "access_asset_collection"
+    ACCESS_TARGET = "access_target"
     AUTHORITY_RELATION = "authority_relation"
 
 
@@ -48,6 +52,13 @@ class BusinessOwnerRead(BusinessOwnerBase):
     id: UUID
     is_active: bool = True
     role_name: Optional[str] = Field(None, description="Resolved business role name")
+    is_owner_role: bool = Field(
+        False,
+        description=(
+            "Whether the role makes the user an owner of the object for owner-routed "
+            "approvals and owner notifications (the Data Owner and Owner roles)"
+        ),
+    )
     assigned_at: datetime
     removed_at: Optional[datetime] = None
     removal_reason: Optional[str] = None

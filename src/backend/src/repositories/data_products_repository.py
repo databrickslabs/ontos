@@ -12,6 +12,12 @@ import json
 
 from src.common.repository import CRUDBase, coerce_uuid
 from src.common.version_visibility import not_others_personal_draft
+from src.common.product_read_rule import (
+    caller_identities,
+    draft_owner_clause,
+    identity_clause,
+    owns_draft,
+)
 from src.db_models.domain_associations import EntityDomainAssociationDb
 from src.repositories.entity_domain_association_repository import entity_domain_repo
 from src.models.data_products import (
@@ -623,13 +629,15 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
         caller_email: Optional[str] = None,
         caller_team_ids: Optional[List[str]] = None,
         caller_project_ids: Optional[List[str]] = None,
+        caller_username: Optional[str] = None,
     ) -> List[DataProductDb]:
         """Get multiple ODPS v1.0.0 Data Products with all relationships eagerly loaded.
 
         Authorization cascade for non-admins (any condition grants visibility):
           - ``project_id`` IN ``caller_project_ids``
           - ``owner_team_id`` IN ``caller_team_ids``
-          - ``draft_owner_id`` == ``caller_email``  (creator ownership — works
+          - ``draft_owner_id`` is ``caller_email`` or ``caller_username``,
+            trimmed and case-insensitive  (creator ownership — works
             for drafts AND non-drafts, so the same field serves "single-user
             ownership" without a separate column)
 
@@ -651,6 +659,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                 ``owner_team_id``).
             caller_project_ids: Caller's accessible project IDs (matched
                 against ``project_id``).
+            caller_username: Caller's username, matched with the email against
+                ``draft_owner_id`` (the routes stamp the username, the tools the email).
 
         Returns:
             List of DataProductDb objects
@@ -684,8 +694,9 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     scope_clauses.append(self.model.project_id.in_(caller_project_ids))
                 if caller_team_ids:
                     scope_clauses.append(self.model.owner_team_id.in_(caller_team_ids))
-                if caller_email:
-                    scope_clauses.append(self.model.draft_owner_id == caller_email)
+                identities = caller_identities(caller_email, caller_username)
+                if identities:
+                    scope_clauses.append(draft_owner_clause(self.model.draft_owner_id, identities))
 
                 if not scope_clauses:
                     # Fail-closed: non-admin with no resolvable scope sees
@@ -901,7 +912,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
         self,
         db: Session,
         current_user: str,
-        user_projects: List[str]
+        user_projects: List[str],
+        caller_email: Optional[str] = None,
     ) -> List[DataProductDb]:
         """Get products visible to user based on three-tier visibility model.
         
@@ -914,6 +926,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             db: Database session
             current_user: Username of current user
             user_projects: List of project IDs the user has access to
+            caller_email: The same user's email; a draft stamped with either
+                (trimmed, case-insensitive) is theirs
             
         Returns:
             List of visible DataProductDb objects
@@ -930,7 +944,9 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         self.model.project_id.in_(user_projects) if user_projects else False
                     ),
                     # Tier 1: User's own personal drafts
-                    self.model.draft_owner_id == current_user,
+                    draft_owner_clause(
+                        self.model.draft_owner_id, caller_identities(current_user, caller_email),
+                    ),
                 )
             ).all()
         except Exception as e:
@@ -940,21 +956,28 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
     def get_user_personal_drafts(
         self,
         db: Session,
-        current_user: str
+        current_user: str,
+        caller_email: Optional[str] = None,
     ) -> List[DataProductDb]:
         """Get all personal drafts owned by the current user.
         
         Args:
             db: Database session
             current_user: Username of current user
+            caller_email: The same user's email; a draft stamped with either
+                (trimmed, case-insensitive) is theirs
             
         Returns:
-            List of personal draft DataProductDb objects
+            List of personal draft DataProductDb objects (none without a caller:
+            never the rows with no ``draft_owner_id``)
         """
         logger.debug(f"Getting personal drafts for user {current_user}")
+        identities = caller_identities(current_user, caller_email)
+        if not identities:
+            return []
         try:
             return db.query(self.model).filter(
-                self.model.draft_owner_id == current_user
+                draft_owner_clause(self.model.draft_owner_id, identities)
             ).all()
         except Exception as e:
             logger.error(f"Error getting personal drafts: {e}", exc_info=True)
@@ -965,7 +988,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
         db: Session,
         product_id: str,
         current_user: str,
-        user_projects: List[str]
+        user_projects: List[str],
+        caller_email: Optional[str] = None,
     ) -> bool:
         """Check if a specific product is visible to the current user.
         
@@ -974,6 +998,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             product_id: ID of the product to check
             current_user: Username of current user
             user_projects: List of project IDs the user has access to
+            caller_email: The same user's email; a draft stamped with either
+                (trimmed, case-insensitive) is theirs
             
         Returns:
             True if visible, False otherwise
@@ -988,7 +1014,7 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             if (product.publication_scope or "none") != "none":
                 return True
             # Tier 1: User's own personal draft
-            if product.draft_owner_id == current_user:
+            if owns_draft(product, caller_identities(current_user, caller_email)):
                 return True
             # Tier 2: Team/project version
             if product.draft_owner_id is None and product.project_id in user_projects:
@@ -1033,6 +1059,7 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
         family_id: str,
         user_email: Optional[str] = None,
         is_admin: bool = False,
+        user_identities: Optional[Set[str]] = None,
     ) -> List[DataProductDb]:
         """Return every version in a family that's visible to the caller, newest first.
 
@@ -1049,6 +1076,10 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             family_id: version_family_id to look up.
             user_email: Caller's email/username (personal-draft owner check).
             is_admin: If True, bypasses the personal-draft filter entirely.
+            user_identities: The caller's trimmed, lower-cased username and
+                email (``product_read_rule.caller_identities``); when given, a
+                draft owned by either is the caller's (instead of matching
+                ``user_email`` only).
 
         Returns:
             List of DataProductDb rows ordered by created_at DESC.
@@ -1057,7 +1088,9 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             query = db.query(self.model).filter(self.model.version_family_id == family_id)
             if not is_admin:
                 # Hide other users' personal drafts.
-                query = query.filter(not_others_personal_draft(self.model, user_email, db))
+                query = query.filter(not_others_personal_draft(
+                    self.model, user_email, db, identities=user_identities,
+                ))
             return query.order_by(self.model.created_at.desc()).all()
         except Exception as e:
             logger.error(f"Error fetching family versions for {family_id}: {e}", exc_info=True)
@@ -1074,6 +1107,7 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
         include_history: bool = False,
         skip: int = 0,
         limit: int = 100,
+        user_username: Optional[str] = None,
     ) -> List[DataProductDb]:
         """List one row per family (latest visible representative), or all
         rows if include_history is True.
@@ -1090,6 +1124,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         unassigned rows)
             include_history: If True, returns all visible rows flat
             skip / limit: Pagination
+            user_username: Caller's username; with ``user_email``, a draft
+                stamped with either (trimmed, case-insensitive) is theirs
         """
         from sqlalchemy import func
 
@@ -1099,7 +1135,10 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                 base_filters.append(
                     or_(
                         self.model.draft_owner_id.is_(None),
-                        self.model.draft_owner_id == user_email,
+                        draft_owner_clause(
+                            self.model.draft_owner_id,
+                            caller_identities(user_email, user_username),
+                        ),
                     )
                 )
                 if project_id:
@@ -1205,18 +1244,48 @@ class DataProductSubscriptionRepository:
         """Get a subscription by ID."""
         return db.query(self.model).filter(self.model.id == id).first()
 
+    def _subscriber_clause(
+        self, subscriber_email: Optional[str], subscriber_identities: Optional[Iterable[str]]
+    ) -> Any:
+        """``subscriber_email`` is the caller: the subscribe route stamps the
+        username, the agreement wizard the email, so the column matches either
+        identity (``subscriber_email`` plus ``subscriber_identities``), trimmed
+        and case-insensitive (#2084)."""
+        return identity_clause(
+            self.model.subscriber_email,
+            caller_identities(subscriber_email, *(subscriber_identities or ())),
+        )
+
     def get_by_product_and_user(
         self,
         db: Session,
         *,
         product_id: str,
-        subscriber_email: str
+        subscriber_email: Optional[str],
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> Optional[DataProductSubscriptionDb]:
-        """Get a subscription by product ID and subscriber email."""
+        """The caller's subscription to a product (either identity, see ``_subscriber_clause``)."""
         return db.query(self.model).filter(
             self.model.product_id == product_id,
-            self.model.subscriber_email == subscriber_email
-        ).first()
+            self._subscriber_clause(subscriber_email, subscriber_identities),
+        ).order_by(self.model.subscribed_at, self.model.id).first()
+
+    def subscribed_product_ids(
+        self,
+        db: Session,
+        *,
+        product_ids: Iterable[str],
+        subscriber_identities: Iterable[str],
+    ) -> Set[str]:
+        """Which of ``product_ids`` the caller (either identity) is subscribed to."""
+        product_ids = list(product_ids)
+        if not product_ids:
+            return set()
+        rows = db.query(self.model.product_id).filter(
+            self.model.product_id.in_(product_ids),
+            self._subscriber_clause(None, subscriber_identities),
+        ).all()
+        return {row[0] for row in rows}
 
     def get_subscribers_for_product(
         self,
@@ -1242,22 +1311,30 @@ class DataProductSubscriptionRepository:
         self,
         db: Session,
         *,
-        subscriber_email: str,
+        subscriber_email: Optional[str],
         skip: int = 0,
-        limit: Optional[int] = None
+        limit: Optional[int] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> List[DataProductSubscriptionDb]:
-        """Get all subscriptions for a user."""
+        """Get all subscriptions for a user (either identity)."""
         logger.debug(f"Fetching subscriptions for user {subscriber_email}")
         return db.query(self.model).filter(
-            self.model.subscriber_email == subscriber_email
-        ).offset(skip).limit(limit).all()
+            self._subscriber_clause(subscriber_email, subscriber_identities)
+        ).order_by(self.model.subscribed_at, self.model.id).offset(skip).limit(limit).all()
 
-    def get_product_ids_for_user(self, db: Session, *, subscriber_email: str) -> List[str]:
-        """Get all product IDs a user is subscribed to."""
+    def get_product_ids_for_user(
+        self,
+        db: Session,
+        *,
+        subscriber_email: Optional[str],
+        subscriber_identities: Optional[Iterable[str]] = None,
+    ) -> List[str]:
+        """The product IDs a user (either identity) is subscribed to, each once,
+        oldest subscription first."""
         subscriptions = db.query(self.model.product_id).filter(
-            self.model.subscriber_email == subscriber_email
-        ).all()
-        return [s[0] for s in subscriptions]
+            self._subscriber_clause(subscriber_email, subscriber_identities)
+        ).order_by(self.model.subscribed_at, self.model.id).all()
+        return list(dict.fromkeys(s[0] for s in subscriptions))
 
     def delete(self, db: Session, *, id: str) -> bool:
         """Delete a subscription by ID."""
@@ -1280,20 +1357,28 @@ class DataProductSubscriptionRepository:
         db: Session,
         *,
         product_id: str,
-        subscriber_email: str
-    ) -> bool:
-        """Delete a subscription by product ID and subscriber email."""
+        subscriber_email: Optional[str],
+        subscriber_identities: Optional[Iterable[str]] = None,
+    ) -> List[str]:
+        """Delete the caller's subscription to a product: every row stamped with
+        either identity (a username row and a wizard's email row can both exist).
+        Returns the removed rows' stamps (empty when there was none)."""
         logger.debug(f"Deleting subscription for {subscriber_email} from product {product_id}")
         try:
-            obj = self.get_by_product_and_user(
-                db, product_id=product_id, subscriber_email=subscriber_email
-            )
-            if obj:
+            objs = db.query(self.model).filter(
+                self.model.product_id == product_id,
+                self._subscriber_clause(subscriber_email, subscriber_identities),
+            ).all()
+            removed = sorted(obj.subscriber_email for obj in objs)
+            for obj in objs:
                 db.delete(obj)
+            if objs:
                 db.flush()
-                logger.info(f"Deleted subscription for {subscriber_email} from product {product_id}")
-                return True
-            return False
+                logger.info(
+                    f"Deleted {len(objs)} subscription(s) for {subscriber_email} "
+                    f"from product {product_id}"
+                )
+            return removed
         except Exception as e:
             logger.error(f"Error deleting subscription: {e}", exc_info=True)
             db.rollback()

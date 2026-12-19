@@ -149,10 +149,32 @@ class TestPendingApprovalsSurviveTheRowCap:
 
         assert target['id'] in [n.id for n in listed]
 
-    def test_decided_approvals_count_toward_the_history_cap(self, db_session: Session):
+    def test_decided_approvals_do_not_use_up_the_history_cap(self, db_session: Session):
+        """Decided workflow approvals leave the bell (#1733), so they must not push an older
+        request that is still listed out of the capped history."""
         decided = [
-            _row(type='action_required', title=f'Decided {i}', action_type='workflow_approval',
+            _row(type='action_required', title=f'Decided approval {i}', action_type='workflow_approval',
                  action_payload=json.dumps({'execution_id': f'e-{i}', 'handled': True}),
+                 recipient='ana@example.com', read=True,
+                 created_at=NOW - timedelta(minutes=i))
+            for i in range(BELL_HISTORY_LIMIT + 100)
+        ]
+        older = _row(type='action_required', title='Older request', action_type='handle_access_grant_request',
+                     action_payload=json.dumps({'request_id': 'r-old'}), recipient='ana@example.com',
+                     read=True, created_at=NOW - timedelta(days=30))
+        _insert(db_session, decided + [older])
+
+        listed = _manager().get_notifications(db_session, ANA)
+
+        assert 'Older request' in [n.title for n in listed]
+        assert not [n for n in listed if n.title.startswith('Decided approval')]
+
+    def test_decided_requests_count_toward_the_history_cap(self, db_session: Session):
+        # Decided workflow approvals leave the bell altogether (#1733), so the cap is
+        # exercised with decided access requests
+        decided = [
+            _row(type='action_required', title=f'Decided {i}', action_type='handle_access_grant_request',
+                 action_payload=json.dumps({'request_id': f'r-{i}', 'handled': True}),
                  recipient='ana@example.com', read=True,
                  created_at=NOW - timedelta(minutes=i))
             for i in range(BELL_HISTORY_LIMIT + 100)
@@ -400,8 +422,11 @@ class _FullScan:
     def __init__(self, repo):
         self._repo = repo
 
-    def get_addressed_to(self, db, *, keys, history_limit):
+    def get_addressed_to(self, db, *, keys, history_limit, waiting=None):
         return self._repo.get_multi(db, limit=10_000_000)
+
+    def paused_steps(self, db):
+        return self._repo.paused_steps(db)
 
 
 class TestPrefilterNeverDropsAVisibleRow:

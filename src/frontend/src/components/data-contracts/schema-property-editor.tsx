@@ -17,7 +17,13 @@ import {
   hasDateConstraints, logicalTypesForVersion, takesTimezoneFlag, takesTimezoneName,
   timezoneForType,
 } from './odcs-logical-types'
+import { normalizePropertyForCompare } from './property-compare'
 
+const SEMANTIC_TYPES = ['column', 'measure', 'dimension']
+const VECTOR_ELEMENT_TYPES = [
+  'float32', 'float64', 'float16', 'bfloat16', 'int8', 'uint8', 'binary']
+const VECTOR_DISTANCE_METRICS = ['cosine', 'dotProduct', 'euclidean', 'hamming', 'manhattan']
+const MAP_ITEM_TYPES = ['string', 'number', 'integer', 'boolean', 'date', 'object']
 const CLASSIFICATION_LEVELS = ['public', 'internal', 'confidential', 'restricted', 'pii', '1', '2', '3', '4', '5']
 
 // Helper function to detect which tabs have values for a column property
@@ -79,55 +85,6 @@ const TabIndicator = ({ prop }: { prop: ColumnProperty }) => {
   )
 }
 
-// Normalize a column property for stable comparison (dirty check).
-// Compare semantics by URL set only (authoritativeDefinitions vs semanticConcepts are equivalent).
-// Normalize optional fields so empty string and undefined are treated the same.
-function normalizePropertyForCompare(prop: ColumnProperty): string {
-  const semanticsUrls = [
-    ...(prop.authoritativeDefinitions || []).map(d => d.url || ''),
-    ...((prop as any).semanticConcepts || []).map((c: { iri: string }) => c.iri || ''),
-  ].filter(Boolean).sort()
-  const tags = ((prop as any).tags || []).slice().sort()
-  const o: Record<string, unknown> = {
-    name: (prop.name || '').trim(),
-    logicalType: prop.logicalType || (prop as any).logical_type || 'string',
-    description: (prop.description || '').trim() || undefined,
-    physicalType: (prop.physicalType || (prop as any).physical_type || '').trim() || undefined,
-    physicalName: (prop.physicalName || '').trim() || undefined,
-    required: !!prop.required,
-    unique: !!prop.unique,
-    primaryKey: !!prop.primaryKey,
-    primaryKeyPosition: prop.primaryKeyPosition !== undefined && prop.primaryKeyPosition !== -1 ? prop.primaryKeyPosition : undefined,
-    partitioned: !!prop.partitioned,
-    partitionKeyPosition: prop.partitionKeyPosition !== undefined && prop.partitionKeyPosition !== -1 ? prop.partitionKeyPosition : undefined,
-    minLength: prop.minLength,
-    maxLength: prop.maxLength,
-    pattern: (prop.pattern || '').trim() || undefined,
-    minimum: prop.minimum,
-    maximum: prop.maximum,
-    multipleOf: prop.multipleOf,
-    precision: prop.precision,
-    format: (prop.format || '').trim() || undefined,
-    timezone: timezoneForType(prop.logicalType, prop.timezone),
-    customFormat: (prop.customFormat || '').trim() || undefined,
-    itemType: (prop.itemType || '').trim() || undefined,
-    minItems: prop.minItems,
-    maxItems: prop.maxItems,
-    classification: (prop.classification || '').trim() || undefined,
-    examples: (prop.examples || '').trim() || undefined,
-    businessName: (prop.businessName || '').trim() || undefined,
-    encryptedName: (prop.encryptedName || '').trim() || undefined,
-    criticalDataElement: !!prop.criticalDataElement,
-    transformLogic: (prop.transformLogic || '').trim() || undefined,
-    transformSourceObjects: (prop.transformSourceObjects || '').trim() || undefined,
-    transformDescription: (prop.transformDescription || '').trim() || undefined,
-    semanticsUrls,
-    tags,
-    qualityCount: ((prop as any).quality || []).length,
-    customPropsKeys: Object.keys((prop as any).customProperties || {}).sort(),
-  }
-  return JSON.stringify(o)
-}
 
 interface SchemaPropertyEditorProps {
   properties: ColumnProperty[]
@@ -138,8 +95,24 @@ interface SchemaPropertyEditorProps {
 }
 
 export interface SchemaPropertyEditorHandle {
-  getPropertiesForSubmit: () => ColumnProperty[]
+  /**
+   * The columns to save, with the column being edited merged in; null (after a
+   * validation toast) when that column can't be saved as it is.
+   */
+  getPropertiesForSubmit: () => ColumnProperty[] | null
   isColumnEditDirty: () => boolean
+}
+
+// The vector options the form edits; a save keeps any other stored option
+const VECTOR_FORM_OPTIONS = [
+  'dimensions', 'elementType', 'distanceMetric', 'embeddingModel', 'normalized']
+
+/** A vector's dimensions from the form: a whole number above 0, else undefined (never NaN). */
+function vectorDimensionsValue(raw: string): number | undefined {
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) return undefined
+  const value = Number(text)
+  return value > 0 ? value : undefined
 }
 
 function SchemaPropertyEditorInner(
@@ -199,6 +172,20 @@ function SchemaPropertyEditorInner(
   const [transformSourceObjects, setTransformSourceObjects] = useState('')
   const [transformDescription, setTransformDescription] = useState('')
 
+  // ODCS v3.2.0 semanticType + vector/map logicalTypeOptions
+  const [semanticType, setSemanticType] = useState('column')
+  const [vectorDimensions, setVectorDimensions] = useState('')
+  const [vectorElementType, setVectorElementType] = useState('float32')
+  const [vectorDistanceMetric, setVectorDistanceMetric] = useState('')
+  const [vectorEmbeddingModel, setVectorEmbeddingModel] = useState('')
+  const [vectorNormalized, setVectorNormalized] = useState(false)
+  const [mapKeyType, setMapKeyType] = useState('string')
+  const [mapValueType, setMapValueType] = useState('string')
+  // The loaded column's logicalTypeOptions: a save keeps the options the form
+  // doesn't show (a vector's embeddingModelVersion, a map's nested definitions)
+  const [storedTypeOptions, setStoredTypeOptions] = useState<
+    { logicalType: string; options: Record<string, any> } | null>(null)
+
   // Semantics (business properties)
   const SEMANTIC_ASSIGNMENT_TYPE = 'http://databricks.com/ontology/uc/semanticAssignment'
   const [authoritativeDefinitions, setAuthoritativeDefinitions] = useState<{ url: string; type: string }[]>([])
@@ -251,6 +238,15 @@ function SchemaPropertyEditorInner(
     setTransformLogic('')
     setTransformSourceObjects('')
     setTransformDescription('')
+    setSemanticType('column')
+    setVectorDimensions('')
+    setVectorElementType('float32')
+    setVectorDistanceMetric('')
+    setVectorEmbeddingModel('')
+    setVectorNormalized(false)
+    setMapKeyType('string')
+    setMapValueType('string')
+    setStoredTypeOptions(null)
     setAuthoritativeDefinitions([])
     setSemanticConcepts([])
     setQualityChecks([])
@@ -295,6 +291,17 @@ function SchemaPropertyEditorInner(
     setTransformLogic(prop.transformLogic || '')
     setTransformSourceObjects(prop.transformSourceObjects || '')
     setTransformDescription(prop.transformDescription || '')
+    // ODCS v3.2.0 semanticType + vector/map options
+    setSemanticType((prop as any).semanticType || 'column')
+    const lto = (prop.logicalTypeOptions || {}) as Record<string, any>
+    setVectorDimensions(lto.dimensions != null ? String(lto.dimensions) : '')
+    setVectorElementType(lto.elementType || 'float32')
+    setVectorDistanceMetric(lto.distanceMetric || '')
+    setVectorEmbeddingModel(lto.embeddingModel || '')
+    setVectorNormalized(!!lto.normalized)
+    setMapKeyType(lto.map?.key?.logicalType || 'string')
+    setMapValueType(lto.map?.value?.logicalType || 'string')
+    setStoredTypeOptions({ logicalType: prop.logicalType, options: lto })
     setAuthoritativeDefinitions(prop.authoritativeDefinitions || [])
     // When loading, derive semanticConcepts from authoritativeDefinitions for display if needed
     const concepts = (prop as any).semanticConcepts as { iri: string; label?: string }[] | undefined
@@ -314,10 +321,48 @@ function SchemaPropertyEditorInner(
     setPropRelationships(prop.relationships || [])
   }
 
+  // Assemble ODCS v3.2.0 logicalTypeOptions for vector/map types.
+  const buildLogicalTypeOptions = (): Record<string, any> | undefined => {
+    // The stored options of the same type, so the ones the form doesn't show are kept
+    const stored = storedTypeOptions?.logicalType === logicalType ? storedTypeOptions.options : {}
+    if (logicalType === 'vector') {
+      // The form's fields replace their stored values (a cleared one is removed)
+      const kept: Record<string, any> = { ...stored }
+      for (const key of VECTOR_FORM_OPTIONS) delete kept[key]
+      const opts: Record<string, any> = kept
+      const dimensions = vectorDimensionsValue(vectorDimensions)
+      if (dimensions !== undefined) opts.dimensions = dimensions
+      if (vectorElementType) opts.elementType = vectorElementType
+      if (vectorDistanceMetric) opts.distanceMetric = vectorDistanceMetric
+      if (vectorEmbeddingModel.trim()) opts.embeddingModel = vectorEmbeddingModel.trim()
+      if (vectorNormalized) opts.normalized = true
+      return Object.keys(opts).length > 0 ? opts : undefined
+    }
+    if (logicalType === 'map') {
+      // A key or value keeps its nested definition while its type is unchanged
+      const side = (storedSide: any, type: string) =>
+        storedSide && typeof storedSide === 'object' && storedSide.logicalType === type
+          ? { ...storedSide }
+          : { logicalType: type }
+      const storedMap = (stored.map && typeof stored.map === 'object') ? stored.map : {}
+      return {
+        ...stored,
+        map: {
+          ...storedMap,
+          key: side(storedMap.key, mapKeyType),
+          value: side(storedMap.value, mapValueType),
+        },
+      }
+    }
+    return undefined
+  }
+
   // Build a ColumnProperty from current form state (shared by handleAddOrUpdate and getPropertiesForSubmit)
   const buildPropertyFromFormState = (): ColumnProperty => ({
     name: name.trim(),
     logicalType,
+    semanticType: semanticType && semanticType !== 'column' ? (semanticType as any) : undefined,
+    logicalTypeOptions: buildLogicalTypeOptions(),
     description: description.trim() || undefined,
     physicalType: physicalType.trim() || undefined,
     physicalName: physicalName.trim() || undefined,
@@ -361,9 +406,30 @@ function SchemaPropertyEditorInner(
     relationships: propRelationships.length > 0 ? propRelationships : undefined,
   })
 
+  // The checks of a column before it's saved; false after a validation toast
+  const validateColumnForm = (): boolean => {
+    if (!name.trim()) {
+      toast({ title: t('data-contracts:property.toast.validationError', 'Validation Error'), description: t('data-contracts:property.toast.columnNameRequired', 'Column name is required'), variant: 'destructive' })
+      return false
+    }
+
+    if (logicalType === 'vector' && vectorDimensionsValue(vectorDimensions) === undefined) {
+      // ODCS v3.2.0 requires a vector's dimensions
+      toast({
+        title: t('data-contracts:property.toast.validationError', 'Validation Error'),
+        description: t('data-contracts:property.toast.vectorDimensionsRequired',
+          'A vector column needs its dimensions: ' + 'a whole number above 0'),
+        variant: 'destructive',
+      })
+      return false
+    }
+    return true
+  }
+
   useImperativeHandle(ref, () => ({
-    getPropertiesForSubmit(): ColumnProperty[] {
+    getPropertiesForSubmit(): ColumnProperty[] | null {
       if (editingIndex === null) return properties
+      if (!validateColumnForm()) return null
       const merged = buildPropertyFromFormState()
       const updated = [...properties]
       updated[editingIndex] = merged
@@ -375,7 +441,15 @@ function SchemaPropertyEditorInner(
       const existing = properties[editingIndex]
       return normalizePropertyForCompare(current) !== normalizePropertyForCompare(existing)
     },
-  }), [editingIndex, properties, name, logicalType, description, physicalType, physicalName, required, unique, primaryKey, primaryKeyPosition, partitioned, partitionKeyPosition, minLength, maxLength, pattern, minimum, maximum, multipleOf, precision, dateFormat, timezone, customFormat, itemType, minItems, maxItems, classification, examples, businessName, encryptedName, criticalDataElement, transformLogic, transformSourceObjects, transformDescription, authoritativeDefinitions, semanticConcepts, qualityChecks, tags, customProps, propRelationships])
+  }), [
+    editingIndex, properties, name, logicalType, description, physicalType, physicalName, required,
+    unique, primaryKey, primaryKeyPosition, partitioned, partitionKeyPosition, minLength, maxLength,
+    pattern, minimum, maximum, multipleOf, precision, dateFormat, timezone, customFormat, itemType,
+    minItems, maxItems, classification, examples, businessName, encryptedName, criticalDataElement,
+    transformLogic, transformSourceObjects, transformDescription, semanticType, vectorDimensions,
+    vectorElementType, vectorDistanceMetric, vectorEmbeddingModel, vectorNormalized, mapKeyType,
+    mapValueType, storedTypeOptions, authoritativeDefinitions, semanticConcepts, qualityChecks,
+    tags, customProps, propRelationships])
 
   const isDirty = editingIndex !== null && (() => {
     const current = buildPropertyFromFormState()
@@ -384,10 +458,7 @@ function SchemaPropertyEditorInner(
   })()
 
   const handleAddOrUpdate = () => {
-    if (!name.trim()) {
-      toast({ title: t('data-contracts:property.toast.validationError', 'Validation Error'), description: t('data-contracts:property.toast.columnNameRequired', 'Column name is required'), variant: 'destructive' })
-      return
-    }
+    if (!validateColumnForm()) return
 
     const newProperty = buildPropertyFromFormState()
 
@@ -511,6 +582,23 @@ function SchemaPropertyEditorInner(
                       {logicalTypesForVersion(apiVersion, logicalType).map((type) => (
                         <SelectItem key={type} value={type}>
                           {type}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="prop-semantic-type" className="text-xs">
+                    Semantic Type
+                  </Label>
+                  <Select value={semanticType} onValueChange={setSemanticType}>
+                    <SelectTrigger id="prop-semantic-type" className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SEMANTIC_TYPES.map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {t}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -746,6 +834,102 @@ function SchemaPropertyEditorInner(
                       <div className="space-y-1.5">
                         <Label htmlFor="prop-max-items" className="text-xs">{t('data-contracts:property.fields.maxItems', 'Max Items')}</Label>
                         <Input id="prop-max-items" type="number" min="0" value={maxItems} onChange={(e) => setMaxItems(e.target.value)} className="h-9" />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ODCS v3.2.0 vector options (RFC-0042) */}
+                  {logicalType === 'vector' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="prop-vec-dims" className="text-xs">
+                          Dimensions <span className="text-destructive">*</span>
+                        </Label>
+                        <Input
+                          id="prop-vec-dims" type="number" min="1" value={vectorDimensions}
+                          onChange={(e) => setVectorDimensions(e.target.value)}
+                          placeholder="e.g. 768" className="h-9"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="prop-vec-elem" className="text-xs">Element Type</Label>
+                        <Select value={vectorElementType} onValueChange={setVectorElementType}>
+                          <SelectTrigger id="prop-vec-elem" className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {VECTOR_ELEMENT_TYPES.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="prop-vec-dist" className="text-xs">Distance Metric</Label>
+                        <Select
+                          value={vectorDistanceMetric || 'none'}
+                          onValueChange={(v) => setVectorDistanceMetric(v === 'none' ? '' : v)}
+                        >
+                          <SelectTrigger id="prop-vec-dist" className="h-9">
+                            <SelectValue placeholder="—" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">—</SelectItem>
+                            {VECTOR_DISTANCE_METRICS.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="prop-vec-model" className="text-xs">Embedding Model</Label>
+                        <Input
+                          id="prop-vec-model" value={vectorEmbeddingModel}
+                          onChange={(e) => setVectorEmbeddingModel(e.target.value)}
+                          placeholder="e.g. openai/text-embedding-3-small" className="h-9"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2 pt-5">
+                        <input
+                          id="prop-vec-norm" type="checkbox" checked={vectorNormalized}
+                          onChange={(e) => setVectorNormalized(e.target.checked)}
+                          className="h-4 w-4"
+                        />
+                        <Label htmlFor="prop-vec-norm" className="text-xs cursor-pointer">
+                          Normalized
+                        </Label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ODCS v3.2.0 map options (RFC-0030) */}
+                  {logicalType === 'map' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="prop-map-key" className="text-xs">Key Type</Label>
+                        <Select value={mapKeyType} onValueChange={setMapKeyType}>
+                          <SelectTrigger id="prop-map-key" className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {MAP_ITEM_TYPES.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="prop-map-val" className="text-xs">Value Type</Label>
+                        <Select value={mapValueType} onValueChange={setMapValueType}>
+                          <SelectTrigger id="prop-map-val" className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {MAP_ITEM_TYPES.map((t) => (
+                              <SelectItem key={t} value={t}>{t}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
                     </div>
                   )}

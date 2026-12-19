@@ -73,6 +73,7 @@ async def search_items(
         # email and team roles (#1245)
         effective_permissions = await resolve_effective_permissions(
             current_user.email, current_user.groups or [], request, auth_manager,
+            user_username=current_user.username,
         )
         results = manager.search(
             search_term, auth_manager, current_user, effective_permissions=effective_permissions,

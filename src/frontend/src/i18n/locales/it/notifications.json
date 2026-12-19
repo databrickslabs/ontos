@@ -216,6 +216,15 @@
       },
       "authority-relation-review-request": {
         "notify-reviewer": "Ti è stato chiesto di rivedere la Authority Relation '{{entity_name}}'. Completa la tua Asset Review per confermare che riflette la realtà."
+      },
+      "metadata-generation-review": {
+        "notify-requester": "Le descrizioni generate sono state inviate per la revisione.",
+        "notify-approved": "Il revisore ha approvato le descrizioni generate.",
+        "notify-rejected": "Il revisore ha rifiutato le descrizioni generate. Consulta la revisione per i commenti."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "La richiesta di revisione della policy di accesso è stata inviata. Un data steward la esaminerà a breve.",
+        "notify-stewards": "Un elemento delle policy di accesso è stato inviato per la revisione. Apri Policy di accesso per approvarlo o rimandarlo indietro."
       }
     },
     "approval": {
@@ -244,7 +253,8 @@
         "ontology_concept": "Concetto",
         "ontology_collection": "Schema di concetti",
         "concept_changeset": "Set di modifiche dei concetti",
-        "metric_view": "Metric View"
+        "metric_view": "Metric View",
+        "metadata_generation_run": "Esecuzione di generazione"
       }
     },
     "approvalMessages": {
@@ -299,5 +309,11 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} che non può vedere"
+  },
+  "metadataGeneration": {
+    "reviewAssigned": {
+      "title": "Descrizioni generate da rivedere",
+      "description": "{{requester}} ti chiede di rivedere {{count}} descrizioni generate per {{selection}}."
+    }
   }
 }

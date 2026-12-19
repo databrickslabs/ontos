@@ -189,4 +189,30 @@ describe('ConceptSelectDialog scoped to one scheme', () => {
     expect(urls()[0].includes('source_context')).toBe(false);
     expect(urls()[0]).toContain('limit=50');
   });
+
+  // A closed dialog sits on every detail page, also for callers who may not read concepts
+  // (semantic-models): it requests nothing until it opens.
+  it('closed: requests no concepts; opening it reads them', async () => {
+    const { rerender } = render(
+      <ConceptSelectDialog isOpen={false} onOpenChange={vi.fn()} onSelect={vi.fn()} />,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(getMock).not.toHaveBeenCalled();
+    rerender(<ConceptSelectDialog isOpen onOpenChange={vi.fn()} onSelect={vi.fn()} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+    expect(getMock.mock.calls[0][0]).toMatch(/^\/api\/semantic-models\/concepts\?/);
+  });
+
+  // #2061 review: closing drops the list, so a reopen with other props shows no old one
+  it('closing drops the list; reopening reads it again', async () => {
+    const { rerender } = render(<ConceptSelectDialog isOpen onOpenChange={vi.fn()} onSelect={vi.fn()} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+    rerender(<ConceptSelectDialog isOpen={false} onOpenChange={vi.fn()} onSelect={vi.fn()} />);
+    getMock.mockImplementation(() => new Promise(() => {}));
+    rerender(
+      <ConceptSelectDialog isOpen onOpenChange={vi.fn()} onSelect={vi.fn()} conceptTypes={['class']} />,
+    );
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('Europe')).not.toBeInTheDocument();
+  });
 });

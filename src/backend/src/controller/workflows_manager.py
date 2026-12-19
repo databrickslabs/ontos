@@ -8,7 +8,7 @@ import json
 from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set
 import yaml
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -156,6 +156,31 @@ def _update_gate_step_errors(workflow: ProcessWorkflowCreate) -> List[str]:
                 f"Step '{step.step_id}': a {step_type} step can't run in a before_update "
                 "gate, since what it does would stay done when the update is refused",
                 UPDATE_GATE_STEP_NOT_ALLOWED, step=step.step_id, stepType=step_type,
+            ))
+    return errors
+
+
+def _publish_gate_step_errors(workflow: ProcessWorkflowCreate) -> List[CodedMessage]:
+    """A ``before_publish`` gate can't publish or unpublish (#996).
+
+    Its publish step would run the gates of the same publication, find the
+    gate's own run still running, and never let it succeed.
+    """
+    from src.common.workflow_executor import (
+        PUBLICATION_ENTITY_ACTIONS, PUBLISH_GATE_STEP_NOT_ALLOWED,
+    )
+
+    if workflow.trigger is None or workflow.trigger.type != TriggerType.BEFORE_PUBLISH:
+        return []
+    errors = []
+    for step in workflow.steps:
+        step_type = getattr(step.step_type, 'value', step.step_type)
+        action = (step.config or {}).get('action')
+        if step_type == 'entity_action' and action in PUBLICATION_ENTITY_ACTIONS:
+            errors.append(CodedMessage(
+                f"Step '{step.step_id}': a before_publish gate can't {action}, "
+                "since that would wait for the gate's own run",
+                PUBLISH_GATE_STEP_NOT_ALLOWED, step=step.step_id, action=action,
             ))
     return errors
 
@@ -779,16 +804,18 @@ class WorkflowsManager:
         *,
         scope_type: Optional[str] = None,
         scope_id: Optional[str] = None,
+        scopes: Optional[Dict[str, Set[str]]] = None,
         from_status: Optional[str] = None,
         to_status: Optional[str] = None,
     ) -> List[ProcessWorkflow]:
-        """Get active workflows matching a trigger event."""
+        """Get active workflows matching a trigger event (``scopes``: the entity's, see get_for_trigger)."""
         db_workflows = process_workflow_repo.get_for_trigger(
             self._db,
             trigger_type=trigger_type,
             entity_type=entity_type,
             scope_type=scope_type,
             scope_id=scope_id,
+            scopes=scopes,
         )
         
         matching = []
@@ -827,6 +854,7 @@ class WorkflowsManager:
         if len(step_ids) != len(set(step_ids)):
             errors.append(CodedMessage("Duplicate step IDs found", 'duplicate_step_ids'))
         errors.extend(_update_gate_step_errors(workflow))
+        errors.extend(_publish_gate_step_errors(workflow))
 
         # Check step references
         step_id_set = set(step_ids)

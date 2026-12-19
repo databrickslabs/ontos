@@ -42,10 +42,11 @@ class ConsistencyQueryError(CodedValueError):
 def _readable_as_user(request: Request) -> Readable:
     """Whether the requesting user can read a metric view in Unity Catalog.
 
-    Without the user's token (or client) nothing is readable.
+    Without the user's token (or client) nothing is readable, except where the
+    app's own client stands in for reads (``_metric_view_read_client``).
     """
     try:
-        ws_client = assets_routes._user_workspace_client(request)
+        ws_client = assets_routes._metric_view_read_client(request)
     except (UserTokenRequiredError, UserClientUnavailableError):
         return lambda fqn: False
 

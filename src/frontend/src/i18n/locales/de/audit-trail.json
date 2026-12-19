@@ -7,9 +7,8 @@
     "username": "Benutzername",
     "usernamePlaceholder": "Nach Benutzername filtern",
     "feature": "Feature",
-    "featurePlaceholder": "Nach Feature filtern",
+    "allFeatures": "Alle Features",
     "action": "Aktion",
-    "actionPlaceholder": "Nach Aktion filtern",
     "success": "Erfolg",
     "successOptions": {
       "all": "Alle",
@@ -18,7 +17,15 @@
     },
     "applyButton": "Filter anwenden",
     "clearButton": "Filter löschen",
-    "exportButton": "Als CSV exportieren"
+    "exportButton": "Als CSV exportieren",
+    "includeReads": "Lesezugriffe einbeziehen",
+    "actionOptions": {
+      "all": "Alle Aktionen",
+      "create": "Erstellen",
+      "update": "Aktualisieren",
+      "approve": "Genehmigen",
+      "delete": "Löschen"
+    }
   },
   "results": {
     "title": "Audit-Protokolle",

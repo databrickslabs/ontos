@@ -1,5 +1,6 @@
 """Optional stemming of search terms (#1851): the stemmer, where it applies, and
 that with it off search is exactly what it was before."""
+import re
 import shutil
 from pathlib import Path
 
@@ -109,8 +110,16 @@ def test_off_flags_everywhere_rank_like_the_shipped_config():
 
 def test_off_sql_has_no_stem_terms():
     s = search_scoring_sql.build_scoring_sql(_shipped(), ["customers", "policies"])
-    assert "GREATEST" not in s.lateral_joins
+    # The stem's quality is its own precomputed column (qs<token>_...), used in the score
+    assert re.search(r" AS qs\d", s.quality_select) is None and "b.qs" not in s.score_expr
     assert "customer" not in s.params.values() and "polic" not in s.params.values()
+
+
+def test_on_sql_scores_the_stem_terms():
+    s = search_scoring_sql.build_scoring_sql(_stemming_on(), ["customers", "policies"])
+    assert re.search(r" AS qs0_", s.quality_select) and re.search(r" AS qs1_", s.quality_select)
+    assert "b.qs0_" in s.score_expr and "b.qs1_" in s.score_expr
+    assert "customer" in s.params.values() and "polic" in s.params.values()
 
 
 # ------------------------------------------------------------ on: behaviour

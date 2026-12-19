@@ -35,6 +35,7 @@ from src.routes import (
     data_domains_routes,
     data_product_routes,
     access_policies_routes,
+    manifests_routes,
     estate_manager_routes,
     industry_ontology_routes,
     jobs_routes,
@@ -585,6 +586,7 @@ catalog_commander_routes.register_routes(app)
 # Security - Access control and security features
 security_features_routes.register_routes(app)
 access_policies_routes.register_routes(app)
+manifests_routes.register_routes(app)
 access_grants_routes.register_routes(app)
 
 # System - Utilities, configuration, auxiliary services

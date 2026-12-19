@@ -364,6 +364,10 @@ class Settings(BaseSettings):
     ACCESS_POLICIES_SPATIAL_COLUMN_TAG: str = Field('region', env='ACCESS_POLICIES_SPATIAL_COLUMN_TAG')
 
     # Manifest Signing settings
+    # Off by default: when off, the manifest endpoints answer 409 signing_disabled.
+    MANIFEST_SIGNING_ENABLED: bool = Field(False, env='MANIFEST_SIGNING_ENABLED')
+    # 'local' or 'databricks_secrets'; unset: local in local development, the secret otherwise
+    MANIFEST_KEY_PROVIDER: Optional[str] = Field(None, env='MANIFEST_KEY_PROVIDER')
     # Ed25519 private keys for signing data product manifests (ADR Decision 7).
     # Read through Settings so values from the .env file and from the process
     # environment (e.g. Databricks Apps injection) both reach the key providers.

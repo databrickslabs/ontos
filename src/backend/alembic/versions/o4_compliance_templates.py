@@ -1,7 +1,7 @@
 """Add compliance templates tables (definition, fields, values)
 
 Revision ID: o4_compliance_templates
-Revises: v11_stamp_legacy_duty_parties
+Revises: b9_metagen_review_comment
 Create Date: 2026-08-13
 
 Introduces the Compliance Templates feature: an admin-defined, typed, grouped
@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from alembic import op
 
 revision: str = "o4_compliance_templates"
-down_revision: str | None = "v11_stamp_legacy_duty_parties"
+down_revision: str | None = "b9_metagen_review_comment"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

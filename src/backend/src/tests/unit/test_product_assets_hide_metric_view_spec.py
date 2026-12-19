@@ -66,3 +66,40 @@ def test_product_hierarchy_leaves_out_the_metric_view_spec(manager):
     assert dataset['properties'] == {'owner': 'sales'}
     assert view['properties'] == {'owner': 'sales'}
     assert view['columns'][0]['properties'] == {'owner': 'sales'}
+
+
+def test_product_datasets_read_their_tags_in_one_query(manager, monkeypatch):
+    calls = []
+
+    def batch(session, entity_ids, entity_type):
+        calls.append((list(entity_ids), entity_type))
+        return {'ds': [SimpleNamespace(tag_name='pii')]}
+
+    def one_by_one(*_a, **_k):
+        raise AssertionError('tags read per dataset')
+
+    monkeypatch.setattr(module.entity_tag_repo, 'get_assigned_tags_for_entities', batch)
+    monkeypatch.setattr(module.entity_tag_repo, 'get_assigned_tags_for_entity', one_by_one)
+
+    datasets = manager.get_product_datasets('p1')
+
+    assert calls == [(['ds'], 'asset')]
+    assert datasets[0]['tags'] == ['pii']
+
+
+def test_product_dataset_tags_keep_namespace_and_value(manager, monkeypatch):
+    """Same-named tags of two namespaces stay apart, and a value is kept."""
+    tags = [
+        SimpleNamespace(tag_name='pii', namespace_name='default', fully_qualified_name='default/pii',
+                        assigned_value=None),
+        SimpleNamespace(tag_name='pii', namespace_name='governance', fully_qualified_name='governance/pii',
+                        assigned_value=None),
+        SimpleNamespace(tag_name='tier', namespace_name='default', fully_qualified_name='default/tier',
+                        assigned_value='gold'),
+    ]
+    monkeypatch.setattr(module.entity_tag_repo, 'get_assigned_tags_for_entities',
+                        lambda session, entity_ids, entity_type: {'ds': tags})
+
+    datasets = manager.get_product_datasets('p1')
+
+    assert datasets[0]['tags'] == ['pii', 'governance/pii', 'tier=gold']

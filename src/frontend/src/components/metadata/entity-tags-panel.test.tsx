@@ -117,6 +117,21 @@ beforeEach(() => {
 })
 
 describe('EntityTagsPanel', () => {
+  // Asset tag writes also need assets write access; the asset page passes canEdit
+  it('hides the editor when the page says the entity is not editable', async () => {
+    mockGet.mockResolvedValue({ data: sampleTags })
+    render(
+      <BrowserRouter>
+        <TooltipProvider>
+          <EntityTagsPanel entityId="a1" entityType="asset" canEdit={false} />
+        </TooltipProvider>
+      </BrowserRouter>,
+    )
+
+    expect(await screen.findByText('governance.pii')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'tags.edit' })).not.toBeInTheDocument()
+  })
+
   it('loads assigned tags from the entity-tags endpoint', async () => {
     mockGet.mockResolvedValue({ data: sampleTags })
     renderPanel()

@@ -27,7 +27,9 @@ class TagNamespaceRepository(CRUDBase[TagNamespaceDb, TagNamespaceCreate, TagNam
             logger.info(f"Default namespace '{DEFAULT_NAMESPACE_NAME}' not found, creating it.")
             default_ns_create = TagNamespaceCreate(name=DEFAULT_NAMESPACE_NAME, description="Default system namespace")
             default_ns = self.create(db, obj_in=default_ns_create, user_email=user_email)
-            db.commit() # Commit immediately after creating default
+            # Flushed, committed with the caller: a commit here fails inside a savepoint
+            # (a bulk-import row) and would commit the caller's partial work
+            db.flush()
             logger.info(f"Default namespace '{DEFAULT_NAMESPACE_NAME}' created with ID {default_ns.id}.")
         return default_ns
 
@@ -309,6 +311,12 @@ class EntityTagAssociationRepository(CRUDBase[EntityTagAssociationDb, BaseModel,
             return True
         return False
 
+    def remove_all_for_entity(self, db: Session, *, entity_id: str, entity_type: str) -> int:
+        """Delete every tag assignment of an entity (its row is being deleted). Returns the count."""
+        return db.query(EntityTagAssociationDb).filter_by(
+            entity_id=entity_id, entity_type=entity_type,
+        ).delete(synchronize_session=False)
+
     def get_tags_for_entity(self, db: Session, *, entity_id: str, entity_type: str) -> List[TagDb]:
         return (
             db.query(TagDb)
@@ -361,10 +369,20 @@ class EntityTagAssociationRepository(CRUDBase[EntityTagAssociationDb, BaseModel,
         return assigned_tags
 
     def get_assigned_tags_for_entities(self, db: Session, *, entity_ids: List[str], entity_type: str) -> dict:
-        """Batch-load tags for multiple entities. Returns {entity_id: [AssignedTag, ...]}."""
+        """Batch-load tags for multiple entities. Returns {entity_id: [AssignedTag, ...]}.
+
+        Reads in chunks of 500 ids, so a large export or reindex stays under the
+        database's bind-parameter limit."""
         if not entity_ids:
             return {}
-        results = (
+        results = []
+        for start in range(0, len(entity_ids), 500):
+            results.extend(self._assigned_tag_rows(db, entity_ids[start:start + 500], entity_type))
+        return self._tags_map(entity_ids, results)
+
+    @staticmethod
+    def _assigned_tag_rows(db: Session, entity_ids: List[str], entity_type: str) -> list:
+        return (
             db.query(
                 EntityTagAssociationDb.entity_id,
                 TagDb.id,
@@ -384,6 +402,9 @@ class EntityTagAssociationRepository(CRUDBase[EntityTagAssociationDb, BaseModel,
             )
             .all()
         )
+
+    @staticmethod
+    def _tags_map(entity_ids: List[str], results: list) -> dict:
         tags_map: dict = {eid: [] for eid in entity_ids}
         for row in results:
             fqn = f"{row.namespace_name}{TAG_NAMESPACE_SEPARATOR}{row.name}"

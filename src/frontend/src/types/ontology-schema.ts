@@ -50,6 +50,8 @@ export interface RelationshipDefinition {
   cardinality: string;
   display_context: string;
   direction: 'outgoing' | 'incoming';
+  /** Outgoing only: asset type names that are valid targets (range plus subclasses). */
+  target_asset_types?: string[];
 }
 
 export interface EntityRelationships {

@@ -95,6 +95,8 @@ describe('AssetDetailView tags panel', () => {
         return { data: { asset_id: 'a1', total: 0, items: [] } };
       }
       if (url.startsWith('/api/semantic-links')) return { data: [] };
+      // No lifecycle loaded: the page shows the stored status
+      if (url.startsWith('/api/lifecycle')) return { data: null };
       return { data: {} };
     });
   });

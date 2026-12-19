@@ -42,6 +42,11 @@ function shouldPreventMenuCloseOnSelect(notification: Notification): boolean {
   );
 }
 
+/** A single-slash path stays in the app. "//host" and "/\host" (browsers read "\" as "/") are external. */
+function isInAppPath(link: string): boolean {
+  return link.startsWith('/') && !link.startsWith('//') && !link.includes('\\');
+}
+
 // The refusals of DELETE /api/notifications/{id}, by the code of the error
 const DELETE_REFUSED_KEYS: Record<string, string> = {
   generic: 'notifications:deleteRefused.generic',
@@ -76,7 +81,8 @@ export default function NotificationBell() {
   const [selectedWorkflowApprovalPayload, setSelectedWorkflowApprovalPayload] =
     useState<WorkflowApprovalResponseDialogPayload | null>(null);
   const [workflowApprovalNotificationId, setWorkflowApprovalNotificationId] = useState<string | null>(null);
-  
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
   // Removed useEffect that was causing duplicate fetches - notifications are fetched when dropdown opens
 
   const handleDelete = async (id: string) => {
@@ -217,7 +223,9 @@ export default function NotificationBell() {
   return (
     <>
     <DropdownMenu
+      open={isMenuOpen}
       onOpenChange={(open) => {
+        setIsMenuOpen(open);
         if (open) fetchNotifications();
         else clearDeleteError();
       }}
@@ -296,23 +304,21 @@ export default function NotificationBell() {
                       {notificationDescription(notification, t)}
                     </p>
                   )}
-                  {/* Render link button if present */}
-                  {notification.link && (
-                    <a 
-                      href={notification.link}
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()} // Prevent marking as read when clicking link
-                      className="mt-2 inline-block" // Added inline-block for button alignment
-                    >
-                      <Button 
-                        variant="outline" 
-                        size="sm" // Changed to small size
-                        className="h-7 px-2 text-xs" // Use text-xs for smaller font, adjust height/padding
-                      >
-                         {t('notifications:ui.open')}
-                      </Button>
-                    </a>
+                  {/* Render link button if present. In-app paths open in the same tab (#1778). Following a link
+                      closes the menu explicitly, since actionable rows keep it open on select. */}
+                  {notification.link && isInAppPath(notification.link) && (
+                    <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
+                      <Link to={notification.link} onClick={() => setIsMenuOpen(false)}>
+                        {t('notifications:ui.open')}
+                      </Link>
+                    </Button>
+                  )}
+                  {notification.link && !isInAppPath(notification.link) && (
+                    <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
+                      <a href={notification.link} target="_blank" rel="noopener noreferrer" onClick={() => setIsMenuOpen(false)}>
+                        {t('notifications:ui.open')}
+                      </a>
+                    </Button>
                   )}
                   {notification.action_type === 'handle_role_request' && notification.action_payload && (
                     <Button

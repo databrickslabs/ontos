@@ -8,14 +8,18 @@ import { DetailViewSkeleton } from '@/components/common/list-view-skeleton';
 import AccessStatusBadge from '@/components/access-policies/access-status-badge';
 import DutiesPanel from '@/components/access-policies/duties-panel';
 import { describeConstraint, describeRef } from '@/components/access-policies/odrl-helpers';
+import { actionLabel } from '@/lib/access-policy-text';
 import { useApi } from '@/hooks/use-api';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import type { AgreementForParty } from '@/types/access-policy';
 
+/** Header sentence per grant status (`expires_at` is always set when there is an access). */
+const SUMMARY_KEYS = { active: 'summaryUntil', expired: 'summaryEnded', revoked: 'summaryRevoked' } as const;
+
 /** A consumer's view of their Agreement: what it grants, the terms it binds, and the duties to fulfil. */
 export default function AccessTerms() {
   const { agreementId } = useParams<{ agreementId: string }>();
-  const { t } = useTranslation(['access-policies', 'common']);
+  const { t, i18n } = useTranslation(['access-policies', 'common']);
   const { get } = useApi();
   const setStaticSegments = useBreadcrumbStore((s) => s.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((s) => s.setDynamicTitle);
@@ -45,10 +49,21 @@ export default function AccessTerms() {
     );
   }
 
+  // Business-readable header: product, access level and a localized end date. The ids and the raw
+  // description stay behind the details toggle (#1778).
+  const access = agreement.access;
+  const ended = access?.status === 'expired' || access?.status === 'revoked';
+  const level = access ? t(`access-policies:terms.levels.${access.permission_level}`, { defaultValue: access.permission_level }) : '';
+  const until = access ? new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(access.expires_at)) : '';
+  const heading = access ? access.entity_name : agreement.name;
+  const summary = access
+    ? t(`access-policies:terms.${SUMMARY_KEYS[access.status]}`, { level, product: access.entity_name, until })
+    : agreement.description;
+
   const rules = (items: AgreementForParty['permissions']) =>
     items.map((r, i) => (
       <li key={i} className="text-sm">
-        <span className="font-medium">{r.action}</span> · <span className="font-mono text-xs">{describeRef(r.target, () => null)}</span>
+        <span className="font-medium">{actionLabel(t, r.action, r.label)}</span> · <span className="font-mono text-xs">{describeRef(r.target, () => null)}</span>
         {r.constraint.length > 0 && (
           <span className="text-muted-foreground"> — {r.constraint.map((c) => describeConstraint(c)).join(' AND ')}</span>
         )}
@@ -63,11 +78,22 @@ export default function AccessTerms() {
             <div className="min-w-0 flex-1">
               <CardTitle className="flex items-center text-2xl font-bold">
                 <FileSignature className="mr-3 h-7 w-7 shrink-0 text-primary" />
-                <span className="truncate">{agreement.name}</span>
+                <span className="truncate">{heading}</span>
               </CardTitle>
-              <CardDescription className="pt-1">{agreement.description}</CardDescription>
+              <CardDescription className="pt-1">{summary}</CardDescription>
+              {(agreement.access_grant_id || agreement.description) && (
+                <details className="pt-2 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">{t('access-policies:terms.technicalDetails')}</summary>
+                  <div className="mt-1 space-y-1 break-all">
+                    {agreement.access_grant_id && (
+                      <div>{t('access-policies:terms.grantReference')}: <span className="font-mono">{agreement.access_grant_id}</span></div>
+                    )}
+                    {agreement.description && <div>{agreement.description}</div>}
+                  </div>
+                </details>
+              )}
             </div>
-            <AccessStatusBadge status={agreement.status} />
+            <AccessStatusBadge status={ended ? 'retired' : agreement.status} />
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -89,7 +115,7 @@ export default function AccessTerms() {
           )}
         </CardContent>
       </Card>
-      <DutiesPanel agreementId={agreement.id} initial={agreement.duties} onChange={() => load()} />
+      <DutiesPanel agreementId={agreement.id} initial={agreement.duties} ended={ended} onChange={() => load()} />
     </div>
   );
 }

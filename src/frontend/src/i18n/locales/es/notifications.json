@@ -214,6 +214,11 @@
         "notify-approved": "Tu cambio en la metric view '{{entity_name}}' se aprobó y se está entregando.",
         "notify-rejected": "Tu cambio en la metric view '{{entity_name}}' fue rechazado."
       },
+      "metadata-generation-review": {
+        "notify-requester": "Sus descripciones generadas se han enviado a revisión.",
+        "notify-approved": "El revisor aprobó sus descripciones generadas.",
+        "notify-rejected": "El revisor rechazó sus descripciones generadas. Consulte los comentarios en la revisión."
+      },
       "access-policy-review-request": {
         "notify-requester": "Su solicitud de revisión de la política de acceso se ha enviado. Un data steward la revisará en breve.",
         "notify-stewards": "Se ha enviado a revisión un elemento de políticas de acceso. Abra Políticas de acceso para aprobarlo o devolverlo."
@@ -245,7 +250,8 @@
         "ontology_concept": "Concepto",
         "ontology_collection": "Esquema de conceptos",
         "concept_changeset": "Conjunto de cambios de conceptos",
-        "metric_view": "Metric View"
+        "metric_view": "Metric View",
+        "metadata_generation_run": "Ejecución de generación"
       }
     },
     "approvalMessages": {
@@ -300,5 +306,11 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} que no puede ver"
+  },
+  "metadataGeneration": {
+    "reviewAssigned": {
+      "title": "Descripciones generadas para revisar",
+      "description": "{{requester}} le pide que revise {{count}} descripciones generadas para {{selection}}."
+    }
   }
 }

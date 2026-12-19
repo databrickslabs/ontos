@@ -457,7 +457,7 @@ def http(db_session):
     app.dependency_overrides[get_auth_manager] = lambda: auth
     app.dependency_overrides[get_audit_manager] = lambda: MagicMock()
 
-    async def _permissions(email, groups, request, auth_manager=None):
+    async def _permissions(email, groups, request, auth_manager=None, user_username=None):
         return _persona_permissions(groups or [])
 
     from fastapi.testclient import TestClient as _TC

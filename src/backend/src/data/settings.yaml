@@ -51,6 +51,7 @@ roles:
       comments: Read/Write
       process-workflows: Read-only  # View workflows; admins manage definitions
       access-grants: Admin  # DGO approves access grants
+      compliance-template-values: Read/Write  # Fill product compliance fields
     home_sections:
       - REQUIRED_ACTIONS
       - DISCOVERY
@@ -91,6 +92,7 @@ roles:
       comments: Read/Write
       process-workflows: Read-only  # View workflows; admins manage definitions
       access-grants: Read/Write  # Can request grants on behalf of stewarded data
+      compliance-template-values: Read/Write  # Fill product compliance fields
     home_sections:
       - REQUIRED_ACTIONS
       - DISCOVERY
@@ -127,6 +129,7 @@ roles:
       comments: Read/Write
       process-workflows: Read-only  # View workflows that affect own requests
       access-grants: Read-only  # See own grants
+      compliance-template-values: Read-only  # View product compliance (read-only)
     home_sections:
       - DISCOVERY
 
@@ -148,6 +151,7 @@ roles:
       comments: Read/Write
       process-workflows: Read-only  # View workflows triggered by own products
       access-grants: Read/Write  # Can request grants for own products
+      compliance-template-values: Read/Write  # Fill product compliance fields
     home_sections:
       - DATA_CURATION
       - DISCOVERY
@@ -170,10 +174,14 @@ roles:
       security-features: Admin
       compliance: Read/Write
       access-policies: Admin
+      # Read the projects and domains the access-policy form scopes a policy to
+      projects: Read-only
+      data-domains: Read-only
       data-asset-reviews: Read-only
       comments: Read/Write
       process-workflows: Read-only  # View workflows; admins manage definitions
       access-grants: Admin  # Security Officer approves access grants
+      compliance-template-values: Read-only  # View product compliance (read-only)
     home_sections:
       - REQUIRED_ACTIONS
       - DISCOVERY

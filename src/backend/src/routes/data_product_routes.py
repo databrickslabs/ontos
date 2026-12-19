@@ -52,6 +52,7 @@ from src.models.notifications import NotificationType
 from src.models.import_results import BatchImportResult
 from src.common.upload_limits import read_uploads_capped
 from src.common.dependencies import NotificationsManagerDep, CurrentUserDep, DBSessionDep
+from src.controller.compliance_templates_manager import ComplianceIncompleteError, compliance_templates_manager
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -1661,6 +1662,7 @@ async def get_data_products(
             user_groups=user_groups,
             feature_id=DATA_PRODUCTS_FEATURE_ID,
             request=request,
+            user_username=current_user.username if current_user else None,
         )
 
         logger.info(f"User {current_user.email if current_user else 'unknown'} is_admin: {is_admin}")
@@ -2177,6 +2179,7 @@ async def update_data_product(
             if auth_manager and current_user:
                 eff = effective_permissions_for_request(
                     request, current_user.email, user_groups or [], auth_manager,
+                    user_username=current_user.username,
                 )
                 is_feature_admin = auth_manager.has_permission(
                     eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN
@@ -2216,6 +2219,18 @@ async def update_data_product(
 
         success = True
         response_status_code = 200
+
+        # Reconcile compliance template values: materialize defaults for fields without rows.
+        # Wrapped in try/except so reconcile failure never breaks the product update.
+        try:
+            compliance_templates_manager.reconcile_entity(
+                db,
+                entity_type="data_product",
+                entity_id=product_id,
+                user_email=current_user.email if current_user else None,
+            )
+        except Exception as e:
+            logger.warning(f"Compliance reconcile failed for product {product_id}: {e}")
 
         logger.info(f"Successfully updated data product with ID: {product_id}")
 
@@ -2880,6 +2895,10 @@ async def change_product_status(
         )
         return {"message": f"Status changed to {payload.new_status}", "product": updated_product}
         
+    except ComplianceIncompleteError as e:
+        # Re-activating a published product: refused like a publish (409, coded)
+        logger.info("Refused status change for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         logger.error(f"Error changing status for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -3046,6 +3065,10 @@ async def handle_status_change_response(
         )
         return result
         
+    except ComplianceIncompleteError as e:
+        # An approved re-activation of a published product: refused like a publish (409, coded)
+        logger.info("Refused status change decision for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except CodedValueError as e:
         # The app's own refusal (e.g. the requested replacement is gone): its
         # code, never the 404 of a missing product

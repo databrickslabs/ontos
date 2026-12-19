@@ -105,6 +105,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_BUILD,  # lives under /concepts/mapping alongside Concepts
     },
+    'metadata-generation': {
+        'name': 'Metadata Generation',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_BUILD,
+    },
     'schema-importer': {
         # Cross-cutting: schema-importer has no top-level sidebar entry; it
         # is launched inline from Data Contracts / Data Products to populate
@@ -215,6 +220,14 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     },
     'settings-lifecycle-stage-groups': {
         'name': 'Lifecycle Stage Groups',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_SETTINGS,
+    },
+    'settings-compliance-templates': {
+        # Admin management of compliance template DEFINITIONS (typed, grouped
+        # governance-field schemas). Distinct from per-entity value read/write
+        # which is gated by the cross-cutting `compliance-template-values`.
+        'name': 'Compliance Templates',
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_SETTINGS,
     },
@@ -392,6 +405,15 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'group': GROUP_BUILD,
         'cross_cutting': True,
     },
+    'compliance-template-values': {
+        # Per-entity compliance template values, filled via the button+modal on
+        # entity detail pages. Read-only users can view; READ_WRITE can fill.
+        # No sidebar entry — the modal is surfaced inline.
+        'name': 'Compliance Template Values',
+        'allowed_levels': IMPLICIT_FEATURE_LEVELS,
+        'group': GROUP_GOVERN,
+        'cross_cutting': True,
+    },
 
     # --- Backend-only permissions ---
     # These gate backend APIs that are not currently surfaced in the UI for
@@ -445,6 +467,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'marketplace': 'data-products',
     'data-catalog': 'data-catalog',
     'assets': 'assets',
+    'metadata-generation': 'metadata-generation',
     'semantic-models': 'semantic-models',
     'data-contracts': 'data-contracts',
     'data-products': 'data-products',

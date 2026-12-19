@@ -299,7 +299,10 @@
     "checking": "Genehmigungsworkflow wird geprüft…",
     "governedBanner": "Dieses Konzept unterliegt dem Genehmigungsworkflow '{{workflow}}'. Beim Einreichen wird diese Genehmigung gestartet — das Konzept wechselt in den Status In Prüfung und wartet auf die Freigabe durch die Genehmiger.",
     "governedBannerMulti": "Dieses Konzept unterliegt {{count}} Genehmigungsworkflows. Beim Einreichen wird diese Genehmigung gestartet — das Konzept wechselt in den Status In Prüfung und wartet auf die Freigabe durch die Genehmiger.",
-    "ungovernedBanner": "Es ist kein Genehmigungsworkflow zugeordnet. Beim Einreichen wechselt dieses Konzept direkt in den Status In Prüfung; anschließend kann jeder Benutzer mit Schreibzugriff es genehmigen."
+    "ungovernedBanner": "Es ist kein Genehmigungsworkflow zugeordnet. Beim Einreichen wechselt dieses Konzept direkt in den Status In Prüfung; anschließend kann jeder Benutzer mit Schreibzugriff es genehmigen.",
+    "errors": {
+      "self_review_reviewer": "Sie können sich nicht selbst als Prüfer auswählen; wählen Sie eine andere Person oder lassen Sie das Feld leer."
+    }
   },
   "concept": {
     "inReview": "In Prüfung",

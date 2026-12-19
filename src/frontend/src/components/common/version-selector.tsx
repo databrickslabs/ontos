@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { ChevronDown, History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -97,6 +98,7 @@ export default function VersionSelector({
   knownVersions,
 }: VersionSelectorProps) {
   const { toast } = useToast()
+  const { t } = useTranslation(['common'])
   const [fetchedVersions, setVersions] = useState<EntityVersionRow[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const versions = knownVersions ?? fetchedVersions
@@ -122,8 +124,8 @@ export default function VersionSelector({
         console.error('Error fetching versions:', err)
         if (!cancelled) {
           toast({
-            title: 'Error',
-            description: `Failed to load ${entityKind} versions`,
+            title: t('common:error'),
+            description: t('common:errors.versionsLoadFailed', { kind: entityKind }),
             variant: 'destructive',
           })
           setVersions([])
@@ -137,7 +139,7 @@ export default function VersionSelector({
     return () => {
       cancelled = true
     }
-  }, [entityKind, currentEntityId, endpointOverride, toast, knownVersions])
+  }, [entityKind, currentEntityId, endpointOverride, toast, knownVersions, t])
 
   // While loading, and for a family of one (the common case), nothing: a
   // skeleton there would show and then collapse, shifting the toolbar

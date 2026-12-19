@@ -457,7 +457,8 @@
       "access_grant": "Concesión de acceso",
       "asset": "Activo",
       "ontology_concept": "Concepto",
-      "concept": "Concepto"
+      "concept": "Concepto",
+      "metadata_generation_run": "Ejecución de generación"
     },
     "fields": {
       "product_id": "ID del producto",

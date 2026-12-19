@@ -299,7 +299,10 @@
     "checking": "Comprobando el flujo de aprobación…",
     "governedBanner": "Este concepto está regido por el flujo de aprobación '{{workflow}}'. Al enviarlo se iniciará esa aprobación — pasará a En revisión y quedará pendiente de la firma del aprobador.",
     "governedBannerMulti": "Este concepto está regido por {{count}} flujos de aprobación. Al enviarlo se iniciará esa aprobación — pasará a En revisión y quedará pendiente de la firma del aprobador.",
-    "ungovernedBanner": "No hay ningún flujo de aprobación asociado. Al enviarlo, este concepto pasará directamente a En revisión; cualquier usuario con acceso de escritura podrá aprobarlo."
+    "ungovernedBanner": "No hay ningún flujo de aprobación asociado. Al enviarlo, este concepto pasará directamente a En revisión; cualquier usuario con acceso de escritura podrá aprobarlo.",
+    "errors": {
+      "self_review_reviewer": "No puedes elegirte a ti mismo como revisor; elige a otra persona o déjalo vacío."
+    }
   },
   "concept": {
     "inReview": "En revisión",

@@ -55,7 +55,7 @@ class _FakeAuthManager:
     def __init__(self, permissions):
         self._permissions = permissions
 
-    def get_user_effective_permissions(self, groups, team_role_override, user_email=None):
+    def get_user_effective_permissions(self, groups, team_role_override, user_email=None, user_username=None):
         return self._permissions
 
     def has_permission(self, permissions, feature, level):
@@ -160,6 +160,11 @@ class TestEntityRoutes:
         ("concept", "semantic-models"),
         ("collection", "semantic-models"),
         ("compliance_policy", "compliance"),
+        ("access_policy", "access-policies"),
+        ("access_audience", "access-policies"),
+        ("access_asset_collection", "access-policies"),
+        ("access_target", "access-policies"),
+        ("access_policy_release", "access-policies"),
     ])
     def test_reads_need_the_owning_feature(self, make_client, metadata_manager, entity_type, feature):
         metadata_manager.list_links.return_value = []

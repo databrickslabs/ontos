@@ -296,7 +296,7 @@ def app_entity_read_checks(request: Any, db: Any, user: Any, auth_manager: Any) 
     try:
         effective = effective_permissions_for_request(
             request, getattr(user, 'email', None), getattr(user, 'groups', None) or [],
-            auth_manager,
+            auth_manager, user_username=getattr(user, 'username', None),
         )
     except Exception:
         logger.exception("Permission resolution failed; hiding app-entity results")

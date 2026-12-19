@@ -47,6 +47,7 @@ import { useKnowledgeGraphStore } from '@/stores/knowledge-graph-store';
 import { resolveLabel, resolveLabelFromMaps, resolveComment } from '@/lib/ontology-utils';
 import { systemRdfNamespaceDisplayLabel } from '@/lib/system-rdf-namespace-labels';
 import { createSchemeLookup } from '@/lib/scheme-lookup';
+import { conceptSubmitErrorText } from '@/lib/concept-submit-error';
 import ConceptRelationsPanel from '@/components/semantic/concept-relations-panel';
 import LinkedObjectsPanel from '@/components/semantic/linked-objects-panel';
 import ConceptMeasureGroups from '@/components/metric-views/concept-measure-groups';
@@ -639,7 +640,8 @@ export default function ConceptDetailView() {
       );
       if (!response.ok) {
         const err = await response.json().catch(() => ({} as any));
-        throw new Error(err?.detail || 'Failed to submit for review');
+        // A coded refusal (e.g. the submitter picked themselves) is translated.
+        throw new Error(conceptSubmitErrorText(err, t, 'Failed to submit for review'));
       }
       const result = await response.json();
       const governed = result?.governed;

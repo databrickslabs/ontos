@@ -214,7 +214,8 @@
     "permissionDenied": "Permissão negada",
     "notFound": "Não encontrado",
     "required": "Este campo é obrigatório",
-    "invalidDate": "Data inválida"
+    "invalidDate": "Data inválida",
+    "versionsLoadFailed": "Falha ao carregar as versões de {{kind}}"
   },
   "tooltips": {
     "zoomIn": "Ampliar",
@@ -364,7 +365,8 @@
       "ontology_concept": "Conceito",
       "ontology_collection": "Esquema de conceitos",
       "concept_changeset": "Conjunto de alterações de conceitos",
-      "metric_view": "Metric View"
+      "metric_view": "Metric View",
+      "metadata_generation_run": "Execução de geração"
     },
     "stepTypes": {
       "validation": "Validação",

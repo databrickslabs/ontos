@@ -100,6 +100,7 @@ class EntityType(str, Enum):
     ONTOLOGY_COLLECTION = "ontology_collection"  # A concept scheme / collection
     CONCEPT_CHANGESET = "concept_changeset"  # A bulk RDF-upload changeset awaiting approval
     METRIC_VIEW = "metric_view"  # The asset of a Unity Catalog metric view (#1124)
+    METADATA_GENERATION_RUN = "metadata_generation_run"  # Review of a Generation Run's description suggestions
     ACCESS_POLICY = "access_policy"  # Access Policies (ODRL) lifecycle reviews
 
 

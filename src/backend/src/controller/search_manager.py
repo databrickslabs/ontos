@@ -1,6 +1,6 @@
 from __future__ import annotations # Ensure forward references work
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Iterable, Set, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Iterable, Sequence, Set, TYPE_CHECKING
 import re
 import threading
 from datetime import datetime, timezone
@@ -488,7 +488,7 @@ class SearchManager:
         query: str, 
         auth_manager: AuthorizationManager, 
         user: UserInfo, 
-        team_role_override: Optional[str] = None,
+        team_role_ids: Optional[Sequence[str]] = None,
         effective_permissions: Optional[Dict[str, FeatureAccessLevel]] = None,
         types: Optional[Iterable[str]] = None,
     ) -> List[SearchIndexItem]:
@@ -510,10 +510,13 @@ class SearchManager:
             query: The search query string
             auth_manager: AuthorizationManager for permission checking
             user: Current user info
-            team_role_override: Optional team role override
+            team_role_ids: Optional team role override ids
             effective_permissions: The user's resolved permissions
                 (``resolve_effective_permissions``). When given, they're used as
-                they are and ``team_role_override`` is ignored.
+                they are and ``team_role_ids`` is ignored.
+            types: Keep only items of these index types. Applied to the candidates
+                before the candidate limit, in every backend; permission filtering
+                is unchanged.
             
         Returns:
             List of matching SearchIndexItem, sorted by relevance
@@ -530,7 +533,7 @@ class SearchManager:
         self._complete_pending_transition()
         if self._uses_postgres():
             return self._search_postgres(
-                query_stripped, auth_manager, user, team_role_override, effective_permissions,
+                query_stripped, auth_manager, user, team_role_ids, effective_permissions,
                 types,
             )
 
@@ -569,7 +572,7 @@ class SearchManager:
         filtered_matches: List[SearchMatch] = []
         try:
              if effective_permissions is None:
-                 effective_permissions = auth_manager.get_user_effective_permissions(user.groups, team_role_override)
+                 effective_permissions = auth_manager.get_user_effective_permissions(user.groups, team_role_ids)
              for match in matches:
                  if auth_manager.has_permission(effective_permissions, match.item.feature_id, FeatureAccessLevel.READ_ONLY):
                      filtered_matches.append(match)
@@ -601,7 +604,7 @@ class SearchManager:
         query: str,
         auth_manager: AuthorizationManager,
         user: UserInfo,
-        team_role_override: Optional[str],
+        team_role_ids: Optional[Sequence[str]],
         effective_permissions: Optional[Dict[str, FeatureAccessLevel]] = None,
         types: Optional[Iterable[str]] = None,
     ) -> List[SearchIndexItem]:
@@ -621,7 +624,7 @@ class SearchManager:
         try:
             if effective_permissions is None:
                 effective_permissions = auth_manager.get_user_effective_permissions(
-                    user.groups, team_role_override
+                    user.groups, team_role_ids
                 )
             from src.common.database import get_session_factory
             session_factory = get_session_factory()

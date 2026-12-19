@@ -168,6 +168,8 @@ class AppRoleUpdate(AppRoleBase):
 # Model representing a role as returned by the API (output)
 class AppRole(AppRoleBase):
     id: UUID # Required field for output
+    # An Ontos admin's explicit override to rename the role (#1872); never stored or returned
+    allow_rename: bool = Field(default=False, exclude=True)
     # Inherits name, description, assigned_groups, feature_permissions
     # Add created_at and updated_at if they are in your DB model and you want to return them
     # created_at: Optional[datetime] = None

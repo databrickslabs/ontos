@@ -12,7 +12,9 @@ from src.common.dependencies import (
     AuditManagerDep,
     AuditCurrentUserDep,
 )
+from src.common.api_errors import CodedValueError
 from src.common.errors import NotFoundError, ConflictError
+from src.common.role_name_lock import RoleNameLockedError, check_role_rename
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
@@ -113,13 +115,24 @@ def update_role(
     current_user: AuditCurrentUserDep,
     manager=Depends(get_business_roles_manager),
 ):
-    """Updates an existing business role."""
+    """Updates an existing business role. The name is locked: an Ontos admin renames with ``allow_rename``."""
     success = False
     details = {"params": {"role_id": str(role_id)}}
+    renamed_from = None
     try:
+        # Locked until the update commits: the rename check sees the name the update replaces
+        before = manager.get_role_for_update(db=db, role_id=role_id)
+        if before is not None and check_role_rename(
+            request, current_user, current_name=before.name,
+            new_name=role_in.name, allow_rename=role_in.allow_rename,
+        ):
+            renamed_from = before.name
         result = manager.update_role(db=db, role_id=role_id, role_in=role_in, current_user_id=current_user.email)
         success = True
         return result
+    except RoleNameLockedError as e:
+        details["exception"] = {"type": "RoleNameLockedError", "code": e.code, "status_code": 403}
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -133,6 +146,8 @@ def update_role(
     finally:
         if success:
             details["updated_resource_id"] = str(role_id)
+            if renamed_from is not None:
+                details["rename"] = {"from": renamed_from, "to": role_in.name}
         audit_manager.log_action(
             db=db, username=current_user.username,
             ip_address=request.client.host if request.client else None,
@@ -163,6 +178,10 @@ def delete_role(
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except CodedValueError as e:
+        # Coded: the UI shows the message of its code (and the references, as params)
+        details["exception"] = {"type": type(e).__name__, "code": e.code, "status_code": 409}
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to delete business role %s", role_id)
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
@@ -178,32 +197,37 @@ def delete_role(
 
 
 @router.get(
+    "/{role_id}/usage",
+    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY))],
+)
+def get_role_usage(
+    role_id: UUID,
+    db: DBSessionDep,
+    manager=Depends(get_business_roles_manager),
+):
+    """What uses the role: active owner assignments and workflows, shown before a rename (#1872)."""
+    if manager.get_role(db, role_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Business role '{role_id}' not found")
+    workflows = manager.get_workflow_usage(db, role_id=role_id)
+    owners = manager.count_owner_assignments(db, role_id=role_id)
+    return {
+        "owner_assignments": owners["current"],
+        "past_owner_assignments": owners["past"],
+        "workflows": workflows,
+    }
+
+
+@router.get(
     "/{role_id}/workflow-usage",
     dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY))],
 )
 def get_role_workflow_usage(
     role_id: UUID,
     db: DBSessionDep,
+    manager=Depends(get_business_roles_manager),
 ):
     """Check if a business role is referenced by any workflow steps (approval/notification)."""
-    from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
-
-    search_token = f"business:{role_id}"
-    # Search step configs for this role reference
-    steps = (
-        db.query(WorkflowStepDb)
-        .filter(WorkflowStepDb.config.contains(search_token))
-        .all()
-    )
-
-    workflows = []
-    seen = set()
-    for step in steps:
-        wf = db.query(ProcessWorkflowDb).filter(ProcessWorkflowDb.id == step.workflow_id).first()
-        if wf and str(wf.id) not in seen:
-            seen.add(str(wf.id))
-            workflows.append({"id": str(wf.id), "name": wf.name})
-
+    workflows = manager.get_workflow_usage(db, role_id=role_id)
     return {"role_id": str(role_id), "used_in_workflows": workflows, "count": len(workflows)}
 
 

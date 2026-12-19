@@ -4,6 +4,12 @@
   "addNew": "Aggiungi ruolo",
   "editRole": "Modifica ruolo",
   "deleteRole": "Elimina ruolo",
+  "deleteInUse": "Questo ruolo è ancora usato da {{usage}}, quindi non può essere eliminato. Impostalo invece su {{status}}: i ruoli obsoleti non vengono più proposti per nuove assegnazioni e approvatori, e la cronologia resta disponibile.",
+  "deleteInUseOwners_one": "{{count}} assegnazione di proprietario",
+  "deleteInUseOwners_other": "{{count}} assegnazioni di proprietario",
+  "deleteInUseWorkflows_one": "{{count}} workflow",
+  "deleteInUseWorkflows_other": "{{count}} workflow",
+  "deleteInUseAnd": " e ",
   "systemBadge": "Sistema",
   "openMenu": "Apri menu",
   "table": {
@@ -42,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "Eliminare il ruolo aziendale?",
-    "description": "Questa azione non può essere annullata. Le assegnazioni di proprietari esistenti che usano questo ruolo potrebbero rimanere orfane.",
+    "description": "Questa azione non può essere annullata. Un ruolo ancora usato da assegnazioni di proprietario o workflow non può essere eliminato; impostalo invece su {{status}}.",
     "cancel": "Annulla",
     "delete": "Elimina"
   },

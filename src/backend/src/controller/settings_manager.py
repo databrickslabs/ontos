@@ -1118,6 +1118,17 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             admin_team = team_repo.get_by_name(self._db, name="Admin Team")
             
             if not admin_team:
+                # The admin groups' entries get the Admin role override, stored by role id
+                # (#1453). Without the role there is nothing to store yet: the team (and its
+                # project) is created at a later startup, once the role exists, instead of
+                # being saved without the override for good.
+                admin_role = self.app_role_repo.get_by_name(db=self._db, name='Admin')
+                if admin_role is None:
+                    logger.warning(
+                        "No 'Admin' app role yet; the Admin Team and Admin Project are created "
+                        "at a later startup, once it exists."
+                    )
+                    return
                 logger.info("No 'Admin Team' found. Creating default admin team...")
                 
                 # Parse admin groups from environment
@@ -1153,7 +1164,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                             team_id=admin_team.id,
                             member_type='group',
                             member_identifier=group_name,
-                            app_role_override='Admin',
+                            app_role_override_id=admin_role.id,
                             added_by='system@startup.ucapp'
                         )
                         self._db.add(member)
@@ -2486,6 +2497,39 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._db.rollback()
             return None
 
+    def get_app_role_for_update(self, role_id: str) -> Optional[AppRole]:
+        """The role, its row locked (SELECT ... FOR UPDATE) until ``update_app_role`` commits.
+
+        The update route checks the rename lock against this name: read unlocked, a
+        concurrent rename could commit in between, and the check would compare
+        against a stale name and let the update write the old one back.
+        """
+        from src.db_models.settings import AppRoleDb
+
+        try:
+            role_db = (
+                self._db.query(AppRoleDb)
+                .filter(AppRoleDb.id == role_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+        except SQLAlchemyError:
+            self._db.rollback()
+            raise
+        return self._map_db_to_api(role_db) if role_db else None
+
+    def release_app_role_lock(self) -> None:
+        """End the transaction ``get_app_role_for_update`` opened, when no update commits it.
+
+        The lock is taken on this manager's long-lived session: a refused or failed update
+        would otherwise keep the row locked, and the transaction open, for later callers.
+        """
+        try:
+            self._db.rollback()
+        except SQLAlchemyError:
+            logger.warning("Rolling back after a refused role update failed", exc_info=True)
+
     def get_app_role_by_name(self, role_name: str) -> Optional[AppRole]:
         """Retrieves a specific application role by name."""
         try:
@@ -2613,6 +2657,13 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 feature_ids=unknown,
             )
 
+    def count_team_role_overrides(self, role_id: str) -> int:
+        """How many team member overrides use the role. They store its id (#1453), so a
+        rename rewrites none of them: they keep the role and show its new name."""
+        return self._db.query(TeamMemberDb).filter(
+            TeamMemberDb.app_role_override_id == str(role_id),
+        ).count()
+
     def update_app_role(
         self,
         role_id: str,
@@ -2659,6 +2710,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                     self._db, role_id, role_update.approver_roles
                 )
             
+            # A rename needs nothing more: team overrides store the role id (#1453)
             self._db.commit()
             logger.info(f"Successfully updated role (ID: {role_id})")
             result = self._map_db_to_api(updated_role_db)
@@ -2705,6 +2757,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
             # Its Git file name, read while the role is there
             delivery_snapshot = self._delivery_snapshot(role_db)
+            # Remove request/approval rules involving this role first. Rows where the
+            # role is the requester have no FK, and SQLite does not enforce the
+            # CASCADE; expire so the role's rule collections reload empty (#1787).
+            role_hierarchy_repo.delete_role_hierarchy_for_role(self._db, role_id)
+            self._db.expire(role_db)
+
             self.app_role_repo.remove(db=self._db, id=role_id)
             # The file goes once the delete is committed
             from src.controller.delivery_service import DeliveryChangeType

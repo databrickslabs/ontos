@@ -15,6 +15,8 @@ import { homeSectionBlocked, normalizeHomeSections } from '@/lib/home-sections';
 import { AppRole, FeatureConfig, FeatureAccessLevel, HomeSection, ApprovalEntity, NO_ROLE_SENTINEL, PermissionGroup, PERMISSION_GROUP_ORDER } from '@/types/settings';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { useIsOntosAdmin } from '@/hooks/use-is-ontos-admin';
+import { RoleRenameDialog } from '@/components/common/role-rename-dialog';
 import { ACCESS_LEVEL_ORDER } from '../../lib/permissions';
 // The ordered features (menu order)
 import {
@@ -154,12 +156,21 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     featuresConfig,
     onSubmitSuccess,
 }) => {
-    const { post, put } = useApi();
+    const { get, post, put } = useApi();
     const { toast } = useToast();
     const { t } = useTranslation(['settings', 'common']);
     const { availableRoles } = usePermissions();
     const isEditMode = !!initialRole;
     const [formError, setFormError] = useState<string | null>(null);
+    // The name is locked once the role exists; an Ontos admin renames it after a confirmation (#1872)
+    const isOntosAdmin = useIsOntosAdmin();
+    const [nameEditing, setNameEditing] = useState(false);
+    const [pendingRename, setPendingRename] = useState<AppRole | null>(null);
+    const [renameUsage, setRenameUsage] = useState<string[] | null>(null);
+    // The built-in Admin role is found by its name: its name stays fixed
+    const isBuiltInAdmin = initialRole?.id === 'admin' || initialRole?.name?.trim().toLowerCase() === 'admin';
+    const canEditName = isEditMode && isOntosAdmin && !isBuiltInAdmin;
+    const nameLocked = isEditMode && !(canEditName && nameEditing);
 
     // Helper to normalize deployment policy from backend (handles nulls)
     const normalizeDeploymentPolicy = (policy: any) => {
@@ -380,7 +391,54 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
         onOpenChange(open);
     };
 
+    useEffect(() => {
+        if (!isOpen) return;
+        setNameEditing(false);
+        setPendingRename(null);
+    }, [isOpen]);
+
     const onSubmit = async (data: AppRole) => {
+        // A changed name is confirmed first: the rename is sent only after the dialog
+        if (isEditMode && initialRole && data.name !== initialRole.name) {
+            setRenameUsage(null);
+            setPendingRename(data);
+            return;
+        }
+        await saveRole(data, false);
+    };
+
+    const confirmRename = async () => {
+        const data = pendingRename;
+        setPendingRename(null);
+        if (data) await saveRole(data, true);
+    };
+
+    // What a rename touches: the groups and users assigned to the role, and the team
+    // overrides of the role (they keep its id, #1453, and show the new name after a rename)
+    useEffect(() => {
+        if (!pendingRename || !initialRole) return;
+        // A cancelled confirmation drops its answer, so it can't fill a later one
+        let stale = false;
+        get<{ team_overrides: number }>(`/api/settings/roles/${initialRole.id}/usage`)
+            .then((res) => {
+                if (stale) return;
+                if (res.error || !res.data) throw new Error(res.error || 'no usage data');
+                const lines: string[] = [];
+                const groups = initialRole.assigned_groups?.length ?? 0;
+                const users = initialRole.assigned_users?.length ?? 0;
+                if (groups > 0) lines.push(t('common:roleRename.groups', { count: groups }));
+                if (users > 0) lines.push(t('common:roleRename.users', { count: users }));
+                if (res.data.team_overrides > 0) {
+                    lines.push(t('common:roleRename.teamOverrides', { count: res.data.team_overrides }));
+                }
+                setRenameUsage(lines);
+            })
+            .catch(() => { if (!stale) setRenameUsage([t('common:roleRename.usageUnavailable')]); });
+        return () => { stale = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pendingRename, initialRole]);
+
+    const saveRole = async (data: AppRole, allowRename: boolean) => {
         setFormError(null);
 
         // Prepare payload - convert assigned_groups string to array
@@ -441,6 +499,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                 const updatePayload: AppRole = {
                     ...basePayload,
                     id: initialRole!.id,
+                    ...(allowRename ? { allow_rename: true } : {}),
                 } as AppRole;
                 response = await put<AppRole>(`/api/settings/roles/${updatePayload.id}`, updatePayload);
             } else {
@@ -476,6 +535,7 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     };
 
     return (
+        <>
         <Dialog open={isOpen} onOpenChange={handleCloseDialog}>
             <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col">
                 <DialogHeader>
@@ -507,10 +567,22 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                                         <Input
                                             id="name"
                                             {...register("name", { required: t('roles.general.roleNameRequired') })}
-                                            readOnly={isEditMode && initialRole?.id === 'admin'}
-                                            className={(isEditMode && initialRole?.id === 'admin') ? "bg-muted" : ""}
+                                            readOnly={nameLocked}
+                                            className={nameLocked ? "bg-muted" : ""}
                                         />
                                         {errors.name && <p className="text-sm text-red-600 mt-1">{errors.name.message}</p>}
+                                        {isEditMode && (
+                                            <div className="flex items-center justify-between gap-2 mt-1">
+                                                <p className="text-xs text-muted-foreground">
+                                                    {t(isBuiltInAdmin ? 'common:roleName.fixedAdmin' : canEditName ? 'common:roleName.adminHint' : 'common:roleName.locked')}
+                                                </p>
+                                                {canEditName && !nameEditing && (
+                                                    <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setNameEditing(true)}>
+                                                        {t('common:roleName.edit')}
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
 
                                     <div>
@@ -1121,6 +1193,16 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                 </form>
             </DialogContent>
         </Dialog>
+        <RoleRenameDialog
+            open={pendingRename !== null}
+            oldName={initialRole?.name ?? ''}
+            newName={pendingRename?.name ?? ''}
+            usage={pendingRename ? renameUsage : null}
+            isSubmitting={isSubmitting}
+            onOpenChange={(open) => { if (!open) setPendingRename(null); }}
+            onConfirm={confirmRename}
+        />
+        </>
     );
 };
 

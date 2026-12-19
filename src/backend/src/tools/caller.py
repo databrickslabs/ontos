@@ -16,7 +16,7 @@ from src.common.authorization import (
     is_user_feature_admin,
     resolve_effective_permissions,
 )
-from src.common.features import ACCESS_LEVEL_ORDER, FeatureAccessLevel
+from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.common.product_read_rule import (
     is_product_read_admin,
@@ -122,12 +122,10 @@ SCOPE_FEATURES = {
     "authority": "authority-resolution",
 }
 
-# Scopes that also grant Read-write on their feature; every other scope is Read-only.
-# Only Authority Resolution has a write scope today (the ARF tools' authority:write).
-_WRITE_SCOPES = {"authority:write", "authority:*"}
-# Scopes that grant Use on their feature (Authority Resolution: resolve and record for
-# others, no authoring). Read-write scopes above include Use.
-_USE_SCOPES = {"authority:use"}
+# A keyless API-key caller gets Read-only on every feature its scopes name, Authority
+# Resolution included: authority:use / authority:write cap what a user's token may do
+# (tools/authority_resolution.py), but give no identity-less caller Use or Read-write
+# (consumer-only policy, 2026-10-30; #1294 landing review).
 
 
 # ``search:read`` reads the features the search index covers (#1871): products,
@@ -139,35 +137,22 @@ SEARCH_SCOPE_FEATURES = (
 
 
 def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
-    """The level each feature a token scope names gets: Read-only for
-    ``<prefix>:read``, ``<prefix>:write`` or ``<prefix>:*``, Use on Authority
-    Resolution for ``authority:use``, and Read-write on Authority Resolution for
-    ``authority:write`` / ``authority:*``. Where a token names a feature twice, the
-    higher level wins. ``*`` names every feature (Read-only, Authority Resolution
-    Read-write). ``search:read`` names the searchable features (Read-only)."""
+    """The level each feature a token scope names gets: Read-only for ``<prefix>:read``,
+    ``<prefix>:write``, ``<prefix>:use`` or ``<prefix>:*``. ``*`` names every feature and
+    ``search:read`` the searchable features, Read-only too. Only keyless API-key callers
+    get their levels from here (``mcp_api_key_caller``), so no scope lets them change data."""
     levels: Dict[str, FeatureAccessLevel] = {}
     for scope in scopes or []:
         scope = str(scope)
         if scope == "*":
-            levels = {f: FeatureAccessLevel.READ_ONLY for f in SCOPE_FEATURES.values()}
-            levels["authority-resolution"] = FeatureAccessLevel.READ_WRITE
-            return levels
+            return {f: FeatureAccessLevel.READ_ONLY for f in SCOPE_FEATURES.values()}
         if scope == "search:read":
             for feature in SEARCH_SCOPE_FEATURES:
                 levels[feature] = FeatureAccessLevel.READ_ONLY
             continue
         feature = SCOPE_FEATURES.get(scope.split(":", 1)[0])
-        if not feature:
-            continue
-        if scope in _WRITE_SCOPES:
-            level = FeatureAccessLevel.READ_WRITE
-        elif scope in _USE_SCOPES:
-            level = FeatureAccessLevel.USE
-        else:
-            level = FeatureAccessLevel.READ_ONLY
-        current = levels.get(feature, FeatureAccessLevel.NONE)
-        if ACCESS_LEVEL_ORDER[level] > ACCESS_LEVEL_ORDER[current]:
-            levels[feature] = level
+        if feature:
+            levels[feature] = FeatureAccessLevel.READ_ONLY
     return levels
 
 

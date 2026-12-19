@@ -1172,6 +1172,12 @@
         "valueNeedsVariable": "Use {ASSET.MATURITY} ou {ASSET.MATURITY_ORDER} na chave ou no valor.",
         "tablesOnlyHint": "Só tabelas e views com nome no Unity Catalog recebem a tag; schemas e catálogos não. A saída da execução conta os ativos ignorados e o motivo.",
         "prefixHint": "Comece a chave com o mesmo prefixo das outras chaves ativas (ontos_ por padrão), para que o job possa remover a tag quando uma tabela perde o nível."
+      },
+      "ucDomain": {
+        "title": "Tags de domínio do Unity Catalog",
+        "description": "Marca cada tabela com a tag de cada domínio do Unity Catalog a que ela pertence (domínios principal e adicionais vinculados ao Unity Catalog). A chave é o nome do domínio e a tag não tem valor, como os domínios do Unity Catalog exigem. Os formatos de chave e de valor não se aplicam.",
+        "invalidNameHint": "Um domínio cujo nome não pode ser uma chave de tag (por exemplo, tem hífen ou ponto) não recebe tag, e a saída da execução cita o nome. Renomeie o domínio para corrigir.",
+        "tablesOnlyHint": "Só tabelas: schemas e catálogos não recebem tag de domínio deste job."
       }
     },
     "entityPatterns": {

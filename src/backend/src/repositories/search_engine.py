@@ -225,22 +225,48 @@ def prepare_engine(
 
 # Session-level advisory lock: replicas build and drop engine indexes one at a time, so
 # one replica's cleanup of an invalid CONCURRENTLY build can't drop another's in-progress one.
+# Advisory locks are database-wide, so every search lock is the two-key form
+# ``(key, SCHEMA_LOCK_KEY_SQL)``: Ontos instances that share a database, one schema each,
+# don't contend, and the replicas of one instance (same schema) still serialize. The
+# reindex job takes the same pair (workflows/search_index_reindex).
 SEARCH_INDEX_LOCK_KEY = 866002
+# Second advisory-lock key: the schema the session works in. coalesce: current_schema()
+# is NULL when no search_path schema exists, and the lock functions are strict (a NULL
+# key would return NULL without taking any lock).
+SCHEMA_LOCK_KEY_SQL = "hashtext(coalesce(current_schema(), ''))"
+
+
+# How long startup waits for another replica's index DDL before it leaves the
+# indexes to that replica (``ensure_search_indexes``).
+ENSURE_INDEX_LOCK_WAIT = "120s"
 
 
 @contextmanager
-def _index_lock(session_factory: Callable):
+def _index_lock(session_factory: Callable, wait: Optional[str] = None):
     """Cross-replica lock for engine index DDL (CONCURRENTLY builds, REINDEX and their
     cleanup). It runs on an autocommit connection: a lock taken inside a transaction
-    would keep a snapshot open, and CONCURRENTLY DDL on another replica waits for that."""
+    would keep a snapshot open, and CONCURRENTLY DDL on another replica waits for that.
+    Without the app's statement timeout (see ``_autocommit``), so by default it waits
+    as long as another replica holds the lock; ``wait`` (a Postgres interval) bounds
+    the wait, after which it raises (lock_timeout)."""
     with _autocommit(session_factory) as conn:
-        conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+        if wait:
+            conn.execute(text("SELECT set_config('lock_timeout', :t, false)"), {"t": wait})
+        conn.execute(text(f"SELECT pg_advisory_lock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                     {"k": SEARCH_INDEX_LOCK_KEY})
+        if wait:
+            conn.execute(text("RESET lock_timeout"))
         try:
             yield
         finally:
-            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text(f"SELECT pg_advisory_unlock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                         {"k": SEARCH_INDEX_LOCK_KEY})
 # Added outside Alembic (pgvector is optional); alembic/env.py ignores them.
-EMBEDDING_COLUMNS = ("embedding", "embedding_hash", "embedded_at", "embedding_claimed_at")
+# embedding_model (#1096): the model a row was embedded with, so another model of the
+# same size re-embeds it.
+EMBEDDING_COLUMNS = (
+    "embedding", "embedding_hash", "embedded_at", "embedding_claimed_at", "embedding_model",
+)
 
 
 def ensure_embedding_columns(session_factory: Callable, engine: SearchEngine, dim: int) -> bool:
@@ -254,6 +280,7 @@ def ensure_embedding_columns(session_factory: Callable, engine: SearchEngine, di
     types = {
         "embedding": f"{engine.vec('vector')}({int(dim)})", "embedding_hash": "text",
         "embedded_at": "timestamptz", "embedding_claimed_at": "timestamptz",
+        "embedding_model": "text",
     }
     try:
         with session_factory() as db:
@@ -291,9 +318,20 @@ def ensure_embedding_columns(session_factory: Callable, engine: SearchEngine, di
 
 
 def ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> None:
-    """Engine-specific indexes on search_documents (Alembic only adds portable columns)."""
-    with _index_lock(session_factory):
-        _ensure_search_indexes(session_factory, engine)
+    """Engine-specific indexes on search_documents (Alembic only adds portable columns).
+
+    Never raises, as the DDL steps don't: the indexes are optional for searching.
+    If another replica holds the index lock longer than ENSURE_INDEX_LOCK_WAIT (a long
+    CONCURRENTLY build or REINDEX), that replica is doing this work, so this one
+    skips it instead of holding up its search backend."""
+    try:
+        with _index_lock(session_factory, wait=ENSURE_INDEX_LOCK_WAIT):
+            _ensure_search_indexes(session_factory, engine)
+    except Exception as e:
+        logger.warning(
+            f"Search indexes not checked by this replica ({type(e).__name__}): "
+            "the index lock was busy or unavailable"
+        )
 
 
 def _ensure_search_indexes(session_factory: Callable, engine: SearchEngine) -> None:
@@ -358,9 +396,11 @@ def refresh_bm25_statistics(
             except Exception as e:  # pragma: no cover - environment dependent
                 logger.warning(f"Could not rebuild {name}: {e}")
                 out[name] = None
-            # An interrupted REINDEX CONCURRENTLY leaves an INVALID <name>_ccnew copy
-            # that still costs a write on every upsert; drop any such leftovers.
-            _drop_invalid_indexes(session_factory, f"{name}_ccnew")
+            # An interrupted REINDEX CONCURRENTLY leaves an INVALID copy that still
+            # costs a write on every upsert: <name>_ccnew before the swap, <name>_ccold
+            # after it. Drop any such leftovers.
+            for suffix in ("_ccnew", "_ccold"):
+                _drop_invalid_indexes(session_factory, f"{name}{suffix}")
     logger.info(f"BM25 statistics refreshed: {out}")
     return out
 
@@ -368,11 +408,26 @@ def refresh_bm25_statistics(
 @contextmanager
 def _autocommit(session_factory: Callable):
     """A connection outside a transaction block (CONCURRENTLY DDL requires it),
-    with the same connect options (pinned search_path) as the app's sessions."""
+    with the same connect options (pinned search_path) as the app's sessions.
+
+    Without a statement timeout: the app's connections carry one (30 s,
+    ``common/database.py``), which would cancel a CONCURRENTLY build or REINDEX
+    on a large catalog (leaving an invalid index that is retried on every boot)
+    and a replica's wait for the index lock. The connection goes back to the
+    pool, so the timeout is restored (to its connect-time value) on the way out."""
     with session_factory() as db:
         bind = db.get_bind()
     with bind.connect() as conn:
-        yield conn.execution_options(isolation_level="AUTOCOMMIT")
+        conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+        conn.execute(text("SET statement_timeout = 0"))
+        try:
+            yield conn
+        finally:
+            try:
+                conn.execute(text("RESET statement_timeout"))
+                conn.execute(text("RESET lock_timeout"))
+            except Exception:  # pragma: no cover - a broken connection is discarded by the pool
+                conn.invalidate()
 
 
 def _drop_invalid_indexes(session_factory: Callable, name_prefix: str) -> List[str]:

@@ -237,6 +237,7 @@ CREATE TABLE workflow_configurations (
     id VARCHAR PRIMARY KEY,
     workflow_id VARCHAR UNIQUE NOT NULL,
     configuration TEXT NOT NULL,  -- JSON
+    version INTEGER NOT NULL DEFAULT 1,  -- bumped on every save
     created_at TIMESTAMP,
     updated_at TIMESTAMP
 );
@@ -254,14 +255,38 @@ Returns parameter schema from YAML file.
 ```
 GET /api/jobs/workflows/{workflow_id}/configuration
 ```
-Returns saved configuration for workflow.
+Returns the saved configuration and its `version` (0 if nothing is saved yet):
+`{ "workflow_id": ..., "configuration": { ... }, "version": 3 }`.
 
 **Update Configuration:**
 ```
 PUT /api/jobs/workflows/{workflow_id}/configuration
-Body: { "configuration": { "param1": "value1", ... } }
+Body: { "configuration": { "param1": "value1", ... }, "version": 3 }
 ```
-Saves configuration to database.
+Saves the configuration and, if the workflow is installed, updates the job's
+schedule and parameter defaults where they changed.
+
+- **App-derived values aren't refreshed by a save.** The job's parameter defaults
+  also carry values the app fills in at install time: the database host, the
+  schema and the app version. A save pushes the parameter defaults only when the
+  configuration's own parameters changed, and it doesn't read the job's current
+  defaults. So after the app moved to another database host or schema, or was
+  upgraded, a save that leaves the parameters as they are keeps the old values in
+  the job. **Reinstall the workflow** (uninstall, then install) to refresh them.
+  Manual runs from Ontos aren't affected: they pass the current values at run time.
+
+- `version` is the version read with GET. If another save came in since, the
+  request is refused with **409** `jobs_config_stale` and nothing is saved; read
+  the configuration again and reapply the change. Send it to avoid overwriting
+  someone else's save: the Settings dialog always does.
+- `version` is **optional** so API clients written before it existed keep
+  working. Without it the save is **not checked: the last write wins**, and the
+  stored version is bumped.
+- **400** `jobs_schedule_cron_invalid` / `jobs_schedule_cron_too_frequent`: an
+  invalid `schedule_cron` (Quartz, 6 or 7 fields, at most hourly). Nothing is saved.
+- **502** `jobs_config_push_failed`: the installed job couldn't be updated. The
+  save is rolled back to the version it replaced, so retrying with the same
+  `version` works.
 
 ### JobsManager Methods
 

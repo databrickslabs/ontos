@@ -69,7 +69,11 @@ def test_contract_source_follows_contract_read_rule(db_session, no_teams, scoped
     assert not can_read("data_contract", _contract(db_session, status="draft"))
     other_team = _contract(db_session, status="proposed", team="other-team")
     assert not can_read("data_contract", other_team)
+    # Another user's personal draft is hidden; their stamp on a published row is not (#1372)
     assert not can_read(
+        "data_contract", _contract(db_session, status="draft", draft_owner="someone@example.com"),
+    )
+    assert can_read(
         "data_contract", _contract(db_session, status="active", draft_owner="someone@example.com"),
     )
     assert can_read("data_contract", _contract(db_session, status="draft", draft_owner=ME))

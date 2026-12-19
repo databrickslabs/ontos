@@ -28,7 +28,11 @@ from sqlalchemy.engine import Engine
 
 TABLE = "search_documents"
 LAKEBASE_EXTENSIONS = ("lakebase_text", "lakebase_vector")
-# Same key as the app's index maintenance lock (src/repositories/search_engine.py _index_lock).
+# Same lock as the app's index maintenance (src/repositories/search_engine.py _index_lock):
+# the pair (866002, hashtext(<schema>)), so Ontos instances sharing a database, one schema
+# each, don't contend. The app hashes current_schema(), which is the job's --postgres_schema
+# (its search_path); the job hashes the schema it reindexes directly, so a search_path that
+# doesn't resolve can't make it lock another key than the app.
 SEARCH_INDEX_LOCK_KEY = 866002
 # Longest the job waits for a lock (the index lock's wait for older transactions in
 # REINDEX CONCURRENTLY, or DROP INDEX CONCURRENTLY). Past it the step fails and is
@@ -83,6 +87,9 @@ def create_engine_from_params(ws_client, *, host: str, db: str, port: str, schem
 # Reindex
 # ============================================================================
 
+_LEFTOVER_SUFFIXES = ("_ccnew", "_ccold")
+
+
 def detect_engine(conn, schema: str) -> dict[str, Any]:
     installed = {r[0] for r in conn.execute(text("SELECT extname FROM pg_extension"))}
     indexes = [
@@ -95,12 +102,17 @@ def detect_engine(conn, schema: str) -> dict[str, Any]:
         )
     ]
     engine = "lakebase" if all(e in installed for e in LAKEBASE_EXTENSIONS) else "pg"
-    # A <name>_ccnew copy is left by an interrupted REINDEX; it's cleaned up, not a target.
+    # A <name>_ccnew / <name>_ccold copy is left by an interrupted REINDEX (before /
+    # after the swap); it's cleaned up, not a target.
+    def leftover(name: str) -> bool:
+        return name.endswith(_LEFTOVER_SUFFIXES)
+
     bm25 = sorted(name for name, d in indexes
-                  if "lakebase_bm25" in d.lower() and not name.endswith("_ccnew"))
+                  if "lakebase_bm25" in d.lower() and not leftover(name))
     other = sorted(
         name for name, d in indexes
         if "lakebase_bm25" not in d.lower() and not name.endswith("_pkey")
+        and not leftover(name)
     )
     return {"engine": engine, "bm25_indexes": bm25, "other_indexes": other}
 
@@ -126,20 +138,22 @@ def run_reindex(engine: Engine, schema: str, *, reindex_all: bool = False) -> di
     # REINDEX CONCURRENTLY can't run inside a transaction block.
     with engine.connect() as raw:
         conn = raw.execution_options(isolation_level="AUTOCOMMIT")
+        lock = {"k": SEARCH_INDEX_LOCK_KEY, "s": schema}
         if not conn.execute(
-            text("SELECT pg_try_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY},
+            text("SELECT pg_try_advisory_lock(:k, hashtext(:s))"), lock,
         ).scalar():
             return {
                 "schema": schema, "status": "skipped", "reindexed": {}, "failed": [],
                 "note": "another search index maintenance run holds the lock",
             }
-        # Session-scoped, not SET LOCAL: the connection is AUTOCOMMIT (REINDEX
-        # CONCURRENTLY can't run in a transaction block), so SET LOCAL would be a no-op.
-        conn.execute(text(f"SET lock_timeout = '{DDL_LOCK_TIMEOUT}'"))
         try:
+            # Session-scoped, not SET LOCAL: the connection is AUTOCOMMIT (REINDEX
+            # CONCURRENTLY can't run in a transaction block), so SET LOCAL would be a
+            # no-op. Inside the try, so the lock is released if it fails.
+            conn.execute(text(f"SET lock_timeout = '{DDL_LOCK_TIMEOUT}'"))
             return _reindex_locked(conn, schema, reindex_all=reindex_all, started=started)
         finally:
-            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), lock)
 
 
 def _reindex_locked(conn, schema: str, *, reindex_all: bool, started: float) -> dict[str, Any]:
@@ -171,9 +185,14 @@ def _reindex_locked(conn, schema: str, *, reindex_all: bool, started: float) -> 
             reindexed[name] = None
             failed.append(name)
             print(f"  ERROR rebuilding {name}: {e}", file=sys.stderr)
-        # A failed/interrupted REINDEX CONCURRENTLY leaves an INVALID
-        # <name>_ccnew copy that still costs a write per upsert: drop it.
-        for leftover in _invalid_indexes(conn, schema, f"{name}_ccnew"):
+        # A failed/interrupted REINDEX CONCURRENTLY leaves an INVALID <name>_ccnew
+        # (or, after the swap, <name>_ccold) copy that still costs a write per
+        # upsert: drop it.
+        leftovers = [
+            idx for suffix in _LEFTOVER_SUFFIXES
+            for idx in _invalid_indexes(conn, schema, f"{name}{suffix}")
+        ]
+        for leftover in leftovers:
             try:
                 conn.execute(text(
                     f"DROP INDEX CONCURRENTLY IF EXISTS "

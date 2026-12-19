@@ -33,11 +33,11 @@ def upgrade() -> None:
     BEGIN
       IF EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'data_products' AND column_name = 'consumer_groups'
+        WHERE table_schema = current_schema() AND table_name = 'data_products' AND column_name = 'consumer_groups'
       )
       AND NOT EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'data_products' AND column_name = 'consumer_principals'
+        WHERE table_schema = current_schema() AND table_name = 'data_products' AND column_name = 'consumer_principals'
       ) THEN
         ALTER TABLE data_products RENAME COLUMN consumer_groups TO consumer_principals;
       END IF;
@@ -83,11 +83,11 @@ def downgrade() -> None:
     BEGIN
       IF EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'data_products' AND column_name = 'consumer_principals'
+        WHERE table_schema = current_schema() AND table_name = 'data_products' AND column_name = 'consumer_principals'
       )
       AND NOT EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'data_products' AND column_name = 'consumer_groups'
+        WHERE table_schema = current_schema() AND table_name = 'data_products' AND column_name = 'consumer_groups'
       ) THEN
         ALTER TABLE data_products RENAME COLUMN consumer_principals TO consumer_groups;
       END IF;

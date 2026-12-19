@@ -77,7 +77,7 @@ export const MCP_SCOPE_CATEGORIES = {
     { value: 'analytics:read', label: 'Analytics', description: 'Get schemas, explore catalogs, execute queries' },
   ],
   'Other': [
-    { value: 'search:read', label: 'Global Search', description: 'Search across all indexed entities' },
+    { value: 'search:read', label: 'Global Search', description: 'Read-only search of published data products and contracts, domains, tags and semantic models' },
     { value: 'costs:read', label: 'Costs', description: 'View data product cost information' },
   ],
   'Admin': [

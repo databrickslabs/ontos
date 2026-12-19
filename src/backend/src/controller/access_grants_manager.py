@@ -382,6 +382,7 @@ class AccessGrantsManager:
         notify_requester: bool = True,
         admin: bool = False,
         caller_ids: Iterable[Optional[str]] = (),
+        may_waive_self_approval: Optional[bool] = None,
     ) -> Tuple[AccessGrantRequestResponse, Optional[AccessGrantResponse]]:
         """
         Handle (approve/deny) an access grant request.
@@ -392,14 +393,14 @@ class AccessGrantsManager:
             payload: Decision payload
             notify_requester: Tell the requester about the decision. Off when a
                 workflow decided the request: its own steps notify the requester.
-            admin, caller_ids: see ``decide_request``
+            admin, caller_ids, may_waive_self_approval: see ``decide_request``
             
         Returns:
             Tuple of (updated request, created grant if approved)
         """
         decision = self.decide_request(
             db, admin_email, payload, notify_requester=notify_requester, admin=admin,
-            caller_ids=caller_ids,
+            caller_ids=caller_ids, may_waive_self_approval=may_waive_self_approval,
         )
         return decision.request, decision.grant
 
@@ -412,15 +413,21 @@ class AccessGrantsManager:
         notify_requester: bool = True,
         admin: bool = False,
         caller_ids: Iterable[Optional[str]] = (),
+        may_waive_self_approval: Optional[bool] = None,
     ) -> AccessDecision:
         """Approve or deny a pending request, by the rule of the workflow path too.
 
-        Someone who isn't an admin (``admin``: an Ontos admin, see ``is_ontos_admin``)
-        can't decide their own request (``OwnAccessRequestError``; ``caller_ids``: their
-        email and username, ``decided_by`` is one), and may only narrow its terms
-        (``check_terms``). An admin may do both: the returned ``overridden`` says which,
-        for the audit entry. Commits.
+        Someone who may not waive separation of duties (``may_waive_self_approval``:
+        a workspace admin or a direct Ontos admin, see ``can_waive_separation_of_duties``;
+        ``admin`` when not given) can't decide their own request
+        (``OwnAccessRequestError``; ``caller_ids``: their email and username,
+        ``decided_by`` is one). Someone who isn't an admin (``admin``: an Ontos admin,
+        see ``is_ontos_admin``) may only narrow its terms (``check_terms``). The
+        returned ``overridden`` says which of the two was waived, for the audit entry.
+        Commits.
         """
+        if may_waive_self_approval is None:
+            may_waive_self_approval = admin
         # Locked until the commit: two decisions can't both find it pending (no-op on SQLite)
         request = self.lock_request(db, payload.request_id)
         if not request:
@@ -433,7 +440,7 @@ class AccessGrantsManager:
 
         overridden: List[str] = []
         if is_own_request(request.requester_email, [decided_by, *caller_ids]):
-            if not admin:
+            if not may_waive_self_approval:
                 raise OwnAccessRequestError("You can't decide your own access request.")
             overridden.append(OVERRIDE_SELF_APPROVAL)
         terms = None
@@ -873,7 +880,7 @@ class AccessGrantsManager:
             total=total
         )
 
-    def cancel_request(self, db: Session, request_id: str, user_email: str) -> bool:
+    def cancel_request(self, db: Session, request_id: uuid.UUID, user_email: str) -> bool:
         """Cancel a pending request (by the requester)."""
         request = self._request_repo.get_by_id(db, request_id)
         if not request:
@@ -886,6 +893,9 @@ class AccessGrantsManager:
             raise ValueError("Only pending requests can be cancelled")
         
         result = self._request_repo.cancel(db, request_id)
+        # Its access workflows have nothing left to decide: their approvals would only be
+        # refused (access_request_already_decided) and stay in My actions
+        self.close_request_workflows(db, request.id, closed_by=user_email)
         db.commit()
         # A cancelled request has nothing left to decide: after the commit, as in handle_request
         self._mark_request_notifications_handled(db, request)

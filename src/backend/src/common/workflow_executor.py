@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import update as sa_update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -59,6 +60,9 @@ from src.common.workflow_notification_texts import (
 )
 
 logger = get_logger(__name__)
+
+# Statuses from which a recorded run may start its steps; any other is final or paused
+_STARTABLE_STATUSES = ('pending', 'running')
 
 
 def _render_template_value(value: Any) -> str:
@@ -1144,10 +1148,122 @@ def _log_requester_fallback(context: 'StepContext') -> None:
 
 
 def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
-    """Owners of the trigger entity (see ``resolve_owner_emails``)."""
+    """Owners of the trigger entity (see ``resolve_owner_emails``), group owners expanded."""
     from src.repositories.entity_owners_repository import resolve_owner_emails
 
-    return resolve_owner_emails(db, *_underlying_entity(context))
+    entity_type, entity_id = _underlying_entity(context)
+    return _with_group_owner_members(
+        db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
+    )
+
+
+def _scim_quote(value: str) -> str:
+    """``value`` as a quoted SCIM string literal (backslash and double quote escaped)."""
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+# After a failed owner-group lookup, the workspace isn't asked again for this long
+_GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
+# The whole expansion (every group and member) gives up after this long
+_GROUP_LOOKUP_DEADLINE_SECONDS = 15.0
+# time.monotonic() until which owner-group lookups are skipped
+_group_lookup_down_until = 0.0
+
+
+def _reset_group_lookup_backoff() -> None:
+    """Forget an earlier failed lookup (tests)."""
+    global _group_lookup_down_until
+    _group_lookup_down_until = 0.0
+
+
+def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
+    """Back off after a failed lookup; the groups add nobody (``[]``)."""
+    global _group_lookup_down_until
+    _group_lookup_down_until = time.monotonic() + _GROUP_LOOKUP_BACKOFF_SECONDS
+    logger.warning(
+        "Owner groups %s not expanded: %s (not asked again for %ss)",
+        group_names, reason, _GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
+    )
+    return []
+
+
+def _group_member_user_names(group_names: List[str]) -> List[str]:
+    """User names of the direct members of the groups, looked up in the workspace.
+
+    The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
+    When the groups can't be read, they add nobody, not part of their members: the
+    caller then falls back to the stewards and admins (a part would leave the other
+    members without the approval, and skip the fallback).
+
+    This runs while recipients resolve, holding the step's DB session, so it must
+    not wait for long: the client gives up after a few seconds
+    (``get_directory_lookup_client``), the whole expansion after
+    ``_GROUP_LOOKUP_DEADLINE_SECONDS``, and after a failure the lookup is skipped for
+    ``_GROUP_LOOKUP_BACKOFF_SECONDS`` instead of waiting for the workspace again on
+    every step. A member the workspace doesn't have (``NotFound``) is only skipped.
+    """
+    from databricks.sdk.errors import NotFound
+
+    from src.common.workspace_client import get_directory_lookup_client
+
+    started = time.monotonic()
+    if started < _group_lookup_down_until:
+        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_names)
+        return []
+    try:
+        ws = get_directory_lookup_client()
+    except Exception:
+        return _group_lookup_failed('no workspace client', group_names)
+    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
+    user_names: List[str] = []
+    for group_name in group_names:
+        try:
+            groups = list(ws.groups.list(
+                filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
+            ))
+        except Exception:
+            return _group_lookup_failed('the group lookup failed', group_names)
+        if not groups:
+            logger.info("Owner group %s not found in the workspace: it adds nobody", group_name)
+        for group in groups[:1]:
+            for member in getattr(group, 'members', None) or []:
+                member_id = getattr(member, 'value', None)
+                if not member_id:
+                    continue
+                if time.monotonic() > deadline:
+                    return _group_lookup_failed('the lookup ran out of time', group_names)
+                try:
+                    user = ws.users.get(member_id)
+                except NotFound:
+                    logger.warning("A member of owner group %s was not found", group_name)
+                    continue
+                except Exception:
+                    return _group_lookup_failed('a member lookup failed', group_names)
+                if user and user.user_name:
+                    user_names.append(user.user_name)
+    return user_names
+
+
+def _with_group_owner_members(
+    db: Session, entity_type: str, entity_id: str, emails: List[str],
+) -> List[str]:
+    """``emails`` plus the direct members of the owner team's groups (#1784).
+
+    A group is not a user: the approval addressed to it would reach nobody, and
+    ``resolve_owner_emails`` skips it. Its members are the owners instead.
+    """
+    from src.repositories.entity_owners_repository import resolve_owner_group_names
+
+    group_names = resolve_owner_group_names(db, entity_type, entity_id)
+    if not group_names:
+        return list(emails)
+    merged = list(emails)
+    seen = {email.lower() for email in merged}
+    for user_name in _group_member_user_names(group_names):
+        if user_name.lower() not in seen:
+            seen.add(user_name.lower())
+            merged.append(user_name)
+    return merged
 
 
 # Approver tokens used by the default workflows that have no app role in a
@@ -1192,7 +1308,9 @@ def _owner_approvers(
     if role_name == 'DomainOwner':
         emails = resolve_domain_owner_emails(db, entity_type, entity_id)
     else:
-        emails = resolve_owner_emails(db, entity_type, entity_id)
+        emails = _with_group_owner_members(
+            db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
+        )
     # The requester is often an owner; they must not approve their own request.
     requester = (_requester_email(context) or '').lower()
     emails = [email for email in emails if email.lower() != requester]
@@ -2905,8 +3023,39 @@ class CreateAssetReviewStepHandler(StepHandler):
                 logger.warning(f"Role not found: {role_identifier}")
                 return None
             
-            if not role.assigned_groups:
-                logger.warning(f"Role {role.name} has no assigned groups")
+            # Both columns hold JSON lists of strings: iterating the raw text would
+            # look up one group per character and never find a member
+            def _names(raw: Any, column: str) -> List[str]:
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw or '[]')
+                    except (TypeError, ValueError):
+                        logger.warning(f"Role {role.name}: {column} is not a JSON list; ignored")
+                        return []
+                if raw is None:
+                    return []
+                if isinstance(raw, str):
+                    raw = [raw]  # a single name stored as a JSON string
+                if not isinstance(raw, (list, tuple)):
+                    logger.warning(f"Role {role.name}: {column} is not a list; ignored")
+                    return []
+                return [str(n).strip() for n in raw if n and str(n).strip()]
+
+            excluded = (exclude or '').strip().lower()
+            # A user assigned to the role directly is a member too
+            direct_users = _names(getattr(role, 'assigned_users', None), 'assigned_users')
+            for email in direct_users:
+                if '@' in email and email.lower() != excluded:
+                    return email
+
+            group_names = _names(role.assigned_groups, 'assigned_groups')
+            if not group_names:
+                if any(email.lower() == excluded for email in direct_users):
+                    logger.warning(f"Role {role.name} has no member other than the requester")
+                elif direct_users:
+                    logger.warning(f"Role {role.name} has no assigned user with an email address")
+                else:
+                    logger.warning(f"Role {role.name} has no assigned groups")
                 return None
             
             # Get first user from first assigned group
@@ -2914,7 +3063,7 @@ class CreateAssetReviewStepHandler(StepHandler):
                 from src.common.workspace_client import get_workspace_client
                 ws = get_workspace_client()
                 
-                for group_name in role.assigned_groups:
+                for group_name in group_names:
                     # List group members
                     members = list(ws.groups.list(filter=f'displayName eq "{group_name}"'))
                     if members:
@@ -2927,7 +3076,7 @@ class CreateAssetReviewStepHandler(StepHandler):
                                         user = ws.users.get(member.value)
                                         if (
                                             user and user.user_name
-                                            and user.user_name.lower() != (exclude or '').lower()
+                                            and user.user_name.strip().lower() != excluded
                                         ):
                                             return user.user_name
                                     except Exception:
@@ -3964,13 +4113,33 @@ class WorkflowExecutor:
             db_execution = workflow_execution_repo.get(self._db, execution_id)
             if not db_execution:
                 raise ValueError(f"Execution {execution_id} not found")
-            # Reset execution state for retry
-            db_execution.status = ExecutionStatus.RUNNING.value
-            db_execution.started_at = utc_now()
-            db_execution.finished_at = None
-            db_execution.error_message = None
-            db_execution.current_step_id = None
+            # Take the record for this run only while it is still waiting to start
+            # (a retry resets a failed run to running before it gets here). One
+            # conditional UPDATE, so a cancel that landed after the run was queued
+            # is never turned back into running, nor lost to a racing worker.
+            claimed = self._db.execute(
+                sa_update(WorkflowExecutionDb)
+                .where(
+                    WorkflowExecutionDb.id == execution_id,
+                    WorkflowExecutionDb.status.in_(_STARTABLE_STATUSES),
+                )
+                .values(
+                    status=ExecutionStatus.RUNNING.value,
+                    started_at=utc_now(),
+                    finished_at=None,
+                    error_message=None,
+                    current_step_id=None,
+                ),
+                execution_options={'synchronize_session': False},
+            )
             self._db.commit()
+            self._db.refresh(db_execution)
+            if claimed.rowcount == 0:
+                logger.info(
+                    "Execution %s is %s, not waiting to start: no step runs",
+                    execution_id, db_execution.status,
+                )
+                return self._db_to_model(db_execution, workflow.name)
         else:
             # Create new execution record
             execution_create = WorkflowExecutionCreate(
@@ -4214,6 +4383,28 @@ class WorkflowExecutor:
             except (TypeError, ValueError, AttributeError):
                 require_all = False
         return require_all is True or str(require_all).strip().lower() == 'true'
+
+    def start_execution_record(
+        self,
+        workflow: ProcessWorkflow,
+        *,
+        trigger_context: Optional[TriggerContext],
+        triggered_by: Optional[str],
+    ) -> WorkflowExecution:
+        """Record a manual run before its steps run, so the caller has its id (#1716).
+
+        The steps run later through ``execute_workflow(..., execution_id=...)``,
+        which reuses the record (as a retry does).
+        """
+        db_execution = workflow_execution_repo.create(
+            self._db,
+            WorkflowExecutionCreate(
+                workflow_id=workflow.id,
+                trigger_context=trigger_context,
+                triggered_by=triggered_by,
+            ),
+        )
+        return self._db_to_model(db_execution, workflow.name)
 
     def paused_at_required_approval(self, execution_id: str) -> bool:
         """Whether the execution waits at a ``require_all`` approval step,

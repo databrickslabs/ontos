@@ -396,6 +396,38 @@ class TestDecidedOutsideItsWorkflow:
         from src.common.timestamps import utc_now
         assert remind_overdue_approvals(db_session, utc_now() + timedelta(days=30)) == 0
 
+    def test_the_requester_cancelling_closes_the_workflow(
+        self, client, as_user, db_session, access_workflow,
+    ):
+        """Cancelled by the requester: nothing is left to approve (its approvals would only
+        be refused with access_request_already_decided), so My actions clears."""
+        from datetime import timedelta
+
+        from src.common.timestamps import utc_now
+        from src.controller.approval_timeouts_manager import remind_overdue_approvals
+        from src.db_models.notifications import NotificationDb
+
+        request_id = _request_access(client, as_user)
+        execution_id = _execution_of(db_session, access_workflow, request_id)
+        assert len(_open_approvals(db_session, execution_id)) == 1
+
+        as_user(RITA)
+        response = client.delete(f'/api/access-grants/requests/{request_id}')
+
+        assert response.status_code == 204, response.text
+        assert _my_request(db_session, request_id)['status'] == 'cancelled'
+        assert _status(db_session, execution_id) == 'cancelled'
+        [approval] = [
+            n for n in db_session.query(NotificationDb).filter_by(action_type='workflow_approval')
+            if json.loads(n.action_payload)['execution_id'] == execution_id
+        ]
+        payload = json.loads(approval.action_payload)
+        assert (payload['handled'], payload['decision'], payload['handled_by']) == (
+            True, 'cancelled', RITA[0])
+        # No denial notice, and no overdue reminder later
+        assert _denied_notices(db_session) == []
+        assert remind_overdue_approvals(db_session, utc_now() + timedelta(days=30)) == 0
+
     def test_one_workflow_deciding_closes_the_other(
         self, client, as_user, db_session, access_workflow,
     ):
@@ -632,6 +664,123 @@ class TestAdminAssignedByUser:
         assert len(_grants(db_session, request_id)) == 1
         details = _approval_audit(log_action)
         assert (details['override'], details['overridden']) == (True, ['self_approval'])
+
+
+# A workspace admin: a group of APP_ADMIN_DEFAULT_GROUPS, with no is_admin role (#1693)
+WANDA = ('wanda@example.com', ['data-producers', 'ws-admins'])
+
+
+@pytest.fixture
+def workspace_admin_groups(monkeypatch):
+    """APP_ADMIN_DEFAULT_GROUPS is ``ws-admins``, a group no is_admin role is assigned to."""
+    import src.common.authorization as authorization
+
+    settings = authorization.get_settings().model_copy(
+        update={'APP_ADMIN_DEFAULT_GROUPS': '["ws-admins"]'},
+    )
+    monkeypatch.setattr(authorization, 'get_settings', lambda: settings)
+
+
+@pytest.fixture
+def admin_by_team_override(db_session):
+    """Rita, a data producer, has the Admin role only through a team's role override."""
+    from src.db_models.settings import AppRoleDb
+    from src.db_models.teams import TeamDb, TeamMemberDb
+
+    team = TeamDb(name=f'Team {uuid.uuid4().hex[:8]}', created_by='seed', updated_by='seed')
+    db_session.add(team)
+    db_session.flush()
+    if hasattr(TeamMemberDb, 'app_role_override_id'):
+        admin = db_session.query(AppRoleDb).filter(AppRoleDb.name == 'Admin').one()
+        override = {'app_role_override_id': admin.id}
+    else:
+        override = {'app_role_override': 'Admin'}
+    db_session.add(TeamMemberDb(
+        team_id=team.id, member_type='user', member_identifier=RITA[0],
+        added_by='seed', **override,
+    ))
+    db_session.commit()
+
+
+class TestSeparationOfDutiesWaiver:
+    """One rule for both decision paths, and for deployment requests (#1693, the #1776
+    rule): a workspace admin or a direct Ontos admin may decide their own request
+    (``can_waive_separation_of_duties``), a team's role override never waives it."""
+
+    def test_a_workspace_admin_decides_their_own_request_on_the_access_grants_page(
+        self, client, as_user, db_session, workspace_admin_groups,
+    ):
+        from src.controller.audit_manager import AuditManager
+
+        request_id = _request_access(client, as_user, identity=WANDA)
+
+        with patch.object(AuditManager, 'log_action_background') as log_action_background:
+            response = _handle(client, as_user, request_id, True, WANDA)
+
+        assert response.status_code == 200, response.text
+        assert _my_request(db_session, request_id, WANDA)['status'] == 'approved'
+        details = _handled_audit(log_action_background)
+        assert (details['override'], details['overridden']) == (True, ['self_approval'])
+
+    def test_a_workspace_admin_approves_their_own_request_through_the_workflow(
+        self, client, as_user, db_session, workspace_admin_groups,
+    ):
+        from src.controller.audit_manager import AuditManager
+
+        workflow_id = _workflow(client, as_user, f'{WANDA[0]},{ANA[0]}')
+        request_id = _request_access(client, as_user, identity=WANDA)
+        execution_id = _execution_of(db_session, workflow_id, request_id)
+
+        with patch.object(AuditManager, 'log_action') as log_action:
+            response = _decide(client, as_user, execution_id, True, identity=WANDA)
+
+        assert response.status_code == 200, response.text
+        assert len(_grants(db_session, request_id)) == 1
+        details = _approval_audit(log_action)
+        assert (details['override'], details['overridden']) == (True, ['self_approval'])
+
+    def test_the_waiver_does_not_widen_the_terms(
+        self, client, as_user, db_session, workspace_admin_groups,
+    ):
+        """Granting more than was requested stays an Ontos admin's override, also on the
+        workspace admin's own request (the waiver applies, the terms check still refuses)."""
+        request_id = _request_access(client, as_user, permission='READ', days=30, identity=WANDA)
+
+        response, untouched = _refused_before_any_change(
+            lambda: _handle(client, as_user, request_id, True, WANDA, permission_level='MANAGE'))
+
+        assert response.status_code == 400, response.text
+        assert response.json()['detail']['code'] == 'access_terms_exceed_requested_permission'
+        assert untouched
+
+    def test_an_admin_role_through_a_team_override_does_not_waive_on_the_page(
+        self, client, as_user, db_session, admin_by_team_override,
+    ):
+        request_id = _request_access(client, as_user, identity=RITA_PRODUCER)
+        as_user(RITA_PRODUCER)
+        # The override applies: Rita has the Admin role's permissions
+        assert client.get('/api/user/permissions').json()['settings'] == 'Admin'
+
+        response, untouched = _refused_before_any_change(
+            lambda: _handle(client, as_user, request_id, True, RITA_PRODUCER))
+
+        assert response.status_code == 403, response.text
+        assert response.json()['detail']['code'] == 'own_access_request_approval'
+        assert untouched
+
+    def test_an_admin_role_through_a_team_override_does_not_waive_in_the_workflow(
+        self, client, as_user, db_session, admin_by_team_override,
+    ):
+        workflow_id = _workflow(client, as_user, f'{RITA[0]},{ANA[0]}')
+        request_id = _request_access(client, as_user, identity=RITA_PRODUCER)
+        execution_id = _execution_of(db_session, workflow_id, request_id)
+
+        response, untouched = _refused_before_any_change(
+            lambda: _decide(client, as_user, execution_id, True, identity=RITA_PRODUCER))
+
+        assert response.status_code == 403, response.text
+        assert response.json()['detail']['code'] == 'own_access_request_approval'
+        assert untouched
 
 
 def _failing_record():

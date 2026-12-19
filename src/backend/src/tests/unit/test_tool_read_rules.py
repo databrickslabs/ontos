@@ -726,8 +726,10 @@ def test_readable_ids_read_only_the_rule_columns(world):
     finally:
         event.remove(engine, 'before_cursor_execute', _count)
     assert ids == {world.p['published'].id}
-    assert len(statements) == 1, statements
-    assert 'data_products.name' not in statements[0]
+    # The savepoint's own statements aren't queries: count the SELECTs only.
+    selects = [s for s in statements if s.lstrip().upper().startswith('SELECT')]
+    assert len(selects) == 1, statements
+    assert 'data_products.name' not in selects[0]
 
 
 def test_app_state_published_count_follows_the_read_rule(world):
@@ -762,18 +764,26 @@ class TestReadLevel:
         from src.tools.caller import scope_read_levels
 
         ro = FeatureAccessLevel.READ_ONLY
-        assert scope_read_levels(['data-products:read', 'contracts:write', 'search:read']) == {
+        assert scope_read_levels(['data-products:read', 'contracts:write']) == {
             'data-products': ro, 'data-contracts': ro}
+        # search:read adds the searchable features on top (#1871).
+        assert set(scope_read_levels(['data-products:read', 'contracts:write', 'search:read'])) == {
+            'data-products', 'data-contracts', 'data-domains', 'tags', 'semantic-models'}
         assert set(scope_read_levels(['*'])) == {
             'data-products', 'data-contracts', 'data-domains', 'teams', 'projects',
             'semantic-models', 'tags'}
-        assert scope_read_levels(['search:read', 'analytics:read']) == {}
+        # search:read reads the searchable features (#1871); analytics:read names none.
+        assert scope_read_levels(['search:read', 'analytics:read']) == {
+            'data-products': ro, 'data-contracts': ro, 'data-domains': ro,
+            'tags': ro, 'semantic-models': ro}
 
-    def test_an_api_key_without_product_scopes_reads_no_products(self, world):
+    def test_a_search_read_key_reads_only_the_published_products_and_contracts(self, world):
         caller = mcp_api_key_caller(SimpleNamespace(scopes=['search:read']))
         res = _run(create_default_registry().execute(
             'global_search', _ctx(world, caller), {'query': '*'}))
-        assert res.data['total_count'] == 0
+        assert {r['title'] for r in res.data['results']} <= {'Pub product', 'Pub contract'}
+        assert all(r['title'] not in {'Other draft product', 'Own draft product',
+                                      'Team draft product'} for r in res.data['results'])
 
 
 class TestReadLevelThroughMcp:
@@ -912,6 +922,78 @@ class TestPublishedContractWithADraftOwner:
             assert db_session.execute(text('SELECT 1')).scalar() == 1
 
 
+class TestProjectLookupsInASavepoint:
+    """The project lookups of ``global_search`` run in savepoints (#1805): a failed
+    one fails closed without aborting the transaction the tools use after it."""
+
+    PROJECTS_VIEWER = ToolCaller(email='tom@example.com', auth_path='test', groups=['users'],
+                                 permissions={'projects': FeatureAccessLevel.READ_ONLY},
+                                 project_ids=set())
+
+    def _ctx(self, db_session):
+        return ToolContext(db=db_session, settings=MagicMock(), caller=self.PROJECTS_VIEWER)
+
+    def test_a_failing_visibility_query_leaves_the_session_usable(self, db_session, monkeypatch):
+        """``ProjectsManager.visible_project_ids`` fails closed on a query error and
+        doesn't roll back: the savepoint must do that, not the caller."""
+        from sqlalchemy import literal_column, text
+
+        import src.db_models.projects as projects_models
+        from src.controller.projects_manager import projects_manager
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        def _failing_query(db, user_identifier, user_groups):
+            db.execute(text('SELECT * FROM no_such_table'))
+
+        monkeypatch.setattr(projects_manager.project_repo,
+                            'get_projects_by_domain_relationship', _failing_query)
+        monkeypatch.setattr(projects_models, 'ProjectDb',
+                            SimpleNamespace(id=literal_column("'p1'")))
+        ctx = self._ctx(db_session)
+        with postgres_aborts(db_session):
+            assert read_access.allowed_project_ids_by_type(ctx) == {'project': set()}
+            assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+    def test_a_failing_project_list_query_fails_closed(self, db_session, monkeypatch):
+        from sqlalchemy import literal_column, text
+
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        import src.db_models.projects as projects_models
+
+        monkeypatch.setattr(projects_models, 'ProjectDb',
+                            SimpleNamespace(id=literal_column('no_such_table.id')))
+        ctx = self._ctx(db_session)
+        with postgres_aborts(db_session):
+            assert read_access.allowed_project_ids_by_type(ctx) == {'project': set()}
+            assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+    def test_the_visible_projects_are_resolved_once_per_request(self, db_session, monkeypatch):
+        from sqlalchemy import literal_column
+
+        from src.controller.projects_manager import projects_manager
+        from src.tools import read_access
+
+        calls = []
+
+        def _visible(db, project_ids, **kwargs):
+            calls.append(list(project_ids))
+            return set(project_ids)
+
+        monkeypatch.setattr(projects_manager, 'visible_project_ids', _visible)
+        import src.db_models.projects as projects_models
+
+        monkeypatch.setattr(projects_models, 'ProjectDb',
+                            SimpleNamespace(id=literal_column("'p1'")))
+        ctx = self._ctx(db_session)
+        first = read_access.allowed_project_ids_by_type(ctx)
+        second = read_access.allowed_project_ids_by_type(ctx)
+        assert first == second == {'project': {'project::p1'}}
+        assert calls == [['p1']]
+
+
 class TestAdminGroupsReadEveryProject:
     """Configured admin groups are members of every project (``ALL_PROJECTS``)."""
 
@@ -962,3 +1044,93 @@ def test_a_failing_product_rule_denies_the_read(world, monkeypatch):
     res = _call(world, 'owner', 'get_data_product', product_id=draft.id)
     assert res.success is False and res.error.endswith('not found')
     assert res.denied_reason == NOT_READABLE
+
+
+class TestReadableIdLookupsInASavepoint:
+    """``readable_ids`` and ``readable_asset_ids`` run in savepoints (#1805): a failed
+    lookup fails closed without aborting the transaction the tools use after it."""
+
+    class _FailingQueryDb:
+        """A session whose ``query`` fails the way a Postgres statement does."""
+
+        def __init__(self, db):
+            self._db = db
+
+        def __getattr__(self, name):
+            return getattr(self._db, name)
+
+        def query(self, *entities):
+            from sqlalchemy import text
+
+            self._db.execute(text('SELECT * FROM no_such_table'))
+
+    def test_a_failing_product_lookup_fails_closed(self, db_session):
+        from sqlalchemy import text
+
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        ctx = ToolContext(db=self._FailingQueryDb(db_session), settings=MagicMock(),
+                          caller=CONSUMER)
+        with postgres_aborts(db_session):
+            assert read_access.readable_ids(ctx, read_access.PRODUCT_TYPE) == set()
+            assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+    def test_a_failing_asset_lookup_fails_closed(self, db_session):
+        from sqlalchemy import text
+
+        from src.tests.helpers import postgres_aborts
+        from src.tools import read_access
+
+        class _FailingManager:
+            def readable_asset_ids(self, db, **kwargs):
+                db.execute(text('SELECT * FROM no_such_table'))
+
+        ctx = ToolContext(db=db_session, settings=MagicMock(), caller=CONSUMER,
+                          search_manager=_FailingManager())
+        with postgres_aborts(db_session):
+            assert read_access.readable_asset_ids(ctx) == set()
+            assert db_session.execute(text('SELECT 1')).scalar() == 1
+
+
+class TestSearchReadScope:
+    """``search:read`` reads the searchable features (products, contracts, domains,
+    tags, semantic models), read-only; per-item rules still apply (#1871)."""
+
+    SEARCHABLE = {'data-products', 'data-contracts', 'data-domains', 'tags', 'semantic-models'}
+
+    def test_search_read_grants_read_only_on_the_searchable_features(self):
+        from src.tools.caller import scope_read_levels
+
+        levels = scope_read_levels(['search:read'])
+        assert set(levels) == self.SEARCHABLE
+        assert set(levels.values()) == {FeatureAccessLevel.READ_ONLY}
+
+    def test_search_read_grants_no_other_feature_and_no_write(self):
+        from src.tools.caller import scope_read_levels
+
+        levels = scope_read_levels(['search:read', 'analytics:read', 'costs:read', 'sparql:query'])
+        assert set(levels).isdisjoint({'teams', 'projects'})
+        assert set(levels.values()) == {FeatureAccessLevel.READ_ONLY}
+
+    def test_a_search_read_only_key_gets_published_items_and_nothing_else(self, world):
+        # Published means: active status and a publication scope other than none.
+        world.p['published'].publication_scope = 'organization'
+        world.c['published'].publication_scope = 'organization'
+        world.db.commit()
+        caller = mcp_api_key_caller(SimpleNamespace(scopes=['search:read']))
+
+        everything = _run(create_default_registry().execute(
+            'global_search', _ctx(world, caller), {'query': '*', 'limit': 100}))
+        titles = {r['title'] for r in everything.data['results']}
+        assert titles == {'Pub product', 'Pub contract'}      # no drafts, no unpublished rows
+
+        by_name = _run(create_default_registry().execute(
+            'global_search', _ctx(world, caller), {'query': 'draft'}))
+        assert by_name.data['total_count'] == 0                # drafts never match
+
+    def test_a_search_read_only_key_cannot_write(self, world):
+        caller = mcp_api_key_caller(SimpleNamespace(scopes=['search:read']))
+        res = _run(create_default_registry().execute(
+            'create_data_product', _ctx(world, caller), {'name': 'Written by search:read'}))
+        assert res.success is False

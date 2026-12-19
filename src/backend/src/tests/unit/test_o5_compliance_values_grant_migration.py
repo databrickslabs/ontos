@@ -120,10 +120,11 @@ def test_the_yaml_snapshot_is_settings_yaml_without_the_grant(role):
 
 
 def test_the_snapshots_are_the_older_seeds_after_the_earlier_grants():
-    # ab4's and v1's snapshots of the older seeds, with ab3/ab4/v1's grants applied and
+    # ab4's and v1's snapshots of the older seeds, with ab3/ab4/v1/ab5's grants applied and
     # v81's retired keys dropped, are this migration's snapshots: no unchanged older row is missed.
     ab4 = _load(_VERSIONS / 'ab4_consumer_semantic_read.py')
     v1 = _load(_VERSIONS / 'v1_access_policies.py')
+    ab5 = _load(_VERSIONS / 'ab5_officer_projects_read.py')
     mig = _migration()
     retired = {'entitlements', 'entitlements-sync'}
     for role in ROLES:
@@ -135,6 +136,8 @@ def test_the_snapshots_are_the_older_seeds_after_the_earlier_grants():
                 after['compliance'] = 'Read/Write'  # ab3
             if role in v1._GRANT_LEVELS:
                 after['access-policies'] = v1._GRANT_LEVELS[role]
+            if role == ab5.ROLE:
+                after.update(ab5.GRANTS)
             assert after == getattr(mig, kind)[role], (role, kind)
 
 
@@ -457,3 +460,28 @@ def test_upgrade_from_developments_head_grants_the_seeded_roles(dev_db):
     assert stored['changed'] == changed
     assert stored['admin'] == admin  # the startup backfill handles Admin
     assert set(_COMPLIANCE_TABLES) <= set(inspect(engine).get_table_names())
+
+
+@pytest.mark.parametrize('kind', ['_SEED_YAML', '_SEED_CODE'])
+def test_a_security_officer_row_seeded_before_ab5_gets_both_grants(dev_db, kind):
+    # ab5_officer_projects_read (#2115) is an ancestor of o4: it raises a seeded Security
+    # Officer row to projects and data-domains Read-only first, and that row must still be
+    # taken as seeded here (o5's snapshot carries ab5's grant).
+    engine, schema, config, script = dev_db
+    ab5 = _load(_VERSIONS / 'ab5_officer_projects_read.py')
+    start = script.get_revision(ab5.revision).down_revision
+    with engine.begin() as conn:
+        # Back to ab5's parent: b9 (between ab5 and o4) adds this column
+        conn.execute(text('ALTER TABLE metagen_suggestions DROP COLUMN review_comment'))
+        conn.execute(text('UPDATE alembic_version SET version_num = :v'), {'v': start})
+        # ab5's snapshot leaves out access-policies; v1 (an older ancestor) has granted it
+        v1 = _load(_VERSIONS / 'v1_access_policies.py')
+        seed = {**getattr(ab5, kind), 'access-policies': v1._GRANT_LEVELS[SECURITY]}
+        _insert_role(conn, 'so', SECURITY, _seeded_row(seed))
+
+    _upgrade_to_head(engine, schema, config, script)
+
+    with engine.connect() as conn:
+        row = json.loads(conn.execute(text("SELECT feature_permissions FROM app_roles WHERE id = 'so'")).scalar_one())
+    assert row['projects'] == row['data-domains'] == 'Read-only'
+    assert row.get(_FEATURE) == EXPECTED_GRANTS[SECURITY]

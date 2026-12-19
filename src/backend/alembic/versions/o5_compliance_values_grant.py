@@ -18,7 +18,8 @@ is ab3_steward_compliance_rw's (#1537) and ab4_consumer_semantic_read's (#1957).
 The snapshots are development's seed before #731, from the code default and from
 settings.yaml. They are also what the earlier grants leave an older seeded row at: ab3
 raised the Steward's compliance, ab4 added the concept features, v1_access_policies added
-access-policies and v81 dropped entitlements and entitlements-sync. All of them run before
+access-policies, v81 dropped entitlements and entitlements-sync and ab5_officer_projects_read
+gave the Security Officer projects and data-domains Read-only (#2115). All of them run before
 this one. They're kept here, not read from the seed, so later seed edits don't move this
 migration. As in ab4: a feature a row doesn't have is not compared (the seeder writes only
 known features), a row seeded before 4849ee91 may hold 'None' for process-workflows and
@@ -99,6 +100,7 @@ _SEED_CODE: Dict[str, Dict[str, str]] = {
     'Security Officer': {
         'security-features': 'Admin', 'compliance': 'Read/Write', 'access-policies': 'Admin',
         'process-workflows': 'Read-only', 'data-asset-reviews': 'Read-only', 'comments': 'Read/Write',
+        'projects': 'Read-only', 'data-domains': 'Read-only',  # ab5 (#2115)
     },
 }
 
@@ -146,7 +148,8 @@ _OWNED_ELSEWHERE: Dict[str, Dict[str, frozenset]] = {
 _LEGACY_FEATURE_IDS = {'security': 'security-features'}
 
 # Features every seeded row holds (the seeder writes every known feature, so the Security
-# Officer's row holds them too, at 'None'). A row without one isn't what the seeder wrote.
+# Officer's row holds them too, at 'None' or at its seeded level). A row without one isn't
+# what the seeder wrote.
 _CORE_FEATURES = ('data-domains', 'data-products', 'data-contracts', 'teams', 'projects')
 
 

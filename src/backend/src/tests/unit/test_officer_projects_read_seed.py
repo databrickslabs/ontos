@@ -31,7 +31,12 @@ EXPECTED_GRANTS = {'projects': 'Read-only', 'data-domains': 'Read-only'}
 # Seed keys other 1.2 PRs own: ODRL (access-policies; entitlements* retired) and ARF
 # (authority-resolution). The snapshot tests leave them out, so they hold whichever of
 # those PRs is merged.
-_OTHER_PRS_KEYS = {'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution'}
+_OTHER_PRS_KEYS = {'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution',
+                   'compliance-template-values'}
+# Features #731 adds after this revision (its o5 grants compliance-template-values, so it's
+# also an other PR's seed key above). A row stored before ab5 runs never holds them: the
+# seeder runs after the migrations.
+_LATER_FEATURES = {'compliance-template-values', 'settings-compliance-templates'}
 _LOG = 'alembic.runtime.migration'
 
 
@@ -67,7 +72,7 @@ def _seeded_row(seed):
     seeder's fallback, derived from features.py (not from the migration's own table)."""
     return {
         feature: seed.get(feature, _seeder_fallback(config.get('allowed_levels', [])))
-        for feature, config in get_feature_config().items()
+        for feature, config in get_feature_config().items() if feature not in _LATER_FEATURES
     }
 
 

@@ -210,7 +210,7 @@ Default grants for new installs, and the grant migration for existing installs:
 | Data Producer | Read-only |
 | Data Consumer | Read-only |
 
-The migration fills a level only where the role has none. It does not overwrite a level an administrator set. No role gets Use by default: give it to agent service principals and to roles that resolve decisions for other people (Settings › Roles).
+The migration grants these levels only to a seeded role that still matches a definition Ontos shipped. A role an administrator changed is left as it is (a warning is logged), and a level already set is never lowered. No role gets Use by default: give it to agent service principals and to roles that resolve decisions for other people (Settings › Roles).
 
 ## Not a security boundary
 

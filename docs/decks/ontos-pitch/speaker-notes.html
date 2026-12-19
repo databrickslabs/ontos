@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="assets/ontos-logo.svg" />
+  <title>Speaker notes · Ontos pitch</title>
+  <style>
+    /* THEME:START — notes have their own small palette; nothing here depends on the deck's theme */
+    :root {
+      --font-display: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --bg: #F5F4F0; --panel: #FFFFFF; --line: #DEDBD3; --ink: #1C2330; --muted: #5B6472; --dim: #8A919C;
+      --accent: #2F6FDF; --accent-soft: rgba(47, 111, 223, .1); --hot: #E0663A; --hot-soft: rgba(224, 102, 58, .1); --focus: #2F6FDF;
+    }
+    /* THEME:END */
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--ink); font: 400 15px/1.5 var(--font-body); }
+    button { font: inherit; }
+    button:focus { outline: none; }
+    button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .bar { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
+    .crumb { color: var(--dim); font: 700 10.5px/1.2 var(--font-display); letter-spacing: .13em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .crumb b { color: var(--accent); }
+    .count { font: 600 13px/1 var(--font-mono); color: var(--ink); text-align: right; }
+    .ctrls { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .btn { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; height: 30px; padding: 0 12px; cursor: pointer; font-weight: 600; font-size: 12.5px; }
+    .btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .modes { margin-left: auto; display: inline-flex; gap: 4px; }
+    .hint { color: var(--dim); font: 400 11.5px/1 var(--font-mono); }
+    main { padding: 18px 20px 40px; display: flex; flex-direction: column; gap: 14px; }
+    h1 { margin: 0; font: 700 21px/1.25 var(--font-display); letter-spacing: -.01em; }
+    .onscreen { color: var(--muted); font-size: 13.5px; }
+    .onscreen b { color: var(--dim); font: 700 10px/1 var(--font-display); letter-spacing: .13em; text-transform: uppercase; margin-right: 8px; }
+    .block { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+    .label { color: var(--accent); font: 700 10.5px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; }
+    .cues { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 18px; }
+    .cues h4 { margin: 0 0 4px; font: 700 12px/1.2 var(--font-display); color: var(--muted); }
+    .cues ul { margin: 0; padding-left: 18px; font-size: 14px; }
+    .say p { margin: 0; font-size: 17.5px; line-height: 1.55; }
+    .bullets { display: grid; gap: 10px; }
+    .bullets h4 { margin: 0 0 2px; font: 700 12px/1.2 var(--font-display); color: var(--muted); }
+    .bullets p { margin: 0; font-size: 14.5px; }
+    .transition { order: 99; color: var(--accent); font-weight: 600; font-size: 15px; border-left: 3px solid var(--accent); padding-left: 10px; }
+    .fact { background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
+    .fact.missing { background: var(--hot-soft); color: var(--hot); }
+    body[data-mode="cues"] .say, body[data-mode="cues"] .bullets { display: none; }
+    body[data-mode="full"] .cues-block { display: none; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body data-mode="both">
+  <header class="bar">
+    <div class="crumb" id="crumb"></div>
+    <div class="count" id="count"></div>
+    <div class="ctrls">
+      <button type="button" class="btn" id="prev">← Prev</button>
+      <button type="button" class="btn" id="next">Next →</button>
+      <span class="hint">← → · M mode</span>
+      <span class="modes" role="group" aria-label="Notes mode">
+        <button type="button" class="btn" data-mode="both" aria-pressed="true">Both</button>
+        <button type="button" class="btn" data-mode="cues" aria-pressed="false">Cues</button>
+        <button type="button" class="btn" data-mode="full" aria-pressed="false">Full</button>
+      </span>
+    </div>
+  </header>
+  <main class="notes-main" id="notes-main">
+    <h1 id="n-title"></h1>
+    <div class="onscreen" id="n-onscreen"></div>
+    <section class="block cues-block"><div class="label">Cues</div><div class="cues" id="n-cues"></div></section>
+    <section class="block say"><div class="label">Say this</div><p id="n-say"></p></section>
+    <section class="block bullets" id="n-bullets"></section>
+    <div class="transition" id="n-transition"></div>
+  </main>
+
+  <script>
+  // Must match the deck's DECK_CFG (static_checks.py compares them).
+  const CHANNEL = 'ontos-pitch-deck';
+  const STORAGE_KEY = 'ontos-pitch-slide';
+
+  // Mirrors the deck's OUTLINE verbatim; static_checks.py fails if they differ.
+  const OUTLINE = [
+    ['Opening',  [['Cover', [0]]]],
+    ['Why',      [['Why Ontos', [1]], ['Where it fits', [2]]]],
+    ['Users',    [['Personas', [3]]]],
+    ['Products', [['Assets to products', [4]], ['Value chain', [5]], ['Lifecycle', [6]], ['Marketplace', [7]]]],
+    ['Meaning',  [['Knowledge', [8]]]],
+    ['Next',     [['Roadmap', [9]]]],
+    ['Close',    [['Get started', [10]]]],
+  ];
+
+  // One entry per slide, same order, id = the slide's data-slide-id. {{key}} tokens resolve from the deck's FACTS.
+  /* NOTES:START */
+  const NOTES = [
+    {
+      id: 'cover',
+      title: 'Data people can find, trust and use, managed as products',
+      onscreen: 'Title, a one-paragraph promise, and a quiet motif of the knowledge graph the deck builds toward.',
+      cues: [['Open', ['Data mesh self-service', 'A knowledge layer of concepts', 'Runs in your workspace']], ['Promise', ['Owner, lifecycle, marketplace for every product']]],
+      say: 'Most companies already have plenty of metadata. What they lack is data that arrives the way a product does: with an owner, a promise about what it contains, a history of who approved it, and a place to find it. Ontos brings data mesh self-service and a knowledge layer of business concepts to Unity Catalog. Products, contracts and semantic links, each fully managed. The picture on the right is the knowledge graph we will build toward.',
+      bullets: [
+        ['Purpose', 'Set the frame: this is about the people who produce, govern and use data, not about another inventory.'],
+        ['Key nuance', 'Ontos is open source and runs as a Databricks App in the customer\'s own workspace.'],
+        ['Discovery', 'When someone in your company needs a dataset today, how do they find out who owns it?'],
+        ['How to demo live', 'Press → to advance. Every example in the deck uses one illustrative retail company.'],
+      ],
+      transition: 'Transition: "Let\'s start with what a catalog entry actually tells you."',
+    },
+    {
+      id: 'why-ontos',
+      title: 'A catalog lists what exists; Ontos turns it into products people can trust and use',
+      onscreen: 'Eight catalog objects with open questions on each, which morph step by step into one owned, meaningful, published data product with named business owners.',
+      cues: [
+        ['Steps', ['1 · the inventory', '2 · a product', '3 · owned', '4 · meaningful', '5 · published']],
+        ['Numbers', ['{{wy.questions}} questions answered']],
+      ],
+      say: 'Here is what a catalog gives you: tables, views and models. Every one of them raises the same three questions. Who owns this? What does it mean? Am I allowed to use it? Watch five of these objects become one data product, Customer 360. Unity Catalog already records an owner, but it is one principal or a group, and nobody can tell what that group stands for. Ontos adds business owners in named roles, a data owner, a technical owner, a business sponsor, each with clear duties for this product. That is where a technical catalog starts to become a mesh. Then semantic links attach business concepts, so each object says what it means. Finally it is approved, certified and published, and consumers subscribe instead of asking around. All {{wy.questions}} questions are answered on the product itself.',
+      bullets: [
+        ['Purpose', 'Make the gap concrete: inventory answers "what exists", not "can I trust and use it".'],
+        ['Key nuance', 'Nothing here replaces the catalog objects; Ontos wraps them, it does not copy them. Business roles are configurable, and some of them, such as Data Owner, can also approve.'],
+        ['Discovery', 'Which of these three questions costs your teams the most time today?'],
+        ['How to demo live', 'Click the five step buttons in order; each one answers one column of questions. Pause on Owned: point at the single UC owner, then the business roles.'],
+      ],
+      transition: 'Transition: "So where does Ontos sit among the catalogs you already have?"',
+    },
+    {
+      id: 'where-it-fits',
+      title: 'Ontos is a catalog of catalogs that also governs products, meaning and access',
+      onscreen: 'A ledger of nine needs across a typical catalog of catalogs, Unity Catalog and Ontos, with a legend for strong, partial, not its focus and next; one group of rows lights per step, with the open formats it uses.',
+      cues: [
+        ['Steps', ['1 · every asset', '2 · access policy', '3 · products & contracts', '4 · meaning', '5 · operations']],
+        ['Claim', ['Ontos strong in {{lg.strong}} needs', 'Enforcement stays on each platform']],
+      ],
+      say: 'Ontos takes the catalog-of-catalogs role. It manages Unity Catalog, assets on other platforms such as Snowflake, BigQuery, Kafka or Power BI, and even assets with no physical counterpart yet. Where it differs from a typical catalog of catalogs is everything after the listing. Access: Unity Catalog keeps enforcing, and next on our roadmap is one access policy written in the W3C ODRL standard across systems, then compiled into grants, masks or roles for each platform. Catalogs of catalogs usually stop at listing. Then the data mesh itself: products and contracts as managed objects, a real ontology behind the glossary, and a marketplace with review workflows. All of it in open formats.',
+      bullets: [
+        ['Purpose', 'Position Ontos as a catalog of catalogs that goes further, instead of yet another inventory beside the one they have.'],
+        ['Key nuance', 'The ratings are typical strengths of each kind of tool, marked Suggested on screen. Cross-system ODRL policies are next on the roadmap, not shipped; today access requests are delivered as Unity Catalog grants.'],
+        ['Discovery', 'How do you define access for data that lives on more than one platform today?'],
+        ['How to demo live', 'Click the five step buttons; the side panel explains each layer and the formats it exchanges. The legend top right explains the symbols.'],
+      ],
+      transition: 'Transition: "Who actually works in that operating layer?"',
+    },
+    {
+      id: 'personas',
+      title: '{{ps.n.word}} built-in personas each get a self-service path, from first search to final approval',
+      onscreen: 'Six persona cards; the drawer shows each one\'s goal, who they are, what they do day to day, the features they use, their built-in permissions and an example, plus a button that opens their workflow.',
+      cues: [
+        ['Personas', ['Consumer · Producer · Steward', 'Governance Officer · Security Officer · Admin']],
+        ['Message', ['Self-service, not ticket queues']],
+      ],
+      say: 'Data mesh only works if every role can act without waiting on another team. Ontos ships with {{ps.n.word.lower}} personas, each with its own view and permissions. Consumers search the marketplace, browse from systems down to tables, follow lineage, or simply ask Ontos, then request access through a guided usage agreement. Producers create products in the form, from imported assets, or by uploading standard files in bulk. Stewards work a review queue, with reviewers and approvers kept apart. The governance officer sets the rules and certifies; the security officer sees who can access what; and the admin runs Ontos as a platform, including connecting AI assistants.',
+      bullets: [
+        ['Purpose', 'Show that Ontos serves the whole operating model, not just the governance team.'],
+        ['Key nuance', 'The roles are the shipped defaults and can be adjusted. Teams can give someone a different role inside one project, for example a consumer who reviews metadata for their own domain.'],
+        ['Discovery', 'Which persona in your organization waits the longest today?'],
+        ['How to demo live', 'Click a card, then See their workflow: a three-lane flowchart, the persona, Ontos and the platforms, walks one beat per step. Esc returns to the slide on the same persona.'],
+      ],
+      transition: 'Transition: "Let\'s follow the producer: how do raw assets become products?"',
+    },
+    {
+      id: 'assets-to-products',
+      title: '{{ap.assets}} raw assets become {{ap.products.word}} governed products, with {{ap.subs}} subscribers',
+      onscreen: 'One dot per asset in three domains; the dots gather into contracts, the contracts into products, and subscribers appear under each product.',
+      cues: [
+        ['Steps', ['1 · assets by domain', '2 · under contract', '3 · packaged', '4 · subscribed']],
+        ['Numbers', ['{{ap.assets}} assets', '{{ap.covered}} under {{ap.contracts}} contracts', '{{ap.subs}} subscribers']],
+      ],
+      say: 'Each dot is one table, view or model in one company\'s three domains. On their own, none of them says what it is for. Producers describe the assets that matter with contracts: {{ap.covered}} of the {{ap.assets}} end up under {{ap.contracts}} contracts, with schema, quality rules and service levels. Contracts are packaged into {{ap.products.word}} data products, each owned and governed. And then consumers subscribe to products, not to tables: {{ap.subs}} subscribers here, who hear about every change from the owner.',
+      bullets: [
+        ['Purpose', 'Show the data mesh unit of value: a product built from contracts, built from assets.'],
+        ['Key nuance', 'Not every asset needs a contract on day one; the rest wait in the domain until someone needs them.'],
+        ['Discovery', 'Which three datasets would be your first products?'],
+        ['How to demo live', 'Click the four step buttons in order; each step changes one thing.'],
+      ],
+      transition: 'Transition: "How do products connect to each other?"',
+    },
+    {
+      id: 'value-chain',
+      title: "Products chain like car parts: one product's deliverables become the next one's consumables",
+      onscreen: 'Three product cards along one value chain, from source-aligned to consumer-aligned, joined by contracts between deliverables and consumables, ending at the ways people consume the data.',
+      cues: [
+        ['Steps', ['1 · sold together', '2 · placed in the chain', '3 · joined by contracts', '4 · consumed']],
+        ['Analogy', ['Car, manual and keys', 'Parts → assemblies → finished car']],
+      ],
+      say: 'When you buy a car, you really get three things, the car, the manual and the keys, made by different people and sold as one product. A data product is the same: a few tables, a metric view, a model, even a document, sold together. Products also sit along a value chain, the way parts become assemblies and then a car. Source-aligned products feed aggregate ones, which feed consumer-aligned ones. Between each deliverable and the next consumable sits a contract, so every step knows exactly what it can rely on. At the end, people consume through SQL, dashboards, Genie or models.',
+      bullets: [
+        ['Purpose', 'Give the audience a mental model for data products and how they connect, in business language.'],
+        ['Key nuance', 'Ontos follows the open ODPS and ODCS standards; deliverables and consumables are its business names for output and input ports. Teams can also use products without contracts, or contracts on their own.'],
+        ['Discovery', 'Where in your value chain do teams rebuild the same data because they cannot rely on someone else\'s?'],
+        ['How to demo live', 'Click the four step buttons in order; each step adds one layer to the same three cards.'],
+      ],
+      transition: 'Transition: "Each of these products changes over time. How is that change governed?"',
+    },
+    {
+      id: 'managed-lifecycle',
+      title: 'Every product moves through one managed lifecycle, with an owner and a reviewer at each gate',
+      onscreen: 'A row of lifecycle statuses with one product token, and three fixed cards: who acts, what Ontos does, and who hears about it.',
+      cues: [
+        ['Stages', ['1 · build', '2 · review', '3 · approve', '4 · publish & certify', '5 · retire']],
+        ['Message', ['Nothing reaches the marketplace unreviewed']],
+      ],
+      say: 'Every product follows the same lifecycle. The producer builds it in a private draft and can try it out in a sandbox, while readiness and maturity gates fill in. Requesting a review opens a review task, so nobody chases reviewers by email. Reviewers check it and an approving steward signs off: many people can review, few can approve. Ontos then activates the product and can push governed tags and grants to Unity Catalog. Publication and certification are their own requests, so the marketplace only shows what was reviewed. And deprecation warns every subscriber before anything disappears.',
+      bullets: [
+        ['Purpose', 'Prove "fully managed": each stage has an owner, a reviewer and automation.'],
+        ['Key nuance', 'These are default workflows; organizations can add steps such as a legal sign-off without code.'],
+        ['Discovery', 'Where in this lifecycle does your organization need an approval that is not here?'],
+        ['How to demo live', 'Click the five stage buttons; the token moves and the three cards rewrite.'],
+      ],
+      transition: 'Transition: "What does a consumer see once a product is published?"',
+    },
+    {
+      id: 'marketplace',
+      title: 'One marketplace listing answers the {{mk.n.word}} questions a consumer would otherwise email about',
+      onscreen: 'A drawn marketplace listing for Customer 360 with six numbered call-outs and a side list of the questions they answer.',
+      cues: [
+        ['Questions', ['owner', 'trust', 'meaning', 'contents', 'feedback', 'access']],
+        ['Message', ['Self-service means no meeting']],
+      ],
+      say: 'Think of a familiar online store, for data. Before anyone opens a schema, the listing answers the questions that usually take a meeting. Who owns it: a named team and steward. Can I trust it: status, certification, freshness and quality checks from the contract. What does it mean: the business concepts it carries. What is inside: output ports, each backed by a contract. What do others say: ratings and comments, and consumers can suggest quality checks straight to the owner. And how do I get it: a guided usage agreement with the disclaimers and checkboxes the owner set, approved by workflow, delivered as a Unity Catalog grant, and time-bound, with a reminder before it expires.',
+      bullets: [
+        ['Purpose', 'Make self-service tangible for the consumer persona.'],
+        ['Key nuance', 'The listing is illustrative; its values come from the product, its contract and its links, not from a separate form.'],
+        ['Discovery', 'How many of these six questions does your current portal answer?'],
+        ['How to demo live', 'Click the six question buttons; one call-out lights at a time and the side list follows.'],
+      ],
+      transition: 'Transition: "Meaning came up twice now. Where does it come from?"',
+    },
+    {
+      id: 'knowledge',
+      title: 'Semantic links tie concepts to products, contracts and columns, so people search by meaning',
+      onscreen: 'One illustrative knowledge graph of {{kg.nodes}} nodes with four lenses, a side panel per lens, and a launch point for the ask-by-meaning walk-through.',
+      cues: [
+        ['Lenses', ['1 · the graph', '2 · search a concept', '3 · meaning gaps', '4 · domains of meaning']],
+        ['Numbers', ['{{kg.concepts}} concepts', '{{kg.gaps}} unlinked columns']],
+      ],
+      say: 'This is where Ontos goes beyond a data mesh tool. Business concepts come from an ontology, with real relations between them, and semantic links attach them to contracts and columns. Search a concept, and you reach the data that carries it, even if no table is named after it. The meaning-gaps lens shows the {{kg.gaps}} columns that carry no concept yet; Ontos suggests one and a steward decides. And grouping the graph by its links recovers your business areas on its own. Concepts have their own lifecycle and reviews, like products.',
+      bullets: [
+        ['Purpose', 'Show the knowledge-system half of the story: meaning is linked, governed and searchable.'],
+        ['Key nuance', 'The ontology uses open standards, RDF and SKOS, so it can come from existing industry models and go back out again.'],
+        ['Discovery', 'Which business terms do people in your company argue about most?'],
+        ['How to demo live', 'Step through the four lenses, then open "Ask by meaning" in the side panel. Esc returns here on the same lens.'],
+      ],
+      transition: 'Transition: "So where is all this heading next?"',
+    },
+    {
+      id: 'whats-next',
+      title: 'Next, the same managed model extends to access policies, authority and generated metadata',
+      onscreen: 'Six theme lanes across Today, Next and Exploring; each horizon fades in on its step. Marked as direction, not a commitment.',
+      cues: [
+        ['Horizons', ['1 · today', '2 · next', '3 · exploring']],
+        ['Next', ['ODRL access policies', 'Compliance templates', 'Metadata Generation', 'Configurable lifecycles']],
+      ],
+      say: 'What ships today is the managed core: products, contracts, concepts and the marketplace. Next, the same model extends to access. Access policies are written in the W3C ODRL standard and compiled to Unity Catalog. Compliance templates let governance define the shape a product or contract must have before it is published. Metadata Generation drafts table and column descriptions with AI, and a steward reviews them before anything is applied. Lifecycles and product types become configurable. Further out, we are exploring authority resolution, answering who may decide what for people and AI agents, along with ontology lifecycles, and putting contracts and assets in the marketplace too.',
+      bullets: [
+        ['Purpose', 'Show momentum and that every new capability inherits ownership, lifecycle and review.'],
+        ['Key nuance', 'This is direction, not a commitment, and is marked that way on screen; avoid dates.'],
+        ['Discovery', 'Which of these would change your rollout plan if it were available tomorrow?'],
+        ['How to demo live', 'Click Today, Next and Exploring in order; earlier horizons stay visible.'],
+      ],
+      transition: 'Transition: "How would you start?"',
+    },
+    {
+      id: 'start-small',
+      title: 'Start with one domain: publish its first products, and let the mesh grow from there',
+      onscreen: 'Four reasons for Ontos on the left, a five-step first pilot on the right.',
+      cues: [
+        ['Why', ['Products, not tables', 'Self-service for {{ps.n.word.lower}} personas', 'Meaning built in', 'Complements what you have']],
+        ['Pilot', ['One workspace, one domain', 'Measure requests answered without a meeting']],
+      ],
+      say: 'Ontos gives each team what it needs: products instead of tables, self-service for {{ps.n.word.lower}} personas, meaning built into the data, and all of it next to the catalog you already have. The best way to see it is small. Deploy Ontos in one workspace, pick one domain with its owners and a steward, and turn its most requested datasets into products with contracts and concepts. Open the marketplace to one consumer team, and count how many requests get answered without a meeting.',
+      bullets: [
+        ['Purpose', 'Turn interest into a concrete, low-risk next step.'],
+        ['Key nuance', 'A pilot needs no change to the existing catalog or to how other domains work.'],
+        ['Discovery', 'Which domain has both a willing owner and a team waiting for its data?'],
+        ['How to demo live', 'Leave this slide up for the discussion. Home returns to the cover; the rail jumps to any section.'],
+      ],
+      transition: 'Transition: "Which domain would you start with?"',
+    },
+  ];
+  /* NOTES:END */
+
+  (() => {
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null;
+    const $ = id => document.getElementById(id);
+    let index = 0, FACTS = {};
+    try { FACTS = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:facts`) || '{}'); } catch (_) {}
+
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    // Resolve {{key}} from the deck's facts; an unresolved token stays visible and marked, never silently blank.
+    const fill = s => esc(s).replace(/\{\{([\w.]+)\}\}/g, (m, k) => (k in FACTS ? `<span class="fact">${esc(FACTS[k])}</span>` : `<span class="fact missing">${m}</span>`));
+    const where = i => {
+      for (const [sec, subs] of OUTLINE) for (const [sub, ix] of subs) if (ix.includes(i)) return [sec, sub];
+      return ['', ''];
+    };
+
+    function render() {
+      const n = NOTES[index];
+      if (!n) return;
+      const [sec, sub] = where(index);
+      $('crumb').innerHTML = `${esc(sec)} › <b>${esc(sub)}</b>`;
+      $('count').textContent = `${String(index + 1).padStart(2, '0')} / ${String(NOTES.length).padStart(2, '0')}`;
+      $('n-title').innerHTML = fill(n.title);
+      $('n-onscreen').innerHTML = `<b>On screen</b>${fill(n.onscreen)}`;
+      $('n-cues').innerHTML = n.cues.map(([label, items]) => `<div><h4>${esc(label)}</h4><ul>${items.map(t => `<li>${fill(t)}</li>`).join('')}</ul></div>`).join('');
+      $('n-say').innerHTML = fill(n.say);
+      $('n-bullets').innerHTML = n.bullets.map(([label, text]) => `<div><h4>${esc(label)}</h4><p>${fill(text)}</p></div>`).join('');
+      $('n-transition').innerHTML = fill(n.transition);
+      document.title = `${String(index + 1).padStart(2, '0')} · Speaker notes`;
+      window.__notesIndex = index;
+      window.NOTES_BO_RENDER?.();
+    }
+    function go(i, { broadcast = true } = {}) {
+      index = Math.max(0, Math.min(NOTES.length - 1, i));
+      history.replaceState(null, '', `#${index + 1}`);
+      render();
+      if (broadcast) {
+        try { localStorage.setItem(STORAGE_KEY, String(index)); } catch (_) {}
+        bc?.postMessage({ slideIndex: index, source: 'notes' });
+      }
+    }
+
+    bc?.addEventListener('message', ev => {
+      const d = ev.data || {};
+      if (d.source === 'deck' && d.facts) { FACTS = d.facts; render(); }
+      if (d.source === 'deck' && typeof d.slideIndex === 'number' && d.slideIndex !== index) go(d.slideIndex, { broadcast: false });
+      if (d.source === 'bo') window.NOTES_BO_STATE?.(d.bo);
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === STORAGE_KEY && ev.newValue != null && Number(ev.newValue) !== index) go(Number(ev.newValue), { broadcast: false });
+      if (ev.key === `${STORAGE_KEY}:facts` && ev.newValue) { try { FACTS = JSON.parse(ev.newValue); render(); } catch (_) {} }
+      if (ev.key === `${STORAGE_KEY}:bo` && ev.newValue) { try { window.NOTES_BO_STATE?.(JSON.parse(ev.newValue)); } catch (_) {} }
+    });
+
+    $('prev').addEventListener('click', () => go(index - 1));
+    $('next').addEventListener('click', () => go(index + 1));
+    const setMode = m => {
+      document.body.dataset.mode = m;
+      document.querySelectorAll('.modes .btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+      try { localStorage.setItem(`${STORAGE_KEY}:notes-mode`, m); } catch (_) {}
+    };
+    document.querySelectorAll('.modes .btn').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+    document.addEventListener('keyup', ev => {
+      if (ev.target.closest('input, textarea')) return;
+      if (window.NOTES_BO_KEY?.(ev)) return;
+      if (ev.key === 'ArrowRight' || ev.key === 'PageDown') go(index + 1);
+      else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') go(index - 1);
+      else if (ev.key === 'm' || ev.key === 'M') {
+        const order = ['both', 'cues', 'full'];
+        setMode(order[(order.indexOf(document.body.dataset.mode) + 1) % order.length]);
+      }
+    });
+
+    let saved = 'both';
+    try { saved = localStorage.getItem(`${STORAGE_KEY}:notes-mode`) || 'both'; } catch (_) {}
+    setMode(saved);
+    let start = Number(location.hash.slice(1)) - 1;
+    if (!Number.isFinite(start) || start < 0) { try { start = Number(localStorage.getItem(STORAGE_KEY)) || 0; } catch (_) { start = 0; } }
+    go(start, { broadcast: false });
+    bc?.postMessage({ source: 'notes', hello: true, bo: 'hello' });
+    window.__notes = { NOTES, OUTLINE, go, index: () => index, facts: () => FACTS };
+    window.__notesReady = true;
+  })();
+  </script>
+
+  <!-- BO:NOTES START -->
+  <style>
+    .bo-notes { background: var(--panel); border: 2px solid var(--hot); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; }
+    .bo-notes[hidden] { display: none; }
+    .bo-notes-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .bo-notes-head .label { color: var(--hot); margin: 0; }
+    .bo-notes-head .bo-notes-ctrls { margin-left: auto; display: inline-flex; gap: 4px; }
+    .bo-notes h2 { margin: 0; font: 700 17px/1.3 var(--font-display); }
+    .bo-notes ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+    .bo-notes li { color: var(--muted); font-size: 14px; }
+    .bo-notes li.is-now { color: var(--ink); font-weight: 600; }
+    .bo-notes li.is-now::marker { color: var(--hot); }
+    .bo-notes .bo-notes-say { margin: 0; font-size: 17px; line-height: 1.5; }
+  </style>
+  <aside class="bo-notes" id="bo-notes" hidden aria-live="polite">
+    <div class="bo-notes-head">
+      <div class="label">Blowout open</div><span class="hint" id="bo-notes-count"></span>
+      <span class="bo-notes-ctrls">
+        <button type="button" class="btn" data-bo-cmd="prev">← Beat</button>
+        <button type="button" class="btn" data-bo-cmd="next">Beat →</button>
+        <button type="button" class="btn" data-bo-cmd="close">Close</button>
+      </span>
+    </div>
+    <h2 id="bo-notes-title"></h2>
+    <p class="bo-notes-say" id="bo-notes-say"></p>
+    <ol id="bo-notes-beats"></ol>
+  </aside>
+  <script>
+  /* Blowout notes sit above the slide's notes while a blowout is open, with the current beat highlighted.
+     Hooks the core notes script calls if present: NOTES_BO_STATE(state), NOTES_BO_RENDER(), NOTES_BO_KEY(event). */
+  (() => {
+    const BO_NOTES = {
+      ask: {
+        title: 'Ask by meaning: "{{kg.ask}}"',
+        beats: [
+          ['Ask', 'The question uses business words only: no table names, no schema. A consumer or an AI assistant can ask it.'],
+          ['Match concepts', 'Ontos matches the words to concepts in the ontology, revenue and store.'],
+          ['Find the contract', 'Semantic links lead to the columns that carry those concepts, and to the one contract that has both.'],
+          ['Find the product', 'That contract is packaged in {{kg.ask.product}}, which is what a consumer subscribes to.'],
+          ['Check trust', 'Before asking for access, the consumer sees the owner, status, certification and freshness.'],
+          ['Request access', 'One request goes to the owner, runs the approval workflow, and is delivered as a Unity Catalog grant.'],
+        ],
+      },
+      /* WF:BEGIN */
+      'wf-consumer': {
+        title: "A consumer goes from a plain-language question to data in use, without a ticket",
+        beats: [
+          ["Find", "The consumer searches the marketplace or simply asks Ontos. Ontos matches the words to concepts, domains and tags."],
+          ["Evaluate", "One page shows the owner, the contract and its service levels, the maturity level and what other consumers say."],
+          ["Request", "A guided wizard walks through the owner's terms and checkboxes. Ontos routes the request through the approval workflow."],
+          ["Granted", "Approved access is time-bound and delivered as a Unity Catalog grant, directly, through Git or by an admin."],
+          ["Use", "The consumer works with the data in SQL, a dashboard or a Genie space. Nobody exported a copy."],
+          ["Give back", "Ratings, comments and suggested quality checks go to the product owner's review queue, not into a chat thread."],
+        ],
+      },
+      'wf-producer': {
+        title: "A producer ships a product with its contract, and Ontos runs review and publication",
+        beats: [
+          ["Start", "The producer starts from a form, from imported assets, or by uploading standard ODPS files. The draft stays private to them or their team project."],
+          ["Contract", "The schema comes straight from Unity Catalog; the producer adds quality rules and service levels in the open ODCS format."],
+          ["Link", "Ontos suggests business concepts for the columns. The producer accepts them and joins each deliverable to its contract."],
+          ["Review", "One click asks for review. Ontos opens tasks for the stewards, keeping reviewers and approvers apart."],
+          ["Publish", "Once approved, Ontos activates the product, lists it in the marketplace, and can apply governed tags and grants in Unity Catalog."],
+          ["Operate", "The producer sees every subscriber, answers access requests and quality suggestions, and ships new versions through the same lifecycle."],
+        ],
+      },
+      'wf-steward': {
+        title: "A steward reviews through their own access, maps meaning, and approval stays separate",
+        beats: [
+          ["Queue", "Ontos assigns reviews of products, contracts, quality suggestions and master-data matches. The steward sees them all in one list."],
+          ["Inspect", "The steward inspects schema, samples, quality and lineage, and the data is shown through their own Unity Catalog permissions."],
+          ["Meaning", "The steward maps columns to business concepts, accepting or rejecting suggestions. The knowledge graph updates at once."],
+          ["Review", "A reviewer checks the product, for example for personal data, and recommends approval or changes."],
+          ["Approve", "An approving steward signs off. Ontos records both decisions, so review and approval stay separate and auditable."],
+          ["Activate", "Ontos moves the product to active, notifies the producer and subscribers, and can apply domain and certification tags in Unity Catalog."],
+        ],
+      },
+      'wf-dgo': {
+        title: "The governance officer sets the rules once, and Ontos checks and scores them everywhere",
+        beats: [
+          ["Define", "The governance officer defines the domains, tags and certification levels. Ontos uses them in every form, filter and listing."],
+          ["Rules", "Compliance rules, such as \"every product needs an owner\", run on a schedule against Ontos and Unity Catalog metadata."],
+          ["Measure", "Ontos scores maturity and compliance per product and per domain, and failing products are flagged to their owners."],
+          ["Certify", "Concepts and products are certified at the levels the officer defined, and the level shows in listings, search and the graph."],
+          ["Next: policy", "Coming next: access policies written once in W3C ODRL, compiled per platform and enforced by Unity Catalog, Snowflake and others."],
+        ],
+      },
+      'wf-security': {
+        title: "The security officer sees who can access sensitive data, why, and until when",
+        beats: [
+          ["Look up", "For any sensitive product, Ontos lists every consumer, the agreement they signed and when their access ends."],
+          ["Check", "The officer writes checks such as \"no personal data without an agreement\". Ontos runs them against Unity Catalog grants and tags."],
+          ["Expire", "Ontos reminds consumers before access expires. Revoking the Unity Catalog grant at expiry is next on the roadmap."],
+          ["Audit", "Each request, approval and change is in the audit trail, so the officer can answer who asked, who approved and what changed."],
+          ["Next: drift", "Coming next: Ontos compares live grants in Unity Catalog and Snowflake with the policy and reports drift, without changing anything."],
+        ],
+      },
+      'wf-admin': {
+        title: "An admin shapes roles, workflows and delivery for everyone, without writing code",
+        beats: [
+          ["Roles", "The admin maps workspace groups to Ontos roles, and each role opens Ontos to its own views and permissions."],
+          ["Teams", "Teams give a member a different role inside one project, for example a consumer who reviews metadata for their own domain."],
+          ["Workflows", "The workflow designer defines approvals and notifications. Ontos runs them on every request, review and publication."],
+          ["Delivery", "Each change is applied directly, committed to Git as YAML, or handed to an admin, and lands in Unity Catalog as tags, grants and domains."],
+          ["Connect", "Connectors read other platforms, domains sync with Unity Catalog, and the MCP server lets AI assistants search and ask Ontos."],
+        ],
+      },
+      /* WF:END */
+    };
+    const CMD_KEY = `${STORAGE_KEY}:bo-cmd`;
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null;
+    const box = document.getElementById('bo-notes'), $ = id => document.getElementById(id);
+    document.getElementById('notes-main').prepend(box);
+    let state = { open: false };
+
+    const fill = s => {
+      const facts = window.__notes?.facts() || {};
+      return String(s).replace(/\{\{([\w.]+)\}\}/g, (m, k) => (k in facts ? `<span class="fact">${facts[k]}</span>` : `<span class="fact missing">${m}</span>`));
+    };
+    let seq = 0;
+    const send = cmd => {
+      const id = `${Date.now()}-${++seq}`;   // the deck runs each id once, whichever channel delivers it first
+      bc?.postMessage({ source: 'notes', bo: cmd, id });
+      try { localStorage.setItem(CMD_KEY, JSON.stringify({ bo: cmd, id })); } catch (_) {}
+    };
+    function render() {
+      const spec = state.open && BO_NOTES[state.id];
+      box.hidden = !spec;
+      window.__notesBo = state;
+      if (!spec) return;
+      $('bo-notes-title').innerHTML = fill(spec.title);
+      $('bo-notes-count').textContent = `beat ${state.beat + 1} / ${state.beats}`;
+      $('bo-notes-say').innerHTML = fill(spec.beats[state.beat]?.[1] || '');
+      $('bo-notes-beats').innerHTML = spec.beats.map(([name], i) => `<li class="${i === state.beat ? 'is-now' : ''}">${name}</li>`).join('');
+    }
+    box.addEventListener('click', ev => { const b = ev.target.closest('[data-bo-cmd]'); if (b) send(b.dataset.boCmd); });
+    window.NOTES_BO_STATE = s => { state = s || { open: false }; render(); };
+    window.NOTES_BO_RENDER = render;
+    // While a blowout is open, ← → step its beats and Esc closes it.
+    window.NOTES_BO_KEY = ev => {
+      if (!state.open) return false;
+      if (ev.key === 'ArrowRight' || ev.key === 'PageDown') send('next');
+      else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') send('prev');
+      else if (ev.key === 'Escape') send('close');
+      else return false;
+      return true;
+    };
+    try { state = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:bo`) || '{"open":false}'); } catch (_) {}
+    render();
+  })();
+  </script>
+  <!-- BO:NOTES END -->
+</body>
+</html>

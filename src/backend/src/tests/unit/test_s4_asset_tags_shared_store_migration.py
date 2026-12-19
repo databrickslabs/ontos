@@ -256,6 +256,33 @@ def test_table_view_and_metric_view_tags_of_an_asset_id_move_onto_the_asset(tmp_
         assert 'moved 3 table/view/metric view tags onto their assets' in caplog.text
 
 
+def test_legacy_alias_tags_of_an_asset_id_move_onto_the_asset(tmp_path, migration):
+    """Tag steps of a legacy 'dataset' / 'Dataset' / 'Asset' context filed the tag under
+    that type; the steps now write 'asset', so the stored rows move there too."""
+    a, b, c = (str(uuid.uuid4()) for _ in range(3))
+    engine = create_engine(f"sqlite:///{tmp_path / 's4alias.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-pii', 'pii', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES (:a, NULL), (:b, NULL), (:c, NULL)"),
+                     {'a': a, 'b': b, 'c': c})
+        conn.execute(text(
+            "INSERT INTO entity_tag_associations VALUES "
+            "('e1', 't-pii', :a, 'dataset', 'x', 'wf'), "
+            "('e2', 't-pii', :b, 'Dataset', NULL, 'wf'), "
+            "('e3', 't-pii', :c, 'Asset', NULL, 'wf'), "
+            # Not an asset's id: stays
+            "('e4', 't-pii', 'legacy-ds-1', 'dataset', NULL, 'wf')"
+        ), {'a': a, 'b': b, 'c': c})
+
+        _apply(conn, migration.upgrade)
+
+        pii = _rows(conn, 't-pii')
+        assert ('asset', a, 'x') in pii and ('asset', b, None) in pii and ('asset', c, None) in pii
+        assert ('dataset', 'legacy-ds-1', None) in pii and len(pii) == 4
+
+
 def test_a_moved_tag_the_asset_already_has_keeps_the_asset_row(tmp_path, migration):
     asset = str(uuid.uuid4())
     engine = create_engine(f"sqlite:///{tmp_path / 's4n.db'}")

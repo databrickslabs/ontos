@@ -70,8 +70,8 @@ def _asset_key(value):
 
 
 def _move_asset_event_tags(bind) -> None:
-    """Re-file onto the asset the tags stored under a table, view or metric view entity
-    whose id is an asset's id.
+    """Re-file onto the asset the tags stored under a table, view or metric view entity,
+    or a legacy asset alias ('dataset', 'Dataset', 'Asset'), whose id is an asset's id.
 
     Workflow tag steps of those events (a metric view change request fires with the asset
     id) stored the tag under the event's entity type, where the asset page doesn't read
@@ -84,7 +84,8 @@ def _move_asset_event_tags(bind) -> None:
         return
     candidates = bind.execute(sa.text(
         "SELECT id, tag_id, entity_id, entity_type FROM entity_tag_associations "
-        "WHERE entity_type IN ('table', 'view', 'metric_view') ORDER BY entity_type, id"
+        "WHERE entity_type IN ('table', 'view', 'metric_view', 'dataset', 'Dataset', 'Asset') "
+        "ORDER BY entity_type, id"
     )).all()
     if not candidates:
         return

@@ -133,6 +133,42 @@ def test_a_tag_only_update_lists_tags_in_the_change_log(db_session, asset_type, 
     assert ['description'] in fields
 
 
+def test_resending_the_same_tags_does_not_list_tags_in_the_change_log(db_session, asset_type, default_namespace):
+    import json
+
+    from src.db_models.change_log import ChangeLogDb
+
+    _tag(db_session, default_namespace, 'pii')
+    manager = AssetsManager()
+    read = manager.create_asset(
+        db_session, asset_in=AssetCreate(name='t', asset_type_id=asset_type.id, tags=[{'tag_fqn': 'pii'}]),
+        current_user_id='alice@example.com',
+    )
+
+    manager.update_asset(db_session, asset_id=read.id,
+                         asset_in=AssetUpdate(tags=[{'tag_fqn': 'pii'}], description='words'),
+                         current_user_id='alice@example.com')
+
+    entries = db_session.query(ChangeLogDb).filter_by(
+        entity_type='asset', entity_id=str(read.id), action='updated',
+    ).all()
+    assert [json.loads(e.details_json)['changed_fields'] for e in entries] == [['description']]
+
+
+def test_a_tag_given_by_id_is_not_refused_for_a_stale_namespace_in_its_fqn(db_session, asset_type, default_namespace):
+    tag = _tag(db_session, default_namespace, 'pii')
+    manager = AssetsManager()
+
+    read = manager.create_asset(
+        db_session,
+        asset_in=AssetCreate(name='by_id', asset_type_id=asset_type.id,
+                             tags=[{'tag_id': str(tag.id), 'tag_fqn': 'gone/pii'}]),
+        current_user_id='alice@example.com',
+    )
+
+    assert _names(read.tags) == {('default', 'pii'): None}
+
+
 def test_search_index_item_carries_the_tag_names(db_session, asset_type, default_namespace):
     _tag(db_session, default_namespace, 'pii')
     manager = AssetsManager()

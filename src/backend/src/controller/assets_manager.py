@@ -648,6 +648,7 @@ class AssetsManager(SearchableAsset):
                 _from, update_data['status'] = lifecycle_service.check_transition(
                     db, 'asset', db_asset, requested,
                 )
+        tags_changed = False
         domains_provided = 'domain_ids' in update_data
         domain_ids = update_data.pop('domain_ids', None) or []
         primary_domain_id = update_data.pop('primary_domain_id', None)
@@ -671,7 +672,8 @@ class AssetsManager(SearchableAsset):
             if asset_in.tags is not None:
                 tags_before = self._tag_assignment(db, updated.id)
                 self._set_asset_tags(db, updated.id, asset_in.tags, current_user_id)
-                if self._tag_assignment(db, updated.id) != tags_before:
+                tags_changed = self._tag_assignment(db, updated.id) != tags_before
+                if tags_changed:
                     # Tags live on the shared tag store, another table: as for domains
                     updated.updated_at = func.now()
                     db.flush()
@@ -692,7 +694,7 @@ class AssetsManager(SearchableAsset):
                     # tags are written to the shared store, not through update_data
                     details={
                         "name": updated.name,
-                        "changed_fields": list(update_data.keys()) + (["tags"] if asset_in.tags is not None else []),
+                        "changed_fields": list(update_data.keys()) + (["tags"] if tags_changed else []),
                     },
                     commit=commit,
                 )

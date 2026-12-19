@@ -303,9 +303,8 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         import row before anything is written. ``default`` is always there."""
         missing: List[str] = []
         for tag_in in tags or []:
-            fqn = tag_in.tag_fqn if isinstance(tag_in, AssignedTagCreate) else (
-                tag_in.get('tag_fqn') if isinstance(tag_in, dict) else tag_in if isinstance(tag_in, str) else None
-            )
+            # An entry with a tag_id is written by the id: its FQN isn't read
+            fqn = self._fqn_of(tag_in)
             if not fqn or TAG_NAMESPACE_SEPARATOR not in fqn:
                 continue
             namespace_name = fqn.split(TAG_NAMESPACE_SEPARATOR, 1)[0]

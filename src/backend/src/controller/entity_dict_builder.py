@@ -679,7 +679,8 @@ def _add_asset_owners(db: Session, d: Dict[str, Any], asset_id: str) -> None:
     from src.db_models.business_owners import BusinessOwnerDb
 
     rows = (
-        db.query(BusinessOwnerDb.user_email)
+        db.query(BusinessOwnerDb.user_email, BusinessOwnerDb.principal_type,
+                 BusinessOwnerDb.group_id, BusinessOwnerDb.user_name)
         .filter(
             BusinessOwnerDb.object_type == "asset",
             BusinessOwnerDb.object_id == asset_id,
@@ -688,11 +689,22 @@ def _add_asset_owners(db: Session, d: Dict[str, Any], asset_id: str) -> None:
         .order_by(BusinessOwnerDb.assigned_at)
         .all()
     )
-    owners: List[str] = list(dict.fromkeys(r.user_email for r in rows if r.user_email))
+    # Users: their emails. Groups (#1795): counted once per workspace group id, shown by
+    # display name; ``owners`` and ``owner`` stay user emails, as before.
+    owners: List[str] = list(dict.fromkeys(
+        r.user_email for r in rows if r.principal_type != "group" and r.user_email
+    ))
+    groups: Dict[str, str] = {}
+    for r in rows:
+        if r.principal_type == "group" and r.group_id:
+            groups.setdefault(r.group_id, r.user_name or r.group_id)
     d["owners"] = owners
     d["owner"] = owners[0] if owners else ""
-    d["owner_count"] = len(owners)
-    d["has_owner"] = bool(owners)
+    d["owner_groups"] = list(groups.values())
+    d["owner_group_count"] = len(groups)
+    d["has_group_owner"] = bool(groups)
+    d["owner_count"] = len(owners) + len(groups)
+    d["has_owner"] = bool(owners or groups)
 
 
 def _add_asset_domains(db: Session, d: Dict[str, Any], asset_id: str) -> None:

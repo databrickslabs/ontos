@@ -10,11 +10,19 @@ export type OwnerObjectType =
   | 'access_asset_collection'
   | 'access_target';
 
+/** Who holds the role: one user (``user_email``) or a workspace group (#1795). */
+export type OwnerPrincipalType = 'user' | 'group';
+
 export interface BusinessOwnerRead {
   id: string;
   object_type: OwnerObjectType;
   object_id: string;
-  user_email: string;
+  principal_type?: OwnerPrincipalType;
+  /** Null for a group owner. */
+  user_email: string | null;
+  /** The group's workspace id (a group owner). */
+  group_id?: string | null;
+  /** The user's name, or a group's display name. */
   user_name?: string | null;
   role_id: string;
   role_name?: string | null;
@@ -32,8 +40,11 @@ export interface BusinessOwnerRead {
 export interface BusinessOwnerCreate {
   object_type: OwnerObjectType;
   object_id: string;
-  user_email: string;
+  principal_type?: OwnerPrincipalType;
+  user_email?: string;
   user_name?: string | null;
+  /** Display name of the workspace group (principal_type 'group'). */
+  group_name?: string;
   role_id: string;
 }
 

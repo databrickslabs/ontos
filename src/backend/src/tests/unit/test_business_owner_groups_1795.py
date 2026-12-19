@@ -1,0 +1,373 @@
+"""A workspace group as a business owner (#1795).
+
+A group owner is stored by the workspace id of the group. Owner resolution never reads
+it as an email; the workflow expands its direct members by that id, fail closed. A
+group that can't be found, or read, adds nobody.
+"""
+import os
+
+os.environ['TESTING'] = 'true'
+os.environ['SKIP_STARTUP_TASKS'] = 'true'
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from databricks.sdk.errors import NotFound
+
+from src.common import workflow_executor
+from src.common.owner_groups import (
+    OwnerGroupAmbiguousError,
+    OwnerGroupDirectoryError,
+    OwnerGroupNotFoundError,
+    find_group,
+)
+from src.common.workflow_executor import _resolve_role_to_users
+from src.controller.access_policies_manager import BusinessRoleAttributeSource
+from src.db_models.business_owners import BusinessOwnerDb
+from src.db_models.business_roles import BusinessRoleDb
+from src.db_models.data_domains import DataDomain
+from src.db_models.domain_associations import EntityDomainAssociationDb
+from src.repositories.entity_owners_repository import (
+    resolve_domain_owner_emails,
+    resolve_domain_owner_group_ids,
+    resolve_owner_emails,
+    resolve_owner_group_ids,
+)
+
+WS = 'src.common.workspace_client.get_directory_lookup_client'
+CONTRACT = 'contract-1795'
+
+
+def _context(entity_type='data_contract', entity_id=CONTRACT):
+    return SimpleNamespace(
+        user_email='requester@example.com', entity={}, entity_type=entity_type,
+        entity_id=entity_id, entity_name='E',
+    )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_backoff():
+    workflow_executor._reset_group_lookup_backoff()
+    yield
+    workflow_executor._reset_group_lookup_backoff()
+
+
+def _role(db, name='Data Owner'):
+    role = db.query(BusinessRoleDb).filter(BusinessRoleDb.name == name).first()
+    if role is None:
+        role = BusinessRoleDb(id=uuid.uuid4(), name=name)
+        db.add(role)
+        db.flush()
+    return role
+
+
+def _owner(db, object_type, object_id, role, *, email=None, group_id=None, name=None,
+           active=True):
+    principal = 'group' if group_id else 'user'
+    row = BusinessOwnerDb(
+        id=uuid.uuid4(), object_type=object_type, object_id=object_id,
+        principal_type=principal, user_email=email, group_id=group_id,
+        user_name=name, role_id=role.id, is_active=active,
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _domain(db, entity_id=CONTRACT, entity_type='data_contract'):
+    domain = DataDomain(id=str(uuid.uuid4()), name=f'domain-{uuid.uuid4().hex[:6]}',
+                        created_by='admin')
+    db.add(domain)
+    db.flush()
+    db.add(EntityDomainAssociationDb(
+        domain_id=domain.id, entity_id=entity_id, entity_type=entity_type, is_primary=True,
+    ))
+    db.flush()
+    return domain
+
+
+def _workspace(groups):
+    """A workspace client. ``groups``: {group id: {user id: user name}}; a group id mapped
+    to an exception is read as that error."""
+    ws = MagicMock()
+
+    def get_group(group_id):
+        members = groups[group_id]
+        if isinstance(members, Exception):
+            raise members
+        return SimpleNamespace(members=[SimpleNamespace(value=uid) for uid in members])
+
+    ws.groups.get.side_effect = get_group
+    names = {uid: name for members in groups.values() if isinstance(members, dict)
+             for uid, name in members.items()}
+    ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name=names[uid])
+    return ws
+
+
+class TestOwnerRows:
+    def test_a_group_owner_is_no_email_owner(self, db_session):
+        role = _role(db_session)
+        _owner(db_session, 'data_contract', CONTRACT, role, group_id='g-1', name='Ops')
+
+        assert resolve_owner_emails(db_session, 'data_contract', CONTRACT) == []
+
+    def test_user_owners_still_resolve_as_before(self, db_session):
+        role = _role(db_session)
+        _owner(db_session, 'data_contract', CONTRACT, role, email='ana@example.com')
+        _owner(db_session, 'data_contract', CONTRACT, role, group_id='g-1', name='Ops')
+
+        assert resolve_owner_emails(db_session, 'data_contract', CONTRACT) == ['ana@example.com']
+
+    def test_group_ids_follow_the_owner_role_rule(self, db_session):
+        owner = _role(db_session, 'Data Owner')
+        reviewer = _role(db_session, 'Reviewer')
+        _owner(db_session, 'data_contract', CONTRACT, owner, group_id='g-owner', name='A')
+        _owner(db_session, 'data_contract', CONTRACT, reviewer, group_id='g-review', name='B')
+        _owner(db_session, 'data_contract', CONTRACT, owner, group_id='g-old', name='C',
+               active=False)
+
+        assert resolve_owner_group_ids(db_session, 'data_contract', CONTRACT) == ['g-owner']
+
+    def test_domain_group_owners_are_listed_for_the_domain_owners(self, db_session):
+        domain = _domain(db_session)
+        role = _role(db_session, 'Chief Risk Officer')
+        _owner(db_session, 'data_domain', domain.id, role, group_id='g-risk', name='Risk')
+        _owner(db_session, 'data_domain', domain.id, role, email='cro@example.com')
+
+        assert resolve_domain_owner_group_ids(db_session, 'data_contract', CONTRACT) == ['g-risk']
+        assert resolve_domain_owner_emails(db_session, 'data_contract', CONTRACT) == [
+            'cro@example.com',
+        ]
+
+
+class TestGroupMembersAreExpandedById:
+    def test_an_approver_token_gives_the_members_of_the_group_by_its_id(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-1', name='Ops')
+        ws = _workspace({'g-1': {'1': 'ana@example.com', '2': 'bo@example.com'}})
+
+        with patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert resolved == [('ana@example.com', None), ('bo@example.com', None)]
+        ws.groups.get.assert_called_once_with('g-1')
+        ws.groups.list.assert_not_called()
+
+    def test_the_group_is_read_by_id_not_by_a_same_named_group(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-1', name='Ops')
+        ws = _workspace({
+            'g-1': {'1': 'ana@example.com'},
+            'g-2': {'9': 'namesake@example.com'},
+        })
+
+        with patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert resolved == [('ana@example.com', None)]
+
+    def test_the_requester_is_not_their_own_approver_through_a_group(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-1', name='Ops')
+        ws = _workspace({'g-1': {'1': 'requester@example.com', '2': 'bo@example.com'}})
+
+        with patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert resolved == [('bo@example.com', None)]
+
+    def test_a_business_role_token_gives_the_group_members(self, db_session):
+        # The business: token is read through the mocked query, as in
+        # test_business_role_approvers (the unit database is SQLite: a str UUID can't bind)
+        role = BusinessRoleDb(id=uuid.uuid4(), name='Steward Lead')
+        user_owner = SimpleNamespace(principal_type='user', user_email='solo@example.com',
+                                     group_id=None)
+        group_owner = SimpleNamespace(principal_type='group', user_email=None, group_id='g-1')
+        ws = _workspace({'g-1': {'1': 'ana@example.com'}})
+
+        def query(model):
+            q = MagicMock()
+            if getattr(model, '__name__', '') == 'BusinessRoleDb':
+                q.filter.return_value.first.return_value = role
+            else:
+                q.filter.return_value.all.return_value = [user_owner, group_owner]
+            return q
+
+        with patch.object(db_session, 'query', side_effect=query), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, f'business:{role.id}', _context())
+
+        assert resolved == [
+            ('solo@example.com', str(role.id)), ('ana@example.com', str(role.id)),
+        ]
+
+    def test_a_deleted_group_adds_nobody(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-gone', name='Ops')
+        ws = _workspace({'g-gone': NotFound('gone')})
+
+        with patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        # Nobody from the group: the steward and admin fallback (as with no owner at all)
+        assert [email for email, _ in resolved] == ['DataSteward', 'Admin']
+
+    def test_a_failed_read_adds_nobody_and_is_not_asked_again_at_once(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-1', name='Ops')
+        ws = _workspace({'g-1': RuntimeError('workspace unreachable')})
+
+        with patch(WS, return_value=ws):
+            first = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+            second = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert [email for email, _ in first] == ['DataSteward', 'Admin']
+        assert [email for email, _ in second] == ['DataSteward', 'Admin']
+        assert ws.groups.get.call_count == 1
+
+    def test_a_group_owner_of_the_domain_expands_for_domain_owners(self, db_session):
+        domain = _domain(db_session)
+        _owner(db_session, 'data_domain', domain.id, _role(db_session, 'Chief Risk Officer'),
+               group_id='g-risk', name='Risk')
+        ws = _workspace({'g-risk': {'3': 'risk@example.com'}})
+
+        with patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'domain_owners', _context())
+
+        assert resolved == [('risk@example.com', None)]
+
+
+class TestFindGroup:
+    def test_one_group_gives_its_id_and_display_name(self):
+        ws = MagicMock()
+        ws.groups.list.return_value = [SimpleNamespace(id='123', display_name='Ops')]
+
+        with patch(WS, return_value=ws):
+            assert find_group('Ops') == ('123', 'Ops')
+
+    def test_the_name_is_quoted_in_the_filter(self):
+        ws = MagicMock()
+        ws.groups.list.return_value = [SimpleNamespace(id='1', display_name='a"b')]
+
+        with patch(WS, return_value=ws):
+            find_group('a"b')
+
+        assert ws.groups.list.call_args.kwargs['filter'] == 'displayName eq "a\\"b"'
+
+    def test_no_group_is_a_coded_not_found(self):
+        ws = MagicMock()
+        ws.groups.list.return_value = []
+
+        with patch(WS, return_value=ws), pytest.raises(OwnerGroupNotFoundError) as exc:
+            find_group('Nope')
+
+        assert exc.value.code == 'owner_group_not_found'
+        assert exc.value.http_status == 400
+        assert exc.value.params == {'group': 'Nope'}
+
+    def test_two_groups_are_ambiguous_and_none_is_picked(self):
+        ws = MagicMock()
+        ws.groups.list.return_value = [
+            SimpleNamespace(id='1', display_name='Ops'),
+            SimpleNamespace(id='2', display_name='Ops'),
+        ]
+
+        with patch(WS, return_value=ws), pytest.raises(OwnerGroupAmbiguousError) as exc:
+            find_group('Ops')
+
+        assert exc.value.code == 'owner_group_ambiguous'
+
+    def test_an_unreadable_workspace_is_503_and_stores_nothing(self):
+        ws = MagicMock()
+        ws.groups.list.side_effect = RuntimeError('timeout')
+
+        with patch(WS, return_value=ws), pytest.raises(OwnerGroupDirectoryError) as exc:
+            find_group('Ops')
+
+        assert exc.value.code == 'owner_group_directory_unavailable'
+        assert exc.value.http_status == 503
+
+
+def test_group_owners_give_no_principal_attributes(db_session):
+    """The ABAC business-role attribute is per user email: a group owner grants nothing."""
+    _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+           group_id='g-1', name='Ops')
+
+    attributes = BusinessRoleAttributeSource().all_attributes(db_session)
+
+    assert None not in attributes
+    assert all('group' not in principal for principal in attributes)
+
+
+class TestOwnerGroupsAllOrNothing:
+    """The owner team's groups (read by name) and the business owners' groups (by id) are
+    one expansion: if either can't be read, neither adds members, so the steward and admin
+    fallback applies when nobody else is an owner (#1784, #1795 review)."""
+
+    TEAM = 'src.repositories.entity_owners_repository.resolve_owner_group_names'
+
+    def _team_and_business_groups(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-business', name='Business')
+
+    def _named_ws(self, members, *, fails=False):
+        """A workspace whose team group (by name) has ``members`` (or fails)."""
+        ws = MagicMock()
+        if fails:
+            ws.groups.list.side_effect = RuntimeError('workspace unreachable')
+        else:
+            ws.groups.list.return_value = [
+                SimpleNamespace(members=[SimpleNamespace(value=uid) for uid in members]),
+            ]
+        return ws
+
+    def test_both_readable_gives_both_groups_members(self, db_session):
+        self._team_and_business_groups(db_session)
+        ws = _workspace({'g-business': {'2': 'bo@example.com'}})
+        ws.groups.list.return_value = [
+            SimpleNamespace(members=[SimpleNamespace(value='1')]),
+        ]
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(
+            user_name={'1': 'ana@example.com', '2': 'bo@example.com'}[uid])
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert [email for email, _ in resolved] == ['ana@example.com', 'bo@example.com']
+
+    def test_team_group_unreadable_adds_no_member_of_the_business_group(self, db_session):
+        self._team_and_business_groups(db_session)
+        ws = self._named_ws([], fails=True)
+        ws.groups.get.side_effect = lambda gid: SimpleNamespace(
+            members=[SimpleNamespace(value='2')])
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='bo@example.com')
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        # Nobody from either group: the steward and admin fallback, not a partial list
+        assert [email for email, _ in resolved] == ['DataSteward', 'Admin']
+
+    def test_business_group_unreadable_adds_no_member_of_the_team_group(self, db_session):
+        self._team_and_business_groups(db_session)
+        ws = self._named_ws(['1'])
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='ana@example.com')
+        ws.groups.get.side_effect = RuntimeError('workspace unreachable')
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert [email for email, _ in resolved] == ['DataSteward', 'Admin']
+
+    def test_a_failed_read_keeps_the_user_owners_and_adds_no_group_member(self, db_session):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               email='solo@example.com')
+        self._team_and_business_groups(db_session)
+        ws = self._named_ws(['1'], fails=True)
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='ana@example.com')
+
+        with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert resolved == [('solo@example.com', None)]

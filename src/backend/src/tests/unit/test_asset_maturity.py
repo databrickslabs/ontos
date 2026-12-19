@@ -1055,3 +1055,73 @@ def test_user_without_a_token_gets_the_client_unavailable_code(db_session):
     assert [n.code for n in report.notices] == [
         'maturity_uc_table_client_unavailable', 'maturity_level_partial',
     ]
+
+
+def _owner_rows(db, asset_id, *rows):
+    role = BusinessRoleDb(id=uuid.uuid4(), name=f'Owner {uuid.uuid4().hex[:6]}')
+    db.add(role)
+    db.flush()
+    for row in rows:
+        db.add(BusinessOwnerDb(
+            **{'object_type': 'asset', 'object_id': asset_id, 'role_id': role.id,
+               'is_active': True, **row},
+        ))
+    db.flush()
+
+
+def test_a_group_owner_counts_as_an_owner_of_the_asset(db_session):
+    asset_id = str(_asset(db_session).id)
+    _owner_rows(
+        db_session, asset_id,
+        dict(user_email='a@example.com'),
+        dict(principal_type='group', group_id='ws-1', user_name='Data Platform', user_email=None),
+        # The same group twice (two rows, one group): counted once
+        dict(principal_type='group', group_id='ws-1', user_name='Data Platform', user_email=None),
+    )
+
+    d = build_asset_dict(db_session, asset_id)
+
+    # ``owners`` and ``owner`` stay user emails; a group is a group field
+    assert d['owners'] == ['a@example.com'] and d['owner'] == 'a@example.com'
+    assert d['owner_group_count'] == 1 and d['owner_groups'] == ['Data Platform']
+    assert d['has_group_owner'] is True
+    assert d['owner_count'] == 2 and d['has_owner'] is True
+    assert evaluate_rule_on_object('ASSERT obj.has_group_owner = True', d)[0] is True
+
+
+def test_an_asset_whose_only_owner_is_a_group_has_an_owner(db_session):
+    asset_id = str(_asset(db_session).id)
+    _owner_rows(db_session, asset_id, dict(
+        principal_type='group', group_id='ws-1', user_name='Data Platform', user_email=None,
+    ))
+
+    d = build_asset_dict(db_session, asset_id)
+
+    assert d['has_owner'] is True and d['owner_count'] == 1
+    assert d['owners'] == [] and d['owner'] == ''
+    assert d['owner_group_count'] == 1 and d['has_group_owner'] is True
+    assert evaluate_rule_on_object('ASSERT obj.has_owner = True', d)[0] is True
+
+
+def test_an_inactive_group_owner_does_not_count(db_session):
+    asset_id = str(_asset(db_session).id)
+    _owner_rows(db_session, asset_id, dict(
+        principal_type='group', group_id='ws-1', user_name='Data Platform', user_email=None,
+        is_active=False,
+    ))
+
+    d = build_asset_dict(db_session, asset_id)
+
+    assert d['has_owner'] is False and d['owner_count'] == 0
+    assert d['owner_group_count'] == 0 and d['has_group_owner'] is False
+    assert d['owner_groups'] == []
+
+
+def test_a_user_only_asset_reports_no_group_owner(db_session):
+    asset_id = str(_asset(db_session).id)
+    _owner_rows(db_session, asset_id, dict(user_email='a@example.com'))
+
+    d = build_asset_dict(db_session, asset_id)
+
+    assert d['owner_count'] == 1 and d['has_owner'] is True
+    assert d['owner_group_count'] == 0 and d['has_group_owner'] is False

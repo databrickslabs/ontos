@@ -35,6 +35,22 @@ interface AssignOwnerDialogProps {
 // resolution does (is_owner_business_role, which also gives an owner's is_owner_role).
 const OWNER_ROLE_NAMES = ['data owner', 'owner'];
 
+// A workspace group is picked as ``group:<display name>``, the prefix the Workflow
+// Designer uses for groups (#1795). The backend looks the group up and stores its id.
+const GROUP_PREFIX = 'group:';
+
+/** The group's display name when the picked value is a group, else ``null``. */
+export function groupNameOf(value: string): string | null {
+  const text = value.trim();
+  if (!text.startsWith(GROUP_PREFIX)) return null;
+  return text.slice(GROUP_PREFIX.length).trim();
+}
+
+/** The value the principal picker emits for a directory principal. */
+export function ownerPickValue(p: { type: string; id: string; display_name: string }): string {
+  return p.type === 'group' ? `${GROUP_PREFIX}${p.display_name || p.id}` : p.id;
+}
+
 /** Whether owners holding this role are resolved as the entity's owners. */
 export function isOwnerRole(role: Pick<BusinessRoleRead, 'name'>): boolean {
   return OWNER_ROLE_NAMES.includes(role.name.toLowerCase());
@@ -101,9 +117,16 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
 
   const handleSubmit = async () => {
     if (!userEmail.trim() || !roleId) return;
+    const groupName = groupNameOf(userEmail);
     setSubmitting(true);
     try {
-      const res = await apiPost('/api/business-owners', {
+      const res = await apiPost('/api/business-owners', groupName !== null ? {
+        object_type: objectType,
+        object_id: objectId,
+        principal_type: 'group',
+        group_name: groupName,
+        role_id: roleId,
+      } : {
         object_type: objectType,
         object_id: objectId,
         user_email: userEmail.trim(),
@@ -126,7 +149,9 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
     }
   };
 
-  const isValid = userEmail.trim().length > 0 && !noRolesError && roleId != null;
+  const pickedGroupName = groupNameOf(userEmail);
+  const isValid = userEmail.trim().length > 0 && pickedGroupName !== ''
+    && !noRolesError && roleId != null;
   const selectedRole = roles.find((r) => r.id === roleId);
 
   return (
@@ -152,23 +177,27 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
             <Label htmlFor="owner-email">{t('common:assignOwner.emailLabel')} *</Label>
             <PrincipalPicker
               id="owner-email"
-              accepts={['user']}
+              accepts={['user', 'group']}
               value={userEmail || null}
               onChange={(next) => setUserEmail(next ?? '')}
+              pickValue={ownerPickValue}
               placeholder={t('common:assignOwner.emailPlaceholder')}
               aria-label={t('common:assignOwner.ownerUserAria')}
             />
+            <p className="text-xs text-muted-foreground">{t('common:assignOwner.principalHint')}</p>
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="owner-name">{t('common:assignOwner.nameLabel')}</Label>
-            <Input
-              id="owner-name"
-              placeholder={t('common:assignOwner.namePlaceholder')}
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-            />
-          </div>
+          {pickedGroupName === null && (
+            <div className="grid gap-2">
+              <Label htmlFor="owner-name">{t('common:assignOwner.nameLabel')}</Label>
+              <Input
+                id="owner-name"
+                placeholder={t('common:assignOwner.namePlaceholder')}
+                value={userName}
+                onChange={(e) => setUserName(e.target.value)}
+              />
+            </div>
+          )}
 
           {roles.length > 0 && (
             <div className="grid gap-2">

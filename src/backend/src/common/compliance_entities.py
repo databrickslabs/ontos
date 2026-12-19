@@ -409,7 +409,9 @@ class AppEntityLoader(EntityLoader):
                 # its owners are its active Business Owners, whatever their role, as
                 # the domain page lists them under "Owners"
                 rows = self.db.query(
-                    BusinessOwnerDb.object_id, BusinessOwnerDb.user_email
+                    BusinessOwnerDb.object_id, BusinessOwnerDb.user_email,
+                    BusinessOwnerDb.principal_type, BusinessOwnerDb.group_id,
+                    BusinessOwnerDb.user_name,
                 ).filter(
                     BusinessOwnerDb.object_type == 'data_domain',
                     BusinessOwnerDb.object_id.in_([str(d.id) for d in domains]),
@@ -417,22 +419,37 @@ class AppEntityLoader(EntityLoader):
                 ).order_by(
                     BusinessOwnerDb.assigned_at, BusinessOwnerDb.user_email
                 ).all() if domains else []
+                # Users' emails (``owner``), and groups (#1795) by workspace id, once each
                 owners: Dict[str, List[str]] = {}
-                for object_id, email in rows:
-                    if email and email not in owners.setdefault(object_id, []):
+                groups: Dict[str, Dict[str, str]] = {}
+                for object_id, email, principal, group_id, group_name in rows:
+                    if principal == 'group':
+                        if group_id:
+                            groups.setdefault(object_id, {}).setdefault(
+                                group_id, group_name or group_id)
+                    elif email and email not in owners.setdefault(object_id, []):
                         owners[object_id].append(email)
-                return domains, concepts, owners
+                return domains, concepts, owners, groups
 
-            domains, concepts, owners_map = self._load('domain', domains_concepts_and_owners)
+            domains, concepts, owners_map, groups_map = self._load(
+                'domain', domains_concepts_and_owners)
             tags_map = self._tags_by_entity('data_domain', [str(d.id) for d in domains])
             for domain in domains:
+                emails = owners_map.get(str(domain.id), [])
+                group_owners = groups_map.get(str(domain.id), {})
                 yield {
                     'type': 'domain',
                     'id': domain.id,
                     'name': domain.name,
                     'description': getattr(domain, 'description', None),
-                    # Emails of its owners, in assignment order; [] when it has none
-                    'owner': owners_map.get(str(domain.id), []),
+                    # Emails of its user owners, in assignment order; [] when it has none
+                    'owner': emails,
+                    # Owners, users and groups (as on an asset); a group is no email (#1795)
+                    'owner_count': len(emails) + len(group_owners),
+                    'has_owner': bool(emails or group_owners),
+                    'owner_group_count': len(group_owners),
+                    'has_group_owner': bool(group_owners),
+                    'owner_groups': list(group_owners.values()),
                     'tags': tags_map.get(str(domain.id), {}),
                     **concepts[str(domain.id)],
                     'created_at': getattr(domain, 'created_at', None),

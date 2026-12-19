@@ -31,7 +31,7 @@ from src.common.notification_i18n import notification_i18n_data
 from src.db_models.metric_view_baselines import MetricViewBaselineDb
 from src.models.metric_views import MetricViewBaseline, MetricViewDrift
 from src.models.notifications import Notification, NotificationType
-from src.repositories.entity_owners_repository import resolve_owner_emails
+from src.common.owner_groups import owner_notification_emails
 from src.repositories.metric_view_baselines_repository import metric_view_baselines_repo
 from src.repositories.notification_repository import notification_repo
 
@@ -131,7 +131,7 @@ class MetricViewBaselinesManager:
 
     def _notify_owners(self, fqn: str, asset_id: UUID) -> None:
         """One notification to each owner of the asset that the definition changed."""
-        owners = resolve_owner_emails(self._db, 'asset', str(asset_id))
+        owners = owner_notification_emails(self._db, 'asset', str(asset_id))
         if not owners:
             logger.info("Metric view %s drifted; asset %s has no owner to notify",
                         fqn, asset_id)

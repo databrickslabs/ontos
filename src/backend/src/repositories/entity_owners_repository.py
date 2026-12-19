@@ -109,13 +109,15 @@ def resolve_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[
         inline = inline_query.filter(func.lower(member.role).in_(_OWNER_TEAM_ROLES)).all()
 
     # Business Owners count when their role is an owner role (every Business
-    # Owner has a role: role_id is required and a foreign key)
+    # Owner has a role: role_id is required and a foreign key). A group owner
+    # has no email: its members are expanded by the workflow (#1795).
     business = (
         db.query(BusinessOwnerDb.user_email)
         .join(BusinessRoleDb, BusinessRoleDb.id == BusinessOwnerDb.role_id)
         .filter(BusinessOwnerDb.object_type == kind)
         .filter(BusinessOwnerDb.object_id == entity_id)
         .filter(BusinessOwnerDb.is_active.is_(True))
+        .filter(BusinessOwnerDb.principal_type == 'user')
         .filter(func.lower(BusinessRoleDb.name).in_(_OWNER_BUSINESS_ROLES))
         .all()
     )
@@ -169,22 +171,9 @@ def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> 
     ))
 
 
-def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[str]:
-    """Emails of the owners of an entity's domain.
-
-    The domain is the entity's primary domain, or all its domains when none
-    is primary. Its owners are all the domain's active Business Owners: the
-    domain page lists them under "Owners", whatever their business role.
-    Read-only, like ``resolve_owner_emails``.
-    """
-    from src.db_models.business_owners import BusinessOwnerDb
+def _domain_ids(db: Session, kind: str, entity_id: str) -> list[str]:
+    """The entity's primary domain, or all its domains when none is primary."""
     from src.db_models.domain_associations import EntityDomainAssociationDb
-
-    raw_type = (entity_type or '').strip().lower()
-    kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
-
-    if kind == 'metadata_generation_run':
-        return _metadata_generation_run_domain_owner_emails(db, entity_id)
 
     links = (
         db.query(EntityDomainAssociationDb.domain_id, EntityDomainAssociationDb.is_primary)
@@ -197,17 +186,45 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
     ]
     if not domain_ids:
         logger.warning("No domain assigned to %s %s", kind, entity_id)
-        return []
+    return domain_ids
 
-    rows = (
-        db.query(BusinessOwnerDb.user_email)
+
+def _domain_owner_rows(db: Session, domain_ids: list[str]):
+    """The active Business Owners of the domains (any role), in assignment order."""
+    from src.db_models.business_owners import BusinessOwnerDb
+
+    return (
+        db.query(BusinessOwnerDb.user_email, BusinessOwnerDb.group_id,
+                 BusinessOwnerDb.principal_type)
         .filter(BusinessOwnerDb.object_type == 'data_domain')
         .filter(BusinessOwnerDb.object_id.in_(domain_ids))
         .filter(BusinessOwnerDb.is_active.is_(True))
         .order_by(BusinessOwnerDb.assigned_at)
         .all()
     )
-    emails = list(dict.fromkeys(row.user_email for row in rows if row.user_email))
+
+
+def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[str]:
+    """Emails of the owners of an entity's domain.
+
+    The domain is the entity's primary domain, or all its domains when none
+    is primary. Its owners are all the domain's active Business Owners: the
+    domain page lists them under "Owners", whatever their business role.
+    Group owners are not emails: ``resolve_domain_owner_group_ids`` gives them.
+    Read-only, like ``resolve_owner_emails``.
+    """
+    kind = _kind(entity_type)
+    if kind == 'metadata_generation_run':
+        return _metadata_generation_run_domain_owner_emails(db, entity_id)
+    domain_ids = _domain_ids(db, kind, entity_id)
+    if not domain_ids:
+        return []
+
+    rows = _domain_owner_rows(db, domain_ids)
+    emails = list(dict.fromkeys(
+        row.user_email for row in rows
+        if row.principal_type == 'user' and row.user_email
+    ))
     if not emails:
         logger.warning("No owners for the domain(s) of %s %s: %s",
                        kind, entity_id, ', '.join(domain_ids))
@@ -336,9 +353,10 @@ def metadata_generation_run_domain_ids(db: Session, run_id: str) -> list[str]:
     return [row.id for row in sorted(rows, key=lambda r: ((r.name or '').lower(), str(r.id)))]
 
 
-def _metadata_generation_run_domain_owner_emails(db: Session, run_id: str) -> list[str]:
-    """The owners of a Generation Run's domains (``metadata_generation_run_domain_ids``):
-    domain by domain in that order, each domain's owners by assignment time, then email."""
+def _metadata_generation_run_domain_owner_rows(db: Session, run_id: str) -> list:
+    """The active owners (users and groups) of a Generation Run's domains
+    (``metadata_generation_run_domain_ids``): domain by domain in that order, each
+    domain's owners by assignment time, then e-mail or group id."""
     from src.db_models.business_owners import BusinessOwnerDb
 
     domain_ids = metadata_generation_run_domain_ids(db, run_id)
@@ -347,18 +365,71 @@ def _metadata_generation_run_domain_owner_emails(db: Session, run_id: str) -> li
         return []
     rank = {domain_id: index for index, domain_id in enumerate(domain_ids)}
     rows = (
-        db.query(BusinessOwnerDb.object_id, BusinessOwnerDb.user_email, BusinessOwnerDb.assigned_at)
+        db.query(BusinessOwnerDb.object_id, BusinessOwnerDb.user_email, BusinessOwnerDb.group_id,
+                 BusinessOwnerDb.principal_type, BusinessOwnerDb.assigned_at)
         .filter(BusinessOwnerDb.object_type == 'data_domain')
         .filter(BusinessOwnerDb.object_id.in_(domain_ids))
         .filter(BusinessOwnerDb.is_active.is_(True))
         .all()
     )
-    rows = sorted(
-        (row for row in rows if row.user_email),
-        key=lambda r: (rank[r.object_id], r.assigned_at is None, r.assigned_at or 0, r.user_email.lower()),
+    return sorted(
+        rows,
+        key=lambda r: (rank[r.object_id], r.assigned_at is None, r.assigned_at or 0,
+                       (r.user_email or r.group_id or '').lower()),
     )
-    emails = list(dict.fromkeys(row.user_email for row in rows))
+
+
+def _metadata_generation_run_domain_owner_emails(db: Session, run_id: str) -> list[str]:
+    """The user owners' e-mails of a Generation Run's domains; groups: see
+    ``resolve_domain_owner_group_ids``."""
+    rows = _metadata_generation_run_domain_owner_rows(db, run_id)
+    emails = list(dict.fromkeys(
+        row.user_email for row in rows if row.principal_type == 'user' and row.user_email
+    ))
     if not emails:
-        logger.warning("No owners for the domain(s) of metadata_generation_run %s: %s",
-                       run_id, ', '.join(domain_ids))
+        logger.warning("No owners for the domain(s) of metadata_generation_run %s", run_id)
     return emails
+
+
+def resolve_domain_owner_group_ids(db: Session, entity_type: str, entity_id: str) -> list[str]:
+    """Workspace ids of the group owners of an entity's domain (#1795).
+
+    The same owners as ``resolve_domain_owner_emails``; the owner notices and the workflow
+    expand their members (``common/owner_groups``).
+    """
+    kind = _kind(entity_type)
+    if kind == 'metadata_generation_run':
+        rows = _metadata_generation_run_domain_owner_rows(db, entity_id)
+    else:
+        domain_ids = _domain_ids(db, kind, entity_id)
+        if not domain_ids:
+            return []
+        rows = _domain_owner_rows(db, domain_ids)
+    return list(dict.fromkeys(
+        row.group_id for row in rows if row.principal_type == 'group' and row.group_id
+    ))
+
+
+def resolve_owner_group_ids(db: Session, entity_type: str, entity_id: str) -> list[str]:
+    """Workspace ids of the groups that are active Business Owners of the entity with an
+    owner role (``resolve_owner_emails`` rule, #1795). Read-only; the owner notices and the
+    workflow expand them (``common/owner_groups``)."""
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.business_roles import BusinessRoleDb
+
+    rows = (
+        db.query(BusinessOwnerDb.group_id)
+        .join(BusinessRoleDb, BusinessRoleDb.id == BusinessOwnerDb.role_id)
+        .filter(BusinessOwnerDb.object_type == _kind(entity_type))
+        .filter(BusinessOwnerDb.object_id == entity_id)
+        .filter(BusinessOwnerDb.is_active.is_(True))
+        .filter(BusinessOwnerDb.principal_type == 'group')
+        .filter(func.lower(BusinessRoleDb.name).in_(_OWNER_BUSINESS_ROLES))
+        .all()
+    )
+    return list(dict.fromkeys(row.group_id for row in rows if row.group_id))
+
+
+def _kind(entity_type: str) -> str:
+    raw_type = (entity_type or '').strip().lower()
+    return _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)

@@ -1,0 +1,805 @@
+{
+  "title": "Policy di accesso",
+  "subtitle": "Definisci chi può fare cosa su quali dati come policy ODRL del W3C. I destinatari descrivono chi, le collezioni di asset descrivono cosa; le policy attive vengono valutate in modo deterministico e in seguito compilate per le piattaforme collegate.",
+  "tabs": {
+    "policies": "Policy",
+    "audiences": "Destinatari",
+    "assetCollections": "Collezioni di asset",
+    "check": "Verifica accesso",
+    "releases": "Rilasci",
+    "ledger": "Registro delle autorizzazioni",
+    "targets": "Destinazioni"
+  },
+  "status": {
+    "draft": "Bozza",
+    "under_review": "In revisione",
+    "approved": "Approvato",
+    "active": "Attivo",
+    "needs_review": "Da rivedere",
+    "deprecated": "Deprecato",
+    "retired": "Ritirato"
+  },
+  "transitions": {
+    "draft": "Riporta in bozza",
+    "under_review": "Richiedi revisione",
+    "approved": "Approva",
+    "active": "Attiva",
+    "needs_review": "Segnala per revisione",
+    "deprecated": "Segna come deprecato",
+    "retired": "Ritira"
+  },
+  "policyTypes": {
+    "Set": "Set",
+    "Offer": "Offerta",
+    "Agreement": "Accordo"
+  },
+  "conflicts": {
+    "prohibit": "Vincono i divieti (prohibit)",
+    "perm": "Vincono i permessi (perm)",
+    "invalid": "Il conflitto invalida la policy (invalid)"
+  },
+  "ruleKinds": {
+    "permission": "Permesso",
+    "prohibition": "Divieto",
+    "obligation": "Obbligo"
+  },
+  "enforcement": {
+    "platform": "Applicata dalla piattaforma",
+    "workflow": "Workflow",
+    "advisory": "Consultiva"
+  },
+  "verdict": {
+    "allow": "Consentito",
+    "deny": "Negato",
+    "conditional": "Consentito dopo l'adempimento dei doveri",
+    "not_applicable": "Nessun permesso applicabile (negato)"
+  },
+  "effect": {
+    "permit": "concede",
+    "prohibit": "vieta",
+    "pending_duties": "doveri in sospeso",
+    "constraint_unmet": "vincolo non soddisfatto"
+  },
+  "list": {
+    "new": {
+      "policy": "Nuova policy",
+      "audience": "Nuovo destinatario",
+      "asset_collection": "Nuova collezione di asset",
+      "target": "Nuova destinazione"
+    },
+    "import": "Importa ODRL",
+    "type": "Tipo",
+    "rules": "Regole",
+    "domains": "Domini",
+    "membership": "Definizione",
+    "membershipSummary": "{{members}} membri · {{refinements}} raffinamenti",
+    "usedBy": "Usata da",
+    "versionsTitle": "Versioni di questa famiglia",
+    "personalDraft": "Bozza personale",
+    "audiencesHint": "I destinatari (PartyCollection di ODRL) sono gruppi riutilizzabili di soggetti: utenti e gruppi espliciti, raffinati da attributi come i Ruoli aziendali di Ontos. Sono indipendenti dai Team di Ontos.",
+    "collectionsHint": "Le collezioni di asset (AssetCollection di ODRL) sono insiemi riutilizzabili di asset di dati: asset UC espliciti, raffinati per classificazione, tag o dominio.",
+    "shacl": "Forme SHACL",
+    "shaclHint": "Scarica le forme SHACL che validano le policy ODRL rispetto al profilo Ontos (con qualsiasi motore SHACL)"
+  },
+  "form": {
+    "title": {
+      "create": {
+        "policy": "Nuova policy di accesso",
+        "audience": "Nuovo destinatario",
+        "asset_collection": "Nuova collezione di asset",
+        "target": "Nuova destinazione"
+      },
+      "edit": {
+        "policy": "Modifica policy di accesso",
+        "audience": "Modifica destinatario",
+        "asset_collection": "Modifica collezione di asset",
+        "target": "Modifica destinazione"
+      }
+    },
+    "description": {
+      "policy": "Una policy ODRL: permessi, divieti e obblighi su asset per destinatari o soggetti.",
+      "audience": "Una PartyCollection ODRL: soggetti elencati, ristretti dal raffinamento (tutte le condizioni devono valere). Senza soggetti elencati, il raffinamento seleziona tra tutti i soggetti; senza nessuno dei due, il destinatario è vuoto.",
+      "asset_collection": "Una AssetCollection ODRL: asset elencati (un catalogo o uno schema copre i suoi figli), ristretti dal raffinamento.",
+      "target": "Dove vengono distribuite le policy compilate: una piattaforma, gli oggetti protetti che gestisce e come possono essere consegnati i rilasci."
+    },
+    "ownerTeam": "Team proprietario",
+    "project": "Progetto",
+    "domains": "Domini",
+    "tags": "Tag",
+    "version": "Versione",
+    "personalDraft": "Crea come bozza personale (visibile solo a me)",
+    "none": "Nessuno",
+    "policyType": "Tipo di policy",
+    "conflict": "Strategia di conflitto",
+    "inheritFrom": "Eredita da (IRI della policy)",
+    "builder": "Costruttore di regole",
+    "json": "JSON ODRL",
+    "jsonHint": "Regole in JSON ODRL: {\"permission\": [...], \"prohibition\": [...], \"obligation\": [...]}. Le regole compatte vengono espanse in regole atomiche al salvataggio.",
+    "builderUnsupported": "Queste regole usano costrutti che il costruttore non può mostrare (operatori logici o collezioni inline). Continua a modificarle come JSON.",
+    "validate": "Valida",
+    "valid": "Valido secondo ODRL 2.2 e il profilo Ontos.",
+    "principals": "Principali",
+    "principalsHint": "Scegli gruppi e utenti dalla directory (Entra ID) oppure digitali; principali di servizio come sp:<application id>. Lascia tutto vuoto per selezionare solo tramite il raffinamento.",
+    "assets": "Asset",
+    "assetsHint": "Uno per riga, es. uc:catalog.schema oppure uc:catalog.schema.table. Un catalogo o uno schema copre i suoi figli.",
+    "refinement": "Raffinamento",
+    "audienceRefinementHint": "I membri devono anche soddisfare queste condizioni (es. Ruolo aziendale = Analyst).",
+    "assetRefinementHint": "Gli asset devono anche soddisfare queste condizioni (es. Classificazione = pii).",
+    "refinementUnsupported": "Questo raffinamento usa vincoli logici; viene mantenuto così com'è.",
+    "contentLocked": "Questa versione è {{status}} — regole e membri sono bloccati. Riportala in bozza (se in revisione) o crea una nuova versione per modificarli; nome, proprietario, domini e tag restano modificabili.",
+    "nameRequired": "Il nome è obbligatorio",
+    "created": "Creata",
+    "updated": "Salvata",
+    "saveFailed": "Impossibile salvare",
+    "incompleteRules": "Alcune regole sono incomplete",
+    "offerFor": "Condizioni per il prodotto dati",
+    "offerForNone": "Non collegata a un prodotto",
+    "offerForHint": "Ogni Accordo stipulato per questo prodotto (richiesta di accesso approvata) eredita i divieti e gli obblighi di questa Offerta. Un'Offerta di per sé non concede accesso a nessuno. I suoi divieti valgono anche per gli Accordi stipulati prima e per le concessioni sulle tabelle del prodotto; senza prodotto, valgono per tutti.",
+    "groups": "Gruppi",
+    "groupsPlaceholder": "Aggiungi gruppi (ricerca nella directory se configurata)…",
+    "users": "Utenti",
+    "usersPlaceholder": "Aggiungi utenti tramite email…",
+    "servicePrincipals": "Principali di servizio"
+  },
+  "rules": {
+    "empty": "Nessuna regola ancora.",
+    "kind": "Regola",
+    "action": "Azione",
+    "remove": "Rimuovi regola",
+    "target": "Oggetto",
+    "targetMode": "Tipo di oggetto",
+    "targetAsset": "Asset",
+    "targetCollection": "Collezione di asset",
+    "targetRef": "Asset",
+    "pickCollection": "Scegli una collezione di asset",
+    "assignee": "Assegnatario",
+    "assigneeMode": "Tipo di assegnatario",
+    "assigneeAudience": "Destinatario",
+    "assigneePrincipal": "Principale",
+    "assigneeEveryone": "Tutti",
+    "assigneeRef": "Assegnatario",
+    "pickAudience": "Scegli un destinatario",
+    "constraints": "Vincoli (tutti devono valere)",
+    "duties": "Doveri (da soddisfare prima)",
+    "remedies": "Rimedi (in caso di violazione)"
+  },
+  "constraints": {
+    "none": "Nessun vincolo.",
+    "and": "E",
+    "leftOperand": "Operando",
+    "operator": "Operatore",
+    "value": "Valore",
+    "listPlaceholder": "a, b, c",
+    "add": "Aggiungi condizione",
+    "remove": "Rimuovi condizione"
+  },
+  "check": {
+    "title": "Verifica accesso",
+    "descriptionAll": "Valuta una richiesta rispetto a tutte le policy attive e vedi esattamente perché viene concessa o negata.",
+    "descriptionPolicy": "Valuta una richiesta rispetto a questa policy (simulazione, in qualsiasi stato) oppure rispetto a tutte le policy attive.",
+    "principal": "Principale",
+    "groups": "Gruppi (separati da virgola)",
+    "action": "Azione",
+    "asset": "Asset",
+    "assetAttributes": "Attributi dell'asset",
+    "context": "Contesto",
+    "fulfilledDuties": "Doveri adempiuti:",
+    "onlyThisPolicy": "Solo questa policy (simulazione)",
+    "run": "Valuta",
+    "failed": "Valutazione non riuscita",
+    "modeWhatIf": "Simulazione",
+    "modeActive": "Policy attive",
+    "evaluated": "{{count}} policy valutate",
+    "resolvedAttributes": "Attributi del principale risolti:",
+    "matchedRules": "Regole corrispondenti",
+    "notPlatformEnforced": "Non applicata dalla piattaforma"
+  },
+  "import": {
+    "title": "Importa policy ODRL (JSON-LD)",
+    "description": "Incolla una policy ODRL 2.2 del W3C. Viene importata come nuova bozza; la sua strategia di conflitto dichiarata viene mantenuta (il default della specifica è 'invalid').",
+    "submit": "Importa",
+    "done": "Policy importata",
+    "failed": "Importazione non riuscita",
+    "invalidJson": "JSON non valido"
+  },
+  "details": {
+    "back": "Torna alle Policy di accesso",
+    "notFound": "Non trovato",
+    "overview": "Panoramica",
+    "iri": "IRI ODRL",
+    "copyIri": "Copia IRI",
+    "createdBy": "Creata da {{user}}",
+    "changeSummary": "Riepilogo modifiche",
+    "rules": "Regole",
+    "rulesHint": "Regole ODRL atomiche. I divieti rispetto ai permessi vengono risolti dalla strategia di conflitto.",
+    "everyone": "Tutti",
+    "ruleSentence": {
+      "permission": "<who>{{assignee}}</who> può <act>{{action}}</act> su <tgt>{{target}}</tgt>",
+      "prohibition": "<who>{{assignee}}</who> non può <act>{{action}}</act> su <tgt>{{target}}</tgt>",
+      "obligation": "<who>{{assignee}}</who> deve <act>{{action}}</act> su <tgt>{{target}}</tgt>",
+      "permissionNoTarget": "<who>{{assignee}}</who> può <act>{{action}}</act>",
+      "prohibitionNoTarget": "<who>{{assignee}}</who> non può <act>{{action}}</act>",
+      "obligationNoTarget": "<who>{{assignee}}</who> deve <act>{{action}}</act>"
+    },
+    "when": "quando",
+    "duty": "Dovere",
+    "remedy": "Rimedio",
+    "validation": "Validazione",
+    "readyToActivate": "Valida — pronta per l'attivazione.",
+    "audienceDefinition": "Definizione del destinatario",
+    "audienceSemantics": "Un soggetto è membro se è uno dei principali elencati (o qualsiasi principale, se nessuno è elencato) e soddisfa il raffinamento. Un destinatario senza entrambi non corrisponde a nessuno.",
+    "collectionDefinition": "Definizione della collezione di asset",
+    "collectionSemantics": "Un asset è membro se è (al di sotto di) uno degli asset elencati (o qualsiasi asset, se nessuno è elencato) e soddisfa il raffinamento. Una collezione senza entrambi non corrisponde a nulla.",
+    "allPrincipals": "Tutti i principali (selezionati dal raffinamento)",
+    "allAssets": "Tutti gli asset (selezionati dal raffinamento)",
+    "usedBy": "Usata dalle policy",
+    "notUsed": "Non referenziata da nessuna policy.",
+    "jsonld": "JSON-LD ODRL",
+    "jsonldHint": "La policy come documento ODRL 2.2 del W3C (profilo Ontos).",
+    "download": "Scarica",
+    "newVersion": "Nuova versione",
+    "newVersionHint": "Crea una copia in bozza della v{{version}}. La versione attuale resta in vigore finché la nuova non viene attivata.",
+    "versionCreated": "Versione {{version}} creata",
+    "versionFailed": "Impossibile creare la versione",
+    "statusConfirm": "Passare da {{from}} a {{to}}?",
+    "statusComment": "Commento (aggiunto alla cronologia)",
+    "statusChanged": "Stato impostato su {{status}}",
+    "statusFailed": "Cambio di stato non riuscito",
+    "confirm": "Conferma",
+    "deleteTitle": "Elimina",
+    "deleteConfirm": "Eliminare {{name}} v{{version}}? Non può essere annullato.",
+    "deleted": "Eliminata",
+    "deleteFailed": "Impossibile eliminare",
+    "personalDraftMessage": "Questa bozza personale è visibile solo a te (e agli amministratori) finché non la invii per la revisione.",
+    "noDescription": "Nessuna descrizione.",
+    "versionsInFamily": "{{count}} versioni",
+    "created": "Creata",
+    "updated": "Aggiornata",
+    "noTags": "Nessun tag",
+    "linkedConcepts": "Concetti collegati",
+    "linkFailed": "Impossibile aggiornare il collegamento al concetto",
+    "fromAccessGrant": "Registrata da una Concessione di accesso approvata",
+    "offerFor": "Condizioni d'uso (Offerta) per il prodotto dati",
+    "subjectMissing": "(il prodotto non esiste più)",
+    "shacl": {
+      "check": "Valida con SHACL",
+      "conforms": "Conforme alle forme SHACL ODRL di Ontos.",
+      "findings": "{{count}} rilievo/i SHACL",
+      "failed": "Validazione SHACL non riuscita"
+    }
+  },
+  "releases": {
+    "hint": "Un rilascio compila tutte le policy attive per una destinazione in autorizzazioni concrete, le confronta con il Registro delle autorizzazioni e distribuisce la modifica tramite le modalità di consegna dopo la revisione.",
+    "compile": "Compila rilascio",
+    "createFailed": "Impossibile compilare un rilascio",
+    "changes": "Modifiche",
+    "delivery": "Consegna",
+    "created": "Creato",
+    "errorCount": "{{count}} errori",
+    "kind": {
+      "policy": "Rilascio di policy",
+      "revocation": "Revoca",
+      "agreement": "Accordo"
+    },
+    "status": {
+      "draft": "Bozza",
+      "under_review": "In revisione",
+      "approved": "Approvato",
+      "delivered": "Consegnato",
+      "applied": "Applicato",
+      "failed": "Non riuscito",
+      "superseded": "Sostituito",
+      "discarded": "Scartato"
+    },
+    "transition": {
+      "under_review": "Invia per revisione",
+      "approved": "Approva",
+      "draft": "Riporta in bozza",
+      "discarded": "Scarta"
+    },
+    "modes": {
+      "direct": "Diretta",
+      "indirect": "Indiretta (Git)",
+      "manual": "Manuale"
+    },
+    "modeHint": {
+      "direct": "Applica subito GRANT / REVOKE tramite l'SDK di Databricks; il registro si aggiorna per ogni elemento applicato.",
+      "indirect": "Scrive il rilascio come YAML di Ontos nel repository Git affinché il tuo CI lo applichi.",
+      "manual": "Notifica gli amministratori con un runbook SQL da eseguire a mano."
+    },
+    "severity": {
+      "error": "Errore",
+      "warning": "Avviso",
+      "info": "Info"
+    },
+    "gate": {
+      "workflow": "Workflow",
+      "abac": "ABAC",
+      "unsupported": "Non supportato"
+    },
+    "notFound": "Rilascio non trovato.",
+    "actionFailed": "Azione non riuscita",
+    "recompile": "Ricompila",
+    "recompiled": "Rilascio ricompilato",
+    "deliver": "Consegna",
+    "deliverTitle": "Consegna rilascio",
+    "deliverDescription": "Scegli le modalità di consegna da usare. Sono disponibili solo le modalità abilitate in Impostazioni → Consegna.",
+    "noModes": "Nessuna modalità di consegna è abilitata. Abilitane una in Impostazioni → Consegna.",
+    "delivered": "Rilascio consegnato",
+    "confirmApplied": "Conferma applicazione",
+    "confirmDescription": "Conferma che il rilascio è stato applicato sulla destinazione (ad es. la modifica Git è stata unita ed eseguita, oppure il runbook SQL è stato eseguito). Il Registro delle autorizzazioni viene aggiornato di conseguenza.",
+    "appliedDone": "Rilascio contrassegnato come applicato",
+    "statusChanged": "Stato aggiornato",
+    "statusDialog": "Cambia lo stato di {{name}}.",
+    "awaitingConfirmation": "Consegnato tramite modalità Indiretta / Manuale. Conferma una volta applicata la modifica sulla destinazione — fino ad allora il Registro delle autorizzazioni resta invariato.",
+    "liveDiff": "Verifica stato attuale",
+    "liveDiffFailed": "Impossibile leggere le autorizzazioni attuali",
+    "liveState": "Stato attuale",
+    "inSync": "Sincronizzato",
+    "drift": "Scostamento",
+    "liveHint": "{{count}} oggetti protetti verificati alle {{at}} (solo report).",
+    "liveMissing": "Desiderata ma non concessa sulla piattaforma",
+    "liveStale": "Concessa da Ontos ma non più desiderata",
+    "liveUnmanaged": "Concessa al di fuori di Ontos (non toccata)",
+    "description": "Stato desiderato compilato di tutte le policy di accesso attive per questa destinazione.",
+    "target": "Destinazione",
+    "changeSummary": "+{{add}} / −{{remove}} / ~{{update}}",
+    "desiredGrants": "Autorizzazioni desiderate",
+    "compiledAt": "Compilato",
+    "createdBy": "Compilato da",
+    "submittedBy": "Inviato da",
+    "approvedBy": "Approvato da",
+    "deliveredVia": "Consegnato tramite",
+    "applied": "Applicato",
+    "sourcePolicies": "Policy di origine",
+    "issues": "Problemi di compilazione",
+    "errorsBlock": "Gli errori bloccano la revisione — correggi le policy e ricompila.",
+    "changesHint": "Confronto con il Registro delle autorizzazioni; {{unchanged}} autorizzazioni invariate. Le autorizzazioni non applicate da Ontos non vengono mai revocate.",
+    "toGrant": "Da concedere",
+    "toRevoke": "Da revocare",
+    "expiryUpdates": "Aggiornamenti di scadenza",
+    "sql": "Runbook SQL",
+    "copySql": "Copia SQL",
+    "sqlCopied": "SQL copiato",
+    "none": "Nessuno",
+    "gated": "Non compilate in autorizzazioni",
+    "gatedHint": "Questi permessi richiedono un workflow (doveri, scopo) o un'applicazione basata su attributi e non vengono mai concessi incondizionatamente.",
+    "deliveryHistory": "Cronologia consegne",
+    "itemsFailed": "{{count}} elementi non riusciti",
+    "untrack": "Non più tracciata",
+    "untrackHint": "Queste autorizzazioni esistevano già sulla piattaforma prima che Ontos le applicasse. Ontos smette di tracciarle e non le revoca.",
+    "abacKind": {
+      "column_mask": "Maschera di colonna",
+      "row_filter": "Filtro di riga"
+    },
+    "deliverBlockedSod": "Separazione dei compiti: hai compilato o inviato questo rilascio, quindi deve consegnarlo un altro utente con accesso in scrittura.",
+    "confirmBlockedSod": "Separazione dei compiti: hai approvato o inviato questo rilascio, quindi un altro utente con accesso in scrittura deve confermarne l'applicazione.",
+    "partial": "Verificato in parte"
+  },
+  "ledger": {
+    "hint": "Autorizzazioni applicate da Ontos tramite rilasci e tracciate — base per la revoca a tempo (GDPR). Le autorizzazioni create al di fuori di Ontos non vengono elencate.",
+    "principal": "Principale",
+    "securable": "Oggetto protetto",
+    "privilege": "Privilegio",
+    "expires": "Scade",
+    "expired": "scaduta",
+    "sources": "Da policy",
+    "release": "Rilascio",
+    "viewRelease": "Visualizza rilascio",
+    "implied": "implicito",
+    "impliedTitle": "Privilegio padre (USE CATALOG / USE SCHEMA) richiesto per raggiungere l'oggetto concesso",
+    "statusActive": "Attiva",
+    "statusRevoked": "Revocata",
+    "revokeExpired": "Revoca scadute ({{count}})",
+    "revokeFailed": "Impossibile revocare le autorizzazioni scadute",
+    "revokeDone": "Rilascio di revoca per {{count}} autorizzazioni: {{status}}",
+    "nothingExpired": "Nessuna autorizzazione scaduta",
+    "statusReleased": "Non più tracciata",
+    "preexisting": "preesistente",
+    "preexistingTitle": "Già presente sulla piattaforma quando Ontos l'ha applicata — Ontos non la revoca mai"
+  },
+  "duties": {
+    "title": "Doveri",
+    "openHint": "{{count}} aperti — l'accesso viene concesso quando tutti i doveri sono adempiuti.",
+    "allDone": "Tutti i doveri sono adempiuti.",
+    "fulfilledBy": "Adempiuto da {{who}} il {{at}}",
+    "byGrantee": "Da accettare da parte del beneficiario",
+    "byAdmin": "Da adempiere da un amministratore delle Policy di accesso",
+    "accept": "Accetta i termini",
+    "markFulfilled": "Segna come adempiuto",
+    "open": "Aperto",
+    "note": "Nota (facoltativa)",
+    "failed": "Impossibile adempiere il dovere",
+    "done": "{{duty}} adempiuto",
+    "partyAccepted": "{{party}}: accettato",
+    "partyWaiting": "{{party}}: non ancora accettato",
+    "partyCannot": "{{party}}: un gruppo non può accettare — solo un utente specifico"
+  },
+  "terms": {
+    "title": "Condizioni d'uso",
+    "myRequests": "Le mie richieste",
+    "notFound": "Accordo non trovato, oppure non ne sei parte.",
+    "grants": "Il tuo accesso",
+    "prohibitions": "Non consentito",
+    "obligations": "Obblighi",
+    "summary": "Accesso {{level}} a {{product}}",
+    "summaryUntil": "Accesso {{level}} a {{product}} fino al {{until}}",
+    "summaryEnded": "L'accesso {{level}} a {{product}} è terminato",
+    "summaryRevoked": "L'accesso {{level}} a {{product}} è stato revocato",
+    "levels": {
+      "READ": "Lettura",
+      "WRITE": "Lettura e scrittura",
+      "MANAGE": "Gestione"
+    },
+    "technicalDetails": "Dettagli tecnici",
+    "grantReference": "Autorizzazione di accesso"
+  },
+  "targets": {
+    "target": "Destinazione",
+    "hint": "Le destinazioni determinano dove vengono compilati i rilasci. Finché non è attiva nessuna destinazione Unity Catalog, la destinazione integrata 'uc' copre tutto Unity Catalog. Due destinazioni attive dello stesso sistema non possono sovrapporsi.",
+    "key": "Chiave",
+    "keyHint": "Identificatore stabile usato da rilasci e Registro delle autorizzazioni (es. uc, uc-prod). Fisso una volta che la destinazione ha più di una versione.",
+    "system": "Sistema",
+    "scope": "Ambito",
+    "scopeAll": "Tutto",
+    "scopeHint": "Prefissi di oggetti protetti gestiti da questa destinazione, uno per riga (catalogo o catalogo.schema). Vuoto = tutto nel sistema. Restringere l'ambito interrompe il tracciamento delle autorizzazioni al di fuori di esso; non vengono mai revocate.",
+    "deliveryModes": "Modalità di consegna consentite",
+    "deliveryModesHint": "Nessuna selezionata = qualsiasi modalità abilitata in Impostazioni.",
+    "allModes": "Qualsiasi modalità abilitata",
+    "schedule": "Pianificazione della riconciliazione degli scostamenti",
+    "scheduleHint": "Espressione cron (Quartz o a 5 campi). Gli scostamenti vengono segnalati, mai corretti automaticamente.",
+    "driftReportOnly": "Politica sugli scostamenti: solo report",
+    "tracked": "Autorizzazioni tracciate",
+    "definition": "Destinazione",
+    "semantics": "I rilasci per questa destinazione compilano solo gli oggetti protetti nel suo ambito e vengono distribuiti tramite le sue modalità di consegna consentite."
+  },
+  "drift": {
+    "title": "Scostamenti",
+    "hint": "Solo report: il Registro delle autorizzazioni confrontato con le autorizzazioni attuali. Non viene concesso né revocato nulla. Il job orario verifica ogni destinazione quando è dovuta la sua pianificazione di riconciliazione.",
+    "unreadable": "Le autorizzazioni attuali non possono ancora essere lette da questa piattaforma — nessuna verifica degli scostamenti.",
+    "run": "Verifica ora",
+    "none": "Nessun report sugli scostamenti ancora.",
+    "failed": "Verifica degli scostamenti non riuscita",
+    "status": {
+      "in_sync": "Sincronizzato",
+      "drift": "Scostamento",
+      "error": "Non leggibile",
+      "partial": "Verificato parzialmente"
+    },
+    "counts": "{{missing}} mancanti · {{unmanaged}} non gestite · {{tracked}} tracciate",
+    "missing": "Tracciata da Ontos, non presente sulla piattaforma",
+    "unmanaged": "Presente sulla piattaforma, non tracciata da Ontos",
+    "truncated": "Sono stati verificati solo i primi oggetti protetti.",
+    "history": "Precedenti"
+  },
+  "issues": {
+    "abac_outside_scope": "{{rule}}: la restrizione su {{securables}} supera l'ambito di questa destinazione ({{scope}})",
+    "abac_unsupported_platform": "{{rule}}: le destinazioni Snowflake non possono ancora applicare questa restrizione ({{kind}})",
+    "abac_unsupported_target": "{{rule}}: le policy ABAC si applicano alle tabelle, non a un oggetto di tipo {{kind}} ({{name}})",
+    "access_policy_error": "Impossibile completare la richiesta",
+    "assignee_inexact": "{{rule}}: {{reason}} — vengono concesse solo le autorizzazioni ai principali risolvibili",
+    "assignee_missing": "{{rule}}: nessun assegnatario, quindi non viene concesso nulla — indica la parte o scrivi '{{everyone}}'",
+    "audience_empty": "Un destinatario richiede membri o un raffinamento (un destinatario vuoto significa tutti)",
+    "broad_grant": "{{rule}}: 'use' viene compilato in ALL PRIVILEGES",
+    "builtin_orphaned": "Le autorizzazioni tracciate dalla destinazione integrata '{{key}}' resterebbero orfane — usa la chiave '{{key}}' per la prima destinazione Unity Catalog che deve adottarle",
+    "collection_empty": "Una collezione di asset richiede membri o un raffinamento",
+    "column_mask": "{{rule}} viene applicata come maschera di colonna",
+    "column_mask_now": "{{rule}} viene applicata come maschera di colonna (applicata subito — una maschera non può attendere il suo inizio alle {{at}})",
+    "confirm_status": "Solo i rilasci consegnati possono essere confermati come applicati",
+    "conflict_invalid_voids": "conflict=invalid annulla l'intera policy se un permesso e un divieto sono in conflitto",
+    "connection_user_name_case": "user_name_case deve essere uno tra: {{allowed}}",
+    "connection_user_names": "user_names deve associare ogni principale al NAME dell'utente Snowflake (testo)",
+    "connection_views": "views deve essere un elenco di nomi di oggetti",
+    "constraint_no_left_operand": "Al vincolo manca leftOperand",
+    "constraint_no_operator": "Al vincolo manca operator",
+    "constraint_not_object": "Il vincolo deve essere un oggetto",
+    "constraint_right_operand": "Il vincolo richiede esattamente uno tra rightOperand / rightOperandReference",
+    "cron_unsupported": "'{{expr}}' non è un'espressione cron supportata ({{reason}})",
+    "delete_status": "Solo le versioni in bozza o ritirate possono essere eliminate (questa è {{status}}).",
+    "deliver_status": "Solo i rilasci approvati, consegnati o non riusciti possono essere consegnati; questo è {{status}}",
+    "delivery_failed": "Impossibile consegnare il rilascio: controlla la destinazione e le modalità di consegna",
+    "delivery_not_configured": "Il servizio di consegna non è configurato",
+    "denied_by_prohibition": "{{principal}} {{action}} {{securable}} rimosso da {{rule}}",
+    "direct_unsupported": "Le destinazioni {{system}} non possono essere consegnate direttamente — usa Indiretta o Manuale",
+    "drift_not_found": "Report sugli scostamenti non trovato",
+    "drift_policy_unsupported": "La politica sugli scostamenti '{{policy}}' non è supportata (solo report)",
+    "duty_admin_only": "Solo un amministratore delle Policy di accesso diverso dall'assegnatario dell'Accordo può adempiere '{{action}}'",
+    "duty_assignee_only": "Solo l'assegnatario dell'Accordo può adempiere '{{action}}'",
+    "duty_fulfilled": "'{{action}}' è già adempiuto",
+    "duty_grant_ended": "L'accesso è terminato, quindi i suoi obblighi non possono più essere adempiuti",
+    "duty_not_agreement": "I doveri vengono adempiuti sugli Accordi (l'intesa di una parte concreta)",
+    "duty_not_on_permission": "Solo i permessi possono prevedere doveri (usa 'remedy' sui divieti)",
+    "party_duty_needs_user": "Solo un utente può adempiere '{{action}}', ma il permesso è assegnato a {{assignee}}: assegnalo a un utente o rimuovi il dovere",
+    "expired": "{{rule}} è scaduta alle {{at}} — non concessa",
+    "expires_at_prohibition": "{{principal}} {{action}} {{securable}} scade alle {{at}}, quando {{rule}} entra in vigore",
+    "expiring_outside_scope": "{{count}} autorizzazioni a tempo sono al di fuori dell'ambito della destinazione; restano tracciate qui finché non scadono e vengono revocate",
+    "foreign_target": "{{rule}}: {{target}} non è un oggetto protetto di Unity Catalog né di Snowflake — saltato",
+    "inheritance": "Ereditarietà: {{detail}}",
+    "ledger_changed": "Le policy o il registro delle concessioni sono cambiati da quando questa release è stata approvata, e ora distribuirebbe modifiche non approvate — riportala in bozza e ricompilala",
+    "live_grants_unreadable": "Le autorizzazioni attuali non possono ancora essere lette da {{system}}",
+    "logical_empty": "Il vincolo logico '{{operator}}' richiede almeno un operando",
+    "mask_overridden": "{{rule}}: il permesso della policy stessa prevale sulla maschera (conflict=perm)",
+    "modes_not_allowed": "Modalità di consegna non consentite per questa destinazione: {{modes}}",
+    "modes_not_enabled": "Modalità di consegna non abilitate in Impostazioni: {{modes}}",
+    "no_delivery_mode": "Nessuna modalità di consegna è abilitata in Impostazioni → Consegna",
+    "no_principals": "{{rule}}: l'assegnatario non corrisponde a nessuno",
+    "no_rules": "Una policy richiede almeno un permesso, un divieto o un obbligo",
+    "no_target": "Nessuna destinazione attiva compila {{refs}} — configura una destinazione di accesso per quella piattaforma",
+    "no_target_more": "Nessuna destinazione attiva compila {{refs}} e altri {{more}}: configura una destinazione di accesso per quella piattaforma",
+    "not_a_duty": "'{{action}}' non è un dovere di questo Accordo",
+    "not_editable": "Non è possibile modificare un elemento {{kind}} in stato {{status}} — crea invece una nuova versione.",
+    "not_found": "{{kind}} non trovato",
+    "not_ready_to_activate": "Non pronto per l'attivazione: {{problems}}",
+    "not_yet_active": "{{rule}} inizia alle {{at}} — non ancora concessa",
+    "offer_term": "{{rule}} vincola i consumatori tramite i loro Accordi",
+    "operand_subject_mismatch": "leftOperand '{{operand}}' descrive un elemento di tipo {{describes}}, non {{expected}}",
+    "outside_scope": "{{count}} autorizzazioni sono al di fuori dell'ambito di questa destinazione ({{scope}}) e vengono consegnate con la destinazione che le copre",
+    "parent_not_found": "Policy padre {{parent}} non trovata",
+    "inherit_cycle": "Ereditarietà circolare: {{cycle}}",
+    "policy_conflict_invalid": "{{policy}}: permesso e divieto in conflitto con la strategia 'invalid' — la policy è nulla: i suoi permessi vengono scartati",
+    "policy_void": "{{policy}} è nulla: il suo permesso {{principal}} {{action}} {{securable}} è in conflitto con il suo divieto {{rule}} secondo la strategia 'invalid' — i suoi permessi vengono scartati, i suoi divieti restano applicati",
+    "prohibition_inactive": "{{rule}} è terminata alle {{at}}",
+    "prohibition_inexact": "{{rule}}: {{reason}}; un divieto o una maschera di colonna deve indicare principali e oggetti protetti esatti",
+    "prohibition_inexact_assignee": "{{rule}}: assegnatario — {{reason}}; un divieto deve essere esatto per essere applicato",
+    "prohibition_no_assignee": "{{rule}}: un divieto richiede un assegnatario — indica la parte o scrivi '{{everyone}}' per negarlo a tutte le parti",
+    "prohibition_inexact_target": "{{rule}}: oggetto — {{reason}}; un divieto deve essere esatto per essere applicato",
+    "prohibition_scheduled": "{{rule}} entra in vigore alle {{at}} — le autorizzazioni sovrapposte scadono in quel momento",
+    "prohibition_unconditional": "{{rule}}: i suoi vincoli non possono essere applicati staticamente — applicata senza condizioni",
+    "prohibition_unenforceable": "{{rule}} si sovrappone solo in parte all'autorizzazione {{grant}} ({{principal}} {{action}} su {{securable}}; sovrapposizione: {{overlap}}), e {{prohibited}} può appartenere a quel pubblico. La piattaforma non ha DENY, quindi il divieto non può essere applicato alla sovrapposizione. Per risolvere: (1) rendere disgiunti i pubblici: togliere {{prohibited}} dal pubblico dell'autorizzazione o dai gruppi che lo contengono; (2) restringere il divieto ai principal che l'autorizzazione non raggiunge; (3) se {{prohibited}} deve mantenere l'accesso, eliminare il divieto.",
+    "provision_compile_error": "Questo provisioning non può essere distribuito: le sue policy ora compilano con errori. Scartalo e crea un nuovo rilascio",
+    "provision_out_of_date": "Questo provisioning non è aggiornato: un permesso che contiene è cambiato dalla preparazione (un divieto, una dateTime scaduta o una nuova scadenza). Scartalo e crea un nuovo rilascio",
+    "recompile_draft_only": "Solo i rilasci di policy in bozza possono essere ricompilati",
+    "shacl_validation_failed": "La policy non ha potuto essere validata con le forme SHACL",
+    "ref_not_active": "{{ref}} non ha una versione attiva",
+    "refined_collection_uid": "Una collezione raffinata deve usare 'source', non 'uid' (ODRL §2.5.5/§2.5.6)",
+    "release_empty": "Il rilascio non ha modifiche da consegnare",
+    "release_has_errors": "Il rilascio ha errori di compilazione — correggi le policy e ricompila",
+    "release_not_found": "Rilascio non trovato",
+    "release_number": "Impossibile assegnare un numero di rilascio — riprova",
+    "release_separation_of_duties": "Separazione dei compiti: l'autore, chi l'ha inviato o chi l'ha ricompilato per ultimo non può approvare questo rilascio",
+    "release_transition": "Impossibile spostare un rilascio da {{from}} a {{to}}",
+    "remedy_not_on_prohibition": "Solo i divieti possono prevedere rimedi",
+    "rule_no_action": "Alla regola manca un'azione",
+    "rule_no_assignee": "Un Accordo richiede un assegnatario su ogni regola",
+    "rule_no_assigner": "Un elemento {{type}} richiede un assegnante su ogni regola",
+    "rule_no_target": "Un elemento {{kind}} richiede un asset oggetto",
+    "scope_entry_invalid": "La voce di ambito '{{entry}}' non è un nome di oggetto protetto {{system}}",
+    "scope_overlap": "L'ambito si sovrappone a destinazioni {{system}} attive o deprecate: {{targets}} — ritirale prima",
+    "separation_of_duties": "Una versione non può essere approvata o attivata dal suo autore o da chi l'ha inviata — chiedi a un altro steward.",
+    "snowflake_future_precedence": "{{count}} autorizzazioni future a livello di database ripetute su schemi con proprie autorizzazioni future (Snowflake applica lì solo quelle a livello di schema)",
+    "snowflake_objects_as_tables": "Gli oggetti Snowflake vengono concessi come tabelle; elenca le viste nella connessione della destinazione ('views') affinché vengano concesse ON VIEW",
+    "still_referenced": "Ancora referenziato da {{count}} versioni di policy: {{names}}",
+    "subject_forbidden": "Solo i proprietari del prodotto (team proprietario / progetto) o un amministratore possono definirne i termini d'uso",
+    "subject_incomplete": "Il soggetto di una policy richiede un tipo ({{types}}) e un id",
+    "subject_not_found": "Prodotto dati '{{id}}' non trovato",
+    "subject_offer_only": "Solo un'Offerta può definire i termini per un'entità",
+    "target_key_invalid": "La chiave deve avere da 2 a 40 caratteri tra lettere minuscole, cifre, '-' o '_', e iniziare con una lettera",
+    "target_key_locked": "La chiave di una destinazione con più versioni non può cambiare",
+    "target_key_taken": "Un'altra destinazione (attiva o deprecata) usa già la chiave '{{key}}'",
+    "target_tracks_grants": "La destinazione '{{key}}' traccia ancora {{count}} autorizzazioni — revocale o rimuovile dal tracciamento prima",
+    "transition_not_allowed": "Impossibile passare da {{from}} a {{to}} (consentiti: {{allowed}}).",
+    "unknown_action": "Azione '{{action}}' sconosciuta (non presente nel profilo Ontos)",
+    "unknown_collection_source": "Origine della collezione '{{ref}}' sconosciuta",
+    "unknown_conflict": "Strategia di conflitto '{{conflict}}' sconosciuta",
+    "unknown_delivery_mode": "Modalità di consegna '{{mode}}' sconosciuta",
+    "unknown_delivery_modes": "Modalità di consegna sconosciute: {{modes}}",
+    "unknown_kind": "Tipo '{{kind}}' sconosciuto",
+    "unknown_left_operand": "leftOperand '{{operand}}' sconosciuto (non presente nel profilo Ontos)",
+    "unknown_operator": "Operatore '{{operator}}' sconosciuto",
+    "unknown_profile": "Profilo ODRL '{{profile}}' non riconosciuto — la policy non può essere elaborata (ODRL §3.2)",
+    "unknown_reference": "Riferimento '{{ref}}' sconosciuto",
+    "unknown_system": "Sistema '{{system}}' sconosciuto (disponibili: {{available}})",
+    "unknown_target": "Destinazione '{{key}}' sconosciuta. Disponibili: {{available}}",
+    "unsupported_policy_type": "Tipo di policy '{{type}}' non supportato",
+    "untracked_outside_scope": "{{count}} autorizzazioni tracciate sono al di fuori dell'ambito della destinazione e non verranno più tracciate (restano sulla piattaforma)",
+    "used_by_active": "Ancora usato da policy attive (deprecale o reindirizzale prima): {{names}}",
+    "version_exists": "La versione {{version}} esiste già in questa famiglia",
+    "parent_not_active": "La policy padre {{parent}} non ha una versione attiva — attivala prima o smetti di ereditarne",
+    "connection_user_names_collide": "user_names contiene principal che differiscono solo per maiuscole, o due principal sullo stesso NAME Snowflake — assegna a ogni principal il suo NAME",
+    "release_deliver_separation_of_duties": "Separazione dei compiti: l'autore, chi l'ha inviata o chi l'ha ricompilata per ultimo non può consegnare questo rilascio",
+    "release_confirm_separation_of_duties": "Separazione dei compiti: chi ha approvato o inviato questo rilascio non può confermarne l'applicazione",
+    "release_changed": "Questa release è cambiata dopo l'approvazione — riportala in bozza, ricompilala e falla rivedere",
+    "release_not_approved": "Per questa release non risulta cosa sia stato approvato — riportala in bozza, ricompilala e falla rivedere",
+    "agreement_not_active": "Questa release fornisce un Accordo non più attivo ({{names}}) — scartala",
+    "agreement_not_recorded": "Questa release fornisce un Accordo, ma non registra alcun Accordo di origine — scartala",
+    "attribute_source_failed": "Una fonte di attributi dei principal non è riuscita ({{sources}}) — la release è bloccata finché i principal noti non possono essere letti",
+    "manage_grant": "{{rule}}: 'ontos:manage' viene compilato in MANAGE — il beneficiario può concedere e revocare privilegi su di esso",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} non può essere associato con esattezza — indica il catalogo, lo schema o l'oggetto",
+    "adds_withheld": "I target {{system}} sono sperimentali e disattivati: {{count}} nuova/e concessione/i trattenuta/e, non inviate: {{names}}",
+    "connection_user_names_padded": "I valori di user_names non devono iniziare o finire con uno spazio: {{principals}}",
+    "permission_no_assignee": "Un permesso richiede un assegnatario (usa '{{everyone}}' per concederlo a tutte le parti)",
+    "prohibition_empty_target": "{{rule}}: il target non ha membri — il divieto non nega nulla finché non ne ha",
+    "prohibition_missing_operand": "{{rule}}: manca {{attributes}} per {{principals}} — negato, perché un divieto non può essere deciso senza",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} non indica alcun oggetto Unity Catalog — la maschera di colonna non si applicherebbe a nulla",
+    "prohibition_wildcard_target": "I target di un divieto non possono usare caratteri jolly — indica l'oggetto o una raccolta di asset",
+    "release_out_of_date": "Il rilascio della policy è obsoleto: le concessioni previste sono cambiate dopo la compilazione. Ricompilalo",
+    "release_compile_errors": "Il rilascio della policy non può essere inviato: le policy ora compilano con errori ({{codes}}). Correggile e ricompilale",
+    "release_stale_sources": "Le policy di origine non sono più attive ({{sources}}) — crea un nuovo rilascio invece di usare questo",
+    "release_superseded": "Il rilascio #{{sequence}} è stato applicato dopo questo — questo rilascio è obsoleto e riporterebbe indietro il Grant Ledger. Scartalo e creane uno nuovo",
+    "securable_missing": "{{kind}} {{name}} non esiste in Unity Catalog",
+    "securable_unverified": "Impossibile verificare che {{kind}} {{name}} esista ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' richiede almeno un valore",
+    "subject_not_offer": "Solo un'Offerta può definire i termini per un'entità",
+    "system_disabled": "I target {{system}} sono sperimentali e disattivati: un amministratore deve abilitarli per usarli",
+    "target_disabled": "I target {{system}} sono sperimentali e disattivati; non compilati: {{refs}}",
+    "user_name_collision": "Più principal risultano nell'utente Snowflake {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — i caratteri jolly non sono supportati; indica ogni oggetto",
+    "malformed_assignee": "{{rule}}: '{{principal}}' non indica alcun principal — indica l'utente o il gruppo",
+    "malformed_target": "{{rule}}: '{{target}}' non indica alcun oggetto protetto — indica ogni parte per intero",
+    "connection_key_refused": "I target {{system}} non accettano l'impostazione di connessione {{keys}} (consentite: {{allowed}}; i segreti vanno nella configurazione dell'app)",
+    "target_switch_tracked": "Il target '{{key}}' ha ancora grant tracciati su {{system}}: una nuova versione non può cambiare sistema o chiave finché sono tracciati (revocali prima)",
+    "blank_name_ref": "{{kind}} '{{ref}}' non indica nulla — indica ogni parte per intero"
+  },
+  "profile": {
+    "actions": {
+      "use": {
+        "label": "Usare",
+        "description": "Qualsiasi utilizzo dell'asset (azione ODRL di primo livello)."
+      },
+      "transfer": {
+        "label": "Trasferire",
+        "description": "Trasferimento della proprietà (azione ODRL di primo livello)."
+      },
+      "read": {
+        "label": "Leggere",
+        "description": "Leggere/interrogare i dati (UC SELECT, READ VOLUME, EXECUTE)."
+      },
+      "modify": {
+        "label": "Modificare",
+        "description": "Cambiare i dati (UC MODIFY, WRITE VOLUME)."
+      },
+      "ontos_browse": {
+        "label": "Sfogliare",
+        "description": "Vedere i metadati senza leggere i dati (UC BROWSE)."
+      },
+      "ontos_create": {
+        "label": "Creare",
+        "description": "Creare oggetti figli (UC CREATE TABLE/VIEW/FUNCTION/VOLUME)."
+      },
+      "ontos_manage": {
+        "label": "Gestire",
+        "description": "Gestire autorizzazioni e proprietà (UC MANAGE)."
+      },
+      "distribute": {
+        "label": "Distribuire",
+        "description": "Condividere i dati con terze parti."
+      },
+      "derive": {
+        "label": "Derivare",
+        "description": "Creare dati derivati dall'asset."
+      },
+      "aggregate": {
+        "label": "Aggregare",
+        "description": "Usare i dati solo in forma aggregata."
+      },
+      "ontos_acknowledgeTerms": {
+        "label": "Accettare i termini",
+        "description": "Accettare i termini d'uso dell'asset (workflow)."
+      },
+      "ontos_obtainApproval": {
+        "label": "Ottenere l'approvazione",
+        "description": "Ottenere un'approvazione o una decisione di un'autorità (workflow)."
+      },
+      "ontos_recertify": {
+        "label": "Ricertificare l'accesso",
+        "description": "Riconfermare periodicamente la necessità di accesso (workflow)."
+      },
+      "delete": {
+        "label": "Eliminare",
+        "description": "Rimuovere definitivamente tutte le copie dell'asset."
+      },
+      "anonymize": {
+        "label": "Anonimizzare",
+        "description": "Anonimizzare tutto o parte dell'asset."
+      },
+      "inform": {
+        "label": "Informare",
+        "description": "Informare una parte sull'utilizzo (notifica)."
+      },
+      "attribute": {
+        "label": "Attribuire",
+        "description": "Attribuire l'uso dell'asset al suo proprietario (obbligo di attribuzione ODRL)."
+      }
+    },
+    "operands": {
+      "dateTime": {
+        "label": "Data/ora",
+        "description": "Momento di utilizzo; viene compilato in scadenza/attivazione dell'autorizzazione."
+      },
+      "elapsedTime": {
+        "label": "Tempo trascorso",
+        "description": "Durata dell'accesso; viene compilato in un'autorizzazione a tempo."
+      },
+      "purpose": {
+        "label": "Finalità",
+        "description": "Finalità dichiarata dell'utilizzo; attestata tramite workflow, non applicata tecnicamente."
+      },
+      "recipient": {
+        "label": "Destinatario",
+        "description": "Parte che riceve il risultato dell'utilizzo."
+      },
+      "spatial": {
+        "label": "Regione",
+        "description": "Regione geografica di utilizzo; viene compilata in un filtro di riga dove supportato."
+      },
+      "ontos_classification": {
+        "label": "Classificazione",
+        "description": "Classificazione dei dati dell'asset; viene compilata in ABAC basato su tag dove supportato."
+      },
+      "ontos_tag": {
+        "label": "Tag",
+        "description": "Tag dell'asset (namespace/key[=value]); viene compilato in ABAC basato su tag dove supportato."
+      },
+      "ontos_domain": {
+        "label": "Dominio",
+        "description": "Dominio Ontos dell'asset; materializzato in autorizzazioni concrete."
+      },
+      "ontos_dataProduct": {
+        "label": "Prodotto dati",
+        "description": "Prodotto dati a cui appartiene l'asset; materializzato in autorizzazioni concrete."
+      },
+      "ontos_columnTag": {
+        "label": "Tag di colonna",
+        "description": "Tag a livello di colonna; viene compilato in una maschera di colonna dove supportato."
+      },
+      "ontos_rowCondition": {
+        "label": "Condizione di riga",
+        "description": "Predicato a livello di riga; viene compilato in un filtro di riga dove supportato."
+      },
+      "ontos_businessRole": {
+        "label": "Ruolo aziendale",
+        "description": "Ruolo aziendale Ontos del principale (raffinamento del destinatario)."
+      },
+      "ontos_group": {
+        "label": "Gruppo",
+        "description": "Appartenenza del principale a un gruppo del provider di identità."
+      },
+      "ontos_principalAttribute": {
+        "label": "Attributo del principale",
+        "description": "Attributo di directory del principale (segnaposto: future fonti IdP/Lakebase)."
+      },
+      "ontos_remark": {
+        "label": "Nota",
+        "description": "Condizione in testo libero mostrata ai consumatori; non applicata."
+      }
+    },
+    "operators": {
+      "eq": "uguale a",
+      "neq": "diverso da",
+      "gt": "maggiore di",
+      "gteq": "maggiore o uguale a",
+      "lt": "minore di",
+      "lteq": "minore o uguale a",
+      "isA": "è un",
+      "hasPart": "ha come parte",
+      "isPartOf": "è parte di",
+      "isAllOf": "è tutti tra",
+      "isAnyOf": "è uno qualsiasi tra",
+      "isNoneOf": "non è nessuno tra"
+    }
+  },
+  "shacl": {
+    "thePolicy": "la policy",
+    "constraint": {
+      "MinCountConstraintComponent": "{{path}} è mancante",
+      "MaxCountConstraintComponent": "{{path}} ha troppi valori",
+      "InConstraintComponent": "{{path}} ha un valore al di fuori dell'elenco consentito",
+      "HasValueConstraintComponent": "{{path}} non ha il valore richiesto",
+      "NodeKindConstraintComponent": "{{path}} ha un tipo di valore errato (era atteso un IRI)",
+      "NodeConstraintComponent": "{{path}} non corrisponde alla propria forma",
+      "OrConstraintComponent": "{{path}} non corrisponde a nessuna delle forme consentite",
+      "XoneConstraintComponent": "{{path}} deve corrispondere esattamente a una delle forme consentite",
+      "NotConstraintComponent": "{{path}} corrisponde a una forma vietata"
+    }
+  },
+  "kinds": {
+    "policy": "Policy di accesso",
+    "audience": "Destinatario",
+    "asset_collection": "Collezione di asset",
+    "target": "Destinazione"
+  },
+  "abacKinds": {
+    "row_filter": "Filtro di riga",
+    "column_mask": "Maschera di colonna"
+  }
+}

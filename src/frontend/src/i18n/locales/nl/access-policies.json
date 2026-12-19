@@ -1,0 +1,805 @@
+{
+  "title": "Toegangsbeleid",
+  "subtitle": "Bepaal wie wat mag doen met welke data via W3C ODRL-beleid. Doelgroepen beschrijven wie, asset-collecties beschrijven wat; actief beleid wordt deterministisch geëvalueerd en gecompileerd tot beoordeelde releases voor gekoppelde platforms.",
+  "tabs": {
+    "policies": "Beleid",
+    "audiences": "Doelgroepen",
+    "assetCollections": "Asset-collecties",
+    "check": "Toegang controleren",
+    "releases": "Releases",
+    "ledger": "Grant-register",
+    "targets": "Doelen"
+  },
+  "status": {
+    "draft": "Concept",
+    "under_review": "In beoordeling",
+    "approved": "Goedgekeurd",
+    "active": "Actief",
+    "needs_review": "Beoordeling nodig",
+    "deprecated": "Verouderd",
+    "retired": "Buiten gebruik"
+  },
+  "transitions": {
+    "draft": "Terug naar concept",
+    "under_review": "Beoordeling aanvragen",
+    "approved": "Goedkeuren",
+    "active": "Activeren",
+    "needs_review": "Markeren voor beoordeling",
+    "deprecated": "Als verouderd markeren",
+    "retired": "Buiten gebruik stellen"
+  },
+  "policyTypes": {
+    "Set": "Verzameling",
+    "Offer": "Aanbod",
+    "Agreement": "Overeenkomst"
+  },
+  "conflicts": {
+    "prohibit": "Verboden winnen (prohibit)",
+    "perm": "Machtigingen winnen (perm)",
+    "invalid": "Conflict maakt het beleid ongeldig (invalid)"
+  },
+  "ruleKinds": {
+    "permission": "Machtiging",
+    "prohibition": "Verbod",
+    "obligation": "Verplichting"
+  },
+  "enforcement": {
+    "platform": "Door platform afgedwongen",
+    "workflow": "Workflow",
+    "advisory": "Adviserend"
+  },
+  "verdict": {
+    "allow": "Toegestaan",
+    "deny": "Geweigerd",
+    "conditional": "Toegestaan zodra plichten zijn vervuld",
+    "not_applicable": "Geen toepasselijke machtiging (geweigerd)"
+  },
+  "effect": {
+    "permit": "staat toe",
+    "prohibit": "verbiedt",
+    "pending_duties": "plichten nog open",
+    "constraint_unmet": "beperking niet voldaan"
+  },
+  "list": {
+    "new": {
+      "policy": "Nieuw beleid",
+      "audience": "Nieuwe doelgroep",
+      "asset_collection": "Nieuwe asset-collectie",
+      "target": "Nieuw doel"
+    },
+    "import": "ODRL importeren",
+    "type": "Type",
+    "rules": "Regels",
+    "domains": "Domeinen",
+    "membership": "Definitie",
+    "membershipSummary": "{{members}} leden · {{refinements}} verfijningen",
+    "usedBy": "Gebruikt door",
+    "versionsTitle": "Versies in deze familie",
+    "personalDraft": "Persoonlijk concept",
+    "audiencesHint": "Doelgroepen (ODRL PartyCollections) zijn herbruikbare groepen principals: expliciete gebruikers of groepen, verfijnd op attributen zoals Ontos Bedrijfsrollen. Ze staan los van Ontos Teams.",
+    "collectionsHint": "Asset-collecties (ODRL AssetCollections) zijn herbruikbare sets data-assets: expliciete UC-securables, verfijnd op classificatie, tag of domein.",
+    "shacl": "SHACL-shapes",
+    "shaclHint": "Download SHACL-shapes die ODRL-beleid valideren tegen het Ontos-profiel (elke SHACL-engine)"
+  },
+  "form": {
+    "title": {
+      "create": {
+        "policy": "Nieuw toegangsbeleid",
+        "audience": "Nieuwe doelgroep",
+        "asset_collection": "Nieuwe asset-collectie",
+        "target": "Nieuw doel"
+      },
+      "edit": {
+        "policy": "Toegangsbeleid bewerken",
+        "audience": "Doelgroep bewerken",
+        "asset_collection": "Asset-collectie bewerken",
+        "target": "Doel bewerken"
+      }
+    },
+    "description": {
+      "policy": "Een ODRL-beleid: machtigingen, verboden en verplichtingen op assets voor doelgroepen of principals.",
+      "audience": "Een ODRL PartyCollection: opgesomde principals, verfijnd door de verfijning (alle voorwaarden moeten gelden). Zonder opgesomde principals selecteert de verfijning uit alle principals; zonder beide is de doelgroep leeg.",
+      "asset_collection": "Een ODRL AssetCollection: opgesomde assets (een catalogus of schema omvat de onderliggende objecten), verfijnd door de verfijning.",
+      "target": "Waar gecompileerd beleid naartoe gaat: een platform, de securables die het beheert, en hoe releases geleverd mogen worden."
+    },
+    "ownerTeam": "Eigenaarsteam",
+    "project": "Project",
+    "domains": "Domeinen",
+    "tags": "Tags",
+    "version": "Versie",
+    "personalDraft": "Aanmaken als persoonlijk concept (alleen zichtbaar voor mij)",
+    "none": "Geen",
+    "policyType": "Beleidstype",
+    "conflict": "Conflictstrategie",
+    "inheritFrom": "Erven van (beleids-IRI)",
+    "builder": "Regelbouwer",
+    "json": "ODRL JSON",
+    "jsonHint": "Regels in ODRL JSON: {\"permission\": [...], \"prohibition\": [...], \"obligation\": [...]}. Compacte regels worden bij opslaan uitgebreid tot atomaire regels.",
+    "builderUnsupported": "Deze regels gebruiken constructies die de builder niet kan tonen (logische of inline collecties). Blijf ze als JSON bewerken.",
+    "validate": "Valideren",
+    "valid": "Geldig volgens ODRL 2.2 en het Ontos-profiel.",
+    "principals": "Principals",
+    "principalsHint": "Kies groepen en gebruikers uit de directory (Entra ID) of typ ze in; service principals als sp:<application id>. Laat alles leeg om puur op basis van de verfijning te selecteren.",
+    "assets": "Assets",
+    "assetsHint": "Eén per regel, bijv. uc:catalog.schema of uc:catalog.schema.table. Een catalogus of schema omvat de onderliggende objecten.",
+    "refinement": "Verfijning",
+    "audienceRefinementHint": "Leden moeten ook aan deze voorwaarden voldoen (bijv. Bedrijfsrol = Analyst).",
+    "assetRefinementHint": "Assets moeten ook aan deze voorwaarden voldoen (bijv. Classificatie = pii).",
+    "refinementUnsupported": "Deze verfijning gebruikt logische beperkingen en blijft ongewijzigd.",
+    "contentLocked": "Deze versie is {{status}} — regels en leden zijn vergrendeld. Stuur hem terug naar concept (tijdens beoordeling) of maak een nieuwe versie om ze te wijzigen; naam, eigenaarschap, domeinen en tags blijven bewerkbaar.",
+    "nameRequired": "Naam is verplicht",
+    "created": "Aangemaakt",
+    "updated": "Opgeslagen",
+    "saveFailed": "Opslaan mislukt",
+    "incompleteRules": "Sommige regels zijn onvolledig",
+    "offerFor": "Voorwaarden voor dataproduct",
+    "offerForNone": "Niet gekoppeld aan een product",
+    "offerForHint": "Elke overeenkomst die voor dit product is gesloten (goedgekeurd toegangsverzoek) erft de verboden en verplichtingen van dit aanbod. Een aanbod zelf verleent niemand toegang. De verboden gelden ook voor eerder gesloten overeenkomsten en voor toekenningen op de tabellen van het product; zonder product gelden ze voor iedereen.",
+    "groups": "Groepen",
+    "groupsPlaceholder": "Groepen toevoegen (directory-zoekopdracht indien geconfigureerd)…",
+    "users": "Gebruikers",
+    "usersPlaceholder": "Gebruikers toevoegen op e-mail…",
+    "servicePrincipals": "Service principals"
+  },
+  "rules": {
+    "empty": "Nog geen regels.",
+    "kind": "Regel",
+    "action": "Actie",
+    "remove": "Regel verwijderen",
+    "target": "Doel",
+    "targetMode": "Doeltype",
+    "targetAsset": "Asset",
+    "targetCollection": "Asset-collectie",
+    "targetRef": "Doel-asset",
+    "pickCollection": "Kies een asset-collectie",
+    "assignee": "Ontvanger",
+    "assigneeMode": "Type ontvanger",
+    "assigneeAudience": "Doelgroep",
+    "assigneePrincipal": "Principal",
+    "assigneeEveryone": "Iedereen",
+    "assigneeRef": "Ontvanger",
+    "pickAudience": "Kies een doelgroep",
+    "constraints": "Beperkingen (alle moeten gelden)",
+    "duties": "Plichten (moeten eerst zijn vervuld)",
+    "remedies": "Herstelmaatregelen (bij overtreding)"
+  },
+  "constraints": {
+    "none": "Geen beperkingen.",
+    "and": "EN",
+    "leftOperand": "Operand",
+    "operator": "Operator",
+    "value": "Waarde",
+    "listPlaceholder": "a, b, c",
+    "add": "Beperking toevoegen",
+    "remove": "Beperking verwijderen"
+  },
+  "check": {
+    "title": "Toegang controleren",
+    "descriptionAll": "Evalueer een verzoek tegen alle actieve beleidsregels en zie precies waarom het wordt toegestaan of geweigerd.",
+    "descriptionPolicy": "Evalueer een verzoek tegen dit beleid (wat-als, elke status) of tegen alle actieve beleidsregels.",
+    "principal": "Principal",
+    "groups": "Groepen (komma-gescheiden)",
+    "action": "Actie",
+    "asset": "Asset",
+    "assetAttributes": "Asset-attributen",
+    "context": "Context",
+    "fulfilledDuties": "Vervulde plichten:",
+    "onlyThisPolicy": "Alleen dit beleid (wat-als)",
+    "run": "Evalueren",
+    "failed": "Evaluatie mislukt",
+    "modeWhatIf": "Wat-als",
+    "modeActive": "Actief beleid",
+    "evaluated": "{{count}} beleidsregels geëvalueerd",
+    "resolvedAttributes": "Opgeloste principal-attributen:",
+    "matchedRules": "Overeenkomende regels",
+    "notPlatformEnforced": "Niet door platform afgedwongen"
+  },
+  "import": {
+    "title": "ODRL-beleid importeren (JSON-LD)",
+    "description": "Plak een W3C ODRL 2.2-beleid. Het wordt geïmporteerd als nieuw concept; de opgegeven conflictstrategie blijft behouden (de standaardwaarde is 'invalid').",
+    "submit": "Importeren",
+    "done": "Beleid geïmporteerd",
+    "failed": "Import mislukt",
+    "invalidJson": "Geen geldige JSON"
+  },
+  "details": {
+    "back": "Terug naar Toegangsbeleid",
+    "notFound": "Niet gevonden",
+    "overview": "Overzicht",
+    "iri": "ODRL-IRI",
+    "copyIri": "IRI kopiëren",
+    "createdBy": "Aangemaakt door {{user}}",
+    "changeSummary": "Samenvatting wijzigingen",
+    "rules": "Regels",
+    "rulesHint": "Atomaire ODRL-regels. Verboden en machtigingen worden opgelost via de conflictstrategie.",
+    "everyone": "Iedereen",
+    "ruleSentence": {
+      "permission": "<who>{{assignee}}</who> mag <act>{{action}}</act> uitvoeren op <tgt>{{target}}</tgt>",
+      "prohibition": "<who>{{assignee}}</who> mag <act>{{action}}</act> niet uitvoeren op <tgt>{{target}}</tgt>",
+      "obligation": "<who>{{assignee}}</who> moet <act>{{action}}</act> uitvoeren op <tgt>{{target}}</tgt>",
+      "permissionNoTarget": "<who>{{assignee}}</who> mag <act>{{action}}</act> uitvoeren",
+      "prohibitionNoTarget": "<who>{{assignee}}</who> mag <act>{{action}}</act> niet uitvoeren",
+      "obligationNoTarget": "<who>{{assignee}}</who> moet <act>{{action}}</act> uitvoeren"
+    },
+    "when": "wanneer",
+    "duty": "Plicht",
+    "remedy": "Herstelmaatregel",
+    "validation": "Validatie",
+    "readyToActivate": "Geldig — klaar om te activeren.",
+    "audienceDefinition": "Definitie doelgroep",
+    "audienceSemantics": "Een principal is lid als het een van de opgesomde principals is (of elke principal, als er geen zijn opgesomd) en aan de verfijning voldoet. Een doelgroep zonder beide komt met niemand overeen.",
+    "collectionDefinition": "Definitie asset-collectie",
+    "collectionSemantics": "Een asset is lid als het (onder) een van de opgesomde assets valt (of elke asset, als er geen zijn opgesomd) en aan de verfijning voldoet. Een collectie zonder beide komt met niets overeen.",
+    "allPrincipals": "Alle principals (geselecteerd via de verfijning)",
+    "allAssets": "Alle assets (geselecteerd via de verfijning)",
+    "usedBy": "Gebruikt door beleid",
+    "notUsed": "Door geen enkel beleid gerefereerd.",
+    "jsonld": "ODRL JSON-LD",
+    "jsonldHint": "Het beleid als W3C ODRL 2.2-document (Ontos-profiel).",
+    "download": "Downloaden",
+    "newVersion": "Nieuwe versie",
+    "newVersionHint": "Maakt een conceptkopie van v{{version}}. De huidige versie blijft van kracht totdat de nieuwe is geactiveerd.",
+    "versionCreated": "Versie {{version}} aangemaakt",
+    "versionFailed": "Kon geen versie aanmaken",
+    "statusConfirm": "Verplaatsen van {{from}} naar {{to}}?",
+    "statusComment": "Opmerking (wordt aan de tijdlijn toegevoegd)",
+    "statusChanged": "Status ingesteld op {{status}}",
+    "statusFailed": "Statuswijziging mislukt",
+    "confirm": "Bevestigen",
+    "deleteTitle": "Verwijderen",
+    "deleteConfirm": "{{name}} v{{version}} verwijderen? Dit kan niet ongedaan worden gemaakt.",
+    "deleted": "Verwijderd",
+    "deleteFailed": "Kon niet verwijderen",
+    "personalDraftMessage": "Alleen jij (en beheerders) kunnen dit persoonlijke concept zien totdat je het ter beoordeling indient.",
+    "noDescription": "Geen beschrijving.",
+    "versionsInFamily": "{{count}} versies",
+    "created": "Aangemaakt",
+    "updated": "Bijgewerkt",
+    "noTags": "Geen tags",
+    "linkedConcepts": "Gekoppelde concepten",
+    "linkFailed": "Kon conceptkoppeling niet bijwerken",
+    "fromAccessGrant": "Vastgelegd vanuit een goedgekeurde toegangsverlening",
+    "offerFor": "Gebruiksvoorwaarden (aanbod) voor dataproduct",
+    "subjectMissing": "(product bestaat niet meer)",
+    "shacl": {
+      "check": "Valideren met SHACL",
+      "conforms": "Voldoet aan de Ontos ODRL SHACL-shapes.",
+      "findings": "{{count}} SHACL-bevinding(en)",
+      "failed": "SHACL-validatie mislukt"
+    }
+  },
+  "releases": {
+    "hint": "Een release compileert alle actieve beleidsregels voor een doel tot concrete rechten, vergelijkt ze met het Grant-register en levert de wijziging na beoordeling via de Leveringsmodi.",
+    "compile": "Release compileren",
+    "createFailed": "Kon geen release compileren",
+    "changes": "Wijzigingen",
+    "delivery": "Levering",
+    "created": "Aangemaakt",
+    "errorCount": "{{count}} fouten",
+    "kind": {
+      "policy": "Beleidsrelease",
+      "revocation": "Intrekking",
+      "agreement": "Overeenkomst"
+    },
+    "status": {
+      "draft": "Concept",
+      "under_review": "In beoordeling",
+      "approved": "Goedgekeurd",
+      "delivered": "Geleverd",
+      "applied": "Toegepast",
+      "failed": "Mislukt",
+      "superseded": "Vervangen",
+      "discarded": "Verworpen"
+    },
+    "transition": {
+      "under_review": "Indienen ter beoordeling",
+      "approved": "Goedkeuren",
+      "draft": "Terug naar concept",
+      "discarded": "Verwerpen"
+    },
+    "modes": {
+      "direct": "Direct",
+      "indirect": "Indirect (Git)",
+      "manual": "Handmatig"
+    },
+    "modeHint": {
+      "direct": "Pas GRANT / REVOKE nu toe via de Databricks SDK; het register wordt per toegepast item bijgewerkt.",
+      "indirect": "Schrijf de release als Ontos YAML naar de Git-repository, zodat je CI die kan toepassen.",
+      "manual": "Stel beheerders op de hoogte met een SQL-runbook om handmatig uit te voeren."
+    },
+    "severity": {
+      "error": "Fout",
+      "warning": "Waarschuwing",
+      "info": "Info"
+    },
+    "gate": {
+      "workflow": "Workflow",
+      "abac": "ABAC",
+      "unsupported": "Niet ondersteund"
+    },
+    "notFound": "Release niet gevonden.",
+    "actionFailed": "Actie mislukt",
+    "recompile": "Opnieuw compileren",
+    "recompiled": "Release opnieuw gecompileerd",
+    "deliver": "Leveren",
+    "deliverTitle": "Release leveren",
+    "deliverDescription": "Kies de Leveringsmodi die je wilt gebruiken. Alleen modi die zijn ingeschakeld in Instellingen → Leveringsmodi zijn beschikbaar.",
+    "noModes": "Er is geen leveringsmodus ingeschakeld. Schakel er een in via Instellingen → Leveringsmodi.",
+    "delivered": "Release geleverd",
+    "confirmApplied": "Toepassing bevestigen",
+    "confirmDescription": "Bevestig dat de release op het doel is toegepast (bijv. de Git-wijziging is samengevoegd en uitgevoerd, of het SQL-runbook is uitgevoerd). Het Grant-register wordt dienovereenkomstig bijgewerkt.",
+    "appliedDone": "Release gemarkeerd als toegepast",
+    "statusChanged": "Status bijgewerkt",
+    "statusDialog": "Wijzig de status van {{name}}.",
+    "awaitingConfirmation": "Geleverd via de Indirecte / Handmatige modus. Bevestig zodra de wijziging op het doel is toegepast — tot die tijd blijft het Grant-register ongewijzigd.",
+    "liveDiff": "Live status controleren",
+    "liveDiffFailed": "Kon live rechten niet lezen",
+    "liveState": "Live status",
+    "inSync": "Synchroon",
+    "drift": "Drift",
+    "liveHint": "{{count}} securables gecontroleerd op {{at}} (alleen rapportage).",
+    "liveMissing": "Gewenst maar niet toegekend op het platform",
+    "liveStale": "Door Ontos toegekend maar niet langer gewenst",
+    "liveUnmanaged": "Buiten Ontos toegekend (niet aangeraakt)",
+    "description": "Gecompileerde gewenste status van alle actieve Toegangsbeleidsregels voor dit doel.",
+    "target": "Doel",
+    "changeSummary": "+{{add}} / −{{remove}} / ~{{update}}",
+    "desiredGrants": "Gewenste rechten",
+    "compiledAt": "Gecompileerd",
+    "createdBy": "Gecompileerd door",
+    "submittedBy": "Ingediend door",
+    "approvedBy": "Goedgekeurd door",
+    "deliveredVia": "Geleverd via",
+    "applied": "Toegepast",
+    "sourcePolicies": "Bronbeleid",
+    "issues": "Compilatieproblemen",
+    "errorsBlock": "Fouten blokkeren de beoordeling — los de beleidsregels op en compileer opnieuw.",
+    "changesHint": "Vergelijking met het Grant-register; {{unchanged}} rechten ongewijzigd. Rechten die Ontos niet heeft toegepast worden nooit ingetrokken.",
+    "toGrant": "Toe te kennen",
+    "toRevoke": "In te trekken",
+    "expiryUpdates": "Vervaldatum-updates",
+    "sql": "SQL-runbook",
+    "copySql": "SQL kopiëren",
+    "sqlCopied": "SQL gekopieerd",
+    "none": "Geen",
+    "gated": "Niet gecompileerd naar rechten",
+    "gatedHint": "Deze machtigingen vereisen een workflow (plichten, doel) of attribuutgebaseerde handhaving en worden nooit onvoorwaardelijk toegekend.",
+    "deliveryHistory": "Leveringsgeschiedenis",
+    "itemsFailed": "{{count}} items mislukt",
+    "untrack": "Niet meer gevolgd",
+    "untrackHint": "Deze rechten bestonden al op het platform voordat Ontos ze toepaste. Ontos stopt met volgen en trekt ze niet in.",
+    "abacKind": {
+      "column_mask": "Kolommasker",
+      "row_filter": "Rijfilter"
+    },
+    "deliverBlockedSod": "Functiescheiding: u heeft deze release samengesteld of ingediend, dus een andere gebruiker met schrijfrechten moet hem uitleveren.",
+    "confirmBlockedSod": "Functiescheiding: u heeft deze release goedgekeurd of ingediend, dus een andere gebruiker met schrijfrechten moet bevestigen dat hij is toegepast.",
+    "partial": "Deels gecontroleerd"
+  },
+  "ledger": {
+    "hint": "Rechten die Ontos via releases heeft toegepast en volgt — de basis voor tijdgebonden (GDPR) intrekking. Buiten Ontos aangemaakte rechten worden niet getoond.",
+    "principal": "Principal",
+    "securable": "Securable",
+    "privilege": "Privilege",
+    "expires": "Verloopt",
+    "expired": "verlopen",
+    "sources": "Uit beleid",
+    "release": "Release",
+    "viewRelease": "Release bekijken",
+    "implied": "impliciet",
+    "impliedTitle": "Ouderprivilege (USE CATALOG / USE SCHEMA) vereist om het toegekende object te bereiken",
+    "statusActive": "Actief",
+    "statusRevoked": "Ingetrokken",
+    "revokeExpired": "Verlopen rechten intrekken ({{count}})",
+    "revokeFailed": "Kon verlopen rechten niet intrekken",
+    "revokeDone": "Intrekkingsrelease voor {{count}} rechten: {{status}}",
+    "nothingExpired": "Geen verlopen rechten",
+    "statusReleased": "Niet meer gevolgd",
+    "preexisting": "al bestaand",
+    "preexistingTitle": "Was al op het platform voordat Ontos het toepaste — Ontos trekt het nooit in"
+  },
+  "duties": {
+    "title": "Plichten",
+    "openHint": "{{count}} open — de toegang wordt pas verleend zodra elke plicht is vervuld.",
+    "allDone": "Alle plichten zijn vervuld.",
+    "fulfilledBy": "Vervuld door {{who}} op {{at}}",
+    "byGrantee": "Te accepteren door de ontvanger",
+    "byAdmin": "Te vervullen door een beheerder van Toegangsbeleid",
+    "accept": "De voorwaarden accepteren",
+    "markFulfilled": "Markeren als vervuld",
+    "open": "Open",
+    "note": "Opmerking (optioneel)",
+    "failed": "Kon de plicht niet vervullen",
+    "done": "{{duty}} vervuld",
+    "partyAccepted": "{{party}}: geaccepteerd",
+    "partyWaiting": "{{party}}: nog niet geaccepteerd",
+    "partyCannot": "{{party}}: een groep kan niet accepteren — alleen een benoemde gebruiker"
+  },
+  "terms": {
+    "title": "Gebruiksvoorwaarden",
+    "myRequests": "Mijn verzoeken",
+    "notFound": "Overeenkomst niet gevonden, of je bent geen partij erbij.",
+    "grants": "Jouw toegang",
+    "prohibitions": "Niet toegestaan",
+    "obligations": "Verplichtingen",
+    "summary": "{{level}}-toegang tot {{product}}",
+    "summaryUntil": "{{level}}-toegang tot {{product}} tot {{until}}",
+    "summaryEnded": "{{level}}-toegang tot {{product}} is beëindigd",
+    "summaryRevoked": "{{level}}-toegang tot {{product}} is ingetrokken",
+    "levels": {
+      "READ": "Lezen",
+      "WRITE": "Lezen & schrijven",
+      "MANAGE": "Beheren"
+    },
+    "technicalDetails": "Technische details",
+    "grantReference": "Toegangsrecht"
+  },
+  "targets": {
+    "target": "Doel",
+    "hint": "Doelen bepalen waarheen releases compileren. Zolang geen Unity Catalog-doel actief is, dekt het ingebouwde 'uc'-doel heel Unity Catalog. Twee actieve doelen van één systeem mogen elkaar niet overlappen.",
+    "key": "Sleutel",
+    "keyHint": "Vaste identificatie die releases en het Grant-register gebruiken (bijv. uc, uc-prod). Wordt vastgezet zodra het doel meer dan één versie heeft.",
+    "system": "Systeem",
+    "scope": "Bereik",
+    "scopeAll": "Alles",
+    "scopeHint": "Securable-prefixen die dit doel beheert, één per regel (catalogus of catalogus.schema). Leeg = alles in het systeem. Het bereik verkleinen stopt met volgen van rechten daarbuiten; die worden nooit ingetrokken.",
+    "deliveryModes": "Toegestane leveringsmodi",
+    "deliveryModesHint": "Niets geselecteerd = elke in Instellingen ingeschakelde modus.",
+    "allModes": "Elke ingeschakelde modus",
+    "schedule": "Driftcontrole-schema",
+    "scheduleHint": "Cron-expressie (Quartz of 5-velds). Drift wordt gerapporteerd, nooit automatisch hersteld.",
+    "driftReportOnly": "Driftbeleid: alleen rapporteren",
+    "tracked": "Gevolgde rechten",
+    "definition": "Doel",
+    "semantics": "Releases voor dit doel compileren alleen de securables in het bereik en worden geleverd via de toegestane leveringsmodi."
+  },
+  "drift": {
+    "title": "Drift",
+    "hint": "Alleen rapportage: het Grant-register vergeleken met de live rechten. Er wordt niets toegekend of ingetrokken. De uurlijkse job controleert elk doel wanneer het driftcontroleschema aan de beurt is.",
+    "unreadable": "Live rechten kunnen vanaf dit platform nog niet worden gelezen — geen driftcontrole.",
+    "run": "Nu controleren",
+    "none": "Nog geen driftrapport.",
+    "failed": "Driftcontrole mislukt",
+    "status": {
+      "in_sync": "Synchroon",
+      "drift": "Drift",
+      "error": "Niet leesbaar",
+      "partial": "Gedeeltelijk gecontroleerd"
+    },
+    "counts": "{{missing}} ontbrekend · {{unmanaged}} niet-beheerd · {{tracked}} gevolgd",
+    "missing": "Gevolgd door Ontos, niet op het platform",
+    "unmanaged": "Op het platform, niet gevolgd door Ontos",
+    "truncated": "Alleen de eerste securables zijn gecontroleerd.",
+    "history": "Eerder"
+  },
+  "issues": {
+    "abac_outside_scope": "{{rule}}: de beperking op {{securables}} reikt buiten het bereik van dit doel ({{scope}})",
+    "abac_unsupported_platform": "{{rule}}: Snowflake-doelen kunnen deze beperking ({{kind}}) nog niet afdwingen",
+    "abac_unsupported_target": "{{rule}}: ABAC-beleid geldt voor tabellen, niet voor een {{kind}} ({{name}})",
+    "access_policy_error": "Het verzoek kon niet worden voltooid",
+    "assignee_inexact": "{{rule}}: {{reason}} — alleen de oplosbare principals krijgen toegang",
+    "assignee_missing": "{{rule}}: geen ontvanger, dus er wordt niets toegekend — noem de partij of schrijf '{{everyone}}'",
+    "audience_empty": "Een doelgroep heeft leden of een verfijning nodig (een lege doelgroep betekent iedereen)",
+    "broad_grant": "{{rule}}: 'use' wordt gecompileerd naar ALL PRIVILEGES",
+    "builtin_orphaned": "Rechten die door het ingebouwde doel '{{key}}' worden gevolgd, zouden verweesd raken — gebruik de sleutel '{{key}}' voor het eerste Unity Catalog-doel om ze over te nemen",
+    "collection_empty": "Een asset-collectie heeft leden of een verfijning nodig",
+    "column_mask": "{{rule}} wordt afgedwongen als kolommasker",
+    "column_mask_now": "{{rule}} wordt afgedwongen als kolommasker (nu toegepast — een masker kan niet wachten op de start op {{at}})",
+    "confirm_status": "Alleen geleverde releases kunnen als toegepast worden bevestigd",
+    "conflict_invalid_voids": "conflict=invalid maakt het hele beleid ongeldig als een machtiging en een verbod met elkaar botsen",
+    "connection_user_name_case": "user_name_case moet een van de volgende zijn: {{allowed}}",
+    "connection_user_names": "user_names moet elke principal koppelen aan de Snowflake-gebruikers-NAME (tekst)",
+    "connection_views": "views moet een lijst met objectnamen zijn",
+    "constraint_no_left_operand": "Bij de beperking ontbreekt leftOperand",
+    "constraint_no_operator": "Bij de beperking ontbreekt de operator",
+    "constraint_not_object": "Een beperking moet een object zijn",
+    "constraint_right_operand": "Een beperking heeft precies één van rightOperand / rightOperandReference nodig",
+    "cron_unsupported": "'{{expr}}' is geen ondersteunde cron-expressie ({{reason}})",
+    "delete_status": "Alleen concept- of buiten gebruik gestelde versies kunnen worden verwijderd (deze is {{status}}).",
+    "deliver_status": "Alleen goedgekeurde, geleverde of mislukte releases kunnen worden geleverd; deze is {{status}}",
+    "delivery_failed": "De release kon niet worden geleverd: controleer het doel en de leveringsmodi",
+    "delivery_not_configured": "De leveringsservice is niet geconfigureerd",
+    "denied_by_prohibition": "{{principal}} {{action}} {{securable}} is verwijderd door {{rule}}",
+    "direct_unsupported": "{{system}}-doelen kunnen niet direct worden geleverd — gebruik Indirect of Handmatig",
+    "drift_not_found": "Driftrapport niet gevonden",
+    "drift_policy_unsupported": "Driftbeleid '{{policy}}' wordt niet ondersteund (alleen rapporteren)",
+    "duty_admin_only": "Alleen een beheerder van Toegangsbeleid die niet de ontvanger van de Overeenkomst is, kan '{{action}}' vervullen",
+    "duty_assignee_only": "Alleen de ontvanger van de Overeenkomst kan '{{action}}' vervullen",
+    "duty_fulfilled": "'{{action}}' is al vervuld",
+    "duty_grant_ended": "De toegang is beëindigd, dus de verplichtingen kunnen niet meer worden vervuld",
+    "duty_not_agreement": "Plichten worden vervuld op Overeenkomsten (de afspraak van een concrete partij)",
+    "duty_not_on_permission": "Alleen machtigingen kunnen plichten hebben (gebruik 'remedy' bij verboden)",
+    "party_duty_needs_user": "Alleen een gebruiker kan '{{action}}' vervullen, maar de machtiging is toegewezen aan {{assignee}} — wijs haar toe aan een gebruiker of verwijder de plicht",
+    "expired": "{{rule}} is verlopen op {{at}} — niet toegekend",
+    "expires_at_prohibition": "{{principal}} {{action}} {{securable}} verloopt op {{at}} wanneer {{rule}} ingaat",
+    "expiring_outside_scope": "{{count}} tijdgebonden recht(en) vallen buiten het bereik van het doel; ze blijven hier gevolgd totdat ze verlopen en worden ingetrokken",
+    "foreign_target": "{{rule}}: {{target}} is geen Unity Catalog- of Snowflake-securable — overgeslagen",
+    "inheritance": "Overerving: {{detail}}",
+    "ledger_changed": "Het beleid of het toekenningsregister is gewijzigd sinds deze release is goedgekeurd, en de release zou nu niet-goedgekeurde wijzigingen uitleveren — zet hem terug naar concept en compileer opnieuw",
+    "live_grants_unreadable": "Live rechten kunnen nog niet vanaf {{system}} worden gelezen",
+    "logical_empty": "De logische beperking '{{operator}}' heeft minstens één operand nodig",
+    "mask_overridden": "{{rule}}: de eigen machtiging van het beleid heeft voorrang op het masker (conflict=perm)",
+    "modes_not_allowed": "Leveringsmodus/-modi niet toegestaan voor dit doel: {{modes}}",
+    "modes_not_enabled": "Leveringsmodus/-modi niet ingeschakeld in Instellingen: {{modes}}",
+    "no_delivery_mode": "Er is geen leveringsmodus ingeschakeld in Instellingen → Levering",
+    "no_principals": "{{rule}}: de ontvanger wordt opgelost tot niemand",
+    "no_rules": "Een beleid heeft minstens één machtiging, verbod of verplichting nodig",
+    "no_target": "Geen actief doel compileert {{refs}} — configureer een doel voor dat platform",
+    "no_target_more": "Geen actief doel compileert {{refs}} en {{more}} andere — configureer een toegangsdoel voor dat platform",
+    "not_a_duty": "'{{action}}' is geen plicht van deze Overeenkomst",
+    "not_editable": "Een {{kind}} met status {{status}} kan niet worden bewerkt — maak in plaats daarvan een nieuwe versie aan.",
+    "not_found": "{{kind}} niet gevonden",
+    "not_ready_to_activate": "Niet klaar om te activeren: {{problems}}",
+    "not_yet_active": "{{rule}} start op {{at}} — nog niet toegekend",
+    "offer_term": "{{rule}} bindt consumenten via hun Overeenkomsten",
+    "operand_subject_mismatch": "leftOperand '{{operand}}' beschrijft een {{describes}}, geen {{expected}}",
+    "outside_scope": "{{count}} recht(en) vallen buiten het bereik van dit doel ({{scope}}) en worden geleverd met het doel dat ze dekt",
+    "parent_not_found": "Bovenliggend beleid {{parent}} niet gevonden",
+    "inherit_cycle": "Circulaire overerving: {{cycle}}",
+    "policy_conflict_invalid": "{{policy}}: toestemming en verbod conflicteren onder de strategie 'invalid' — het beleid is ongeldig: de toestemmingen vervallen",
+    "policy_void": "{{policy}} is ongeldig: de toestemming {{principal}} {{action}} {{securable}} conflicteert met het verbod {{rule}} onder de strategie 'invalid' — de toestemmingen vervallen, de verboden blijven gelden",
+    "prohibition_inactive": "{{rule}} is beëindigd op {{at}}",
+    "prohibition_inexact": "{{rule}}: {{reason}}; een verbod of kolommasker moet exacte principals en securables benoemen",
+    "prohibition_inexact_assignee": "{{rule}}: ontvanger — {{reason}}; een verbod moet exact zijn om te worden afgedwongen",
+    "prohibition_no_assignee": "{{rule}}: een verbod heeft een ontvanger nodig — noem de partij of schrijf '{{everyone}}' om het voor alle partijen te verbieden",
+    "prohibition_inexact_target": "{{rule}}: doel — {{reason}}; een verbod moet exact zijn om te worden afgedwongen",
+    "prohibition_scheduled": "{{rule}} gaat in op {{at}} — overlappende rechten verlopen dan",
+    "prohibition_unconditional": "{{rule}}: de beperkingen kunnen niet statisch worden afgedwongen — onvoorwaardelijk toegepast",
+    "prohibition_unenforceable": "{{rule}} overlapt slechts gedeeltelijk met het recht {{grant}} ({{principal}} {{action}} op {{securable}}; overlap: {{overlap}}), en {{prohibited}} kan tot dit publiek behoren. Het platform kent geen DENY, dus het verbod kan niet op de overlap worden afgedwongen. Oplossing: (1) maak de doelgroepen disjunct: haal {{prohibited}} uit het publiek van het recht of uit de groepen die erin zitten; (2) beperk het verbod tot principals die het recht niet bereikt; (3) moet {{prohibited}} toegang behouden, verwijder dan het verbod.",
+    "provision_compile_error": "Deze provisioning kan niet worden uitgeleverd: de policies compileren nu met fouten. Verwijder hem en maak een nieuwe release",
+    "provision_out_of_date": "Deze provisioning is verouderd: een toekenning die erin zit is veranderd sinds de voorbereiding (een verbod, een verlopen dateTime of een nieuwe vervaldatum). Verwijder hem en maak een nieuwe release",
+    "recompile_draft_only": "Alleen conceptreleases van beleid kunnen opnieuw worden gecompileerd",
+    "shacl_validation_failed": "Het beleid kon niet worden gevalideerd met de SHACL-shapes",
+    "ref_not_active": "{{ref}} heeft geen actieve versie",
+    "refined_collection_uid": "Een verfijnde collectie moet 'source' gebruiken, niet 'uid' (ODRL §2.5.5/§2.5.6)",
+    "release_empty": "De release heeft geen wijzigingen om te leveren",
+    "release_has_errors": "De release heeft compilatiefouten — los de beleidsregels op en compileer opnieuw",
+    "release_not_found": "Release niet gevonden",
+    "release_number": "Kon geen releasenummer toewijzen — probeer het opnieuw",
+    "release_separation_of_duties": "Functiescheiding: de auteur, indiener of wie deze release als laatste opnieuw heeft samengesteld, kan deze release niet goedkeuren",
+    "release_transition": "Een release kan niet van {{from}} naar {{to}} worden verplaatst",
+    "remedy_not_on_prohibition": "Alleen verboden kunnen herstelmaatregelen hebben",
+    "rule_no_action": "Bij de regel ontbreekt een actie",
+    "rule_no_assignee": "Een Overeenkomst heeft bij elke regel een ontvanger nodig",
+    "rule_no_assigner": "Een {{type}} heeft bij elke regel een verlener nodig",
+    "rule_no_target": "Een {{kind}} heeft een doel-asset nodig",
+    "scope_entry_invalid": "Bereikitem '{{entry}}' is geen {{system}}-securablenaam",
+    "scope_overlap": "Het bereik overlapt met actieve of verouderde {{system}}-doelen: {{targets}} — stel ze eerst buiten gebruik",
+    "separation_of_duties": "Een versie kan niet worden goedgekeurd of geactiveerd door de auteur of indiener — vraag een andere steward.",
+    "snowflake_future_precedence": "{{count}} toekomstig(e) recht(en) op databaseniveau herhaald op schema's met eigen toekomstige rechten (Snowflake past daar alleen die op schemaniveau toe)",
+    "snowflake_objects_as_tables": "Snowflake-objecten worden als tabellen toegekend; vermeld views in de verbinding van het doel ('views') zodat ze ON VIEW worden toegekend",
+    "still_referenced": "Nog in gebruik door {{count}} beleidsversie(s): {{names}}",
+    "subject_forbidden": "Alleen de eigenaars van het product (eigenaarsteam / project) of een beheerder kunnen de gebruiksvoorwaarden vastleggen",
+    "subject_incomplete": "Een beleidsonderwerp heeft een type ({{types}}) en een id nodig",
+    "subject_not_found": "Dataproduct '{{id}}' niet gevonden",
+    "subject_offer_only": "Alleen een Aanbod kan de voorwaarden voor een entiteit vastleggen",
+    "target_key_invalid": "De sleutel moet 2–40 kleine letters, cijfers, '-' of '_' bevatten en met een letter beginnen",
+    "target_key_locked": "De sleutel van een doel met meerdere versies kan niet worden gewijzigd",
+    "target_key_taken": "Een ander doel (actief of verouderd) gebruikt de sleutel '{{key}}' al",
+    "target_tracks_grants": "Doel '{{key}}' volgt nog {{count}} recht(en) — trek ze in of laat ze eerst los van het volgen",
+    "transition_not_allowed": "Kan niet van {{from}} naar {{to}} (toegestaan: {{allowed}}).",
+    "unknown_action": "Onbekende actie '{{action}}' (niet in het Ontos-profiel)",
+    "unknown_collection_source": "Onbekende collectiebron '{{ref}}'",
+    "unknown_conflict": "Onbekende conflictstrategie '{{conflict}}'",
+    "unknown_delivery_mode": "Onbekende leveringsmodus '{{mode}}'",
+    "unknown_delivery_modes": "Onbekende leveringsmodus/-modi: {{modes}}",
+    "unknown_kind": "Onbekend soort '{{kind}}'",
+    "unknown_left_operand": "Onbekende leftOperand '{{operand}}' (niet in het Ontos-profiel)",
+    "unknown_operator": "Onbekende operator '{{operator}}'",
+    "unknown_profile": "Onbekend ODRL-profiel '{{profile}}' — het beleid kan niet worden verwerkt (ODRL §3.2)",
+    "unknown_reference": "Onbekende verwijzing '{{ref}}'",
+    "unknown_system": "Onbekend systeem '{{system}}' (beschikbaar: {{available}})",
+    "unknown_target": "Onbekend doel '{{key}}'. Beschikbaar: {{available}}",
+    "unsupported_policy_type": "Niet-ondersteund beleidstype '{{type}}'",
+    "untracked_outside_scope": "{{count}} gevolgd(e) recht(en) vallen buiten het bereik van het doel en worden niet meer gevolgd (ze blijven op het platform)",
+    "used_by_active": "Nog in gebruik door actief beleid (verouder of herkoppel het eerst): {{names}}",
+    "version_exists": "Versie {{version}} bestaat al in deze familie",
+    "parent_not_active": "Het bovenliggende beleid {{parent}} heeft geen actieve versie — activeer het eerst of erf er niet meer van",
+    "connection_user_names_collide": "user_names bevat principals die alleen in hoofdletters verschillen, of twee principals op dezelfde Snowflake-NAME — koppel elk principal aan zijn eigen NAME",
+    "release_deliver_separation_of_duties": "Functiescheiding: de auteur, indiener of wie deze release als laatste opnieuw heeft samengesteld, kan deze release niet uitleveren",
+    "release_confirm_separation_of_duties": "Functiescheiding: wie deze release heeft goedgekeurd of ingediend, kan niet bevestigen dat hij is toegepast",
+    "release_changed": "Deze release is na de goedkeuring gewijzigd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
+    "release_not_approved": "Van deze release is niet vastgelegd wat er is goedgekeurd — zet hem terug naar concept, compileer opnieuw en laat hem opnieuw beoordelen",
+    "agreement_not_active": "Deze release richt een overeenkomst in die niet meer actief is ({{names}}) — verwijder hem",
+    "agreement_not_recorded": "Deze release richt een overeenkomst in, maar legt geen bronovereenkomst vast — verwijder hem",
+    "attribute_source_failed": "Een bron van principal-attributen is mislukt ({{sources}}) — de release blijft geblokkeerd totdat de bekende principals gelezen kunnen worden",
+    "manage_grant": "{{rule}}: 'ontos:manage' wordt MANAGE — de ontvanger kan er rechten op toekennen en intrekken",
+    "prohibition_target_unenforceable": "{{rule}}: {{targets}} is niet exact te koppelen — noem de catalogus, het schema of het object",
+    "adds_withheld": "{{system}}-targets zijn experimenteel en uitgeschakeld: {{count}} nieuwe toekenning(en) ingehouden, niet doorgevoerd: {{names}}",
+    "connection_user_names_padded": "user_names-waarden mogen niet beginnen of eindigen met een spatie: {{principals}}",
+    "permission_no_assignee": "Een recht heeft een toegewezene nodig (gebruik '{{everyone}}' om het aan alle partijen toe te kennen)",
+    "prohibition_empty_target": "{{rule}}: het target heeft geen leden — het verbod weigert niets totdat er leden zijn",
+    "prohibition_missing_operand": "{{rule}}: ontbrekend {{attributes}} voor {{principals}} — geweigerd, omdat een verbod hier niet zonder beoordeeld kan worden",
+    "prohibition_matches_nothing": "{{rule}}: {{targets}} verwijst naar geen Unity Catalog-object — het kolommasker zou op niets van toepassing zijn",
+    "prohibition_wildcard_target": "Targets van een verbod kunnen geen wildcards gebruiken — noem het object of een asset-verzameling",
+    "release_out_of_date": "De beleidsrelease is verouderd: de gewenste toekenningen zijn veranderd sinds de compilatie. Compileer opnieuw",
+    "release_compile_errors": "De beleidsrelease kan niet worden uitgeleverd: de beleidsregels compileren nu met fouten ({{codes}}). Los ze op en compileer opnieuw",
+    "release_stale_sources": "Brontbeleid is niet meer actief ({{sources}}) — maak een nieuwe release in plaats van deze te gebruiken",
+    "release_superseded": "Release #{{sequence}} is na deze toegepast — deze release is verouderd en zou het Grant Ledger terugdraaien. Verwerp hem en maak een nieuwe release",
+    "securable_missing": "{{kind}} {{name}} bestaat niet in Unity Catalog",
+    "securable_unverified": "Kon niet verifiëren dat {{kind}} {{name}} bestaat ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' heeft minstens één waarde nodig",
+    "subject_not_offer": "Alleen een Aanbieding kan de voorwaarden voor een entiteit vastleggen",
+    "system_disabled": "{{system}}-targets zijn experimenteel en uitgeschakeld: een beheerder moet ze inschakelen om ze te gebruiken",
+    "target_disabled": "{{system}}-targets zijn experimenteel en uitgeschakeld; niet gecompileerd: {{refs}}",
+    "user_name_collision": "Meerdere principals worden de Snowflake-gebruiker {{user}}: {{principals}}",
+    "wildcard_target": "{{rule}}: {{target}} — wildcards worden niet ondersteund; noem elk object afzonderlijk",
+    "malformed_assignee": "{{rule}}: '{{principal}}' noemt geen principal — noem de gebruiker of groep",
+    "malformed_target": "{{rule}}: '{{target}}' noemt geen securable — noem elk deel volledig",
+    "connection_key_refused": "{{system}}-doelen accepteren de verbindingsinstelling(en) {{keys}} niet (toegestaan: {{allowed}}; geheimen horen in de app-configuratie)",
+    "target_switch_tracked": "Doel '{{key}}' houdt nog toekenningen bij onder {{system}} — een nieuwe versie kan het systeem of de sleutel niet wijzigen zolang ze worden bijgehouden (trek ze eerst in)",
+    "blank_name_ref": "{{kind}} '{{ref}}' noemt niets — noem elk deel volledig"
+  },
+  "profile": {
+    "actions": {
+      "use": {
+        "label": "Gebruiken",
+        "description": "Elk gebruik van de asset (ODRL-actie op het hoogste niveau)."
+      },
+      "transfer": {
+        "label": "Overdragen",
+        "description": "Overdracht van eigendom (ODRL-actie op het hoogste niveau)."
+      },
+      "read": {
+        "label": "Lezen",
+        "description": "De data lezen/bevragen (UC SELECT, READ VOLUME, EXECUTE)."
+      },
+      "modify": {
+        "label": "Wijzigen",
+        "description": "De data wijzigen (UC MODIFY, WRITE VOLUME)."
+      },
+      "ontos_browse": {
+        "label": "Bladeren",
+        "description": "Metadata zien zonder data te lezen (UC BROWSE)."
+      },
+      "ontos_create": {
+        "label": "Aanmaken",
+        "description": "Onderliggende objecten aanmaken (UC CREATE TABLE/VIEW/FUNCTION/VOLUME)."
+      },
+      "ontos_manage": {
+        "label": "Beheren",
+        "description": "Rechten en eigenschappen beheren (UC MANAGE)."
+      },
+      "distribute": {
+        "label": "Distribueren",
+        "description": "De data met derden delen."
+      },
+      "derive": {
+        "label": "Afleiden",
+        "description": "Afgeleide data van de asset maken."
+      },
+      "aggregate": {
+        "label": "Aggregeren",
+        "description": "De data alleen in geaggregeerde vorm gebruiken."
+      },
+      "ontos_acknowledgeTerms": {
+        "label": "Voorwaarden accepteren",
+        "description": "De gebruiksvoorwaarden van de asset accepteren (workflow)."
+      },
+      "ontos_obtainApproval": {
+        "label": "Goedkeuring verkrijgen",
+        "description": "Een goedkeuring of besluit van een bevoegde instantie verkrijgen (workflow)."
+      },
+      "ontos_recertify": {
+        "label": "Toegang hercertificeren",
+        "description": "Periodiek opnieuw bevestigen dat toegang nodig is (workflow)."
+      },
+      "delete": {
+        "label": "Verwijderen",
+        "description": "Alle kopieën van de asset definitief verwijderen."
+      },
+      "anonymize": {
+        "label": "Anonimiseren",
+        "description": "De asset geheel of gedeeltelijk anonimiseren."
+      },
+      "inform": {
+        "label": "Informeren",
+        "description": "Een partij op de hoogte stellen van het gebruik (melding)."
+      },
+      "attribute": {
+        "label": "Toeschrijven",
+        "description": "De gebruik van het asset toeschrijven aan de eigenaar (ODRL-toeschrijvingsplicht)."
+      }
+    },
+    "operands": {
+      "dateTime": {
+        "label": "Datum/tijd",
+        "description": "Moment van gebruik; wordt gecompileerd naar vervaldatum/activering van een recht."
+      },
+      "elapsedTime": {
+        "label": "Verstreken tijd",
+        "description": "Duur van de toegang; wordt gecompileerd naar een tijdgebonden recht."
+      },
+      "purpose": {
+        "label": "Doel van gebruik",
+        "description": "Opgegeven gebruiksdoel; bevestigd via workflow, niet technisch afgedwongen."
+      },
+      "recipient": {
+        "label": "Ontvanger",
+        "description": "Partij die het resultaat van het gebruik ontvangt."
+      },
+      "spatial": {
+        "label": "Regio",
+        "description": "Geografische regio van gebruik; wordt gecompileerd naar een rijfilter waar ondersteund."
+      },
+      "ontos_classification": {
+        "label": "Classificatie",
+        "description": "Dataclassificatie van de asset; wordt gecompileerd naar taggebaseerde ABAC waar ondersteund."
+      },
+      "ontos_tag": {
+        "label": "Tag",
+        "description": "Tag van de asset (namespace/key[=value]); wordt gecompileerd naar taggebaseerde ABAC waar ondersteund."
+      },
+      "ontos_domain": {
+        "label": "Domein",
+        "description": "Ontos-domein van de asset; omgezet in concrete rechten."
+      },
+      "ontos_dataProduct": {
+        "label": "Dataproduct",
+        "description": "Dataproduct waartoe de asset behoort; omgezet in concrete rechten."
+      },
+      "ontos_columnTag": {
+        "label": "Kolomtag",
+        "description": "Tag op kolomniveau; wordt gecompileerd naar een kolommasker waar ondersteund."
+      },
+      "ontos_rowCondition": {
+        "label": "Rijvoorwaarde",
+        "description": "Predicaat op rijniveau; wordt gecompileerd naar een rijfilter waar ondersteund."
+      },
+      "ontos_businessRole": {
+        "label": "Bedrijfsrol",
+        "description": "Ontos-bedrijfsrol van de principal (verfijning van een Doelgroep)."
+      },
+      "ontos_group": {
+        "label": "Groep",
+        "description": "Lidmaatschap van de principal van een groep in de identity provider."
+      },
+      "ontos_principalAttribute": {
+        "label": "Principal-attribuut",
+        "description": "Directory-attribuut van de principal (stub: toekomstige IdP-/Lakebase-bronnen)."
+      },
+      "ontos_remark": {
+        "label": "Opmerking",
+        "description": "Vrije-tekstvoorwaarde die aan consumenten wordt getoond; niet afgedwongen."
+      }
+    },
+    "operators": {
+      "eq": "gelijk aan",
+      "neq": "niet gelijk aan",
+      "gt": "groter dan",
+      "gteq": "groter dan of gelijk aan",
+      "lt": "kleiner dan",
+      "lteq": "kleiner dan of gelijk aan",
+      "isA": "is een",
+      "hasPart": "heeft onderdeel",
+      "isPartOf": "is onderdeel van",
+      "isAllOf": "is alle van",
+      "isAnyOf": "is een van",
+      "isNoneOf": "is geen van"
+    }
+  },
+  "shacl": {
+    "thePolicy": "het beleid",
+    "constraint": {
+      "MinCountConstraintComponent": "{{path}} ontbreekt",
+      "MaxCountConstraintComponent": "{{path}} heeft te veel waarden",
+      "InConstraintComponent": "{{path}} heeft een waarde buiten de toegestane lijst",
+      "HasValueConstraintComponent": "{{path}} mist de vereiste waarde",
+      "NodeKindConstraintComponent": "{{path}} heeft het verkeerde soort waarde (IRI verwacht)",
+      "NodeConstraintComponent": "{{path}} komt niet overeen met de shape",
+      "OrConstraintComponent": "{{path}} komt met geen van de toegestane shapes overeen",
+      "XoneConstraintComponent": "{{path}} moet met precies één van de toegestane shapes overeenkomen",
+      "NotConstraintComponent": "{{path}} komt overeen met een verboden shape"
+    }
+  },
+  "kinds": {
+    "policy": "Toegangsbeleid",
+    "audience": "Doelgroep",
+    "asset_collection": "Asset-collectie",
+    "target": "Doel"
+  },
+  "abacKinds": {
+    "row_filter": "Rijfilter",
+    "column_mask": "Kolommasker"
+  }
+}

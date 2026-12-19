@@ -115,6 +115,8 @@ export interface OntologyConcept {
   // Lifecycle timestamps
   created_at?: string;
   created_by?: string;
+  /** Set by the server: the caller authored this concept (a Business Owner, or its creator when it has none). */
+  viewer_is_author?: boolean;
   updated_at?: string;
   updated_by?: string;
   published_at?: string;
@@ -182,6 +184,10 @@ export interface SemanticModel {
   updated_by?: string;
   created_at?: string;
   updated_at?: string;
+  /** Ships with the app (bundled ontology); listed in the System section of RDF Sources. */
+  is_system?: boolean;
+  /** System source the app needs; it cannot be switched off. */
+  required?: boolean;
 }
 
 export interface ConceptHierarchy {

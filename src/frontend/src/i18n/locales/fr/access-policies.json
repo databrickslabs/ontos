@@ -1,0 +1,805 @@
+{
+  "title": "Politiques d'accès",
+  "subtitle": "Définissez qui peut faire quoi sur quelles données sous forme de politiques W3C ODRL. Les audiences décrivent le qui, les collections d'actifs décrivent le quoi ; les politiques actives sont évaluées de façon déterministe, puis compilées pour les plateformes connectées.",
+  "tabs": {
+    "policies": "Politiques",
+    "audiences": "Audiences",
+    "assetCollections": "Collections d'actifs",
+    "check": "Vérifier l'accès",
+    "releases": "Releases",
+    "ledger": "Registre des octrois",
+    "targets": "Cibles"
+  },
+  "status": {
+    "draft": "Brouillon",
+    "under_review": "En révision",
+    "approved": "Approuvé",
+    "active": "Actif",
+    "needs_review": "À réviser",
+    "deprecated": "Obsolète",
+    "retired": "Retiré"
+  },
+  "transitions": {
+    "draft": "Renvoyer en brouillon",
+    "under_review": "Demander une révision",
+    "approved": "Approuver",
+    "active": "Activer",
+    "needs_review": "Signaler pour révision",
+    "deprecated": "Marquer obsolète",
+    "retired": "Retirer"
+  },
+  "policyTypes": {
+    "Set": "Ensemble",
+    "Offer": "Offre",
+    "Agreement": "Accord"
+  },
+  "conflicts": {
+    "prohibit": "Les interdictions l'emportent (prohibit)",
+    "perm": "Les permissions l'emportent (perm)",
+    "invalid": "Un conflit invalide la politique (invalid)"
+  },
+  "ruleKinds": {
+    "permission": "Permission",
+    "prohibition": "Interdiction",
+    "obligation": "Obligation"
+  },
+  "enforcement": {
+    "platform": "Appliqué par la plateforme",
+    "workflow": "Workflow",
+    "advisory": "Consultatif"
+  },
+  "verdict": {
+    "allow": "Autorisé",
+    "deny": "Refusé",
+    "conditional": "Autorisé une fois les devoirs remplis",
+    "not_applicable": "Aucune permission applicable (refusé)"
+  },
+  "effect": {
+    "permit": "autorise",
+    "prohibit": "interdit",
+    "pending_duties": "devoirs en attente",
+    "constraint_unmet": "contrainte non satisfaite"
+  },
+  "list": {
+    "new": {
+      "policy": "Nouvelle politique",
+      "audience": "Nouvelle audience",
+      "asset_collection": "Nouvelle collection d'actifs",
+      "target": "Nouvelle cible"
+    },
+    "import": "Importer ODRL",
+    "type": "Type",
+    "rules": "Règles",
+    "domains": "Domaines",
+    "membership": "Définition",
+    "membershipSummary": "{{members}} membres · {{refinements}} raffinements",
+    "usedBy": "Utilisé par",
+    "versionsTitle": "Versions de cette famille",
+    "personalDraft": "Brouillon personnel",
+    "audiencesHint": "Les audiences (PartyCollections ODRL) sont des groupes réutilisables de principaux : utilisateurs ou groupes explicites, affinés par des attributs tels que les rôles métier Ontos. Elles sont indépendantes des équipes Ontos.",
+    "collectionsHint": "Les collections d'actifs (AssetCollections ODRL) sont des ensembles réutilisables d'actifs de données : sécurisables UC explicites, affinés par classification, tag ou domaine.",
+    "shacl": "Formes SHACL",
+    "shaclHint": "Téléchargez les formes SHACL qui valident les politiques ODRL par rapport au profil Ontos (tout moteur SHACL)"
+  },
+  "form": {
+    "title": {
+      "create": {
+        "policy": "Nouvelle politique d'accès",
+        "audience": "Nouvelle audience",
+        "asset_collection": "Nouvelle collection d'actifs",
+        "target": "Nouvelle cible"
+      },
+      "edit": {
+        "policy": "Modifier la politique d'accès",
+        "audience": "Modifier l'audience",
+        "asset_collection": "Modifier la collection d'actifs",
+        "target": "Modifier la cible"
+      }
+    },
+    "description": {
+      "policy": "Une politique ODRL : permissions, interdictions et obligations sur des actifs, pour des audiences ou des principaux.",
+      "audience": "Une PartyCollection ODRL : principaux listés, restreints par le raffinement (toutes les conditions doivent être vraies). Sans principal listé, le raffinement sélectionne parmi tous les principaux ; sans l'un ni l'autre, l'audience est vide.",
+      "asset_collection": "Une AssetCollection ODRL : actifs listés (un catalogue ou un schéma couvre ses enfants), restreints par le raffinement.",
+      "target": "Destination des politiques compilées : une plateforme, les sécurisables qu'elle gère et les modes de livraison autorisés pour les releases."
+    },
+    "ownerTeam": "Équipe propriétaire",
+    "project": "Projet",
+    "domains": "Domaines",
+    "tags": "Tags",
+    "version": "Version",
+    "personalDraft": "Créer en tant que brouillon personnel (visible par moi seul)",
+    "none": "Aucun",
+    "policyType": "Type de politique",
+    "conflict": "Stratégie de conflit",
+    "inheritFrom": "Hérite de (IRI de politique)",
+    "builder": "Éditeur de règles",
+    "json": "JSON ODRL",
+    "jsonHint": "Règles en JSON ODRL : {\"permission\": [...], \"prohibition\": [...], \"obligation\": [...]}. Les règles compactes sont développées en règles atomiques à l'enregistrement.",
+    "builderUnsupported": "Ces règles utilisent des constructions que l'éditeur ne peut pas afficher (opérateurs logiques ou collections en ligne). Continuez à les modifier en JSON.",
+    "validate": "Valider",
+    "valid": "Valide selon ODRL 2.2 et le profil Ontos.",
+    "principals": "Principaux",
+    "principalsHint": "Choisissez des groupes et des utilisateurs dans l'annuaire (Entra ID) ou saisissez-les ; les principaux de service s'écrivent sp:<application id>. Laissez tout vide pour sélectionner uniquement par le raffinement.",
+    "assets": "Actifs",
+    "assetsHint": "Un par ligne, par ex. uc:catalog.schema ou uc:catalog.schema.table. Un catalogue ou un schéma couvre ses enfants.",
+    "refinement": "Raffinement",
+    "audienceRefinementHint": "Les membres doivent aussi satisfaire ces conditions (par ex. Rôle métier = Analyst).",
+    "assetRefinementHint": "Les actifs doivent aussi satisfaire ces conditions (par ex. Classification = pii).",
+    "refinementUnsupported": "Ce raffinement utilise des contraintes logiques ; il est conservé tel quel.",
+    "contentLocked": "Cette version est {{status}} — les règles et les membres sont verrouillés. Renvoyez-la en brouillon (tant qu'elle est en révision) ou créez une nouvelle version pour les modifier ; le nom, la propriété, les domaines et les tags restent modifiables.",
+    "nameRequired": "Le nom est obligatoire",
+    "created": "Créé",
+    "updated": "Enregistré",
+    "saveFailed": "Échec de l'enregistrement",
+    "incompleteRules": "Certaines règles sont incomplètes",
+    "offerFor": "Conditions pour le produit de données",
+    "offerForNone": "Non lié à un produit",
+    "offerForHint": "Chaque Accord conclu pour ce produit (demande d'accès approuvée) hérite des interdictions et obligations de cette Offre. Une Offre n'accorde elle-même l'accès à personne. Ses interdictions s'appliquent aussi aux Accords conclus avant elle et aux accès sur les tables du produit ; sans produit, elles s'appliquent à tous.",
+    "groups": "Groupes",
+    "groupsPlaceholder": "Ajouter des groupes (recherche dans l'annuaire si configurée)…",
+    "users": "Utilisateurs",
+    "usersPlaceholder": "Ajouter des utilisateurs par e-mail…",
+    "servicePrincipals": "Principaux de service"
+  },
+  "rules": {
+    "empty": "Aucune règle pour l'instant.",
+    "kind": "Règle",
+    "action": "Action",
+    "remove": "Supprimer la règle",
+    "target": "Cible",
+    "targetMode": "Type de cible",
+    "targetAsset": "Actif",
+    "targetCollection": "Collection d'actifs",
+    "targetRef": "Actif cible",
+    "pickCollection": "Choisissez une collection d'actifs",
+    "assignee": "Bénéficiaire",
+    "assigneeMode": "Type de bénéficiaire",
+    "assigneeAudience": "Audience",
+    "assigneePrincipal": "Principal",
+    "assigneeEveryone": "Tout le monde",
+    "assigneeRef": "Bénéficiaire",
+    "pickAudience": "Choisissez une audience",
+    "constraints": "Contraintes (toutes doivent être vraies)",
+    "duties": "Devoirs (à remplir d'abord)",
+    "remedies": "Recours (en cas de violation)"
+  },
+  "constraints": {
+    "none": "Aucune contrainte.",
+    "and": "ET",
+    "leftOperand": "Opérande",
+    "operator": "Opérateur",
+    "value": "Valeur",
+    "listPlaceholder": "a, b, c",
+    "add": "Ajouter une condition",
+    "remove": "Supprimer la condition"
+  },
+  "check": {
+    "title": "Vérifier l'accès",
+    "descriptionAll": "Évaluez une demande au regard de toutes les politiques actives et voyez précisément pourquoi elle est autorisée ou refusée.",
+    "descriptionPolicy": "Évaluez une demande au regard de cette politique (simulation, quel que soit son statut) ou de toutes les politiques actives.",
+    "principal": "Principal",
+    "groups": "Groupes (séparés par des virgules)",
+    "action": "Action",
+    "asset": "Actif",
+    "assetAttributes": "Attributs de l'actif",
+    "context": "Contexte",
+    "fulfilledDuties": "Devoirs remplis :",
+    "onlyThisPolicy": "Cette politique uniquement (simulation)",
+    "run": "Évaluer",
+    "failed": "Échec de l'évaluation",
+    "modeWhatIf": "Simulation",
+    "modeActive": "Politiques actives",
+    "evaluated": "{{count}} politiques évaluées",
+    "resolvedAttributes": "Attributs du principal résolus :",
+    "matchedRules": "Règles correspondantes",
+    "notPlatformEnforced": "Non appliqué par la plateforme"
+  },
+  "import": {
+    "title": "Importer une politique ODRL (JSON-LD)",
+    "description": "Collez une politique W3C ODRL 2.2. Elle est importée comme nouveau brouillon ; sa stratégie de conflit déclarée est conservée (la valeur par défaut de la spécification est 'invalid').",
+    "submit": "Importer",
+    "done": "Politique importée",
+    "failed": "Échec de l'importation",
+    "invalidJson": "JSON non valide"
+  },
+  "details": {
+    "back": "Retour aux politiques d'accès",
+    "notFound": "Introuvable",
+    "overview": "Vue d'ensemble",
+    "iri": "IRI ODRL",
+    "copyIri": "Copier l'IRI",
+    "createdBy": "Créé par {{user}}",
+    "changeSummary": "Résumé des modifications",
+    "rules": "Règles",
+    "rulesHint": "Règles ODRL atomiques. Les interdictions et les permissions sont départagées par la stratégie de conflit.",
+    "everyone": "Tout le monde",
+    "ruleSentence": {
+      "permission": "<who>{{assignee}}</who> peut <act>{{action}}</act> sur <tgt>{{target}}</tgt>",
+      "prohibition": "<who>{{assignee}}</who> ne peut pas <act>{{action}}</act> sur <tgt>{{target}}</tgt>",
+      "obligation": "<who>{{assignee}}</who> doit <act>{{action}}</act> sur <tgt>{{target}}</tgt>",
+      "permissionNoTarget": "<who>{{assignee}}</who> peut <act>{{action}}</act>",
+      "prohibitionNoTarget": "<who>{{assignee}}</who> ne peut pas <act>{{action}}</act>",
+      "obligationNoTarget": "<who>{{assignee}}</who> doit <act>{{action}}</act>"
+    },
+    "when": "quand",
+    "duty": "Devoir",
+    "remedy": "Recours",
+    "validation": "Validation",
+    "readyToActivate": "Valide — prêt à être activé.",
+    "audienceDefinition": "Définition de l'audience",
+    "audienceSemantics": "Un principal fait partie de l'audience s'il figure parmi les principaux listés (ou tout principal, si aucun n'est listé) et s'il satisfait le raffinement. Une audience sans l'un ni l'autre ne correspond à personne.",
+    "collectionDefinition": "Définition de la collection d'actifs",
+    "collectionSemantics": "Un actif fait partie de la collection s'il se trouve sous l'un des actifs listés (ou tout actif, si aucun n'est listé) et s'il satisfait le raffinement. Une collection sans l'un ni l'autre ne correspond à rien.",
+    "allPrincipals": "Tous les principaux (sélectionnés par le raffinement)",
+    "allAssets": "Tous les actifs (sélectionnés par le raffinement)",
+    "usedBy": "Utilisé par les politiques",
+    "notUsed": "Non référencé par aucune politique.",
+    "jsonld": "JSON-LD ODRL",
+    "jsonldHint": "La politique sous forme de document W3C ODRL 2.2 (profil Ontos).",
+    "download": "Télécharger",
+    "newVersion": "Nouvelle version",
+    "newVersionHint": "Crée une copie brouillon de la v{{version}}. La version actuelle reste en vigueur jusqu'à l'activation de la nouvelle.",
+    "versionCreated": "Version {{version}} créée",
+    "versionFailed": "Échec de la création de la version",
+    "statusConfirm": "Passer de {{from}} à {{to}} ?",
+    "statusComment": "Commentaire (ajouté à la chronologie)",
+    "statusChanged": "Statut défini sur {{status}}",
+    "statusFailed": "Échec du changement de statut",
+    "confirm": "Confirmer",
+    "deleteTitle": "Supprimer",
+    "deleteConfirm": "Supprimer {{name}} v{{version}} ? Cette action est irréversible.",
+    "deleted": "Supprimé",
+    "deleteFailed": "Échec de la suppression",
+    "personalDraftMessage": "Seuls vous (et les administrateurs) pouvez voir ce brouillon personnel tant que vous ne l'avez pas soumis pour examen.",
+    "noDescription": "Aucune description.",
+    "versionsInFamily": "{{count}} versions",
+    "created": "Créé",
+    "updated": "Mis à jour",
+    "noTags": "Aucun tag",
+    "linkedConcepts": "Concepts liés",
+    "linkFailed": "Échec de la mise à jour du lien de concept",
+    "fromAccessGrant": "Enregistré à partir d'un octroi d'accès approuvé",
+    "offerFor": "Conditions d'utilisation (Offre) pour le produit de données",
+    "subjectMissing": "(le produit n'existe plus)",
+    "shacl": {
+      "check": "Valider avec SHACL",
+      "conforms": "Conforme aux formes SHACL ODRL d’Ontos.",
+      "findings": "{{count}} constat(s) SHACL",
+      "failed": "La validation SHACL a échoué"
+    }
+  },
+  "releases": {
+    "hint": "Une release compile toutes les politiques actives d'une cible en octrois concrets, les compare au registre des octrois et diffuse la modification via les modes de livraison après révision.",
+    "compile": "Compiler la release",
+    "createFailed": "Échec de la compilation d'une release",
+    "changes": "Modifications",
+    "delivery": "Livraison",
+    "created": "Créé",
+    "errorCount": "{{count}} erreurs",
+    "kind": {
+      "policy": "Release de politique",
+      "revocation": "Révocation",
+      "agreement": "Accord"
+    },
+    "status": {
+      "draft": "Brouillon",
+      "under_review": "En révision",
+      "approved": "Approuvé",
+      "delivered": "Livré",
+      "applied": "Appliqué",
+      "failed": "Échoué",
+      "superseded": "Remplacé",
+      "discarded": "Abandonné"
+    },
+    "transition": {
+      "under_review": "Soumettre pour révision",
+      "approved": "Approuver",
+      "draft": "Renvoyer en brouillon",
+      "discarded": "Abandonner"
+    },
+    "modes": {
+      "direct": "Directe",
+      "indirect": "Indirecte (Git)",
+      "manual": "Manuelle"
+    },
+    "modeHint": {
+      "direct": "Appliquer GRANT / REVOKE immédiatement via le SDK Databricks ; le registre est mis à jour pour chaque élément appliqué.",
+      "indirect": "Écrire la release en YAML Ontos dans le dépôt Git pour que votre CI l'applique.",
+      "manual": "Notifier les administrateurs avec un runbook SQL à exécuter manuellement."
+    },
+    "severity": {
+      "error": "Erreur",
+      "warning": "Avertissement",
+      "info": "Info"
+    },
+    "gate": {
+      "workflow": "Workflow",
+      "abac": "ABAC",
+      "unsupported": "Non pris en charge"
+    },
+    "notFound": "Release introuvable.",
+    "actionFailed": "Échec de l'action",
+    "recompile": "Recompiler",
+    "recompiled": "Release recompilée",
+    "deliver": "Livrer",
+    "deliverTitle": "Livrer la release",
+    "deliverDescription": "Choisissez les modes de livraison à utiliser. Seuls les modes activés dans Paramètres → Livraison sont disponibles.",
+    "noModes": "Aucun mode de livraison n'est activé. Activez-en un dans Paramètres → Livraison.",
+    "delivered": "Release livrée",
+    "confirmApplied": "Confirmer l'application",
+    "confirmDescription": "Confirmez que la release a été appliquée sur la cible (par ex. la modification Git a été fusionnée et exécutée, ou le runbook SQL a été exécuté). Le registre des octrois est mis à jour en conséquence.",
+    "appliedDone": "Release marquée comme appliquée",
+    "statusChanged": "Statut mis à jour",
+    "statusDialog": "Modifier le statut de {{name}}.",
+    "awaitingConfirmation": "Livrée en mode Indirect / Manuel. Confirmez une fois la modification appliquée sur la cible — jusque-là, le registre des octrois reste inchangé.",
+    "liveDiff": "Vérifier l'état réel",
+    "liveDiffFailed": "Impossible de lire les octrois réels",
+    "liveState": "État réel",
+    "inSync": "Synchronisé",
+    "drift": "Dérive",
+    "liveHint": "{{count}} sécurisables vérifiés à {{at}} (rapport uniquement).",
+    "liveMissing": "Souhaité mais non octroyé sur la plateforme",
+    "liveStale": "Octroyé par Ontos mais plus souhaité",
+    "liveUnmanaged": "Octroyé en dehors d'Ontos (non modifié)",
+    "description": "État souhaité compilé de toutes les politiques d'accès actives pour cette cible.",
+    "target": "Cible",
+    "changeSummary": "+{{add}} / −{{remove}} / ~{{update}}",
+    "desiredGrants": "Octrois souhaités",
+    "compiledAt": "Compilé le",
+    "createdBy": "Compilé par",
+    "submittedBy": "Soumis par",
+    "approvedBy": "Approuvé par",
+    "deliveredVia": "Livré via",
+    "applied": "Appliqué",
+    "sourcePolicies": "Politiques sources",
+    "issues": "Problèmes de compilation",
+    "errorsBlock": "Les erreurs bloquent la révision — corrigez les politiques et recompilez.",
+    "changesHint": "Différence avec le registre des octrois ; {{unchanged}} octrois inchangés. Les octrois qu'Ontos n'a pas appliqués ne sont jamais révoqués.",
+    "toGrant": "À octroyer",
+    "toRevoke": "À révoquer",
+    "expiryUpdates": "Mises à jour d'expiration",
+    "sql": "Runbook SQL",
+    "copySql": "Copier le SQL",
+    "sqlCopied": "SQL copié",
+    "none": "Aucun",
+    "gated": "Non compilé en octrois",
+    "gatedHint": "Ces permissions nécessitent un workflow (devoirs, finalité) ou une application basée sur les attributs ; elles ne sont jamais octroyées sans condition.",
+    "deliveryHistory": "Historique des livraisons",
+    "itemsFailed": "{{count}} éléments en échec",
+    "untrack": "Plus suivi",
+    "untrackHint": "Ces octrois existaient déjà sur la plateforme avant qu'Ontos ne les applique. Ontos cesse de les suivre et ne les révoque pas.",
+    "abacKind": {
+      "column_mask": "Masque de colonne",
+      "row_filter": "Filtre de lignes"
+    },
+    "deliverBlockedSod": "Séparation des tâches : vous avez compilé ou soumis cette publication, un autre utilisateur disposant d'un accès en écriture doit donc la livrer.",
+    "confirmBlockedSod": "Séparation des tâches : vous avez approuvé ou soumis cette publication, un autre utilisateur disposant d'un accès en écriture doit donc confirmer son application.",
+    "partial": "Vérifié en partie"
+  },
+  "ledger": {
+    "hint": "Octrois appliqués par Ontos via des releases et suivis — base de la révocation temporisée (RGPD). Les octrois créés en dehors d'Ontos ne sont pas listés.",
+    "principal": "Principal",
+    "securable": "Sécurisable",
+    "privilege": "Privilège",
+    "expires": "Expiration",
+    "expired": "expiré",
+    "sources": "Issus des politiques",
+    "release": "Release",
+    "viewRelease": "Voir la release",
+    "implied": "implicite",
+    "impliedTitle": "Privilège parent (USE CATALOG / USE SCHEMA) requis pour atteindre l'objet octroyé",
+    "statusActive": "Actif",
+    "statusRevoked": "Révoqué",
+    "revokeExpired": "Révoquer les expirés ({{count}})",
+    "revokeFailed": "Échec de la révocation des octrois expirés",
+    "revokeDone": "Release de révocation pour {{count}} octrois : {{status}}",
+    "nothingExpired": "Aucun octroi expiré",
+    "statusReleased": "Plus suivi",
+    "preexisting": "préexistant",
+    "preexistingTitle": "Déjà présent sur la plateforme lorsqu'Ontos l'a appliqué — Ontos ne le révoque jamais"
+  },
+  "duties": {
+    "title": "Devoirs",
+    "openHint": "{{count}} en attente — l'accès est octroyé une fois que tous les devoirs sont remplis.",
+    "allDone": "Tous les devoirs sont remplis.",
+    "fulfilledBy": "Rempli par {{who}} le {{at}}",
+    "byGrantee": "À accepter par le bénéficiaire de l'octroi",
+    "byAdmin": "À remplir par un administrateur des politiques d'accès",
+    "accept": "Accepter les conditions",
+    "markFulfilled": "Marquer comme rempli",
+    "open": "En attente",
+    "note": "Note (facultatif)",
+    "failed": "Impossible de remplir le devoir",
+    "done": "{{duty}} rempli",
+    "partyAccepted": "{{party}} : accepté",
+    "partyWaiting": "{{party}} : pas encore accepté",
+    "partyCannot": "{{party}} : un groupe ne peut pas accepter — seul un utilisateur nommé le peut"
+  },
+  "terms": {
+    "title": "Conditions d'utilisation",
+    "myRequests": "Mes demandes",
+    "notFound": "Accord introuvable, ou vous n'en êtes pas partie.",
+    "grants": "Votre accès",
+    "prohibitions": "Non autorisé",
+    "obligations": "Obligations",
+    "summary": "Accès {{level}} à {{product}}",
+    "summaryUntil": "Accès {{level}} à {{product}} jusqu'au {{until}}",
+    "summaryEnded": "L'accès {{level}} à {{product}} a pris fin",
+    "summaryRevoked": "L'accès {{level}} à {{product}} a été révoqué",
+    "levels": {
+      "READ": "Lecture",
+      "WRITE": "Lecture et écriture",
+      "MANAGE": "Gestion"
+    },
+    "technicalDetails": "Détails techniques",
+    "grantReference": "Octroi d'accès"
+  },
+  "targets": {
+    "target": "Cible",
+    "hint": "Les cibles déterminent où les releases sont compilées. Tant qu'aucune cible Unity Catalog n'est active, la cible intégrée 'uc' couvre tout Unity Catalog. Deux cibles actives d'un même système ne peuvent pas se chevaucher.",
+    "key": "Clé",
+    "keyHint": "Identifiant stable utilisé par les releases et le registre des octrois (par ex. uc, uc-prod). Figé dès que la cible a plus d'une version.",
+    "system": "Système",
+    "scope": "Périmètre",
+    "scopeAll": "Tout",
+    "scopeHint": "Préfixes de sécurisables gérés par cette cible, un par ligne (catalogue ou catalogue.schéma). Vide = tout le système. Réduire le périmètre arrête le suivi des octrois hors périmètre ; ils ne sont jamais révoqués.",
+    "deliveryModes": "Modes de livraison autorisés",
+    "deliveryModesHint": "Aucun sélectionné = tout mode activé dans les Paramètres.",
+    "allModes": "Tout mode activé",
+    "schedule": "Planification de la réconciliation des dérives",
+    "scheduleHint": "Expression cron (Quartz ou 5 champs). Les dérives sont signalées, jamais corrigées automatiquement.",
+    "driftReportOnly": "Politique de dérive : rapport uniquement",
+    "tracked": "Octrois suivis",
+    "definition": "Cible",
+    "semantics": "Les releases de cette cible ne compilent que les sécurisables de son périmètre et sont diffusées par ses modes de livraison autorisés."
+  },
+  "drift": {
+    "title": "Dérive",
+    "hint": "Rapport uniquement : le registre des octrois comparé aux octrois réels. Rien n'est octroyé ni révoqué. La tâche horaire vérifie chaque cible lorsque sa planification de réconciliation arrive à échéance.",
+    "unreadable": "Les octrois réels ne peuvent pas encore être lus depuis cette plateforme — aucune vérification de dérive.",
+    "run": "Vérifier maintenant",
+    "none": "Aucun rapport de dérive pour l'instant.",
+    "failed": "Échec de la vérification de dérive",
+    "status": {
+      "in_sync": "Synchronisé",
+      "drift": "Dérive",
+      "error": "Illisible",
+      "partial": "Partiellement vérifié"
+    },
+    "counts": "{{missing}} manquants · {{unmanaged}} non gérés · {{tracked}} suivis",
+    "missing": "Suivi par Ontos, absent de la plateforme",
+    "unmanaged": "Sur la plateforme, non suivi par Ontos",
+    "truncated": "Seuls les premiers sécurisables ont été vérifiés.",
+    "history": "Précédents"
+  },
+  "issues": {
+    "abac_outside_scope": "{{rule}} : la restriction sur {{securables}} dépasse le périmètre de cette cible ({{scope}})",
+    "abac_unsupported_platform": "{{rule}} : les cibles Snowflake ne peuvent pas encore appliquer cette restriction ({{kind}})",
+    "abac_unsupported_target": "{{rule}} : les politiques ABAC s'appliquent aux tables, pas à un objet de type {{kind}} ({{name}})",
+    "access_policy_error": "La requête n'a pas pu aboutir",
+    "assignee_inexact": "{{rule}} : {{reason}} — seuls les principaux résolubles reçoivent l'octroi",
+    "assignee_missing": "{{rule}} : aucun bénéficiaire, donc rien n'est accordé — nommez la partie, ou écrivez '{{everyone}}'",
+    "audience_empty": "Une audience nécessite des membres ou un raffinement (une audience vide signifie tout le monde)",
+    "broad_grant": "{{rule}} : 'use' est compilé en ALL PRIVILEGES",
+    "builtin_orphaned": "Les octrois suivis par la cible intégrée '{{key}}' deviendraient orphelins — utilisez la clé '{{key}}' pour la première cible Unity Catalog afin de les adopter",
+    "collection_empty": "Une collection d'actifs nécessite des membres ou un raffinement",
+    "column_mask": "{{rule}} est appliqué sous forme de masque de colonne",
+    "column_mask_now": "{{rule}} est appliqué sous forme de masque de colonne (appliqué immédiatement — un masque ne peut pas attendre son début à {{at}})",
+    "confirm_status": "Seules les releases livrées peuvent être confirmées comme appliquées",
+    "conflict_invalid_voids": "conflict=invalid annule toute la politique si une permission et une interdiction entrent en conflit",
+    "connection_user_name_case": "user_name_case doit être l'une des valeurs suivantes : {{allowed}}",
+    "connection_user_names": "user_names doit associer chaque principal à son NAME d'utilisateur Snowflake (texte)",
+    "connection_views": "views doit être une liste de noms d'objets",
+    "constraint_no_left_operand": "leftOperand est manquant dans la contrainte",
+    "constraint_no_operator": "operator est manquant dans la contrainte",
+    "constraint_not_object": "La contrainte doit être un objet",
+    "constraint_right_operand": "La contrainte requiert exactement l'un de rightOperand / rightOperandReference",
+    "cron_unsupported": "'{{expr}}' n'est pas une expression cron prise en charge ({{reason}})",
+    "delete_status": "Seules les versions en brouillon ou retirées peuvent être supprimées (celle-ci est {{status}}).",
+    "deliver_status": "Seules les releases approuvées, livrées ou échouées peuvent être livrées ; celle-ci est {{status}}",
+    "delivery_failed": "La release n'a pas pu être livrée : vérifiez sa cible et ses modes de livraison",
+    "delivery_not_configured": "Le service de livraison n'est pas configuré",
+    "denied_by_prohibition": "{{principal}} {{action}} {{securable}} supprimé par {{rule}}",
+    "direct_unsupported": "Les cibles {{system}} ne peuvent pas être livrées en mode direct — utilisez Indirecte ou Manuelle",
+    "drift_not_found": "Rapport de dérive introuvable",
+    "drift_policy_unsupported": "La politique de dérive '{{policy}}' n'est pas prise en charge (rapport uniquement)",
+    "duty_admin_only": "Seul un administrateur des politiques d'accès autre que le bénéficiaire de l'Accord peut remplir '{{action}}'",
+    "duty_assignee_only": "Seul le bénéficiaire de l'Accord peut remplir '{{action}}'",
+    "duty_fulfilled": "'{{action}}' est déjà rempli",
+    "duty_grant_ended": "L'accès a pris fin, ses obligations ne peuvent donc plus être remplies",
+    "duty_not_agreement": "Les devoirs sont remplis sur les Accords (la convention d'une partie concrète)",
+    "duty_not_on_permission": "Seules les permissions peuvent porter des devoirs (utilisez 'remedy' sur les interdictions)",
+    "party_duty_needs_user": "Seul un utilisateur peut remplir '{{action}}', mais la permission est attribuée à {{assignee}} — attribuez-la à un utilisateur ou retirez le devoir",
+    "expired": "{{rule}} a expiré le {{at}} — non octroyé",
+    "expires_at_prohibition": "{{principal}} {{action}} {{securable}} expire le {{at}}, date d'entrée en vigueur de {{rule}}",
+    "expiring_outside_scope": "{{count}} octroi(s) à durée limitée sont hors du périmètre de la cible ; ils restent suivis ici jusqu'à leur expiration, puis sont révoqués",
+    "foreign_target": "{{rule}} : {{target}} n'est pas un sécurisable Unity Catalog ou Snowflake — ignoré",
+    "inheritance": "Héritage : {{detail}}",
+    "ledger_changed": "Les politiques ou le registre des accès ont changé depuis l'approbation de cette version, qui livrerait maintenant des changements non approuvés — renvoyez-la en brouillon et recompilez-la",
+    "live_grants_unreadable": "Les octrois réels ne peuvent pas encore être lus depuis {{system}}",
+    "logical_empty": "La contrainte logique '{{operator}}' nécessite au moins un opérande",
+    "mask_overridden": "{{rule}} : la permission propre à la politique prévaut sur le masque (conflict=perm)",
+    "modes_not_allowed": "Mode(s) de livraison non autorisé(s) pour cette cible : {{modes}}",
+    "modes_not_enabled": "Mode(s) de livraison non activé(s) dans les Paramètres : {{modes}}",
+    "no_delivery_mode": "Aucun mode de livraison n'est activé dans Paramètres → Livraison",
+    "no_principals": "{{rule}} : le bénéficiaire ne correspond à personne",
+    "no_rules": "Une politique nécessite au moins une permission, une interdiction ou une obligation",
+    "no_target": "Aucune cible active ne compile {{refs}} — configurez une cible d'accès pour cette plateforme",
+    "no_target_more": "Aucune cible active ne compile {{refs}} et {{more}} autre(s) — configurez une cible d'accès pour cette plateforme",
+    "not_a_duty": "'{{action}}' n'est pas un devoir de cet Accord",
+    "not_editable": "Un(e) {{kind}} {{status}} ne peut pas être modifié(e) — créez plutôt une nouvelle version.",
+    "not_found": "{{kind}} introuvable",
+    "not_ready_to_activate": "Pas prêt pour l'activation : {{problems}}",
+    "not_yet_active": "{{rule}} commence le {{at}} — pas encore octroyé",
+    "offer_term": "{{rule}} lie les consommateurs via leurs Accords",
+    "operand_subject_mismatch": "leftOperand '{{operand}}' décrit un(e) {{describes}}, pas un(e) {{expected}}",
+    "outside_scope": "{{count}} droit(s) d'accès sont hors du périmètre de cette cible ({{scope}}) et sont livrés avec la cible qui les couvre",
+    "parent_not_found": "Politique parente {{parent}} introuvable",
+    "inherit_cycle": "Héritage circulaire : {{cycle}}",
+    "policy_conflict_invalid": "{{policy}} : permission et interdiction en conflit selon la stratégie 'invalid' — la politique est nulle : ses permissions sont écartées",
+    "policy_void": "{{policy}} est nulle : sa permission {{principal}} {{action}} {{securable}} entre en conflit avec son interdiction {{rule}} selon la stratégie 'invalid' — ses permissions sont écartées, ses interdictions restent appliquées",
+    "prohibition_inactive": "{{rule}} a pris fin le {{at}}",
+    "prohibition_inexact": "{{rule}} : {{reason}} ; une interdiction ou un masque de colonne doit nommer des principaux et des sécurisables exacts",
+    "prohibition_inexact_assignee": "{{rule}} : bénéficiaire — {{reason}} ; une interdiction doit être exacte pour être appliquée",
+    "prohibition_no_assignee": "{{rule}} : une interdiction nécessite un bénéficiaire — nommez la partie, ou écrivez '{{everyone}}' pour l'interdire à toutes les parties",
+    "prohibition_inexact_target": "{{rule}} : cible — {{reason}} ; une interdiction doit être exacte pour être appliquée",
+    "prohibition_scheduled": "{{rule}} prend effet le {{at}} — les octrois qui se chevauchent expirent alors",
+    "prohibition_unconditional": "{{rule}} : ses contraintes ne peuvent pas être appliquées statiquement — appliqué sans condition",
+    "prohibition_unenforceable": "{{rule}} ne chevauche que partiellement la permission {{grant}} ({{principal}} {{action}} sur {{securable}} ; chevauchement : {{overlap}}), et {{prohibited}} peut appartenir à cette audience. La plateforme n'a pas de DENY, donc l'interdiction ne peut pas être appliquée sur le chevauchement. Pour résoudre : (1) rendre les audiences disjointes : retirer {{prohibited}} de l'audience de la permission ou des groupes qui la contiennent ; (2) restreindre l'interdiction aux principals que la permission n'atteint pas ; (3) si {{prohibited}} doit garder l'accès, supprimer l'interdiction.",
+    "provision_compile_error": "Cette provision ne peut pas être livrée : ses politiques se compilent désormais avec des erreurs. Rejetez-la et créez une nouvelle release",
+    "provision_out_of_date": "Cette provision est obsolète : un droit qu'elle contient a changé depuis sa préparation (une interdiction, une dateTime échue ou une nouvelle échéance). Rejetez-la et créez une nouvelle release",
+    "recompile_draft_only": "Seules les releases de politique en brouillon peuvent être recompilées",
+    "shacl_validation_failed": "La politique n'a pas pu être validée par rapport aux formes SHACL",
+    "ref_not_active": "{{ref}} n'a aucune version active",
+    "refined_collection_uid": "Une collection raffinée doit utiliser 'source', pas 'uid' (ODRL §2.5.5/§2.5.6)",
+    "release_empty": "La release n'a aucune modification à livrer",
+    "release_has_errors": "La release comporte des erreurs de compilation — corrigez les politiques et recompilez",
+    "release_not_found": "Release introuvable",
+    "release_number": "Impossible d'attribuer un numéro de release — veuillez réessayer",
+    "release_separation_of_duties": "Séparation des tâches : l'auteur, le soumetteur ou la personne qui l'a recompilée en dernier lieu ne peut pas approuver cette release",
+    "release_transition": "Impossible de faire passer une release de {{from}} à {{to}}",
+    "remedy_not_on_prohibition": "Seules les interdictions peuvent porter des recours",
+    "rule_no_action": "Il manque une action à la règle",
+    "rule_no_assignee": "Un Accord nécessite un bénéficiaire sur chaque règle",
+    "rule_no_assigner": "Un(e) {{type}} nécessite un émetteur sur chaque règle",
+    "rule_no_target": "Un(e) {{kind}} nécessite un actif cible",
+    "scope_entry_invalid": "L'entrée de périmètre '{{entry}}' n'est pas un nom de sécurisable {{system}}",
+    "scope_overlap": "Le périmètre chevauche des cibles {{system}} actives ou obsolètes : {{targets}} — retirez-les d'abord",
+    "separation_of_duties": "Une version ne peut pas être approuvée ni activée par son auteur ou la personne qui l'a soumise — demandez à un autre responsable.",
+    "snowflake_future_precedence": "{{count}} octroi(s) futur(s) au niveau base de données répété(s) sur des schémas ayant leurs propres octrois futurs (Snowflake n'y applique que ceux du niveau schéma)",
+    "snowflake_objects_as_tables": "Les objets Snowflake sont octroyés comme des tables ; listez les vues dans la connexion de la cible ('views') pour qu'elles soient octroyées ON VIEW",
+    "still_referenced": "Encore référencé par {{count}} version(s) de politique : {{names}}",
+    "subject_forbidden": "Seuls les propriétaires du produit (équipe propriétaire / projet) ou un administrateur peuvent énoncer ses conditions d'utilisation",
+    "subject_incomplete": "Le sujet d'une politique nécessite un type ({{types}}) et un identifiant",
+    "subject_not_found": "Produit de données '{{id}}' introuvable",
+    "subject_offer_only": "Seule une Offre peut énoncer les conditions d'une entité",
+    "target_key_invalid": "La clé doit comporter 2 à 40 lettres minuscules, chiffres, '-' ou '_', et commencer par une lettre",
+    "target_key_locked": "La clé d'une cible ayant plusieurs versions ne peut pas changer",
+    "target_key_taken": "Une autre cible (active ou obsolète) utilise déjà la clé '{{key}}'",
+    "target_tracks_grants": "La cible '{{key}}' suit encore {{count}} octroi(s) — révoquez-les ou retirez-les d'abord du suivi",
+    "transition_not_allowed": "Impossible de passer de {{from}} à {{to}} (autorisé : {{allowed}}).",
+    "unknown_action": "Action inconnue '{{action}}' (absente du profil Ontos)",
+    "unknown_collection_source": "Source de collection inconnue '{{ref}}'",
+    "unknown_conflict": "Stratégie de conflit inconnue '{{conflict}}'",
+    "unknown_delivery_mode": "Mode de livraison inconnu '{{mode}}'",
+    "unknown_delivery_modes": "Mode(s) de livraison inconnu(s) : {{modes}}",
+    "unknown_kind": "Type inconnu '{{kind}}'",
+    "unknown_left_operand": "leftOperand inconnu '{{operand}}' (absent du profil Ontos)",
+    "unknown_operator": "Opérateur inconnu '{{operator}}'",
+    "unknown_profile": "Profil ODRL non reconnu '{{profile}}' — la politique ne peut pas être traitée (ODRL §3.2)",
+    "unknown_reference": "Référence inconnue '{{ref}}'",
+    "unknown_system": "Système inconnu '{{system}}' (disponibles : {{available}})",
+    "unknown_target": "Cible inconnue '{{key}}'. Disponibles : {{available}}",
+    "unsupported_policy_type": "Type de politique non pris en charge '{{type}}'",
+    "untracked_outside_scope": "{{count}} octroi(s) suivi(s) sont hors du périmètre de la cible et ne seront plus suivis (ils restent sur la plateforme)",
+    "used_by_active": "Encore utilisé par des politiques actives (rendez-les obsolètes ou redirigez-les d'abord) : {{names}}",
+    "version_exists": "La version {{version}} existe déjà dans cette famille",
+    "parent_not_active": "La politique parente {{parent}} n'a pas de version active — activez-la d'abord, ou cessez d'en hériter",
+    "connection_user_names_collide": "user_names contient des principals qui ne diffèrent que par la casse, ou deux principals sur un même NAME Snowflake — associez à chaque principal son propre NAME",
+    "release_deliver_separation_of_duties": "Séparation des tâches : l'auteur, le soumetteur ou la personne qui l'a recompilée en dernier lieu ne peut pas livrer cette publication",
+    "release_confirm_separation_of_duties": "Séparation des tâches : la personne qui a approuvé ou soumis cette publication ne peut pas confirmer son application",
+    "release_changed": "Cette version a changé après son approbation — renvoyez-la en brouillon, recompilez-la et faites-la relire",
+    "release_not_approved": "Cette version ne garde aucune trace de ce qui a été approuvé — renvoyez-la en brouillon, recompilez-la et faites-la relire",
+    "agreement_not_active": "Cette version provisionne un Accord qui n'est plus actif ({{names}}) — abandonnez-la",
+    "agreement_not_recorded": "Cette version provisionne un Accord, mais n'enregistre aucun Accord source — abandonnez-la",
+    "attribute_source_failed": "Une source d'attributs de principaux a échoué ({{sources}}) — la version reste bloquée tant que les principaux connus ne peuvent pas être lus",
+    "manage_grant": "{{rule}} : 'ontos:manage' devient MANAGE — le bénéficiaire peut accorder et révoquer des privilèges dessus",
+    "prohibition_target_unenforceable": "{{rule}} : {{targets}} ne peut pas être associé exactement — indiquez le catalogue, le schéma ou l'objet",
+    "adds_withheld": "Les cibles {{system}} sont expérimentales et désactivées : {{count}} nouvel(les) octroi(s) retenu(s), non transmis : {{names}}",
+    "connection_user_names_padded": "Les valeurs de user_names ne doivent pas commencer ou se terminer par un espace : {{principals}}",
+    "permission_no_assignee": "Une permission nécessite un assigné (utilisez '{{everyone}}' pour l'accorder à toutes les parties)",
+    "prohibition_empty_target": "{{rule}} : la cible n'a aucun membre — l'interdiction ne refuse rien tant qu'elle n'en a pas",
+    "prohibition_missing_operand": "{{rule}} : {{attributes}} manquant pour {{principals}} — refusé, car une interdiction ne peut pas être tranchée sans cela",
+    "prohibition_matches_nothing": "{{rule}} : {{targets}} ne désigne aucun objet Unity Catalog — le masque de colonne ne s'appliquerait à rien",
+    "prohibition_wildcard_target": "Les cibles d'une interdiction ne peuvent pas utiliser de caractères génériques — nommez l'objet ou une collection d'actifs",
+    "release_out_of_date": "La version de la politique est périmée : ses octrois attendus ont changé depuis sa compilation. Recompilez-la",
+    "release_compile_errors": "La version de la politique ne peut pas être livrée : les politiques compilent désormais avec des erreurs ({{codes}}). Corrigez-les et recompilez",
+    "release_stale_sources": "Les politiques sources ne sont plus actives ({{sources}}) — créez une nouvelle version au lieu d'utiliser celle-ci",
+    "release_superseded": "La version n°{{sequence}} a été appliquée après celle-ci — cette version est périmée et ferait reculer le Grant Ledger. Abandonnez-la et créez-en une nouvelle",
+    "securable_missing": "{{kind}} {{name}} n'existe pas dans Unity Catalog",
+    "securable_unverified": "Impossible de vérifier que {{kind}} {{name}} existe ({{cause}})",
+    "set_operator_no_values": "'{{operator}}' nécessite au moins une valeur",
+    "subject_not_offer": "Seule une Offre peut définir les conditions d'une entité",
+    "system_disabled": "Les cibles {{system}} sont expérimentales et désactivées : un administrateur doit les activer pour les utiliser",
+    "target_disabled": "Les cibles {{system}} sont expérimentales et désactivées ; non compilées : {{refs}}",
+    "user_name_collision": "Plusieurs principaux correspondent à l'utilisateur Snowflake {{user}} : {{principals}}",
+    "wildcard_target": "{{rule}} : {{target}} — les caractères génériques ne sont pas pris en charge ; nommez chaque objet",
+    "malformed_assignee": "{{rule}} : « {{principal}} » ne désigne aucun principal — indiquez l'utilisateur ou le groupe",
+    "malformed_target": "{{rule}} : « {{target}} » ne désigne aucun objet sécurisable — indiquez chaque partie en entier",
+    "connection_key_refused": "Les cibles {{system}} n'acceptent pas le(s) paramètre(s) de connexion {{keys}} (autorisés : {{allowed}} ; les secrets vont dans la configuration de l'application)",
+    "target_switch_tracked": "La cible '{{key}}' suit encore des droits sous {{system}} : une nouvelle version ne peut pas changer le système ou la clé tant qu'ils sont suivis (révoquez-les d'abord)",
+    "blank_name_ref": "{{kind}} « {{ref}} » ne désigne rien — indiquez chaque partie en entier"
+  },
+  "profile": {
+    "actions": {
+      "use": {
+        "label": "Utiliser",
+        "description": "Tout usage de l'actif (action ODRL de premier niveau)."
+      },
+      "transfer": {
+        "label": "Transférer",
+        "description": "Transfert de propriété (action ODRL de premier niveau)."
+      },
+      "read": {
+        "label": "Lire",
+        "description": "Lire/interroger les données (UC SELECT, READ VOLUME, EXECUTE)."
+      },
+      "modify": {
+        "label": "Modifier",
+        "description": "Modifier les données (UC MODIFY, WRITE VOLUME)."
+      },
+      "ontos_browse": {
+        "label": "Parcourir",
+        "description": "Voir les métadonnées sans lire les données (UC BROWSE)."
+      },
+      "ontos_create": {
+        "label": "Créer",
+        "description": "Créer des objets enfants (UC CREATE TABLE/VIEW/FUNCTION/VOLUME)."
+      },
+      "ontos_manage": {
+        "label": "Gérer",
+        "description": "Gérer les octrois et les propriétés (UC MANAGE)."
+      },
+      "distribute": {
+        "label": "Distribuer",
+        "description": "Partager les données avec des tiers."
+      },
+      "derive": {
+        "label": "Dériver",
+        "description": "Créer des données dérivées à partir de l'actif."
+      },
+      "aggregate": {
+        "label": "Agréger",
+        "description": "Utiliser les données uniquement sous forme agrégée."
+      },
+      "ontos_acknowledgeTerms": {
+        "label": "Accepter les conditions",
+        "description": "Accepter les conditions d'utilisation de l'actif (workflow)."
+      },
+      "ontos_obtainApproval": {
+        "label": "Obtenir une approbation",
+        "description": "Obtenir une approbation ou une décision d'autorité (workflow)."
+      },
+      "ontos_recertify": {
+        "label": "Recertifier l'accès",
+        "description": "Reconfirmer périodiquement le besoin d'accès (workflow)."
+      },
+      "delete": {
+        "label": "Supprimer",
+        "description": "Supprimer définitivement toutes les copies de l'actif."
+      },
+      "anonymize": {
+        "label": "Anonymiser",
+        "description": "Anonymiser tout ou partie de l'actif."
+      },
+      "inform": {
+        "label": "Informer",
+        "description": "Informer une partie de l'utilisation (notification)."
+      },
+      "attribute": {
+        "label": "Attribuer",
+        "description": "Attribuer l'usage de l'actif à son propriétaire (devoir d'attribution ODRL)."
+      }
+    },
+    "operands": {
+      "dateTime": {
+        "label": "Date/heure",
+        "description": "Moment de l'utilisation ; compilé en expiration/activation de l'octroi."
+      },
+      "elapsedTime": {
+        "label": "Durée écoulée",
+        "description": "Durée de l'accès ; compilée en octroi à durée limitée."
+      },
+      "purpose": {
+        "label": "Finalité",
+        "description": "Finalité d'utilisation déclarée ; attestée via un workflow, non appliquée techniquement."
+      },
+      "recipient": {
+        "label": "Destinataire",
+        "description": "Partie qui reçoit le résultat de l'utilisation."
+      },
+      "spatial": {
+        "label": "Région",
+        "description": "Région géographique d'utilisation ; compilée en filtre de lignes lorsque c'est pris en charge."
+      },
+      "ontos_classification": {
+        "label": "Classification",
+        "description": "Classification des données de l'actif ; compilée en ABAC basé sur les tags lorsque c'est pris en charge."
+      },
+      "ontos_tag": {
+        "label": "Tag",
+        "description": "Tag de l'actif (namespace/key[=value]) ; compilé en ABAC basé sur les tags lorsque c'est pris en charge."
+      },
+      "ontos_domain": {
+        "label": "Domaine",
+        "description": "Domaine Ontos de l'actif ; matérialisé en octrois concrets."
+      },
+      "ontos_dataProduct": {
+        "label": "Produit de données",
+        "description": "Produit de données auquel l'actif appartient ; matérialisé en octrois concrets."
+      },
+      "ontos_columnTag": {
+        "label": "Tag de colonne",
+        "description": "Tag au niveau de la colonne ; compilé en masque de colonne lorsque c'est pris en charge."
+      },
+      "ontos_rowCondition": {
+        "label": "Condition de ligne",
+        "description": "Prédicat au niveau de la ligne ; compilé en filtre de lignes lorsque c'est pris en charge."
+      },
+      "ontos_businessRole": {
+        "label": "Rôle métier",
+        "description": "Rôle métier Ontos du principal (raffinement d'audience)."
+      },
+      "ontos_group": {
+        "label": "Groupe",
+        "description": "Appartenance du principal à un groupe du fournisseur d'identité."
+      },
+      "ontos_principalAttribute": {
+        "label": "Attribut du principal",
+        "description": "Attribut d'annuaire du principal (ébauche : futures sources IdP/Lakebase)."
+      },
+      "ontos_remark": {
+        "label": "Remarque",
+        "description": "Condition en texte libre affichée aux consommateurs ; non appliquée."
+      }
+    },
+    "operators": {
+      "eq": "égal à",
+      "neq": "différent de",
+      "gt": "supérieur à",
+      "gteq": "supérieur ou égal à",
+      "lt": "inférieur à",
+      "lteq": "inférieur ou égal à",
+      "isA": "est un(e)",
+      "hasPart": "a pour partie",
+      "isPartOf": "fait partie de",
+      "isAllOf": "est tous parmi",
+      "isAnyOf": "est l'un parmi",
+      "isNoneOf": "n'est aucun parmi"
+    }
+  },
+  "shacl": {
+    "thePolicy": "la politique",
+    "constraint": {
+      "MinCountConstraintComponent": "{{path}} est manquant",
+      "MaxCountConstraintComponent": "{{path}} a trop de valeurs",
+      "InConstraintComponent": "{{path}} a une valeur hors de la liste autorisée",
+      "HasValueConstraintComponent": "{{path}} n'a pas la valeur requise",
+      "NodeKindConstraintComponent": "{{path}} a un mauvais type de valeur (IRI attendu)",
+      "NodeConstraintComponent": "{{path}} ne correspond pas à sa forme",
+      "OrConstraintComponent": "{{path}} ne correspond à aucune des formes autorisées",
+      "XoneConstraintComponent": "{{path}} doit correspondre à exactement une des formes autorisées",
+      "NotConstraintComponent": "{{path}} correspond à une forme interdite"
+    }
+  },
+  "kinds": {
+    "policy": "Politique d'accès",
+    "audience": "Audience",
+    "asset_collection": "Collection d'actifs",
+    "target": "Cible"
+  },
+  "abacKinds": {
+    "row_filter": "Filtre de lignes",
+    "column_mask": "Masque de colonne"
+  }
+}

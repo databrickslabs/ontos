@@ -28,9 +28,7 @@
     "searchGraph": "Search Graph",
     "assetTypes": "Asset Types",
     "tags": "Tags",
-    "entitlements": "Entitlements",
     "securityFeatures": "Security Features",
-    "entitlementsSync": "Entitlements Sync",
     "general": "General",
     "uiCustomization": "UI Customization",
     "connectors": "Connectors",
@@ -113,7 +111,9 @@
     "schemaImporter": "Schema Importer",
     "dataProductTypes": "Data Product Types",
     "certificationLevels": "Certification Levels",
-    "maturityLevels": "Maturity Levels"
+    "maturityLevels": "Maturity Levels",
+    "complianceTemplates": "Compliance Templates",
+    "notificationRecipients": "Notification Recipients"
   },
   "accessDenied": {
     "title": "Access Denied",
@@ -262,6 +262,8 @@
       "newFile": "New file",
       "noChanges": "No pending changes",
       "noDiff": "No diff available",
+      "orphaned": "Orphaned",
+      "orphanedHint": "No record has this file any more: Sync All deleted it",
       "title": "Pending Changes"
     },
     "errorTitle": "Error",
@@ -271,6 +273,10 @@
       "cloneSuccess": "Repository cloned successfully",
       "pullError": "Failed to pull changes",
       "pullSuccess": "Repository updated",
+      "syncSuccess": "Sync complete",
+      "syncPartial": "Sync finished with errors",
+      "syncSummary": "{{written}} written, {{unchanged}} unchanged, {{deleted}} orphaned deleted, {{errors}} failed",
+      "syncError": "Failed to sync",
       "pushError": "Failed to push changes",
       "pushSuccess": "Changes pushed successfully",
       "saveError": "Failed to save Git settings",
@@ -279,6 +285,18 @@
     },
     "pendingChanges": "Pending Changes",
     "pullButton": "Pull",
+    "syncAllButton": "Sync All",
+    "syncAllHint": "Write every governance record to the working copy and delete orphaned files",
+    "syncItems": {
+      "git_sync_read_failed": "The {{entity_type}} records couldn't be read; their files in {{file}}/ are left as they are.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} couldn't be converted to YAML; its file in {{file}}/ is left as it is.",
+      "delivery_git_filename_taken": "{{file}} is taken by another record or by a file the app didn't write; {{entity_type}} {{entity_id}} wasn't written.",
+      "delivery_git_write_failed": "{{file}} couldn't be written ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "The orphaned file {{file}} couldn't be deleted.",
+      "git_sync_unknown_files_left": "{{count}} file(s) without a record weren't written by the app and are left as they are: {{files}}",
+      "git_sync_no_records_files_kept": "No {{entity_type}} records were found; their files are left as they are.",
+      "more": "…and {{count}} more"
+    },
     "pushButton": "Push",
     "repoStatus": "Repository Status",
     "saveButton": "Save Settings",
@@ -296,7 +314,14 @@
     "volumeSyncWarningTitle": "Export not written to the volume",
     "errors": {
       "git_volume_invalid": "The volume setting \"{{value}}\" doesn't name a Unity Catalog volume. Use /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume>, or a volume name with the catalog and schema set in the general settings.",
-      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "{{path}} couldn't be written to the volume. The change is in the repository and is pushed as usual; check that the app can write to the volume (WRITE VOLUME).",
+      "git_sync_in_progress": "A Sync All is already running. Wait for it to finish, then try again.",
+      "git_sync_unavailable": "Clone the Git repository before syncing.",
+      "git_push_conflict": "The remote branch {{branch}} has changes that conflict with the local changes to {{files}}. Nothing was pushed and the changes are still pending. Resolve the conflict in the remote repository, then push again.",
+      "git_push_rejected": "The remote refused the push to {{branch}}. The changes are still pending; check that the branch accepts pushes from the app.",
+      "git_leftover_rebase_conflict": "Changes written to the working copy during an interrupted rebase conflict with {{branch}} in {{files}}. Nothing was pushed; the changes are kept in the working copy and in the stash commit {{snapshot}}. Resolve the conflict in the working copy, then push again.",
+      "git_clone_leftover_rebase_kept": "A change of an interrupted rebase is kept in the Git working copy under {{ref}}. Resolve it (then push) or discard it in the repository first: a new clone would delete it.",
+      "git_sync_failed": "Sync All failed. Nothing was committed; check the app logs, then try again."
     },
     "removeTokenButton": "Remove saved token"
   },
@@ -976,7 +1001,23 @@
     "saveSuccess": "Workflow configuration saved successfully",
     "selectOption": "Select an option",
     "noParameters": "No configurable parameters for this workflow.",
-    "saveButton": "Save Configuration"
+    "saveButton": "Save Configuration",
+    "noTeam": "No team",
+    "teamsUnavailable": "Teams could not be loaded",
+    "unknownTeam": "Unknown team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Team {{teamId}} does not exist. Choose an existing team or no team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Saved, but the installed job could not be updated, so it doesn't pass {{arguments}} yet. Reinstall the job."
+    },
+    "errorCodes": {
+      "jobs_config_stale": "Someone else saved this configuration after you opened it, so your changes were not saved. Close and reopen the dialog to load the latest version, then make your changes again.",
+      "jobs_config_push_failed": "The installed job could not be updated with this configuration, so the save was undone. Try again.",
+      "jobs_schedule_cron_invalid": "The schedule is not a valid Quartz cron expression. Use 6 or 7 fields, for example \"0 30 2 * * ?\". Nothing was saved.",
+      "jobs_schedule_cron_too_frequent": "The schedule runs more often than once an hour. The minimum interval is 1 hour. Nothing was saved.",
+      "jobs_run_as_unavailable": "The installed job could not be updated because the app's service principal is not configured (DATABRICKS_CLIENT_ID). The save was undone."
+    }
   },
   "tags": {
     "enable": "Enable",
@@ -1226,6 +1267,7 @@
       "saveErrorDescription": "Failed to save search configuration. Please try again.",
       "rebuildSuccessTitle": "Index rebuilt",
       "rebuildSuccessDescription": "Search index rebuilt with {{count}} items.",
+      "rebuildStartedDescription": "Search index rebuild started in the background.",
       "rebuildErrorTitle": "Error rebuilding index",
       "rebuildErrorDescription": "Failed to rebuild search index. Please try again."
     },
@@ -1248,6 +1290,13 @@
       "dataAssetReview": "Asset Reviews",
       "tag": "Tags",
       "dataDomain": "Data Domains"
+    },
+    "engine": {
+      "title": "Search engine",
+      "backend": "Backend (requested / active)",
+      "engine": "Engine (requested / active)",
+      "reason": "Fallback reason",
+      "lastProbe": "Last probe"
     }
   },
   "ontologyLibrary": {
@@ -1687,6 +1736,140 @@
       "saveError": "Failed to save",
       "clearTitleError": "Failed to clear title",
       "clearError": "Failed to clear"
+    },
+    "system": {
+      "title": "System ontologies",
+      "description": "Ontologies that ship with Ontos. Switch one off to leave its concepts out of the concept browser, search and term mapping.",
+      "required": "Required",
+      "requiredTooltip": "Ontos needs this ontology (asset types are defined in it), so it cannot be switched off.",
+      "toggleLabel": "Enable {{name}}"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (group)",
+    "description": "Named targets for the NOTIFY action of compliance policies. A policy names one as recipient:'Name'. Only members of the roles you allow can use a recipient in their policies; admins always can.",
+    "add": "Add recipient",
+    "edit": "Edit recipient",
+    "delete": "Delete",
+    "deleteConfirm": "Delete notification recipient '{{name}}'? Policies that name it will fail their NOTIFY actions.",
+    "dialogDescription": "Users, groups and roles that receive the notification, and the roles allowed to name this recipient in their policies.",
+    "empty": "No notification recipients yet.",
+    "noAllowedRoles": "Admins only",
+    "saved": "Notification recipient saved",
+    "deleted": "Notification recipient deleted",
+    "saveFailed": "Could not save the notification recipient",
+    "columns": {
+      "name": "Name",
+      "targets": "Notifies",
+      "allowedRoles": "May be used by",
+      "status": "Status"
+    },
+    "status": {
+      "active": "Active",
+      "disabled": "Disabled"
+    },
+    "fields": {
+      "name": "Name",
+      "nameHint": "Used in rules as recipient:'Name'. No commas or quotes.",
+      "namePlaceholder": "e.g. Data Stewards",
+      "description": "Description",
+      "principals": "Users and groups",
+      "principalsPlaceholder": "Add users or groups",
+      "roleTargets": "App roles to notify",
+      "allowedRoles": "Roles allowed to use it",
+      "allowedRolesHint": "Members of these roles can name this recipient in their compliance policies. Admins always can.",
+      "active": "Active",
+      "activeHint": "A disabled recipient fails the NOTIFY actions that name it, with a reason."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "A notification recipient with this name already exists",
+      "notification_recipient_name_invalid": "The name must not be empty, and must not contain commas, quotes or control characters",
+      "notification_recipient_target_invalid": "'{{target}}' can't be a target: targets are emails, groups, roles or the entity's owners",
+      "notification_recipient_role_unknown": "App role '{{role}}' does not exist",
+      "notification_recipient_in_use": "'{{recipient}}' is named by compliance policies ({{policyNames}}), so it can't be deleted. Change those policies first.",
+      "notification_recipient_rename_failed": "Policy '{{policy}}' names this recipient but can't be re-pointed to the new name. Fix or change that policy first."
+    }
+  },
+  "complianceTemplates": {
+    "title": "Compliance Templates",
+    "intro": "Define typed, grouped governance fields bound to an entity type. Exactly one template can be active per entity type.",
+    "addTemplate": "Add Template",
+    "columns": {
+      "name": "Name",
+      "entityType": "Entity Type",
+      "fields": "Fields",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "entityTypes": {
+      "data_product": "Data Products"
+    },
+    "status": {
+      "active": "Active",
+      "inactive": "Inactive"
+    },
+    "actions": {
+      "edit": "Edit",
+      "activate": "Activate",
+      "deactivate": "Deactivate"
+    },
+    "emptyState": "No compliance templates configured. Click \"Add Template\" to create one.",
+    "dialog": {
+      "editTitle": "Edit Compliance Template",
+      "createTitle": "Add Compliance Template",
+      "editDescription": "Edit fields, defaults, hints and mandatory flags. Changing a field’s type or removing a field/enum value is blocked when products have already stored values.",
+      "createDescription": "Create a template and optionally add fields. Activate it to make it available on the bound entity type.",
+      "name": "Name",
+      "namePlaceholder": "e.g., Terms of Use",
+      "description": "Description",
+      "descriptionPlaceholder": "What this template captures...",
+      "entityType": "Entity Type",
+      "fields": "Fields",
+      "addField": "Add Field",
+      "noFields": "No fields yet. Click \"Add Field\" to define one.",
+      "fieldLabelPlaceholder": "Field label",
+      "groupPlaceholder": "Group (optional)",
+      "optionsPlaceholder": "Options (comma-separated)",
+      "hintPlaceholder": "Hint text (optional)",
+      "defaultPlaceholder": "Default (optional)",
+      "referencePlaceholder": "Reference id (auto)",
+      "mandatory": "Mandatory",
+      "mandatoryWithDefault": "This field is mandatory but has a default — the default will satisfy the requirement, so owners can publish without changing it.",
+      "cancel": "Cancel",
+      "saveChanges": "Save changes",
+      "create": "Create"
+    },
+    "valueTypes": {
+      "string": "Text",
+      "numeric": "Number",
+      "boolean": "Yes/No",
+      "date": "Date",
+      "enum": "Single choice",
+      "multi_enum": "Multiple choice",
+      "range": "Range (low–high)"
+    },
+    "deleteDialog": {
+      "title": "Delete compliance template?",
+      "description": "Are you sure you want to delete \"{{name}}\"? Its fields will be removed. A template whose products already have stored values can't be deleted. This cannot be undone.",
+      "confirm": "Delete",
+      "cancel": "Cancel"
+    },
+    "toast": {
+      "created": "Created",
+      "createdDescription": "Template \"{{name}}\" created.",
+      "saved": "Saved",
+      "savedDescription": "Template \"{{name}}\" updated.",
+      "activated": "Activated",
+      "activatedDescription": "Template \"{{name}}\" is now active.",
+      "deactivated": "Deactivated",
+      "deactivatedDescription": "Template \"{{name}}\" deactivated.",
+      "deleted": "Deleted",
+      "deletedDescription": "Template \"{{name}}\" deleted.",
+      "cannotDelete": "Cannot delete",
+      "saveFailed": "Failed to save",
+      "cannotAdd": "Cannot add \"{{label}}\": {{error}}",
+      "cannotUpdate": "Cannot update \"{{label}}\": {{error}}",
+      "cannotRemove": "Cannot remove \"{{label}}\": {{error}}"
     }
   }
 }

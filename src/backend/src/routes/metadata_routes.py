@@ -761,7 +761,9 @@ async def _writable_target_kinds(
     auth_manager = getattr(request.app.state, 'authorization_manager', None)
     if auth_manager is None:
         return set()
-    permissions = await resolve_effective_permissions(user.email, user.groups, request)
+    permissions = await resolve_effective_permissions(
+        user.email, user.groups, request, user_username=user.username,
+    )
     return {
         kind for kind, feature in TARGET_FEATURES.items()
         if auth_manager.has_permission(permissions, feature, FeatureAccessLevel.READ_WRITE)
@@ -855,7 +857,9 @@ async def _may_read_feature(request: Request, user: UserInfo, feature: str) -> b
     auth_manager = getattr(request.app.state, 'authorization_manager', None)
     if auth_manager is None:
         return False
-    permissions = await resolve_effective_permissions(user.email, user.groups, request)
+    permissions = await resolve_effective_permissions(
+        user.email, user.groups, request, user_username=user.username,
+    )
     return auth_manager.has_permission(permissions, feature, FeatureAccessLevel.READ_ONLY)
 
 

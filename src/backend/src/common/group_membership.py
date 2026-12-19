@@ -214,6 +214,17 @@ class GroupDirectory:
             return True
         return False if group.complete else None
 
+    def id_was_read(self, group_id: Optional[str]) -> bool:
+        """Whether the group of that stored id was read from the workspace (in full or in
+        part), as cached now: its name then names no other group (#1990 review). A
+        renamed group's old name may belong to another group by now."""
+        gid = str(group_id or '').strip()
+        if not gid:
+            return False
+        with self._lock:
+            entry = self._cache.get('id:' + gid)
+        return bool(entry is not None and entry[0] > self._clock() and entry[1].members is not None)
+
     def is_member(
         self, identities: Iterable[Optional[str]], group_name: Optional[str],
         group_id: Optional[str] = None, *, deadline: Optional[float] = None,

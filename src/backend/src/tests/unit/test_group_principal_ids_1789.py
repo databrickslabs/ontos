@@ -691,6 +691,38 @@ class TestReviewFixes:
         membership = _RecipientMembership(_user('ben@x.com', ['approvers']), [], directory=directory)
         assert membership.in_group('approvers;id=1001')
 
+    def test_a_group_read_in_part_by_id_is_not_read_again_by_its_name(self):
+        """Isaac review of #1990: the group of the stored id was renamed, and another
+        group now has its old name. A partial read by id must not fall back to a
+        workspace read by the name, which would read that other group."""
+        data = {
+            'users': [{'userName': 'ana@x.com'}, {'userName': 'ben@x.com'},
+                      {'userName': 'cy@x.com'}],
+            'groups': [
+                {'id': '1001', 'displayName': 'approvers-renamed',
+                 'members': ['user:ana@x.com', 'user:ben@x.com']},
+                {'id': '2002', 'displayName': 'approvers', 'members': ['user:cy@x.com']},
+            ],
+        }
+        ws = _ws(data)
+        real_get = ws.users.get.side_effect
+        clock = _Clock()
+
+        def _slow(uid):
+            # A slow read: the group's read runs out of time after Ana (a deadline
+            # cut, which doesn't mark the workspace down)
+            clock.now += 31
+            return real_get(uid)
+
+        ws.users.get.side_effect = _slow
+        directory = GroupDirectory(client_factory=lambda: ws, clock=clock)
+
+        cy = _RecipientMembership(_user('cy@x.com'), [], directory=directory)
+        assert not cy.in_group('approvers;id=1001')
+        # The token's groups still decide, as for Ben above
+        cy_token = _RecipientMembership(_user('cy@x.com', ['approvers']), [], directory=directory)
+        assert cy_token.in_group('approvers;id=1001')
+
     def test_a_service_principal_member_counts_by_its_application_id(self):
         ws = MagicMock()
         ws.groups.get.return_value = SimpleNamespace(

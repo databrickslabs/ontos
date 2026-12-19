@@ -140,10 +140,11 @@ class _RecipientMembership:
         ``name`` may carry the group's stored ids (``<name>;id=..;ext=..``, #1789):
         then the workspace's group of that id decides, whatever its name now; a
         group the workspace no longer has (deleted) reaches nobody, not a group
-        created later under its name. Without an id, or when the id can't be read
-        (or was read only in part, without the user), the name decides (the
-        fallback): the token groups, else (``directory``) the workspace's members of
-        the group of that name, at any depth.
+        created later under its name. Without an id, or when the id can't be read,
+        the name decides (the fallback): the token groups, else (``directory``) the
+        workspace's members of the group of that name, at any depth. A group read by
+        its id only in part, without the user, leaves the token groups only: by its
+        name the workspace may read another group now (a rename).
         """
         from src.common.group_principals import split_group_ids
 
@@ -166,6 +167,10 @@ class _RecipientMembership:
         if name_key in self._group_names:
             return True
         if self._directory is None or not directory:
+            return False
+        if ref.group_id and self._directory.id_was_read(ref.group_id):
+            # Read by its id, in part: the name in the workspace may be another group's
+            # now, so only the token's groups count (#1990 review)
             return False
         if name_key not in self._directory_checked:
             # The name as stored: the workspace's displayName filter may match case

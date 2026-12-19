@@ -3071,7 +3071,7 @@ INSERT INTO entity_domain_associations (id, domain_id, entity_id, entity_type, i
 ON CONFLICT (id) DO NOTHING;
 
 
--- =====================================================================
+-- ============================================================================
 -- ASSET TAGS (#1422): assets carry their tags on the shared tag store
 -- ============================================================================
 
@@ -3450,7 +3450,7 @@ INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigne
 ('0d009826-7408-567a-bc75-304c2befdb14', (SELECT id FROM tags WHERE name = 'mandatory' AND namespace_id = (SELECT id FROM tag_namespaces WHERE name = 'default')), '0f100008-0000-4000-8000-000000000008', 'asset', NULL, 'system@demo', NOW()),
 ('7b78b61c-7a94-59be-8126-4beab5a3d070', (SELECT id FROM tags WHERE name = 'cross-domain' AND namespace_id = (SELECT id FROM tag_namespaces WHERE name = 'default')), '0f100008-0000-4000-8000-000000000008', 'asset', NULL, 'system@demo', NOW())
 ON CONFLICT (tag_id, entity_id, entity_type) DO NOTHING;
-=======
+
 -- BEGIN access policies (generated from demo_access_policies.yaml — do not edit by hand)
 -- Audiences, asset collections, policies (+ index) and the UC target of the Access Policies
 -- example. Source: data/demo_access_policies.yaml.

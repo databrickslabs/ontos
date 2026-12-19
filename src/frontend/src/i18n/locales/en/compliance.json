@@ -205,6 +205,7 @@
       "budget_exceeded": "the run reached its limit of statements on the SQL warehouse",
       "table_no_access": "no access to the table",
       "table_not_found": "the table was not found",
+      "table_not_in_information_schema": "the table is not listed in the information schema, so its keys can't be read (no privilege on it, or a foreign or shared table)",
       "table_read_failed": "the table could not be read",
       "table_read_limit": "the run reached its limit of table reads",
       "transient": "the SQL warehouse was temporarily unavailable, also after retries",

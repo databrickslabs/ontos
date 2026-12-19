@@ -13,7 +13,7 @@ from src.common.api_errors import CodedValueError
 from src.common.logging import get_logger
 from src.common.compliance_dsl import Lexer, Parser, Evaluator
 from src.common.uc_table_enrichment import (
-    CHUNK_TABLES, VIEW_TABLE_TYPES, SqlRunner, TableConstraintsReader, conditions_without,
+    CHUNK_TABLES, VIEW_TABLE_TYPES, SqlRunner, conditions_without,
     enrich_catalog_tables, fields_read, mark_tags_not_loaded, table_entity,
     unavailable_fields_read,
 )
@@ -64,7 +64,7 @@ class EntityLoader(ABC):
 class TableEnrichment:
     """Fields to add to table and view entities beyond what ``tables.list`` returns.
 
-    ``groups``: field groups of ``uc_table_enrichment`` (tags, lineage) the rule
+    ``groups``: field groups of ``uc_table_enrichment`` (tags, lineage, keys) the rule
     reads. ``runner``: runs their statements, or None when no SQL warehouse is
     configured (the fields are then marked unavailable). ``scope``: the AND-ed
     parts of the rule's WHERE that read none of these fields; only the tables
@@ -74,7 +74,6 @@ class TableEnrichment:
     groups: Set[str]
     runner: Optional[SqlRunner]
     scope: List[Any] = field(default_factory=list)
-    table_reader: Optional[TableConstraintsReader] = None
 
     def in_scope(self, entity: Dict[str, Any]) -> bool:
         return all_hold(self.scope, entity)
@@ -104,7 +103,7 @@ class UnityCatalogLoader(EntityLoader):
         enrichment = self.table_enrichment
         enrich_catalog_tables(
             catalog, [e for e in entities if enrichment.in_scope(e)],
-            enrichment.groups, enrichment.runner, enrichment.table_reader,
+            enrichment.groups, enrichment.runner,
         )
         return entities
 

@@ -906,6 +906,37 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "errors": {
+      "odf_repository_url_missing": "Informe a URL do repositório do conjunto de dados.",
+      "odf_repository_url_invalid": "A URL do repositório deve ser http(s), sem credenciais, consulta ou fragmento, e não um endereço link-local.",
+      "odf_repository_unreachable": "Não foi possível acessar o repositório.",
+      "odf_object_not_found": "Um objeto necessário não foi encontrado no repositório.",
+      "odf_object_too_large": "Um objeto do repositório excede o tamanho permitido.",
+      "odf_block_hash_invalid": "O hash head do repositório não é um hash válido.",
+      "odf_block_hash_mismatch": "Um bloco não corresponde ao seu hash: a cadeia foi alterada ou está corrompida.",
+      "odf_hash_algorithm_unsupported": "A cadeia usa um algoritmo de hash diferente de SHA3-256.",
+      "odf_block_undecodable": "Não foi possível decodificar um bloco.",
+      "odf_block_malformed": "Um bloco está malformado.",
+      "odf_sequence_mismatch": "Os números de sequência dos blocos não são consecutivos.",
+      "odf_seed_missing": "A cadeia não começa com um bloco Seed.",
+      "odf_seed_repeated": "A cadeia tem mais de um bloco Seed.",
+      "odf_seed_missing_id": "O bloco Seed não tem um id de conjunto de dados válido (did:odf).",
+      "odf_dataset_kind_invalid": "O tipo de conjunto de dados no bloco Seed não é Root nem Derivative.",
+      "odf_event_kind_mismatch": "Um bloco tem um evento que o seu tipo de conjunto de dados não permite.",
+      "odf_chain_cycle": "A cadeia aponta para si mesma.",
+      "odf_chain_too_long": "A cadeia tem mais blocos do que o limite configurado.",
+      "odf_chain_limit_invalid": "O limite de blocos é inválido.",
+      "odf_dataset_id_mismatch": "O id do conjunto de dados difere do que está no repositório."
+    },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "experimental",
+      "configTitle": "Configuração do Open Data Fabric",
+      "experimentalNotice": "Experimental e somente leitura. Registra um conjunto de dados e valida os hashes da sua cadeia de metadados; não prova quem escreveu os dados.",
+      "repositoryUrl": "URL do repositório do conjunto de dados",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "Endereço HTTP(S) que serve refs/head e blocks/ de um conjunto de dados."
+    },
     "snowflake": {
       "configTitle": "Configuração do Snowflake",
       "account": "Identificador da conta",

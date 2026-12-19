@@ -888,6 +888,37 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "errors": {
+      "odf_repository_url_missing": "データセットのリポジトリ URL を入力してください。",
+      "odf_repository_url_invalid": "リポジトリ URL は、認証情報・クエリ・フラグメントを含まない http(s) で、リンクローカルアドレスであってはなりません。",
+      "odf_repository_unreachable": "リポジトリに接続できませんでした。",
+      "odf_object_not_found": "必要なオブジェクトがリポジトリに見つかりません。",
+      "odf_object_too_large": "リポジトリのオブジェクトが許容サイズを超えています。",
+      "odf_block_hash_invalid": "リポジトリの head ハッシュが有効なハッシュではありません。",
+      "odf_block_hash_mismatch": "ブロックがそのハッシュと一致しません。チェーンが改ざんされたか破損しています。",
+      "odf_hash_algorithm_unsupported": "チェーンが SHA3-256 以外のハッシュアルゴリズムを使用しています。",
+      "odf_block_undecodable": "ブロックをデコードできませんでした。",
+      "odf_block_malformed": "ブロックの形式が不正です。",
+      "odf_sequence_mismatch": "ブロックのシーケンス番号が連続していません。",
+      "odf_seed_missing": "チェーンが Seed ブロックで始まっていません。",
+      "odf_seed_repeated": "チェーンに複数の Seed ブロックがあります。",
+      "odf_seed_missing_id": "Seed ブロックに有効なデータセット ID (did:odf) がありません。",
+      "odf_dataset_kind_invalid": "Seed ブロックのデータセット種別が Root でも Derivative でもありません。",
+      "odf_event_kind_mismatch": "ブロックに、そのデータセット種別では許可されないイベントがあります。",
+      "odf_chain_cycle": "チェーンが自分自身を参照しています。",
+      "odf_chain_too_long": "チェーンのブロック数が設定された上限を超えています。",
+      "odf_chain_limit_invalid": "ブロック数の上限が無効です。",
+      "odf_dataset_id_mismatch": "データセット ID がリポジトリのものと異なります。"
+    },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "実験的",
+      "configTitle": "Open Data Fabric の設定",
+      "experimentalNotice": "実験的機能で、読み取り専用です。1 つのデータセットを登録し、そのメタデータチェーンのハッシュを検証します。データの作成者を証明するものではありません。",
+      "repositoryUrl": "データセットのリポジトリ URL",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "1 つのデータセットの refs/head と blocks/ を提供する HTTP(S) の場所。"
+    },
     "snowflake": {
       "configTitle": "Snowflake 設定",
       "account": "アカウント識別子",

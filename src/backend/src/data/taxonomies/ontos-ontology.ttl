@@ -416,6 +416,20 @@ ontos:Column a rdfs:Class ;
     ontos:uiDisplayOrder 5 ;
     ontos:uiPersonaVisibility "admin,steward,producer" .
 
+# Experimental: read-only Open Data Fabric (did:odf) dataset, registered by the ODF
+# connector (ODF_ADAPTER_ENABLED). Identity is the immutable DID in properties.odf.
+ontos:OdfDataset a rdfs:Class ;
+    ontos:modelLayer "physical" ;
+    rdfs:subClassOf ontos:Asset ;
+    rdfs:label "ODF Dataset"@en ;
+    rdfs:comment "Experimental. Open Data Fabric dataset (did:odf) read from its hash-linked metadata chain; read-only"@en ;
+    skos:example "did:odf:fed01... (Kamu dataset)" ;
+    ontos:modelTier "asset" ;
+    ontos:uiIcon "Database" ;
+    ontos:uiCategory "data" ;
+    ontos:uiDisplayOrder 6 ;
+    ontos:uiPersonaVisibility "admin,steward,producer" .
+
 # --- Governance assets ---
 
 ontos:Policy a rdfs:Class ;

@@ -19,7 +19,7 @@ from ..common.workspace_client import get_workspace_client
 from ..common.logging import get_logger
 from ..common.authorization import PermissionChecker
 from ..common.features import FeatureAccessLevel
-from ..controller.connections_manager import ConnectionsManager
+from ..controller.connections_manager import ConnectionConfigError, ConnectionsManager
 from ..models.connections import ConnectionCreate, ConnectionUpdate, ConnectionResponse
 
 logger = get_logger(__name__)
@@ -37,6 +37,10 @@ def _get_manager(db: Session = Depends(get_db)) -> ConnectionsManager:
     except Exception:
         pass
     return ConnectionsManager(db=db, workspace_client=ws)
+
+
+def _config_error(e: ConnectionConfigError) -> HTTPException:
+    return HTTPException(status_code=400, detail={"code": e.code, "message": e.code})
 
 
 # ------------------------------------------------------------------
@@ -102,6 +106,8 @@ async def create_connection(
                 details={"connection_id": str(result.id), "name": result.name},
             )
         return result
+    except ConnectionConfigError as e:
+        raise _config_error(e)
     except Exception as e:
         logger.error(f"Error creating connection: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=str(e))
@@ -119,7 +125,10 @@ async def update_connection(
     _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
 ):
     """Update an existing connection."""
-    result = manager.update_connection(connection_id, payload)
+    try:
+        result = manager.update_connection(connection_id, payload)
+    except ConnectionConfigError as e:
+        raise _config_error(e)
     if result is None:
         raise HTTPException(status_code=404, detail="Connection not found")
     if audit_manager and current_user:

@@ -888,6 +888,37 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "errors": {
+      "odf_repository_url_missing": "Inserisci l'URL del repository del dataset.",
+      "odf_repository_url_invalid": "L'URL del repository deve essere http(s), senza credenziali, query o frammento, e non un indirizzo link-local.",
+      "odf_repository_unreachable": "Impossibile raggiungere il repository.",
+      "odf_object_not_found": "Un oggetto richiesto non è stato trovato nel repository.",
+      "odf_object_too_large": "Un oggetto del repository supera la dimensione consentita.",
+      "odf_block_hash_invalid": "L'hash head del repository non è un hash valido.",
+      "odf_block_hash_mismatch": "Un blocco non corrisponde al proprio hash: la catena è stata alterata o è danneggiata.",
+      "odf_hash_algorithm_unsupported": "La catena usa un algoritmo di hash diverso da SHA3-256.",
+      "odf_block_undecodable": "Impossibile decodificare un blocco.",
+      "odf_block_malformed": "Un blocco è malformato.",
+      "odf_sequence_mismatch": "I numeri di sequenza dei blocchi non sono consecutivi.",
+      "odf_seed_missing": "La catena non inizia con un blocco Seed.",
+      "odf_seed_repeated": "La catena ha più di un blocco Seed.",
+      "odf_seed_missing_id": "Il blocco Seed non ha un id dataset valido (did:odf).",
+      "odf_dataset_kind_invalid": "Il tipo di dataset nel blocco Seed non è Root né Derivative.",
+      "odf_event_kind_mismatch": "Un blocco ha un evento che il suo tipo di dataset non consente.",
+      "odf_chain_cycle": "La catena rimanda a sé stessa.",
+      "odf_chain_too_long": "La catena ha più blocchi del limite configurato.",
+      "odf_chain_limit_invalid": "Il limite di blocchi non è valido.",
+      "odf_dataset_id_mismatch": "L'id del dataset è diverso da quello nel repository."
+    },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "sperimentale",
+      "configTitle": "Configurazione di Open Data Fabric",
+      "experimentalNotice": "Sperimentale e di sola lettura. Registra un dataset e convalida gli hash della sua catena di metadati; non dimostra chi ha scritto i dati.",
+      "repositoryUrl": "URL del repository del dataset",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "Posizione HTTP(S) che serve refs/head e blocks/ di un dataset."
+    },
     "snowflake": {
       "configTitle": "Configurazione Snowflake",
       "account": "Identificatore dell'account",

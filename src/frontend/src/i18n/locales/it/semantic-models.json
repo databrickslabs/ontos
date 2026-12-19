@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Torna ai Concetti",
+    "breadcrumbTitle": "Concetto: {{label}}",
     "edit": "Modifica",
     "delete": "Elimina",
     "notFound": "Concetto non trovato",
@@ -465,7 +466,14 @@
   },
   "linkedConcepts": {
     "empty": "Nessun concetto aziendale collegato",
-    "removeAria": "Rimuovi collegamento al concetto"
+    "removeAria": "Rimuovi collegamento al concetto",
+    "kinds": {
+      "class": "Classe",
+      "term": "Termine",
+      "concept": "Concetto",
+      "individual": "Individuo",
+      "property": "Proprietà"
+    }
   },
   "ontologyGenerator": {
     "title": "Generatore di Ontologie",
@@ -696,7 +704,10 @@
     "checking": "Verifica del flusso di approvazione…",
     "governedBanner": "Questo concetto è regolato dal flusso di approvazione '{{workflow}}'. L'invio avvierà tale approvazione: il concetto passerà a In revisione e attenderà il via libera degli approvatori.",
     "governedBannerMulti": "Questo concetto è regolato da {{count}} flussi di approvazione. L'invio avvierà tale approvazione: il concetto passerà a In revisione e attenderà il via libera degli approvatori.",
-    "ungovernedBanner": "Nessun flusso di approvazione associato. L'invio porta questo concetto direttamente a In revisione; qualsiasi utente con accesso in scrittura potrà quindi approvarlo."
+    "ungovernedBanner": "Nessun flusso di approvazione associato. L'invio porta questo concetto direttamente a In revisione; qualsiasi utente con accesso in scrittura potrà quindi approvarlo.",
+    "errors": {
+      "self_review_reviewer": "Non puoi scegliere te stesso come revisore; scegli qualcun altro o lascia il campo vuoto."
+    }
   },
   "concept": {
     "inReview": "In revisione",

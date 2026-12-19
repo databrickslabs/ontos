@@ -340,8 +340,9 @@ def _product_candidates(
         clauses = [lifecycle_service.category_filter(
             db, model, 'data_product', CONSUMER_VISIBLE_CATEGORIES,
         )]
-        if email:
-            clauses.append(func.lower(model.draft_owner_id) == email.lower())
+        identities = rule.caller_identities(email, getattr(user, "username", None))
+        if identities:
+            clauses.append(rule.draft_owner_clause(model.draft_owner_id, identities))
         if team_ids:
             clauses.append(model.owner_team_id.in_(sorted(team_ids)))
         if project_ids is rule.ALL_PROJECTS:
@@ -354,6 +355,7 @@ def _product_candidates(
         if rule.can_read_product(
             db, p, is_admin=is_admin, caller_email=email, caller_groups=groups,
             caller_team_ids=team_ids, caller_project_ids=project_ids,
+            caller_username=getattr(user, "username", None),
         )
     ]
     return _page(rows, "DataProduct", search_term, limit, with_description=False)

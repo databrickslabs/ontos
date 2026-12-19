@@ -34,7 +34,7 @@ class _FakeAuthManager:
     def __init__(self, permissions):
         self._permissions = permissions
 
-    def get_user_effective_permissions(self, groups, team_role_override, user_email=None):
+    def get_user_effective_permissions(self, groups, team_role_override, user_email=None, user_username=None):
         return self._permissions
 
     def has_permission(self, permissions, feature, level):

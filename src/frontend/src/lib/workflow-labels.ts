@@ -145,6 +145,7 @@ export const TRIGGER_LABELS: Record<string, string> = {
   before_create: 'Before entity is created (validation)',
   before_update: 'Before entity is updated (validation)',
   before_status_change: 'Before status changes (validation)',
+  before_publish: 'Before entity is published (gate)',
   on_create: 'After entity is created',
   on_update: 'After entity is updated',
   on_delete: 'After entity is deleted',
@@ -266,6 +267,7 @@ export const ALL_TRIGGER_TYPES: TriggerType[] = [
   'before_create',
   'before_update',
   'before_status_change',
+  'before_publish',
   'on_request_review',
   'on_request_access',
   'on_request_publish',
@@ -317,6 +319,7 @@ export const ALL_ENTITY_TYPES: EntityType[] = [
   'ontology_collection',
   'concept_changeset',
   'metric_view',
+  'metadata_generation_run',
 ];
 
 /**
@@ -330,6 +333,7 @@ export const ENTITY_TYPE_TO_APPROVAL_ENTITY: Partial<Record<EntityType, string>>
   data_product: 'PRODUCTS',
   domain: 'DOMAINS',
   data_asset_review: 'ASSET_REVIEWS',
+  metadata_generation_run: 'ASSET_REVIEWS',
 };
 
 /**
@@ -389,6 +393,7 @@ export const SUPPORTED_TRIGGER_ENTITY_MAP: Record<string, string[]> = {
   before_update: ['data_contract'],
   // Status & lifecycle
   before_status_change: ['data_contract', 'data_product'],
+  before_publish: ['data_contract', 'data_product'],
   on_status_change: ['data_contract', 'data_product', 'data_asset_review', 'ontology_concept'],
   on_publish: ['data_contract', 'data_product'],
   on_unpublish: ['data_contract', 'data_product'],
@@ -397,7 +402,7 @@ export const SUPPORTED_TRIGGER_ENTITY_MAP: Record<string, string[]> = {
   on_certify: ['data_contract', 'data_product'],
   on_decertify: ['data_contract', 'data_product'],
   // Request triggers
-  on_request_review: ['data_contract', 'data_product', 'data_asset_review'],
+  on_request_review: ['data_contract', 'data_product', 'data_asset_review', 'metadata_generation_run'],
   on_request_access: ['access_grant', 'role', 'project'],
   on_request_publish: ['data_contract', 'data_product'],
   on_request_deploy: ['data_contract'],
@@ -423,7 +428,7 @@ export const SUPPORTED_TRIGGER_ENTITY_MAP: Record<string, string[]> = {
   // types reflect the contexts from which the action can be invoked today.
   for_subscribe: ['data_product'],
   for_request_access: ['data_product', 'access_grant'],
-  for_request_review: ['data_product', 'data_contract', 'data_asset_review'],
+  for_request_review: ['data_product', 'data_contract', 'data_asset_review', 'metadata_generation_run'],
   for_request_publish: ['data_product', 'data_contract'],
   for_request_certify: ['data_product', 'data_contract'],
   // Concept review gate: `ontology_concept` lets an approval wizard be authored
@@ -485,17 +490,39 @@ export const ENTITY_STATUS_VALUES: Record<string, string[]> = {
 /**
  * Union of valid statuses across the given entity types (deduped, first-seen
  * order). Empty array = no known vocabulary (caller should allow free text).
+ *
+ * `lifecycleStages` (entity type -> the stage keys of its Lifecycle Stage
+ * Groups, from the API) replaces the seeded statuses of products, contracts
+ * and assets, so custom stages can be picked too.
  */
-export function statusValuesForEntities(entityTypes: string[] | undefined): string[] {
+export function statusValuesForEntities(
+  entityTypes: string[] | undefined,
+  lifecycleStages: Record<string, string[]> = {},
+): string[] {
   if (!entityTypes || entityTypes.length === 0) return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const et of entityTypes) {
-    for (const s of ENTITY_STATUS_VALUES[et] ?? []) {
+    const values = lifecycleStages[et]?.length ? lifecycleStages[et] : ENTITY_STATUS_VALUES[et];
+    for (const s of values ?? []) {
       if (!seen.has(s)) {
         seen.add(s);
         out.push(s);
       }
+    }
+  }
+  return out;
+}
+
+/** Entity type -> the stage keys of its Lifecycle Stage Groups (deduped, in stage order). */
+export function stageKeysByEntityType(
+  groups: { entity_type: string; stages: { key: string; order: number }[] }[],
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const group of groups) {
+    const keys = (out[group.entity_type] ??= []);
+    for (const stage of [...group.stages].sort((a, b) => a.order - b.order)) {
+      if (!keys.includes(stage.key)) keys.push(stage.key);
     }
   }
   return out;

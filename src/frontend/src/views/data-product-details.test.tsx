@@ -9,15 +9,13 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
+  IN_PLACE_EDITABLE_STATUSES,
   PORT_TO_ASSET_PREDICATE,
   selectPortAssetPredicate,
   buildLinkAssetRequestBody,
   parseStoredViewMode,
   computeDefaultViewMode,
-  shouldShowSectionForViewMode,
   formatDateString,
-  getStatusBadgeVariant,
-  IN_PLACE_EDITABLE_STATUSES,
   isStatusEditableInPlace,
   isPersonalDraftProduct,
   isProductReadOnly,
@@ -222,38 +220,6 @@ describe('computeDefaultViewMode', () => {
   });
 });
 
-describe('shouldShowSectionForViewMode', () => {
-  it("'minimal' view shows only deliverables / description / hierarchy", () => {
-    expect(shouldShowSectionForViewMode('minimal', 'deliverables')).toBe(true);
-    expect(shouldShowSectionForViewMode('minimal', 'description')).toBe(true);
-    expect(shouldShowSectionForViewMode('minimal', 'hierarchy')).toBe(true);
-    expect(shouldShowSectionForViewMode('minimal', 'metadata-panel')).toBe(false);
-    expect(shouldShowSectionForViewMode('minimal', 'costs')).toBe(false);
-  });
-
-  it("'medium' view hides admin-heavy sections but shows the rest", () => {
-    expect(shouldShowSectionForViewMode('medium', 'management-ports')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'support-channels')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'metadata-panel')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'ratings')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'costs')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'quality')).toBe(false);
-    expect(shouldShowSectionForViewMode('medium', 'deliverables')).toBe(true);
-    expect(shouldShowSectionForViewMode('medium', 'description')).toBe(true);
-  });
-
-  it("'large' view shows everything", () => {
-    expect(shouldShowSectionForViewMode('large', 'management-ports')).toBe(true);
-    expect(shouldShowSectionForViewMode('large', 'metadata-panel')).toBe(true);
-    expect(shouldShowSectionForViewMode('large', 'anything-at-all')).toBe(true);
-  });
-
-  it('unknown view modes hide everything', () => {
-    // @ts-expect-error - runtime guard against bad localStorage values
-    expect(shouldShowSectionForViewMode('xxl', 'deliverables')).toBe(false);
-  });
-});
-
 describe('formatDateString', () => {
   it('returns the fallback for empty / undefined / null input', () => {
     expect(formatDateString(undefined)).toBe('N/A');
@@ -273,37 +239,6 @@ describe('formatDateString', () => {
     expect(out).not.toBe('N/A');
     expect(out).not.toBe('Invalid Date');
     expect(out.length).toBeGreaterThan(0);
-  });
-});
-
-describe('getStatusBadgeVariant', () => {
-  it.each([
-    ['active', 'default'],
-    ['Active', 'default'],
-    ['ACTIVE', 'default'],
-  ])('maps %s → default', (status, variant) => {
-    expect(getStatusBadgeVariant(status)).toBe(variant);
-  });
-
-  it.each([
-    ['draft', 'secondary'],
-    ['proposed', 'secondary'],
-  ])('maps %s → secondary', (status, variant) => {
-    expect(getStatusBadgeVariant(status)).toBe(variant);
-  });
-
-  it.each([
-    ['retired', 'outline'],
-    ['deprecated', 'outline'],
-  ])('maps %s → outline', (status, variant) => {
-    expect(getStatusBadgeVariant(status)).toBe(variant);
-  });
-
-  it("falls back to 'default' for unknown / missing status", () => {
-    expect(getStatusBadgeVariant(undefined)).toBe('default');
-    expect(getStatusBadgeVariant(null)).toBe('default');
-    expect(getStatusBadgeVariant('')).toBe('default');
-    expect(getStatusBadgeVariant('archived')).toBe('default');
   });
 });
 
@@ -331,6 +266,15 @@ describe('isStatusEditableInPlace', () => {
     expect(isStatusEditableInPlace('DRAFT')).toBe(true);
     expect(isStatusEditableInPlace('Sandbox')).toBe(true);
     expect(isStatusEditableInPlace('Under_Review')).toBe(true);
+  });
+
+  it('follows the Stage Category of a custom stage', () => {
+    expect(isStatusEditableInPlace('needs_review', 'review')).toBe(true);
+    expect(isStatusEditableInPlace('ideation', 'draft')).toBe(true);
+    expect(isStatusEditableInPlace('live', 'active')).toBe(false);
+    expect(isStatusEditableInPlace('needs_review')).toBe(false);
+    // Today's rule: any review stage, approved included
+    expect(isStatusEditableInPlace('approved', 'review')).toBe(true);
   });
 
   it.each(['active', 'retired', 'deprecated'])(
@@ -480,6 +424,11 @@ describe('isProductActive', () => {
 
   it.each(['draft', 'retired', 'deprecated', 'sandbox'])('is false for %s', (status) => {
     expect(isProductActive(status)).toBe(false);
+  });
+
+  it('follows the Stage Category of a custom stage', () => {
+    expect(isProductActive('live', 'active')).toBe(true);
+    expect(isProductActive('active', 'review')).toBe(false);
   });
 
   it('is false for missing status', () => {

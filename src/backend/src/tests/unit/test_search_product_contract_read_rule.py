@@ -70,7 +70,7 @@ def world(db_session, monkeypatch):
     reviewed = str(rows.reviewed_draft.id)
     batch_calls = []
 
-    def _pending(db, user, kind, entity_ids, nm=None):
+    def _pending(db, user, kind, entity_ids, nm=None, **_options):
         batch_calls.append(sorted(entity_ids))
         ok = kind == 'data_product' and user.email == 'rex@example.com'
         return {i for i in entity_ids if ok and i == reviewed}

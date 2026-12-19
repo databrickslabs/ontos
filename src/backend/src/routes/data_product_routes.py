@@ -52,6 +52,7 @@ from src.models.notifications import NotificationType
 from src.models.import_results import BatchImportResult
 from src.common.upload_limits import read_uploads_capped
 from src.common.dependencies import NotificationsManagerDep, CurrentUserDep, DBSessionDep
+from src.controller.compliance_templates_manager import ComplianceIncompleteError, compliance_templates_manager
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -104,7 +105,9 @@ def _caller_can_read_product(request, db, current_user, manager, product) -> boo
             return True
 
         # Whoever can decide an open review or approval of this product can read
-        # it (#1117). Read only: no write route consults this gate.
+        # it (#1117). Read only: no product write route consults this gate. The
+        # quality-items create route (#2017) uses it as its read gate, on top of
+        # its own data-domains write check, so it narrows that write, never widens it.
         from src.common.review_access import caller_is_pending_reviewer
 
         return caller_is_pending_reviewer(
@@ -150,6 +153,7 @@ def _caller_owns_product(request, db, current_user, product) -> bool:
         product,
         caller_email=current_user.email if current_user else None,
         caller_groups=(current_user.groups if current_user else None) or [],
+        caller_username=getattr(current_user, "username", None),
     )
 
 
@@ -168,6 +172,24 @@ def readable_product(
     if product is None or not _caller_can_read_product(request, db, current_user, manager, product):
         raise HTTPException(status_code=404, detail="Data product not found")
     return product
+
+
+_COPY_REFUSED = {
+    'clone': "Only the product's owners can clone it for editing",
+    'version': "Only the product's owners can create a new version of it",
+}
+
+
+def _require_published_or_owner(request: Request, db, current_user, product, action: str) -> None:
+    """The write rule of copying a product (``action``: clone-for-editing ``clone``,
+    new version ``version``): the read gate lets a pending reviewer read an unpublished
+    product, for deciding the review only, so a copy also needs the product published
+    or the caller among its owners. 403 otherwise."""
+    from src.common import product_read_rule as rule
+
+    if not (rule.is_published_product(product)
+            or _caller_owns_product_or_denies(request, db, current_user, product)):
+        raise HTTPException(status_code=403, detail=_COPY_REFUSED[action])
 
 
 # --- Lifecycle transitions (minimal) ---
@@ -347,8 +369,13 @@ async def publish_product(
         logger.error("Validation error publishing product %s: %s", product_id, e)
         # 409: the lifecycle has no (or no single) publish move from this stage
         from src.common.api_errors import InvalidStatusTransitionError
+        from src.common.workflow_triggers import PublishBlockedError, PublishGateEvaluationError
         from src.controller.lifecycle_service import LifecycleActionUnresolvedError
-        refused_move = isinstance(e, (InvalidStatusTransitionError, LifecycleActionUnresolvedError))
+        # A before_publish gate that blocks (#996) is a refused move too
+        refused_move = isinstance(e, (
+            InvalidStatusTransitionError, LifecycleActionUnresolvedError,
+            PublishBlockedError, PublishGateEvaluationError,
+        ))
         error_status = 409 if refused_move or "Invalid transition" in str(e) else 400
         raise HTTPException(status_code=error_status, detail=str(e))
     except HTTPException:
@@ -611,6 +638,26 @@ async def handle_certify_product(
         raise HTTPException(status_code=500, detail="Failed to handle certification request")
 
 
+def _open_publication_requester(change_log_manager, db, product_id: str):
+    """Who made the product's publication request, unless it was decided since; or None.
+
+    The latest request is open until an approval (``publication_approved``) or a
+    denial (``publication_denied``) is logged after it.
+    """
+    requested = change_log_manager.get_changes_for_entity(
+        db, "data_product", product_id, limit=1, action="publication_requested",
+    )
+    if not requested:
+        return None
+    for closing in ("publication_denied", "publication_approved"):
+        decided = change_log_manager.get_changes_for_entity(
+            db, "data_product", product_id, limit=1, action=closing,
+        )
+        if decided and decided[0].timestamp >= requested[0].timestamp:
+            return None
+    return requested[0].username
+
+
 @router.post('/data-products/{product_id}/handle-publish')
 async def handle_publish_product(
     product_id: str,
@@ -663,12 +710,27 @@ async def handle_publish_product(
         if scope not in valid_scopes:
             raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
-        # Same checks and triggers as set-publication-scope.
+        # Same checks and triggers as set-publication-scope. The before_publish gates
+        # (#996) run for the requester, as if they published it themselves (as for a
+        # contract's publish request); the approver when no open request is recorded.
+        requester = _open_publication_requester(change_log_manager, db, product_id) or username
         try:
-            product_db = manager.set_publication_scope(product_id, scope, username, db=db)
+            product_db = manager.set_publication_scope(
+                product_id, scope, username, db=db, gate_user=requester,
+            )
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
 
+        # The request is decided: a later handle-publish without a new request runs
+        # the gates for its approver, not for this request's requester
+        change_log_manager.log_change_with_details(
+            db,
+            entity_type="data_product",
+            entity_id=product_id,
+            action="publication_approved",
+            username=username,
+            details={"scope": scope},
+        )
         audit_manager.log_action(
             db=db,
             username=username,
@@ -1428,6 +1490,17 @@ async def get_published_products(
         raise HTTPException(status_code=500, detail=error_msg)
 
 
+def _subscriber_identities(current_user) -> set:
+    """The caller's username and email: a subscription stamped with either,
+    trimmed and case-insensitive, is the caller's (#2084). The routes stamp
+    the username; the agreement wizard stamps the email."""
+    from src.common.product_read_rule import caller_identities
+
+    return caller_identities(
+        getattr(current_user, "username", None), getattr(current_user, "email", None)
+    )
+
+
 # NOTE: Static routes must be defined BEFORE dynamic {product_id} routes
 @router.get('/data-products/my-subscriptions', response_model=List[DataProduct])
 async def get_my_subscriptions(
@@ -1445,7 +1518,8 @@ async def get_my_subscriptions(
         subscriber_email=current_user.username,
         skip=skip,
         limit=limit,
-        db=db
+        db=db,
+        subscriber_identities=_subscriber_identities(current_user),
     )
 
 
@@ -1588,6 +1662,7 @@ async def get_data_products(
             user_groups=user_groups,
             feature_id=DATA_PRODUCTS_FEATURE_ID,
             request=request,
+            user_username=current_user.username if current_user else None,
         )
 
         logger.info(f"User {current_user.email if current_user else 'unknown'} is_admin: {is_admin}")
@@ -1641,6 +1716,7 @@ async def get_data_products(
             caller_team_ids=caller_team_ids,
             caller_project_ids=caller_project_ids,
             include_history=include_history,
+            caller_username=current_user.username if current_user else None,
         )
         products = manager.list_products(**list_kwargs)
 
@@ -1752,21 +1828,26 @@ async def create_data_product(
 @router.get("/data-products/{product_id}/versions", response_model=List[dict])
 async def get_data_product_versions(
     product_id: str,
+    request: Request,
     db: DBSessionDep,
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    _product: Any = Depends(readable_product),
 ):
     """Get every visible version of a product's family, newest first.
 
     Grouped by ``version_family_id`` (PRD #442): one indexed equality
     lookup returns every member, regardless of which clone path produced
     them. Personal drafts owned by other users are hidden.
+
+    A version is listed only when a direct ``GET`` of it would answer (the
+    product read gate, #1372). A product in the path the caller can't read
+    answers the same 404 as a missing one (``readable_product``, #2003).
     """
     try:
         from src.common.authorization import is_user_admin
         from src.common.config import get_settings
-        user_email = current_user.username if current_user else None
         is_admin = is_user_admin(
             current_user.groups if current_user else [], get_settings(),
             user_email=current_user.email if current_user else None,
@@ -1774,9 +1855,13 @@ async def get_data_product_versions(
         products = manager.get_product_versions(
             db=db,
             product_id=product_id,
-            user_email=user_email,
+            user_email=current_user.email if current_user else None,
             is_admin=is_admin,
+            user_username=current_user.username if current_user else None,
         )
+        products = [p for p in products if _caller_can_read_product(request, db, current_user, manager, p)]
+        if not any(str(p.id) == str(product_id) for p in products):
+            raise HTTPException(status_code=404, detail="Data product not found")
         # Hand back a tight shape matching the unified VersionSelector's
         # type — avoids loading every product relationship just to render
         # a dropdown.
@@ -1797,6 +1882,8 @@ async def get_data_product_versions(
             }
             for p in products
         ]
+    except HTTPException:
+        raise
     except ValueError as ve:
         logger.error("Validation error fetching product versions for %s: %s", product_id, ve)
         raise HTTPException(status_code=404, detail="Product not found")
@@ -1826,39 +1913,37 @@ async def get_product_family_latest(
         is_admin_only_status,
         is_visible_consumer,
     )
-    from src.repositories.data_products_repository import data_product_repo
-    from src.db_models.data_products import DataProductSubscriptionDb
+    from src.repositories.data_products_repository import (
+        data_product_repo,
+        subscription_repo,
+    )
+
+    from src.common.product_read_rule import owns_draft
 
     user_email = current_user.username if current_user else None
+    # The draft owner and the subscriber are the username or the email (#2082, #2084)
+    identities = _subscriber_identities(current_user)
     is_admin = is_user_admin(
         current_user.groups if current_user else [], get_settings(),
         user_email=current_user.email if current_user else None,
     )
 
     rows = data_product_repo.get_family_versions(
-        db, family_id=family_id, user_email=user_email, is_admin=is_admin
+        db, family_id=family_id, user_email=user_email, is_admin=is_admin,
+        user_identities=identities,
     )
     if not rows:
         raise HTTPException(status_code=404, detail="Family not found or empty")
 
     # Elevation sources: admin > owner/draft > subscription. The first
-    # match short-circuits the more expensive subscription query.
-    elevated = is_admin or (
-        user_email is not None
-        and any(r.draft_owner_id == user_email for r in rows)
-    )
-    if not elevated and user_email:
+    # match short-circuits the more expensive subscription query. The draft
+    # owner is the username or the email (``owns_draft``).
+    elevated = is_admin or any(owns_draft(r, identities) for r in rows)
+    if not elevated and identities:
         try:
-            product_ids = [r.id for r in rows]
-            sub = (
-                db.query(DataProductSubscriptionDb.id)
-                .filter(
-                    DataProductSubscriptionDb.subscriber_email == user_email,
-                    DataProductSubscriptionDb.product_id.in_(product_ids),
-                )
-                .first()
-            )
-            elevated = sub is not None
+            elevated = bool(subscription_repo.subscribed_product_ids(
+                db, product_ids=[r.id for r in rows], subscriber_identities=identities,
+            ))
         except Exception:
             logger.exception(
                 f"Subscription lookup failed for {user_email} on family {family_id}; "
@@ -1921,6 +2006,13 @@ async def create_data_product_version(
 
     try:
         logger.info(f"Received request to create version '{version_request.new_version}' from product ID: {product_id}")
+        # The read gate of the product page, then the clone route's write rule (#2003):
+        # a product the caller can't read, or that doesn't exist, is a 404 and nothing
+        # is created; a pending reviewer reads an unpublished product only to decide
+        # the review, so copying it takes the published or ownership rule (403).
+        # In the try, so a refusal is audited as a failed CREATE_VERSION.
+        source = readable_product(product_id, request, db, current_user, manager)
+        _require_published_or_owner(request, db, current_user, source, 'version')
         # The manager method handles its own DB interactions
         new_product_response = manager.create_new_version(product_id, version_request)
         
@@ -2093,6 +2185,7 @@ async def update_data_product(
             if auth_manager and current_user:
                 eff = effective_permissions_for_request(
                     request, current_user.email, user_groups or [], auth_manager,
+                    user_username=current_user.username,
                 )
                 is_feature_admin = auth_manager.has_permission(
                     eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN
@@ -2125,6 +2218,7 @@ async def update_data_product(
             is_feature_admin=is_feature_admin,
             force_update=force_update,
             user_is_admin=user_is_admin,
+            user_username=current_user.username,
         )
 
         if not updated_product_response:
@@ -2133,6 +2227,18 @@ async def update_data_product(
 
         success = True
         response_status_code = 200
+
+        # Reconcile compliance template values: materialize defaults for fields without rows.
+        # Wrapped in try/except so reconcile failure never breaks the product update.
+        try:
+            compliance_templates_manager.reconcile_entity(
+                db,
+                entity_type="data_product",
+                entity_id=product_id,
+                user_email=current_user.email if current_user else None,
+            )
+        except Exception as e:
+            logger.warning(f"Compliance reconcile failed for product {product_id}: {e}")
 
         logger.info(f"Successfully updated data product with ID: {product_id}")
 
@@ -2202,6 +2308,7 @@ async def delete_data_product(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN))
 ):
@@ -2218,6 +2325,7 @@ async def delete_data_product(
         deleted = manager.delete_product(
             product_id, user=current_user.username if current_user else None, db=db,
             workflow_user=current_user.email if current_user else None,
+            background_tasks=background_tasks,
         )
         if not deleted:
             response_status_code = 404
@@ -2438,7 +2546,8 @@ async def subscribe_to_product(
             subscriber_email=current_user.username,
             reason=reason,
             on_behalf_of=on_behalf_of,
-            db=db
+            db=db,
+            subscriber_identities=_subscriber_identities(current_user),
         )
 
         success = True
@@ -2480,7 +2589,8 @@ async def unsubscribe_from_product(
         result = manager.unsubscribe(
             product_id=product_id,
             subscriber_email=current_user.username,
-            db=db
+            db=db,
+            subscriber_identities=_subscriber_identities(current_user),
         )
 
         # (unsubscribe fires the on_unsubscribe workflows)
@@ -2517,7 +2627,8 @@ async def get_subscription_status(
     return manager.get_subscription_status(
         product_id=product_id,
         subscriber_email=current_user.username,
-        db=db
+        db=db,
+        subscriber_identities=_subscriber_identities(current_user),
     )
 
 
@@ -2568,13 +2679,33 @@ async def clone_product_for_editing(
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
 ):
     """Clone a product to create a personal draft for editing.
     
     Creates a copy of the product as a personal draft visible only to the owner.
-    Use this when editing a product that is active or above status.
+    Use this when editing a product that is active or above status. A product the
+    caller can't read, or that doesn't exist, answers 404 and nothing is cloned (#2003).
+    A pending reviewer reads an unpublished product only to decide the review
+    (``_caller_can_read_product``), so cloning it takes the published or ownership
+    rule: a reviewer who is neither gets 403. A refusal is audited as a failed
+    CLONE_FOR_EDITING.
     """
+    try:
+        # In the handler, not a dependency, so a refusal reaches the audit
+        source = readable_product(product_id, request, db, current_user, manager)
+        _require_published_or_owner(request, db, current_user, source, 'clone')
+    except HTTPException as refused:
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else 'anonymous',
+            ip_address=request.client.host if request.client else None,
+            feature=DATA_PRODUCTS_FEATURE_ID,
+            action='CLONE_FOR_EDITING',
+            success=False,
+            details={'product_id': product_id, 'response_status_code': refused.status_code},
+        )
+        raise
     try:
         new_product = manager.clone_product_for_editing(
             db=db,
@@ -2604,19 +2735,30 @@ async def clone_product_for_editing(
 @router.get('/data-products/{product_id}/diff-from-parent', response_model=DiffFromParentResponse)
 async def get_diff_from_parent(
     product_id: str,
+    request: Request,
     db: DBSessionDep,
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    _product: Any = Depends(readable_product),
 ):
     """Compare a draft product to its parent and suggest a version bump.
     
-    Returns diff analysis with suggested semantic version bump.
+    Returns diff analysis with suggested semantic version bump. A product the caller
+    can't read, or that doesn't exist, answers 404 (#2003); so does one whose parent
+    the caller can't read, as the diff shows the parent's content.
     """
     try:
+        parent_id = getattr(_product, 'parent_product_id', None)
+        parent = manager.get_product(parent_id) if parent_id else None
+        if parent is not None and not _caller_can_read_product(
+                request, db, current_user, manager, parent):
+            raise HTTPException(status_code=404, detail="Data product not found")
         diff_data = manager.get_diff_from_parent(db=db, product_id=product_id)
         return diff_data
         
+    except HTTPException:
+        raise
     except ValueError as e:
         logger.error(f"Error getting diff for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -2647,7 +2789,8 @@ async def commit_personal_draft(
             draft_id=product_id,
             new_version=payload.new_version,
             change_summary=payload.change_summary,
-            current_user=current_user.username
+            current_user=current_user.username,
+            caller_email=current_user.email,
         )
         
         audit_manager.log_action(
@@ -2696,7 +2839,8 @@ async def discard_personal_draft(
         manager.discard_personal_draft(
             db=db,
             draft_id=product_id,
-            current_user=current_user.username
+            current_user=current_user.username,
+            caller_email=current_user.email,
         )
         
         audit_manager.log_action(
@@ -2761,6 +2905,10 @@ async def change_product_status(
         )
         return {"message": f"Status changed to {payload.new_status}", "product": updated_product}
         
+    except ComplianceIncompleteError as e:
+        # Re-activating a published product: refused like a publish (409, coded)
+        logger.info("Refused status change for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         logger.error(f"Error changing status for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -2927,6 +3075,10 @@ async def handle_status_change_response(
         )
         return result
         
+    except ComplianceIncompleteError as e:
+        # An approved re-activation of a published product: refused like a publish (409, coded)
+        logger.info("Refused status change decision for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except CodedValueError as e:
         # The app's own refusal (e.g. the requested replacement is gone): its
         # code, never the 404 of a missing product

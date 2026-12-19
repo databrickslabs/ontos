@@ -213,6 +213,15 @@
         "notify-requester": "Ihre Änderung an der Metric View '{{entity_name}}' wurde zur Genehmigung eingereicht.",
         "notify-approved": "Ihre Änderung an der Metric View '{{entity_name}}' wurde genehmigt und wird ausgeliefert.",
         "notify-rejected": "Ihre Änderung an der Metric View '{{entity_name}}' wurde abgelehnt."
+      },
+      "metadata-generation-review": {
+        "notify-requester": "Ihre generierten Beschreibungen wurden zur Prüfung eingereicht.",
+        "notify-approved": "Der Prüfer hat Ihre generierten Beschreibungen genehmigt.",
+        "notify-rejected": "Der Prüfer hat Ihre generierten Beschreibungen abgelehnt. Die Kommentare finden Sie in der Prüfung."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Ihre Prüfanfrage für die Zugriffsrichtlinie wurde eingereicht. Ein Data Steward wird sie in Kürze prüfen.",
+        "notify-stewards": "Ein Element der Zugriffsrichtlinien wurde zur Prüfung eingereicht. Öffnen Sie Zugriffsrichtlinien, um es zu genehmigen oder zurückzusenden."
       }
     },
     "approval": {
@@ -241,7 +250,8 @@
         "ontology_concept": "Konzept",
         "ontology_collection": "Konzeptschema",
         "concept_changeset": "Konzept-Änderungssatz",
-        "metric_view": "Metric View"
+        "metric_view": "Metric View",
+        "metadata_generation_run": "Generierungslauf"
       }
     },
     "approvalMessages": {
@@ -300,5 +310,11 @@
   "workflowGroupGone": {
     "title": "Genehmigergruppe nicht mehr im Workspace",
     "description": "Workflow „{{workflow}}“, Schritt „{{step}}“: Die Gruppe „{{group}}“ (ID {{groupId}}) existiert nicht mehr im Workspace. Ihre ausstehenden Genehmigungen erreichen niemanden und müssen neu zugewiesen werden: Ändern Sie die Genehmiger des Schritts und entscheiden oder starten Sie die wartenden Anfragen dann neu."
+  },
+  "metadataGeneration": {
+    "reviewAssigned": {
+      "title": "Generierte Beschreibungen zu prüfen",
+      "description": "{{requester}} bittet Sie, {{count}} generierte Beschreibungen für {{selection}} zu prüfen."
+    }
   }
 }

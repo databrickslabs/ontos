@@ -213,6 +213,15 @@
         "notify-requester": "Uw wijziging van de metric view '{{entity_name}}' is ter goedkeuring ingediend.",
         "notify-approved": "Uw wijziging van de metric view '{{entity_name}}' is goedgekeurd en wordt geleverd.",
         "notify-rejected": "Uw wijziging van de metric view '{{entity_name}}' is afgewezen."
+      },
+      "metadata-generation-review": {
+        "notify-requester": "Uw gegenereerde beschrijvingen zijn ter beoordeling ingediend.",
+        "notify-approved": "De beoordelaar heeft uw gegenereerde beschrijvingen goedgekeurd.",
+        "notify-rejected": "De beoordelaar heeft uw gegenereerde beschrijvingen afgewezen. Zie de beoordeling voor opmerkingen."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Uw beoordelingsverzoek voor het toegangsbeleid is ingediend. Een data steward beoordeelt het binnenkort.",
+        "notify-stewards": "Er is een toegangsbeleid-item ter beoordeling ingediend. Open Toegangsbeleid om het goed te keuren of terug te sturen."
       }
     },
     "approval": {
@@ -241,7 +250,8 @@
         "ontology_concept": "Concept",
         "ontology_collection": "Conceptschema",
         "concept_changeset": "Conceptwijzigingenset",
-        "metric_view": "Metric View"
+        "metric_view": "Metric View",
+        "metadata_generation_run": "Generatierun"
       }
     },
     "approvalMessages": {
@@ -300,5 +310,11 @@
   "workflowGroupGone": {
     "title": "Goedkeurdersgroep niet meer in de workspace",
     "description": "Workflow \"{{workflow}}\", stap \"{{step}}\": de groep \"{{group}}\" (id {{groupId}}) bestaat niet meer in de workspace. De openstaande goedkeuringen bereiken niemand en moeten opnieuw worden toegewezen: wijzig de goedkeurders van de stap en beslis daarna over de wachtende aanvragen of start ze opnieuw."
+  },
+  "metadataGeneration": {
+    "reviewAssigned": {
+      "title": "Gegenereerde beschrijvingen om te beoordelen",
+      "description": "{{requester}} vraagt u {{count}} gegenereerde beschrijvingen voor {{selection}} te beoordelen."
+    }
   }
 }

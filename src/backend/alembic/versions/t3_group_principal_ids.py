@@ -23,7 +23,7 @@ Notifications and paused approvals already created keep their recipients; they
 match by name.
 
 Revision ID: t3_group_principal_ids
-Revises: v111_merge_t2_outbox
+Revises: o6_compliance_value_is_default
 Create Date: 2026-12-12 12:00:00.000000
 
 """
@@ -36,7 +36,7 @@ import sqlalchemy as sa
 
 
 revision: str = 't3_group_principal_ids'
-down_revision: Union[str, None] = 'v111_merge_t2_outbox'
+down_revision: Union[str, None] = 'o6_compliance_value_is_default'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -562,7 +562,7 @@ class TestMigration:
 
     def test_it_revises_the_head_it_was_written_on(self, migration):
         assert migration.revision == _MIGRATION
-        assert migration.down_revision == 'v111_merge_t2_outbox'
+        assert migration.down_revision == 'o6_compliance_value_is_default'
         assert len(migration.revision) <= 32
 
     def test_it_adds_the_columns_and_changes_no_row(self, tmp_path, migration, monkeypatch):

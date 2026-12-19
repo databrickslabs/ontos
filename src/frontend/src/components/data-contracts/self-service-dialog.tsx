@@ -13,6 +13,7 @@ import { Loader2, AlertCircle, XCircle, CheckCircle } from 'lucide-react';
 import SchemaPropertyEditor from '@/components/data-contracts/schema-property-editor';
 import type { ColumnProperty } from '@/types/data-contract';
 import { useProjectContext } from '@/stores/project-store';
+import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error';
 
 interface WorkflowStepResult {
   step_id: string;
@@ -69,14 +70,19 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
     (async () => {
       try {
         setBootstrapping(true);
-        const res = await fetch('/api/self-service/bootstrap');
+        // POST: the route creates the user's personal team and project if missing
+        const res = await fetch('/api/self-service/bootstrap', { method: 'POST' });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
         const data = await res.json();
         if (data?.defaults) {
           setCatalog(prev => prev || data.defaults.catalog || '');
           setSchema(prev => prev || data.defaults.schema || '');
         }
       } catch (e) {
-        // ignore
+        console.error('Self-service bootstrap failed', e);
+        setError(t('data-contracts:selfService.errors.bootstrapFailed', 'Failed to load default catalog and schema'));
       } finally {
         setBootstrapping(false);
       }
@@ -119,9 +125,13 @@ export default function SelfServiceDialog({ isOpen, onOpenChange, initialType }:
         const contentType = res.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
           const errorData = await res.json();
-          // Check if it's a pre-creation validation error
-          if (errorData.detail?.workflows) {
-            setWorkflowErrors(errorData.detail as PreCreationError);
+          // A pre-creation gate refused it: the coded error, translated, with each workflow's steps (#1158)
+          if (errorData.detail?.code === 'create_blocked') {
+            const params = errorData.detail.params ?? {};
+            setWorkflowErrors({
+              message: statusChangeErrorText(apiErrorOf(errorData, ''), t, 'data-contracts'),
+              workflows: Array.isArray(params.workflows) ? params.workflows : [],
+            });
             return;
           }
           throw new Error(errorData.detail?.message || errorData.detail || `HTTP ${res.status}`);

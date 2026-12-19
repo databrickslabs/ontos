@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Terug naar Concepten",
+    "breadcrumbTitle": "Concept: {{label}}",
     "edit": "Bewerken",
     "delete": "Verwijderen",
     "notFound": "Concept niet gevonden",
@@ -465,7 +466,14 @@
   },
   "linkedConcepts": {
     "empty": "Geen businessconcepten gekoppeld",
-    "removeAria": "Conceptkoppeling verwijderen"
+    "removeAria": "Conceptkoppeling verwijderen",
+    "kinds": {
+      "class": "Klasse",
+      "term": "Term",
+      "concept": "Concept",
+      "individual": "Individu",
+      "property": "Eigenschap"
+    }
   },
   "ontologyGenerator": {
     "title": "Ontologiegenerator",
@@ -696,7 +704,10 @@
     "checking": "Controleren op goedkeuringsworkflow…",
     "governedBanner": "Dit concept valt onder de goedkeuringsworkflow '{{workflow}}'. Bij indienen start die goedkeuring: het concept gaat naar In beoordeling en wacht op akkoord van de goedkeurder.",
     "governedBannerMulti": "Dit concept valt onder {{count}} goedkeuringsworkflows. Bij indienen start die goedkeuring: het concept gaat naar In beoordeling en wacht op akkoord van de goedkeurder.",
-    "ungovernedBanner": "Er is geen goedkeuringsworkflow gekoppeld. Bij indienen gaat dit concept direct naar In beoordeling; elke gebruiker met schrijfrechten kan het daarna goedkeuren."
+    "ungovernedBanner": "Er is geen goedkeuringsworkflow gekoppeld. Bij indienen gaat dit concept direct naar In beoordeling; elke gebruiker met schrijfrechten kan het daarna goedkeuren.",
+    "errors": {
+      "self_review_reviewer": "U kunt uzelf niet als reviewer kiezen; kies iemand anders of laat het leeg."
+    }
   },
   "concept": {
     "inReview": "In beoordeling",

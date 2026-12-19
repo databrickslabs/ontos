@@ -1,5 +1,7 @@
 import uuid
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
 import json
 
 from sqlalchemy.orm import Session # Import Session for type hinting
@@ -7,7 +9,6 @@ from pydantic import ValidationError # Import for error handling
 
 from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
-from src.common.user_identity import known_identifiers
 from src.common.workflow_approvals import decided_for
 from src.models.notifications import Notification, NotificationType # Import the enum too
 # Import SettingsManager for role lookups
@@ -56,6 +57,12 @@ def principal_identity(recipient: str) -> str:
     return value.lower()
 
 
+# The app roles read in the current ``NotificationsManager.roles_read_once`` block,
+# by manager (None: outside a block, the roles are read for each check)
+_ROLES_READ_ONCE: ContextVar[Optional[Dict[int, tuple]]] = ContextVar(
+    'notification_roles_read_once', default=None)
+
+
 class _RecipientMembership:
     """Which notification recipients one user is: the user (email or
     username, ignoring case), a member of a group (ignoring case), or a member
@@ -87,8 +94,10 @@ class _RecipientMembership:
         # Group recipients as stored (ids included, lowercased) the user is in by the
         # workspace: the bell's SQL prefilter selects their rows (``add_directory_groups``)
         self._matched_groups: set = set()
-        # Email, username and every other identifier of the same user (#1842)
-        self._identities = known_identifiers(user_info.email, user_info.username)
+        # The user's primary email and SCIM userName (#1842)
+        self._identities = {
+            str(v).strip().lower() for v in (user_info.email, user_info.username) if v
+        }
         self._email = str(user_info.email or '').strip().lower()
         # While ``add_directory_groups`` runs: one deadline for all its workspace reads
         self._deadline: Optional[float] = None
@@ -262,6 +271,15 @@ class NotificationsManager:
         self._repo = notification_repo # Use the repository instance
         self._settings_manager = settings_manager # Store the manager
 
+    def find_notification(self, db: Session, notification_id: str) -> Optional[Notification]:
+        """A single notification by ID, or None when there is none.
+
+        Unlike ``get_notification_by_id``, a database error raises: a caller that
+        decides access on the result must not take a failed read for a missing row.
+        """
+        db_obj = self._repo.get(db=db, id=notification_id)
+        return Notification.model_validate(db_obj) if db_obj else None
+
     def get_notification_by_id(self, db: Session, notification_id: str) -> Optional[Notification]:
         """Get a single notification by ID."""
         try:
@@ -369,6 +387,27 @@ class NotificationsManager:
         if not user_info:
             return False
         membership = self._membership(user_info, "notification access check")
+        return self._membership_allows(membership, notification, strict, admin_fallback)
+
+    def accessible_notifications(
+        self, db: Session, notifications: List[Notification], user_info: Optional[UserInfo],
+        *, strict: bool = False, admin_fallback: bool = True,
+    ) -> List[Notification]:
+        """The ``notifications`` the user can access (``can_user_access_notification``),
+        with the user's roles loaded once for the whole list."""
+        if not user_info:
+            return []
+        membership = self._membership(user_info, "notification access check")
+        return [
+            n for n in notifications
+            if self._membership_allows(membership, n, strict, admin_fallback)
+        ]
+
+    @staticmethod
+    def _membership_allows(
+        membership: _RecipientMembership, notification: Notification, strict: bool, admin_fallback: bool,
+    ) -> bool:
+        """``can_user_access_notification`` for a membership already loaded."""
         if strict and not membership.roles_loaded:
             return False
         recipient = notification.recipient
@@ -386,13 +425,43 @@ class NotificationsManager:
         # Admins can access any notification
         return admin_fallback and membership.is_admin
 
+    @contextmanager
+    def roles_read_once(self) -> Iterator[None]:
+        """Within the block, the access and recipient checks read the app roles once.
+
+        A request that checks many notifications (the approvals queue, one approval
+        decision) reads the roles once instead of once per check (#1341). The roles
+        read are kept only for the block; a failed read is not kept (the next check
+        tries again, as without the block). Nested blocks share the outer one.
+        """
+        if _ROLES_READ_ONCE.get() is not None:
+            yield
+            return
+        token = _ROLES_READ_ONCE.set({})
+        try:
+            yield
+        finally:
+            _ROLES_READ_ONCE.reset(token)
+
+    def _app_roles(self) -> list:
+        """The app roles; once per ``roles_read_once`` block. Raises when they can't be read."""
+        scope = _ROLES_READ_ONCE.get()
+        entry = scope.get(id(self)) if scope is not None else None
+        # The manager is kept with its roles, so its id can't go to another one
+        if entry is not None and entry[0] is self:
+            return entry[1]
+        roles = list(self._settings_manager.list_app_roles())
+        if scope is not None:
+            scope[id(self)] = (self, roles)
+        return roles
+
     def _membership(self, user_info: UserInfo, purpose: str) -> _RecipientMembership:
         """The user's recipient membership, with the roles loaded once."""
         from src.common.group_membership import get_group_directory
 
         directory = get_group_directory()
         try:
-            roles = list(self._settings_manager.list_app_roles())
+            roles = self._app_roles()
         except Exception:
             logger.error("Failed to retrieve roles for %s", purpose, exc_info=True)
             return _RecipientMembership(user_info, [], roles_loaded=False, directory=directory)
@@ -751,6 +820,7 @@ class NotificationsManager:
                 'product_update': "Update Data Product",
                 'dataset_update': "Update Dataset",
                 'role_update': "Update Role Permissions",
+                'policy_release': "Apply Access Policy Release",
             }
             title = title_map.get(change_type, f"Action Required: {change_type}")
             
@@ -766,6 +836,13 @@ class NotificationsManager:
                 principal = data.get('principal', 'Unknown')
                 target = data.get('target', entity_id)
                 description_parts.append(f"Revoke access from {principal} on {target}")
+            elif change_type == 'policy_release':
+                if data.get('summary'):
+                    description_parts.append(data['summary'])
+                statements = data.get('sql') or []
+                if statements:
+                    description_parts.append("Run in a SQL warehouse, then mark the release as applied in Ontos:")
+                    description_parts.extend(statements)
             else:
                 description_parts.append(f"Change type: {change_type}")
             
@@ -793,13 +870,14 @@ class NotificationsManager:
                 can_delete=True,
             )
             
-            created = self._repo.create(db=db, obj_in=notification)
-            db.commit()
+            # Savepoint + flush: the caller (DeliveryService) owns the transaction, so a
+            # failure here must not commit or roll back the caller's pending work.
+            with db.begin_nested():
+                created = self._repo.create(db=db, obj_in=notification)
             return Notification.model_validate(created)
             
         except Exception as e:
             logger.error(f"Error creating delivery notification: {e}", exc_info=True)
-            db.rollback()
             return None
 
     def complete_delivery_notification(
@@ -825,7 +903,10 @@ class NotificationsManager:
         """
         try:
             db_obj = self._repo.get(db=db, id=notification_id)
-            if not db_obj:
+            if not db_obj or db_obj.action_type != 'delivery_manual':
+                # Only a manual delivery task is completed here: never an approval
+                # request or another kind of notification (which would then count
+                # as read and decided)
                 raise NotificationNotFoundError(f"Notification {notification_id} not found")
             
             # Update the notification

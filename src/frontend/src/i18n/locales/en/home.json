@@ -144,7 +144,6 @@
       "createProduct": "Create Data Product",
       "defineContract": "Define Data Contract",
       "reviewAssets": "Review Data Assets",
-      "manageEntitlements": "Manage Entitlements",
       "catalogCommander": "Catalog Commander",
       "settings": "Settings"
     }
@@ -251,7 +250,8 @@
       "actions": "Actions"
     },
     "approveDenyRequest": "Approve/Deny request",
-    "approveDenyWorkflow": "Approve/Deny workflow request"
+    "approveDenyWorkflow": "Approve/Deny workflow request",
+    "reviewButton": "Review"
   },
   "marketplace": {
     "welcome": "Hello",
@@ -351,7 +351,17 @@
     "domainInfo": {
       "parentDomain": "Parent",
       "childDomains": "{{count}} child domain",
-      "childDomains_other": "{{count}} child domains"
+      "childDomains_other": "{{count}} child domains",
+      "open": "Domain info: {{name}}",
+      "loading": "Loading domain…",
+      "unavailable": "Domain not available",
+      "title": "Data domain",
+      "subDomains": "Sub-domains",
+      "ownerTeam": "Owner team",
+      "teams": "Teams",
+      "publishedProducts": "Published products",
+      "activeContracts": "Active contracts",
+      "assets": "Assets"
     },
     "tilesPerRow": {
       "placeholder": "Tiles",

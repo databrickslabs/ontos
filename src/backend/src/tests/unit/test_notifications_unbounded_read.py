@@ -422,7 +422,7 @@ class _FullScan:
     def __init__(self, repo):
         self._repo = repo
 
-    def get_addressed_to(self, db, *, keys, history_limit):
+    def get_addressed_to(self, db, *, keys, history_limit, waiting=None):
         return self._repo.get_multi(db, limit=10_000_000)
 
     def group_recipient_names(self, db, *, history_limit):

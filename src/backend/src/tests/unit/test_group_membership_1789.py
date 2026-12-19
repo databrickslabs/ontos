@@ -427,39 +427,48 @@ def test_the_test_override_gives_no_groups_for_an_unknown_user():
 # ----- review of the #1865/#1890 merges ---------------------------------------
 
 class TestEmailIdentifiersInRoleGroups:
-    """#1890 x #1990: an ``assigned_groups`` entry names the user by any of its
-    identifiers that is an email (#1842), never by a non-email user name: a
-    workspace group may be named like someone's user name."""
+    """#1890 x #1990: an ``assigned_groups`` entry names the user by their primary email
+    or by their SCIM userName when it is an email (the Entra UPN, #1842), never by a
+    non-email user name: a workspace group may be named like someone's user name.
+    Secondary SCIM emails are never matched (#1890)."""
 
-    def _role(self, groups):
-        return SimpleNamespace(id='r', name='Admin', assigned_groups=groups, assigned_users=[])
+    def _role(self, groups, users=()):
+        return SimpleNamespace(
+            id='r', name='Admin', assigned_groups=groups, assigned_users=list(users),
+        )
 
-    @pytest.fixture(autouse=True)
-    def _identifiers(self):
-        from src.common.user_identity import register_user_identifiers
-
-        # One SCIM user: first email, UPN, and a non-email user name
-        register_user_identifiers('scim-ana', ['ana@x.com', 'ana.upn@corp.x.com', 'ana'])
-        yield
+    @staticmethod
+    def _ana(username):
+        return UserInfo(
+            email='ana@x.com', username=username, user='ana@x.com', ip=None, groups=[],
+        )
 
     def test_an_upn_in_assigned_groups_names_the_user(self):
         role = self._role(['Ana.UPN@corp.x.com'])
 
-        assert role_matches(role, set(), 'ana@x.com')
-        assert _RecipientMembership(_user('ana@x.com'), [role]).member_of(role)
+        assert role_matches(role, set(), 'ana@x.com', 'ana.upn@corp.x.com')
+        assert _RecipientMembership(self._ana('ana.upn@corp.x.com'), [role]).member_of(role)
 
     def test_a_group_named_like_the_user_name_is_not_the_user(self):
         role = self._role(['ana'])
 
-        assert not role_matches(role, set(), 'ana@x.com')
-        assert not _RecipientMembership(_user('ana@x.com'), [role]).member_of(role)
+        assert not role_matches(role, set(), 'ana@x.com', 'ana')
+        assert not _RecipientMembership(self._ana('ana'), [role]).member_of(role)
         # Its members still hold it through the group
         assert role_matches(role, {'ana'}, 'ben@x.com')
 
-    def test_assigned_users_match_every_identifier(self):
-        role = SimpleNamespace(id='r', name='Admin', assigned_groups=[], assigned_users=['ana'])
+    def test_another_email_of_the_user_does_not_name_them(self):
+        role = self._role(['ana.old@x.com'])
 
-        assert role_matches(role, set(), 'ana@x.com')
+        assert not role_matches(role, set(), 'ana@x.com', 'ana.upn@corp.x.com')
+        assert not _RecipientMembership(
+            self._ana('ana.upn@corp.x.com'), [role],
+        ).member_of(role)
+
+    def test_assigned_users_match_the_user_name(self):
+        role = self._role([], users=['ana'])
+
+        assert role_matches(role, set(), 'ana@x.com', 'ana')
 
 
 class TestBellReadsHaveOneDeadline:

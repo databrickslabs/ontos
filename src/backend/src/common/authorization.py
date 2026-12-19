@@ -1,5 +1,5 @@
 import hmac
-from typing import Optional, Dict, List
+from typing import Any, Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
@@ -20,7 +20,7 @@ from src.common.config import MIN_DEMO_SETUP_TOKEN_LENGTH, get_settings, Setting
 # Import from the new dependencies file
 from src.common.manager_dependencies import get_auth_manager, get_users_manager, get_settings_manager
 from src.controller.settings_manager import SettingsManager
-from src.models.settings import ApprovalEntity
+from src.models.settings import ApprovalEntity, AppRole
 # Import OBO workspace client for current user lookup
 from src.common.workspace_client import get_obo_workspace_client
 
@@ -73,6 +73,8 @@ async def resolve_effective_permissions(
     user_groups: Optional[List[str]],
     request: Request,
     auth_manager: Optional[AuthorizationManager] = None,
+    *,
+    user_username: Optional[str] = None,
 ) -> Dict[str, FeatureAccessLevel]:
     """The caller's effective feature levels, as every feature check resolves them.
 
@@ -84,10 +86,13 @@ async def resolve_effective_permissions(
     callers use :func:`effective_permissions_for_request`, which this wraps.
 
     ``auth_manager`` defaults to the one in ``request.app.state``
-    (``PermissionChecker`` passes its injected one).
+    (``PermissionChecker`` passes its injected one). ``user_username`` is the
+    caller's SCIM userName, matched against ``assigned_users`` like the email (#1842).
     Raises ``RuntimeError`` when no ``AuthorizationManager`` is configured.
     """
-    return effective_permissions_for_request(request, user_email, user_groups, auth_manager)
+    return effective_permissions_for_request(
+        request, user_email, user_groups, auth_manager, user_username=user_username,
+    )
 
 
 async def is_user_feature_admin(
@@ -95,6 +100,8 @@ async def is_user_feature_admin(
     user_groups: Optional[List[str]],
     feature_id: str,
     request: Request,
+    *,
+    user_username: Optional[str] = None,
 ) -> bool:
     """Return True if the user has admin-level rights for the given feature.
 
@@ -134,7 +141,9 @@ async def is_user_feature_admin(
     try:
         if getattr(request.app.state, "authorization_manager", None) is None:
             return False
-        effective = await resolve_effective_permissions(user_email, user_groups, request)
+        effective = await resolve_effective_permissions(
+            user_email, user_groups, request, user_username=user_username,
+        )
         return effective.get(feature_id) == FeatureAccessLevel.ADMIN
     except Exception:
         logger.exception(
@@ -410,7 +419,7 @@ async def require_ontos_admin(
     impersonation, MCP token management, full role catalog access, etc.
     """
     if not auth_manager.is_user_ontos_admin(
-        user_details.groups, user_details.email
+        user_details.groups, user_details.email, user_details.username
     ):
         logger.warning(
             "Ontos admin required but caller '%s' is not in any is_admin role",
@@ -432,11 +441,28 @@ def is_ontos_admin(request: Request, user: Optional[UserInfo]) -> bool:
         auth_manager = getattr(request.app.state, "authorization_manager", None)
         return bool(
             auth_manager is not None
-            and auth_manager.is_user_ontos_admin(user.groups, user.email)
+            and auth_manager.is_user_ontos_admin(user.groups, user.email, user.username)
         )
     except Exception:
         logger.warning("Could not check whether the caller is an Ontos admin.", exc_info=True)
         return False
+
+
+def can_waive_separation_of_duties(request: Request, user: Optional[UserInfo]) -> bool:
+    """Whether ``user`` may approve an item they submitted themselves (separation of duties).
+
+    Only a workspace admin (a group in ``APP_ADMIN_DEFAULT_GROUPS``, ``is_user_admin``)
+    or a direct Ontos admin (an ``is_admin`` role by workspace group or email,
+    ``is_ontos_admin``) may. A team's role override and an applied role ("act as
+    role") never count: neither check reads them. The caller records the waiver
+    (e.g. ``override: true`` in the audit entry).
+    """
+    if user is None:
+        return False
+    return (
+        is_user_admin(user.groups or [], get_settings(), user_email=user.email)
+        or is_ontos_admin(request, user)
+    )
 
 
 _TEAM_ROLES_CACHE_ATTR = "_ontos_team_roles"
@@ -515,6 +541,7 @@ def effective_permissions_for(
     team_roles: List[str],
     *,
     apply_role_override: bool = True,
+    user_username: Optional[str] = None,
 ) -> Dict[str, FeatureAccessLevel]:
     """Effective permissions from the given team roles plus the user's groups and email.
 
@@ -539,8 +566,24 @@ def effective_permissions_for(
                     applied_role_id, user_email,
                 )
     return auth_manager.get_user_effective_permissions(
-        user_groups or [], team_roles, user_email=user_email,
+        user_groups or [], team_roles, user_email=user_email, user_username=user_username,
     )
+
+
+def applied_role_for(user: Any, settings_manager: Any) -> Optional[AppRole]:
+    """The role the caller acts as through the role switcher, or None.
+
+    Looked up the way :func:`effective_permissions_for` resolves it: by the exact
+    ``user.email`` (overrides are stored under it, case-sensitively). A dangling
+    override, whose role was deleted, counts as no override.
+    """
+    email = getattr(user, "email", None)
+    if not email:
+        return None
+    applied_role_id = settings_manager.get_applied_role_override_for_user(email)
+    if not applied_role_id:
+        return None
+    return settings_manager.get_app_role(applied_role_id)
 
 
 _PERMISSIONS_CACHE_ATTR = "_ontos_effective_permissions"
@@ -553,6 +596,7 @@ def effective_permissions_for_request(
     auth_manager: Optional[AuthorizationManager] = None,
     *,
     apply_role_override: bool = True,
+    user_username: Optional[str] = None,
 ) -> Dict[str, FeatureAccessLevel]:
     """The user's effective feature permissions (synchronous form of ``resolve_effective_permissions``).
 
@@ -570,6 +614,7 @@ def effective_permissions_for_request(
     # can resolve differently and must not share an entry.
     key = (
         user_email or "",
+        (user_username or "").strip().lower(),
         tuple(sorted({(g or "").lower() for g in user_groups or []})),
         apply_role_override,
         id(auth_manager),
@@ -582,7 +627,7 @@ def effective_permissions_for_request(
     team_roles = lookup_user_team_roles(request, user_email, list(user_groups or []))
     permissions = effective_permissions_for(
         auth_manager, settings_manager, user_email, user_groups, team_roles,
-        apply_role_override=apply_role_override,
+        apply_role_override=apply_role_override, user_username=user_username,
     )
     cache[key] = permissions
     return permissions
@@ -693,7 +738,8 @@ async def enforce_feature_permission(
     try:
         # Mirror PermissionChecker.__call__: team override → applied role override → group merge.
         effective_permissions = await resolve_effective_permissions(
-            user_details.email, user_details.groups, request
+            user_details.email, user_details.groups, request,
+            user_username=user_details.username,
         )
 
         if not auth_manager.has_permission(effective_permissions, feature_id, required_level):
@@ -754,13 +800,16 @@ def user_can_adopt_entity_ids_for(auth_manager, user, feature_id: str) -> bool:
     """
     groups = getattr(user, "groups", None) or []
     email = getattr(user, "email", None)
+    username = getattr(user, "username", None)
     try:
-        if auth_manager.user_can_adopt_entity_ids(groups, email):
+        if auth_manager.user_can_adopt_entity_ids(groups, email, username):
             return True
     except Exception:
         logger.warning("user_can_adopt_entity_ids check failed; falling back to feature-admin.", exc_info=True)
     try:
-        effective = auth_manager.get_user_effective_permissions(groups, None, user_email=email)
+        effective = auth_manager.get_user_effective_permissions(
+            groups, None, user_email=email, user_username=username,
+        )
         return auth_manager.has_permission(effective, feature_id, FeatureAccessLevel.ADMIN)
     except Exception:
         logger.warning("Feature-admin check for adopting ids failed for '%s'; denying.", feature_id, exc_info=True)
@@ -791,6 +840,7 @@ def user_has_feature_level(
     try:
         effective = effective_permissions_for_request(
             request, getattr(user, "email", None), getattr(user, "groups", None) or [], auth_manager,
+            user_username=getattr(user, "username", None),
         )
         return auth_manager.has_permission(effective, feature_id, required_level)
     except Exception:
@@ -826,7 +876,8 @@ class PermissionChecker:
         try:
             # Applied role override, else team role override + group/email roles.
             effective_permissions = await resolve_effective_permissions(
-                user_details.email, user_details.groups, request, auth_manager=auth_manager
+                user_details.email, user_details.groups, request, auth_manager=auth_manager,
+                user_username=user_details.username,
             )
             has_required_permission = auth_manager.has_permission(
                 effective_permissions,
@@ -912,7 +963,9 @@ class ApprovalChecker:
                 for role in roles:
                     try:
                         # By group or by user assignment (case-insensitive)
-                        if not role_matches(role, user_groups, user_email_norm):
+                        if not role_matches(
+                            role, user_groups, user_email_norm, user_details.username,
+                        ):
                             continue
                         for k, v in (role.approval_privileges or {}).items():
                             ap_union[ApprovalEntity(k)] = ap_union.get(ApprovalEntity(k), False) or bool(v)

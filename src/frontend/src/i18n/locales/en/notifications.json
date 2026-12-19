@@ -213,6 +213,15 @@
         "notify-requester": "Your change to the metric view '{{entity_name}}' has been submitted for approval.",
         "notify-approved": "Your change to the metric view '{{entity_name}}' has been approved and is being delivered.",
         "notify-rejected": "Your change to the metric view '{{entity_name}}' has been rejected."
+      },
+      "metadata-generation-review": {
+        "notify-requester": "Your generated descriptions have been submitted for review.",
+        "notify-approved": "The reviewer approved your generated descriptions.",
+        "notify-rejected": "The reviewer rejected your generated descriptions. See the review for comments."
+      },
+      "access-policy-review-request": {
+        "notify-requester": "Your access policy review request has been submitted. A data steward will review it shortly.",
+        "notify-stewards": "An access policy entity was submitted for review. Open Access Policies to approve or send it back."
       }
     },
     "approval": {
@@ -241,7 +250,8 @@
         "ontology_concept": "Concept",
         "ontology_collection": "Concept Scheme",
         "concept_changeset": "Concept Changeset",
-        "metric_view": "Metric View"
+        "metric_view": "Metric View",
+        "metadata_generation_run": "Generation Run"
       }
     },
     "approvalMessages": {
@@ -296,5 +306,11 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} you can't see"
+  },
+  "metadataGeneration": {
+    "reviewAssigned": {
+      "title": "Generated descriptions to review",
+      "description": "{{requester}} asks you to review {{count}} generated descriptions for {{selection}}."
+    }
   }
 }

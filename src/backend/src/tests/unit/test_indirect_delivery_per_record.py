@@ -137,7 +137,7 @@ class FakeGit:
         self.files = {}
         self.fail_delete = False
 
-    def save_yaml(self, filename, data, subdir=None):
+    def save_yaml(self, filename, data, subdir=None, record_id=None):
         self.files[(subdir, filename)] = data
         return True
 
@@ -220,13 +220,14 @@ def test_a_record_whose_file_name_is_taken_by_another_is_not_written(service, gi
     assert git.files[('config', 'hr-domain.yaml')]['metadata']['id'] == 'd1'
 
 
-def test_a_file_of_another_kind_under_the_same_name_is_not_a_record_of_this_one(service, git):
+def test_a_file_of_another_kind_under_the_same_name_is_not_written_over(service, git):
+    """Not a record of this one, and not a file the app wrote: left as it is (#1961 review)."""
     git.files[('config', 'hr-domain.yaml')] = {'kind': 'Note', 'metadata': {'id': 'n1'}}
 
     result = _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1', entity=DataDomain(id='d1', name='HR'))
 
-    assert result.success
-    assert git.files[('config', 'hr-domain.yaml')]['kind'] == 'DataDomain'
+    assert not result.success and result.details['error_code'] == 'delivery_git_filename_taken'
+    assert git.files[('config', 'hr-domain.yaml')]['kind'] == 'Note'
 
 
 def test_a_delete_also_removes_the_files_the_record_had_under_other_names(service, git):
@@ -628,8 +629,8 @@ def test_a_shared_file_stays_when_a_record_file_cant_be_written(cloned, db_sessi
     db_session.add(DataDomain(id='d1', name='HR', created_by='t'))
     db_session.flush()
     real_save = cloned.save_yaml
-    monkeypatch.setattr(cloned, 'save_yaml', lambda name, data, subdir=None: (
-        False if name == 'hr-domain.yaml' else real_save(name, data, subdir=subdir)))
+    monkeypatch.setattr(cloned, 'save_yaml', lambda name, data, subdir=None, record_id=None: (
+        False if name == 'hr-domain.yaml' else real_save(name, data, subdir=subdir, record_id=record_id)))
 
     result = migrate_legacy_shared_files(cloned, db_session)
 
@@ -699,3 +700,336 @@ def test_the_migration_runs_only_while_the_indirect_delivery_is_on(cloned, db_se
 
     assert (result is not None) is indirect
     assert (cloned.repo_dir / 'config' / 'domains.yaml').exists() is not indirect
+
+
+def test_the_tag_routes_queue_the_namespace_delivery_in_the_background(committing_session, delivered):
+    """wagnercsantos (2026-12-16): the tag routes are ``async def``; delivering inline
+    ran the Git write (and its wait for the working-copy lock) on the event loop.
+    Each route queues it as a background task, which runs after the response."""
+    import asyncio
+
+    from fastapi import BackgroundTasks
+
+    from src.controller.tags_manager import TagsManager
+    from src.models.tags import TagCreate, TagUpdate
+    from src.routes import tags_routes
+
+    db = committing_session
+    namespace = TagNamespaceDb(id=uuid.uuid4(), name='Classification')
+    db.add(namespace)
+    db.commit()
+    manager = TagsManager()
+    user = SimpleNamespace(email='a@x.io', username='a')
+
+    def call(route, **kwargs):
+        tasks = BackgroundTasks()
+        result = asyncio.run(route(
+            request=MagicMock(), db=db, current_user=user, audit_manager=MagicMock(),
+            audit_user=user, manager=manager, background_tasks=tasks, _=None, **kwargs,
+        ))
+        assert delivered == [], f"{route.__name__} delivered inline"
+        assert len(tasks.tasks) == 1, f"{route.__name__} queued {len(tasks.tasks)} tasks"
+        asyncio.run(tasks())  # what Starlette runs after the response
+        assert [(p.change_type, p.entity_id) for p in delivered] == [
+            (DeliveryChangeType.TAG_UPDATE, str(namespace.id)),
+        ]
+        delivered.clear()
+        return result
+
+    tag = call(tags_routes.create_tag, tag_in=TagCreate(name='pii', namespace_id=namespace.id))
+    call(tags_routes.update_tag, tag_id=tag.id, tag_in=TagUpdate(description='personal data'))
+    call(tags_routes.delete_tag, tag_id=tag.id)
+
+
+# --- Isaac review: the delete deliveries of the async delete routes -------------------
+
+def _ran(tasks, delivered):
+    """Run the queued tasks as Starlette does after the response; what they delivered."""
+    import asyncio
+
+    assert delivered == [], "delivered inline"
+    assert len(tasks.tasks) == 1, f"{len(tasks.tasks)} tasks queued"
+    asyncio.run(tasks())
+    return _deletes(delivered)
+
+
+def test_an_after_commit_delivery_goes_to_the_background_tasks(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    db = committing_session
+    tasks = BackgroundTasks()
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = 'DataDomain'
+    snapshot = {'id': 'd1', 'name': 'HR', 'filename': 'hr-domain.yaml'}
+
+    assert mixin._queue_delivery(snapshot, DeliveryChangeType.DOMAIN_DELETE, db=db, background_tasks=tasks)
+    assert tasks.tasks == []  # nothing before the commit
+    db.commit()
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.DOMAIN_DELETE, 'd1', 'hr-domain.yaml')]
+
+
+def test_the_namespace_delete_route_delivers_in_the_background_with_the_user(committing_session, delivered):
+    import asyncio
+
+    from fastapi import BackgroundTasks
+
+    from src.controller.tags_manager import TagsManager
+    from src.routes import tags_routes
+
+    db = committing_session
+    namespace = TagNamespaceDb(id=uuid.uuid4(), name='Classification')
+    db.add(namespace)
+    db.commit()
+    user = SimpleNamespace(email='a@x.io', username='a')
+    tasks = BackgroundTasks()
+
+    asyncio.run(tags_routes.delete_tag_namespace(
+        namespace_id=namespace.id, request=MagicMock(), db=db, current_user=user,
+        audit_manager=MagicMock(), audit_user=user, manager=TagsManager(),
+        background_tasks=tasks, _=None,
+    ))
+
+    assert _ran(tasks, delivered) == [
+        (DeliveryChangeType.TAG_DELETE, str(namespace.id), 'classification-namespace.yaml')]
+    assert delivered[0].user == 'a@x.io'
+
+
+def test_a_role_delete_delivers_in_the_background(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    from src.controller.settings_manager import SettingsManager
+
+    db = committing_session
+    db.add(AppRoleDb(id='r1', name='Data Steward', assigned_groups='[]', feature_permissions='{}'))
+    db.commit()
+    tasks = BackgroundTasks()
+    manager = SettingsManager(db=db, settings=MagicMock(), workspace_client=MagicMock())
+
+    assert manager.delete_app_role('r1', user='a@x.io', background_tasks=tasks)
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.ROLE_DELETE, 'r1', 'data-steward-role.yaml')]
+
+
+def test_a_contract_delete_delivers_in_the_background(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    db = committing_session
+    db.add(DataContractDb(id='c1', name='Orders', version='1.0.0', status='draft',
+                          version_family_id='c1'))
+    db.commit()
+    tasks = BackgroundTasks()
+
+    DataContractsManager(data_dir=Path('/tmp')).delete_contract_from_db(
+        db, 'c1', current_user='a@x.io', background_tasks=tasks)
+    db.commit()
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.CONTRACT_DELETE, 'c1', 'orders-v1-0-0.yaml')]
+
+
+def test_a_product_delete_delivers_in_the_background(committing_session, delivered):
+    from fastapi import BackgroundTasks
+
+    from src.controller.data_products_manager import DataProductsManager
+
+    db = committing_session
+    db.add(DataProductDb(id='p1', name='Sales Orders', version='1.0.0', status='draft',
+                         version_family_id='p1'))
+    db.commit()
+    tasks = BackgroundTasks()
+
+    assert DataProductsManager(db=db, tags_manager=MagicMock()).delete_product(
+        'p1', user='a@x.io', background_tasks=tasks)
+
+    assert _ran(tasks, delivered) == [(DeliveryChangeType.PRODUCT_DELETE, 'p1', 'sales-orders-v1-0-0.yaml')]
+
+
+@pytest.mark.parametrize("module,route,call", [
+    ('src.routes.tags_routes', 'delete_tag_namespace', 'delete_namespace'),
+    ('src.routes.settings_routes', 'delete_role', 'delete_app_role'),
+    ('src.routes.data_contracts_routes', 'delete_contract', 'delete_contract_from_db'),
+    ('src.routes.data_product_routes', 'delete_data_product', 'delete_product'),
+])
+def test_the_async_delete_routes_hand_their_background_tasks_on(module, route, call):
+    import importlib
+    import inspect
+    import re
+
+    source = inspect.getsource(getattr(importlib.import_module(module), route))
+    assert 'background_tasks: BackgroundTasks' in source
+    invocation = re.search(rf'{call}\((.*?)\n\s*\)', source, re.S)
+    assert invocation and 'background_tasks=background_tasks' in invocation.group(1), route
+
+
+def test_an_id_less_document_is_no_record_id():
+    from src.controller.delivery_service import _document_id
+
+    assert _document_id({'metadata': {'id': 'None'}}) is None
+    assert _document_id({'metadata': {'id': ''}, 'id': None}) is None
+    assert _document_id({'metadata': {'id': 'r1'}}) == 'r1'
+
+
+
+# --- wagnercsantos (2026-12-16): personal drafts never go to the shared repository ----
+
+def test_the_delivery_of_a_personal_draft_contract_writes_no_file(service, git):
+    draft = DataContractDb(id='c9', name='Secret', version='0.1.0', status='draft',
+                           version_family_id='c9', draft_owner_id='alice@x.com')
+
+    result = _deliver(service, DeliveryChangeType.CONTRACT_CREATE, 'DataContract', 'c9', entity=draft)
+
+    assert result.success and result.details == {'skipped': True, 'code': 'delivery_personal_draft'}
+    assert git.files == {}
+
+
+def test_the_delivery_of_a_personal_draft_product_writes_no_file(service, git):
+    draft = DataProductDb(id='p9', name='Secret', version='0.1.0', status='draft',
+                          version_family_id='p9', draft_owner_id='alice@x.com')
+
+    result = _deliver(service, DeliveryChangeType.PRODUCT_CREATE, 'DataProduct', 'p9', entity=draft)
+
+    assert result.success and result.details['skipped'] is True
+    assert git.files == {}
+
+
+@pytest.mark.parametrize('manager_type,entity', [
+    ('DataContract', DataContractDb(id='c9', name='Secret', version='0.1.0', status='draft', draft_owner_id='alice@x.com')),
+    ('DataProduct', DataProductDb(id='p9', name='Secret', version='0.1.0', status='draft', draft_owner_id='alice@x.com')),
+])
+def test_a_personal_draft_is_not_queued_for_delivery(delivered, manager_type, entity):
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = manager_type
+    change = DeliveryChangeType.CONTRACT_UPDATE if manager_type == 'DataContract' else DeliveryChangeType.PRODUCT_UPDATE
+
+    assert mixin._queue_delivery(entity, change, user='alice@x.com') is False
+    assert delivered == []
+
+    entity.status = 'active'  # published, still stamped with its creator: delivered
+    assert mixin._queue_delivery(entity, change, user='alice@x.com') is True
+    entity.status, entity.draft_owner_id = 'draft', None  # a team draft: delivered
+    assert mixin._queue_delivery(entity, change, user='alice@x.com') is True
+    assert [p.entity_id for p in delivered] == [entity.id, entity.id]
+
+
+def test_the_contract_and_product_managers_do_not_deliver_a_new_personal_draft(delivered, db_session):
+    from src.controller.data_products_manager import DataProductsManager
+
+    products = DataProductsManager(db=db_session, tags_manager=MagicMock())
+    products._queue_delivery(
+        DataProductDb(id='p8', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.PRODUCT_CREATE, user='bob@x.com')
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    DataContractsManager(data_dir=Path('/tmp'))._queue_delivery(
+        DataContractDb(id='c8', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.CONTRACT_CREATE, user='bob@x.com')
+
+    assert delivered == []
+
+
+def test_a_personal_draft_import_is_not_put_in_the_outbox(db_session, monkeypatch):
+    from src.controller import delivery_outbox_manager as outbox
+
+    queued = []
+    monkeypatch.setattr(outbox, 'queue', lambda *a, **k: queued.append(k) or [])
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = 'DataContract'
+
+    mixin._queue_delivery_after_commit(
+        db_session, DataContractDb(id='c7', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.CONTRACT_CREATE, user='bob@x.com')
+
+    assert queued == []
+
+
+# --- Isaac review: a draft that is shared now is delivered; files the app didn't write ----
+
+def test_a_committed_personal_draft_contract_is_delivered(committing_session, delivered):
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    db = committing_session
+    db.add(DataContractDb(id='c6', name='Mine', version='0.1.0', status='draft',
+                          version_family_id='c6', draft_owner_id='bob@x.com'))
+    db.commit()
+
+    DataContractsManager(data_dir=Path('/tmp')).commit_personal_draft(
+        db, 'c6', '1.0.0', 'first version', current_user='bob@x.com')
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.CONTRACT_UPDATE, 'c6')]
+
+
+def test_a_committed_personal_draft_product_is_delivered(committing_session, delivered):
+    from src.controller.data_products_manager import DataProductsManager
+
+    db = committing_session
+    db.add(DataProductDb(id='p6', name='Mine', version='0.1.0', status='draft',
+                         version_family_id='p6', draft_owner_id='bob@x.com'))
+    db.commit()
+
+    DataProductsManager(db=db, tags_manager=MagicMock()).commit_personal_draft(
+        db, 'p6', '1.0.0', 'first version', current_user='bob@x.com')
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.PRODUCT_UPDATE, 'p6')]
+
+
+def test_a_personal_draft_product_that_leaves_its_first_stage_is_delivered(committing_session, delivered):
+    """A product keeps its creator's stamp: moved on from draft it is published."""
+    from src.controller.data_products_manager import DataProductsManager
+
+    db = committing_session
+    db.add(DataProductDb(id='p5', name='Mine', version='0.1.0', status='draft',
+                         version_family_id='p5', draft_owner_id='bob@x.com'))
+    db.commit()
+    manager = DataProductsManager(db=db, tags_manager=MagicMock())
+
+    manager.transition_status('p5', 'sandbox', current_user='bob@x.com')
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.PRODUCT_UPDATE, 'p5')]
+    delivered.clear()
+    manager.transition_status('p5', 'proposed', current_user='bob@x.com')
+    assert delivered == []  # shared already: no new delivery for a status move
+
+
+def test_a_personal_draft_contract_submitted_for_review_is_delivered(committing_session, delivered):
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    db = committing_session
+    db.add(DataContractDb(id='c5', name='Mine', version='0.1.0', status='draft',
+                          version_family_id='c5', draft_owner_id='bob@x.com'))
+    db.commit()
+
+    DataContractsManager(data_dir=Path('/tmp')).transition_status(
+        db, 'c5', 'proposed', current_user='bob@x.com', gates_checked=True)
+
+    assert [(p.change_type, p.entity_id) for p in delivered] == [(DeliveryChangeType.CONTRACT_UPDATE, 'c5')]
+
+
+def test_an_import_of_a_personal_draft_reports_a_skipped_delivery(committing_session):
+    db = committing_session
+    outcomes = []
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = 'DataContract'
+
+    mixin._queue_delivery_after_commit(
+        db, DataContractDb(id='c4', name='Mine', version='0.1.0', status='draft', draft_owner_id='bob@x.com'),
+        DeliveryChangeType.CONTRACT_CREATE, user='bob@x.com', on_outcome=outcomes.append)
+    assert outcomes == []  # after the commit
+    db.commit()
+
+    assert [(o.status, o.code) for o in outcomes] == [('skipped', 'delivery_personal_draft')]
+
+
+@pytest.mark.parametrize('text', ['title: our notes\n', 'not: [valid yaml\n'])
+def test_a_delivery_does_not_write_over_a_file_it_did_not_write(service, git, text):
+    git.files[('config', 'hr-domain.yaml')] = text  # load_text gives it back as YAML text
+    git.load_text = lambda filename, subdir=None: (
+        text if (subdir, filename) == ('config', 'hr-domain.yaml')
+        else (None if (subdir, filename) not in git.files else yaml.safe_dump(git.files[(subdir, filename)])))
+
+    result = _deliver(service, DeliveryChangeType.DOMAIN_CREATE, 'DataDomain', 'd1',
+                      entity=DataDomain(id='d1', name='HR'))
+
+    assert not result.success and result.details['error_code'] == 'delivery_git_filename_taken'
+    assert git.files[('config', 'hr-domain.yaml')] == text

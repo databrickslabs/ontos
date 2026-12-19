@@ -46,7 +46,7 @@ class DeploymentPolicyManager:
         all_roles = self.settings_manager.list_app_roles()
         for role in all_roles:
             # By group or by user assignment (case-insensitive)
-            if role_matches(role, user_groups, user_email_norm):
+            if role_matches(role, user_groups, user_email_norm, user.username):
                 if role.deployment_policy:
                     policies.append(role.deployment_policy)
                     logger.debug(f"Found deployment policy from role '{role.name}' for user {user.email}")

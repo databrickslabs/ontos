@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Voltar para conceitos",
+    "breadcrumbTitle": "Conceito: {{label}}",
     "edit": "Editar",
     "delete": "Excluir",
     "notFound": "Conceito não encontrado",
@@ -465,7 +466,14 @@
   },
   "linkedConcepts": {
     "empty": "Nenhum conceito de negócio vinculado",
-    "removeAria": "Remover vínculo do conceito"
+    "removeAria": "Remover vínculo do conceito",
+    "kinds": {
+      "class": "Classe",
+      "term": "Termo",
+      "concept": "Conceito",
+      "individual": "Indivíduo",
+      "property": "Propriedade"
+    }
   },
   "ontologyGenerator": {
     "title": "Gerador de ontologias",
@@ -706,7 +714,10 @@
     "checking": "Verificando fluxo de aprovação…",
     "governedBanner": "Este conceito é governado pelo fluxo de aprovação '{{workflow}}'. O envio iniciará essa aprovação — o conceito passa para Em revisão e aguarda a aprovação dos aprovadores.",
     "governedBannerMulti": "Este conceito é governado por {{count}} fluxos de aprovação. O envio iniciará essa aprovação — o conceito passa para Em revisão e aguarda a aprovação dos aprovadores.",
-    "ungovernedBanner": "Nenhum fluxo de aprovação está associado. O envio move este conceito diretamente para Em revisão; qualquer usuário com acesso de escrita poderá então aprová-lo."
+    "ungovernedBanner": "Nenhum fluxo de aprovação está associado. O envio move este conceito diretamente para Em revisão; qualquer usuário com acesso de escrita poderá então aprová-lo.",
+    "errors": {
+      "self_review_reviewer": "Você não pode escolher a si mesmo como revisor; escolha outra pessoa ou deixe em branco."
+    }
   },
   "concept": {
     "inReview": "Em revisão",

@@ -69,7 +69,21 @@ class FileModel(ABC, Generic[T]):
     # The file all records of the type shared before they had one each (#255), in
     # SUBDIRECTORY; a working copy that still has it is migrated (legacy_migration).
     LEGACY_SHARED_FILENAME: Optional[str] = None
-    
+
+    # The lifecycle entity type of a type with personal drafts (``draft_owner_id``)
+    LIFECYCLE_ENTITY_TYPE: Optional[str] = None
+
+    @classmethod
+    def is_shared(cls, entity: T) -> bool:
+        """May ``entity`` go to the shared Git repository? Not a personal draft
+        (``version_visibility.is_personal_draft``): it is for its owner only."""
+        if not getattr(entity, 'draft_owner_id', None):
+            return True
+        if cls.LIFECYCLE_ENTITY_TYPE is None:
+            return False
+        from src.common.version_visibility import is_personal_draft
+        return not is_personal_draft(entity, cls.LIFECYCLE_ENTITY_TYPE)
+
     @classmethod
     @abstractmethod
     def to_yaml_dict(cls, entity: T) -> Dict[str, Any]:

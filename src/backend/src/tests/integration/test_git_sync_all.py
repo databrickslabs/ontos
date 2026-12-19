@@ -68,6 +68,10 @@ def cloned(tmp_path) -> GitService:
     )
     service = GitService(settings)
     assert service.clone().clone_status.value == 'cloned'
+    if hasattr(service, 'record_owned'):
+        # The orphans are files this app wrote earlier, with these records
+        service.record_owned('contracts/retired-v1-0-0.yaml', 'gone')
+        service.record_owned('config/old-steward-role.yaml', ROLE_ID)
     return service
 
 
@@ -91,6 +95,9 @@ def records(db_session):
         "name": "Sales Orders", "version": "1.0.0", "productType": "source-aligned",
         "description": {"purpose": "Orders"},
     }, db=db_session, user="a@b.com")
+    # Published: it keeps its creator's stamp (draft_owner_id), but isn't a personal draft
+    from src.db_models.data_products import DataProductDb
+    db_session.get(DataProductDb, product.id).status = 'active'
     db_session.flush()
     return SimpleNamespace(product_id=product.id, namespace_id=str(namespace.id))
 
@@ -278,8 +285,8 @@ def test_a_record_whose_file_cant_be_written_keeps_its_old_file_and_the_shared_f
     (cloned.repo_dir / 'config' / 'people-domain.yaml').write_text(
         'apiVersion: ontos/v1\nkind: DataDomain\nmetadata:\n  id: d1\n')
     real_save = cloned.save_yaml
-    monkeypatch.setattr(cloned, 'save_yaml', lambda name, data, subdir=None: (
-        False if name == 'hr-domain.yaml' else real_save(name, data, subdir=subdir)))
+    monkeypatch.setattr(cloned, 'save_yaml', lambda name, data, subdir=None, record_id=None: (
+        False if name == 'hr-domain.yaml' else real_save(name, data, subdir=subdir, record_id=record_id)))
 
     result = service.sync_all(db_session)
 
@@ -406,3 +413,178 @@ def test_a_shared_file_name_the_delivery_did_not_write_is_left_alone(service, cl
 
     assert 'config/domains.yaml' not in result.deleted
     assert (cloned.repo_dir / 'config' / 'domains.yaml').exists()
+
+
+# --- wagnercsantos (2026-12-16): Sync All deletes only what this app wrote ----------
+
+ODCS_BY_A_TEAM = (
+    'apiVersion: v3.0.2\nkind: DataContract\nid: 7f1c-team-orders\nname: Orders by the shop team\n'
+    'version: 1.0.0\nstatus: active\n'
+)
+
+
+def _commit_by_a_team(cloned, path: str, text: str) -> None:
+    """``path`` committed by someone else (as pulled from the remote)."""
+    (cloned.repo_dir / path).write_text(text)
+    git = ('git', '-c', 'core.hooksPath=/dev/null', '-c', 'user.email=team@example.com', '-c', 'user.name=team')
+    subprocess.run((*git, 'add', path), cwd=cloned.repo_dir, check=True, capture_output=True)
+    subprocess.run((*git, 'commit', '-m', 'our contract'), cwd=cloned.repo_dir, check=True, capture_output=True)
+
+
+def test_a_hand_written_odcs_file_is_listed_as_unknown_and_left_on_disk(service, cloned, records, db_session):
+    _commit_by_a_team(cloned, 'contracts/human-authored.yaml', ODCS_BY_A_TEAM)
+
+    result = service.sync_all(db_session)
+
+    assert 'contracts/human-authored.yaml' not in result.deleted
+    assert (cloned.repo_dir / 'contracts' / 'human-authored.yaml').read_text() == ODCS_BY_A_TEAM
+    body = result.to_dict()
+    assert 'contracts/human-authored.yaml' in body['unknown_files']
+    assert body['unknown'] == len(body['unknown_files'])
+    assert {'code': 'git_sync_unknown_files_left', 'params': {
+        'count': body['unknown'], 'files': ', '.join(body['unknown_files'])}} in body['notices']
+    # Nothing to push for it
+    assert 'contracts/human-authored.yaml' not in {f.path for f in cloned.get_status().changed_files}
+
+
+def test_a_record_file_the_app_did_not_write_is_unknown_even_with_the_apps_format(
+    service, cloned, records, db_session,
+):
+    """Not owned: committed by someone, not written by this app (e.g. a copy of one of its files)."""
+    (cloned.repo_dir / 'contracts' / 'copied-v1-0-0.yaml').write_text(
+        'apiVersion: ontos/v1\nkind: DataContract\nmetadata:\n  id: someone-elses\n')
+
+    result = service.sync_all(db_session)
+
+    assert 'contracts/copied-v1-0-0.yaml' in result.unknown
+    assert (cloned.repo_dir / 'contracts' / 'copied-v1-0-0.yaml').exists()
+
+
+def test_a_hand_written_file_under_a_records_file_name_is_not_written_over(service, cloned, records, db_session):
+    (cloned.repo_dir / 'contracts' / 'orders-v1-0-0.yaml').write_text(ODCS_BY_A_TEAM)
+
+    result = service.sync_all(db_session)
+
+    assert ('delivery_git_filename_taken', 'contracts/orders-v1-0-0.yaml', 'c1') in [
+        (e['code'], e['file'], e['entity_id']) for e in result.errors]
+    assert (cloned.repo_dir / 'contracts' / 'orders-v1-0-0.yaml').read_text() == ODCS_BY_A_TEAM
+
+
+def test_the_file_the_app_wrote_for_a_record_that_is_gone_is_deleted(service, cloned, records, db_session):
+    service.sync_all(db_session)
+    assert (cloned.repo_dir / 'contracts' / 'orders-v1-0-0.yaml').exists()
+    db_session.delete(db_session.get(DataContractDb, 'c1'))
+    db_session.flush()
+
+    result = service.sync_all(db_session)
+
+    assert 'contracts/orders-v1-0-0.yaml' in result.deleted
+    assert not (cloned.repo_dir / 'contracts' / 'orders-v1-0-0.yaml').exists()
+    assert 'contracts/orders-v1-0-0.yaml' not in cloned.owned_files()
+
+
+def test_personal_drafts_are_not_published_and_their_files_are_kept(service, cloned, records, db_session):
+    from src.db_models.data_products import DataProductDb
+
+    db_session.add(DataContractDb(id='c-secret', name='Secret', version='0.1.0', status='draft',
+                                  version_family_id='c-secret', draft_owner_id='alice@x.com'))
+    product = db_session.get(DataProductDb, records.product_id)
+    db_session.add(DataProductDb(id='p-secret', name='Secret Product', version='0.1.0', status='draft',
+                                 version_family_id='p-secret', draft_owner_id='alice@x.com',
+                                 product_type=product.product_type))
+    db_session.flush()
+    # A file a draft got before this rule, written by this app: kept, not an orphan
+    (cloned.repo_dir / 'contracts' / 'old-secret-v0-1-0.yaml').write_text(
+        'apiVersion: ontos/v1\nkind: DataContract\nmetadata:\n  id: c-secret\n')
+    cloned.record_owned('contracts/old-secret-v0-1-0.yaml', 'c-secret')
+
+    result = service.sync_all(db_session)
+
+    assert not (cloned.repo_dir / 'contracts' / 'secret-v0-1-0.yaml').exists()
+    assert not (cloned.repo_dir / 'products' / 'secret-product-v0-1-0.yaml').exists()
+    assert not any('secret' in path for path in result.written)
+    assert (cloned.repo_dir / 'contracts' / 'old-secret-v0-1-0.yaml').exists()
+    assert 'contracts/old-secret-v0-1-0.yaml' not in result.deleted + result.unknown
+    assert (cloned.repo_dir / 'contracts' / 'orders-v2-0-0.yaml').exists()
+
+
+def test_a_type_with_no_records_deletes_none_of_its_files(service, cloned, records, db_session, monkeypatch):
+    service.sync_all(db_session)
+    written = sorted(p.name for p in (cloned.repo_dir / 'contracts').glob('*.yaml'))
+    assert 'orders-v1-0-0.yaml' in written
+    monkeypatch.setitem(FileModelRegistry._fetchers, 'DataContract', lambda _db: [])
+
+    result = service.sync_all(db_session)
+
+    assert not any(path.startswith('contracts/') for path in result.deleted)
+    assert sorted(p.name for p in (cloned.repo_dir / 'contracts').glob('*.yaml')) == written
+    assert result.by_type['DataContract'].get('prune_skipped') is True
+    assert {'code': 'git_sync_no_records_files_kept', 'params': {'entity_type': 'DataContract'}} in (
+        result.to_dict()['notices'])
+
+
+def test_a_type_with_no_records_and_no_files_has_no_notice(service, cloned, records, db_session, monkeypatch):
+    """``config/`` holds domains, roles and tags: no domain at all, but role files, is no notice."""
+    monkeypatch.setitem(FileModelRegistry._fetchers, 'DataDomain', lambda _db: [])
+    (cloned.repo_dir / 'config' / 'domains.yaml').unlink()
+
+    result = service.sync_all(db_session)
+
+    assert 'prune_skipped' not in result.by_type['DataDomain']
+    assert not any(n['code'] == 'git_sync_no_records_files_kept' for n in result.to_dict()['notices'])
+
+
+def test_a_type_whose_read_fails_keeps_its_files(service, cloned, records, db_session, monkeypatch):
+    service.sync_all(db_session)
+
+    def broken(_db):
+        raise RuntimeError('boom')
+
+    monkeypatch.setitem(FileModelRegistry._fetchers, 'DataContract', broken)
+
+    result = service.sync_all(db_session)
+
+    assert [e['code'] for e in result.errors] == ['git_sync_read_failed']
+    assert (cloned.repo_dir / 'contracts' / 'orders-v1-0-0.yaml').exists()
+
+
+def test_the_sync_route_codes_an_unexpected_failure(client, service, monkeypatch):
+    monkeypatch.setattr('src.controller.delivery_service._delivery_service', service)
+
+    def boom(_db):
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(service, 'sync_all', boom)
+
+    response = client.post('/api/settings/git/sync')
+
+    assert response.status_code == 500
+    assert response.json()['detail']['code'] == 'git_sync_failed'
+
+
+def test_a_live_records_file_is_not_taken_over_by_another_with_the_same_file_name(service, cloned, db_session):
+    """Isaac: the file stays the record's that has it, whatever the read order."""
+    db_session.add(DataDomain(id='d2', name='hr', created_by='t'))
+    db_session.flush()
+    service.sync_all(db_session)
+    assert _doc(cloned.repo_dir, 'config/hr-domain.yaml')['metadata']['id'] == 'd2'
+    db_session.add(DataDomain(id='d1', name='HR', created_by='t'))  # read first (by name)
+    db_session.flush()
+
+    for _ in range(2):
+        result = service.sync_all(db_session)
+        assert _doc(cloned.repo_dir, 'config/hr-domain.yaml')['metadata']['id'] == 'd2'
+        assert ('delivery_git_filename_taken', 'd1') in [(e['code'], e['entity_id']) for e in result.errors]
+
+
+def test_an_unchanged_file_someone_else_committed_is_not_claimed(service, cloned, records, db_session):
+    """Isaac: a file equal to what the app would write isn't taken for one it wrote."""
+    service.sync_all(db_session)
+    owned = cloned.owned_files()
+    path = 'config/sales-domain.yaml'
+    cloned.record_owned(path, None)  # as if someone else committed exactly this file
+
+    service.sync_all(db_session)
+
+    assert path not in cloned.owned_files()
+    assert set(cloned.owned_files()) == set(owned) - {path}

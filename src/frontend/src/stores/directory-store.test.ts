@@ -110,12 +110,42 @@ describe('known users (#1618)', () => {
     ]);
   });
 
-  it('loads /api/teams once and keeps [] when it is denied', async () => {
+  it('loads the suggestions once and keeps [] when both sources are denied', async () => {
     fetchMock.mockResolvedValue(new Response('{}', { status: 403 }));
     const { fetchKnownUsers } = useDirectoryStore.getState();
     await Promise.all([fetchKnownUsers(), fetchKnownUsers()]);
     await useDirectoryStore.getState().fetchKnownUsers();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // principals (refused), then teams (refused); a second call doesn't refetch
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/knowledge/principals/suggest?limit=1000');
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/teams');
     expect(useDirectoryStore.getState().knownUsers).toEqual([]);
+  });
+
+  it('reads the reviewer suggestions from the scoped endpoint without reading teams (#1783)', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([
+      { email: 'sam@example.com', display_name: 'sam@example.com' },
+      { email: 'rita@example.com', display_name: 'Rita Owner' },
+    ]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await useDirectoryStore.getState().fetchKnownUsers();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useDirectoryStore.getState().knownUsers).toEqual([
+      { type: 'user', id: 'rita@example.com', display_name: 'Rita Owner', sub_label: 'rita@example.com' },
+      { type: 'user', id: 'sam@example.com', display_name: 'sam@example.com', sub_label: null },
+    ]);
+  });
+
+  it('keeps the team members\' display names from the suggestions, sorted by name (#1783)', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([
+      { email: 'zoe@example.com', display_name: 'Zoe Zed' },
+      { email: 'bob@example.com', display_name: 'Bob Builder' },
+      { email: 'ann@example.com', display_name: 'ann@example.com' },
+    ]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await useDirectoryStore.getState().fetchKnownUsers();
+    expect(useDirectoryStore.getState().knownUsers?.map((u) => [u.id, u.display_name])).toEqual([
+      ['ann@example.com', 'ann@example.com'],
+      ['bob@example.com', 'Bob Builder'],
+      ['zoe@example.com', 'Zoe Zed'],
+    ]);
   });
 });

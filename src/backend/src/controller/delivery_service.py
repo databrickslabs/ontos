@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, Iterator, List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional
 
 import yaml
 from sqlalchemy import inspect as sa_inspect
@@ -67,6 +67,8 @@ class DeliveryChangeType(str, Enum):
     TAG_DELETE = "tag_delete"            # Delete tag namespace
     # Metric views (#1124): a new YAML definition, delivered as YAML + ALTER VIEW DDL
     METRIC_VIEW_UPDATE = "metric_view_update"
+    # Access Policies
+    POLICY_RELEASE = "policy_release"    # Apply a compiled Access Policy release (grants + revokes)
 
 
 # Change types that remove their entity: its file is deleted, not written
@@ -87,7 +89,10 @@ def _document_id(document: Dict[str, Any]) -> Optional[str]:
     """The record id of a written file: ``metadata.id``, or ``id`` (an ODPS document)."""
     metadata = document.get('metadata')
     value = (metadata.get('id') if isinstance(metadata, dict) else None) or document.get('id')
-    return str(value) if value else None
+    # ``str(None)`` is what a file model writes for an entity without an id: no
+    # record id, else every id-less file would be "this record's earlier file"
+    text = str(value).strip() if value is not None else ''
+    return text if text and text != 'None' else None
 
 
 @contextmanager
@@ -150,8 +155,6 @@ def is_raw_change_file_of(filename: str, entity_id: str) -> bool:
         if filename.startswith(prefix) and _RAW_CHANGE_TIMESTAMP.fullmatch(filename[len(prefix):]):
             return True
     return False
-
-
 @dataclass
 class DeliveryPayload:
     """Payload for a delivery change."""
@@ -161,6 +164,8 @@ class DeliveryPayload:
     data: Dict[str, Any] = field(default_factory=dict)
     user: Optional[str] = None
     timestamp: Optional[datetime] = None
+    # Optional DB session: lets Manual mode persist a real admin notification.
+    db: Optional[Any] = field(default=None, repr=False, compare=False)
     
     def __post_init__(self):
         if self.timestamp is None:
@@ -239,7 +244,22 @@ class SyncResult:
     unchanged: int = 0
     deleted: List[str] = field(default_factory=list)
     errors: List[Dict[str, Any]] = field(default_factory=list)
-    by_type: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    by_type: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # Record files with no record that this app didn't write: left on disk
+    unknown: List[str] = field(default_factory=list)
+
+    def notices(self) -> List[Dict[str, Any]]:
+        """What the sync left alone, coded: the unknown files, and the types it
+        found no record of (their files are kept)."""
+        notices: List[Dict[str, Any]] = []
+        if self.unknown:
+            notices.append({"code": "git_sync_unknown_files_left", "params": {
+                "count": len(self.unknown), "files": ', '.join(self.unknown)}})
+        for entity_type, counts in sorted(self.by_type.items()):
+            if counts.get("prune_skipped"):
+                notices.append({"code": "git_sync_no_records_files_kept",
+                                "params": {"entity_type": entity_type}})
+        return notices
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -247,9 +267,12 @@ class SyncResult:
             "unchanged": self.unchanged,
             "deleted": len(self.deleted),
             "errors": len(self.errors),
+            "unknown": len(self.unknown),
             "written_files": self.written,
             "deleted_files": self.deleted,
+            "unknown_files": self.unknown,
             "error_details": self.errors,
+            "notices": self.notices(),
             "by_type": self.by_type,
         }
 
@@ -317,6 +340,11 @@ class DeliveryService:
     def set_grant_manager(self, grant_manager: 'GrantManager') -> None:
         """Set the grant manager for direct mode."""
         self._grant_manager = grant_manager
+
+    @property
+    def grant_manager(self) -> Optional['GrantManager']:
+        """Grant manager for direct mode (also used to read live grants)."""
+        return self._grant_manager
     
     def set_notifications_manager(self, notifications_manager: 'NotificationsManager') -> None:
         """Set the notifications manager for manual mode."""
@@ -389,11 +417,16 @@ class DeliveryService:
         Git working copy, and delete the orphans (not committed).
 
         An orphan is a file in a type's directory that holds a record of that
-        type (its ``kind``) that isn't one of the records written, or the type's
-        legacy shared file (``LEGACY_SHARED_FILENAME``). Files of other kinds
-        (a README, what CI adds) are left alone. A record that can't be
-        written, or whose file name another record has, is an error; the others
-        are still written.
+        type (its ``kind``) that isn't one of the records written, and that this
+        app wrote with that record (``GitService.owned_files``), or the type's
+        legacy shared file (``LEGACY_SHARED_FILENAME``). A record file of the
+        type that this app didn't write (an ODCS file a team keeps there) is
+        never deleted nor written over: it is listed as ``unknown``. Files of
+        other kinds (a README, what CI adds) are left alone. A type with no
+        record at all prunes nothing. Personal drafts (``FileModel.is_shared``)
+        aren't written, and their files are kept. A record that can't be
+        written, or whose file name another record or file has, is an error;
+        the others are still written.
 
         Raises:
             SyncInProgressError: A Sync All is running
@@ -429,7 +462,7 @@ class DeliveryService:
         git = self._git_service
         subdir = file_model.SUBDIRECTORY
         kind = file_model.ENTITY_TYPE
-        counts = {"written": 0, "unchanged": 0, "deleted": 0, "errors": 0}
+        counts = {"written": 0, "unchanged": 0, "deleted": 0, "errors": 0, "unknown": 0}
         result.by_type[kind] = counts
 
         def error(code: str, path: str, record_id: Optional[str] = None) -> None:
@@ -444,6 +477,9 @@ class DeliveryService:
             error("git_sync_read_failed", subdir)
             _rollback_after(db, e)
             return
+        # The ids of the records read: a file one of them holds is its file, never
+        # written over by another record whose name makes the same file name
+        live_ids = {str(getattr(record, 'id', '') or '') for record in records}
         # file name -> id of the record written to it
         expected: Dict[str, str] = {}
         # Records not written: their files stay, they aren't orphans
@@ -451,6 +487,12 @@ class DeliveryService:
         for record in records:
             record_id = str(getattr(record, 'id', '') or '')
             try:
+                if not file_model.is_shared(record):
+                    # A personal draft is for its owner only: not published, and a
+                    # file it has (written before this rule) isn't an orphan either
+                    kept_ids.add(record_id)
+                    counts["drafts"] = counts.get("drafts", 0) + 1
+                    continue
                 filename = file_model.get_filename(record)
                 document = file_model.wrap_as_resource(record, file_model.to_yaml_dict(record))
             except Exception as e:
@@ -465,25 +507,46 @@ class DeliveryService:
                 error("delivery_git_filename_taken", path, record_id)
                 kept_ids.add(record_id)
                 continue
+            holder = self._file_holder(filename, subdir, kind)
+            if (git.has_file(filename, subdir=subdir) and holder != record_id
+                    and (holder in live_ids or not git.is_owned(path, holder))):
+                # A file of that name someone else wrote, or another record's: never
+                # written over
+                error("delivery_git_filename_taken", path, record_id)
+                kept_ids.add(record_id)
+                continue
             expected[filename] = record_id
             try:
                 current = git.load_text(filename, subdir=subdir)
                 if current is not None and yaml.safe_load(current) == document:
+                    # Not claimed as the app's: it may be a file someone else wrote
                     counts["unchanged"] += 1
                     result.unchanged += 1
                     continue
             except Exception:
                 pass  # not readable: written again
-            if git.save_yaml(filename, document, subdir=subdir):
+            if git.save_yaml(filename, document, subdir=subdir, record_id=record_id):
                 counts["written"] += 1
                 result.written.append(path)
             else:
                 error("delivery_git_write_failed", path, record_id)
                 kept_ids.add(record_id)
 
+        if not records:
+            # No record of the type at all (a new or the wrong database, a read
+            # that came back empty): nothing is taken for an orphan, so a sync
+            # never empties a directory
+            if any(name != file_model.LEGACY_SHARED_FILENAME and self._holds_kind(name, subdir, kind)
+                   for name in git.list_files("*.yaml", subdir=subdir)):
+                counts["prune_skipped"] = True
+                logger.warning("Sync All: no %s records; their files in %s/ are left as they are",
+                               kind, subdir)
+            return
+
         for filename in sorted(git.list_files("*.yaml", subdir=subdir)):
             if filename in expected:
                 continue
+            path = f"{subdir}/{filename}"
             if filename == file_model.LEGACY_SHARED_FILENAME:
                 if kept_ids:
                     continue  # it may still hold a record that wasn't written
@@ -493,9 +556,14 @@ class DeliveryService:
                 holder = self._file_holder(filename, subdir, kind)
                 if holder is None and not self._holds_kind(filename, subdir, kind):
                     continue  # not a record of this type
-                if holder in kept_ids:
+                if holder is not None and holder in kept_ids:
                     continue
-            path = f"{subdir}/{filename}"
+                if not git.is_owned(path, holder):
+                    # A record file this app didn't write (an ODCS file a team
+                    # keeps in the repository): listed, never deleted
+                    counts["unknown"] += 1
+                    result.unknown.append(path)
+                    continue
             if git.delete_file(filename, subdir=subdir):
                 counts["deleted"] += 1
                 result.deleted.append(path)
@@ -566,6 +634,8 @@ class DeliveryService:
                     payload.data,
                     dry_run=is_dry_run
                 )
+            elif payload.change_type == DeliveryChangeType.POLICY_RELEASE:
+                result = self._apply_release(payload.data, is_dry_run)
             else:
                 # Other change types not directly applicable
                 return DeliveryResult(
@@ -599,6 +669,39 @@ class DeliveryService:
                 error=str(e)
             )
     
+    def _apply_release(self, data: Dict[str, Any], dry_run: bool) -> Dict[str, Any]:
+        """Apply a policy release item by item: revokes first, then grants.
+
+        ``data["revoke"]`` / ``data["grant"]`` hold ``GrantManager`` payloads; every
+        revoke carries explicit privileges (an empty list would revoke everything).
+        """
+        items: List[Dict[str, Any]] = []
+        # Fail-safe order: new restrictions (ABAC masks / filters) first, then revokes, grants,
+        # and dropping restrictions last.
+        for op, entries in (("abac_create", data.get("abac_create") or []), ("revoke", data.get("revoke") or []),
+                            ("grant", data.get("grant") or []), ("abac_drop", data.get("abac_drop") or [])):
+            for entry in entries:
+                if op == "revoke" and not entry.get("privileges"):
+                    items.append({"op": op, **entry, "success": False, "error": "Refusing revoke without privileges"})
+                    continue
+                if op == "grant" and any(i["op"] == "abac_create" and not i["success"] for i in items):
+                    # A grant may rely on a restriction (mask / row filter) that failed: withhold it.
+                    items.append({"op": op, **entry, "success": False,
+                                  "error": "Withheld: an ABAC restriction in this release failed"})
+                    continue
+                if op == "abac_drop" and any(i["op"] in ("abac_create", "revoke") and not i["success"] for i in items):
+                    # Dropping a restriction (a mask / row filter) after a failed create or revoke would widen access
+                    # (#1196 review).
+                    items.append({"op": op, **entry, "success": False,
+                                  "error": "Withheld: an earlier step of this release failed"})
+                    continue
+                method = {"revoke": "apply_revoke", "grant": "apply_grant",
+                          "abac_create": "apply_abac_policy", "abac_drop": "drop_abac_policy"}[op]
+                res = getattr(self._grant_manager, method)(entry, dry_run=dry_run)
+                items.append({"op": op, **entry, "success": bool(res.get("success")), "error": res.get("error")})
+        return {"success": all(i["success"] for i in items), "items": items,
+                "applied": sum(1 for i in items if i["success"]), "failed": sum(1 for i in items if not i["success"])}
+
     def _deliver_indirect(self, payload: DeliveryPayload) -> DeliveryResult:
         """Deliver a change to the Git working copy; waits while a Sync All runs.
 
@@ -773,18 +876,26 @@ class DeliveryService:
 
         subdir = file_model.SUBDIRECTORY
         with _readable_record(entity) as record:
+            if not file_model.is_shared(record):
+                # A personal draft is for its owner only: never in the shared repository
+                logger.info("Not delivering %s %s to Git: a personal draft",
+                            payload.entity_type, payload.entity_id)
+                return result(True, message="A personal draft is not delivered to Git",
+                              details={"skipped": True, "code": "delivery_personal_draft"})
             filename = file_model.get_filename(record)
             document = file_model.wrap_as_resource(record, file_model.to_yaml_dict(record))
         record_id = _document_id(document) or payload.entity_id
         kind = document.get('kind') or file_model.ENTITY_TYPE
         holder = self._file_holder(filename, subdir, kind)
-        if holder is not None and holder != record_id:
+        # Taken: a file of that name that holds another record, or one that isn't a
+        # record of this kind (not readable, another kind): never written over
+        if holder != record_id and (holder is not None or self._git_service.has_file(filename, subdir=subdir)):
             return result(
                 False, error="The file name is taken by another record",
                 details={"error_code": "delivery_git_filename_taken",
                          "error_params": {"file": f"{subdir}/{filename}"}},
             )
-        if not self._git_service.save_yaml(filename, document, subdir=subdir):
+        if not self._git_service.save_yaml(filename, document, subdir=subdir, record_id=record_id):
             return result(False, error="Failed to save YAML file",
                           details={"error_code": "delivery_git_write_failed"})
         replaced = [name for name in self._record_files(subdir, kind, record_id) if name != filename]
@@ -1000,8 +1111,36 @@ class DeliveryService:
             title = self._build_manual_notification_title(payload)
             message = self._build_manual_notification_message(payload)
             
-            # TODO: Create notification for admins - requires DB session
-            # For now, just log the manual action
+            if payload.db is not None:
+                notification = self._notifications_manager.create_delivery_notification(
+                    payload.db,
+                    change_type=payload.change_type.value,
+                    entity_type=payload.entity_type,
+                    entity_id=payload.entity_id,
+                    # ``entity`` (an ORM object for Indirect mode) isn't JSON-serializable.
+                    data={k: v for k, v in payload.data.items() if k != 'entity'},
+                    source_user=payload.user,
+                )
+                if notification is None:
+                    return DeliveryResult(
+                        success=False,
+                        mode=DeliveryMode.MANUAL,
+                        change_type=payload.change_type,
+                        entity_type=payload.entity_type,
+                        entity_id=payload.entity_id,
+                        error="Could not create the admin notification",
+                    )
+                return DeliveryResult(
+                    success=True,
+                    mode=DeliveryMode.MANUAL,
+                    change_type=payload.change_type,
+                    entity_type=payload.entity_type,
+                    entity_id=payload.entity_id,
+                    message="Admin notification created",
+                    details={"title": title, "notification_id": notification.id},
+                )
+
+            # No DB session supplied by the caller: log the manual action only.
             logger.info(f"Manual delivery requested: {title} - {message}")
             
             return DeliveryResult(
@@ -1035,6 +1174,7 @@ class DeliveryService:
             DeliveryChangeType.CONTRACT_UPDATE: "Update Data Contract",
             DeliveryChangeType.PRODUCT_UPDATE: "Update Data Product",
             DeliveryChangeType.ROLE_UPDATE: "Update Role Permissions",
+            DeliveryChangeType.POLICY_RELEASE: "Apply Access Policy Release",
         }
         return titles.get(payload.change_type, f"Action Required: {payload.change_type.value}")
     

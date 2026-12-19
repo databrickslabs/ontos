@@ -66,6 +66,17 @@ DEDICATED_TYPE_RESOLVERS: Dict[str, str] = {
 }
 
 
+def _one_per_property(rels: List[Any]) -> List[Any]:
+    """The first definition of each relationship property, in order."""
+    seen: Set[str] = set()
+    unique = []
+    for rel in rels:
+        if rel.property_name not in seen:
+            seen.add(rel.property_name)
+            unique.append(rel)
+    return unique
+
+
 class EntityRelationshipsManager:
     """Manages cross-tier entity relationships with ontology validation."""
 
@@ -512,12 +523,17 @@ class EntityRelationshipsManager:
         visited.add(node_key)
 
         type_iri = self._normalize_entity_type(node.entity_type)
-        hier_rels = self._osm.get_hierarchy_relationships(type_iri)
+        # A relationship defined for several domains or ranges is listed once per
+        # definition (e.g. belongsToSystem nine times for System); one query each
+        hier_rels = _one_per_property(self._osm.get_hierarchy_relationships(type_iri))
 
         # For System, also check inverse relationships (assets belonging TO this system)
-        inverse_rels = self._osm.get_hierarchy_relationships_inverse(type_iri)
+        inverse_rels = _one_per_property(self._osm.get_hierarchy_relationships_inverse(type_iri))
 
         children: List[InstanceHierarchyNode] = []
+        # Each child once per parent: the tree keys siblings by type and id (#1734).
+        # ``visited`` doesn't catch a repeat at the depth limit (not expanded).
+        child_keys: Set[tuple] = set()
 
         # Outgoing hierarchical relationships (e.g. DataProduct -> hasDataset -> Dataset)
         for rel_def in hier_rels:
@@ -530,11 +546,13 @@ class EntityRelationshipsManager:
                 limit=500,
             )
             for row in child_rows:
-                if (row.target_type, row.target_id) in visited:
+                child_key = (row.target_type, row.target_id)
+                if child_key in visited or child_key in child_keys:
                     continue
                 child_info = self._resolve_entity(db, row.target_type, row.target_id)
                 if not child_info:
                     continue
+                child_keys.add(child_key)
                 child_icon = self._get_icon_for_type(row.target_type)
                 child_node = InstanceHierarchyNode(
                     entity_type=row.target_type,
@@ -560,11 +578,13 @@ class EntityRelationshipsManager:
                 limit=500,
             )
             for row in child_rows:
-                if (row.source_type, row.source_id) in visited:
+                child_key = (row.source_type, row.source_id)
+                if child_key in visited or child_key in child_keys:
                     continue
                 child_info = self._resolve_entity(db, row.source_type, row.source_id)
                 if not child_info:
                     continue
+                child_keys.add(child_key)
                 child_icon = self._get_icon_for_type(row.source_type)
                 child_node = InstanceHierarchyNode(
                     entity_type=row.source_type,

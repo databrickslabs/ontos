@@ -117,8 +117,11 @@ def _write_records(
                              filename, taken[filename])
                 saved = False
             else:
+                from src.controller.delivery_service import _document_id
                 document = file_model.wrap_as_resource(entity, file_model.to_yaml_dict(entity))
-                saved = git_service.save_yaml(filename, document, subdir=subdir)
+                saved = git_service.save_yaml(
+                    filename, document, subdir=subdir,
+                    record_id=_document_id(document) or str(getattr(entity, 'id', '') or '') or None)
                 if saved:
                     taken[filename] = getattr(entity, 'id', None)
         except Exception:

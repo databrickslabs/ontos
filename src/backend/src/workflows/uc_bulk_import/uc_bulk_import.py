@@ -610,6 +610,7 @@ def create_contracts(
     dry_run: bool = False,
     verbose: bool = False,
     run_lock: RunLock = NO_LOCK,
+    owner_team_id: Optional[str] = None,
 ) -> Dict[str, int]:
     """Create data contracts from discovered objects.
 
@@ -618,6 +619,10 @@ def create_contracts(
     imported into it (see ``_add_new_tables``); its ``updated_at`` changes only
     when one is added (else it counts as unchanged). A contract past draft is
     skipped.
+
+    ``owner_team_id`` (checked by ``check_owner_team``) is the owner team of each
+    contract the job creates; None leaves it unowned, as products (see
+    ``create_products``). The update strategy doesn't change an existing owner.
     """
     stats = _new_stats()
 
@@ -625,10 +630,12 @@ def create_contracts(
     contract_sql = text("""
         INSERT INTO data_contracts (
             id, name, kind, api_version, version, status,
-            published, version_family_id, publication_scope, created_at, updated_at
+            published, version_family_id, publication_scope, owner_team_id,
+            created_at, updated_at
         ) VALUES (
             :id, :name, :kind, :api_version, :version, :status,
-            :published, :version_family_id, :publication_scope, :created_at, :updated_at
+            :published, :version_family_id, :publication_scope, :owner_team_id,
+            :created_at, :updated_at
         )
     """)
     touch_sql = text("UPDATE data_contracts SET updated_at = :updated_at WHERE id = :id")
@@ -691,6 +698,7 @@ def create_contracts(
                         "published": False,
                         "version_family_id": family_id,
                         "publication_scope": "none",
+                        "owner_team_id": owner_team_id,
                         "created_at": now,
                         "updated_at": now
                     })
@@ -738,6 +746,7 @@ def create_products(
     dry_run: bool = False,
     verbose: bool = False,
     run_lock: RunLock = NO_LOCK,
+    owner_team_id: Optional[str] = None,
 ) -> Dict[str, int]:
     """Create data products from discovered objects.
 
@@ -747,11 +756,15 @@ def create_products(
     when one is added (else it counts as unchanged). A product past draft is
     skipped.
 
-    Imported products have no owner on purpose: ``draft_owner_id``,
-    ``owner_team_id`` and ``project_id`` stay NULL, so only admins see the
-    draft and can edit it until they assign an owner in the app. The job also
-    skips what the manager's create path does (change log, search index, tags,
-    domain links, on_create workflows).
+    ``owner_team_id`` (the job's optional ``owner_team_id`` parameter, checked
+    by ``check_owner_team``) is the owner team of each product the job creates,
+    so its members see and edit the draft (#1640). Without it, imported
+    products have no owner: ``draft_owner_id``, ``owner_team_id`` and
+    ``project_id`` stay NULL, so only admins see the draft and can edit it until
+    they assign an owner in the app. The update strategy doesn't change the
+    owner of an existing draft. The job also skips what the manager's create
+    path does (change log, search index, tags, domain links, on_create
+    workflows).
     """
     stats = _new_stats()
 
@@ -762,11 +775,11 @@ def create_products(
         INSERT INTO data_products (
             id, api_version, kind, status, name, version, product_created_ts,
             max_level_inheritance, version_family_id, published, publication_scope,
-            created_at, updated_at
+            owner_team_id, created_at, updated_at
         ) VALUES (
             :id, :api_version, :kind, :status, :name, :version, :product_created_ts,
             :max_level_inheritance, :version_family_id, :published, :publication_scope,
-            :created_at, :updated_at
+            :owner_team_id, :created_at, :updated_at
         )
     """)
     touch_sql = text("UPDATE data_products SET updated_at = :updated_at WHERE id = :id")
@@ -833,6 +846,7 @@ def create_products(
                         "version_family_id": family_id,
                         "published": False,
                         "publication_scope": "none",
+                        "owner_team_id": owner_team_id,
                         "created_at": now,
                         "updated_at": now
                     })
@@ -951,6 +965,26 @@ def create_domains(
     return stats
 
 
+def check_owner_team(engine: Engine, owner_team_id: Optional[str]) -> Optional[str]:
+    """The owner team id for imported drafts, or None when none is set.
+
+    The app checks the id when the configuration is saved; the team can be
+    deleted since. A missing team raises ValueError before the job writes
+    anything: drafts owned by no existing team would be visible to admins only,
+    which the setting was meant to avoid.
+    """
+    team_id = (owner_team_id or "").strip()
+    if not team_id:
+        return None
+    with engine.connect() as conn:
+        found = conn.execute(
+            text("SELECT id FROM teams WHERE id = :id"), {"id": team_id}
+        ).scalar()
+    if found is None:
+        raise ValueError(f"Owner team '{team_id}' does not exist")
+    return team_id
+
+
 def link_products_to_contracts(
     engine: Engine,
     discovered: Dict[str, Dict[str, List[DiscoveredObject]]],
@@ -1047,6 +1081,8 @@ def main():
     parser.add_argument("--postgres_db", type=str, required=True)
     parser.add_argument("--postgres_port", type=str, default="5432")
     parser.add_argument("--postgres_schema", type=str, default="public")
+    # Owner team of the drafts the job creates (empty: none, admins only)
+    parser.add_argument("--owner_team_id", type=str, default="")
     # Telemetry parameters (passed from app)
     parser.add_argument("--product_name", type=str, default="ontos")
     parser.add_argument("--product_version", type=str, default="0.0.0")
@@ -1064,6 +1100,7 @@ def main():
     print(f"  Default catalog: {args.default_catalog or 'None'}")
     print(f"  Default schema: {args.default_schema or 'None'}")
     print(f"  Conflict strategy: {args.conflict_strategy}")
+    print(f"  Owner team: {args.owner_team_id or 'None'}")
     print(f"  Dry run: {dry_run}")
     print(f"  Verbose: {verbose}")
     
@@ -1110,6 +1147,12 @@ def main():
 
 def run_import(args, ws, engine, patterns, dry_run, verbose, current_user,
                run_lock: RunLock = NO_LOCK):
+    try:
+        owner_team_id = check_owner_team(engine, getattr(args, "owner_team_id", None))
+    except ValueError as e:
+        print(f"\n❌ {e}: set an existing team (or none) in the job's configuration")
+        sys.exit(1)
+
     # Scan Unity Catalog
     print("\n" + "=" * 80)
     print("Phase 1: Scanning Unity Catalog Tags")
@@ -1160,6 +1203,7 @@ def run_import(args, ws, engine, patterns, dry_run, verbose, current_user,
             dry_run=dry_run,
             verbose=verbose,
             run_lock=run_lock,
+            owner_team_id=owner_team_id,
         )
         summary['contracts'] = contract_stats
         print(f"  Created: {contract_stats['created']}, Updated: {contract_stats['updated']}, "
@@ -1177,6 +1221,7 @@ def run_import(args, ws, engine, patterns, dry_run, verbose, current_user,
             dry_run=dry_run,
             verbose=verbose,
             run_lock=run_lock,
+            owner_team_id=owner_team_id,
         )
         summary['products'] = product_stats
         print(f"  Created: {product_stats['created']}, Updated: {product_stats['updated']}, "

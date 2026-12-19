@@ -40,7 +40,7 @@ from src.models.settings import JobCluster, AppRole, AppRoleCreate, AppRoleUpdat
 from src.models.workflow_installations import WorkflowInstallation
 from src.common.features import (
     get_feature_config, FeatureAccessLevel, get_all_access_levels, APP_FEATURES,
-    ACCESS_LEVEL_ORDER, is_known_nav_id,
+    ACCESS_LEVEL_ORDER, is_known_nav_id, RETIRED_FEATURE_IDS,
 )
 from src.common.logging import get_logger
 from src.common.llm_client import is_model_service_name, log_legacy_target, resolve_llm_target
@@ -121,15 +121,15 @@ DEFAULT_ROLE_PERMISSIONS = {
         'semantic-models': FeatureAccessLevel.ADMIN,
         'term-mapping': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.ADMIN,
+        'access-policies': FeatureAccessLevel.ADMIN,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'estate-manager': FeatureAccessLevel.ADMIN,
         'master-data': FeatureAccessLevel.ADMIN,
         'security-features': FeatureAccessLevel.ADMIN,
-        'entitlements': FeatureAccessLevel.ADMIN,
-        'entitlements-sync': FeatureAccessLevel.ADMIN,
         'data-asset-reviews': FeatureAccessLevel.ADMIN,
         'catalog-commander': FeatureAccessLevel.FULL,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
+        'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Data Steward": {
         'data-domains': FeatureAccessLevel.READ_WRITE,
@@ -145,11 +145,14 @@ DEFAULT_ROLE_PERMISSIONS = {
         # review gate — that's the DGO/Admin's job.
         'semantic-models': FeatureAccessLevel.READ_WRITE,
         'term-mapping': FeatureAccessLevel.READ_WRITE,
-        'compliance': FeatureAccessLevel.READ_ONLY,
+        # #1537: Read/Write also lets stewards run and delete policies, and test LLM checks
+        'compliance': FeatureAccessLevel.READ_WRITE,
+        'access-policies': FeatureAccessLevel.READ_WRITE,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_WRITE,
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
+        'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Data Consumer": {
         'data-domains': FeatureAccessLevel.READ_ONLY,
@@ -159,11 +162,13 @@ DEFAULT_ROLE_PERMISSIONS = {
         'teams': FeatureAccessLevel.READ_ONLY,
         'projects': FeatureAccessLevel.READ_ONLY,
         'business-glossary': FeatureAccessLevel.READ_ONLY,
-        # Consumers browse concepts read-only.
+        # Consumers browse concepts read-only, incl. those linked to products and
+        # contracts (#1957; data/settings.yaml seeds the same).
         'semantic-models': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
+        'compliance-template-values': FeatureAccessLevel.READ_ONLY,  # View product compliance (read-only)
     },
     "Data Producer": {
         'data-domains': FeatureAccessLevel.READ_ONLY,
@@ -178,15 +183,19 @@ DEFAULT_ROLE_PERMISSIONS = {
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'catalog-commander': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
+        'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Security Officer": {
         'security-features': FeatureAccessLevel.ADMIN,
-        'entitlements': FeatureAccessLevel.ADMIN,
-        'entitlements-sync': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.READ_WRITE,
+        'access-policies': FeatureAccessLevel.ADMIN,
+        # Read the projects and domains the access-policy form scopes a policy to
+        'projects': FeatureAccessLevel.READ_ONLY,
+        'data-domains': FeatureAccessLevel.READ_ONLY,
         'process-workflows': FeatureAccessLevel.READ_ONLY,  # View workflows, Admin manages
         'data-asset-reviews': FeatureAccessLevel.READ_ONLY,
         'comments': FeatureAccessLevel.READ_WRITE,  # All users can comment
+        'compliance-template-values': FeatureAccessLevel.READ_ONLY,  # View product compliance (read-only)
     },
 }
 
@@ -507,6 +516,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         role_id: Optional[str],
         caller_groups: Optional[List[str]] = None,
         caller_is_admin: bool = False,
+        user_username: Optional[str] = None,
     ) -> None:
         """Sets or clears the applied role override for a user.
 
@@ -524,6 +534,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             caller_groups: groups for membership validation (non-admin path). If omitted on
                 a non-admin call, validation cannot pass and a PermissionError is raised.
             caller_is_admin: when True, skip membership validation.
+            user_username: the user's SCIM userName, matched like the email (#1842).
         """
         if not user_email:
             raise ValueError("User email is required to set role override")
@@ -539,7 +550,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             from src.controller.authorization_manager import normalize_email, role_matches
 
             group_set = {(g or '').lower() for g in (caller_groups or [])}
-            if not role_matches(role, group_set, normalize_email(user_email)):
+            if not role_matches(role, group_set, normalize_email(user_email), user_username):
                 raise PermissionError(
                     f"User is not assigned to role '{role.name}' by group or by user"
                 )
@@ -581,7 +592,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         return role.feature_permissions or {}
 
     def get_canonical_role_for_groups(
-        self, user_groups: Optional[List[str]], user_email: Optional[str] = None
+        self, user_groups: Optional[List[str]], user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> Optional[AppRole]:
         """Map a user's groups to the closest configured AppRole.
 
@@ -592,10 +604,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
            whose permissions are closest (minimum sum of absolute level differences per feature).
         3) Heuristic: if any group contains 'admin' (case-insensitive), prefer Admin role by name.
         """
-        from src.controller.authorization_manager import normalize_email, role_matches
+        from src.controller.authorization_manager import (
+            normalize_email, role_matches, user_identifiers,
+        )
 
         user_email_norm = normalize_email(user_email)
-        if not user_groups and not user_email_norm:
+        if not user_groups and not user_identifiers(user_email_norm, user_username):
             return None
 
         roles = self.list_app_roles()
@@ -616,7 +630,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         best_weight = -1
         for role in roles:
             try:
-                if not role_matches(role, user_group_lower, user_email_norm):
+                if not role_matches(role, user_group_lower, user_email_norm, user_username):
                     continue
                 weight = sum(ACCESS_LEVEL_ORDER.get(level, 0) for level in (role.feature_permissions or {}).values())
                 if weight > best_weight:
@@ -635,7 +649,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             from src.controller.authorization_manager import AuthorizationManager
             auth = AuthorizationManager(self)
             effective = auth.get_user_effective_permissions(
-                list(user_group_set), user_email=user_email
+                list(user_group_set), user_email=user_email, user_username=user_username,
             )
             # Normalize feature set
             feature_ids = set(get_feature_config().keys())
@@ -2301,13 +2315,13 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         FEATURE_ID_MIGRATIONS = {
             'security': 'security-features',
         }
-
         try:
             feature_permissions_raw = json.loads(role_db.feature_permissions or '{}') # Handle None
             # Apply feature ID migrations for renamed features
             feature_permissions_raw = {
                 FEATURE_ID_MIGRATIONS.get(k, k): v 
                 for k, v in feature_permissions_raw.items()
+                if k not in RETIRED_FEATURE_IDS
             }
             feature_permissions = {
                 k: FeatureAccessLevel(v) 
@@ -2727,9 +2741,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._db.rollback()
             raise
 
-    def delete_app_role(self, role_id: str, user: Optional[str] = None) -> bool:
+    def delete_app_role(
+        self, role_id: str, user: Optional[str] = None, background_tasks: Optional[Any] = None,
+    ) -> bool:
         """Deletes an application role by ID; its Git file goes once the delete is
-        committed (``user``: who deletes it, for the delivery)."""
+        committed (``user``: who deletes it, for the delivery), in ``background_tasks``
+        when given."""
         try:
             role_db = self.app_role_repo.get(db=self._db, id=role_id)
             if not role_db:
@@ -2748,7 +2765,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             from src.controller.delivery_service import DeliveryChangeType
             self._queue_delivery(
                 entity=delivery_snapshot, change_type=DeliveryChangeType.ROLE_DELETE,
-                user=user, db=self._db,
+                user=user, db=self._db, background_tasks=background_tasks,
             )
             self._db.commit()
             logger.info(f"Successfully deleted role with ID: {role_id}")
@@ -2766,6 +2783,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         self,
         user_groups: Optional[List[str]] = None,
         user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> List[AppRole]:
         """Get list of roles that the user can request based on their current role(s).
 
@@ -2785,15 +2803,16 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             # failing: this is an authorization read path, and raising on a single
             # malformed row would lock the user out of the whole app. Empty strings
             # never match a real group/email, so dirty data is simply ignored here.
+            from src.controller.authorization_manager import (
+                normalize_email, role_matches, user_identifiers,
+            )
             user_group_set = set((g or '').lower() for g in (user_groups or []))
-            user_email_norm = (user_email or "").strip().lower() or None
+            user_email_norm = normalize_email(user_email)
             user_role_ids: List[str] = []
-            if user_group_set or user_email_norm:
+            if user_group_set or user_identifiers(user_email_norm, user_username):
                 all_roles = self.list_app_roles()
                 for role in all_roles:
-                    role_groups = set((g or '').lower() for g in (role.assigned_groups or []))
-                    role_users = set((u or '').lower() for u in (getattr(role, 'assigned_users', None) or []))
-                    if user_group_set.intersection(role_groups) or (user_email_norm and user_email_norm in role_users):
+                    if role_matches(role, user_group_set, user_email_norm, user_username):
                         user_role_ids.append(str(role.id))
 
             # Get roles requestable based on user's current roles
@@ -2852,6 +2871,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         role_id: str,
         user_groups: Optional[List[str]] = None,
         user_email: Optional[str] = None,
+        user_username: Optional[str] = None,
     ) -> bool:
         """Check if a user can request a specific role.
 
@@ -2864,7 +2884,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             True if the user can request the role, False otherwise.
         """
         try:
-            requestable_roles = self.get_requestable_roles_for_user(user_groups, user_email=user_email)
+            requestable_roles = self.get_requestable_roles_for_user(
+                user_groups, user_email=user_email, user_username=user_username,
+            )
             return any(str(role.id) == role_id for role in requestable_roles)
         except Exception as e:
             logger.error(f"Error checking if user can request role {role_id}: {e}", exc_info=True)

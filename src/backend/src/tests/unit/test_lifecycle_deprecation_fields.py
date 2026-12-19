@@ -42,10 +42,10 @@ from src.tests.helpers import postgres_aborts
 _TOMORROW = utc_today() + timedelta(days=1)
 
 
-def _product(db, status='active'):
+def _product(db, status='active', group_id=None):
     product = DataProductDb(
         id=str(uuid.uuid4()), api_version='v1.0.0', kind='DataProduct',
-        status=status, name='p', version='1.0.0',
+        status=status, name='p', version='1.0.0', lifecycle_stage_group_id=group_id,
     )
     db.add(product)
     db.flush()
@@ -89,6 +89,73 @@ def test_a_retired_replacement_is_rejected(db_session):
     with pytest.raises(ValueError, match='is retired'):
         check_lifecycle_fields(db_session, 'data_product', product.id, 'deprecated',
                                DeprecationDetails(reason='old', replacement_id=retired.id))
+
+
+@pytest.mark.parametrize('status', ['draft', 'sandbox', 'proposed', 'under_review'])
+def test_a_replacement_that_is_not_approved_or_active_is_rejected(db_session, status):
+    product, candidate = _product(db_session), _product(db_session, status=status)
+
+    with pytest.raises(LifecycleFieldError) as err:
+        check_lifecycle_fields(db_session, 'data_product', product.id, 'deprecated',
+                               DeprecationDetails(reason='old', replacement_id=candidate.id))
+    assert err.value.code == 'replacement_not_active'
+
+
+@pytest.mark.parametrize('status', ['approved', 'active'])
+def test_an_approved_or_active_replacement_is_accepted(db_session, status):
+    product, candidate = _product(db_session), _product(db_session, status=status)
+
+    check_lifecycle_fields(db_session, 'data_product', product.id, 'deprecated',
+                           DeprecationDetails(reason='old', replacement_id=candidate.id))
+
+
+class TestReplacementByStageCategory:
+    """The replacement rule reads the resolved Stage Category, so a custom stage counts."""
+
+    @pytest.fixture
+    def custom_group(self, db_session):
+        from src.controller.lifecycle_service import lifecycle_service
+
+        lifecycle_service.invalidate()
+        group = {
+            'name': 'Replacement categories', 'description': None,
+            'entity_type': 'data_product', 'is_default_for_type': False,
+            'stages': [
+                {'key': 'draft', 'label': 'Draft', 'category': 'draft', 'color': None,
+                 'order': 0, 'is_initial': True},
+                {'key': 'published', 'label': 'Published', 'category': 'active', 'color': None,
+                 'order': 1, 'is_initial': False},
+                {'key': 'in_review', 'label': 'In review', 'category': 'draft', 'color': None,
+                 'order': 2, 'is_initial': False},
+                {'key': 'retired', 'label': 'Retired', 'category': 'retired', 'color': None,
+                 'order': 3, 'is_initial': False},
+            ],
+            'transitions': [
+                {'from_key': 'draft', 'to_key': 'published'},
+                {'from_key': 'draft', 'to_key': 'in_review'},
+                {'from_key': 'in_review', 'to_key': 'published'},
+                {'from_key': 'published', 'to_key': 'retired'},
+            ],
+        }
+        saved = lifecycle_service.save_group(db_session, group, 'admin')
+        yield saved
+        lifecycle_service.invalidate()
+
+    def test_a_custom_stage_with_an_active_category_is_accepted(self, db_session, custom_group):
+        product = _product(db_session)
+        candidate = _product(db_session, status='published', group_id=custom_group.id)
+
+        check_lifecycle_fields(db_session, 'data_product', product.id, 'deprecated',
+                               DeprecationDetails(reason='old', replacement_id=candidate.id))
+
+    def test_a_custom_stage_with_a_draft_category_is_refused(self, db_session, custom_group):
+        product = _product(db_session)
+        candidate = _product(db_session, status='in_review', group_id=custom_group.id)
+
+        with pytest.raises(LifecycleFieldError) as err:
+            check_lifecycle_fields(db_session, 'data_product', product.id, 'deprecated',
+                                   DeprecationDetails(reason='old', replacement_id=candidate.id))
+        assert err.value.code == 'replacement_not_active'
 
 
 def _deprecated_toward(entity, replacement, entity_type='data_product'):

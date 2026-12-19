@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..common.workspace_client import get_workspace_client
 from ..controller.settings_manager import SettingsManager
+from ..controller.search_backend import PostgresBackend
 from ..models.settings import AppRole, AppRoleCreate, JobCluster
 from ..models.search_config import SearchConfig, SearchConfigResponse, SearchConfigUpdate
 from ..common.database import get_db
@@ -30,8 +31,10 @@ from ..models.settings import HandleRoleRequest
 from ..models.notifications import Notification, NotificationType
 from ..controller.notifications_manager import NotificationsManager
 from ..common.config import get_settings
+from ..common.git import GIT_LEFTOVER_REBASE_CONFLICT, GIT_PUSH_CONFLICT
 from ..common.sanitization import coerce_hex_color, sanitize_markdown_input
 from ..common.search_config_loader import get_search_config_loader
+from ..common.app_state import get_app_state_manager
 from ..common.authorization import (
     PermissionChecker,
     enforce_feature_permission,
@@ -334,7 +337,9 @@ async def list_roles(
     """
     try:
         roles = manager.list_app_roles()
-        if auth_manager.is_user_ontos_admin(user_details.groups, user_details.email):
+        if auth_manager.is_user_ontos_admin(
+            user_details.groups, user_details.email, user_details.username,
+        ):
             return roles
 
         user_group_set = {(g or '').lower() for g in (user_details.groups or [])}
@@ -342,7 +347,10 @@ async def list_roles(
         if not user_group_set and not user_email_norm:
             return []
         # Roles the user holds by group or by assigned user (#1713)
-        return [r for r in roles if role_matches(r, user_group_set, user_email_norm)]
+        return [
+            r for r in roles
+            if role_matches(r, user_group_set, user_email_norm, user_details.username)
+        ]
     except Exception as e:
         logger.error("Error listing roles", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to list roles")
@@ -499,6 +507,7 @@ async def delete_role(
     try:
         deleted = manager.delete_app_role(
             role_id, user=current_user.email if current_user else None,
+            background_tasks=background_tasks,
         )
         if not deleted:
             details["exception"] = ROLE_NOT_FOUND
@@ -1070,7 +1079,11 @@ async def get_search_config(
     try:
         loader = get_search_config_loader()
         config = loader.load()
-        return SearchConfigResponse.from_config(config)
+        response = SearchConfigResponse.from_config(config)
+        manager = get_app_state_manager('search_manager')
+        if manager is not None:
+            response.search_status = manager.search_status()
+        return response
     except Exception as e:
         logger.error("Error getting search config", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get search configuration")
@@ -1200,6 +1213,15 @@ async def rebuild_search_index(
         search_manager.build_index()
         
         success = True
+        if isinstance(search_manager.backend, PostgresBackend):
+            # Postgres reconciles in a background thread; the row count is only
+            # known when it ends, and the in-memory list is always empty here.
+            details["background"] = True
+            return {
+                "status": "started",
+                "message": "Search index rebuild started in the background",
+                "index_size": None
+            }
         details["index_size"] = len(search_manager.index)
         
         return {
@@ -1332,7 +1354,8 @@ async def clone_git_repository(
         result, migrated = await run_in_threadpool(
             _working_copy_locked, _clone_or_pull_and_migrate, git_service, db, git_service.clone)
         
-        if result.clone_status.value == "cloned":
+        # A refused clone leaves the working copy (still cloned) as it was
+        if result.clone_status.value == "cloned" and not result.error_code:
             success = True
             details["volume_path"] = result.volume_path
             return migrated if migrated is not None else result.to_dict()
@@ -1475,6 +1498,16 @@ async def push_git_repository(
         
         if result.error_message and "No changes to commit" not in result.error_message:
             details["error"] = result.error_message
+            if result.error_code:
+                # A conflict with the remote branch is 409; the UI shows the coded text
+                details["error_code"] = result.error_code
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT
+                    if result.error_code in (GIT_PUSH_CONFLICT, GIT_LEFTOVER_REBASE_CONFLICT)
+                    else status.HTTP_400_BAD_REQUEST,
+                    detail={"code": result.error_code, "message": result.error_message,
+                            "params": result.error_params or {}},
+                )
             raise HTTPException(status_code=400, detail=result.error_message)
         
         success = True
@@ -1520,7 +1553,16 @@ async def sync_all_to_git(
     _: bool = Depends(PermissionChecker('settings-git', FeatureAccessLevel.READ_WRITE)),
 ):
     """Sync All (#258): write every governance record to the Git working copy and
-    delete the orphaned files; nothing is committed. Returns the counts and files."""
+    delete the orphaned files this app wrote; nothing is committed. Returns the
+    counts and files, the unknown files left on disk and coded notices.
+
+    It runs in this request, in a worker thread, with the request's session. It
+    only reads, so the session holds one pooled connection for the run; a
+    background run would need a run status and polling in the UI. A delivery in
+    another worker thread waits for the working-copy lock meanwhile rather than
+    being deferred: a deferred delivery reports success before it is written, and
+    the outbox would then take an undelivered change for delivered. (A delivery
+    on the event loop is deferred, so no request is held up.)"""
     from starlette.concurrency import run_in_threadpool
     from ..controller.delivery_service import (
         SyncInProgressError, SyncUnavailableError, get_delivery_service,
@@ -1553,7 +1595,8 @@ async def sync_all_to_git(
     except Exception:
         logger.error("Sync All failed", exc_info=True)
         details["exception"] = {"status_code": 500}
-        raise HTTPException(status_code=500, detail="Sync All failed")
+        raise HTTPException(status_code=500, detail={
+            "code": "git_sync_failed", "message": "Sync All failed", "params": {}})
     finally:
         background_tasks.add_task(
             audit_manager.log_action_background,
@@ -1605,19 +1648,38 @@ async def get_delivery_status(
         }
 
 
+def _is_ontos_admin(auth_manager: AuthorizationManager, current_user: Optional[UserInfo]) -> bool:
+    return auth_manager.is_user_ontos_admin(
+        current_user.groups if current_user else None,
+        current_user.email if current_user else None,
+        current_user.username if current_user else None,
+    )
+
+
 @router.get('/settings/delivery/pending')
 async def get_pending_delivery_tasks(
     db: DBSessionDep,
+    current_user: AuditCurrentUserDep,
     change_type: Optional[str] = None,
     notifications_manager = Depends(get_notifications_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('settings-delivery', FeatureAccessLevel.READ_ONLY)),
 ):
-    """Get pending manual delivery tasks (notifications)."""
+    """Get pending manual delivery tasks (notifications).
+
+    The caller's own tasks: those addressed to them, their group or their role
+    (strictly: no broadcast, no Admin-role fallback). An Ontos admin sees all.
+    """
     try:
         pending = notifications_manager.get_pending_delivery_notifications(
             db=db,
             change_type=change_type
         )
+        if not _is_ontos_admin(auth_manager, current_user):
+            pending = notifications_manager.accessible_notifications(
+                db=db, notifications=pending, user_info=current_user,
+                strict=True, admin_fallback=False,
+            )
         return {
             "count": len(pending),
             "tasks": [n.model_dump() for n in pending]
@@ -1637,20 +1699,45 @@ async def complete_delivery_task(
     current_user: AuditCurrentUserDep,
     notes: Optional[str] = Body(None, embed=True),
     notifications_manager = Depends(get_notifications_manager),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker('settings-delivery', FeatureAccessLevel.READ_WRITE)),
 ):
     """Mark a manual delivery task as completed.
-    
+
+    The permission says the caller may complete delivery tasks, not someone else's:
+    only a manual delivery task (``delivery_manual``) addressed to the caller (the
+    user, their group or their role; strictly, with no Admin-role fallback) can be
+    completed, or any by an Ontos admin. Another kind of notification answers 404,
+    someone else's task 403 (``notification_access_denied``).
+
     Args:
         notification_id: ID of the delivery notification to complete
         notes: Optional notes about the completion
     """
     success = False
     details = {"notification_id": notification_id}
-    
+
     try:
-        from ..controller.notifications_manager import NotificationNotFoundError
-        
+        from ..controller.notifications_manager import (
+            NotificationAccessDeniedError, NotificationNotFoundError,
+        )
+
+        # A failed read raises (500): it is not a missing notification
+        notification = notifications_manager.find_notification(db=db, notification_id=notification_id)
+        if not notification or notification.action_type != 'delivery_manual':
+            raise HTTPException(status_code=404, detail="Notification not found")
+        if not _is_ontos_admin(auth_manager, current_user) and not notifications_manager.can_user_access_notification(
+            db=db, notification=notification, user_info=current_user,
+            strict=True, admin_fallback=False,
+        ):
+            denied = NotificationAccessDeniedError(
+                "You can only complete delivery tasks addressed to you.",
+                notification_id=notification_id,
+            )
+            # Coded, as the notification DELETE route: the UI shows its code's message
+            details["exception"] = {"type": type(denied).__name__, "code": denied.code, "status_code": 403}
+            raise HTTPException(status_code=403, detail=str(denied)) from denied
+
         result = notifications_manager.complete_delivery_notification(
             db=db,
             notification_id=notification_id,

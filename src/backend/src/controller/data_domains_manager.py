@@ -496,11 +496,12 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
 
             # Clean up any additional-only association rows first (FK to data_domains has
             # no ON DELETE CASCADE), across the domain and its cascade-deleted descendants.
+            removed: Dict[str, int] = {}
             for did in affected_domain_ids:
                 entity_domain_repo.remove_all_for_domain(db, domain_id=did)
-                # Notes, links, documents and cost items of the domain and of each
-                # cascade-deleted descendant (#1431).
-                remove_entity_data(db, entity_type="data_domain", entity_id=did)
+                # What is stored for the domain and for each cascade-deleted descendant (#1431, #1483).
+                for key, count in remove_entity_data(db, entity_type="data_domain", entity_id=did, user=current_user_id).items():
+                    removed[key] = removed.get(key, 0) + count
             # The repository.remove(db, id) should work.
             # The actual object `db_domain_to_delete` will become stale after deletion from session.
             self.repository.remove(db=db, id=domain_id)
@@ -515,12 +516,14 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
             
             # Log the change before commit
             try:
-                change_log_manager.log_change(
+                change_log_manager.log_change_with_details(
                     db,
                     entity_type="data_domain",
                     entity_id=str(domain_id),
                     action="DELETE",
-                    username=current_user_id
+                    username=current_user_id,
+                    details={"name": read_model_of_deleted.name, "removed": removed,
+                             "domains_deleted": len(affected_domain_ids)},
                 )
             except Exception as log_error:
                 logger.warning(f"Failed to log change for domain deletion: {log_error}")
@@ -589,8 +592,9 @@ class DataDomainManager(DeliveryMixin, SearchableAsset):
         if not getattr(db_domain, 'id', None) or not getattr(db_domain, 'name', None):
             logger.warning(f"Skipping domain due to missing id or name: {db_domain}")
             return None
+        # No ``owner``: domains have no owning team, and ``created_by`` is a user
+        # email that must not reach the owner facet.
         extra_data = {
-            "owner": getattr(db_domain, 'created_by', '') or "",
             "status": getattr(db_domain, 'status', 'active') or "active",
         }
         return SearchIndexItem(

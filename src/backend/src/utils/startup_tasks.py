@@ -9,7 +9,9 @@ from sqlalchemy import text
 
 from src.common.config import get_settings
 from src.common.logging import get_logger
-from src.common.database import init_db, get_session_factory, Base, engine, cleanup_db
+from src.common.database import (
+    ManagerSession, init_db, get_session_factory, Base, engine, cleanup_db,
+)
 from src.common.workspace_client import get_workspace_client
 from src.common.features import FeatureAccessLevel, APP_FEATURES, get_feature_config
 from src.common.health_status import add_health_warning, set_seed_error
@@ -455,8 +457,10 @@ def initialize_managers(app: FastAPI):
             logger.warning(f"Failed to initialize connector registry: {e}")
             # Don't fail startup if connector registry fails
 
-        # --- Initialize DB Session --- 
-        db_session = session_factory()
+        # --- Initialize DB Session ---
+        # The managers' session (#1152): one session per request (see ManagerSession);
+        # here, during startup, one for this thread, closed at the end of startup.
+        db_session = ManagerSession(session_factory)
         # Kept on app.state so a later re-initialization (POST /api/health/retry)
         # can close the session of the managers it replaces.
         app.state.manager_db_session = db_session
@@ -572,7 +576,7 @@ def initialize_managers(app: FastAPI):
         logger.info("Reference data managers initialized (Assets, Business Roles, Business Owners, Delivery Methods).")
 
         notifications_manager = getattr(app.state, 'notifications_manager', None)
-        # Add other managers: Compliance, Estate, MDM, Security, Entitlements, Catalog Commander...
+        # Add other managers: Compliance, Estate, MDM, Security, Catalog Commander...
 
         # (moved) SearchManager initialization now happens AFTER all feature managers are constructed
 
@@ -650,6 +654,20 @@ def initialize_managers(app: FastAPI):
             logger.info("OntologyGeneratorManager initialized.")
         except Exception as e:
             logger.error(f"Failed to initialize OntologyGeneratorManager: {e}", exc_info=True)
+
+        # --- MetadataGenerationManager (dbxmetagen Generation Runs) ---
+        try:
+            from src.controller.metadata_generation_manager import MetadataGenerationManager
+            app.state.metadata_generation_manager = MetadataGenerationManager(
+                settings=settings,
+                jobs_manager=getattr(app.state, 'jobs_manager', None),
+                workspace_client_factory=lambda: ws_client,
+                reviews_manager=getattr(app.state, 'data_asset_review_manager', None),
+                notifications_manager=getattr(app.state, 'notifications_manager', None),
+            )
+            logger.info("MetadataGenerationManager initialized.")
+        except Exception as e:
+            logger.error(f"Failed to initialize MetadataGenerationManager: {e}", exc_info=True)
 
         # --- SchemaImportRunsManager (async/background Schema Importer) ---
         try:
@@ -763,9 +781,13 @@ def initialize_managers(app: FastAPI):
         if db_session: db_session.rollback()
         add_health_warning(health, 'manager_init_failed')
     finally:
-        # Keep the DB session open for manager singletons that rely on it.
-        # It will be managed at application shutdown.
-        pass
+        # Startup runs in a manager session scope (app.py), which ends the session it
+        # used; called directly, without one, close this thread's session instead
+        if db_session is not None:
+            try:
+                db_session.close_thread_session()
+            except Exception:
+                logger.warning("Could not close the startup session of the managers", exc_info=True)
 
 async def startup_event_handler(app: FastAPI):
     """
@@ -825,6 +847,18 @@ async def startup_event_handler(app: FastAPI):
             logger.warning(f"Failed to import estates from YAML: {e}", exc_info=True)
             # Don't fail startup if estates import fails
 
+        # Step 2c: key duty fulfilments recorded before acceptance was keyed to the terms (idempotent)
+        try:
+            from src.controller.access_policies_manager import AccessPoliciesManager
+            session_factory = get_session_factory()
+            with session_factory() as db_session:
+                stamped = AccessPoliciesManager(attribute_sources=[]).stamp_legacy_fulfilments(db_session)
+                db_session.commit()
+            if stamped:
+                logger.info(f"Keyed earlier duty fulfilments to the current terms on {stamped} access policy version(s).")
+        except Exception as e:
+            logger.warning(f"Failed to key earlier duty fulfilments to the terms: {e}", exc_info=True)
+
         # Step 3: Build the SearchManager
         try:
             logger.info("Initializing SearchManager...")
@@ -837,7 +871,10 @@ async def startup_event_handler(app: FastAPI):
                 except Exception:
                     continue
 
+            previous_search_manager = getattr(app.state, "search_manager", None)
             app.state.search_manager = SearchManager(searchable_managers=searchable_managers_instances)
+            if previous_search_manager is not None:
+                previous_search_manager.stop()  # a replaced manager must not keep recovering
             # As app.py does: code without app.state (e.g. a MetadataManager
             # owned by another manager) finds the index here.
             from src.common.app_state import set_app_state_manager

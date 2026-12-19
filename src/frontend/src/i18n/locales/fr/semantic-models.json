@@ -150,6 +150,7 @@
   },
   "details": {
     "backToList": "Retour aux Concepts",
+    "breadcrumbTitle": "Concept : {{label}}",
     "edit": "Modifier",
     "delete": "Supprimer",
     "notFound": "Concept non trouvé",
@@ -298,7 +299,10 @@
     "checking": "Recherche d'un workflow d'approbation…",
     "governedBanner": "Ce concept est régi par le workflow d'approbation « {{workflow}} ». La soumission lancera cette approbation : le concept passe à l'état En révision et attend la validation des approbateurs.",
     "governedBannerMulti": "Ce concept est régi par {{count}} workflows d'approbation. La soumission lancera cette approbation : le concept passe à l'état En révision et attend la validation des approbateurs.",
-    "ungovernedBanner": "Aucun workflow d'approbation n'est associé. La soumission fait passer directement ce concept à l'état En révision ; tout utilisateur disposant d'un accès en écriture pourra alors l'approuver."
+    "ungovernedBanner": "Aucun workflow d'approbation n'est associé. La soumission fait passer directement ce concept à l'état En révision ; tout utilisateur disposant d'un accès en écriture pourra alors l'approuver.",
+    "errors": {
+      "self_review_reviewer": "Vous ne pouvez pas vous choisir comme réviseur ; choisissez quelqu'un d'autre ou laissez le champ vide."
+    }
   },
   "concept": {
     "inReview": "En révision",
@@ -565,7 +569,14 @@
   },
   "linkedConcepts": {
     "empty": "Aucun concept métier lié",
-    "removeAria": "Supprimer le lien du concept"
+    "removeAria": "Supprimer le lien du concept",
+    "kinds": {
+      "class": "Classe",
+      "term": "Terme",
+      "concept": "Concept",
+      "individual": "Individu",
+      "property": "Propriété"
+    }
   },
   "ontologyGenerator": {
     "title": "Générateur d'ontologies",

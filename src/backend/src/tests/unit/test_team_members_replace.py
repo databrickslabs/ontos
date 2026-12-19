@@ -230,7 +230,7 @@ class TestSelfLockoutGuard:
     def _request(self, applied_role=None):
         auth_manager = MagicMock()
         auth_manager.get_user_effective_permissions.side_effect = (
-            lambda groups, team_roles, user_email=None: {
+            lambda groups, team_roles, user_email=None, user_username=None: {
                 "teams": FeatureAccessLevel.ADMIN
                 if "Admin" in (team_roles or []) or "team-admins" in groups
                 else FeatureAccessLevel.READ_ONLY
@@ -341,7 +341,7 @@ class TestOverrideChangesWithinCallerPermissions:
             lambda names: {n: self.ROLE_PERMS.get(n) for n in names}
         )
         auth_manager.get_user_effective_permissions.side_effect = (
-            lambda groups, team_roles, user_email=None: dict(self.ROLE_PERMS[caller_role])
+            lambda groups, team_roles, user_email=None, user_username=None: dict(self.ROLE_PERMS[caller_role])
         )
         settings_manager = MagicMock()
         settings_manager.get_applied_role_override_for_user.return_value = None

@@ -17,6 +17,7 @@ class DataContractFileModel(FileModel[DataContractDb]):
     ENTITY_TYPE = "DataContract"
     SUBDIRECTORY = "contracts"
     ONE_FILE_PER_RECORD = True
+    LIFECYCLE_ENTITY_TYPE = "data_contract"
     
     @classmethod
     def get_filename(cls, entity: DataContractDb) -> str:

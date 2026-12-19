@@ -380,6 +380,20 @@ class TestNavigation:
 
         assert auth.get_user_hidden_nav_features(["data-consumers"], user_email="u@example.com") == []
 
+    def test_admin_role_assigned_by_username_hides_nothing(self):
+        # A role assigned by the SCIM userName (#1842) is held directly, like by email
+        consumer = _role("Data Consumer", groups=["data-consumers"], data_products=L.READ_ONLY)
+        consumer.hidden_nav_features = ["data-products"]
+        admin = _role("Admin", users=["u.upn"], settings=L.ADMIN)
+        admin.is_admin = True
+        settings = MagicMock()
+        settings.list_app_roles.return_value = [consumer, admin]
+        auth = AuthorizationManager(settings_manager=settings)
+
+        assert auth.get_user_hidden_nav_features(
+            ["data-consumers"], user_email="u@example.com", user_username="u.upn",
+        ) == []
+
 
 class TestInHandlerAdminChecks:
     """The asset and data-product admin checks resolve like PermissionChecker, team roles included."""

@@ -354,7 +354,7 @@ class AuthorizationManager:
             return []
         direct_ids = self.get_user_effective_role_ids(
             user_groups, applied_role_override_id=applied_role_override_id, user_email=user_email,
-            roles=all_roles,
+            roles=all_roles, user_username=user_username,
         )
         if any(getattr(r, 'is_admin', False) and str(r.id) in direct_ids for r in roles):
             return []

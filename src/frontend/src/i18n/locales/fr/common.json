@@ -214,7 +214,8 @@
     "permissionDenied": "Permission refusée",
     "notFound": "Non trouvé",
     "required": "Ce champ est obligatoire",
-    "invalidDate": "Date invalide"
+    "invalidDate": "Date invalide",
+    "versionsLoadFailed": "Échec du chargement des versions de {{kind}}"
   },
   "tooltips": {
     "zoomIn": "Zoom avant",
@@ -326,6 +327,7 @@
       "on_certify": "À la certification",
       "on_decertify": "À la décertification",
       "before_status_change": "Avant changement de statut",
+      "before_publish": "Avant publication",
       "on_publish": "À la publication",
       "on_unpublish": "À la dépublication",
       "on_job_success": "Job réussi",
@@ -363,7 +365,8 @@
       "metric_view": "Metric View",
       "ontology_concept": "Concept",
       "ontology_collection": "Collection",
-      "concept_changeset": "Ensemble de modifications de concepts"
+      "concept_changeset": "Ensemble de modifications de concepts",
+      "metadata_generation_run": "Exécution de génération"
     },
     "stepTypes": {
       "validation": "Validation",

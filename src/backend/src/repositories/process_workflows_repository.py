@@ -11,6 +11,7 @@ from typing import Dict, Iterable, List, Optional, Set, Union
 from uuid import UUID
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
@@ -20,6 +21,7 @@ from src.db_models.process_workflows import (
     WorkflowStepDb,
     WorkflowExecutionDb,
     WorkflowStepExecutionDb,
+    publish_gate_run_key,
 )
 from src.models.process_workflows import (
     ProcessWorkflowCreate,
@@ -59,6 +61,35 @@ def business_role_refs(configs: Iterable[Union[None, str, dict]]) -> Set[UUID]:
         text = config if isinstance(config, str) else json.dumps(config)
         refs.update(UUID(m.group(1)) for m in _BUSINESS_ROLE_REF.finditer(text))
     return refs
+
+
+class OpenGateRunExistsError(Exception):
+    """A ``before_publish`` gate already has an open run for this entity and version."""
+
+    def __init__(self, workflow_id: str, gate_key: str):
+        super().__init__(f"Workflow {workflow_id} already has an open gate run for {gate_key}")
+        self.workflow_id = workflow_id
+        self.gate_key = gate_key
+
+
+def is_open_gate_run_conflict(error: IntegrityError) -> bool:
+    """Whether ``error`` is a violation of ``uq_wf_exec_open_gate_run`` and nothing else.
+
+    PostgreSQL names the index (in the message and in ``diag.constraint_name``).
+    SQLite doesn't name it but lists its columns.
+    """
+    original = getattr(error, 'orig', None)
+    constraint = getattr(getattr(original, 'diag', None), 'constraint_name', None)
+    if constraint:
+        return constraint == 'uq_wf_exec_open_gate_run'
+    message = str(original if original is not None else error)
+    if 'uq_wf_exec_open_gate_run' in message:
+        return True
+    return (
+        'UNIQUE constraint failed' in message
+        and 'workflow_executions.workflow_id' in message
+        and 'workflow_executions.gate_key' in message
+    )
 
 
 class ProcessWorkflowRepository:
@@ -505,14 +536,39 @@ class WorkflowExecutionRepository:
         db: Session,
         execution: WorkflowExecutionCreate,
     ) -> WorkflowExecutionDb:
-        """Create a new execution."""
+        """Create a new execution.
+
+        A ``before_publish`` gate run (#996) also gets its ``gate_key``. It is
+        inserted in a savepoint: when another open run of the gate has the same
+        key (``uq_wf_exec_open_gate_run``, e.g. a concurrent publication started
+        it), only that insert is undone and ``OpenGateRunExistsError`` is raised.
+        """
+        context = execution.trigger_context
+        gate_key = None
+        if context is not None and context.trigger_type == TriggerType.BEFORE_PUBLISH:
+            gate_key = publish_gate_run_key(
+                context.entity_type, context.entity_id, context.entity_version,
+            )
         db_execution = WorkflowExecutionDb(
             workflow_id=execution.workflow_id,
-            trigger_context=execution.trigger_context.model_dump_json() if execution.trigger_context else None,
+            trigger_context=context.model_dump_json() if context else None,
             triggered_by=execution.triggered_by,
             status='running',
+            gate_key=gate_key,
         )
-        db.add(db_execution)
+        if gate_key is None:
+            db.add(db_execution)
+        else:
+            # Flush what the session already holds first, so only this insert is in the
+            # savepoint: a constraint error of another pending row is not a gate conflict
+            db.flush()
+            try:
+                with db.begin_nested():
+                    db.add(db_execution)
+            except IntegrityError as e:
+                if not is_open_gate_run_conflict(e):
+                    raise
+                raise OpenGateRunExistsError(execution.workflow_id, gate_key) from e
         db.commit()
         db.refresh(db_execution)
         return db_execution

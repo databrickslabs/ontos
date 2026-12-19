@@ -75,6 +75,7 @@ const SETTINGS_SUB_GROUPS: SettingsSubGroup[] = [
             'settings-general',
             'settings-ui',
             'tags',
+            'settings-compliance-templates',
             'settings-connectors',
         ],
     },

@@ -214,7 +214,8 @@
     "permissionDenied": "Geen toegang",
     "notFound": "Niet gevonden",
     "required": "Dit veld is verplicht",
-    "invalidDate": "Ongeldige Datum"
+    "invalidDate": "Ongeldige Datum",
+    "versionsLoadFailed": "Kon {{kind}}-versies niet laden"
   },
   "tooltips": {
     "zoomIn": "Inzoomen",
@@ -326,6 +327,7 @@
       "on_certify": "Bij Certificeren",
       "on_decertify": "Bij Decertificeren",
       "before_status_change": "Voor Status Wijziging",
+      "before_publish": "Voor publicatie",
       "on_publish": "Bij Publiceren",
       "on_unpublish": "Bij Depubliceren",
       "on_job_success": "Job Succes",
@@ -363,7 +365,8 @@
       "ontology_concept": "Concept",
       "ontology_collection": "Collectie",
       "concept_changeset": "Concept-wijzigingsset",
-      "metric_view": "Metric View"
+      "metric_view": "Metric View",
+      "metadata_generation_run": "Generatierun"
     },
     "stepTypes": {
       "validation": "Validatie",

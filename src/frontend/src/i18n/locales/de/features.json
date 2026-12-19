@@ -76,16 +76,8 @@
     "description": "Erweiterte Sicherheit wie Differenzialprivacy aktivieren."
   },
   "access-policies": {
-    "name": "__TODO__ Access Policies",
-    "description": "__TODO__ Define who may do what on which data as W3C ODRL policies, audiences and asset collections."
-  },
-  "entitlements": {
-    "name": "Berechtigungen",
-    "description": "Zugriffsrechte über Personas und Gruppen verwalten."
-  },
-  "entitlements-sync": {
-    "name": "Berechtigungsabgleich",
-    "description": "Berechtigungen mit externen Systemen synchronisieren."
+    "name": "Zugriffsrichtlinien",
+    "description": "Definieren Sie, wer was mit welchen Daten tun darf, als W3C-ODRL-Richtlinien, Zielgruppen und Asset-Sammlungen."
   },
   "search": {
     "name": "Suche",
@@ -102,5 +94,9 @@
   "about": {
     "name": "Info",
     "description": "Informationen über die Anwendung und ihre Funktionen."
+  },
+  "metadata-generation": {
+    "name": "Metadatengenerierung",
+    "description": "Unity-Catalog-Beschreibungen mit dbxmetagen erzeugen, prüfen und anwenden."
   }
 }

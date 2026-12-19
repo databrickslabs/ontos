@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, ShieldCheck, ShieldAlert, ShieldQuestion, ShieldX } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, ShieldQuestion, ShieldX } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -11,7 +12,8 @@ import { Switch } from '@/components/ui/switch';
 import { useApi } from '@/hooks/use-api';
 import { useOdrlProfile } from '@/hooks/use-access-policies';
 import type { AccessDecision } from '@/types/access-policy';
-import { DUTY_ACTIONS } from './odrl-helpers';
+import { DUTY_ACTIONS, PERMISSION_DUTY_ACTIONS } from './odrl-helpers';
+import { actionLabel, errorText } from '@/lib/access-policy-text';
 
 interface Props {
   /** When set, evaluate only this policy (what-if, any status) instead of all active policies. */
@@ -70,7 +72,7 @@ export default function CheckAccessPanel({ policyId, defaultAsset }: Props) {
     });
     setLoading(false);
     if (res.error || !res.data) {
-      setError(res.error || t('access-policies:check.failed'));
+      setError(errorText(t, res, t('access-policies:check.failed')));
       setDecision(null);
       return;
     }
@@ -107,7 +109,7 @@ export default function CheckAccessPanel({ policyId, defaultAsset }: Props) {
               <SelectContent>
                 {dataActions.map((a) => (
                   <SelectItem key={a.key} value={a.key}>
-                    {a.label}
+                    {actionLabel(t, a.key, a.label)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -133,7 +135,7 @@ export default function CheckAccessPanel({ policyId, defaultAsset }: Props) {
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <span className="text-sm text-muted-foreground">{t('access-policies:check.fulfilledDuties')}</span>
-          {DUTY_ACTIONS.slice(0, 3).map((d) => (
+          {PERMISSION_DUTY_ACTIONS.map((d) => (
             <label key={d} className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -141,7 +143,7 @@ export default function CheckAccessPanel({ policyId, defaultAsset }: Props) {
                 checked={duties.includes(d)}
                 onChange={(e) => setDuties(e.target.checked ? [...duties, d] : duties.filter((x) => x !== d))}
               />
-              {profile?.actions.find((a) => a.key === d)?.label || d}
+              {actionLabel(t, d, profile?.actions.find((a) => a.key === d)?.label)}
             </label>
           ))}
           {policyId && (
@@ -151,7 +153,7 @@ export default function CheckAccessPanel({ policyId, defaultAsset }: Props) {
             </label>
           )}
           <Button onClick={run} disabled={loading || !principal.trim() || !asset.trim()} size="sm">
-            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {loading && <ActionSpinner className="mr-2" />}
             {t('access-policies:check.run')}
           </Button>
         </div>

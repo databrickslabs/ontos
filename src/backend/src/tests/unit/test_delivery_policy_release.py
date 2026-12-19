@@ -61,3 +61,66 @@ def test_manual_creates_notification_without_orm_entity():
 def test_file_models_import_and_register_release():
     from src.file_models import FileModelRegistry
     assert FileModelRegistry.get("AccessPolicyRelease") is not None
+
+
+def test_a_mask_is_not_dropped_after_a_failed_create_or_revoke():
+    """#1196 review: when the new policy fails to create, the old one must stay. Its principals keep the grant."""
+    from types import SimpleNamespace
+    from src.controller.delivery_service import DeliveryService
+
+    class Grants:
+        def __init__(self, fail): self.fail = fail; self.calls = []
+        def _res(self, name, entry): self.calls.append(name); return {"success": name not in self.fail}
+        def apply_abac_policy(self, e, dry_run=False): return self._res("abac_create", e)
+        def drop_abac_policy(self, e, dry_run=False): return self._res("drop_abac_policy", e)
+        def apply_revoke(self, e, dry_run=False): return self._res("apply_revoke", e)
+        def apply_grant(self, e, dry_run=False): return self._res("apply_grant", e)
+
+    svc = DeliveryService(settings=SimpleNamespace(DELIVERY_DIRECT_DRY_RUN=False), git_service=None, grant_manager=None)
+    data = {"abac_create": [{"name": "new mask"}], "abac_drop": [{"name": "old mask"}]}
+    g = Grants(fail={"abac_create"})
+    svc._grant_manager = g
+    out = svc._apply_release(data, dry_run=False)
+    assert "drop_abac_policy" not in g.calls
+    assert [i["op"] for i in out["items"]] == ["abac_create", "abac_drop"] and out["items"][1]["success"] is False
+
+
+class AbacGrants(Grants):
+    def __init__(self, failing=()):
+        super().__init__()
+        self.failing = set(failing)
+
+    def apply_abac_policy(self, spec, dry_run=False):
+        self.calls.append(("abac_create", spec))
+        return {"success": "abac_create" not in self.failing}
+
+    def apply_revoke(self, data, dry_run=False):
+        self.calls.append(("revoke", data))
+        return {"success": "revoke" not in self.failing}
+
+    def drop_abac_policy(self, ref, dry_run=False):
+        self.calls.append(("abac_drop", ref))
+        return {"success": True}
+
+
+def test_abac_drop_is_withheld_when_a_create_or_revoke_failed():
+    drop = {"name": "old", "on_securable_fullname": "m.s.t"}
+    for failing_op, data in (
+        ("abac_create", {"abac_create": [{"name": "new", "on_securable_fullname": "m.s.t"}]}),
+        ("revoke", {"revoke": [{"principal": "b", "securable_type": "table", "securable_name": "m.s.t",
+                                "privileges": ["SELECT"]}]}),
+    ):
+        grants = AbacGrants(failing=[failing_op])
+        data = {**data, "abac_drop": [drop]}
+        res = _svc(grant_manager=grants).deliver(_payload(data), [DeliveryMode.DIRECT]).results[0]
+        dropped = [c for c in grants.calls if c[0] == "abac_drop"]
+        assert dropped == [], failing_op
+        assert res.details["items"][-1]["op"] == "abac_drop" and res.details["items"][-1]["success"] is False
+
+
+def test_abac_drop_runs_when_the_release_succeeded():
+    grants = AbacGrants()
+    data = {"abac_create": [{"name": "new", "on_securable_fullname": "m.s.t"}],
+            "abac_drop": [{"name": "old", "on_securable_fullname": "m.s.t"}]}
+    res = _svc(grant_manager=grants).deliver(_payload(data), [DeliveryMode.DIRECT]).results[0]
+    assert [c[0] for c in grants.calls] == ["abac_create", "abac_drop"] and res.success is True

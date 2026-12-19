@@ -23,11 +23,19 @@ ROLES = ('Data Steward', 'Data Governance Officer', 'Security Officer')
 
 # Keys this test doesn't compare with the snapshots: access-policies is the grant, the others
 # are owned by other 1.2 PRs (ODRL retires entitlements*, #1537 raises compliance, #1975 the
-# concept features, ARF adds authority-resolution), so the test holds whichever of them is merged.
+# concept features, ARF adds authority-resolution, #731 adds compliance-template-values), so
+# the test holds whichever of them is merged.
 _NOT_COMPARED = {
     'access-policies', 'entitlements', 'entitlements-sync', 'authority-resolution',
-    'semantic-models', 'term-mapping', 'compliance',
+    'semantic-models', 'term-mapping', 'compliance', 'compliance-template-values',
 }
+# Per role: ab5_officer_projects_read gives the Security Officer projects and data-domains.
+_NOT_COMPARED_FOR_ROLE = {'Security Officer': {'projects', 'data-domains'}}
+
+# Features added after this migration: no row it reads was seeded with them, so the rows
+# modelled here leave them out (#731's compliance-template-values allows no NONE, so the
+# seeder would store it at Read-only, which the migration's snapshot doesn't know).
+_ADDED_AFTER = {'compliance-template-values'}
 
 
 def _migration():
@@ -63,8 +71,9 @@ def test_the_grant_is_the_seeded_level_in_code_and_yaml(role):
 def test_the_snapshots_are_todays_seed_without_access_policies(role):
     # Today's seed is development's plus access-policies (and other 1.2 PRs' keys)
     mig = _migration()
-    assert _without(_code_fp(role)) == _without(mig._SEED_CODE[role])
-    assert _without(_yaml_fp(role)) == _without(mig._SEED_YAML[role])
+    keys = _NOT_COMPARED | _NOT_COMPARED_FOR_ROLE.get(role, set())
+    assert _without(_code_fp(role), keys) == _without(mig._SEED_CODE[role], keys)
+    assert _without(_yaml_fp(role), keys) == _without(mig._SEED_YAML[role], keys)
     assert 'access-policies' not in mig._SEED_CODE[role] and 'access-policies' not in mig._SEED_YAML[role]
 
 
@@ -75,6 +84,8 @@ def _as_the_seeder_wrote(desired):
     the desired level when it's allowed, else NONE, else the lowest allowed level."""
     row = {}
     for feature, config in get_feature_config().items():
+        if feature in _ADDED_AFTER:
+            continue
         allowed = config.get('allowed_levels', [])
         level = FeatureAccessLevel(desired.get(feature, FeatureAccessLevel.NONE.value))
         if level not in allowed:

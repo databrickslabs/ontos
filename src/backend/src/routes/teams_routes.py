@@ -455,7 +455,7 @@ def _would_lose_team_write_access(
     # Team roles add to the caller's other roles (#1245), so a change only locks the
     # caller out when no remaining source grants teams Read/Write.
     permissions_after = auth_manager.get_user_effective_permissions(
-        groups, roles_after, user_email=current_user.email
+        groups, roles_after, user_email=current_user.email, user_username=current_user.username,
     )
     return not auth_manager.has_permission(
         permissions_after, TEAMS_FEATURE_ID, FeatureAccessLevel.READ_WRITE
@@ -528,6 +528,7 @@ def _ensure_override_within_caller_permissions(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authorization service not configured.")
     caller = effective_permissions_for_request(
         request, current_user.email, current_user.groups or [], auth_manager,
+        user_username=current_user.username,
     )
     teams_admin = ACCESS_LEVEL_ORDER[caller.get(TEAMS_FEATURE_ID, FeatureAccessLevel.NONE)] >= (
         ACCESS_LEVEL_ORDER[FeatureAccessLevel.ADMIN]

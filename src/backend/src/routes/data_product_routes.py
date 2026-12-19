@@ -52,6 +52,7 @@ from src.models.notifications import NotificationType
 from src.models.import_results import BatchImportResult
 from src.common.upload_limits import read_uploads_capped
 from src.common.dependencies import NotificationsManagerDep, CurrentUserDep, DBSessionDep
+from src.controller.compliance_templates_manager import ComplianceIncompleteError, compliance_templates_manager
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -368,8 +369,13 @@ async def publish_product(
         logger.error("Validation error publishing product %s: %s", product_id, e)
         # 409: the lifecycle has no (or no single) publish move from this stage
         from src.common.api_errors import InvalidStatusTransitionError
+        from src.common.workflow_triggers import PublishBlockedError, PublishGateEvaluationError
         from src.controller.lifecycle_service import LifecycleActionUnresolvedError
-        refused_move = isinstance(e, (InvalidStatusTransitionError, LifecycleActionUnresolvedError))
+        # A before_publish gate that blocks (#996) is a refused move too
+        refused_move = isinstance(e, (
+            InvalidStatusTransitionError, LifecycleActionUnresolvedError,
+            PublishBlockedError, PublishGateEvaluationError,
+        ))
         error_status = 409 if refused_move or "Invalid transition" in str(e) else 400
         raise HTTPException(status_code=error_status, detail=str(e))
     except HTTPException:
@@ -632,6 +638,26 @@ async def handle_certify_product(
         raise HTTPException(status_code=500, detail="Failed to handle certification request")
 
 
+def _open_publication_requester(change_log_manager, db, product_id: str):
+    """Who made the product's publication request, unless it was decided since; or None.
+
+    The latest request is open until an approval (``publication_approved``) or a
+    denial (``publication_denied``) is logged after it.
+    """
+    requested = change_log_manager.get_changes_for_entity(
+        db, "data_product", product_id, limit=1, action="publication_requested",
+    )
+    if not requested:
+        return None
+    for closing in ("publication_denied", "publication_approved"):
+        decided = change_log_manager.get_changes_for_entity(
+            db, "data_product", product_id, limit=1, action=closing,
+        )
+        if decided and decided[0].timestamp >= requested[0].timestamp:
+            return None
+    return requested[0].username
+
+
 @router.post('/data-products/{product_id}/handle-publish')
 async def handle_publish_product(
     product_id: str,
@@ -684,12 +710,27 @@ async def handle_publish_product(
         if scope not in valid_scopes:
             raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
-        # Same checks and triggers as set-publication-scope.
+        # Same checks and triggers as set-publication-scope. The before_publish gates
+        # (#996) run for the requester, as if they published it themselves (as for a
+        # contract's publish request); the approver when no open request is recorded.
+        requester = _open_publication_requester(change_log_manager, db, product_id) or username
         try:
-            product_db = manager.set_publication_scope(product_id, scope, username, db=db)
+            product_db = manager.set_publication_scope(
+                product_id, scope, username, db=db, gate_user=requester,
+            )
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
 
+        # The request is decided: a later handle-publish without a new request runs
+        # the gates for its approver, not for this request's requester
+        change_log_manager.log_change_with_details(
+            db,
+            entity_type="data_product",
+            entity_id=product_id,
+            action="publication_approved",
+            username=username,
+            details={"scope": scope},
+        )
         audit_manager.log_action(
             db=db,
             username=username,
@@ -1621,6 +1662,7 @@ async def get_data_products(
             user_groups=user_groups,
             feature_id=DATA_PRODUCTS_FEATURE_ID,
             request=request,
+            user_username=current_user.username if current_user else None,
         )
 
         logger.info(f"User {current_user.email if current_user else 'unknown'} is_admin: {is_admin}")
@@ -2137,6 +2179,7 @@ async def update_data_product(
             if auth_manager and current_user:
                 eff = effective_permissions_for_request(
                     request, current_user.email, user_groups or [], auth_manager,
+                    user_username=current_user.username,
                 )
                 is_feature_admin = auth_manager.has_permission(
                     eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN
@@ -2176,6 +2219,18 @@ async def update_data_product(
 
         success = True
         response_status_code = 200
+
+        # Reconcile compliance template values: materialize defaults for fields without rows.
+        # Wrapped in try/except so reconcile failure never breaks the product update.
+        try:
+            compliance_templates_manager.reconcile_entity(
+                db,
+                entity_type="data_product",
+                entity_id=product_id,
+                user_email=current_user.email if current_user else None,
+            )
+        except Exception as e:
+            logger.warning(f"Compliance reconcile failed for product {product_id}: {e}")
 
         logger.info(f"Successfully updated data product with ID: {product_id}")
 
@@ -2840,6 +2895,10 @@ async def change_product_status(
         )
         return {"message": f"Status changed to {payload.new_status}", "product": updated_product}
         
+    except ComplianceIncompleteError as e:
+        # Re-activating a published product: refused like a publish (409, coded)
+        logger.info("Refused status change for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         logger.error(f"Error changing status for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -3006,6 +3065,10 @@ async def handle_status_change_response(
         )
         return result
         
+    except ComplianceIncompleteError as e:
+        # An approved re-activation of a published product: refused like a publish (409, coded)
+        logger.info("Refused status change decision for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except CodedValueError as e:
         # The app's own refusal (e.g. the requested replacement is gone): its
         # code, never the 404 of a missing product

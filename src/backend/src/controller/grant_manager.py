@@ -11,10 +11,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.catalog import (
-    Privilege,
-    PrivilegeAssignment,
-    SecurableType,
     PermissionsChange,
+    Privilege,
+    SecurableType,
 )
 
 from src.common.config import Settings, get_settings
@@ -444,6 +443,52 @@ class GrantManager:
                 "securable_name": securable_name,
             }
     
+    def apply_abac_policy(self, spec: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
+        """Create a UC ABAC row filter / column mask policy (Access Policy releases; ABAC beta)."""
+        if not self._ws:
+            return {"success": False, "error": "Workspace client not available"}
+        if dry_run:
+            return {"success": True, "dry_run": True, "message": f"Would create ABAC policy {spec['name']}"}
+        try:
+            self._ws.policies.create_policy(_abac_policy_info(spec))
+            return {"success": True, "message": f"Created ABAC policy {spec['name']}"}
+        except Exception as e:
+            # The name is a digest of the whole definition (function, principals, condition — uc_policy_adapter.build_abac),
+            # so a policy that already exists under it is this very definition.
+            if "already exists" in str(e).lower():
+                return {"success": True, "message": f"ABAC policy {spec['name']} already exists"}
+            logger.error("Failed to create ABAC policy %s: %s", spec.get("name"), e, exc_info=True)
+            return {"success": False, "error": str(e)}
+
+    def drop_abac_policy(self, ref: Dict[str, str], dry_run: bool = False) -> Dict[str, Any]:
+        if not self._ws:
+            return {"success": False, "error": "Workspace client not available"}
+        if dry_run:
+            return {"success": True, "dry_run": True, "message": f"Would drop ABAC policy {ref['name']}"}
+        try:
+            self._ws.policies.delete_policy(ref["on_securable_type"], ref["on_securable_fullname"], ref["name"])
+            return {"success": True, "message": f"Dropped ABAC policy {ref['name']}"}
+        except Exception as e:
+            msg = str(e).lower()
+            # Gone only when the error is about this policy: a missing catalog / schema / function (or one we can't
+            # see) isn't proof the restriction is gone, and it stays tracked (Isaac review).
+            if ("does not exist" in msg or "not found" in msg) and ref["name"].lower() in msg:
+                return {"success": True, "message": f"ABAC policy {ref['name']} already gone"}
+            logger.error("Failed to drop ABAC policy %s: %s", ref.get("name"), e, exc_info=True)
+            return {"success": False, "error": str(e)}
+
+    def get_abac_policies(self, securable_type: str, securable_name: str) -> Dict[str, Any]:
+        """Names of the ABAC policies defined on an object (drift check for ABAC ledger rows)."""
+        if not self._ws:
+            return self._failure("workspace_client_unavailable", "Workspace client not available")
+        try:
+            names = [p.name for p in self._ws.policies.list_policies(securable_type, securable_name)]
+            return {"success": True, "policies": names}
+        except Exception as e:
+            logger.error("Failed to list ABAC policies on %s %s: %s", securable_type, securable_name, e, exc_info=True)
+            return self._failure("policies_lookup_failed", "Failed to look up the ABAC policies",
+                                 securable_name=securable_name)
+
     def get_grants(
         self,
         securable_type: str,
@@ -501,6 +546,46 @@ class GrantManager:
                 "Failed to look up the current grants",
                 securable_name=securable_name,
             )
+
+
+def _abac_policy_info(spec: Dict[str, Any]) -> Any:
+    from databricks.sdk.service.catalog import (
+        ColumnMaskOptions,
+        FunctionArgument,
+        MatchColumn,
+        PolicyInfo,
+        PolicyType,
+        RowFilterOptions,
+    )
+
+    from src.common.uc_policy_adapter import row_filter_constant, sql_literal
+
+    # UC wants each constant as a SQL literal ('EU', 5, TRUE), the same one abac_create_sql writes;
+    # a bare EU is rejected ("Invalid constant literal", #1196 live check). The spec keeps the raw value.
+    using = [FunctionArgument(alias=u.get("alias"),
+                              constant=sql_literal(u["constant"]) if "constant" in u else None)
+             for u in spec.get("using") or []]
+    alias = spec.get("alias", "c")
+    kwargs: Dict[str, Any] = {}
+    if spec["kind"] == "column_mask":
+        policy_type = PolicyType.POLICY_TYPE_COLUMN_MASK
+        kwargs["column_mask"] = ColumnMaskOptions(function_name=spec["function_name"], on_column=alias,
+                                                  using=using or None)
+    else:
+        row_filter_constant(spec)  # no value → refused (ValueError), never a NULL filter
+        policy_type = PolicyType.POLICY_TYPE_ROW_FILTER
+        kwargs["row_filter"] = RowFilterOptions(function_name=spec["function_name"], using=using or None)
+    return PolicyInfo(
+        name=spec["name"], comment=spec.get("comment"), policy_type=policy_type,
+        on_securable_type=SecurableType(spec["on_securable_type"]),
+        on_securable_fullname=spec["on_securable_fullname"],
+        for_securable_type=SecurableType.TABLE,
+        to_principals=list(spec["to_principals"]),
+        match_columns=[MatchColumn(alias=alias, condition=spec["match_condition"])],
+        **kwargs,
+    )
+
+
 
 
 # Global grant manager instance

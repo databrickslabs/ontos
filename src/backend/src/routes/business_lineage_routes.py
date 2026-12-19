@@ -41,6 +41,7 @@ async def contracts_feature_admin(request: Request, current_user: CurrentUserDep
             user_groups=list(getattr(current_user, "groups", None) or []),
             feature_id="data-contracts",
             request=request,
+            user_username=getattr(current_user, "username", None),
         )
     except Exception:
         logger.exception("Feature-admin resolution failed for lineage access; treating as non-admin")
@@ -167,7 +168,7 @@ def get_impact_analysis(
     max_depth: int = Query(4, ge=1, le=10),
     manager: EntityRelationshipsManager = Depends(get_entity_relationships_manager),
 ):
-    """Get downstream impact graph from an entity (e.g. Policy or BusinessTerm).
+    """Get downstream impact graph from an entity (e.g. Policy or Concept).
 
     Traverses only downstream/outgoing relationships to find affected entities.
     """

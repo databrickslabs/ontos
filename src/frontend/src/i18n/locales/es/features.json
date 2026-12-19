@@ -76,16 +76,8 @@
     "description": "Habilita seguridad avanzada como privacidad diferencial."
   },
   "access-policies": {
-    "name": "__TODO__ Access Policies",
-    "description": "__TODO__ Define who may do what on which data as W3C ODRL policies, audiences and asset collections."
-  },
-  "entitlements": {
-    "name": "Derechos",
-    "description": "Gestiona privilegios de acceso mediante personas y grupos."
-  },
-  "entitlements-sync": {
-    "name": "Sincronización de derechos",
-    "description": "Sincroniza derechos con sistemas externos."
+    "name": "Políticas de acceso",
+    "description": "Define quién puede hacer qué con qué datos mediante políticas ODRL de W3C, audiencias y colecciones de activos."
   },
   "search": {
     "name": "Búsqueda",
@@ -102,5 +94,9 @@
   "about": {
     "name": "Acerca de",
     "description": "Información sobre la aplicación y sus características."
+  },
+  "metadata-generation": {
+    "name": "Generación de metadatos",
+    "description": "Genere, revise y aplique descripciones de Unity Catalog con dbxmetagen."
   }
 }

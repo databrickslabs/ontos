@@ -34,9 +34,7 @@ from src.routes import (
     data_contracts_routes,
     data_domains_routes,
     data_product_routes,
-    entitlements_routes,
     access_policies_routes,
-    entitlements_sync_routes,
     estate_manager_routes,
     industry_ontology_routes,
     jobs_routes,
@@ -83,9 +81,11 @@ from src.routes import (
     certification_levels_routes,
     data_product_types_routes,
     lifecycle_stage_groups_routes,
+    compliance_templates_routes,
     maturity_routes,
     directory_routes,
     term_mapping_routes,
+    metadata_generation_routes,
 )
 
 from src.common.database import (
@@ -438,8 +438,6 @@ openapi_tags = [
     
     # Security - Access control and security features
     {"name": "Security Features", "description": "Advanced security features"},
-    {"name": "Entitlements", "description": "Manage entitlements and personas"},
-    {"name": "Entitlements Sync", "description": "Sync entitlements from external sources"},
     {"name": "Access Grants", "description": "Manage time-limited access grants"},
     
     # System - Utilities, configuration, auxiliary services
@@ -575,6 +573,7 @@ suggestion_routes.register_routes(app)
 certification_levels_routes.register_routes(app)
 data_product_types_routes.register_routes(app)
 lifecycle_stage_groups_routes.register_routes(app)
+compliance_templates_routes.register_routes(app)
 maturity_routes.register_routes(app)
 data_asset_reviews_routes.register_routes(app)
 data_catalog_routes.register_routes(app)
@@ -587,9 +586,7 @@ catalog_commander_routes.register_routes(app)
 
 # Security - Access control and security features
 security_features_routes.register_routes(app)
-entitlements_routes.register_routes(app)
 access_policies_routes.register_routes(app)
-entitlements_sync_routes.register_routes(app)
 access_grants_routes.register_routes(app)
 
 # System - Utilities, configuration, auxiliary services
@@ -616,6 +613,7 @@ connection_routes.register_routes(app)
 schema_import_routes.register_routes(app)
 domain_sync_routes.register_routes(app)
 term_mapping_routes.register_routes(app)
+metadata_generation_routes.register_routes(app)
 
 # Define other specific API routes BEFORE the catch-all
 @app.get("/api/time")

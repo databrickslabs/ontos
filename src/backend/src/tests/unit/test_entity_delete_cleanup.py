@@ -138,7 +138,7 @@ class TestHelper:
         assert removed == {
             "rich_texts": 1, "links": 1, "documents": 1, "attachments": 1, "cost_items": 1, "tags": 1,
             "comments": 1, "subscriptions": 1, "quality_items": 1, "maturity_snapshots": 1, "semantic_links": 1,
-            "wizard_sessions": 0, "term_mappings": 0, "relationships": 0,
+            "compliance_values": 0, "wizard_sessions": 0, "term_mappings": 0, "relationships": 0,
             "access_grants_ended": 0, "access_requests_cancelled": 0,
         }
         _assert_cleaned(db_session, "data_product", "p1", shared_note, no_file_deletes)
@@ -684,3 +684,111 @@ class TestIssue1483Decisions:
         db_session.commit()
         assert revoked == []
         assert db_session.query(AccessGrantDb).one().status == "active"
+
+
+# --- Compliance template values (#731) -------------------------------------------------
+# No foreign key to the entity: left behind, a deleted entity's values keep the field and
+# template locked (409). They are stored under the template's entity type, which for some
+# kinds isn't the delete's name for them.
+
+def _compliance_value(db, template_type: str, entity_id: str, *, field=None, value="gold"):
+    from src.db_models.compliance_templates import (
+        ComplianceTemplateDb, ComplianceTemplateFieldDb, ComplianceTemplateValueDb,
+    )
+    if field is None:
+        template = ComplianceTemplateDb(name=f"T {uuid.uuid4().hex[:6]}", entity_type=template_type)
+        db.add(template)
+        db.flush()
+        field = ComplianceTemplateFieldDb(template_id=template.id, key="tier", label="Tier", reference_id="tier",
+                                          value_type="string")
+        db.add(field)
+        db.flush()
+    db.add(ComplianceTemplateValueDb(field_id=field.id, entity_type=template_type, entity_id=entity_id,
+                                     value=value))
+    db.commit()
+    return field
+
+
+def _compliance_values(db, entity_id: str) -> list:
+    from src.db_models.compliance_templates import ComplianceTemplateValueDb
+    return [(v.entity_type, v.value) for v in db.query(ComplianceTemplateValueDb).filter(
+        ComplianceTemplateValueDb.entity_id == entity_id).all()]
+
+
+class TestComplianceValues:
+    def test_a_product_delete_takes_its_values_and_unlocks_the_field(self, db_session, no_file_deletes):
+        from src.controller.compliance_templates_manager import ComplianceTemplatesManager
+        from src.db_models.compliance_templates import ComplianceTemplateValueDb
+        pid, other = str(uuid.uuid4()), str(uuid.uuid4())
+        db_session.add(DataProductDb(id=pid, status="draft", name="P"))
+        db_session.commit()
+        field = _compliance_value(db_session, "data_product", pid)
+        _compliance_value(db_session, "data_product", other, field=field, value="silver")  # another product's
+        _compliance_value(db_session, "data_contract", pid)  # another kind with the same id stays
+
+        assert DataProductsManager(db=db_session).delete_product(pid, user="u") is True
+
+        assert _compliance_values(db_session, pid) == [("data_contract", "gold")]
+        assert _compliance_values(db_session, other) == [("data_product", "silver")]
+        db_session.query(ComplianceTemplateValueDb).filter(ComplianceTemplateValueDb.entity_id == other).delete()
+        ComplianceTemplatesManager().delete_field(db_session, field_id=field.id)  # no 409 any more
+
+    def test_a_contract_delete_takes_its_values(self, db_session, no_file_deletes):
+        cid = str(uuid.uuid4())
+        db_session.add(DataContractDb(id=cid, name="C", version="1.0.0", status="draft", created_by="u"))
+        db_session.commit()
+        _compliance_value(db_session, "data_contract", cid)
+
+        DataContractsManager(data_dir=Path("/tmp")).delete_contract_from_db(db_session, cid, current_user="u")
+        db_session.commit()
+
+        assert _compliance_values(db_session, cid) == []
+
+    def test_a_domain_delete_takes_the_values_stored_under_domain(self, db_session, no_file_deletes):
+        domain = data_domain_repo.create(db=db_session, obj_in=DataDomainCreate(name="Compliance domain"))
+        db_session.commit()
+        did = str(domain.id)
+        _compliance_value(db_session, "domain", did)
+
+        DataDomainManager(repository=data_domain_repo).delete_domain(db_session, domain.id, "u")
+        db_session.commit()
+
+        assert _compliance_values(db_session, did) == []
+
+    @pytest.mark.parametrize("template_type", ["table", "view", "metric_view"])
+    def test_an_asset_delete_takes_the_values_stored_under_its_asset_type(self, db_session, no_file_deletes,
+                                                                         template_type):
+        from src.controller.entity_data_cleanup import remove_entity_rows
+        aid = str(uuid.uuid4())
+        _compliance_value(db_session, template_type, aid)
+        _compliance_value(db_session, "data_product", aid)  # a product with the same id keeps its own
+
+        removed, _ = remove_entity_rows(db_session, entity_type="asset", entity_id=aid)
+        db_session.commit()
+
+        assert removed["compliance_values"] == 1
+        assert _compliance_values(db_session, aid) == [("data_product", "gold")]
+
+    def test_a_concept_delete_takes_the_values_stored_under_ontology_concept(self, db_session, no_file_deletes):
+        iri = "http://example.com/c#gone"
+        _compliance_value(db_session, "ontology_concept", iri)
+
+        assert remove_entity_data(db_session, entity_type="concept", entity_id=iri)["compliance_values"] == 1
+        db_session.commit()
+
+        assert _compliance_values(db_session, iri) == []
+
+    def test_a_move_rekeys_the_values_and_keeps_the_targets_own(self, db_session):
+        from src.controller.entity_data_cleanup import move_entity_data
+        old, new = "http://example.com/c#old", "http://example.com/c#new"
+        tier = _compliance_value(db_session, "ontology_concept", old, value="from-old")
+        _compliance_value(db_session, "ontology_concept", new, field=tier, value="target's")  # same field
+        _compliance_value(db_session, "ontology_concept", old, value="moved")  # another field
+
+        moved = move_entity_data(db_session, entity_type="concept", from_id=old, to_id=new)
+        db_session.commit()
+
+        assert moved["compliance_values"] == 1
+        assert _compliance_values(db_session, old) == []
+        assert sorted(_compliance_values(db_session, new)) == [("ontology_concept", "moved"),
+                                                               ("ontology_concept", "target's")]

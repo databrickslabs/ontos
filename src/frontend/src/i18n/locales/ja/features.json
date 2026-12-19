@@ -76,16 +76,8 @@
     "description": "差分プライバシーなどの高度なセキュリティを有効化します。"
   },
   "access-policies": {
-    "name": "__TODO__ Access Policies",
-    "description": "__TODO__ Define who may do what on which data as W3C ODRL policies, audiences and asset collections."
-  },
-  "entitlements": {
-    "name": "エンタイトルメント",
-    "description": "ペルソナとグループを通じてアクセス権限を管理します。"
-  },
-  "entitlements-sync": {
-    "name": "エンタイトルメント同期",
-    "description": "エンタイトルメントを外部システムと同期します。"
+    "name": "アクセスポリシー",
+    "description": "誰がどのデータに対して何をできるかを、W3C ODRL ポリシー、オーディエンス、アセットコレクションとして定義します。"
   },
   "search": {
     "name": "検索",
@@ -102,5 +94,9 @@
   "about": {
     "name": "概要",
     "description": "アプリケーションと機能に関する情報。"
+  },
+  "metadata-generation": {
+    "name": "メタデータ生成",
+    "description": "dbxmetagen で Unity Catalog の説明を生成、レビュー、適用します。"
   }
 }

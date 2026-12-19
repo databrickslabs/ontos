@@ -6,6 +6,15 @@ from sqlalchemy.orm import relationship
 from src.common.database import Base
 
 
+def member_identifier_key(column):
+    """The key team member entries are looked up by: the identifier, trimmed and lower-cased.
+
+    ``ix_team_members_lower_identifier`` indexes this expression, so a query filtering on
+    it uses the index.
+    """
+    return func.lower(func.trim(column))
+
+
 class TeamDb(Base):
     """Team: name, title, description; used for ownership and membership (TeamsManager, role resolution).
 
@@ -64,8 +73,8 @@ class TeamMemberDb(Base):
     app_role = relationship("AppRoleDb", lazy="joined")
 
     __table_args__ = (
-        # Role-override lookup by identifier (lower-cased, case-insensitive)
-        Index('ix_team_members_lower_identifier', func.lower(member_identifier)),
+        # Role-override lookup by identifier (case-insensitive, surrounding whitespace ignored)
+        Index('ix_team_members_lower_identifier', member_identifier_key(member_identifier)),
     )
 
     @property

@@ -245,6 +245,41 @@ def test_a_padded_user_identifier_or_group_still_finds_the_entry(db_session, rol
     assert sorted(m.app_role_override_id for m in members) == sorted([roles.admin.id, roles.steward.id])
 
 
+def test_a_stored_padded_twin_entry_still_grants_its_role(db_session, roles):
+    # ap1 leaves a padded identifier as is when its trimmed form is already another entry
+    # of the team. Both entries' roles applied before the lookup became a query, and must
+    # still apply after it (#1876 review).
+    from src.common.features import FeatureAccessLevel
+    from src.common.team_role_override import team_role_overrides
+    from src.controller.authorization_manager import AuthorizationManager
+    from src.models.settings import AppRole
+
+    team = _team(db_session, "twins")
+    _member(db_session, team, "alice@example.com", "user", roles.steward)
+    _member(db_session, team, " alice@example.com", "user", roles.admin)
+    _member(db_session, team, " data-stewards ", "group", roles.admin)
+    db_session.commit()
+
+    members = TeamsManager().get_role_override_members_for_user(db_session, "Alice@Example.com", ["data-stewards"])
+    role_ids = team_role_overrides(members, "Alice@Example.com", ["data-stewards"])
+
+    assert sorted(role_ids) == sorted([roles.steward.id, roles.admin.id])
+
+    steward = AppRole(id=roles.steward.id, name="Data Steward", description="", assigned_groups=[],
+                      feature_permissions={"data-products": FeatureAccessLevel.READ_WRITE},
+                      home_sections=[], approval_privileges={})
+    admin = AppRole(id=roles.admin.id, name="Admin", description="", assigned_groups=[],
+                    feature_permissions={"data-contracts": FeatureAccessLevel.ADMIN},
+                    home_sections=[], approval_privileges={})
+    settings = MagicMock()
+    settings.list_app_roles.return_value = [steward, admin]
+    permissions = AuthorizationManager(settings_manager=settings).get_user_effective_permissions(
+        ["data-stewards"], team_role_ids=role_ids, user_email="alice@example.com",
+    )
+    assert permissions["data-products"] == FeatureAccessLevel.READ_WRITE
+    assert permissions["data-contracts"] == FeatureAccessLevel.ADMIN
+
+
 class TestCommentAudienceWithoutAuthorizationManager:
     """Comments aimed at a team role still reach its members when the manager is missing or fails."""
 

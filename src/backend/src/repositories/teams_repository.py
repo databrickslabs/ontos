@@ -1,5 +1,5 @@
 from src.common.repository import CRUDBase
-from src.db_models.teams import TeamDb, TeamMemberDb
+from src.db_models.teams import TeamDb, TeamMemberDb, member_identifier_key
 from src.models.teams import TeamCreate, TeamUpdate, TeamMemberCreate, TeamMemberUpdate
 from src.common.logging import get_logger
 from src.repositories.entity_domain_association_repository import entity_domain_repo
@@ -213,8 +213,12 @@ class TeamMemberRepository(CRUDBase[TeamMemberDb, TeamMemberCreate, TeamMemberUp
         """Member entries with a role override that could apply to the user (#1453).
 
         Only the entries whose identifier is the user's or one of their groups', matched
-        case-insensitively through ``lower(member_identifier)``. Whole teams aren't loaded.
-        Which of them apply, by member type, is decided by ``team_role_overrides``.
+        case-insensitively and ignoring surrounding whitespace, through
+        ``member_identifier_key`` (indexed). Whole teams aren't loaded. Which of them
+        apply, by member type, is decided by ``team_role_overrides``. Ignoring the
+        whitespace keeps a padded legacy entry that ap1 couldn't trim (its trimmed form
+        is another entry of the team) granting its role, as it did when whole teams
+        were read and trimmed.
         """
         candidates = sorted({str(v).strip().lower() for v in [user_identifier or "", *(user_groups or [])] if v and str(v).strip()})
         if not candidates:
@@ -224,7 +228,7 @@ class TeamMemberRepository(CRUDBase[TeamMemberDb, TeamMemberCreate, TeamMemberUp
                 db.query(self.model)
                 .filter(
                     self.model.app_role_override_id.isnot(None),
-                    func.lower(self.model.member_identifier).in_(candidates),
+                    member_identifier_key(self.model.member_identifier).in_(candidates),
                 )
                 .order_by(self.model.member_identifier)
                 .all()

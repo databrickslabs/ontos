@@ -699,3 +699,80 @@ def test_an_underscore_in_the_selection_is_not_a_wildcard(db_session, manager, d
     result = _submit_without_reviewer(db_session, manager, run, EVERYONE)
 
     assert result.reviewer_email == "sam.steward@example.com"
+
+
+@pytest.fixture
+def own_session_factory(monkeypatch):
+    """What ``ingest_run_by_id`` opens: a session on a database of its own.
+
+    Only what it commits outlives the session, so an uncommitted row is gone
+    when a fresh session looks, unlike in the test's shared transaction.
+    """
+    from sqlalchemy.orm import sessionmaker
+
+    from src.common.database import Base
+    from src.tests.fixture_support import make_sqlite_test_engine
+
+    engine = make_sqlite_test_engine()
+    Base.metadata.create_all(bind=engine)
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    monkeypatch.setattr("src.common.database.get_session_factory", lambda: factory)
+    yield factory
+    engine.dispose()
+
+
+def _ingest_in_background(factory, notifications):
+    """Auto-submit a fresh run through ``ingest_run_by_id``; its id."""
+    with factory() as setup:
+        run = _run(setup, status="running", options={"auto_submit": True, "reviewer_email": REVIEWER})
+        setup.commit()
+        run_id = run.id
+        manager = MetadataGenerationManager(
+            settings=SimpleNamespace(
+                LLM_ENDPOINT=None, DATABRICKS_CATALOG="app", DATABRICKS_SCHEMA="app",
+                DATABRICKS_WAREHOUSE_ID="wh", DATABRICKS_VOLUME=None,
+            ),
+            jobs_manager=MagicMock(),
+            ingest_executor=SyncExecutor(),
+            reviews_manager=DataAssetReviewManager(db=setup, ws_client=None, notifications_manager=notifications),
+            notifications_manager=notifications,
+        )
+    manager._fetch_results = lambda run_id, on_page=None: [_row("id"), _row("amount")]
+    manager.ingest_run_by_id(run_id)
+    return run_id
+
+
+def _review_id(session, run_id):
+    review_ids = {s.review_request_id for s in session.query(DescriptionSuggestionDb).filter_by(run_id=run_id)}
+    assert len(review_ids) == 1 and None not in review_ids
+    return review_ids.pop()
+
+
+def test_background_auto_submit_notifies_the_reviewer(own_session_factory, trigger_registry):
+    """The background ingest closes its session without a commit of its own:
+    the reviewer's notification must have been committed by then (#1223 review)."""
+    from src.controller.notifications_manager import NotificationsManager
+    from src.db_models.notifications import NotificationDb
+
+    settings_manager = MagicMock()
+    settings_manager.list_app_roles.return_value = []
+    run_id = _ingest_in_background(own_session_factory, NotificationsManager(settings_manager=settings_manager))
+
+    with own_session_factory() as check:
+        review_id = _review_id(check, run_id)
+        notified = check.query(NotificationDb).filter_by(recipient=REVIEWER).all()
+        assert [n.link for n in notified] == [f"/data-asset-reviews/{review_id}"]
+
+
+def test_failed_reviewer_notification_keeps_the_review(own_session_factory, trigger_registry):
+    from src.db_models.notifications import NotificationDb
+
+    notifications = MagicMock()
+    notifications.create_notification.side_effect = RuntimeError("boom")
+    run_id = _ingest_in_background(own_session_factory, notifications)
+
+    notifications.create_notification.assert_called_once()  # the failing path ran
+    with own_session_factory() as check:
+        assert check.get(DataAssetReviewRequestDb, _review_id(check, run_id)).reviewer_email == REVIEWER
+        assert check.get(MetadataGenerationRunDb, run_id).status == "completed"
+        assert check.query(NotificationDb).count() == 0

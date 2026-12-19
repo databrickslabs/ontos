@@ -111,6 +111,7 @@ import SettingsSemanticModelsView from './views/settings-semantic-models';
 import SettingsDataProductTypesView from './views/settings-data-product-types';
 import SettingsCertificationLevelsView from './views/settings-certification-levels';
 import SettingsMaturityLevelsView from './views/settings-maturity-levels';
+import SettingsComplianceTemplatesView from './views/settings-compliance-templates';
 import SettingsLifecycleStageGroupsView from './views/settings-lifecycle-stage-groups';
 
 export default function App() {
@@ -287,6 +288,7 @@ export default function App() {
                 <Route path="data-product-types" element={<SettingsDataProductTypesView />} />
                 <Route path="certification-levels" element={<SettingsCertificationLevelsView />} />
                 <Route path="maturity-levels" element={<SettingsMaturityLevelsView />} />
+                <Route path="compliance-templates" element={<SettingsComplianceTemplatesView />} />
                 <Route
                   path="lifecycle-stage-groups"
                   element={<SettingsLifecycleStageGroupsView />}

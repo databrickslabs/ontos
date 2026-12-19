@@ -13,7 +13,9 @@ What each table gets on delete:
 - removed: notes, links, documents (their files after the commit), attachments,
   cost items, tag assignments (#1431); comments, ratings and the timeline (rating
   and timeline entries are comment rows), entity subscriptions, quality items,
-  maturity snapshots and semantic links (#1483). A contract's schema and property
+  maturity snapshots and semantic links (#1483); compliance template values
+  (#731), under the compliance entity type too where it names the kind
+  differently (``_ALSO_KEYED_AS``). A contract's schema and property
   links (``data_contract_schema`` / ``data_contract_property``, keyed
   ``{contractId}#...``) go with it. Semantic links also leave the knowledge
   graph: their ``rdf_triples`` rows in the transaction, the in-memory graph once
@@ -53,6 +55,7 @@ from src.common.logging import get_logger
 from src.controller.metadata_manager import MetadataManager
 from src.db_models.agreement_wizard_sessions import AgreementWizardSessionDb
 from src.db_models.comments import CommentDb
+from src.db_models.compliance_templates import ComplianceTemplateValueDb
 from src.db_models.costs import CostItemDb
 from src.db_models.entity_relationships import EntityRelationshipDb
 from src.db_models.entity_subscriptions import EntitySubscriptionDb
@@ -83,9 +86,28 @@ _TABLES = (
     ("subscriptions", EntitySubscriptionDb),
     ("quality_items", QualityItemDb),
     ("maturity_snapshots", MaturitySnapshotDb),
+    # No foreign key to the entity: left behind, they would lock their field and template (409) for good.
+    ("compliance_values", ComplianceTemplateValueDb),
 )
 # Tables unique per (entity, column): a move drops the source's row when the target has one.
-_UNIQUE_PER_ENTITY = {"subscriptions": "subscriber_email", "tags": "tag_id"}
+_UNIQUE_PER_ENTITY = {"subscriptions": "subscriber_email", "tags": "tag_id", "compliance_values": "field_id"}
+# Compliance templates are bound to a workflow entity type (``EntityType``), which names some kinds
+# differently from their delete: a domain's values sit under ``domain``, a concept's under
+# ``ontology_concept``, a table's or view's (an asset's, #1512) under its asset type.
+_ALSO_KEYED_AS = {
+    "compliance_values": {
+        "data_domain": ("domain",),
+        "concept": ("ontology_concept",),
+        "collection": ("ontology_collection",),
+        "asset": ("catalog", "schema", "table", "view", "metric_view"),
+    },
+}
+
+
+def _type_filter(key: str, model, entity_type: str):
+    """The rows of ``entity_type`` in table ``key``, under the other names it has there too."""
+    types = (entity_type, *_ALSO_KEYED_AS.get(key, {}).get(entity_type, ()))
+    return model.entity_type == entity_type if len(types) == 1 else model.entity_type.in_(types)
 # Semantic links: also in the knowledge graph (see _remove_semantic_links).
 SEMANTIC_LINKS = "semantic_links"
 _LINK_CONTEXT = "urn:semantic-links"
@@ -156,7 +178,7 @@ def remove_entities_rows(
                 paths.append(storage_path)
         for key, model in _TABLES:
             removed[key] += db.query(model).filter(
-                model.entity_type == entity_type, model.entity_id.in_(chunk),
+                _type_filter(key, model, entity_type), model.entity_id.in_(chunk),
             ).delete(synchronize_session=False)
         links += _remove_semantic_links(db, entity_type, chunk)
         removed[WIZARD_SESSIONS] += db.query(AgreementWizardSessionDb).filter(
@@ -501,21 +523,23 @@ def move_entity_data(db: Session, *, entity_type: str, from_id: str, to_id: str)
     another collection) before its old id is deleted: its notes, links,
     documents (the files stay where they are), cost items and tags go with it
     instead of being deleted with the old id. Returns the rows moved per kind.
+    Compliance values keep their entity type (a concept's stay ``ontology_concept``).
     """
     moved = {}
     for key, model in _TABLES:
+        of_type = _type_filter(key, model, entity_type)
         unique = _UNIQUE_PER_ENTITY.get(key)
         if unique is not None:
-            # The target already has this row (same subscriber, same tag): the source's copy goes.
+            # The target already has this row (same subscriber, same tag, same compliance field): the
+            # source's copy goes.
             column = getattr(model, unique)
-            have = [v for (v,) in db.query(column).filter(
-                model.entity_type == entity_type, model.entity_id == str(to_id)).all()]
+            have = [v for (v,) in db.query(column).filter(of_type, model.entity_id == str(to_id)).all()]
             if have:
                 db.query(model).filter(
-                    model.entity_type == entity_type, model.entity_id == str(from_id), column.in_(have),
+                    of_type, model.entity_id == str(from_id), column.in_(have),
                 ).delete(synchronize_session=False)
         moved[key] = db.query(model).filter(
-            model.entity_type == entity_type, model.entity_id == str(from_id),
+            of_type, model.entity_id == str(from_id),
         ).update({model.entity_id: str(to_id)}, synchronize_session=False)
     moved[SEMANTIC_LINKS] = _move_semantic_links(db, entity_type, str(from_id), str(to_id))
     return moved

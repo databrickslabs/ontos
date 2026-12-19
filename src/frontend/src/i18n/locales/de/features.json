@@ -98,5 +98,9 @@
   "metadata-generation": {
     "name": "Metadatengenerierung",
     "description": "Unity-Catalog-Beschreibungen mit dbxmetagen erzeugen, prüfen und anwenden."
+  },
+  "maturity-scorecard": {
+    "name": "Reifegrad-Scorecard",
+    "description": "Abdeckung der Reifegradstufen nach Domäne, Katalog und Schema."
   }
 }

@@ -98,5 +98,9 @@
   "metadata-generation": {
     "name": "メタデータ生成",
     "description": "dbxmetagen で Unity Catalog の説明を生成、レビュー、適用します。"
+  },
+  "maturity-scorecard": {
+    "name": "成熟度スコアカード",
+    "description": "ドメイン、カタログ、スキーマ別の成熟度レベルのカバレッジ。"
   }
 }

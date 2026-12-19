@@ -253,6 +253,68 @@ class MaturityLevelRepository:
             found.extend((r.entity_id, r.gate_results_json) for r in rows)
         return found
 
+    @staticmethod
+    def _latest_ranked(db: Session, entity_type: str, *columns):
+        """The latest snapshot of each entity of ``entity_type`` as a subquery with
+        ``columns`` and ``rn`` (1 = latest: newest ``evaluated_at``, ties by highest id)."""
+        return (
+            db.query(
+                *columns,
+                func.row_number().over(
+                    partition_by=MaturitySnapshotDb.entity_id,
+                    order_by=(
+                        MaturitySnapshotDb.evaluated_at.desc(),
+                        MaturitySnapshotDb.id.desc(),
+                    ),
+                ).label("rn"),
+            )
+            .filter(MaturitySnapshotDb.entity_type == entity_type)
+            .subquery()
+        )
+
+    def latest_snapshot_levels(self, db: Session, *, entity_type: str) -> dict:
+        """``{entity_id: (achieved_level_order, achieved_level_name, total_levels)}`` of the
+        latest snapshot of every entity of ``entity_type``; no gate results are read."""
+        sub = self._latest_ranked(
+            db, entity_type,
+            MaturitySnapshotDb.entity_id.label("entity_id"),
+            MaturitySnapshotDb.achieved_level_order.label("achieved_level_order"),
+            MaturitySnapshotDb.achieved_level_name.label("achieved_level_name"),
+            MaturitySnapshotDb.total_levels.label("total_levels"),
+        )
+        rows = db.query(
+            sub.c.entity_id, sub.c.achieved_level_order, sub.c.achieved_level_name,
+            sub.c.total_levels,
+        ).filter(sub.c.rn == 1).all()
+        return {r.entity_id: (r.achieved_level_order, r.achieved_level_name, r.total_levels)
+                for r in rows}
+
+    def latest_gate_results(
+        self, db: Session, *, entity_type: str, below_level_order: Optional[int] = None,
+    ) -> dict:
+        """``{entity_id: (achieved_level_order, gate_results_json)}`` of the latest snapshot
+        of each entity that evaluated with levels (``total_levels > 0``).
+
+        ``below_level_order``: leaves out the entities whose latest snapshot reached that
+        level or a higher one (nothing left to fail), so their gate text isn't read.
+        """
+        sub = self._latest_ranked(
+            db, entity_type,
+            MaturitySnapshotDb.entity_id.label("entity_id"),
+            MaturitySnapshotDb.achieved_level_order.label("achieved_level_order"),
+            MaturitySnapshotDb.total_levels.label("total_levels"),
+            MaturitySnapshotDb.gate_results_json.label("gate_results_json"),
+        )
+        query = db.query(sub.c.entity_id, sub.c.achieved_level_order, sub.c.gate_results_json)
+        query = query.filter(sub.c.rn == 1, sub.c.total_levels > 0)
+        if below_level_order is not None:
+            query = query.filter(
+                (sub.c.achieved_level_order.is_(None))
+                | (sub.c.achieved_level_order < below_level_order)
+            )
+        return {r.entity_id: (r.achieved_level_order, r.gate_results_json)
+                for r in query.all()}
+
     def get_latest_snapshot(self, db: Session, *, entity_type: str,
                             entity_id: str) -> Optional[MaturitySnapshotDb]:
         return (

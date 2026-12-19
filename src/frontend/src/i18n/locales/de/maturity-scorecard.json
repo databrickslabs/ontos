@@ -1,0 +1,73 @@
+{
+  "title": "Reifegrad-Scorecard",
+  "description": "Wie viele Tabellen und Views welchen Reifegrad erreichen, basierend auf den zuletzt gespeicherten Bewertungen. Beim Öffnen dieser Seite wird nichts bewertet.",
+  "filters": {
+    "domain": "Domäne",
+    "allDomains": "Alle Domänen",
+    "catalog": "Katalog",
+    "schema": "Schema",
+    "assetType": "Asset-Typ",
+    "allTypes": "Tabellen und Views",
+    "types": {
+      "table": "Tabellen",
+      "view": "Views",
+      "metric_view": "Metric Views"
+    },
+    "apply": "Anwenden",
+    "reset": "Zurücksetzen",
+    "schemaNeedsCatalog": "Ein Schema braucht einen Katalog"
+  },
+  "groupBy": {
+    "label": "Gruppieren nach",
+    "domain": "Domäne",
+    "catalog": "Katalog",
+    "schema": "Schema"
+  },
+  "summary": {
+    "total": "Assets im Umfang",
+    "atOrAbove": "Auf Stufe {{level}} oder höher",
+    "atOrAboveFirst": "Auf der ersten Stufe oder höher",
+    "evaluated": "Bewertet",
+    "neverEvaluated": "Nie bewertet",
+    "belowFirst": "Unter der ersten Stufe",
+    "ofTotal": "von {{total}} Assets"
+  },
+  "distribution": {
+    "title": "Verteilung nach Stufe",
+    "neverEvaluated": "Nie bewertet",
+    "belowFirst": "Unter der ersten Stufe"
+  },
+  "neverHint": "Nie bewertete Assets werden getrennt gezählt. Starten Sie die Massenbewertung in den Einstellungen, um die Lücke zu schließen.",
+  "neverHintLink": "Einstellungen der Reifegradstufen öffnen",
+  "breakdown": {
+    "title": "Aufschlüsselung nach {{group}}",
+    "group": "Gruppe",
+    "total": "Assets",
+    "never": "Nie bewertet",
+    "below": "Unter der ersten Stufe",
+    "pct": "Erste Stufe oder höher",
+    "noDomain": "Keine Domäne",
+    "unknown": "Ort unbekannt",
+    "empty": "Keine Assets entsprechen den Filtern.",
+    "export": "CSV exportieren",
+    "showing": "{{shown}} von {{total}} Gruppen"
+  },
+  "gates": {
+    "title": "Häufigste fehlgeschlagene Gates",
+    "description": "Erforderliche Gates der nächsten Stufe, die bei den meisten Assets fehlschlagen. Wer das erste behebt, schaltet die meisten Tabellen frei.",
+    "gate": "Gate",
+    "level": "Stufe",
+    "failing": "Betroffene Assets",
+    "notEvaluated": "Nicht bewertet",
+    "empty": "Keine fehlgeschlagenen Gates in diesem Umfang."
+  },
+  "states": {
+    "loading": "Scorecard wird geladen...",
+    "error": "Die Scorecard konnte nicht geladen werden.",
+    "retry": "Erneut versuchen",
+    "noLevels": "Für Tabellen und Views sind noch keine Reifegradstufen definiert."
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "Einer der Filter ist ungültig."
+  }
+}

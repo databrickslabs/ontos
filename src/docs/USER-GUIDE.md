@@ -2348,6 +2348,31 @@ click **Evaluate assets**. The card polls the run while it goes and then shows i
 
 ---
 
+## Maturity Scorecard
+
+**Govern → Maturity scorecard** shows how many table, view and metric view assets reach each
+maturity level. It reads the latest stored evaluation of each asset; opening it evaluates
+nothing, so run the bulk evaluation above to fill or refresh the numbers.
+
+- **Coverage.** The assets in scope per level, those below the first level, and those never
+  evaluated, kept apart (an asset that was never evaluated is not "below the first level").
+  The percentage at or above the first level is taken over all assets in scope, so assets
+  never evaluated weigh against it.
+- **Breakdown.** The same numbers per domain, catalog or schema (an asset with several
+  domains counts in each domain and once in the total). Filter by domain, catalog, schema
+  and asset type, and use **Export CSV** to download the breakdown with the same filters.
+- **Top failing gates.** The required gates of each asset's next level that fail for the most
+  assets. A gate that could not be evaluated (for example, the Unity Catalog table could not
+  be read) is counted in its own column, never as failed or passed.
+- **Who sees what.** The scorecard counts only the assets the user may read: users with
+  Assets read/write access see all of them, others only the assets linked to data products
+  they can access. It needs no permission of its own.
+
+The API is `GET /api/maturity-scorecard/assets` (with `group_by`, `domain`, `catalog`,
+`schema`, `owner`, `asset_type`) and `GET /api/maturity-scorecard/assets/export?kind=breakdown`.
+
+---
+
 ## Process Workflows
 
 Process Workflows enable automated, configurable multi-step processes that trigger on entity lifecycle events. They replace hardcoded business logic with flexible, user-editable flows that can be customized per organization.

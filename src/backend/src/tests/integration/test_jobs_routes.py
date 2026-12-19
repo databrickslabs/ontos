@@ -114,10 +114,12 @@ class TestTagSyncConfigurationUpgrade:
         response = client.get(self.URL)
 
         assert put.status_code == 200
-        # The asset maturity default (#1316) the list lacks is added, disabled
+        # The asset maturity (#1316) and certification status (#1835) defaults the list
+        # lacks are added, disabled
         returned = response.json()["configuration"]["tag_sync_configs"]
         assert returned[:3] == configs
-        assert [(c["mapping"], c["enabled"]) for c in returned[3:]] == [("maturity", False)]
+        assert [(c["mapping"], c["enabled"]) for c in returned[3:]] == [
+            ("maturity", False), ("certification_status", False)]
 
 
 class TestWorkflowConfigurationSaveErrors:

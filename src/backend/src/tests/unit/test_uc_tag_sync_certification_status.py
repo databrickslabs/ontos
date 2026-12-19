@@ -1,0 +1,275 @@
+"""uc_tag_sync publishes certification and deprecation as system.certification_status
+(#1835): mapping, removal tracking, missing privilege, drift and dry run.
+
+UC is an in-memory tag store: the functions that read and write tags are patched.
+"""
+
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+import pytest
+import yaml
+
+_JOB_DIR = Path(__file__).resolve().parents[2] / "workflows" / "uc_tag_sync"
+KEY = "system.certification_status"
+TABLE = "main.sales.orders"
+CERT_CFG = {
+    "entity_type": "certification", "mapping": "certification_status", "enabled": True,
+    "tag_key_format": KEY, "tag_value_format": "{CERTIFICATION.STATUS}",
+}
+NAME_CFG = {
+    "entity_type": "data_product", "enabled": True,
+    "tag_key_format": "ontos_product_name", "tag_value_format": "{PRODUCT.NAME}",
+}
+
+
+@pytest.fixture(scope="module")
+def ts():
+    added = []
+    if "pyspark.sql" not in sys.modules:
+        try:
+            import pyspark.sql  # noqa: F401
+        except ImportError:
+            pyspark = types.ModuleType("pyspark")
+            pyspark_sql = types.ModuleType("pyspark.sql")
+            pyspark_sql.SparkSession = object
+            pyspark.sql = pyspark_sql
+            sys.modules["pyspark"] = pyspark
+            sys.modules["pyspark.sql"] = pyspark_sql
+            added = ["pyspark", "pyspark.sql"]
+    spec = importlib.util.spec_from_file_location("uc_tag_sync_cert_under_test",
+                                                  _JOB_DIR / "uc_tag_sync.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    yield module
+    for name in added:
+        sys.modules.pop(name, None)
+
+
+@pytest.fixture
+def uc(ts, monkeypatch):
+    """In-memory UC tags: (type, fqn) -> {key: value}; ``deny`` makes writes fail."""
+    store = {}
+    deny = {"on": False}
+
+    def existing(_spark, object_type, name, prefix):
+        return {k: v for k, v in store.get((object_type, name), {}).items()
+                if k.startswith(prefix)}
+
+    def assign(_spark, object_type, name, key, value):
+        if deny["on"]:
+            raise RuntimeError("PERMISSION_DENIED: User does not have ASSIGN on /secret/path")
+        store.setdefault((object_type, name), {})[key] = value
+
+    def unassign(_spark, object_type, name, key):
+        if deny["on"]:
+            raise RuntimeError("PERMISSION_DENIED: nope")
+        store.get((object_type, name), {}).pop(key, None)
+
+    monkeypatch.setattr(ts, "get_existing_prefixed_tags", existing)
+    monkeypatch.setattr(ts, "assign_tag", assign)
+    monkeypatch.setattr(ts, "unassign_tag", unassign)
+    monkeypatch.setattr(ts, "TAG_SQL_SLEEP", lambda _s: None)
+    store["deny"] = deny
+    return store
+
+
+def _dataset(ts, fqn=TABLE, **extra):
+    cat, sch, tbl = fqn.split(".")
+    base = dict(contract_id=None, contract_name=None, contract_version=None,
+                contract_status=None, product_id="p1", product_name="orders",
+                product_version="1", product_status="active", domain_id=None,
+                domain_name=None, semantic_links=[])
+    base.update(extra)
+    return ts.DatasetTagInfo(fqn=fqn, catalog=cat, schema=sch, table=tbl, **base)
+
+
+def _run(ts, datasets, previous, *, dry_run=False, sot=False, configs=None):
+    mapping = ts.CertificationMapping(source_of_truth=sot)
+    ts.apply_certification_status(datasets, mapping)
+    return ts.sync_tags(None, None, datasets, ts.DirectLinkInfos(),
+                        configs or [CERT_CFG, NAME_CFG], ts.TagOwnership.from_configs(
+                            configs or [CERT_CFG, NAME_CFG]),
+                        previous=previous, dry_run=dry_run, cert_source_of_truth=sot)
+
+
+# --- Mapping --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("extra, expected", [
+    ({"product_certification_level": 2}, "certified"),
+    ({"contract_certification_level": 1}, "certified"),
+    ({"asset_certification_level": 3}, "certified"),
+    ({"product_certification_level": 0}, None),
+    ({}, None),
+    ({"product_certification_level": 3, "product_status": "deprecated"}, "deprecated"),
+    ({"product_certification_level": 3, "contract_status": "Retired"}, "deprecated"),
+    ({"product_status": "retired"}, "deprecated"),
+    ({"product_status": "draft", "product_certification_level": 1}, "certified"),
+])
+def test_default_mapping(ts, extra, expected):
+    assert ts.derive_certification_status(_dataset(ts, **extra),
+                                          ts.CertificationMapping()) == expected
+
+
+def test_the_minimum_level_and_statuses_come_from_the_entry(ts):
+    mapping = ts.CertificationMapping.from_config(
+        {"min_level": "3", "deprecated_statuses": "Sunset, old", "source_of_truth": "true"})
+
+    assert mapping == ts.CertificationMapping(3, frozenset({"sunset", "old"}), True)
+    assert ts.derive_certification_status(
+        _dataset(ts, product_certification_level=2), mapping) is None
+    assert ts.derive_certification_status(
+        _dataset(ts, product_certification_level=3), mapping) == "certified"
+    assert ts.derive_certification_status(
+        _dataset(ts, product_status="sunset"), mapping) == "deprecated"
+    assert ts.CertificationMapping.from_config({"min_level": "x"}).min_level == 1
+
+
+def test_the_default_entry_ships_disabled_and_keeps_the_dotted_key(ts):
+    workflow = yaml.safe_load((_JOB_DIR / "uc_tag_sync.yaml").read_text())
+    param = next(p for p in workflow["configurable_parameters"]
+                 if p["name"] == "tag_sync_configs")
+    entry = next(e for e in param["default"] if e.get("mapping") == "certification_status")
+
+    assert entry["enabled"] is False and entry["entity_type"] == "certification"
+    assert ts.sanitize_tag_key(entry["tag_key_format"]) == KEY
+    assert ts.sanitize_tag_key("a.b") == "a_b"
+
+
+def test_levels_travel_from_the_deciding_product_and_contract_through_the_merge(ts):
+    contract = _dataset(ts, contract_id="c1", contract_name="c", contract_certification_level=2,
+                        product_certification_level=None)
+    asset = _dataset(ts, asset_id="a1", asset_type_name="Table", asset_certification_level=3)
+
+    [merged] = ts.merge_dataset_tag_infos([contract], [asset])
+
+    assert merged.contract_certification_level == 2
+    assert merged.asset_certification_level == 3
+
+
+def test_the_status_is_a_table_tag_only_and_not_a_legacy_gate(ts):
+    d = _dataset(ts, product_certification_level=1)
+    ts.apply_certification_status([d], ts.CertificationMapping())
+
+    assert ts.build_desired_for_dataset(d, [CERT_CFG]) == {KEY: "certified"}
+    schema, catalog = ts.aggregate_parent_desired([d], [CERT_CFG, NAME_CFG])
+    assert schema == {"main.sales": {"ontos_product_name": "orders"}}
+    assert catalog == {"main": {"ontos_product_name": "orders"}}
+    assert ts.legacy_cleanup_gate_prefix([CERT_CFG, NAME_CFG], "x_") == "ontos_product_name"
+    assert KEY in ts.TagOwnership.from_configs([CERT_CFG]).exact
+
+
+# --- Writes, removal tracking ---------------------------------------------------------
+
+def test_certify_then_revoke_removes_only_what_ontos_set(ts, uc):
+    d = _dataset(ts, product_certification_level=2)
+    first = _run(ts, [d], previous={})
+
+    assert uc[("TABLE", TABLE)][KEY] == "certified"
+    assert first.cert_report == [f"SET TABLE {TABLE} {KEY}: - -> certified"]
+
+    revoked = _dataset(ts)
+    second = _run(ts, [revoked], previous=first.delivered)
+
+    assert KEY not in uc[("TABLE", TABLE)]
+    assert second.cert_report == [f"REMOVE TABLE {TABLE} {KEY}: certified -> -"]
+
+
+def test_deprecated_wins_over_certified_and_changes_the_value(ts, uc):
+    first = _run(ts, [_dataset(ts, product_certification_level=2)], previous={})
+    d = _dataset(ts, product_certification_level=2, product_status="deprecated")
+
+    second = _run(ts, [d], previous=first.delivered)
+
+    assert uc[("TABLE", TABLE)][KEY] == "deprecated"
+    assert second.cert_report == [f"CHANGE TABLE {TABLE} {KEY}: certified -> deprecated"]
+
+
+def test_a_certification_made_in_unity_catalog_is_never_removed(ts, uc):
+    uc[("TABLE", TABLE)] = {KEY: "certified"}
+    # Ontos has no certification and never wrote the tag
+    result = _run(ts, [_dataset(ts)], previous={})
+
+    assert uc[("TABLE", TABLE)][KEY] == "certified"
+    assert result.cert_report == [] and result.cert_drift == []
+
+
+def test_a_table_that_lost_its_link_loses_the_tag_it_set(ts, uc):
+    first = _run(ts, [_dataset(ts, product_certification_level=2)], previous={})
+
+    gone = _run(ts, [], previous=first.delivered)
+
+    assert KEY not in uc[("TABLE", TABLE)]
+    assert gone.cert_report == [f"REMOVE TABLE {TABLE} {KEY}: certified -> -"]
+
+
+# --- Drift ----------------------------------------------------------------------------
+
+def test_a_different_value_set_in_unity_catalog_is_drift_and_left_alone(ts, uc):
+    uc[("TABLE", TABLE)] = {KEY: "deprecated"}
+
+    result = _run(ts, [_dataset(ts, product_certification_level=2)], previous={})
+
+    assert uc[("TABLE", TABLE)][KEY] == "deprecated"
+    assert result.cert_drift == [f"DRIFT TABLE {TABLE} {KEY}: deprecated -> certified"]
+    assert result.cert_report == []
+    assert KEY not in result.delivered["TABLE"].get(TABLE, {})
+
+
+def test_a_value_changed_outside_ontos_after_ontos_set_it_is_drift(ts, uc):
+    first = _run(ts, [_dataset(ts, product_certification_level=2)], previous={})
+    uc[("TABLE", TABLE)][KEY] = "deprecated"
+
+    second = _run(ts, [_dataset(ts, product_certification_level=2)], previous=first.delivered)
+
+    assert uc[("TABLE", TABLE)][KEY] == "deprecated"
+    assert len(second.cert_drift) == 1
+    # The value in UC is not Ontos's: it is no longer recorded as delivered, so it is
+    # never removed or overwritten later, even if it comes to equal an old record.
+    assert KEY not in second.delivered["TABLE"].get(TABLE, {})
+    uc[("TABLE", TABLE)][KEY] = "certified"
+    third = _run(ts, [_dataset(ts)], previous=second.delivered)
+    assert uc[("TABLE", TABLE)][KEY] == "certified"
+    assert third.cert_report == []
+
+
+def test_source_of_truth_overwrites_the_drifted_value(ts, uc):
+    uc[("TABLE", TABLE)] = {KEY: "deprecated"}
+
+    result = _run(ts, [_dataset(ts, product_certification_level=2)], previous={}, sot=True)
+
+    assert uc[("TABLE", TABLE)][KEY] == "certified"
+    assert result.cert_drift == []
+    assert result.cert_report == [f"OVERWRITE TABLE {TABLE} {KEY}: deprecated -> certified"]
+
+
+# --- Dry run --------------------------------------------------------------------------
+
+def test_a_dry_run_writes_nothing_and_reports_what_a_real_run_does(ts, uc):
+    uc[("TABLE", "main.sales.old")] = {}
+    datasets = lambda: [_dataset(ts, product_certification_level=2),  # noqa: E731
+                        _dataset(ts, fqn="main.sales.old", product_status="retired")]
+    before = {k: dict(v) for k, v in uc.items() if k != "deny"}
+
+    dry = _run(ts, datasets(), previous={}, dry_run=True)
+
+    assert {k: v for k, v in uc.items() if k != "deny"} == before
+    real = _run(ts, datasets(), previous={})
+    assert dry.cert_report == real.cert_report
+    assert len(real.cert_report) == 2
+    assert uc[("TABLE", "main.sales.old")][KEY] == "deprecated"
+
+
+# --- Missing privilege ----------------------------------------------------------------
+
+def test_a_missing_privilege_is_reported_per_target_with_a_code_not_the_error_text(ts, uc):
+    uc["deny"]["on"] = True
+
+    result = _run(ts, [_dataset(ts, product_certification_level=2)], previous={},
+                  configs=[CERT_CFG])
+
+    assert result.errors == [f"uc_cert_status_privilege_missing: TABLE {TABLE} key={KEY}"]
+    assert result.failed_objects == [f"TABLE {TABLE}"]
+    assert KEY not in result.delivered["TABLE"].get(TABLE, {})

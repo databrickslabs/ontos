@@ -137,6 +137,10 @@
       "manualDesc": "Ontos が担当者に通知し、別の場所で変更を適用してもらいます。",
       "active": "有効",
       "manageLink": "配信モードはサイトごとに [設定] > [配信] で設定します"
+    },
+    "subnav": {
+      "suggestions": "提案",
+      "kpiConsistency": "KPI の整合性"
     }
   },
   "mode": {

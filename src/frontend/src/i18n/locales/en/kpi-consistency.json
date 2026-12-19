@@ -1,0 +1,94 @@
+{
+  "title": "KPI consistency",
+  "description": "Measures across metric views that compute the same KPI, or the same name differently. Review each pair, then mark it distinct, link it to a canonical concept, or deprecate the duplicate.",
+  "lastRun": "Last detection over {{measures}} measures,",
+  "runDetection": "Run detection",
+  "linkedTo": "linked to {{concepts}}",
+  "definitionHidden": "You can't read one of these metric views in Unity Catalog, so the definitions are not shown.",
+  "decidedBy": "{{action}} by {{user}}",
+  "noLongerDetected": "This pair is no longer detected: a definition changed.",
+  "filter": {
+    "status": "Status",
+    "allStatuses": "All statuses",
+    "verdict": "Verdict",
+    "allVerdicts": "All verdicts",
+    "search": "Search measures"
+  },
+  "status": {
+    "pending": "Pending",
+    "distinct": "Distinct",
+    "dismissed": "Dismissed",
+    "resolved": "Resolved"
+  },
+  "action": {
+    "mark_distinct": "Mark as distinct",
+    "dismiss": "Dismiss",
+    "link_concept": "Link to concept",
+    "deprecate": "Deprecate duplicate",
+    "reopen": "Reopen"
+  },
+  "reason": {
+    "environment_copy": "Environment copy",
+    "regional_variant": "Regional variant",
+    "intentional_variant": "Intentional variant",
+    "other": "Other"
+  },
+  "batch": {
+    "label": "Batch review",
+    "selectAll": "Select all",
+    "select": "Select {{a}} and {{b}}",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected"
+  },
+  "column": {
+    "verdict": "Verdict",
+    "measures": "Measures",
+    "similarity": "Similarity",
+    "status": "Status"
+  },
+  "empty": "No candidates. Run the detection to look for duplicate and conflicting measures.",
+  "toggleDetails": "Show details",
+  "paging": "{{from}}-{{to}} of {{total}}",
+  "toast": {
+    "runFailed": "The detection failed",
+    "runDone_one": "Detection finished: {{count}} new candidate",
+    "runDone_other": "Detection finished: {{count}} new candidates",
+    "decided_one": "{{count}} decided",
+    "decided_other": "{{count}} decided",
+    "failed_one": "{{count}} could not be decided",
+    "failed_other": "{{count}} could not be decided"
+  },
+  "dialog": {
+    "reasonRequired": "Reason (required)",
+    "reasonOptional": "Reason (optional)",
+    "mark_distinct": {
+      "description": "They stay out of the worklist until a definition changes.",
+      "confirm": "Mark as distinct",
+      "reasonCode": "Why are they distinct?",
+      "reasonPlaceholder": "Choose a reason",
+      "title_one": "Mark {{count}} as distinct",
+      "title_other": "Mark {{count}} as distinct"
+    },
+    "link_concept": {
+      "description": "Both measures of each pair are linked to the canonical concept.",
+      "confirm": "Link",
+      "iri": "Canonical concept IRI",
+      "title_one": "Link {{count}} to a concept",
+      "title_other": "Link {{count}} to a concept"
+    },
+    "deprecate": {
+      "title": "Deprecate a duplicate",
+      "description": "The metric view asset is marked deprecated.",
+      "confirm": "Deprecate",
+      "target": "Which metric view is the duplicate?"
+    }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "This decision deprecated a metric view asset. Un-deprecate it first, then reopen the candidate.",
+    "overlap_reopen_has_side_effects_link_concept": "This decision linked the measures to a concept. Remove those concept links first, then reopen the candidate.",
+    "overlap_decision_failed": "The decision could not be applied. It was not saved.",
+    "overlap_decision_not_allowed": "The candidate is not in a state that allows this decision.",
+    "overlap_decision_invalid": "The decision is missing required information.",
+    "overlap_candidate_not_found": "The candidate no longer exists."
+  }
+}

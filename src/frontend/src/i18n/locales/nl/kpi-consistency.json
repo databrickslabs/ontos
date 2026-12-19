@@ -1,0 +1,94 @@
+{
+  "title": "KPI-consistentie",
+  "description": "Maten in metric views die dezelfde KPI berekenen, of dezelfde naam anders. Bekijk elk paar en markeer het als verschillend, koppel het aan een canoniek concept of deprecieer het duplicaat.",
+  "lastRun": "Laatste detectie over {{measures}} maten,",
+  "runDetection": "Detectie uitvoeren",
+  "linkedTo": "gekoppeld aan {{concepts}}",
+  "definitionHidden": "U kunt een van deze metric views niet lezen in Unity Catalog, dus de definities worden niet getoond.",
+  "decidedBy": "{{action}} door {{user}}",
+  "noLongerDetected": "Dit paar wordt niet meer gedetecteerd: een definitie is gewijzigd.",
+  "filter": {
+    "status": "Status",
+    "allStatuses": "Alle statussen",
+    "verdict": "Oordeel",
+    "allVerdicts": "Alle oordelen",
+    "search": "Maten zoeken"
+  },
+  "status": {
+    "pending": "In behandeling",
+    "distinct": "Verschillend",
+    "dismissed": "Afgewezen",
+    "resolved": "Opgelost"
+  },
+  "action": {
+    "mark_distinct": "Markeren als verschillend",
+    "dismiss": "Afwijzen",
+    "link_concept": "Aan concept koppelen",
+    "deprecate": "Duplicaat deprecieren",
+    "reopen": "Heropenen"
+  },
+  "reason": {
+    "environment_copy": "Omgevingskopie",
+    "regional_variant": "Regionale variant",
+    "intentional_variant": "Bewuste variant",
+    "other": "Overig"
+  },
+  "batch": {
+    "label": "Batchbeoordeling",
+    "selectAll": "Alles selecteren",
+    "select": "{{a}} en {{b}} selecteren",
+    "selected_one": "{{count}} geselecteerd",
+    "selected_other": "{{count}} geselecteerd"
+  },
+  "column": {
+    "verdict": "Oordeel",
+    "measures": "Maten",
+    "similarity": "Gelijkenis",
+    "status": "Status"
+  },
+  "empty": "Geen kandidaten. Voer de detectie uit om dubbele of conflicterende maten te zoeken.",
+  "toggleDetails": "Details tonen",
+  "paging": "{{from}}-{{to}} van {{total}}",
+  "toast": {
+    "runFailed": "De detectie is mislukt",
+    "runDone_one": "Detectie voltooid: {{count}} nieuwe kandidaat",
+    "runDone_other": "Detectie voltooid: {{count}} nieuwe kandidaten",
+    "decided_one": "{{count}} beslist",
+    "decided_other": "{{count}} beslist",
+    "failed_one": "{{count}} kon niet worden beslist",
+    "failed_other": "{{count}} konden niet worden beslist"
+  },
+  "dialog": {
+    "reasonRequired": "Reden (verplicht)",
+    "reasonOptional": "Reden (optioneel)",
+    "mark_distinct": {
+      "description": "Ze blijven buiten de lijst tot een definitie verandert.",
+      "confirm": "Markeren als verschillend",
+      "reasonCode": "Waarom zijn ze verschillend?",
+      "reasonPlaceholder": "Kies een reden",
+      "title_one": "{{count}} markeren als verschillend",
+      "title_other": "{{count}} markeren als verschillend"
+    },
+    "link_concept": {
+      "description": "Beide maten van elk paar worden aan het canonieke concept gekoppeld.",
+      "confirm": "Koppelen",
+      "iri": "IRI van het canonieke concept",
+      "title_one": "{{count}} aan een concept koppelen",
+      "title_other": "{{count}} aan een concept koppelen"
+    },
+    "deprecate": {
+      "title": "Een duplicaat deprecieren",
+      "description": "Het metric view-asset wordt als gedeprecieerd gemarkeerd.",
+      "confirm": "Deprecieer",
+      "target": "Welke metric view is het duplicaat?"
+    }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Deze beslissing heeft een metric view-asset gedeprecieerd. Maak dat eerst ongedaan en heropen daarna de kandidaat.",
+    "overlap_reopen_has_side_effects_link_concept": "Deze beslissing heeft de maten aan een concept gekoppeld. Verwijder die koppelingen eerst en heropen daarna de kandidaat.",
+    "overlap_decision_failed": "De beslissing kon niet worden toegepast. Ze is niet opgeslagen.",
+    "overlap_decision_not_allowed": "De kandidaat heeft een status waarin deze beslissing niet is toegestaan.",
+    "overlap_decision_invalid": "Er ontbreekt vereiste informatie bij de beslissing.",
+    "overlap_candidate_not_found": "De kandidaat bestaat niet meer."
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "title": "Cohérence des KPI",
+  "description": "Mesures de metric views qui calculent le même KPI, ou le même nom de façon différente. Examinez chaque paire, puis marquez-la comme distincte, liez-la à un concept canonique ou dépréciez le doublon.",
+  "lastRun": "Dernière détection sur {{measures}} mesures,",
+  "runDetection": "Lancer la détection",
+  "linkedTo": "liée à {{concepts}}",
+  "definitionHidden": "Vous ne pouvez pas lire l'une de ces metric views dans Unity Catalog : les définitions ne sont pas affichées.",
+  "decidedBy": "{{action}} par {{user}}",
+  "noLongerDetected": "Cette paire n'est plus détectée : une définition a changé.",
+  "filter": {
+    "status": "Statut",
+    "allStatuses": "Tous les statuts",
+    "verdict": "Verdict",
+    "allVerdicts": "Tous les verdicts",
+    "search": "Rechercher des mesures"
+  },
+  "status": {
+    "pending": "En attente",
+    "distinct": "Distinct",
+    "dismissed": "Écarté",
+    "resolved": "Résolu"
+  },
+  "action": {
+    "mark_distinct": "Marquer comme distinct",
+    "dismiss": "Écarter",
+    "link_concept": "Lier à un concept",
+    "deprecate": "Déprécier le doublon",
+    "reopen": "Rouvrir"
+  },
+  "reason": {
+    "environment_copy": "Copie d'environnement",
+    "regional_variant": "Variante régionale",
+    "intentional_variant": "Variante intentionnelle",
+    "other": "Autre"
+  },
+  "batch": {
+    "label": "Revue par lot",
+    "selectAll": "Tout sélectionner",
+    "select": "Sélectionner {{a}} et {{b}}",
+    "selected_one": "{{count}} sélectionné",
+    "selected_other": "{{count}} sélectionnés"
+  },
+  "column": {
+    "verdict": "Verdict",
+    "measures": "Mesures",
+    "similarity": "Similarité",
+    "status": "Statut"
+  },
+  "empty": "Aucun candidat. Lancez la détection pour chercher des mesures en doublon ou en conflit.",
+  "toggleDetails": "Afficher les détails",
+  "paging": "{{from}}-{{to}} sur {{total}}",
+  "toast": {
+    "runFailed": "La détection a échoué",
+    "runDone_one": "Détection terminée : {{count}} nouveau candidat",
+    "runDone_other": "Détection terminée : {{count}} nouveaux candidats",
+    "decided_one": "{{count}} décidé",
+    "decided_other": "{{count}} décidés",
+    "failed_one": "{{count}} n'a pas pu être décidé",
+    "failed_other": "{{count}} n'ont pas pu être décidés"
+  },
+  "dialog": {
+    "reasonRequired": "Motif (obligatoire)",
+    "reasonOptional": "Motif (facultatif)",
+    "mark_distinct": {
+      "description": "Ils restent hors de la liste jusqu'à ce qu'une définition change.",
+      "confirm": "Marquer comme distinct",
+      "reasonCode": "Pourquoi sont-ils distincts ?",
+      "reasonPlaceholder": "Choisissez un motif",
+      "title_one": "Marquer {{count}} comme distinct",
+      "title_other": "Marquer {{count}} comme distincts"
+    },
+    "link_concept": {
+      "description": "Les deux mesures de chaque paire sont liées au concept canonique.",
+      "confirm": "Lier",
+      "iri": "IRI du concept canonique",
+      "title_one": "Lier {{count}} à un concept",
+      "title_other": "Lier {{count}} à un concept"
+    },
+    "deprecate": {
+      "title": "Déprécier un doublon",
+      "description": "L'actif metric view est marqué comme déprécié.",
+      "confirm": "Déprécier",
+      "target": "Quelle metric view est le doublon ?"
+    }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Cette décision a déprécié un actif metric view. Annulez d'abord la dépréciation, puis rouvrez le candidat.",
+    "overlap_reopen_has_side_effects_link_concept": "Cette décision a lié les mesures à un concept. Supprimez d'abord ces liens, puis rouvrez le candidat.",
+    "overlap_decision_failed": "La décision n'a pas pu être appliquée. Elle n'a pas été enregistrée.",
+    "overlap_decision_not_allowed": "Le candidat n'est pas dans un état qui permet cette décision.",
+    "overlap_decision_invalid": "Il manque des informations requises à la décision.",
+    "overlap_candidate_not_found": "Le candidat n'existe plus."
+  }
+}

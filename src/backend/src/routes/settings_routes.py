@@ -506,6 +506,9 @@ async def update_role(
         details["exception"] = str(e)
         raise HTTPException(status_code=500, detail="Failed to update role")
     finally:
+        if not success:
+            # Nothing committed the row lock taken above
+            manager.release_app_role_lock()
         if success and renamed_from is not None:
             details["rename"] = {"from": renamed_from, "to": role_data.name}
         background_tasks.add_task(

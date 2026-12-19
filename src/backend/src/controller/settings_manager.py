@@ -2506,14 +2506,29 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         """
         from src.db_models.settings import AppRoleDb
 
-        role_db = (
-            self._db.query(AppRoleDb)
-            .filter(AppRoleDb.id == role_id)
-            .with_for_update()
-            .populate_existing()
-            .first()
-        )
+        try:
+            role_db = (
+                self._db.query(AppRoleDb)
+                .filter(AppRoleDb.id == role_id)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+        except SQLAlchemyError:
+            self._db.rollback()
+            raise
         return self._map_db_to_api(role_db) if role_db else None
+
+    def release_app_role_lock(self) -> None:
+        """End the transaction ``get_app_role_for_update`` opened, when no update commits it.
+
+        The lock is taken on this manager's long-lived session: a refused or failed update
+        would otherwise keep the row locked, and the transaction open, for later callers.
+        """
+        try:
+            self._db.rollback()
+        except SQLAlchemyError:
+            logger.warning("Rolling back after a refused role update failed", exc_info=True)
 
     def get_app_role_by_name(self, role_name: str) -> Optional[AppRole]:
         """Retrieves a specific application role by name."""

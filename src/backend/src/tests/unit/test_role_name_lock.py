@@ -278,6 +278,59 @@ class TestRenameCheckReadsTheLockedRow:
         assert exc_info.value.status_code == 403
         manager.update_app_role.assert_not_called()
 
+    @staticmethod
+    def _update(manager, body, user=USER):
+        return asyncio.run(settings_routes.update_role(
+            role_id=str(body.id), request=MagicMock(), background_tasks=MagicMock(), db=MagicMock(),
+            audit_manager=MagicMock(), current_user=user, role_data=body, manager=manager,
+        ))
+
+    def test_a_refused_update_releases_the_row_lock(self, ontos_admin_check):
+        """The lock is taken on the manager's long-lived session: nothing commits a refusal."""
+        current = AppRole(id=uuid.uuid4(), name="Locked", assigned_groups=["g"])
+        manager = MagicMock()
+        manager.get_app_role_for_update.return_value = current
+        with pytest.raises(HTTPException) as exc_info:
+            self._update(manager, AppRole(id=current.id, name="Other", assigned_groups=["g"]))
+        assert exc_info.value.status_code == 403
+        manager.release_app_role_lock.assert_called_once_with()
+
+    def test_a_failing_update_releases_the_row_lock(self, ontos_admin_check):
+        current = AppRole(id=uuid.uuid4(), name="Locked", assigned_groups=["g"])
+        manager = MagicMock()
+        manager.get_app_role_for_update.return_value = current
+        manager.update_app_role.side_effect = ValueError("bad hidden menu")
+        with pytest.raises(HTTPException) as exc_info:
+            self._update(manager, AppRole(id=current.id, name="Locked", assigned_groups=["g"]))
+        assert exc_info.value.status_code == 400
+        manager.release_app_role_lock.assert_called_once_with()
+
+    def test_a_saved_update_keeps_the_session_alone(self, ontos_admin_check):
+        current = AppRole(id=uuid.uuid4(), name="Locked", assigned_groups=["g"])
+        manager = MagicMock()
+        manager.get_app_role_for_update.return_value = current
+        manager.update_app_role.return_value = current
+        self._update(manager, AppRole(id=current.id, name="Locked", assigned_groups=["g"]))
+        manager.release_app_role_lock.assert_not_called()
+
+    def test_release_rolls_the_managers_session_back(self, tmp_path):
+        db = MagicMock()
+        manager = SettingsManager(db=db, settings=make_settings(tmp_path), workspace_client=None)
+        db.reset_mock()
+        manager.release_app_role_lock()
+        db.rollback.assert_called_once_with()
+
+    def test_a_failed_locked_read_rolls_back(self, tmp_path):
+        from sqlalchemy.exc import OperationalError
+
+        db = MagicMock()
+        manager = SettingsManager(db=db, settings=make_settings(tmp_path), workspace_client=None)
+        db.reset_mock()
+        db.query.side_effect = OperationalError("SELECT", {}, Exception("lock timeout"))
+        with pytest.raises(OperationalError):
+            manager.get_app_role_for_update(str(uuid.uuid4()))
+        db.rollback.assert_called_once_with()
+
 
 class TestAppRoleNameLock:
 

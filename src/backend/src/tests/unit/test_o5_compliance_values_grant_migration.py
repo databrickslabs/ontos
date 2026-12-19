@@ -73,9 +73,13 @@ def _seeder_fallback(allowed_levels):
     return min(allowed_levels, key=lambda lvl: ACCESS_LEVEL_ORDER.get(lvl, 0)).value
 
 
+# The features #731 adds: compliance-template-values and the template-definition page.
+_FEATURES_731 = {_FEATURE, 'settings-compliance-templates'}
+
+
 def _features_before():
-    """The features development had before #731 (every one but compliance-template-values)."""
-    return {f: c for f, c in get_feature_config().items() if f != _FEATURE}
+    """The features development had before #731."""
+    return {f: c for f, c in get_feature_config().items() if f not in _FEATURES_731}
 
 
 def _seeded_row(seed):
@@ -485,3 +489,13 @@ def test_a_security_officer_row_seeded_before_ab5_gets_both_grants(dev_db, kind)
         row = json.loads(conn.execute(text("SELECT feature_permissions FROM app_roles WHERE id = 'so'")).scalar_one())
     assert row['projects'] == row['data-domains'] == 'Read-only'
     assert row.get(_FEATURE) == EXPECTED_GRANTS[SECURITY]
+
+
+def test_a_security_officer_row_ab5_skipped_still_matches():
+    # A row ab5 didn't raise (its matcher took it as changed) keeps projects and
+    # data-domains at None; where it equals o5's snapshot otherwise, o5 still grants it.
+    mig = _migration()
+    for seed in (mig._SEED_YAML[SECURITY], mig._SEED_CODE[SECURITY]):
+        row = {**_seeded_row(seed), 'projects': 'None', 'data-domains': 'None'}
+        assert mig.matches_seeded_definition(SECURITY, row)
+        assert not mig.matches_seeded_definition(SECURITY, {**row, 'projects': 'Read/Write'})

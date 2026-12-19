@@ -134,14 +134,19 @@ SEEDED_DEFINITIONS: Dict[str, Tuple[Dict[str, str], ...]] = {
     role: (_as_seeded(_SEED_CODE[role]), _as_seeded(_SEED_YAML[role])) for role in GRANTS
 }
 
-# Keys a not-yet-merged 1.2 migration writes to a seeded row: role -> feature -> the levels
-# ('None' is no access). ARF's ak4 adds authority-resolution at these levels.
+# Keys another 1.2 migration writes to a seeded row: role -> feature -> the levels ('None'
+# is no access). ARF's ak4 (not merged yet) adds authority-resolution at these levels.
+# ab5_officer_projects_read (#2115, an ancestor) grants the Security Officer projects and
+# data-domains only where its own matcher takes the row as seeded; a row it skipped may
+# still equal this snapshot elsewhere, so 'None' is accepted there too, as before ab5.
 _OWNED_ELSEWHERE: Dict[str, Dict[str, frozenset]] = {
     'Data Governance Officer': {'authority-resolution': frozenset({'Admin', 'None'})},
     'Data Steward': {'authority-resolution': frozenset({'Read/Write', 'None'})},
     'Data Consumer': {'authority-resolution': frozenset({'Read-only', 'None'})},
     'Data Producer': {'authority-resolution': frozenset({'Read-only', 'None'})},
-    'Security Officer': {'authority-resolution': frozenset({'Read-only', 'None'})},
+    'Security Officer': {'authority-resolution': frozenset({'Read-only', 'None'}),
+                         'projects': frozenset({'Read-only', 'None'}),
+                         'data-domains': frozenset({'Read-only', 'None'})},
 }
 
 # Feature ids the app renames when it reads a role (settings_manager FEATURE_ID_MIGRATIONS).

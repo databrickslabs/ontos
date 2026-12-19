@@ -608,6 +608,47 @@ def test_grant_migration_accepts_the_other_1_2_migrations_keys(role, extra):
         assert migration.grants_to_add(role, {**row, "compliance": "Admin"}) == {}
 
 
+def _load_version(name):
+    path = Path(__file__).resolve().parents[3] / "alembic" / "versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _development_grants():
+    """role -> the features development's 1.2 role migrations set, read from the migrations."""
+    ab3 = _load_version("ab3_steward_compliance_rw")
+    ab4 = _load_version("ab4_consumer_semantic_read")
+    ab5 = _load_version("ab5_officer_projects_read")
+    o5 = _load_version("o5_compliance_values_grant")
+    v1 = _load_version("v1_access_policies")
+    out = {role: dict(features) for role, features in ab4.GRANTS.items()}
+    out.setdefault("Data Steward", {})[ab3.GRANT_FEATURE] = ab3.GRANT_LEVEL
+    out.setdefault(ab5.ROLE, {}).update(ab5.GRANTS)
+    for role, level in o5.GRANTS.items():
+        out.setdefault(role, {})[o5.GRANT_FEATURE] = level
+    for role, level in v1._GRANT_LEVELS.items():
+        out.setdefault(role, {})[v1.GRANT_FEATURE] = level
+    return out, _load_version("v81_drop_retired_entitlements").RETIRED_FEATURE_IDS
+
+
+@pytest.mark.parametrize("which", [0, 1])
+@pytest.mark.parametrize("role", [
+    "Data Governance Officer", "Data Steward", "Security Officer", "Data Producer", "Data Consumer",
+])
+def test_grant_migration_grants_a_row_developments_migrations_ran_on_first(role, which):
+    """On an install that already runs development, its 1.2 role migrations (ab3, ab4, ab5, o5,
+    v1, v81) ran before ak4. Their grants must not make a seeded row look admin-edited, or the
+    role gets no Authority Resolution access on upgrade. A new role migration that sets a key
+    ak4 doesn't know fails here."""
+    migration = _load_migration()
+    grants, retired = _development_grants()
+    row = {**_seeded_row(migration, role, which), **grants.get(role, {})}
+    row = {feature: level for feature, level in row.items() if feature not in retired}
+    assert migration.grants_to_add(role, row) == {FEATURE: migration._GRANTS[role]}
+
+
 def test_grant_migration_reads_older_rows_as_seeded():
     migration = _load_migration()
     row = _seeded_row(migration, "Data Producer")

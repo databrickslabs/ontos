@@ -40,6 +40,22 @@ def _config_value(value: Any) -> Any:
     return value
 
 
+def _saved_config_job_values(saved_config: Dict[str, Any]) -> Dict[str, str]:
+    """A saved configuration as job parameter strings (the schedule keys excluded:
+    they set the job schedule, not parameters)."""
+    values: Dict[str, str] = {}
+    for key, value in saved_config.items():
+        if key in _SCHEDULE_CONFIG_KEYS:
+            continue
+        if isinstance(value, (list, dict)):
+            values[key] = json.dumps(value)  # complex types as JSON
+        elif value is None:
+            values[key] = ""
+        else:
+            values[key] = str(value)
+    return values
+
+
 class ScheduleCronError(ValueError):
     """An invalid ``schedule_cron``. ``code`` is the API error code; the message
     never echoes the submitted value."""
@@ -746,7 +762,7 @@ class JobsManager(ThreadBoundDb):
         return workflow_configuration_repo.get_version(self._db, workflow_id=workflow_id)
 
     def update_workflow_configuration(
-        self, workflow_id: str, configuration: Dict[str, Any], *, expected_version: int,
+        self, workflow_id: str, configuration: Dict[str, Any], *, expected_version: Optional[int] = None,
     ) -> WorkflowConfiguration:
         """Update workflow configuration in database.
 
@@ -754,7 +770,7 @@ class JobsManager(ThreadBoundDb):
             workflow_id: Workflow identifier
             configuration: Parameter name -> value mapping
             expected_version: The version the client read; a different stored version
-                raises WorkflowConfigStaleError.
+                raises WorkflowConfigStaleError. None (no version sent) skips the check.
 
         Returns:
             Updated configuration
@@ -772,10 +788,12 @@ class JobsManager(ThreadBoundDb):
             configuration[SCHEDULE_CRON_KEY] = validate_quartz_cron(cron)
 
         # Changes take effect on the installed job right away (scheduled runs
-        # only see the job's own schedule and parameter defaults). The schedule is
-        # pushed only when a schedule key changed, so an unrelated save never resets
-        # it. The parameter defaults are re-baked on every save, so the app's database
-        # connection, schema and version stay current in scheduled runs.
+        # only see the job's own schedule and parameter defaults). Each is pushed only
+        # when it changed: the schedule when a schedule key changed (so an unrelated
+        # save never resets it), the parameter defaults when the job parameters this
+        # save produces differ from the stored configuration's. A save that changes
+        # neither makes no job call, so it doesn't need the app's service principal
+        # (DATABRICKS_CLIENT_ID; absent in local development).
         current = self.get_workflow_configuration(workflow_id) or {}
 
         def changed(keys) -> bool:
@@ -783,23 +801,35 @@ class JobsManager(ThreadBoundDb):
                 _config_value(current.get(k)) != _config_value(configuration.get(k)) for k in keys
             )
 
+        push_parameters = self._job_parameters_changed(workflow_id, current, configuration)
+
         # Order: the saved configuration is committed first, then the job is updated.
         # If the job update fails, the saved row goes back to what it was (below).
-        previous = workflow_configuration_repo.get_by_workflow_id(self._db, workflow_id=workflow_id)
-        previous_raw = previous.configuration if previous is not None else None
         # Optimistic save: the write succeeds only if the version is still the one the
         # client read. A stale save writes nothing and changes nothing on the job.
-        try:
-            new_version = workflow_configuration_repo.compare_and_set(
-                self._db,
-                workflow_id=workflow_id,
-                expected_version=expected_version,
-                configuration=configuration,
+        # Without a version (last write wins) a lost race is retried once: a concurrent
+        # first save (unique workflow_id) or a row deleted under the UPDATE.
+        for attempt in range(1 if expected_version is not None else 2):
+            previous = workflow_configuration_repo.get_by_workflow_id(
+                self._db, workflow_id=workflow_id,
             )
-        except IntegrityError:
-            # Two first saves raced: the unique workflow_id rejected the second.
-            self._db.rollback()
-            new_version = None
+            previous_raw = previous.configuration if previous is not None else None
+            prior_version = workflow_configuration_repo.get_version(
+                self._db, workflow_id=workflow_id,
+            )
+            try:
+                new_version = workflow_configuration_repo.compare_and_set(
+                    self._db,
+                    workflow_id=workflow_id,
+                    expected_version=expected_version,
+                    configuration=configuration,
+                )
+            except IntegrityError:
+                # Two first saves raced: the unique workflow_id rejected the second.
+                self._db.rollback()
+                new_version = None
+            if new_version is not None:
+                break
         if new_version is None:
             raise WorkflowConfigStaleError()
         self._db.commit()
@@ -807,7 +837,7 @@ class JobsManager(ThreadBoundDb):
         try:
             self._push_job_settings(
                 workflow_id, configuration,
-                schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=True,
+                schedule=changed(_SCHEDULE_CONFIG_KEYS), parameters=push_parameters,
             )
         except Exception as e:
             # Log the exception type only: its text can carry the submitted values.
@@ -815,15 +845,25 @@ class JobsManager(ThreadBoundDb):
                 f"Could not update the job for workflow '{workflow_id}' "
                 f"({type(e).__name__}); restoring the saved configuration"
             )
-            restored = workflow_configuration_repo.restore(
-                self._db,
-                workflow_id=workflow_id,
-                from_version=new_version,
-                previous_configuration=previous_raw,
-                previous_version=expected_version,
-            )
-            self._db.commit()
-            if not restored:
+            try:
+                restored = workflow_configuration_repo.restore(
+                    self._db,
+                    workflow_id=workflow_id,
+                    from_version=new_version,
+                    previous_configuration=previous_raw,
+                    previous_version=prior_version,
+                )
+                self._db.commit()
+            except Exception as restore_error:
+                # Keep the push failure as the answer; the restore failure is logged.
+                self._db.rollback()
+                restored = None
+                logger.error(
+                    f"Could not restore the saved configuration of workflow '{workflow_id}' "
+                    f"({type(restore_error).__name__}); it stays at version {new_version} "
+                    "while the job was not updated"
+                )
+            if restored is False:
                 logger.error(
                     f"Saved configuration of workflow '{workflow_id}' changed again during "
                     "the failed save; it was left in place"
@@ -835,6 +875,44 @@ class JobsManager(ThreadBoundDb):
         # Return as Pydantic model
         config_dict = workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)
         return WorkflowConfiguration(workflow_id=workflow_id, configuration=config_dict or {})
+
+    def _job_parameters_changed(
+        self, workflow_id: str, before: Dict[str, Any], after: Dict[str, Any],
+    ) -> bool:
+        """Whether saving ``after`` over ``before`` changes the installed job's
+        parameter defaults. False when the workflow isn't installed or has no job
+        parameters. Compares only what the configuration contributes (the app-derived
+        values are the same on both sides), so it makes no workspace or Lakebase
+        lookup. If it can't be worked out, True: the push then reports the error and
+        the save is rolled back, as before.
+
+        The job's current defaults aren't read, so app-derived values baked into the
+        job earlier (database host, schema, app version) are not refreshed by a save
+        that leaves the configuration's parameters as they are; installing the
+        workflow again refreshes them."""
+        inst = workflow_installation_repo.get_by_workflow_id(self._db, workflow_id=workflow_id)
+        if not inst or not getattr(inst, 'job_id', None):
+            return False
+        try:
+            wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=None)
+            params = wf_def.get('parameters')
+            if not isinstance(params, dict) or not params:
+                return False
+            definitions = self.get_workflow_parameter_definitions(workflow_id)
+
+            def values(saved: Dict[str, Any]) -> Dict[str, Optional[str]]:
+                # Same normalization as _job_parameters (named default entries).
+                normalized = add_missing_mapped_entries(dict(saved), definitions)
+                job_values = _saved_config_job_values(normalized)
+                return {key: job_values.get(key) for key in params}
+
+            return values(before) != values(after)
+        except Exception as e:
+            logger.warning(
+                f"Could not compare the job parameters of workflow '{workflow_id}' "
+                f"({type(e).__name__}); pushing them"
+            )
+            return True
 
     def refresh_installed_job_parameters(self, workflow_id: str) -> bool:
         """Write the effective parameters into the installed job's defaults.
@@ -972,17 +1050,7 @@ class JobsManager(ThreadBoundDb):
         if saved_config is None:
             saved_config = self.get_workflow_configuration(workflow_id)
         if saved_config:
-            # Convert all values to strings for job parameters
-            for key, value in saved_config.items():
-                if key in _SCHEDULE_CONFIG_KEYS:
-                    continue  # applied to the job schedule, not a job parameter
-                if isinstance(value, (list, dict)):
-                    # Serialize complex types to JSON
-                    merged[key] = json.dumps(value)
-                elif value is None:
-                    merged[key] = ""
-                else:
-                    merged[key] = str(value)
+            merged.update(_saved_config_job_values(saved_config))
         
         # Inject system-level database connection parameters from settings
         # These are required for workflows that connect to the app's database
@@ -1251,7 +1319,15 @@ class JobsManager(ThreadBoundDb):
         return notification.id
 
     def _monitor_job_progress(self, run_id: int, job_name: str, notification_id: str):
-        """Monitor job progress and update notification."""
+        """Monitor job progress and update notification (a thread of its own: the
+        manager session it uses is scoped to the monitoring run, #1152)."""
+        from src.common.database import manager_session_scope
+
+        with manager_session_scope():
+            self._monitor_job_progress_run(run_id, job_name, notification_id)
+
+    def _monitor_job_progress_run(self, run_id: int, job_name: str, notification_id: str):
+        """The body of ``_monitor_job_progress``."""
         try:
             while True:
                 try:

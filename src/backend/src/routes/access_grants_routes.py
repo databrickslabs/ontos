@@ -9,7 +9,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
 
-from src.common.authorization import PermissionChecker, is_ontos_admin
+from src.common.authorization import (
+    PermissionChecker, can_waive_separation_of_duties, is_ontos_admin,
+)
 from src.common.dependencies import (
     AuditCurrentUserDep,
     AuditManagerDep,
@@ -178,6 +180,7 @@ async def handle_access_request(
             payload,
             admin=is_ontos_admin(request, current_user),
             caller_ids=(current_user.username,),
+            may_waive_self_approval=can_waive_separation_of_duties(request, current_user),
         )
         if decision.overridden:
             details.update({"override": True, "overridden": decision.overridden})
@@ -318,7 +321,7 @@ async def cancel_request(
     manager = get_manager(request, notifications)
     
     try:
-        success = manager.cancel_request(db, str(request_id), current_user.email)
+        success = manager.cancel_request(db, request_id, current_user.email)
         if not success:
             raise HTTPException(status_code=404, detail="Request not found")
     except ValueError as e:

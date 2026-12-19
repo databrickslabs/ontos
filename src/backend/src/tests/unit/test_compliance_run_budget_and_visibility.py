@@ -34,6 +34,15 @@ class FakeClock:
         self.now += seconds
 
 
+
+def _sees_every_app_entity():
+    """App-entity checks of a compliance admin: these tests are about UC results."""
+    from src.common.compliance_result_visibility import AppEntityReadChecks
+
+    return AppEntityReadChecks(
+        None, None, sees_all=True, readable_features=set(), admin_features=set(),
+    )
+
 def _response(state, rows=None):
     return SimpleNamespace(
         statement_id='st-1',
@@ -405,7 +414,7 @@ def test_viewer_checks_list_each_schema_once_and_fail_closed():
         _result('data_product', 'p1'),
     ]
 
-    shown, hidden = visible_results(results, ViewerReadChecks(lambda: ws))
+    shown, hidden = visible_results(results, ViewerReadChecks(lambda: ws, _sees_every_app_entity()))
 
     assert [(r.object_type, r.object_id) for r in shown] == [
         ('table', 'main.sales.orders'), ('table', 'main.sales.Orders'),
@@ -428,7 +437,7 @@ def test_viewer_checks_list_functions_and_volumes_by_schema_and_refuse_malformed
         _result('catalog', 'main.sales'), _result('volume', None),
     ]
 
-    shown, hidden = visible_results(results, ViewerReadChecks(lambda: ws))
+    shown, hidden = visible_results(results, ViewerReadChecks(lambda: ws, _sees_every_app_entity()))
 
     assert [(r.object_type, r.object_id) for r in shown] == [
         ('function', 'main.sales.mask_email'), ('volume', 'main.sales.landing'),
@@ -455,7 +464,7 @@ def test_viewer_checks_list_schemas_of_the_catalog_and_catalogs_once():
         _result('schema', 'lake.raw'), _result('schema', 'lake.sales'),
     ]
 
-    shown, hidden = visible_results(results, ViewerReadChecks(lambda: ws))
+    shown, hidden = visible_results(results, ViewerReadChecks(lambda: ws, _sees_every_app_entity()))
 
     assert [(r.object_type, r.object_id) for r in shown] == [
         ('catalog', 'main'), ('catalog', 'MAIN'), ('schema', 'main.sales'), ('schema', 'lake.raw'),
@@ -475,7 +484,7 @@ def test_a_failed_listing_hides_only_its_part():
     shown, hidden = visible_results(
         [_result('function', 'main.sales.f'), _result('function', 'main.sales.g'),
          _result('volume', 'main.sales.landing')],
-        ViewerReadChecks(lambda: ws),
+        ViewerReadChecks(lambda: ws, _sees_every_app_entity()),
     )
 
     assert [r.object_id for r in shown] == ['main.sales.landing'] and hidden == 2
@@ -488,7 +497,7 @@ def test_a_viewer_without_a_client_sees_no_uc_result():
 
     shown, hidden = visible_results(
         [_result('table', 'main.sales.orders'), _result('domain', 'd1')],
-        ViewerReadChecks(no_token),
+        ViewerReadChecks(no_token, _sees_every_app_entity()),
     )
 
     assert [r.object_type for r in shown] == ['domain'] and hidden == 1

@@ -117,11 +117,15 @@ def test_status_filter_exact(seeded):
 
 
 def test_permission_filter_by_feature(seeded):
+    # Result rows omit feature_id on purpose (it duplicates type; see
+    # _row_to_result and search_scoring._to_result), so the feature filter is
+    # checked through each row's type.
     out = repo.search(seeded, "*", allowed_features=["data-products"])
     assert out["total_count"] == 2
-    # feature_id isn't part of the MCP result row (#954); the seeded products
-    # are the only data-products documents.
     assert all(r["type"] == "data-product" for r in out["results"])
+    out = repo.search(seeded, "*", allowed_features=["data-contracts"])
+    assert out["total_count"] == 1
+    assert all(r["type"] == "data-contract" for r in out["results"])
 
 
 def test_search_never_uses_the_bm25_path(seeded, monkeypatch):
@@ -265,6 +269,31 @@ def test_search_scores_once_per_request(seeded):
 
     assert out["results"]
     assert out["facets"].get("type")
-    scoring = [s for s in statements if "WITH b AS" in s]
+    scoring = [s for s in statements if "WITH b0 AS" in s]
     assert len(scoring) == 1, scoring
     assert sum("search_matches_" in s for s in statements) >= 2
+
+
+def test_match_ids_keeps_bm25_hits_when_hybrid_has_no_vector(seeded, monkeypatch):
+    """#1097 Isaac review: with the embedder off (or failing) hybrid still fuses
+    the keyword and BM25 lists. The visibility stage's match_ids must keep the
+    BM25-only hits too, or the final search loses them."""
+    from types import SimpleNamespace
+
+    from src.models.search_config import HybridConfig, SearchConfig
+
+    config = SearchConfig(hybrid=HybridConfig(bm25_weight=1.0))
+    engine = SimpleNamespace(has_bm25=True, has_trgm=False, name="test", installed=set(),
+                             reason=None)
+    # "churn" matches product::1 by keyword; BM25 also ranks product::2
+    monkeypatch.setattr(repo, "bm25_rank", lambda *a, **k: [("product::2", 1.0)])
+
+    found = repo.hybrid_search(seeded, "churn", query_vector=None, mode="hybrid",
+                               config=config, engine=engine, limit=50)
+    ids = repo.match_ids(seeded, "churn", query_vector=None, mode="hybrid",
+                         config=config, engine=engine)
+
+    assert {r["id"] for r in found["results"]} == {"1", "2"}  # result rows carry bare ids
+    assert sorted(ids) == ["product::1", "product::2"]
+    # lexical stays the keyword matches alone
+    assert repo.match_ids(seeded, "churn", config=config, engine=engine) == ["product::1"]

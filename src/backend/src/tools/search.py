@@ -108,7 +108,13 @@ class GlobalSearchTool(BaseTool):
             # visibility, and projects the project list hides (as /api/search),
             # are dropped before pagination and facets (the REST read rules,
             # src.tools.read_access).
-            # Off the event loop: the query may be embedded by a remote endpoint (#1061).
+            # Both searches run off the event loop: the query may be embedded by
+            # a remote endpoint (#1061, #1097 review).
+            visible = await vis.allowed_ids_by_type(
+                ctx, type, visibility=applied,
+                min_certification_level=min_certification_level,
+                include_history=include_history, query=query,
+            )
             data = await asyncio.to_thread(
                 ctx.search_manager.query_index,
                 query,
@@ -116,11 +122,7 @@ class GlobalSearchTool(BaseTool):
                 limit=limit,
                 offset=offset,
                 allowed_ids_by_type={
-                    **vis.allowed_ids_by_type(
-                        ctx, type, visibility=applied,
-                        min_certification_level=min_certification_level,
-                        include_history=include_history, query=query,
-                    ),
+                    **visible,
                     **read_access.allowed_project_ids_by_type(ctx, type),
                     # Assets and the documents imported for them: the asset read rule.
                     **read_access.allowed_asset_ids_by_type(ctx, type),

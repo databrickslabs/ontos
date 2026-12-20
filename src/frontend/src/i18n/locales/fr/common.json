@@ -802,7 +802,25 @@
     "tabInfo": "Infos",
     "tabMemberships": "Appartenances",
     "detailsFailed": "Échec de la récupération des détails de l'utilisateur",
-    "loadFailed": "Échec du chargement des données de profil"
+    "loadFailed": "Échec du chargement des données de profil",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Groupes de l'espace de travail indisponibles",
+        "description": "Databricks n'a renvoyé aucun groupe pour vous ; votre e-mail sert donc de groupe unique. Seuls les rôles attribués à votre e-mail s'appliquent."
+      },
+      "scope_missing": {
+        "title": "Ontos ne peut pas lire vos groupes de l'espace de travail",
+        "description": "Votre connexion Databricks pour cette application n'inclut pas les autorisations demandées par Ontos, ce qui signifie généralement que la demande d'autorisations de l'application n'a pas été acceptée. Vous êtes connecté uniquement par e-mail ; seuls les rôles attribués à votre e-mail s'appliquent. Demandez à votre administrateur Ontos de vous aider à accorder les autorisations de l'application."
+      },
+      "user_token_missing": {
+        "title": "Ontos ne peut pas lire vos groupes de l'espace de travail",
+        "description": "Databricks n'a pas transmis votre connexion à Ontos, et l'application n'a pas pu vous retrouver elle-même. Vous êtes connecté uniquement par e-mail ; seuls les rôles attribués à votre e-mail s'appliquent. Demandez à votre administrateur Ontos de vérifier l'autorisation utilisateur de l'application."
+      },
+      "lookup_failed": {
+        "title": "Ontos ne peut pas lire vos groupes de l'espace de travail",
+        "description": "La lecture de votre compte depuis Databricks a échoué. Vous êtes connecté uniquement par e-mail ; seuls les rôles attribués à votre e-mail s'appliquent. Rechargez la page et, si le problème persiste, contactez votre administrateur Ontos."
+      }
+    }
   },
   "importSummary": {
     "created": "Créés : {{created}}.",

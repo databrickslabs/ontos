@@ -231,6 +231,7 @@ class TestUsersManager:
         result = manager.get_current_user(obo_client=obo, real_ip="10.0.0.1")
 
         assert result.groups == ["data_engineers", "admins"]
+        assert result.identity_issue is None
         # users.get(id) NOT called when me() already returned groups.
         obo.users.get.assert_not_called()
 
@@ -292,6 +293,7 @@ class TestUsersManager:
         result = manager.get_current_user(obo_client=obo, real_ip="10.0.0.1")
 
         assert result.groups == ["test@example.com"]
+        assert result.identity_issue == "groups_unavailable"
 
     def test_get_current_user_email_fallback_when_users_get_raises(
         self, manager, mock_databricks_user

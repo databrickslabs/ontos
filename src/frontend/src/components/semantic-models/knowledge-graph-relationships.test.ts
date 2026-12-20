@@ -5,7 +5,10 @@ import {
   selectRelationshipProperties,
 } from './knowledge-graph-relationships';
 
-const node = (iri: string, concept_type: OntologyConcept['concept_type'] = 'class'): OntologyConcept => ({
+const node = (
+  iri: string,
+  concept_type: OntologyConcept['concept_type'] = 'class'
+): OntologyConcept => ({
   iri,
   label: iri,
   concept_type,
@@ -21,7 +24,7 @@ const prop = (
   iri: string,
   domain?: string,
   range?: string,
-  property_type: OntologyConcept['property_type'] = 'object',
+  property_type: OntologyConcept['property_type'] = 'object'
 ): OntologyConcept => ({ ...node(iri, 'property'), property_type, domain, range });
 
 const booking = node('urn:booking');
@@ -32,7 +35,10 @@ const locatedIn = prop('urn:located-in', 'urn:location', 'urn:location');
 
 describe('selectRelationshipProperties', () => {
   it('keeps object properties whose domain and range are both shown classes', () => {
-    const result = selectRelationshipProperties([booking, customer, location], [bookedBy, locatedIn]);
+    const result = selectRelationshipProperties(
+      [booking, customer, location],
+      [bookedBy, locatedIn]
+    );
     expect(result.map((p) => p.iri)).toEqual(['urn:booked-by', 'urn:located-in']);
   });
 
@@ -45,7 +51,7 @@ describe('selectRelationshipProperties', () => {
         prop('urn:has-address', undefined, 'urn:customer'),
         prop('urn:visits', 'urn:booking', 'urn:not-shown'),
         { ...prop('urn:sub', undefined, 'urn:customer'), domains: ['urn:review'] },
-      ],
+      ]
     );
     expect(result).toEqual([]);
   });
@@ -57,14 +63,17 @@ describe('selectRelationshipProperties', () => {
   });
 
   it('keeps a property whose union domain has at least one shown class', () => {
-    const submittedBy = { ...prop('urn:submitted-by', undefined, 'urn:customer'), domains: ['urn:review', 'urn:booking'] };
+    const submittedBy = {
+      ...prop('urn:submitted-by', undefined, 'urn:customer'),
+      domains: ['urn:review', 'urn:booking'],
+    };
     expect(selectRelationshipProperties([booking, customer], [submittedBy])).toEqual([submittedBy]);
   });
 
   it('does not treat individuals as class ends', () => {
     const vegan = node('urn:vegan', 'individual');
     expect(
-      selectRelationshipProperties([booking, vegan], [prop('urn:x', 'urn:booking', 'urn:vegan')]),
+      selectRelationshipProperties([booking, vegan], [prop('urn:x', 'urn:booking', 'urn:vegan')])
     ).toEqual([]);
   });
 });
@@ -77,15 +86,27 @@ describe('buildRelationshipElements', () => {
       [bookedBy, locatedIn],
       [],
       new Set(['urn:booking', 'urn:customer', 'urn:location']),
-      label,
+      label
     );
     expect(els).toEqual([
       {
-        data: { id: 'rel_urn:booked-by|urn:booking|urn:customer', source: 'urn:booking', target: 'urn:customer', label: 'label:urn:booked-by', conceptData: bookedBy },
+        data: {
+          id: 'rel_urn:booked-by|urn:booking|urn:customer',
+          source: 'urn:booking',
+          target: 'urn:customer',
+          label: 'label:urn:booked-by',
+          conceptData: bookedBy,
+        },
         classes: 'relationship-edge',
       },
       {
-        data: { id: 'rel_urn:located-in|urn:location|urn:location', source: 'urn:location', target: 'urn:location', label: 'label:urn:located-in', conceptData: locatedIn },
+        data: {
+          id: 'rel_urn:located-in|urn:location|urn:location',
+          source: 'urn:location',
+          target: 'urn:location',
+          label: 'label:urn:located-in',
+          conceptData: locatedIn,
+        },
         classes: 'relationship-edge',
       },
     ]);
@@ -102,7 +123,7 @@ describe('buildRelationshipElements', () => {
       [forDeparture],
       [],
       new Set([booking.iri, review.iri, customer.iri]),
-      label,
+      label
     );
     expect(els.map((e) => [e.data.source, e.data.target])).toEqual([
       ['urn:booking', 'urn:customer'],
@@ -113,8 +134,15 @@ describe('buildRelationshipElements', () => {
 
   it('prefers domains/ranges over the single domain/range', () => {
     const p = { ...bookedBy, domains: ['urn:location'], ranges: ['urn:location'] };
-    const els = buildRelationshipElements([p], [], new Set(['urn:booking', 'urn:customer', 'urn:location']), label);
-    expect(els.map((e) => [e.data.source, e.data.target])).toEqual([['urn:location', 'urn:location']]);
+    const els = buildRelationshipElements(
+      [p],
+      [],
+      new Set(['urn:booking', 'urn:customer', 'urn:location']),
+      label
+    );
+    expect(els.map((e) => [e.data.source, e.data.target])).toEqual([
+      ['urn:location', 'urn:location'],
+    ]);
   });
 
   it('skips arrows whose ends are hidden', () => {
@@ -122,25 +150,48 @@ describe('buildRelationshipElements', () => {
   });
 
   it('links a property node to each of its domain classes with an unlabelled edge', () => {
-    const startDate = prop('urn:start-date', 'urn:booking', 'http://www.w3.org/2001/XMLSchema#date', 'datatype');
-    const noDomain = prop('urn:amount', undefined, 'http://www.w3.org/2001/XMLSchema#decimal', 'datatype');
+    const startDate = prop(
+      'urn:start-date',
+      'urn:booking',
+      'http://www.w3.org/2001/XMLSchema#date',
+      'datatype'
+    );
+    const noDomain = prop(
+      'urn:amount',
+      undefined,
+      'http://www.w3.org/2001/XMLSchema#decimal',
+      'datatype'
+    );
     const els = buildRelationshipElements(
       [],
       [startDate, noDomain],
       new Set(['urn:booking', 'urn:start-date', 'urn:amount']),
-      label,
+      label
     );
     expect(els).toEqual([
       {
-        data: { id: 'attr_urn:start-date|urn:booking', source: 'urn:booking', target: 'urn:start-date', label: '' },
+        data: {
+          id: 'attr_urn:start-date|urn:booking',
+          source: 'urn:booking',
+          target: 'urn:start-date',
+          label: '',
+        },
         classes: 'attribute-edge',
       },
     ]);
   });
 
   it('links a property node to every class of a union domain', () => {
-    const submittedAt = { ...prop('urn:submitted-at', undefined, undefined, 'datatype'), domains: ['urn:booking', 'urn:customer'] };
-    const els = buildRelationshipElements([], [submittedAt], new Set(['urn:booking', 'urn:customer', 'urn:submitted-at']), label);
+    const submittedAt = {
+      ...prop('urn:submitted-at', undefined, undefined, 'datatype'),
+      domains: ['urn:booking', 'urn:customer'],
+    };
+    const els = buildRelationshipElements(
+      [],
+      [submittedAt],
+      new Set(['urn:booking', 'urn:customer', 'urn:submitted-at']),
+      label
+    );
     expect(els.map((e) => e.data.source)).toEqual(['urn:booking', 'urn:customer']);
   });
 });

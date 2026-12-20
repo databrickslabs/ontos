@@ -29,7 +29,7 @@ export function relationshipEnds(p: OntologyConcept): { domains: string[]; range
  */
 export function selectRelationshipProperties(
   concepts: OntologyConcept[],
-  relationships: OntologyConcept[] = [],
+  relationships: OntologyConcept[] = []
 ): OntologyConcept[] {
   const classIris = new Set(concepts.filter(isGraphNodeType).map((c) => c.iri));
   const seen = new Set<string>();
@@ -58,7 +58,7 @@ export function buildRelationshipElements(
   relationshipProps: OntologyConcept[],
   propertyNodes: OntologyConcept[],
   visibleIris: Set<string>,
-  labelOf: (concept: OntologyConcept) => string,
+  labelOf: (concept: OntologyConcept) => string
 ): ElementDefinition[] {
   const elements: ElementDefinition[] = [];
   for (const p of relationshipProps) {

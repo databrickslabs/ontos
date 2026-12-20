@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from rdflib import BNode, ConjunctiveGraph, Literal, URIRef
+from rdflib import BNode, Dataset, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import OWL, RDF, RDFS, SKOS, XSD
 
@@ -36,9 +36,12 @@ def _union(ctx, members, node=None):
 
 @pytest.fixture
 def graph(manager):
-    cg = ConjunctiveGraph()
+    # Like the manager's graph: queries see every named graph
+    cg = Dataset(default_union=True)
     ctx = cg.get_context(CTX)
-    review, complaint, booking, person = (URIRef(EX + n) for n in ("review", "complaint", "booking", "person"))
+    review, complaint, booking, person = (
+        URIRef(EX + n) for n in ("review", "complaint", "booking", "person")
+    )
     for c in (review, complaint, booking, person):
         ctx.add((c, RDF.type, OWL.Class))
 
@@ -79,7 +82,11 @@ def graph(manager):
 
 
 def _listed(manager):
-    return {c.iri.rsplit("/", 1)[-1]: c for c in manager._compute_all_concepts() if c.concept_type == "property"}
+    return {
+        c.iri.rsplit("/", 1)[-1]: c
+        for c in manager._compute_all_concepts()
+        if c.concept_type == "property"
+    }
 
 
 def test_listing_expands_a_union_domain(graph):

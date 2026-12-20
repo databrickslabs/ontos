@@ -69,6 +69,11 @@ export interface UseExploreConceptsResult {
   availableSources: string[];
   sourceConceptCounts: Record<string, number>;
   filteredConcepts: OntologyConcept[];
+  /**
+   * Object properties of the visible sources, whether or not the Properties
+   * filter is on: the Graph view draws them as arrows between classes.
+   */
+  relationshipConcepts: OntologyConcept[];
   totalConcepts: number;
   totalProperties: number;
   refetch: () => Promise<void>;
@@ -173,6 +178,19 @@ export function useExploreConcepts(): UseExploreConceptsResult {
     }
     return combined;
   }, [groupedConcepts, groupedProperties, hiddenSources, showProperties]);
+
+  const relationshipConcepts = useMemo(() => {
+    const seenIris = new Set<string>();
+    const result: OntologyConcept[] = [];
+    for (const item of [...Object.values(groupedConcepts).flat(), ...Object.values(groupedProperties).flat()]) {
+      if (item.concept_type !== 'property' || item.property_type !== 'object') continue;
+      if (item.source_context && hiddenSources.includes(item.source_context)) continue;
+      if (seenIris.has(item.iri)) continue;
+      seenIris.add(item.iri);
+      result.push(item);
+    }
+    return result;
+  }, [groupedConcepts, groupedProperties, hiddenSources]);
 
   const fetchData = useCallback(async () => {
     setIsLoading(true);
@@ -304,6 +322,7 @@ export function useExploreConcepts(): UseExploreConceptsResult {
     availableSources,
     sourceConceptCounts,
     filteredConcepts,
+    relationshipConcepts,
     totalConcepts,
     totalProperties,
     refetch: fetchData,

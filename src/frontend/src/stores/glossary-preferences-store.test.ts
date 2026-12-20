@@ -193,6 +193,7 @@ describe('glossary preferences store', () => {
       expect(s.graphShowDomainBoxes).toBe(true);
       expect(s.graphShowNodeLabels).toBe(false);
       expect(s.graphShowEdgeLabels).toBe(false);
+      expect(s.graphShowRelationships).toBe(true);
       expect(s.graphNodeSize).toBe(24);
       expect(s.graphSpacing).toBe(80);
     });
@@ -206,6 +207,7 @@ describe('glossary preferences store', () => {
         s.setGraphOption('graphShowDomainBoxes', false);
         s.setGraphOption('graphNodeSize', 40);
         s.setGraphOption('graphSpacing', 120);
+        s.setGraphOption('graphShowRelationships', false);
       });
       const persisted = options.partialize!(useGlossaryPreferencesStore.getState()) as Record<string, unknown>;
       expect(persisted).toMatchObject({
@@ -216,6 +218,7 @@ describe('glossary preferences store', () => {
         graphShowDomainBoxes: false,
         graphNodeSize: 40,
         graphSpacing: 120,
+        graphShowRelationships: false,
       });
       // Session-only fields remain excluded.
       expect(persisted).not.toHaveProperty('conceptListSearch');

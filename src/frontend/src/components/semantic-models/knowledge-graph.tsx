@@ -21,7 +21,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { ZoomIn, ZoomOut, Maximize, RotateCcw, Expand, Group, Ungroup, ChevronDown, Tag, Workflow, CircleDot, MoveHorizontal } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize, RotateCcw, Expand, Group, Ungroup, ChevronDown, Tag, Workflow, CircleDot, MoveHorizontal, Waypoints } from 'lucide-react';
+import {
+  buildRelationshipElements,
+  selectRelationshipProperties,
+} from './knowledge-graph-relationships';
 import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils';
 import { useGlossaryPreferencesStore } from '@/stores/glossary-preferences-store';
@@ -224,6 +228,11 @@ interface KnowledgeGraphProps {
   onNodeClick: (concept: OntologyConcept) => void;
   showRootBadges?: boolean;
   selectedLanguage?: string;
+  /**
+   * Object properties to draw as arrows between classes, even when they are
+   * not in `concepts` (e.g. the Explore "Properties" filter is off).
+   */
+  relationships?: OntologyConcept[];
 }
 
 interface GraphData {
@@ -240,6 +249,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   onNodeClick,
   showRootBadges = true,
   selectedLanguage = 'en',
+  relationships,
 }) => {
   const { t } = useTranslation(['semantic-models', 'common']);
   const cyRef = useRef<Core | null>(null);
@@ -255,6 +265,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const showDomainBoxes = useGlossaryPreferencesStore((s) => s.graphShowDomainBoxes);
   const showNodeLabels = useGlossaryPreferencesStore((s) => s.graphShowNodeLabels);
   const showEdgeLabels = useGlossaryPreferencesStore((s) => s.graphShowEdgeLabels);
+  const showRelationships = useGlossaryPreferencesStore((s) => s.graphShowRelationships);
   const nodeSize = useGlossaryPreferencesStore((s) => s.graphNodeSize);
   const spacing = useGlossaryPreferencesStore((s) => s.graphSpacing);
   const setGraphOption = useGlossaryPreferencesStore((s) => s.setGraphOption);
@@ -269,6 +280,10 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   );
   const setShowEdgeLabels = useCallback(
     (v: boolean | ((prev: boolean) => boolean)) => setGraphOption('graphShowEdgeLabels', v),
+    [setGraphOption],
+  );
+  const setShowRelationships = useCallback(
+    (v: boolean | ((prev: boolean) => boolean)) => setGraphOption('graphShowRelationships', v),
     [setGraphOption],
   );
   const setNodeSize = useCallback((v: number) => setGraphOption('graphNodeSize', v), [setGraphOption]);
@@ -317,9 +332,18 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
 
   // Transform concepts to Cytoscape elements
   const graphData = useMemo((): GraphData => {
+    // Object properties linking two shown classes are drawn as arrows between
+    // them instead of as free-standing nodes.
+    const relationshipProps = showRelationships
+      ? selectRelationshipProperties(concepts, relationships)
+      : [];
+    const relationshipIris = new Set(relationshipProps.map((p) => p.iri));
+
     // Include classes, concepts, and properties (matching the tree view)
     const visibleConcepts = concepts.filter(
-      (c) => c.concept_type === 'class' || c.concept_type === 'concept' || c.concept_type === 'property'
+      (c) =>
+        (c.concept_type === 'class' || c.concept_type === 'concept' || c.concept_type === 'property') &&
+        !relationshipIris.has(c.iri)
     );
 
     // Build concept map for fast lookups
@@ -471,8 +495,19 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
       });
     });
 
+    if (showRelationships) {
+      elements.push(
+        ...buildRelationshipElements(
+          relationshipProps,
+          filteredConcepts.filter((c) => c.concept_type === 'property'),
+          visibleNodeIris,
+          (c) => resolveLabel(c, selectedLanguage),
+        ),
+      );
+    }
+
     return { elements, rootNodes, rootColors, getRootDescendants };
-  }, [concepts, hiddenRoots, showDomainBoxes, selectedLanguage]);
+  }, [concepts, relationships, hiddenRoots, showDomainBoxes, showRelationships, selectedLanguage]);
 
   // Create stylesheet based on dark mode
   // Cytoscape stylesheet - using any[] due to complex type definitions
@@ -480,6 +515,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     const textColor = isDarkMode ? '#f1f5f9' : '#1f2937';
     const textOutlineColor = isDarkMode ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)';
     const edgeColor = isDarkMode ? '#71717a' : '#64748b';
+    const relationshipColor = isDarkMode ? '#818cf8' : '#6366f1';
     const domainBgOpacity = isDarkMode ? 0.15 : 0.12;
     
     return [
@@ -595,6 +631,26 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
           'text-background-opacity': 0,
         },
       },
+      // Relationships (object properties) between classes
+      {
+        selector: '.relationship-edge',
+        style: {
+          'line-color': relationshipColor,
+          'target-arrow-color': relationshipColor,
+          'target-arrow-shape': 'vee',
+          'opacity': 0.8,
+        },
+      },
+      // Property node to the class it describes
+      {
+        selector: '.attribute-edge',
+        style: {
+          'width': 1,
+          'line-style': 'dotted',
+          'target-arrow-shape': 'none',
+          'opacity': 0.5,
+        },
+      },
       // Edge hover
       {
         selector: 'edge.hover',
@@ -689,6 +745,14 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
       const nodeData = evt.target.data();
       if (nodeData.conceptData) {
         onNodeClick(nodeData.conceptData);
+      }
+    });
+
+    // Relationship click opens the property, like a node click
+    cy.on('tap', 'edge.relationship-edge', (evt) => {
+      const edgeData = evt.target.data();
+      if (edgeData.conceptData) {
+        onNodeClick(edgeData.conceptData);
       }
     });
 
@@ -842,6 +906,18 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
           >
             <Workflow className="h-4 w-4" />
             <span>{t('semantic-models:knowledgeGraph.toolbar.edgeLabels')}</span>
+          </Button>
+
+          <Button
+            variant={showRelationships ? "secondary" : "ghost"}
+            size="sm"
+            className="h-8 gap-1.5"
+            onClick={() => setShowRelationships(prev => !prev)}
+            aria-pressed={showRelationships}
+            title={showRelationships ? t('semantic-models:knowledgeGraph.toolbar.hideRelationships') : t('semantic-models:knowledgeGraph.toolbar.showRelationships')}
+          >
+            <Waypoints className="h-4 w-4" />
+            <span>{t('semantic-models:knowledgeGraph.toolbar.relationships')}</span>
           </Button>
 
           <Popover>
@@ -1018,6 +1094,17 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
                 >
                   <Workflow className="h-4 w-4" />
                   <span>{t('semantic-models:knowledgeGraph.toolbar.edgeLabels')}</span>
+                </Button>
+                <Button
+                  variant={showRelationships ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-8 gap-1.5"
+                  onClick={() => setShowRelationships(prev => !prev)}
+                  aria-pressed={showRelationships}
+                  title={showRelationships ? t('semantic-models:knowledgeGraph.toolbar.hideRelationships') : t('semantic-models:knowledgeGraph.toolbar.showRelationships')}
+                >
+                  <Waypoints className="h-4 w-4" />
+                  <span>{t('semantic-models:knowledgeGraph.toolbar.relationships')}</span>
                 </Button>
                 <Popover>
                   <PopoverTrigger asChild>

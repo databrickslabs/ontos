@@ -21,6 +21,8 @@ export interface GraphOptions {
   graphShowDomainBoxes: boolean;
   graphShowNodeLabels: boolean;
   graphShowEdgeLabels: boolean;
+  // Draw object properties as arrows between classes in the Graph view
+  graphShowRelationships: boolean;
   graphNodeSize: number;
   graphSpacing: number;
 }
@@ -30,6 +32,7 @@ export const DEFAULT_GRAPH_OPTIONS: GraphOptions = {
   graphShowDomainBoxes: true,
   graphShowNodeLabels: false,
   graphShowEdgeLabels: false,
+  graphShowRelationships: true,
   graphNodeSize: 24,
   graphSpacing: 80,
 };
@@ -302,6 +305,7 @@ export const useGlossaryPreferencesStore = create<GlossaryPreferencesState>()(
         graphShowDomainBoxes: state.graphShowDomainBoxes,
         graphShowNodeLabels: state.graphShowNodeLabels,
         graphShowEdgeLabels: state.graphShowEdgeLabels,
+        graphShowRelationships: state.graphShowRelationships,
         graphNodeSize: state.graphNodeSize,
         graphSpacing: state.graphSpacing,
         // Scroll position and the Explore search text (`conceptListSearch`)

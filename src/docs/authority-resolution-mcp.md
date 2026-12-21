@@ -117,14 +117,14 @@ Returns the AR with its status, maturity level, DNA-Coefficient (decision-log on
 
 Returns what an agent needs to call this AR, generated from the AR's current definition:
 
-- `tools`: the `resolve_authority` stanza (and `find_authority_for_concept` when a business concept is linked to the AR): the argument names, which are required, and an example call built from the AR's scope.
+- `tools`: the `resolve_authority` stanza (and `find_authority_for_concept` when a business concept is linked to the AR): the argument names, which are required, and an example call built from the AR's scope. The example's `ar_id` is the slug only when this version is the family's active one; for any other version it is that version's id, so the call reaches the version the contract describes.
 - `request_fields`: the fields the AR's rules and checks read, with the type inferred from the rule and whether to send each as an argument or in `context`.
 - `ar_parameters` and `server_supplied`: what the AR sets itself (for example `ctx.threshold`) and what Ontos reads on its own (`policy_ref.*`, `fact.*`). Do not send these.
 - `duties`: the duties a `conditional` verdict can carry.
 - `policy`: the cited policy reference and which verdicts its validity can return.
 - `prompt`: a system-prompt fragment that says how to act on each verdict.
 
-It records nothing and answers the same to every caller with Read-only on the feature. The REST route is `GET /api/authority/relations/{relation_id}/agent-contract`.
+It records nothing. Every caller with Read-only on the feature gets the same answer, except that for an AR whose chain resolves as the app SP, a caller who is not an Admin gets no concept links and no `find_authority_for_concept` stanza (as `find_authority_for_concept` leaves that AR out for them). The REST route is `GET /api/authority/relations/{relation_id}/agent-contract`.
 
 ### `compute_dna_coefficient`
 

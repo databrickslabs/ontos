@@ -6,7 +6,7 @@ backfill updates only Admin, so o5_compliance_values_grant grants the same level
 stored row that still equals a seeded definition of its role, and leaves a changed row alone.
 
 The last section runs the real Alembic upgrade from development's head (o4's parent) to
-the head, on SQLite and, when one is configured, on Postgres.
+the end of #731's chain (o6), on SQLite and, when one is configured, on Postgres.
 """
 import importlib.util
 import json
@@ -430,11 +430,17 @@ def _insert_role(conn, role_id, name, fp):
         {'id': role_id, 'name': name, 'fp': json.dumps(fp), 'admin': name == 'Admin'})
 
 
+# The last revision of #731's chain. Not 'head': the schema above comes from today's models,
+# so a later migration that adds a column would add it a second time.
+_TEMPLATES_HEAD = 'o6_compliance_value_is_default'
+
+
 def _upgrade_to_head(engine, schema, config, script):
     def steps(rev, _context):
-        return script._upgrade_revs('head', rev)
+        return script._upgrade_revs(_TEMPLATES_HEAD, rev)
 
-    with engine.connect() as conn, EnvironmentContext(config, script, fn=steps, destination_rev='head'):
+    env = EnvironmentContext(config, script, fn=steps, destination_rev=_TEMPLATES_HEAD)
+    with engine.connect() as conn, env:
         context.configure(connection=conn, transactional_ddl=False, transaction_per_migration=False,
                           version_table_schema=schema)
         context.run_migrations()
@@ -457,7 +463,8 @@ def test_upgrade_from_developments_head_grants_the_seeded_roles(dev_db):
     _upgrade_to_head(engine, schema, config, script)
 
     with engine.connect() as conn:
-        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalars().all() == [script.get_current_head()]
+        versions = conn.execute(text('SELECT version_num FROM alembic_version')).scalars().all()
+        assert versions == [_TEMPLATES_HEAD]
         stored = {i: json.loads(fp) for i, fp in conn.execute(text('SELECT id, feature_permissions FROM app_roles'))}
     for role in rows:
         assert stored[role] == {**rows[role], _FEATURE: EXPECTED_GRANTS[role]}

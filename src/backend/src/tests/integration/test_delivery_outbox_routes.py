@@ -137,6 +137,9 @@ def test_contract_save_retries_via_outbox_and_writes_odcs(client, git):
         'name': name, 'version': '1.0.0', 'status': 'active',
         'schema': [{'name': 'events', 'logicalType': 'object', 'properties': [
             {'name': 'event_id', 'logicalType': 'string', 'required': True},
+            {'name': 'payload', 'logicalType': 'object', 'properties': [
+                {'name': 'kind', 'logicalType': 'string'},
+            ]},
         ]}],
     })
     assert response.status_code == 200, response.text
@@ -154,6 +157,7 @@ def test_contract_save_retries_via_outbox_and_writes_odcs(client, git):
     [document] = [doc for doc in git.files.values() if doc.get('id') == contract_id]
     assert document['kind'] == 'DataContract'
     assert document['schema'][0]['properties'][0]['name'] == 'event_id'
+    assert document['schema'][0]['properties'][1]['properties'][0]['name'] == 'kind'
     assert 'spec' not in document
 
     response = client.put(f'/api/data-contracts/{contract_id}', json={
@@ -162,3 +166,4 @@ def test_contract_save_retries_via_outbox_and_writes_odcs(client, git):
     assert response.status_code == 200, response.text
     [document] = [doc for doc in git.files.values() if doc.get('id') == contract_id]
     assert document['description']['purpose'] == 'Updated events'
+    assert document['schema'][0]['properties'][1]['properties'][0]['name'] == 'kind'

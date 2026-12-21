@@ -70,6 +70,7 @@ from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
 from src.common.lifecycle_status import check_status_unchanged
+from src.utils.odcs_property_hierarchy import nest_properties, property_rows
 from src.common.version_visibility import caller_identities, owns_draft
 
 from src.controller.lifecycle_service import lifecycle_service
@@ -1419,6 +1420,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if description:
             odcs['description'] = description
             
+        property_hierarchies = []
         # Build schema array from relationships
         if hasattr(db_obj, 'schema_objects') and db_obj.schema_objects:
             relationship_ids = all_relationship_ids or _writes_relationship_ids(db_obj.api_version)
@@ -1703,6 +1705,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     if ctx_dict:
                         schema_dict['context'] = ctx_dict
 
+                property_hierarchies.append((list(schema_obj.properties), schema_dict))
                 schema.append(schema_dict)
             odcs['schema'] = schema
 
@@ -2046,6 +2049,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # Log error but don't fail export
             logger.warning(f"Failed to inject semantic assignments during ODCS export: {e}")
 
+        # Keep semantic-link injection above independent of nesting depth.
+        for rows, document in property_hierarchies:
+            document['properties'] = nest_properties(rows, document['properties'])
+
         return odcs
 
     # --- App startup data loader ---
@@ -2261,12 +2268,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
             properties = schema_dict.get('properties', [])
 
-            for position, prop_data in enumerate(properties or []):
-                if hasattr(prop_data, 'model_dump'):
-                    prop_dict = prop_data.model_dump()
-                else:
-                    prop_dict = prop_data
-
+            for prop_dict, prop_id, parent_id, position in property_rows(properties):
                 logical_type_options = read_type_options(prop_dict)
                 # ontos.* custom properties are type options, not custom properties;
                 # an array's items.logicalType is its item type
@@ -2300,10 +2302,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if prop_dict.get('transformSourceObjects'):
                     transform_source_objects_json = json.dumps(prop_dict['transformSourceObjects']) if isinstance(prop_dict['transformSourceObjects'], list) else str(prop_dict['transformSourceObjects'])
 
-                prop_id = str(uuid4())
                 prop = SchemaPropertyDb(
                     id=prop_id,
                     object_id=schema_obj_id,
+                    parent_property_id=parent_id,
                     stable_id=prop_dict.get('id'),
                     name=prop_dict.get('name', 'column'),
                     logical_type=prop_dict.get('logicalType') or prop_dict.get('logical_type', 'string'),
@@ -8958,6 +8960,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     item["logicalTypeOptions"] = options
                 prop_items.append(item)
 
+            prop_items = nest_properties(props_by_object.get(schema_obj.id, []), prop_items)
+
             schema_objects.append(SchemaObject(
                 name=schema_obj.name,
                 stableId=schema_obj.stable_id,
@@ -8969,7 +8973,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 dataGranularityDescription=schema_obj.data_granularity_description,
                 relationships=[_relationship_read(r) for r in schema_obj.relationships] or None,
                 properties=prop_items,
-                propertyCount=len(prop_items),
+                propertyCount=len(props_by_object.get(schema_obj.id, [])),
                 context=self._build_context_dict(getattr(schema_obj, 'context', None)),
             ))
         

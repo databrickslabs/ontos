@@ -114,3 +114,27 @@ def test_delivery_failure_keeps_the_saved_contract_and_retryable_intent(saving_s
     rows = saving_session.query(DeliveryOutboxDb).all()
     assert len(rows) == 2
     assert all(row.status == 'pending' and row.attempts == 1 for row in rows)
+
+
+@pytest.mark.parametrize('entity_type', ['DataDomain', 'DataProduct'])
+def test_legacy_callers_do_not_deliver_indirectly_before_the_response(entity_type, monkeypatch):
+    from fastapi import BackgroundTasks
+    from src.common.delivery_mixin import DeliveryMixin
+    from src.controller.delivery_service import DeliveryChangeType
+    from src.db_models.data_domains import DataDomain
+    from src.db_models.data_products import DataProductDb
+
+    service = MagicMock()
+    service.get_active_modes.return_value = [DeliveryMode.INDIRECT, DeliveryMode.MANUAL]
+    monkeypatch.setattr('src.controller.delivery_service.get_delivery_service', lambda: service)
+    mixin = DeliveryMixin()
+    mixin.DELIVERY_ENTITY_TYPE = entity_type
+    entity = (DataDomain(id='domain-precommit', name='Operations', created_by='producer')
+              if entity_type == 'DataDomain' else
+              DataProductDb(id='product-precommit', name='Order Events', version='1.0.0', status='active'))
+    change = (DeliveryChangeType.DOMAIN_CREATE if entity_type == 'DataDomain' else
+              DeliveryChangeType.PRODUCT_CREATE)
+    background = BackgroundTasks()
+    assert mixin._queue_delivery(entity, change, background_tasks=background)
+    service.deliver.assert_not_called()
+    assert len(background.tasks) == 1

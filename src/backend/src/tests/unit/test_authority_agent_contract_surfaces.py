@@ -107,6 +107,62 @@ def test_a_read_resolves_the_slug_to_the_active_version(db_session):
     assert contract["relation"]["id"] == rel.id
 
 
+def _assert_handle_reaches_the_described_row(mgr, db, contract):
+    assert mgr.resolve_relation_ref(db, contract["ar_id"]).id == contract["relation"]["id"]
+
+
+def test_an_older_active_version_is_pinned_by_id_and_describes_its_own_scope(db_session):
+    """Review (blocker 1): v1 and v2 are both active and v2 adds a scope key. The slug reaches v2,
+    so v1's contract must call by its id and list only v1's scope."""
+    mgr = AuthorityResolutionManager()
+    v1 = _active_ar(mgr, db_session, "agent-contract-two-active")
+    v2 = mgr.create_new_version(db_session, v1.id, "2.0.0")
+    v2.domain_context = {
+        "scope": [
+            {"leftOperand": "arf:market", "operator": "eq", "rightOperand": "DE"},
+            {"leftOperand": "arf:channel", "operator": "eq", "rightOperand": "web"},
+        ],
+        "params": {},
+    }
+    v2.status = STATUS_ACTIVE
+    db_session.commit()
+    assert mgr.resolve_relation_ref(db_session, "agent-contract-two-active").id == v2.id
+
+    old = mgr.agent_contract(db_session, v1)
+    new = mgr.agent_contract(db_session, v2)
+
+    assert old["ar_id"] == v1.id
+    assert [s["key"] for s in old["scope"]] == ["market"]
+    assert old["relation"]["ready"] is True
+    assert old["tools"][0]["example"]["ar_id"] == v1.id
+    _assert_handle_reaches_the_described_row(mgr, db_session, old)
+    assert new["ar_id"] == "agent-contract-two-active"
+    assert [s["key"] for s in new["scope"]] == ["market", "channel"]
+    _assert_handle_reaches_the_described_row(mgr, db_session, new)
+
+
+def test_a_draft_newer_version_is_pinned_by_id_and_not_ready_while_the_slug_reaches_the_active_one(
+    db_session,
+):
+    """Review (blocker 1): a draft v2 over an active v1. The slug reaches v1, so v2's contract must
+    call by its own id and say it is not usable yet; v1's contract keeps the slug."""
+    mgr = AuthorityResolutionManager()
+    v1 = _active_ar(mgr, db_session, "agent-contract-draft-newer")
+    v2 = mgr.create_new_version(db_session, v1.id, "2.0.0")
+    assert mgr.resolve_relation_ref(db_session, "agent-contract-draft-newer").id == v1.id
+
+    draft = mgr.agent_contract(db_session, v2)
+    active = mgr.agent_contract(db_session, v1)
+
+    assert draft["ar_id"] == v2.id
+    assert draft["relation"]["ready"] is False
+    assert "Not usable yet" in draft["prompt"]
+    _assert_handle_reaches_the_described_row(mgr, db_session, draft)
+    assert active["ar_id"] == "agent-contract-draft-newer"
+    assert active["relation"]["ready"] is True
+    _assert_handle_reaches_the_described_row(mgr, db_session, active)
+
+
 # ----------------------------------------------------------------- REST route
 
 

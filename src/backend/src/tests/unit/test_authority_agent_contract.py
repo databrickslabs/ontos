@@ -125,7 +125,7 @@ def test_without_a_concept_link_there_is_no_find_stanza_and_a_warning():
 
 
 def test_the_resolve_example_is_built_from_the_ar():
-    example = build_agent_contract(_demo_ar())["tools"][0]["example"]
+    example = build_agent_contract(_demo_ar(), handle="tb-promo")["tools"][0]["example"]
     assert example["ar_id"] == "tb-promo"
     assert example["action"] == "approve"
     # The scope value stands in for the market; the rest are placeholders typed by the rules.
@@ -137,10 +137,11 @@ def test_the_resolve_example_is_built_from_the_ar():
     assert example["actor_identity"] == "<string>"
 
 
-def test_the_handle_is_the_family_slug_and_falls_back_to_the_id():
-    assert build_agent_contract(_demo_ar())["ar_id"] == "tb-promo"
-    no_slug = _demo_ar(slug=None, family_slug=None)
-    assert build_agent_contract(no_slug)["ar_id"] == "uuid-tb-1"
+def test_the_handle_is_the_one_given_and_defaults_to_the_row_id():
+    # The manager passes the slug only for the family's active version; the row id always resolves.
+    assert build_agent_contract(_demo_ar())["ar_id"] == "uuid-tb-1"
+    assert build_agent_contract(_demo_ar(), handle="tb-promo")["ar_id"] == "tb-promo"
+    assert build_agent_contract(_demo_ar(), handle="tb-promo")["tools"][0]["example"]["ar_id"] == "tb-promo"
 
 
 def test_an_inactive_ar_is_not_ready_and_the_prompt_says_so():

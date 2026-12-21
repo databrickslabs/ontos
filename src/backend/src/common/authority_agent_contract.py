@@ -402,6 +402,7 @@ def _warnings(
     texts: list[tuple[str, str]],
     malformed: str | None,
     concepts: Sequence[dict[str, Any]],
+    concepts_hidden: bool,
     missing_params: list[str],
     ready: bool,
 ) -> list[str]:
@@ -418,7 +419,7 @@ def _warnings(
         out.append(
             "The AR has no enabled checks and no rule: resolve_authority answers no_authority (nothing to decide with)."
         )
-    if not concepts:
+    if not concepts and not concepts_hidden:
         out.append(
             "No business concept is linked to this AR: find_authority_for_concept cannot find it."
         )
@@ -436,6 +437,8 @@ def build_agent_contract(
     *,
     concepts: Sequence[dict[str, Any]] = (),
     basis_mode: str = BASIS_CONDITIONAL,
+    handle: str | None = None,
+    concepts_hidden: bool = False,
 ) -> dict[str, Any]:
     """The agent contract of one AR.
 
@@ -445,10 +448,16 @@ def build_agent_contract(
     ``policy`` (the citation) and ``policy_clause_refs``. ``concepts`` are the business
     concepts linked to the AR's family (``iri``, ``label``). ``basis_mode`` is the policy-basis
     mode the gate applies to this AR (its own override, else the app setting).
+
+    ``handle`` is the ``ar_id`` the agent calls with. It must resolve to the row ``ar`` describes:
+    the manager passes the family slug only when that row is the family's active version, and
+    the row id otherwise. The default, the row id, always resolves to this row. ``ready`` and
+    every rule and scope in the contract come from ``ar`` alone. ``concepts_hidden`` says the
+    caller may not see the linked concepts (they are left out and not reported missing).
     """
     if basis_mode not in (BASIS_OFF, BASIS_CONDITIONAL, BASIS_STRICT):
         raise ValueError(f"basis_mode must be off, conditional or strict, not {basis_mode!r}")
-    handle = ar.get("family_slug") or ar.get("slug") or ar.get("id")
+    handle = handle or ar.get("id")
     ready = ar.get("status") == "active"
     texts, malformed = _rule_texts(ar)
     fields, param_names, server, clauses = _collect_request_fields(ar, texts)
@@ -507,7 +516,9 @@ def build_agent_contract(
         "prerequisites": prerequisites,
         "duties": _duties(ar, basis_mode),
         "policy": _policy(ar, clauses, basis_mode),
-        "warnings": _warnings(ar, texts, malformed, concept_rows, missing_params, ready),
+        "warnings": _warnings(
+            ar, texts, malformed, concept_rows, concepts_hidden, missing_params, ready
+        ),
     }
     contract["prompt"] = render_prompt(contract)
     return contract

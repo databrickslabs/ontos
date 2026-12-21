@@ -5024,6 +5024,13 @@ class AuthorityResolutionManager(SearchableAsset):
         links = entity_semantic_links_repo.list_for_entity(db, entity_id=family_id, entity_type=ENTITY_TYPE)
         own = getattr(relation, "authority_basis_enforcement", None)
         mode = own if own in asettings.BASIS_MODES else asettings.effective(db)["basis_mode"]
+        # A slug resolves to the family's active version, so it is the handle only when this row is
+        # that version. Any other row is pinned by its id: the contract then describes what the
+        # handle reaches.
+        active = self._family_active_version(db, relation)
+        slug = read.get("family_slug")
+        handle = slug if slug and active is not None and active.id == relation.id else relation.id
         return build_agent_contract(
             read, concepts=[{"iri": link.iri, "label": link.label} for link in links], basis_mode=mode,
+            handle=handle,
         )

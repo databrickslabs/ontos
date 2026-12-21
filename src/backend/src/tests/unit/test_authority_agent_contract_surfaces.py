@@ -184,7 +184,7 @@ def test_the_route_answers_the_contract_of_the_ar(db_session):
         routes.get_agent_contract(relation_id="agent-contract-route", db=db_session, _=True)
     )
     assert out["ar_id"] == "agent-contract-route"
-    assert "## Authority check: Promo budget" in out["prompt"]
+    assert '## Authority check: "Promo budget" ("agent-contract-route", version "1.0.0")' in out["prompt"]
     assert out["relation"]["id"] == rel.id
 
 

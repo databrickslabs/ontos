@@ -132,7 +132,7 @@ An MCP token carries scopes. Matching is exact: a token's scope list must contai
 - `authority:*` includes all of these.
 - `*` includes everything.
 
-Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Use to resolve for others or record, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide.
+Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Use to resolve for others or record, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide. An API key with no user behind it (no forwarded user token) has no identity and no role: it gets Read-only on Authority Resolution whatever its scopes, so it can look relations up but not resolve, record or recompute. An agent that records decisions signs in as a principal that holds Use.
 
 ## Recording a decision
 

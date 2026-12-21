@@ -15,6 +15,10 @@ Organize data work using **Domains**, **Teams**, and **Projects** aligned with y
 ### 🗂️ Domains
 Domains are logical, hierarchical groupings of data based on business areas (e.g., Finance, Sales). They provide high-level organization, clear ownership boundaries, and group related data products.
 
+:::tip
+An entity has one primary domain and optional additional domains, set with the domain selector. Domain owners are the business owners of that domain. See [Ownership, Domains and Concepts](../user_guide/ownership-domains-and-concepts) for which place the platform reads for each of these.
+:::
+
 ### 👥 Teams
 Collections of users and Databricks workspace groups working on data initiatives. Teams can be associated with specific Domains, track metadata (like Slack channels), and support custom role overrides for individual members.
 
@@ -39,6 +43,10 @@ The following are the types of Assets managed in Ontos:
 - *Entity Relationships:* Cross-entity relationships (lineage, containment, consumption) stored in entity_relationships
 - *Persona Visibility:* Asset types are filtered per-persona based on ontology annotations
 - *Asset Explorer:* Browse all asset types in a unified sidebar with type-based filtering, available under Data Steward and Data Governance Officer personas
+
+:::tip
+Every asset type has an *Owner* field from the ontology, but ownership for notifications, approvals and filters comes from the business owners assigned in the Ownership panel. See [Ownership, Domains and Concepts](../user_guide/ownership-domains-and-concepts).
+:::
 
 
 :::info
@@ -76,6 +84,10 @@ A semantic model in Ontos is composed of the following:
 - *Business Properties:* Specific data elements (email, firstName, customerId)
 - *Semantic Linking:* Three-tier system linking contracts, schemas, and properties to business terms
 - *RDF/RDFS:* Based on standard ontology formats for interoperability
+
+:::tip
+Linked business concepts are the concept links the platform acts on. The *has semantic concept* relationship does not add one. See [Ownership, Domains and Concepts](../user_guide/ownership-domains-and-concepts).
+:::
 
 ### ✅ Compliance Policies
 Compliance Policies act as rules that automatically check data assets against governance requirements. They are written in a SQL-like Domain-Specific Language (DSL), can check various entity types (catalogs, tables, app entities), and trigger actions like tagging or validation failures. Compliance rules run on schedules for continuous monitoring.

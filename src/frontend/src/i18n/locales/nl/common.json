@@ -214,7 +214,8 @@
     "permissionDenied": "Geen toegang",
     "notFound": "Niet gevonden",
     "required": "Dit veld is verplicht",
-    "invalidDate": "Ongeldige Datum"
+    "invalidDate": "Ongeldige Datum",
+    "versionsLoadFailed": "Kon {{kind}}-versies niet laden"
   },
   "tooltips": {
     "zoomIn": "Inzoomen",
@@ -326,6 +327,7 @@
       "on_certify": "Bij Certificeren",
       "on_decertify": "Bij Decertificeren",
       "before_status_change": "Voor Status Wijziging",
+      "before_publish": "Voor publicatie",
       "on_publish": "Bij Publiceren",
       "on_unpublish": "Bij Depubliceren",
       "on_job_success": "Job Succes",
@@ -363,7 +365,8 @@
       "ontology_concept": "Concept",
       "ontology_collection": "Collectie",
       "concept_changeset": "Concept-wijzigingsset",
-      "metric_view": "Metric View"
+      "metric_view": "Metric View",
+      "metadata_generation_run": "Generatierun"
     },
     "stepTypes": {
       "validation": "Validatie",
@@ -403,7 +406,10 @@
     "rolePlaceholder": "Selecteer een rol...",
     "assignedSuccess": "Eigenaar succesvol toegewezen.",
     "errorAssigning": "Fout bij toewijzen eigenaar",
-    "ownerUserAria": "Eigenaargebruiker"
+    "ownerUserAria": "Eigenaargebruiker",
+    "errors": {
+      "business_role_inactive": "De bedrijfsrol '{{role}}' is verouderd. Kies een actieve rol."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "Er zijn geen bedrijfsrollen geconfigureerd. Vraag een beheerder er een toe te voegen.",
@@ -833,6 +839,7 @@
       "replacement_is_self": "Een entiteit kan niet haar eigen vervanging zijn.",
       "replacement_not_found": "De vervanging {{replacementId}} is niet gevonden.",
       "replacement_retired": "De vervanging {{replacementId}} is buiten gebruik.",
+      "replacement_not_active": "De vervanging {{replacementId}} is niet goedgekeurd of actief.",
       "replacement_deprecated": "De vervanging {{replacementId}} is verouderd.",
       "replacement_deprecated_replaced": "De vervanging {{replacementId}} is verouderd; ze wordt vervangen door {{replacedBy}}.",
       "replacement_leads_back": "De vervanging {{replacementId}} leidt terug naar deze entiteit: {{chain}}."
@@ -845,12 +852,42 @@
       "imported_replacement_leads_back": "De vervanging {{replacementId}} leidt terug naar deze entiteit ({{chain}}) en is daarom niet gekoppeld.",
       "imported_status_mapped": "'{{status}}' is geen levenscyclusstatus en is daarom geïmporteerd als '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' is een oudere statusnaam en is daarom geïmporteerd als '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' is geen status meer en is daarom geïmporteerd als '{{mappedTo}}'. Certificering wordt niet geïmporteerd: certificeer de entiteit in Ontos."
+      "imported_certified_as_active": "'{{status}}' is geen status meer en is daarom geïmporteerd als '{{mappedTo}}'. Certificering wordt niet geïmporteerd: certificeer de entiteit in Ontos.",
+      "imported_lifecycle_group_unknown": "De levenscyclus ‘{{group}}’ bestaat hier niet en is daarom geïmporteerd in ‘{{mappedTo}}’."
     },
     "notice": {
       "deprecated": "Verouderd",
       "retired": "Buiten Gebruik",
       "noReason": "Geen reden vastgelegd"
+    }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Dit dataproduct kon niet worden geïmporteerd. De serverlogs bevatten de details.",
+      "DataContract": "Dit contract kon niet worden geïmporteerd. De serverlogs bevatten de details."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Overgeslagen: dit is een ODCS-datacontract, geen dataproduct. Importeer het via de pagina Datacontracten.",
+      "DataProduct": "Overgeslagen: dit is een ODPS-dataproduct, geen datacontract. Importeer het via de pagina Dataproducten."
+    },
+    "not_recognized": {
+      "DataProduct": "Overgeslagen: geen herkenbaar ODPS-dataproduct (verwacht: kind DataProduct of productpoorten).",
+      "DataContract": "Overgeslagen: geen herkenbaar ODCS-datacontract (verwacht: kind DataContract of een contractschema)."
+    },
+    "file_empty": {
+      "DataProduct": "Het bestand bevat geen dataproducten.",
+      "DataContract": "Het bestand bevat geen contracten."
+    },
+    "duplicate_id": "Overgeslagen: al aanwezig (zelfde id).",
+    "id_not_adoptable": "Overgeslagen: de id uit het bestand kan niet worden gebruikt (de importopties of een bestaande entiteit verhinderen dat).",
+    "entity_not_mapping": "Niet geïmporteerd: het item is geen object.",
+    "file_unparseable": "Het bestand kon niet worden gelezen. De serverlogs bevatten de details.",
+    "file_not_utf8": "Het bestand is geen geldige UTF-8-tekst (verwacht een ODCS-bestand .yaml, .yml of .json).",
+    "odcs_fields_not_exported": "Geïmporteerd. Ontos bewaart {{fields}}, maar die horen niet bij ODCS {{apiVersion}}, dus de export laat ze weg. Upgrade het contract naar {{latestVersion}} om ze te exporteren.",
+    "status": {
+      "created": "Aangemaakt",
+      "skipped": "Overgeslagen",
+      "failed": "Mislukt"
     }
   }
 }

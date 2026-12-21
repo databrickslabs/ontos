@@ -31,7 +31,7 @@ class _Auth:
     """Group/email/team roles: producers -> RW, team role 'Team Admin' -> Admin,
     direct@example.com assigned by email -> Admin."""
 
-    def get_user_effective_permissions(self, groups, team_role_override=None, user_email=None):
+    def get_user_effective_permissions(self, groups, team_role_override=None, user_email=None, user_username=None):
         if 'Team Admin' in (team_role_override or []):
             return {FEATURE: ADMIN}
         if 'producers' in (groups or []):

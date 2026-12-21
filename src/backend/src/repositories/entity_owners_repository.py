@@ -1,5 +1,6 @@
 """Who owns a data product or data contract, as notification recipients."""
 from datetime import date
+from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -23,6 +24,16 @@ _OWNER_TEAM_ROLES = (
 # Business roles merged into the team as "owner" (see
 # DataProductsManager.BUSINESS_ROLE_TO_TEAM_ROLE).
 _OWNER_BUSINESS_ROLES = ('owner', 'data owner')
+
+
+def is_owner_business_role(role_name: Optional[str]) -> bool:
+    """Whether a Business Owner with this role counts as an owner of the entity.
+
+    The rule ``resolve_owner_emails`` applies in SQL (the role name lowercased is
+    one of ``_OWNER_BUSINESS_ROLES``): only such owners get owner-routed approvals
+    and owner notifications.
+    """
+    return (role_name or '').lower() in _OWNER_BUSINESS_ROLES
 
 
 def _as_date(value):
@@ -128,6 +139,36 @@ def resolve_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[
     return emails
 
 
+def resolve_owner_group_names(db: Session, entity_type: str, entity_id: str) -> list[str]:
+    """Names of the groups in the owner team of a data product or contract.
+
+    Only the groups listed directly in the team: a group nested in another group
+    is not expanded. Read-only; the caller resolves the members in the identity
+    provider (``resolve_owner_emails`` skips group members, #1784).
+    """
+    from src.db_models.data_contracts import DataContractDb
+    from src.db_models.data_products import DataProductDb
+    from src.db_models.teams import TeamMemberDb
+
+    raw_type = (entity_type or '').strip().lower()
+    kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
+    if kind not in ('data_product', 'data_contract'):
+        return []
+    model = DataProductDb if kind == 'data_product' else DataContractDb
+    owner_team_id = db.query(model.owner_team_id).filter(model.id == entity_id).scalar()
+    if not owner_team_id:
+        return []
+    rows = (
+        db.query(TeamMemberDb.member_identifier)
+        .filter(TeamMemberDb.team_id == owner_team_id)
+        .filter(TeamMemberDb.member_type == 'group')
+        .all()
+    )
+    return list(dict.fromkeys(
+        row[0].strip() for row in rows if row[0] and row[0].strip()
+    ))
+
+
 def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -> list[str]:
     """Emails of the owners of an entity's domain.
 
@@ -141,6 +182,9 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
 
     raw_type = (entity_type or '').strip().lower()
     kind = _ENTITY_KINDS.get(raw_type.replace(' ', ''), raw_type)
+
+    if kind == 'metadata_generation_run':
+        return _metadata_generation_run_domain_owner_emails(db, entity_id)
 
     links = (
         db.query(EntityDomainAssociationDb.domain_id, EntityDomainAssociationDb.is_primary)
@@ -167,4 +211,154 @@ def resolve_domain_owner_emails(db: Session, entity_type: str, entity_id: str) -
     if not emails:
         logger.warning("No owners for the domain(s) of %s %s: %s",
                        kind, entity_id, ', '.join(domain_ids))
+    return emails
+
+
+def suggest_user_principals(db: Session, query: str, limit: int) -> list[dict]:
+    """Users a reviewer can be picked from: team members, then active business owners (#1783).
+
+    Matches ``query`` case-insensitively on the e-mail or the display name,
+    de-duplicated by e-mail, at most ``limit``. Returns ``{email, display_name}``.
+
+    Team rows carry only the e-mail, so a team member's display name comes
+    from their active business-owner rows: a member keeps it however many
+    members come first, and is found by it. The database filters and
+    de-duplicates, so each query reads at most ``limit`` users per source
+    rather than every ownership row.
+    """
+    from sqlalchemy import or_
+    from src.db_models.business_owners import BusinessOwnerDb
+    from src.db_models.teams import TeamMemberDb
+
+    if limit <= 0:
+        return []
+    needle = (query or '').strip().lower()
+    pattern = '%' + needle.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+
+    owner_key = func.lower(func.trim(BusinessOwnerDb.user_email))
+    owner_name = func.nullif(func.trim(BusinessOwnerDb.user_name), '')
+    active_owner = BusinessOwnerDb.is_active.is_(True)
+
+    member_key = func.lower(func.trim(TeamMemberDb.member_identifier))
+    members_q = (
+        db.query(func.min(func.trim(TeamMemberDb.member_identifier)))
+        .filter(TeamMemberDb.member_type == 'user', func.trim(TeamMemberDb.member_identifier) != '')
+    )
+    owners_q = (
+        db.query(func.min(func.trim(BusinessOwnerDb.user_email)), func.max(owner_name))
+        .filter(active_owner, func.trim(BusinessOwnerDb.user_email) != '')
+    )
+    if needle:
+        named_like = (
+            db.query(owner_key)
+            .filter(active_owner, func.lower(owner_name).like(pattern, escape='\\'))
+        )
+        members_q = members_q.filter(or_(
+            member_key.like(pattern, escape='\\'), member_key.in_(named_like),
+        ))
+        owners_q = owners_q.filter(or_(
+            owner_key.like(pattern, escape='\\'), func.lower(owner_name).like(pattern, escape='\\'),
+        ))
+    members = [e for (e,) in members_q.group_by(member_key).order_by(member_key).limit(limit).all()]
+    owners = owners_q.group_by(owner_key).order_by(owner_key).limit(limit + len(members)).all()
+
+    names = {email.lower(): name for email, name in owners if name}
+    member_keys = [e.lower() for e in members]
+    missing = [k for k in member_keys if k not in names]
+    if missing:
+        # Names of members whose own rows didn't match the query (or the cap)
+        for key, name in (
+            db.query(owner_key, func.max(owner_name))
+            .filter(active_owner, owner_key.in_(missing))
+            .group_by(owner_key)
+            .all()
+        ):
+            if name:
+                names[key] = name
+
+    found: list[dict] = []
+    seen: set[str] = set()
+    for email in [*members, *(email for email, _ in owners)]:
+        key = email.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append({'email': email, 'display_name': names.get(key) or email})
+        if len(found) >= limit:
+            break
+    return found
+
+
+def metadata_generation_run_domain_ids(db: Session, run_id: str) -> list[str]:
+    """The domains of a Generation Run: the distinct domains of its selected assets.
+
+    A selected object is the asset whose ``location`` is its fully qualified name; a
+    selected catalog or schema also brings the assets under it. Their domains are all
+    their domain associations (primary or not). Ordered by domain name,
+    then id, so the owners' order doesn't depend on how the rows come back. Read-only.
+    """
+    from src.db_models.assets import AssetDb
+    from src.db_models.data_domains import DataDomain
+    from src.db_models.domain_associations import EntityDomainAssociationDb
+    from src.db_models.metadata_generation import MetadataGenerationRunDb
+
+    run = db.get(MetadataGenerationRunDb, run_id)
+    if run is None:
+        return []
+    fqns = sorted({
+        str(item.get('fqn')).strip()
+        for item in (run.selection or [])
+        if isinstance(item, dict) and item.get('fqn') and str(item.get('fqn')).strip()
+    })
+    if not fqns:
+        return []
+    from sqlalchemy import or_
+
+    def _like_prefix(fqn: str) -> str:
+        escaped = fqn.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        return f"{escaped}.%"
+
+    # The selected object itself, and for a catalog or schema the objects under it
+    matches = [AssetDb.location.in_(fqns)] + [
+        AssetDb.location.like(_like_prefix(fqn), escape='\\') for fqn in fqns
+    ]
+    asset_ids = [str(row.id) for row in db.query(AssetDb.id).filter(or_(*matches)).all()]
+    if not asset_ids:
+        return []
+    rows = (
+        db.query(DataDomain.id, DataDomain.name)
+        .join(EntityDomainAssociationDb, EntityDomainAssociationDb.domain_id == DataDomain.id)
+        .filter(EntityDomainAssociationDb.entity_type == 'asset')
+        .filter(EntityDomainAssociationDb.entity_id.in_(asset_ids))
+        .distinct()
+        .all()
+    )
+    return [row.id for row in sorted(rows, key=lambda r: ((r.name or '').lower(), str(r.id)))]
+
+
+def _metadata_generation_run_domain_owner_emails(db: Session, run_id: str) -> list[str]:
+    """The owners of a Generation Run's domains (``metadata_generation_run_domain_ids``):
+    domain by domain in that order, each domain's owners by assignment time, then email."""
+    from src.db_models.business_owners import BusinessOwnerDb
+
+    domain_ids = metadata_generation_run_domain_ids(db, run_id)
+    if not domain_ids:
+        logger.warning("No domain among the selected assets of metadata_generation_run %s", run_id)
+        return []
+    rank = {domain_id: index for index, domain_id in enumerate(domain_ids)}
+    rows = (
+        db.query(BusinessOwnerDb.object_id, BusinessOwnerDb.user_email, BusinessOwnerDb.assigned_at)
+        .filter(BusinessOwnerDb.object_type == 'data_domain')
+        .filter(BusinessOwnerDb.object_id.in_(domain_ids))
+        .filter(BusinessOwnerDb.is_active.is_(True))
+        .all()
+    )
+    rows = sorted(
+        (row for row in rows if row.user_email),
+        key=lambda r: (rank[r.object_id], r.assigned_at is None, r.assigned_at or 0, r.user_email.lower()),
+    )
+    emails = list(dict.fromkeys(row.user_email for row in rows))
+    if not emails:
+        logger.warning("No owners for the domain(s) of metadata_generation_run %s: %s",
+                       run_id, ', '.join(domain_ids))
     return emails

@@ -214,7 +214,8 @@
     "permissionDenied": "Permiso denegado",
     "notFound": "No encontrado",
     "required": "Este campo es obligatorio",
-    "invalidDate": "Fecha inválida"
+    "invalidDate": "Fecha inválida",
+    "versionsLoadFailed": "No se pudieron cargar las versiones de {{kind}}"
   },
   "tooltips": {
     "zoomIn": "Acercar",
@@ -326,6 +327,7 @@
       "on_certify": "Al certificar",
       "on_decertify": "Al descertificar",
       "before_status_change": "Antes del cambio de estado",
+      "before_publish": "Antes de publicar",
       "on_publish": "Al publicar",
       "on_unpublish": "Al despublicar",
       "on_job_success": "Job exitoso",
@@ -363,7 +365,8 @@
       "metric_view": "Metric View",
       "ontology_concept": "Concepto",
       "ontology_collection": "Colección",
-      "concept_changeset": "Conjunto de cambios de conceptos"
+      "concept_changeset": "Conjunto de cambios de conceptos",
+      "metadata_generation_run": "Ejecución de generación"
     },
     "stepTypes": {
       "validation": "Validación",
@@ -403,7 +406,10 @@
     "rolePlaceholder": "Seleccione un rol...",
     "assignedSuccess": "Propietario asignado correctamente.",
     "errorAssigning": "Error al asignar el propietario",
-    "ownerUserAria": "Usuario propietario"
+    "ownerUserAria": "Usuario propietario",
+    "errors": {
+      "business_role_inactive": "El rol de negocio «{{role}}» está obsoleto. Elige un rol activo."
+    }
   },
   "assignOwnerRole": {
     "noRoles": "No hay roles de negocio configurados. Pide a un administrador que cree uno.",
@@ -833,6 +839,7 @@
       "replacement_is_self": "Una entidad no puede ser su propio reemplazo.",
       "replacement_not_found": "No se encontró el reemplazo {{replacementId}}.",
       "replacement_retired": "El reemplazo {{replacementId}} está retirado.",
+      "replacement_not_active": "El reemplazo {{replacementId}} no está aprobado ni activo.",
       "replacement_deprecated": "El reemplazo {{replacementId}} está obsoleto.",
       "replacement_deprecated_replaced": "El reemplazo {{replacementId}} está obsoleto; lo reemplaza {{replacedBy}}.",
       "replacement_leads_back": "El reemplazo {{replacementId}} lleva de vuelta a esta entidad: {{chain}}."
@@ -845,12 +852,42 @@
       "imported_replacement_leads_back": "El reemplazo {{replacementId}} vuelve a esta entidad ({{chain}}), así que no se vinculó.",
       "imported_status_mapped": "'{{status}}' no es un estado del ciclo de vida, así que se importó como '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' es un nombre de estado antiguo, así que se importó como '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' ya no es un estado, así que se importó como '{{mappedTo}}'. La certificación no se importa: certifica la entidad en Ontos."
+      "imported_certified_as_active": "'{{status}}' ya no es un estado, así que se importó como '{{mappedTo}}'. La certificación no se importa: certifica la entidad en Ontos.",
+      "imported_lifecycle_group_unknown": "El ciclo de vida «{{group}}» no existe aquí, así que se importó en «{{mappedTo}}»."
     },
     "notice": {
       "deprecated": "Obsoleto",
       "retired": "Retirado",
       "noReason": "No se registró un motivo"
+    }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "No se pudo importar este producto de datos. Los registros del servidor tienen los detalles.",
+      "DataContract": "No se pudo importar este contrato. Los registros del servidor tienen los detalles."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Omitido: es un contrato de datos ODCS, no un producto de datos. Impórtelo desde la página Contratos de datos.",
+      "DataProduct": "Omitido: es un producto de datos ODPS, no un contrato de datos. Impórtelo desde la página Productos de datos."
+    },
+    "not_recognized": {
+      "DataProduct": "Omitido: no es un producto de datos ODPS reconocible (se espera kind DataProduct o puertos de producto).",
+      "DataContract": "Omitido: no es un contrato de datos ODCS reconocible (se espera kind DataContract o un esquema de contrato)."
+    },
+    "file_empty": {
+      "DataProduct": "El archivo no contiene productos de datos.",
+      "DataContract": "El archivo no contiene contratos."
+    },
+    "duplicate_id": "Omitido: ya existe (mismo id).",
+    "id_not_adoptable": "Omitido: no se puede usar el id del archivo (lo impiden las opciones de importación o una entidad existente).",
+    "entity_not_mapping": "No importado: la entrada no es un objeto.",
+    "file_unparseable": "No se pudo analizar el archivo. Los registros del servidor tienen los detalles.",
+    "file_not_utf8": "El archivo no es texto UTF-8 válido (se espera un archivo ODCS .yaml, .yml o .json).",
+    "odcs_fields_not_exported": "Importado. Ontos conserva {{fields}}, pero no forman parte de ODCS {{apiVersion}}, por lo que la exportación los omite. Actualice el contrato a {{latestVersion}} para exportarlos.",
+    "status": {
+      "created": "Creado",
+      "skipped": "Omitido",
+      "failed": "Fallido"
     }
   }
 }

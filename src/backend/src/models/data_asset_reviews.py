@@ -60,6 +60,9 @@ class AssetType(str, Enum):
 
     # Authority Relation review (ARF). FQN format: authority-relation://{ar_id}
     AUTHORITY_RELATION = "authority_relation"
+    # Metadata Generation description suggestions (one ReviewedAsset == one
+    # DescriptionSuggestionDb). FQN format: metagen://{run_id}/{suggestion_id}
+    METADATA_SUGGESTION = "metadata_suggestion"
 
     # Knowledge system assets
     KNOWLEDGE_CONCEPT = "knowledge_concept"

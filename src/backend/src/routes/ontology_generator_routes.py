@@ -299,6 +299,7 @@ async def list_runs(
     user_id = current_user.email or current_user.username or "unknown"
     is_admin = await is_user_feature_admin(
         current_user.email, current_user.groups, FEATURE_ID, request,
+        user_username=current_user.username,
     )
 
     if is_admin:
@@ -325,6 +326,7 @@ async def get_run(
     user_id = current_user.email or current_user.username or "unknown"
     is_admin = await is_user_feature_admin(
         current_user.email, current_user.groups, FEATURE_ID, request,
+        user_username=current_user.username,
     )
 
     if is_admin:
@@ -355,6 +357,7 @@ async def delete_run(
     user_id = current_user.email or current_user.username or "unknown"
     is_admin = await is_user_feature_admin(
         current_user.email, current_user.groups, FEATURE_ID, request,
+        user_username=current_user.username,
     )
 
     if is_admin:

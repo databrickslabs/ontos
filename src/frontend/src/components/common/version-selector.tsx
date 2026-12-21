@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { ChevronDown, History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -37,7 +38,7 @@ export type EntityVersionRow = {
   updatedAt?: string
 }
 
-export type EntityKind = 'contract' | 'product' | 'authority_relation' | 'authority_policy'
+export type EntityKind = 'contract' | 'product' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target' | 'authority_relation' | 'authority_policy'
 
 type VersionSelectorProps = {
   entityKind: EntityKind
@@ -60,6 +61,10 @@ type VersionSelectorProps = {
 
 function endpointFor(kind: EntityKind, id: string): string {
   if (kind === 'product') return `/api/data-products/${id}/versions`
+  if (kind === 'access_policy') return `/api/access-policies/policies/${id}/versions`
+  if (kind === 'access_audience') return `/api/access-policies/audiences/${id}/versions`
+  if (kind === 'access_asset_collection') return `/api/access-policies/asset-collections/${id}/versions`
+  if (kind === 'access_target') return `/api/access-policies/targets/${id}/versions`
   if (kind === 'authority_relation') return `/api/authority/relations/${id}/versions`
   if (kind === 'authority_policy') return `/api/authority/policies/${id}/versions`
   return `/api/data-contracts/${id}/versions`
@@ -89,6 +94,7 @@ export default function VersionSelector({
   triggerClassName,
 }: VersionSelectorProps) {
   const { toast } = useToast()
+  const { t } = useTranslation(['common'])
   const [versions, setVersions] = useState<EntityVersionRow[]>([])
   const [isLoading, setIsLoading] = useState(false)
 
@@ -110,8 +116,8 @@ export default function VersionSelector({
         console.error('Error fetching versions:', err)
         if (!cancelled) {
           toast({
-            title: 'Error',
-            description: `Failed to load ${entityKind} versions`,
+            title: t('common:error'),
+            description: t('common:errors.versionsLoadFailed', { kind: entityKind }),
             variant: 'destructive',
           })
           setVersions([])
@@ -125,7 +131,7 @@ export default function VersionSelector({
     return () => {
       cancelled = true
     }
-  }, [entityKind, currentEntityId, endpointOverride, toast])
+  }, [entityKind, currentEntityId, endpointOverride, toast, t])
 
   if (versions.length <= 1) {
     // Family-of-one: nothing to switch between. Render nothing so the

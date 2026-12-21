@@ -809,7 +809,7 @@
     "permissionDenied": "You do not have permission for this action.",
     "dnaMaxRange": "Enter a value between 0 and 1.",
     "statusConflict": {
-      "no_enabled_checks": "Add at least one enabled criterion before changing the status.",
+      "no_enabled_checks": "Add a rule or at least one enabled check before changing the status.",
       "not_measured": "Measure the DNA-Coefficient (decision-log only) before changing the status.",
       "dna_stale": "The DNA-Coefficient (decision-log only) was measured on an earlier draft. Recompute it first.",
       "ceiling_exceeded": "The DNA-Coefficient (decision-log only) is above the ceiling. Raise the ceiling or reduce the divergence.",

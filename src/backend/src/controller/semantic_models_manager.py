@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from rdflib import Graph, ConjunctiveGraph, Dataset
@@ -17,6 +17,8 @@ PROV = Namespace("http://www.w3.org/ns/prov#")
 from rdflib.namespace import XSD
 from sqlalchemy.orm import Session
 import signal
+import threading
+import time
 from contextlib import contextmanager
 import json
 import re
@@ -45,6 +47,7 @@ from src.models.ontology import (
 )
 from src.repositories.semantic_models_repository import semantic_models_repo
 from src.repositories.rdf_triples_repository import rdf_triples_repo
+from src.repositories.app_settings_repository import app_settings_repo
 from src.common.app_state import get_app_state_manager
 from src.common.logging import get_logger
 from src.common.search_interfaces import SearchableAsset, SearchIndexItem
@@ -80,6 +83,13 @@ logger = get_logger(__name__)
 #      the UI badge matches what the user picked. The previous detection logic
 #      only knew about skos:Concept / rdfs:Class / owl:Class / owl:ObjectProperty
 #      and defaulted to "concept" or "individual" for everything else.
+
+# Bundled ontologies (``data/taxonomies/*.ttl``) have no semantic_models row, so the
+# ones an admin switched off are kept as a JSON list of file stems in app_settings.
+DISABLED_BUNDLED_TAXONOMIES_KEY = "SEMANTIC_MODELS_DISABLED_BUNDLED"
+# Bundled ontologies the app itself reads (asset types come from the Ontos
+# ontology, see OntologySchemaManager.BASE_ONTOLOGY_CONTEXT), so they stay on.
+REQUIRED_BUNDLED_TAXONOMIES = frozenset({"ontos-ontology"})
 
 _VALID_CONCEPT_TYPES = {"concept", "class", "property", "individual", "term"}
 _VALID_PROPERTY_TYPES = {"object", "datatype", "annotation"}
@@ -281,6 +291,8 @@ class SemanticModelsManager(SearchableAsset):
         self._cached_concepts: Optional[List[OntologyConcept]] = None
         self._cached_taxonomies: Optional[List] = None
         self._cached_stats: Optional[TaxonomyStats] = None
+        # Titles of bundled ontology files, read on demand (see bundled_taxonomy_display_name).
+        self._bundled_titles: Dict[str, Optional[str]] = {}
         # P0-8 graph freshness: when the served in-memory graph was last (re)built
         # or targeted-patched. Advanced on every rebuild AND every targeted write
         # (create/update/publish/deprecate/retire all route through
@@ -302,6 +314,81 @@ class SemanticModelsManager(SearchableAsset):
         except OSError:
             logger.debug("Could not stat bundled taxonomy file", exc_info=True)
         return None
+
+    def bundled_taxonomy_names(self) -> List[str]:
+        """File stems of the ontologies shipped in ``data/taxonomies/``, sorted."""
+        taxonomy_dir = self._data_dir / "taxonomies"
+        try:
+            if taxonomy_dir.is_dir():
+                return sorted(f.stem for f in taxonomy_dir.glob("*.ttl") if f.is_file())
+        except OSError:
+            logger.debug("Could not list bundled taxonomy files", exc_info=True)
+        return []
+
+    def bundled_taxonomy_display_name(self, name: str) -> Optional[str]:
+        """Title of a bundled ontology read from its file, for one that is
+        switched off and so has no context in the graph to take it from."""
+        if name in self._bundled_titles:
+            return self._bundled_titles[name]
+        path = self._data_dir / "taxonomies" / f"{name}.ttl"
+        try:
+            g = Graph()
+            g.parse(path.as_posix(), format="turtle")
+            title = best_display_title_from_graph(g)
+        except Exception:
+            logger.debug("Could not read the title of bundled ontology %s", name, exc_info=True)
+            return None
+        self._bundled_titles[name] = title
+        return title
+
+    def _read_disabled_bundled(self) -> set:
+        """Stored stems of switched-off bundled ontologies. Raises on a database error."""
+        raw = app_settings_repo.get_by_key(self._db, DISABLED_BUNDLED_TAXONOMIES_KEY)
+        if not raw:
+            return set()
+        try:
+            names = json.loads(raw)
+        except ValueError:
+            logger.warning("Ignoring malformed %s setting", DISABLED_BUNDLED_TAXONOMIES_KEY)
+            return set()
+        if not isinstance(names, list):
+            return set()
+        return {n for n in names if isinstance(n, str)}
+
+    def disabled_bundled_taxonomies(self) -> set:
+        """Stems of the bundled ontologies that are switched off. Only names of
+        files that still ship count, and never a required one."""
+        try:
+            stored = self._read_disabled_bundled()
+        except Exception as e:
+            logger.warning(f"Could not read disabled bundled ontologies: {e}")
+            # The singleton session would otherwise stay in a failed transaction.
+            try:
+                self._db.rollback()
+            except Exception:
+                logger.debug("Rollback after the failed read also failed", exc_info=True)
+            return set()
+        return (stored & set(self.bundled_taxonomy_names())) - REQUIRED_BUNDLED_TAXONOMIES
+
+    def set_bundled_taxonomy_enabled(self, name: str, enabled: bool) -> bool:
+        """Switch a bundled ontology on or off. The caller rebuilds the graph.
+
+        Returns False when ``name`` is not a bundled ontology. Raises ValueError
+        for one the app needs (``REQUIRED_BUNDLED_TAXONOMIES``).
+        """
+        bundled = self.bundled_taxonomy_names()
+        if name not in bundled:
+            return False
+        if name in REQUIRED_BUNDLED_TAXONOMIES:
+            raise ValueError(f"The bundled ontology '{name}' is required and cannot be disabled.")
+        # Read strictly: on a read error, saving would drop the other choices.
+        disabled = self._read_disabled_bundled() & set(bundled)
+        if enabled:
+            disabled.discard(name)
+        else:
+            disabled.add(name)
+        app_settings_repo.set(self._db, DISABLED_BUNDLED_TAXONOMIES_KEY, json.dumps(sorted(disabled)))
+        return True
 
     def list(self) -> List[SemanticModelApi]:
         items = semantic_models_repo.get_multi(self._db)
@@ -1527,13 +1614,16 @@ class SemanticModelsManager(SearchableAsset):
                 self._db.rollback()
 
     def _get_disabled_context_names(self) -> set:
-        """Build the set of rdf_triples context names belonging to disabled semantic models."""
+        """Build the set of rdf_triples context names belonging to disabled semantic models
+        and to bundled ontologies that are switched off."""
         disabled_contexts: set = set()
         all_models = semantic_models_repo.get_multi(self._db)
         for m in all_models:
             if not m.enabled:
                 sanitized = _sanitize_context_name(m.name)
                 disabled_contexts.add(f"urn:semantic-model:{sanitized}")
+        for name in self.disabled_bundled_taxonomies():
+            disabled_contexts.add(f"urn:taxonomy:{name}")
         return disabled_contexts
 
     def _load_triples_from_db_to_graph(self) -> None:
@@ -2220,6 +2310,7 @@ class SemanticModelsManager(SearchableAsset):
             self.rebuild_graph_from_enabled()
         except Exception as e:
             logger.error(f"Failed to rebuild RDF graph: {e}")
+        self._schedule_glossary_reindex()
 
     def _invalidate_cache(self) -> None:
         """Clear all cache entries (in-memory + persistent file cache).
@@ -2251,6 +2342,52 @@ class SemanticModelsManager(SearchableAsset):
                         logger.warning(f"Failed to delete cache file {cache_file}: {e}")
 
         logger.info("Semantic models cache invalidated (in-memory and persistent)")
+        self._schedule_glossary_reindex()
+
+    # --- search index: glossary terms -------------------------------------
+    # Concepts come out of the RDF graph via the concept cache, so they are
+    # re-indexed as a set: every mutation path ends in _invalidate_cache() or
+    # on_models_changed(), which schedule one debounced background refresh of
+    # all glossary-term entries (a burst of edits costs one refresh).
+    _GLOSSARY_REINDEX_DEBOUNCE_SECONDS = 1.0
+
+    def _schedule_glossary_reindex(self) -> None:
+        if getattr(self, "_search_manager", None) is None:
+            return  # startup / tests: the initial index build covers it
+        lock = self.__dict__.setdefault("_glossary_reindex_lock", threading.Lock())
+        with lock:
+            if self.__dict__.get("_glossary_reindex_pending"):
+                return
+            self._glossary_reindex_pending = True
+        threading.Thread(
+            target=self._run_glossary_reindex, name="glossary-reindex", daemon=True,
+        ).start()
+
+    def _run_glossary_reindex(self, debounce: Optional[float] = None) -> None:
+        time.sleep(self._GLOSSARY_REINDEX_DEBOUNCE_SECONDS if debounce is None else debounce)
+        # One refresh at a time: a refresh scheduled after this one clears the
+        # pending flag reads the graph after this one wrote, so the newest
+        # state always lands last.
+        with self.__dict__.setdefault("_glossary_refresh_lock", threading.Lock()):
+            with self.__dict__.setdefault("_glossary_reindex_lock", threading.Lock()):
+                self._glossary_reindex_pending = False
+            try:
+                items = self.get_search_index_items()
+                search_manager = getattr(self, "_search_manager", None)
+                if search_manager is None:
+                    return
+                if not items:
+                    # get_search_index_items() returns [] on errors too; don't let a
+                    # failed read empty the glossary (an emptied graph is rare, and
+                    # its leftover entries only cost a stale hit).
+                    logger.warning(
+                        "Glossary search refresh returned no terms; keeping the current entries."
+                    )
+                    return
+                search_manager.replace_type("glossary-term", items)
+                logger.info(f"Glossary search entries refreshed ({len(items)} terms).")
+            except Exception as e:
+                logger.warning(f"Glossary search refresh failed: {e}")
 
     def graph_freshness(self) -> Dict[str, Any]:
         """Explicit graph-freshness surface for the UI (P0-8, API contract §6).
@@ -2956,6 +3093,27 @@ class SemanticModelsManager(SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to persist semantic link to database: {e}")
 
+    def forget_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Take semantic links out of the in-memory graph only: their rows and ``rdf_triples`` rows were
+        already deleted in the caller's transaction (entity delete cleanup, #1483). Best effort."""
+        self._apply_entity_links_in_memory(links, add=False)
+
+    def learn_entity_semantic_links(self, links: List[Tuple[str, str, str]]) -> None:
+        """Put semantic links into the in-memory graph only (their rows were written by the caller)."""
+        self._apply_entity_links_in_memory(links, add=True)
+
+    def _apply_entity_links_in_memory(self, links: List[Tuple[str, str, str]], *, add: bool) -> None:
+        if not links:
+            return
+        try:
+            context = self._graph.get_context("urn:semantic-links")
+            for entity_type, entity_id, iri in links:
+                triple = (URIRef(f"urn:ontos:{entity_type}:{entity_id}"), ONTOS.semanticAssignment, URIRef(iri))
+                (context.add if add else context.remove)(triple)
+            self._invalidate_cache()
+        except Exception as e:
+            logger.warning(f"Failed to update the in-memory graph for {len(links)} semantic link(s): {e}")
+
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.
         
@@ -3580,15 +3738,7 @@ class SemanticModelsManager(SearchableAsset):
         Matching on the shipped file stems (not on the ``urn:taxonomy:`` prefix)
         matters: user-created taxonomy collections share that prefix.
         """
-        names: set = set()
-        taxonomy_dir = self._data_dir / "taxonomies"
-        try:
-            if taxonomy_dir.is_dir():
-                for f in taxonomy_dir.glob("*.ttl"):
-                    if f.is_file():
-                        names.add(f.stem)
-        except OSError:
-            logger.debug("Could not list bundled taxonomy files", exc_info=True)
+        names: set = set(self.bundled_taxonomy_names())
         try:
             for m in semantic_models_repo.get_multi(self._db, skip=0, limit=10_000):
                 if (m.created_by or "") == "system@startup":
@@ -3852,11 +4002,14 @@ class SemanticModelsManager(SearchableAsset):
     # KNOWLEDGE COLLECTION CRUD
     # ========================================================================
 
-    def get_collections(self) -> List[Dict[str, Any]]:
+    def get_collections(self, include_switched_off: bool = True) -> List[Dict[str, Any]]:
         """Get all knowledge collections with hierarchy information.
         
         Collections are stored as triples in the urn:meta:sources context.
         Returns a flat list; use parent_collection_iri to build hierarchy.
+        ``include_switched_off=False`` leaves out the collections of sources
+        that are switched off (disabled models, bundled ontologies switched off);
+        the listing uses it, lookups by IRI keep the default.
         """
         from src.models.ontology import KnowledgeCollection, CollectionType, ScopeLevel, SourceType
         
@@ -3875,7 +4028,10 @@ class SemanticModelsManager(SearchableAsset):
             collection_iris = set()
             for subj in context.subjects(RDF.type, ONTOS.KnowledgeCollection):
                 collection_iris.add(str(subj))
-            
+            # A switched-off source keeps its collection record.
+            if not include_switched_off:
+                collection_iris -= self._get_disabled_context_names()
+
             for coll_iri in collection_iris:
                 coll_uri = URIRef(coll_iri)
                 
@@ -4186,10 +4342,10 @@ class SemanticModelsManager(SearchableAsset):
         # transaction (#1431). A subject that still has triples in another
         # collection (the same IRI loaded twice, or annotated elsewhere) keeps its.
         from src.controller.entity_data_cleanup import remove_entities_data, remove_entity_data
-        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri)
+        remove_entity_data(self._db, entity_type="collection", entity_id=collection_iri, user=deleted_by)
         remove_entities_data(
             self._db, entity_type="concept",
-            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris),
+            entity_ids=rdf_triples_repo.subjects_without_triples(self._db, subject_iris), user=deleted_by,
         )
 
         # Remove from in-memory graph
@@ -4714,6 +4870,27 @@ class SemanticModelsManager(SearchableAsset):
         for iri in concepts:
             local_names.setdefault(re.split(r'[#/:]', iri)[-1].casefold(), set()).add(iri)
         return ConceptNameIndex(concepts, labels, local_names)
+
+    def get_concept_kinds(self, concept_iris: List[str]) -> Dict[str, Optional[str]]:
+        """The kind (``concept_type``, as ``get_concept`` reports it) of each IRI.
+
+        ``None`` for an IRI that no loaded context types: a link to a concept that
+        isn't loaded is not an error here. Like ``get_concept``, the first context
+        that types the IRI decides. One pass over the contexts; no concept payload
+        is built, so a page of chips costs one cheap read.
+        """
+        kinds: Dict[str, Optional[str]] = {iri: None for iri in concept_iris}
+        pending = {iri: URIRef(iri) for iri in kinds}
+        for context in self._graph.contexts():
+            if not pending:
+                break
+            if str(context.identifier) == "urn:x-rdflib:default":
+                continue
+            for iri, uri in list(pending.items()):
+                if (uri, RDF.type, None) in context:
+                    kinds[iri], _ = self._detect_concept_type(context, uri)
+                    del pending[iri]
+        return kinds
 
     def get_concept(self, concept_iri: str) -> Optional[Dict[str, Any]]:
         """Get a concept by IRI with all its properties and governance info."""
@@ -5706,7 +5883,7 @@ class SemanticModelsManager(SearchableAsset):
         # And its notes, links, documents, cost items and tags (#1431). A concept
         # migrated to another collection has moved them to its new IRI first.
         from src.controller.entity_data_cleanup import remove_entity_data
-        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri)
+        remove_entity_data(self._db, entity_type="concept", entity_id=concept_iri, user=deleted_by)
 
         # Also remove any ownership records
         for owner in existing.get("owners", []):
@@ -6170,6 +6347,47 @@ class SemanticModelsManager(SearchableAsset):
                 f"preview_submit_for_review lookup failed for {concept_iri}: {e}"
             )
             return {"governed": False, "workflow_names": [], "workflow_count": 0}
+
+    def is_concept_author(
+        self,
+        concept_iri: str,
+        user_email: Optional[str],
+        concept: Optional[Dict[str, Any]] = None,
+        username: Optional[str] = None,
+    ) -> bool:
+        """Whether ``user_email`` authored this concept, so may request its review without write access (#1783).
+
+        The concept's Business Owners (the Owners panel, ``business_term``) are
+        its authors; a concept without any is authored by its creator.
+        ``concept`` is the concept already loaded by the caller (only its
+        ``created_by`` is read); without it the concept is loaded here.
+        Owner and creator identifiers match the caller's email or ``username``,
+        trimmed, any case, without a ``user:`` / ``urn:user:`` prefix.
+        Read-only: changes nothing.
+        """
+        from src.db_models.business_owners import BusinessOwnerDb
+
+        from src.common.principal_match import identity_keys, principal_key
+
+        me = identity_keys(user_email, username)
+        if not me:
+            return False
+        existing = concept if concept is not None else self.get_concept(concept_iri)
+        if not existing:
+            return False
+        owners = {
+            owner
+            for (email,) in self._db.query(BusinessOwnerDb.user_email).filter(
+                BusinessOwnerDb.object_type == "business_term",
+                BusinessOwnerDb.object_id == concept_iri,
+                BusinessOwnerDb.is_active.is_(True),
+            ).all()
+            if (owner := principal_key(email))
+        }
+        if owners:
+            return bool(owners & me)
+        creator = principal_key(existing.get("created_by"))
+        return bool(creator) and creator in me
 
     def submit_concept_for_review(
         self,
@@ -6947,12 +7165,12 @@ class SemanticModelsManager(SearchableAsset):
     # COLLECTION HIERARCHY
     # ========================================================================
 
-    def get_collections_with_hierarchy(self) -> List[Dict[str, Any]]:
+    def get_collections_with_hierarchy(self, include_switched_off: bool = True) -> List[Dict[str, Any]]:
         """Get collections organized as a hierarchy tree.
         
         Returns root collections with nested child_collections arrays.
         """
-        all_collections = self.get_collections()
+        all_collections = self.get_collections(include_switched_off=include_switched_off)
         
         # Build lookup map
         by_iri = {c["iri"]: c for c in all_collections}
@@ -7407,6 +7625,7 @@ class SemanticModelsManager(SearchableAsset):
         if not iris:
             return []
         from src.repositories.term_mapping_repository import mapping_suggestion_repo
+        from src.controller.term_mapping.scoring import confidence_bucket
 
         rows = mapping_suggestion_repo.list_pending_by_target_concepts(db, iris)
         return [
@@ -7420,6 +7639,7 @@ class SemanticModelsManager(SearchableAsset):
                 target_concept_label=r.target_concept_label,
                 confidence=r.confidence,
                 reason=r.reason,
+                confidence_bucket=confidence_bucket(r.confidence, getattr(r, "auto_apply", None)),
             )
             for r in rows
         ]

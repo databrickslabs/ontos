@@ -460,7 +460,8 @@ def constraint_expression(c: Dict[str, Any]) -> str:
 
     ``isAnyOf`` / ``isNoneOf`` are membership tests: against a literal list they compile to ``IN
     [...]``, and against a parameter reference (``ctx.cleared_markets``) to ``IN ctx.cleared_markets``.
-    Under strict evaluation a missing operand or parameter is UNKNOWN, so the test fails closed.
+    Under strict evaluation a missing operand or parameter is UNKNOWN, so the test is undecided
+    (the verdict is indeterminate, or conflict for a missing ctx parameter), never approved.
     An operator with no Compliance form is a coded refusal, not a KeyError.
     """
     for logical in ("or", "and"):

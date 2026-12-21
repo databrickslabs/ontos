@@ -198,29 +198,38 @@ _CORE_FEATURES = ('data-domains', 'data-products', 'data-contracts', 'teams', 'p
 # Keys that other 1.2 migrations or seeds write, so a row holding them is still a seeded
 # one: role -> feature -> the levels they set ('None' is no access). ab3 (#1937) raises
 # the steward's compliance, ab4 (#1975) grants the concept features, ODRL's seed (v1 on
-# upgrade, for the steward) gives access-policies.
+# upgrade, for the steward) gives access-policies, ab5 (#2115) raises the Security
+# Officer's projects and data-domains, and o5 (#731) grants compliance-template-values.
+# On an install that already runs development, all of them ran before this one.
 _OWNED_ELSEWHERE: Dict[str, Dict[str, frozenset]] = {
     'Data Governance Officer': {
         'semantic-models': frozenset({'Admin'}),
         'term-mapping': frozenset({'Admin'}),
         'access-policies': frozenset({'Admin', 'None'}),
+        'compliance-template-values': frozenset({'Read/Write'}),
     },
     'Data Steward': {
         'compliance': frozenset({'Read/Write'}),
         'semantic-models': frozenset({'Read/Write'}),
         'term-mapping': frozenset({'Read/Write'}),
         'access-policies': frozenset({'Read/Write', 'None'}),
+        'compliance-template-values': frozenset({'Read/Write'}),
     },
     'Data Consumer': {
         'semantic-models': frozenset({'Read-only'}),
         'access-policies': frozenset({'None'}),
+        'compliance-template-values': frozenset({'Read-only'}),
     },
     'Data Producer': {
         'semantic-models': frozenset({'Read-only'}),
         'access-policies': frozenset({'None'}),
+        'compliance-template-values': frozenset({'Read/Write'}),
     },
     'Security Officer': {
         'access-policies': frozenset({'Admin', 'None'}),
+        'projects': frozenset({'Read-only'}),
+        'data-domains': frozenset({'Read-only'}),
+        'compliance-template-values': frozenset({'Read-only'}),
     },
 }
 

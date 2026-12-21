@@ -148,7 +148,6 @@
       "createProduct": "データ製品を作成",
       "defineContract": "データ契約を定義",
       "reviewAssets": "データアセットをレビュー",
-      "manageEntitlements": "エンタイトルメントを管理",
       "catalogCommander": "カタログコマンダー",
       "settings": "設定"
     }
@@ -255,7 +254,8 @@
       "actions": "アクション"
     },
     "approveDenyRequest": "リクエストを承認／却下",
-    "approveDenyWorkflow": "ワークフローリクエストを承認／却下"
+    "approveDenyWorkflow": "ワークフローリクエストを承認／却下",
+    "reviewButton": "確認"
   },
   "marketplace": {
     "welcome": "こんにちは",
@@ -355,7 +355,17 @@
     "domainInfo": {
       "parentDomain": "親",
       "childDomains": "{{count}}個の子ドメイン",
-      "childDomains_other": "{{count}}個の子ドメイン"
+      "childDomains_other": "{{count}}個の子ドメイン",
+      "open": "ドメイン情報: {{name}}",
+      "loading": "ドメインを読み込み中…",
+      "unavailable": "ドメインは利用できません",
+      "title": "データドメイン",
+      "subDomains": "サブドメイン",
+      "ownerTeam": "オーナーチーム",
+      "teams": "チーム",
+      "publishedProducts": "公開済みプロダクト",
+      "activeContracts": "有効な契約",
+      "assets": "アセット"
     },
     "tilesPerRow": {
       "placeholder": "タイル",

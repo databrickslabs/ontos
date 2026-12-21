@@ -75,13 +75,9 @@
     "name": "Características de seguridad",
     "description": "Habilita seguridad avanzada como privacidad diferencial."
   },
-  "entitlements": {
-    "name": "Derechos",
-    "description": "Gestiona privilegios de acceso mediante personas y grupos."
-  },
-  "entitlements-sync": {
-    "name": "Sincronización de derechos",
-    "description": "Sincroniza derechos con sistemas externos."
+  "access-policies": {
+    "name": "Políticas de acceso",
+    "description": "Define quién puede hacer qué con qué datos mediante políticas ODRL de W3C, audiencias y colecciones de activos."
   },
   "search": {
     "name": "Búsqueda",
@@ -102,5 +98,9 @@
   "authority-resolution": {
     "name": "Resolución de autoridad",
     "description": "Cree Relaciones de autoridad (ARF) y resuelva decisiones de agentes contra ellas."
+  },
+  "metadata-generation": {
+    "name": "Generación de metadatos",
+    "description": "Genere, revise y aplique descripciones de Unity Catalog con dbxmetagen."
   }
 }

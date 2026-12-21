@@ -1,0 +1,164 @@
+{
+  "title": "Génération de métadonnées",
+  "subtitle": "Générez des descriptions de tables et de colonnes pour Unity Catalog avec dbxmetagen, révisez-les et appliquez-les.",
+  "actions": {
+    "newRun": "Nouvelle exécution",
+    "cancelRun": "Annuler l'exécution",
+    "deleteRun": "Supprimer l'exécution"
+  },
+  "list": {
+    "empty": "Aucune exécution de génération pour l'instant. Lancez-en une pour générer des descriptions.",
+    "selectionMore": "{{first}} et {{count}} de plus",
+    "columns": {
+      "selection": "Sélection",
+      "status": "Statut",
+      "suggestions": "Suggestions",
+      "startedBy": "Lancée par",
+      "created": "Créée"
+    },
+    "jobNotInstalled": "La tâche d'arrière-plan de génération de métadonnées n'est pas activée. Demandez à un administrateur de l'activer dans Paramètres > Tâches."
+  },
+  "newRun": {
+    "title": "Nouvelle exécution de génération",
+    "description": "Choisissez des catalogues, schémas, tables ou vues. Un catalogue ou un schéma inclut toutes ses tables.",
+    "selectObjects": "Objets à décrire",
+    "catalogLoadFailed": "Échec du chargement des catalogues",
+    "removeSelection": "Retirer {{fqn}}",
+    "commentStyle": "Style de description",
+    "model": "Endpoint de serving",
+    "modelPlaceholder": "Endpoint par défaut",
+    "regenerateExisting": "Régénérer les descriptions existantes",
+    "regenerateExistingHint": "Par défaut, seuls les objets sans description reçoivent des suggestions.",
+    "autoSubmit": "Soumettre pour revue à la fin",
+    "autoSubmitHint": "Soumet les descriptions générées à une revue d'actifs dès la fin de l'exécution.",
+    "selectionRequired": "Sélectionnez au moins un objet.",
+    "startFailed": "Échec du lancement de l'exécution de génération",
+    "start": "Lancer l'exécution"
+  },
+  "selectionType": {
+    "catalog": "Catalogue",
+    "schema": "Schéma",
+    "table": "Table"
+  },
+  "commentStyle": {
+    "concise": "Concis",
+    "standard": "Standard",
+    "detailed": "Détaillé"
+  },
+  "runStatus": {
+    "pending": "En attente",
+    "running": "En cours",
+    "ingesting": "Chargement des résultats",
+    "completed": "Terminée",
+    "failed": "Échouée",
+    "cancelled": "Annulée"
+  },
+  "suggestionStatus": {
+    "pending": "En attente",
+    "accepted": "Acceptée",
+    "rejected": "Rejetée",
+    "applied": "Appliquée",
+    "conflict": "Conflit",
+    "not_applicable": "Non applicable",
+    "superseded": "Remplacée"
+  },
+  "objectType": {
+    "table": "Description de la table",
+    "view": "Description de la vue",
+    "column": "Description de la colonne"
+  },
+  "detail": {
+    "runTitle": "Exécution {{id}}",
+    "startedBy": "Lancée par {{user}}",
+    "selection": "Sélection",
+    "options": "Options",
+    "regenerateExisting": "régénération des existantes",
+    "suggestionsTitle": "Suggestions de description",
+    "statusFilter": "Filtrer par statut",
+    "allStatuses": "Tous les statuts",
+    "noSuggestions": "Aucune suggestion.",
+    "suggestionsLoadFailed": "Échec du chargement des suggestions",
+    "current": "Actuelle",
+    "proposed": "Proposée",
+    "noDescription": "Aucune description"
+  },
+  "confirm": {
+    "cancel": "Annuler cette exécution de génération ?",
+    "delete": "Supprimer cette exécution de génération et ses suggestions ?"
+  },
+  "toast": {
+    "cancelFailed": "Échec de l'annulation de l'exécution",
+    "deleteFailed": "Échec de la suppression de l'exécution",
+    "deleted": "Exécution de génération supprimée"
+  },
+  "review": {
+    "header": "Description générée",
+    "progress": "Élément {{current}} sur {{total}}",
+    "loadFailed": "Impossible de charger la suggestion",
+    "invalidFqn": "Pas une suggestion de génération de métadonnées : {{fqn}}",
+    "emptyText": "La description ne peut pas être vide",
+    "edited": "Modifiée",
+    "generated": "Générée",
+    "comment": "Commentaire",
+    "commentPlaceholder": "Facultatif, p. ex. ce qui doit être clarifié",
+    "sentBack": "Renvoyée",
+    "sentBackHint": "Renvoyée pour clarification : elle peut être régénérée ou soumise à nouveau pour revue.",
+    "closedHint": "Cette suggestion ne peut plus être modifiée.",
+    "accept": "Approuver",
+    "reject": "Rejeter",
+    "clarify": "Clarification requise",
+    "acceptNext": "Approuver et suivant",
+    "toast": {
+      "accept": "Description approuvée",
+      "reject": "Description rejetée",
+      "clarify": "Renvoyée pour clarification",
+      "failed": "Impossible d'enregistrer la décision",
+      "submitted": "{{count}} suggestions soumises pour revue",
+      "submittedTo": "Réviseur : {{reviewer}}"
+    },
+    "reviewer": "Réviseur",
+    "reviewerPlaceholder": "Rechercher un utilisateur",
+    "reviewerHint": "Laissez vide pour assigner un propriétaire de domaine, sinon un Data Steward, sinon un administrateur (jamais vous).",
+    "notes": "Notes pour le réviseur",
+    "notesPlaceholder": "Facultatif",
+    "submitTitle": "Soumettre pour revue",
+    "submitDescription": "{{count}} suggestions en attente sont regroupées dans une revue d'actifs. Le réviseur approuve, modifie ou rejette chaque description.",
+    "submit": "Soumettre",
+    "submitFailed": "Impossible de soumettre pour revue",
+    "noReviewerFound": "Aucun propriétaire de domaine, Data Steward ou administrateur autre que vous n'a été trouvé pour relire cette exécution. Choisissez un relecteur.",
+    "submitButton": "Soumettre {{count}} pour revue",
+    "reviews": "Revues :",
+    "openReview": "Revue {{number}}",
+    "inReview": "En revue",
+    "editedByReviewer": "Modifiée par le réviseur"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "Vous avez déjà une exécution de génération en cours. Attendez qu'elle se termine ou annulez-la.",
+    "metadata_generation_invalid_selection": "« {{fqn}} » n'est pas un nom de catalogue, de schéma ou de table valide.",
+    "metadata_generation_llm_disabled": "Les fonctions LLM sont désactivées, aucune description ne peut donc être générée. Demandez à un administrateur de les activer.",
+    "metadata_generation_jobs_unavailable": "Les tâches d'arrière-plan ne sont pas disponibles : l'application n'a pas de connexion à l'espace de travail.",
+    "metadata_generation_job_not_enabled": "La tâche d'arrière-plan de génération de métadonnées n'est pas activée. Demandez à un administrateur de l'activer dans Paramètres > Tâches.",
+    "metadata_generation_overlapping_run": "Une autre exécution de génération décrit déjà certains des objets de {{fqn}}. Attendez qu'elle se termine ou choisissez d'autres objets.",
+    "metadata_generation_overlapping_own_run": "Votre exécution de génération sur {{fqn}} décrit déjà certains de ces objets. Attendez qu'elle se termine ou annulez-la.",
+    "metadata_generation_object_not_accessible": "Vous ne pouvez pas lire {{fqn}} dans Unity Catalog, ou cet objet n'existe pas.",
+    "metadata_generation_no_readable_tables": "La sélection ne contient aucune table que vous pouvez lire dans Unity Catalog.",
+    "metadata_generation_run_finished": "L'exécution est déjà terminée.",
+    "metadata_generation_run_ingesting": "La tâche est terminée et ses résultats sont en cours de chargement : l'exécution ne peut plus être annulée.",
+    "metadata_generation_run_active": "Annulez l'exécution avant de la supprimer.",
+    "metadata_generation_run_in_review": "L'exécution a des suggestions dans une revue ouverte, elle ne peut donc pas être supprimée.",
+    "metadata_generation_too_many_tables": "La sélection couvre plus de {{limit}} tables. Choisissez moins de schémas ou de tables.",
+    "metadata_generation_selection_too_large": "La sélection nomme trop de tables pour une exécution. Choisissez moins de schémas ou de tables."
+  },
+  "runErrors": {
+    "job_launch_failed": "Impossible de démarrer la tâche d'arrière-plan.",
+    "job_never_started": "La tâche d'arrière-plan n'a jamais démarré.",
+    "job_status_unavailable": "L'état de la tâche d'arrière-plan n'est pas disponible.",
+    "job_ended": "La tâche d'arrière-plan s'est terminée avec {{state}}.",
+    "results_unreadable": "Impossible de lire les descriptions générées."
+  },
+  "progress": {
+    "generating": "Génération des descriptions",
+    "loading": "Chargement des descriptions générées",
+    "retrying_load": "Nouvelle tentative de chargement des descriptions générées"
+  }
+}

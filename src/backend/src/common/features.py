@@ -10,6 +10,11 @@ class FeatureAccessLevel(str, Enum):
     FULL = "Full"           # Full access within the feature scope (potentially includes config)
     ADMIN = "Admin"         # Full access + administrative actions (e.g., delete glossary, manage feature settings)
 
+# Retired features (#1206): their stored role grants are dropped, deliberately not mapped. The
+# Entitlements mockups never granted anything; Access Policies push real grants, so inheriting
+# their Admin level would escalate. The v81 migration keeps its own frozen copy of these ids.
+RETIRED_FEATURE_IDS = frozenset({'entitlements', 'entitlements-sync'})
+
 # Define the order of access levels from lowest to highest
 # Use sits between Read-only and Filtered at 1.5, so every other level keeps its value:
 # role matching sums these ranks to break ties (settings_manager), and renumbering would
@@ -114,6 +119,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_BUILD,  # lives under /concepts/mapping alongside Concepts
     },
+    'metadata-generation': {
+        'name': 'Metadata Generation',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_BUILD,
+    },
     'schema-importer': {
         # Cross-cutting: schema-importer has no top-level sidebar entry; it
         # is launched inline from Data Contracts / Data Products to populate
@@ -145,19 +155,14 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': ADMIN_ONLY_LEVELS,  # Likely admin only
         'group': GROUP_GOVERN,
     },
-    'entitlements': {
-        'name': 'Entitlements',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages personas/groups
+    'access-policies': {
+        'name': 'Access Policies',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ODRL policies, audiences, asset collections
         'group': GROUP_GOVERN,
     },
     'authority-resolution': {
         'name': 'Authority Resolution',
         'allowed_levels': AUTHORITY_RESOLUTION_LEVELS,  # Stewards author ARs, Use resolves and records for others, admins manage
-        'group': GROUP_GOVERN,
-    },
-    'entitlements-sync': {
-        'name': 'Entitlements Sync',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages sync jobs
         'group': GROUP_GOVERN,
     },
     'process-workflows': {
@@ -234,6 +239,14 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     },
     'settings-lifecycle-stage-groups': {
         'name': 'Lifecycle Stage Groups',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_SETTINGS,
+    },
+    'settings-compliance-templates': {
+        # Admin management of compliance template DEFINITIONS (typed, grouped
+        # governance-field schemas). Distinct from per-entity value read/write
+        # which is gated by the cross-cutting `compliance-template-values`.
+        'name': 'Compliance Templates',
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_SETTINGS,
     },
@@ -411,6 +424,15 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'group': GROUP_BUILD,
         'cross_cutting': True,
     },
+    'compliance-template-values': {
+        # Per-entity compliance template values, filled via the button+modal on
+        # entity detail pages. Read-only users can view; READ_WRITE can fill.
+        # No sidebar entry — the modal is surfaced inline.
+        'name': 'Compliance Template Values',
+        'allowed_levels': IMPLICIT_FEATURE_LEVELS,
+        'group': GROUP_GOVERN,
+        'cross_cutting': True,
+    },
 
     # --- Backend-only permissions ---
     # These gate backend APIs that are not currently surfaced in the UI for
@@ -464,6 +486,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'marketplace': 'data-products',
     'data-catalog': 'data-catalog',
     'assets': 'assets',
+    'metadata-generation': 'metadata-generation',
     'semantic-models': 'semantic-models',
     'data-contracts': 'data-contracts',
     'data-products': 'data-products',
@@ -472,9 +495,8 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'master-data': 'master-data',
     'data-asset-reviews': 'data-asset-reviews',
     'security-features': 'security-features',
-    'entitlements': 'entitlements',
+    'access-policies': 'access-policies',
     'authority-resolution': 'authority-resolution',
-    'entitlements-sync': 'entitlements-sync',
     'estate-manager': 'estate-manager',
     'catalog-commander': 'catalog-commander',
 }

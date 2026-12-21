@@ -48,6 +48,7 @@ import { useKnowledgeGraphStore } from '@/stores/knowledge-graph-store';
 import { resolveLabel, resolveLabelFromMaps, resolveComment } from '@/lib/ontology-utils';
 import { systemRdfNamespaceDisplayLabel } from '@/lib/system-rdf-namespace-labels';
 import { createSchemeLookup } from '@/lib/scheme-lookup';
+import { conceptSubmitErrorText } from '@/lib/concept-submit-error';
 import ConceptRelationsPanel from '@/components/semantic/concept-relations-panel';
 import LinkedObjectsPanel from '@/components/semantic/linked-objects-panel';
 import ConceptMeasureGroups from '@/components/metric-views/concept-measure-groups';
@@ -368,7 +369,13 @@ export default function ConceptDetailView() {
       { label: t('semantic-models:tabs.explore', 'Explore'), path: '/concepts/browser' },
     ]);
     if (concept) {
-      setDynamicTitle(resolveLabel(concept, selectedLanguage));
+      // Only the breadcrumb's last segment carries the "Concept:" prefix; the
+      // page heading keeps the bare label.
+      setDynamicTitle(
+        t('semantic-models:details.breadcrumbTitle', 'Concept: {{label}}', {
+          label: resolveLabel(concept, selectedLanguage),
+        }),
+      );
     } else {
       setDynamicTitle(null);
     }
@@ -531,15 +538,19 @@ export default function ConceptDetailView() {
       setReviewerEmail(null);
       setReviewNotes('');
       let workflowId: string | null = null;
-      try {
-        const res = await get<{ id?: string }>(
-          '/api/workflows/for-trigger/for_request_status_change?entity_type=ontology_concept',
-        );
-        // Mirror the hook's null-on-error contract: 404 (no workflow) and any
-        // other error both mean "no wizard, go direct".
-        workflowId = res.data?.id ?? null;
-      } catch {
-        workflowId = null;
+      // The wizard lookup needs semantic-models write. A read-only author (#1783)
+      // skips it and gets the plain submit dialog, which has the same banner and reviewer.
+      if (canWrite) {
+        try {
+          const res = await get<{ id?: string }>(
+            '/api/workflows/for-trigger/for_request_status_change?entity_type=ontology_concept',
+          );
+          // Mirror the hook's null-on-error contract: null body (no workflow) and any
+          // other error both mean "no wizard, go direct".
+          workflowId = res.data?.id ?? null;
+        } catch {
+          workflowId = null;
+        }
       }
       if (workflowId) {
         setWizardWorkflowId(workflowId);
@@ -629,7 +640,8 @@ export default function ConceptDetailView() {
       );
       if (!response.ok) {
         const err = await response.json().catch(() => ({} as any));
-        throw new Error(err?.detail || 'Failed to submit for review');
+        // A coded refusal (e.g. the submitter picked themselves) is translated.
+        throw new Error(conceptSubmitErrorText(err, t, 'Failed to submit for review'));
       }
       const result = await response.json();
       const governed = result?.governed;
@@ -814,8 +826,11 @@ export default function ConceptDetailView() {
   // shortcuts were removed: they let users skip the review decision (and now
   // hit the approval-bypass gate anyway). Full lifecycle visibility is provided
   // by the StatusProgressBar below instead.
+  // The author of a draft (its owners, or its creator when it has none) may
+  // submit it for review without write access (#1783). Nothing else changes.
+  const isConceptAuthor = concept.viewer_is_author === true;
   const nextStepStatuses =
-    canWrite && collection?.is_editable
+    (canWrite || (isConceptAuthor && currentStatus === 'draft')) && collection?.is_editable
       ? reachableStatuses(currentStatus).filter((s) => s.isNextStep)
       : [];
   const requestTransitions: ConceptTransitionItem[] = nextStepStatuses;

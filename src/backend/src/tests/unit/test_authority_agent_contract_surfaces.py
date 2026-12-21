@@ -6,6 +6,7 @@ and the two surfaces answer the same contract: GET .../agent-contract and get_ag
 """
 
 import asyncio
+import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -15,7 +16,7 @@ from src.common.features import FeatureAccessLevel
 from src.controller import authority_settings as asettings
 from src.controller.authority_resolution_manager import STATUS_ACTIVE, AuthorityResolutionManager
 from src.db_models.semantic_links import EntitySemanticLinkDb
-from src.models.authority_resolution import AuthorityRelationCreate
+from src.models.authority_resolution import AuthorityRelationCreate, PrerequisiteInput
 from src.tools.base import TOOL_NOT_PERMITTED_CODE, ToolCaller, ToolContext
 from src.tools.registry import create_default_registry
 
@@ -81,6 +82,43 @@ def test_without_a_link_the_contract_has_no_find_stanza(db_session):
     contract = mgr.agent_contract(db_session, rel)
     assert [t["name"] for t in contract["tools"]] == ["resolve_authority"]
     assert contract["concepts"] == []
+
+
+def test_an_app_sp_ar_hides_its_concept_links_from_a_non_admin(db_session):
+    """Review (lower a): find_authority_for_concept leaves an app_sp chain out for a non-admin, so
+    its concept IRIs and labels stay out of the contract too."""
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-app-sp", resolver_auth="app_sp")
+    _link_concept(db_session, rel.version_family_id or rel.id)
+
+    hidden = mgr.agent_contract(db_session, rel)
+    shown = mgr.agent_contract(db_session, rel, caller_is_admin=True)
+
+    assert hidden["concepts"] == []
+    assert [t["name"] for t in hidden["tools"]] == ["resolve_authority"]
+    assert IRI not in json.dumps(hidden)
+    assert "Promotion" not in json.dumps(hidden)
+    assert not any("No business concept" in w for w in hidden["warnings"])
+    assert shown["concepts"] == [{"iri": IRI, "label": "Promotion"}]
+    assert [t["name"] for t in shown["tools"]] == [
+        "resolve_authority",
+        "find_authority_for_concept",
+    ]
+
+
+def test_an_ar_that_reaches_an_app_sp_prerequisite_hides_its_concepts_from_a_non_admin(db_session):
+    mgr = AuthorityResolutionManager()
+    _active_ar(mgr, db_session, "agent-contract-upstream-sp", resolver_auth="app_sp")
+    rel = _active_ar(
+        mgr,
+        db_session,
+        "agent-contract-downstream",
+        prerequisites=[PrerequisiteInput(prerequisite_family_slug="agent-contract-upstream-sp")],
+    )
+    _link_concept(db_session, rel.version_family_id or rel.id)
+
+    assert mgr.agent_contract(db_session, rel)["concepts"] == []
+    assert mgr.agent_contract(db_session, rel, caller_is_admin=True)["concepts"] != []
 
 
 def test_the_ar_basis_override_wins_over_the_app_setting(db_session):
@@ -166,23 +204,35 @@ def test_a_draft_newer_version_is_pinned_by_id_and_not_ready_while_the_slug_reac
 # ----------------------------------------------------------------- REST route
 
 
+def _route_contract(routes, db, relation_id):
+    return asyncio.run(
+        routes.get_agent_contract(
+            relation_id=relation_id,
+            db=db,
+            request=MagicMock(),
+            user=MagicMock(),
+            auth_manager=MagicMock(),
+            _=True,
+        )
+    )
+
+
 def test_the_route_answers_404_for_an_unknown_relation(db_session):
     import src.routes.authority_resolution_routes as routes
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(routes.get_agent_contract(relation_id="no-such-ar", db=db_session, _=True))
+        _route_contract(routes, db_session, "no-such-ar")
     assert exc.value.status_code == 404
     assert exc.value.detail == "Authority Relation not found"
 
 
-def test_the_route_answers_the_contract_of_the_ar(db_session):
+def test_the_route_answers_the_contract_of_the_ar(db_session, monkeypatch):
     import src.routes.authority_resolution_routes as routes
 
+    monkeypatch.setattr(routes, "_may", lambda *args: False)
     mgr = AuthorityResolutionManager()
     rel = _active_ar(mgr, db_session, "agent-contract-route")
-    out = asyncio.run(
-        routes.get_agent_contract(relation_id="agent-contract-route", db=db_session, _=True)
-    )
+    out = _route_contract(routes, db_session, "agent-contract-route")
     assert out["ar_id"] == "agent-contract-route"
     assert '## Authority check: "Promo budget" ("agent-contract-route", version "1.0.0")' in out["prompt"]
     assert out["relation"]["id"] == rel.id
@@ -198,11 +248,26 @@ def test_the_route_hides_an_unexpected_failure_and_keeps_an_error_id(db_session,
         raise RuntimeError("SELECT secret_table FROM somewhere")
 
     monkeypatch.setattr(routes.manager, "agent_contract", boom)
+    monkeypatch.setattr(routes, "_may", lambda *args: False)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(routes.get_agent_contract(relation_id=rel.id, db=db_session, _=True))
+        _route_contract(routes, db_session, rel.id)
     assert exc.value.status_code == 500
     assert "secret_table" not in str(exc.value.detail)
     assert "error id" in str(exc.value.detail)
+
+
+def test_the_route_hides_an_app_sp_ar_concepts_unless_the_caller_is_an_admin(db_session, monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-route-sp", resolver_auth="app_sp")
+    _link_concept(db_session, rel.version_family_id or rel.id)
+
+    monkeypatch.setattr(routes, "_may", lambda request, user, auth, feature, level: False)
+    assert _route_contract(routes, db_session, rel.id)["concepts"] == []
+
+    monkeypatch.setattr(routes, "_may", lambda request, user, auth, feature, level: level == routes.ADMIN)
+    assert _route_contract(routes, db_session, rel.id)["concepts"] == [{"iri": IRI, "label": "Promotion"}]
 
 
 def test_the_route_is_read_only_on_the_feature():
@@ -255,6 +320,29 @@ def test_the_mcp_tool_refuses_a_caller_without_the_level(db_session):
     )
     assert res.success is False
     assert res.error_code == TOOL_NOT_PERMITTED_CODE
+
+
+def test_the_mcp_tool_hides_an_app_sp_ar_concepts_from_a_read_only_caller(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-tool-sp", resolver_auth="app_sp")
+    _link_concept(db_session, rel.version_family_id or rel.id)
+    registry = create_default_registry()
+
+    read_only = asyncio.run(
+        registry.execute("get_agent_contract", _ctx(db_session, _caller(RO)), {"ar_id": "agent-contract-tool-sp"})
+    )
+    admin = asyncio.run(
+        registry.execute(
+            "get_agent_contract",
+            _ctx(db_session, _caller(FeatureAccessLevel.ADMIN)),
+            {"ar_id": "agent-contract-tool-sp"},
+        )
+    )
+
+    assert read_only.success is True and admin.success is True
+    assert read_only.data["concepts"] == []
+    assert IRI not in json.dumps(read_only.data)
+    assert admin.data["concepts"] == [{"iri": IRI, "label": "Promotion"}]
 
 
 def test_the_mcp_tool_says_when_the_ar_is_unknown(db_session):

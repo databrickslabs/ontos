@@ -674,6 +674,9 @@ async def list_prerequisites(
 async def get_agent_contract(
     relation_id: str,
     db: DBSessionDep,
+    request: Request,
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
     _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
 ):
     """What an agent needs to call this AR: the tool stanzas and example call, the request fields its
@@ -683,7 +686,8 @@ async def get_agent_contract(
     if not relation:
         raise HTTPException(status_code=404, detail="Authority Relation not found")
     try:
-        return manager.agent_contract(db, relation)
+        return manager.agent_contract(
+            db, relation, caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN))
     except Exception as e:
         raise _failure("agent_contract", e)
 

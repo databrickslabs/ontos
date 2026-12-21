@@ -139,6 +139,11 @@ def test_the_resolve_example_is_built_from_the_ar():
     assert "Leave `actor_identity` out: it defaults to the caller." in build_agent_contract(_demo_ar())["prompt"]
 
 
+def test_a_relation_with_no_id_and_no_handle_is_refused_not_given_a_null_ar_id():
+    with pytest.raises(ValueError, match="no ar_id to call"):
+        build_agent_contract(_demo_ar(id=None))
+
+
 def test_the_handle_is_the_one_given_and_defaults_to_the_row_id():
     # The manager passes the slug only for the family's active version; the row id always resolves.
     assert build_agent_contract(_demo_ar())["ar_id"] == "uuid-tb-1"

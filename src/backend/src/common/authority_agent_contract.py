@@ -459,6 +459,8 @@ def build_agent_contract(
     if basis_mode not in (BASIS_OFF, BASIS_CONDITIONAL, BASIS_STRICT):
         raise ValueError(f"basis_mode must be off, conditional or strict, not {basis_mode!r}")
     handle = handle or ar.get("id")
+    if not handle:
+        raise ValueError("an Authority Relation without an id or a handle has no ar_id to call")
     ready = ar.get("status") == "active"
     texts, malformed = _rule_texts(ar)
     fields, param_names, server, clauses = _collect_request_fields(ar, texts)

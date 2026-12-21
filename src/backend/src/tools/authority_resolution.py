@@ -256,8 +256,11 @@ class GetAgentContractTool(BaseTool):
         relation = _manager.resolve_relation_ref(ctx.db, ar_id)
         if not relation:
             return ToolResult(success=False, error=f"Authority Relation not found: {ar_id}")
+        caller = getattr(ctx, "caller", None)
+        is_admin = bool(caller is not None and caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN))
         try:
-            contract = await run_in_threadpool(_manager.agent_contract, ctx.db, relation)
+            contract = await run_in_threadpool(
+                _manager.agent_contract, ctx.db, relation, caller_is_admin=is_admin)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("get_agent_contract", e))
         return ToolResult(success=True, data=contract)

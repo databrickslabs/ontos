@@ -54,6 +54,7 @@
 
 - **tags**: the shared tag picker sets a value per tag: a select from the tag's possible values, free text otherwise. Only edited values are sent, so untouched tags keep their stored values.
 - **lists**: list views keep their search, column filters, page and page size when you open an item and come back (Back, or a reload). Stored per list in the browser's localStorage, next to the sort order. The Data Products and Data Contracts "Show all versions" toggle and the Data Products "My Subscriptions" toggle, and the Asset Explorer name filter and page, are kept the same way. Stored filters for columns that no longer exist are dropped, and a stored page past the last page is clamped. Settings > Roles and Tags/Permissions, and Asset Reviews, now remember their sort order too (#966)
+- **compliance-templates**: field keys and reference ids derived from a label keep accented letters (`Limitações conhecidas` gives `limitacoes-conhecidas`, not `limita-es-conhecidas`), and ß, ł, ø, æ and đ are spelled out (`Straße` gives `strasse`). Existing fields keep their ids.
 - **maturity**: add configurable multi-level maturity assessment for data products and contracts
 - **term-mapping**: ontology term suggestion, AR-based review, inline suggester
 - **semantic-models**: humanize RDF source labels across UI

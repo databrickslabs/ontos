@@ -249,6 +249,7 @@ from src.repositories.data_product_types_repository import (
     type_label_for,
 )
 from src.controller.compliance_templates_manager import compliance_templates_manager, raise_if_incomplete
+from src.controller import compliance_template_exchange
 
 logger = get_logger(__name__)
 
@@ -2529,7 +2530,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     def upload_products_batch(
         self,
         file_content: bytes,
-        filename: str
+        filename: str,
+        compliance_import=None,
     ) -> tuple[List[DataProductApi], List[Dict[str, Any]]]:
         """
         Process and create multiple data products from uploaded YAML/JSON file.
@@ -2544,6 +2546,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         Args:
             file_content: Raw file bytes
             filename: Original filename (used to detect format)
+            compliance_import: A ``ComplianceImport`` (the importer's rights): each
+                product's ``ontosComplianceValues`` are written to its compliance
+                template values, and what was written is recorded on it
 
         Returns:
             Tuple of (created_products, errors_list)
@@ -2573,9 +2578,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             try:
                 # create_product() always generates a UUID; preserve_source_id=True
                 # stores any non-UUID original id as a sourceId custom property
+                compliance_entries = None
+                if compliance_import is not None:
+                    compliance_entries = compliance_template_exchange.take_product_entries(
+                        product_data
+                    )
                 created_product = self.create_product(
                     product_data, preserve_source_id=True, create_missing_type=True,
                 )
+                if compliance_entries is not None:
+                    self._import_compliance_values(
+                        created_product.id, *compliance_entries, compliance_import
+                    )
                 created_products.append(created_product)
                 logger.info(f"Successfully created product {created_product.id} from batch upload")
 
@@ -2593,6 +2607,37 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             f"{len(errors)} errors from {len(data_list)} total items"
         )
         return created_products, errors
+
+    def _import_compliance_values(
+        self, product_id: str, values, carried, compliance_import
+    ) -> None:
+        """Store an imported product's template values, after the product is committed.
+
+        The values are written in a savepoint and then committed, so a later
+        product's rollback in the same import can't discard them. What isn't
+        written is kept as the product's ``ontosComplianceValuesUnmatched``
+        custom property when the importer may write values. A failure here rolls
+        back only the savepoint and leaves the committed product as it is.
+        """
+        try:
+            with self._db.begin_nested():
+                compliance_template_exchange.import_product_values(
+                    self._db, product_id=str(product_id), values=values, carried=carried,
+                    imp=compliance_import,
+                )
+        except Exception:
+            logger.warning(
+                "Compliance values of imported product %s not stored", product_id, exc_info=True
+            )
+        try:
+            self._db.commit()
+        except Exception:
+            # Only the values are uncommitted: the product is
+            self._db.rollback()
+            logger.warning(
+                "Compliance values of imported product %s not committed", product_id,
+                exc_info=True,
+            )
 
     @staticmethod
     def _parse_products_content(file_content: bytes, filename: str) -> List[Dict[str, Any]]:
@@ -2646,6 +2691,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         on_duplicate: str = "skip",
         reveal_dup_detail: bool = False,
         workflow_user: Optional[str] = None,
+        compliance_import=None,
     ) -> BatchImportResult:
         """Import ODPS products from one or more uploaded files.
 
@@ -2662,6 +2708,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 copy with a fresh UUID). Import stays create-only either way.
             workflow_user: Who the ``on_create`` workflows of each imported product
                 run for (``create_product``); defaults to ``user``.
+            compliance_import: A ``ComplianceImport`` (the importer's rights): each
+                product's ``ontosComplianceValues`` are written to its compliance
+                template values, and what was written is recorded on it.
 
         Returns:
             A :class:`BatchImportResult`. A file that cannot be parsed at all is
@@ -2797,6 +2846,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     }
                     # Delivered once committed, before the import returns
                     deliveries: List[ImportDeliveryResult] = []
+                    compliance_entries = None
+                    if compliance_import is not None:
+                        compliance_entries = compliance_template_exchange.take_product_entries(
+                            product_data
+                        )
                     created = self._create_imported_product(
                         product_data, user=user, preserve_source_id=True,
                         create_missing_domains=create_missing_domains,
@@ -2808,6 +2862,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     # Only a product that was created can be a replacement of
                     # the import: one that failed leaves no link
                     links.record(source_id, created.id)
+                    if compliance_entries is not None:
+                        self._import_compliance_values(
+                            created.id, *compliance_entries, compliance_import
+                        )
                     result.add(ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         entity_id=created.id, name=created.name, status="created",
@@ -4707,8 +4765,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         db: Optional[Session] = None,
+        compliance_read=None,
     ) -> Dict[str, Any]:
         """Build a full ODPS v1.0.0-compatible YAML export of a Data Product.
+
+        ``compliance_read`` (a ``ValuesReadAccess``): the exporting user's right to
+        read the product's compliance template values; without it they're omitted.
 
         Includes the standard ODPS structure plus entity relationship-based
         dataset hierarchy as an extension section.
@@ -4835,6 +4897,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             odps["customProperties"] = domain_export_adapter.merge_custom_properties(
                 rebuilt_props, odps.get("customProperties")
             )
+        # Compliance template values of the product (replaces a stored copy)
+        compliance_template_exchange.apply_product_export(
+            session, odps, product_id=product_id, access=compliance_read
+        )
 
         # ontosEntityId (#853): re-derive the current Ontos primary key so a re-import can
         # detect/rebind. ontosOriginalId (provenance) rides along in the rebuilt properties.

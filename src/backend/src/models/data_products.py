@@ -82,6 +82,10 @@ def _read_port_properties(data, fields: Dict[str, str]):
     data['customProperties'] = [cp for cp in props if cp not in ours] or None
     return data
 
+# Custom property holding the compliance template values an import couldn't
+# write (see controller/compliance_template_exchange.py).
+COMPLIANCE_UNMATCHED_PROPERTY = "ontosComplianceValuesUnmatched"
+
 
 # ============================================================================
 # ODPS v1.0.0 Enums

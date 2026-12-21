@@ -284,17 +284,11 @@ def test_usage_counter_is_incremented_in_the_database(db_session):
 def test_authority_scope_maps_to_the_feature():
     from src.tools.caller import SCOPE_FEATURES, scope_read_levels
     assert SCOPE_FEATURES["authority"] == FEATURE
-    assert scope_read_levels(["authority:read"]) == {FEATURE: RO}
-    assert scope_read_levels(["authority:write"]) == {FEATURE: RW}
-    assert scope_read_levels(["authority:*"]) == {FEATURE: RW}
-    assert scope_read_levels(["authority:read", "authority:write"]) == {FEATURE: RW}
-    assert scope_read_levels(["authority:write", "authority:read"]) == {FEATURE: RW}
-    # authority:use is Use; the higher level wins whatever the order of the scopes.
-    assert scope_read_levels(["authority:use"]) == {FEATURE: USE}
-    assert scope_read_levels(["authority:read", "authority:use"]) == {FEATURE: USE}
-    assert scope_read_levels(["authority:use", "authority:read"]) == {FEATURE: USE}
-    assert scope_read_levels(["authority:use", "authority:write"]) == {FEATURE: RW}
-    assert scope_read_levels(["authority:write", "authority:use"]) == {FEATURE: RW}
+    # A keyless API key is consumer-only (2026-10-30): every authority scope, and *, is
+    # Read-only for it (#1294 landing review). Use and write scopes only cap user tokens.
+    for scopes in (["authority:read"], ["authority:use"], ["authority:write"], ["authority:*"],
+                   ["authority:use", "authority:write"], ["*"]):
+        assert scope_read_levels(scopes)[FEATURE] == RO, scopes
     assert scope_read_levels(["search:read"]) == {f: RO for f in (
         "data-products", "data-contracts", "data-domains", "tags", "semantic-models")}
 
@@ -369,6 +363,27 @@ def test_resolve_authority_refuses_a_read_only_caller_for_someone_else(db_sessio
     assert anonymous.success is False
     no_caller = asyncio.run(tool.execute(_ctx(db_session, None), ar_id=rel.id, actor_identity="a@x"))
     assert no_caller.success is False
+    db_session.commit()
+    assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 0
+
+
+@pytest.mark.parametrize("scopes", [["authority:use"], ["authority:write"], ["authority:*"], ["*"]])
+def test_a_keyless_api_key_never_resolves_for_others_records_or_recomputes(db_session, inline_threadpool, scopes):
+    """A key with no forwarded user has no identity and no role. Whatever its scopes, it may
+    look an AR up but not resolve for someone (it is nobody), record, or recompute DNA."""
+    from types import SimpleNamespace
+    from src.tools.authority_resolution import ComputeDnaCoefficientTool, ResolveAuthorityTool
+    from src.tools.base import ToolContext, check_tool_permission
+    from src.tools.caller import mcp_api_key_caller
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "keyless-" + "-".join(s.replace(":", "").replace("*", "all") for s in scopes))
+    caller = mcp_api_key_caller(SimpleNamespace(scopes=scopes))
+    caller.token_scopes = tuple(scopes)
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+    assert caller.permissions[FEATURE] == RO
+    out = asyncio.run(ResolveAuthorityTool().execute(ctx, ar_id=rel.id, actor_identity="cfo@corp"))
+    assert out.success is False
+    assert check_tool_permission(ComputeDnaCoefficientTool(), ctx) is not None
     db_session.commit()
     assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 0
 
@@ -606,6 +621,47 @@ def test_grant_migration_accepts_the_other_1_2_migrations_keys(role, extra):
     # ...but only at the levels they set
     if role == "Data Steward":
         assert migration.grants_to_add(role, {**row, "compliance": "Admin"}) == {}
+
+
+def _load_version(name):
+    path = Path(__file__).resolve().parents[3] / "alembic" / "versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _development_grants():
+    """role -> the features development's 1.2 role migrations set, read from the migrations."""
+    ab3 = _load_version("ab3_steward_compliance_rw")
+    ab4 = _load_version("ab4_consumer_semantic_read")
+    ab5 = _load_version("ab5_officer_projects_read")
+    o5 = _load_version("o5_compliance_values_grant")
+    v1 = _load_version("v1_access_policies")
+    out = {role: dict(features) for role, features in ab4.GRANTS.items()}
+    out.setdefault("Data Steward", {})[ab3.GRANT_FEATURE] = ab3.GRANT_LEVEL
+    out.setdefault(ab5.ROLE, {}).update(ab5.GRANTS)
+    for role, level in o5.GRANTS.items():
+        out.setdefault(role, {})[o5.GRANT_FEATURE] = level
+    for role, level in v1._GRANT_LEVELS.items():
+        out.setdefault(role, {})[v1.GRANT_FEATURE] = level
+    return out, _load_version("v81_drop_retired_entitlements").RETIRED_FEATURE_IDS
+
+
+@pytest.mark.parametrize("which", [0, 1])
+@pytest.mark.parametrize("role", [
+    "Data Governance Officer", "Data Steward", "Security Officer", "Data Producer", "Data Consumer",
+])
+def test_grant_migration_grants_a_row_developments_migrations_ran_on_first(role, which):
+    """On an install that already runs development, its 1.2 role migrations (ab3, ab4, ab5, o5,
+    v1, v81) ran before ak4. Their grants must not make a seeded row look admin-edited, or the
+    role gets no Authority Resolution access on upgrade. A new role migration that sets a key
+    ak4 doesn't know fails here."""
+    migration = _load_migration()
+    grants, retired = _development_grants()
+    row = {**_seeded_row(migration, role, which), **grants.get(role, {})}
+    row = {feature: level for feature, level in row.items() if feature not in retired}
+    assert migration.grants_to_add(role, row) == {FEATURE: migration._GRANTS[role]}
 
 
 def test_grant_migration_reads_older_rows_as_seeded():

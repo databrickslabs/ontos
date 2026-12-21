@@ -26,7 +26,8 @@ async def _is_comments_admin(current_user, request: Request) -> bool:
     comments feature, as the FEATURE_ID comment below promises.
     """
     return await is_user_feature_admin(
-        current_user.email, list(current_user.groups or []), FEATURE_ID, request
+        current_user.email, list(current_user.groups or []), FEATURE_ID, request,
+        user_username=current_user.username,
     )
 
 

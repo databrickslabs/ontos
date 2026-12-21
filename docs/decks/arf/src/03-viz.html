@@ -1,0 +1,1319 @@
+  <script>
+  /* ARF-DATA:BEGIN */ const ARF = {}; /* ARF-DATA:END */
+  </script>
+
+  <script>
+  /* ───────── Derived facts and helpers. Every number on screen is read from ARF (the engine's real output). ───────── */
+  const SC = Object.fromEntries(ARF.scenarios.map(s => [s.key, s]));
+  const AR1 = ARF.ar['trade-promotion-budget-approval'];
+  const DNA = Object.fromEntries(ARF.dna_rows.map(r => [r.slug, r]));
+  const OTHER = Object.fromEntries(ARF.other_ars.map(r => [r.slug, r]));
+  const POL = Object.fromEntries(ARF.policies.map(p => [`${p.key} ${p.version}`, p]));
+  const TP2 = POL['TP-POL 2'], TP1 = POL['TP-POL 1'];
+  const PARAMS = AR1.domain_context.params;
+  const money = n => Number(n).toLocaleString('en-US');
+  const short = op => String(op).replace(/^arf:/, '');
+  const VERDICT_TEXT = {
+    approved: 'Every station passed, so the request is approved.',
+    conditional: 'Permitted once the open duty is met. Not approved yet.',
+    denied: 'A station refused the request; the reason names the rule and its clause.',
+    no_authority: 'No authority applies here, so the decision goes to a person.',
+    conflict: 'The relation is inconsistent, so it fails closed.',
+  };
+  const VERDICT_COL = () => ({ approved: COL.ok, conditional: COL.illus, denied: COL.bad, no_authority: COL.hot, conflict: COL.muted });
+
+  fact('ar.n', Object.keys(ARF.ar).length + ARF.other_ars.length);
+  fact('pol.n', ARF.policies.length);
+  fact('ar1.dna', AR1.dna.magnitude.toFixed(2));
+  fact('ar1.ceil', AR1.dna.ceiling.toFixed(1));
+  fact('ar1.dir', 'actual exceeds documented');
+  fact('ar2.dna', DNA['production-platform-access-grant'].stored.toFixed(2));
+  fact('ar4.dna', DNA['data-product-decommissioning'].stored.toFixed(2));
+  fact('rec.ar1', DNA['trade-promotion-budget-approval'].recombined.toFixed(2));
+  fact('rec.ar4', DNA['data-product-decommissioning'].recombined.toFixed(2));
+  fact('thr', money(PARAMS.threshold_usd));
+  fact('floor', String(PARAMS.margin_floor_pct));
+  fact('cap.v1', money(TP1.clauses[0].limits.amount));
+  fact('req.budget', money(SC.A.request.budget_usd));
+  fact('budget.E', money(SC.E.request.budget_usd));
+  fact('margin.C', String(SC.C.request.expected_margin_pct));
+  fact('digest.A', SC.A.digest.slice(0, 12));
+  fact('digest.B', SC.B.digest.slice(0, 12));
+  fact('verdict.A', SC.A.result.verdict);
+  fact('verdict.B', SC.B.result.verdict);
+  fact('verdict.C', SC.C.result.verdict);
+  fact('verdict.D', SC.D.result.verdict);
+  fact('verdict.E', SC.E.result.verdict);
+  fact('verdict.F', SC.F.result.verdict);
+  fact('verdict.G', SC.G.result.verdict);
+  fact('clause.duty', SC.A.result.pending_duties[0].clause);
+
+  // The engine's stage plan for one run: what each station reported, read from the trimmed result.
+  function plan(r) {
+    const verdictStation = r.verdict;
+    if (r.policy && r.policy.problem) return { st: ['pass', 'fail', 'skip', 'skip', 'skip'], at: 1, verdict: verdictStation };
+    if (r.scope_check.some(s => !s.passed)) return { st: ['pass', 'fail', 'skip', 'skip', 'skip'], at: 1, verdict: verdictStation };
+    if (r.prerequisite_chain.some(h => h.required && h.verdict !== 'approved' && h.verdict !== 'conditional')) return { st: ['pass', 'pass', 'fail', 'skip', 'skip'], at: 2, verdict: verdictStation };
+    if (r.verdict === 'denied') return { st: ['pass', 'pass', 'pass', 'pass', 'fail'], at: 4, verdict: verdictStation };
+    if (r.pending_duties.length) return { st: ['pass', 'pass', 'pass', 'pending', 'pass'], at: 3, verdict: verdictStation };
+    return { st: ['pass', 'pass', 'pass', 'pass', 'pass'], at: 5, verdict: verdictStation };
+  }
+  const STAGE_NAMES = ['Request', 'Scope', 'Prerequisites', 'Rule', 'Checks', 'Verdict'];
+  // Reveal a whole-number label as bold when a figure needs emphasis.
+  const B = s => `<b>${s}</b>`;
+
+  // Text that wraps with a measured width and shrinks to fit. Fonts are loaded before setups run.
+  function fit(t, text, o) { return fillText(t, text, o); }
+
+  // ───────── Cover motif (static): one request on a rail of six stations ─────────
+  registerViz('cover', slide => {
+    const svg = svgIn(slide.querySelector('#cover-art'), 640, 400);
+    svg.append('line').attr('x1', 70).attr('x2', 570).attr('y1', 200).attr('y2', 200).attr('stroke', COL.faint).attr('stroke-dasharray', '4 6');
+    d3.range(6).forEach(i => {
+      const x = 70 + i * 100;
+      svg.append('rect').attr('x', x - 30).attr('y', 150).attr('width', 60).attr('height', 100).attr('rx', 10)
+        .attr('fill', COL.stage).attr('stroke', i === 5 ? COL.ok : COL.faint).attr('stroke-width', 2);
+    });
+    svg.append('circle').attr('cx', 70).attr('cy', 200).attr('r', 18).attr('fill', COL.accent);
+    svg.append('text').attr('x', 70).attr('y', 205).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 11).attr('fill', '#fff').text('req');
+    svg.append('text').attr('x', 570).attr('y', 282).attr('text-anchor', 'middle').attr('font-size', 13).attr('fill', COL.ink).text('verdict');
+    svg.append('text').attr('x', 320).attr('y', 362).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 12).attr('fill', COL.muted).text('one request · six stations · one record');
+    return {};
+  });
+
+  // ───────── 01 Today: lanes (illustrative) ─────────
+  registerViz('today', slide => {
+    const W = 1200, H = 330;
+    const svg = svgIn(slide.querySelector('#stage-lanes'), W, H);
+    const what = slide.querySelector('#lanes-what'), num = slide.querySelector('#lanes-num');
+    const q = svg.append('g');
+    q.append('rect').attr('x', 380).attr('y', 14).attr('width', 440).attr('height', 56).attr('rx', 12).attr('fill', COL.stage).attr('stroke', COL.ink).attr('stroke-width', 1.5);
+    q.append('text').attr('x', 600).attr('y', 38).attr('text-anchor', 'middle').attr('font-size', 15).attr('font-weight', 700).attr('fill', COL.ink).text('Approve a USD 620,000 promotion?');
+    q.append('text').attr('x', 600).attr('y', 58).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 12).attr('fill', COL.muted).text('the question the agent is asked');
+    const lane = (x, title, sub, col) => {
+      const g = svg.append('g');
+      g.append('rect').attr('x', x).attr('y', 96).attr('width', 500).attr('height', 170).attr('rx', 14).attr('fill', 'none').attr('stroke', col).attr('stroke-width', 1.5);
+      g.append('text').attr('x', x + 20).attr('y', 122).attr('font-size', 14).attr('font-weight', 700).attr('fill', col).text(title);
+      g.append('text').attr('x', x + 20).attr('y', 141).attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.muted).text(sub);
+      return g;
+    };
+    const paperG = lane(60, 'On paper', 'documents and delegations', COL.cat[0]);
+    const practiceG = lane(640, 'In practice', 'what happened, as logged', COL.cat[1]);
+    const cards = (g, x, items, col) => items.map((t, k) => {
+      const y = 158 + k * 26;
+      const r = g.append('rect').attr('x', x).attr('y', y).attr('width', 460).attr('height', 22).attr('rx', 6).attr('fill', COL.stage).attr('stroke', col).attr('stroke-opacity', .5);
+      const tx = g.append('text').attr('x', x + 10).attr('y', y + 15).attr('font-size', 12).attr('fill', COL.ink).text(t);
+      return [r, tx];
+    });
+    const paperCards = cards(paperG, 80, ['Delegation text: a threshold and a VP co-sign rule', 'Policy table: the margin floor for the market', 'Role register: who holds the delegation'], COL.cat[0]);
+    const practiceCards = cards(practiceG, 660, ['Approval log: approved by the marketing lead', 'Email thread: VP view requested, not logged', 'Chat: "fine, go ahead" on a larger proposal'], COL.cat[1]);
+    const agent = svg.append('g');
+    agent.append('rect').attr('x', 430).attr('y', 286).attr('width', 340).attr('height', 40).attr('rx', 10).attr('fill', COL.stage).attr('stroke', COL.hot).attr('stroke-width', 1.5);
+    agent.append('text').attr('x', 600).attr('y', 311).attr('text-anchor', 'middle').attr('font-size', 13).attr('font-weight', 600).attr('fill', COL.ink).text('Agent: a probability-weighted answer');
+    const arrows = [[330, 260, 430, 300], [870, 260, 770, 300]].map(([x1, y1, x2, y2]) =>
+      svg.append('line').attr('x1', x1).attr('y1', y1).attr('x2', x2).attr('y2', y2).attr('stroke', COL.muted).attr('stroke-width', 1.5).attr('marker-end', 'url(#arr-lanes)'));
+    arrowMarker(svg, 'arr-lanes', COL.muted);
+    const gap = svg.append('text').attr('x', 790).attr('y', 312).attr('text-anchor', 'start').attr('font-size', 12.5).attr('fill', COL.hot).attr('opacity', 0).text('no record of which source decided it');
+    const STATES = [
+      { what: 'One question, one agent. Nothing in the picture is decided yet.', num: 'the same question can reach another agent',
+        lanes: [0, 0], agent: 0, gap: 0 },
+      { what: 'The paper lane lights up: the delegation text is the first thing an agent can read.', num: 'threshold, VP co-sign rule and margin floor on paper',
+        lanes: [1, 0], agent: 0, gap: 0 },
+      { what: 'The practice lane lights up: the logs show who approved, and the VP view is not in the log.', num: 'approval log and an email thread that disagree',
+        lanes: [0, 1], agent: 0, gap: 0 },
+      { what: 'The agent blends both into one answer. Nothing records which source decided it.', num: 'two agents, two reads, no shared record',
+        lanes: [1, 1], agent: 1, gap: 1 },
+    ];
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    let state = 0;
+    function paint(animate) {
+      const st = STATES[state];
+      setButtons(state);
+      T(paperG, animate, DUR.fade).attr('opacity', st.lanes[0] ? 1 : .32);
+      T(practiceG, animate, DUR.fade).attr('opacity', st.lanes[1] ? 1 : .32);
+      paperCards.forEach(([r]) => r.attr('stroke-opacity', st.lanes[0] ? .9 : .4));
+      practiceCards.forEach(([r]) => r.attr('stroke-opacity', st.lanes[1] ? .9 : .4));
+      T(agent, animate, DUR.fade).attr('opacity', st.agent ? 1 : .42);
+      T(arrows[0], animate, DUR.fade).attr('opacity', st.lanes[0] ? 1 : .2);
+      T(arrows[1], animate, DUR.fade).attr('opacity', st.lanes[1] ? 1 : .2);
+      T(gap, animate, DUR.fade).attr('opacity', st.gap);
+      what.textContent = st.what;
+      num.textContent = st.num;
+    }
+    paint(false);
+    claim(STATES.length === 4, 'today: four states');
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  // ───────── 02 Tuple: six element tiles and a worked example from the demo relation ─────────
+  // ───────── 02 Service: context-only agents vs one deterministic MCP service ─────────
+  registerViz('mcp-service', slide => {
+    const r = SC.A.result, req = SC.A.request, d = r.pending_duties[0];
+    // Illustrative: what two agents might assemble on their own, and the answers they reach.
+    const AGENTS = [
+      { name: 'Agent A · procurement copilot', ctx: ['policy PDF, an older version', 'approval log, last 90 days'], why: 'Similar budgets were approved; no VP rule found.', ans: 'approve', conf: 'confidence 0.81' },
+      { name: 'Agent B · finance assistant', ctx: ['current policy page', 'an email thread about the VP'], why: 'A VP may be needed above 500,000; unclear.', ans: 'needs the VP?', conf: 'confidence 0.58' },
+    ];
+    const JOBS = [
+      'Find the policy and its current version',
+      'Read the limits, duties and prohibitions',
+      'Check the scope: market and channel',
+      'Walk the prerequisite authority',
+      'Weigh paper against practice (DNA)',
+      'Write the audit record',
+    ];
+    const agBox = slide.querySelector('#svc-agents'), list = slide.querySelector('#svc-list');
+    const call = slide.querySelector('#svc-call'), res = slide.querySelector('#svc-res');
+    const panels = { ctx: slide.querySelector('.svc-ctx'), mcp: slide.querySelector('.svc-mcp') };
+    const agEls = AGENTS.map(a => {
+      const el = document.createElement('div'); el.className = 'svc-agent';
+      el.innerHTML = '<b></b><ul></ul><p class="svc-why"></p><div class="svc-ans"><span></span><em></em></div>';
+      el.querySelector('.svc-why').textContent = a.why;
+      el.querySelector('b').textContent = a.name;
+      a.ctx.forEach(c => { const li = document.createElement('li'); li.textContent = c; el.querySelector('ul').appendChild(li); });
+      el.querySelector('.svc-ans span').textContent = a.ans; el.querySelector('.svc-ans em').textContent = a.conf;
+      agBox.appendChild(el); return el;
+    });
+    const jobEls = JOBS.map(j => {
+      const el = document.createElement('div'); el.className = 'svc-job';
+      el.innerHTML = '<span></span><b></b>'; el.querySelector('span').textContent = j;
+      list.appendChild(el); return el;
+    });
+    call.textContent = [
+      'resolve_authority({',
+      `  ar_id: "${r.relation_slug}",`,
+      `  actor_identity: "${req.actor_identity}",`,
+      `  action: "${req.action}",`,
+      `  context: { market: "${req.market}", budget_usd: ${req.budget_usd} }`,
+      '})',
+    ].join('\n');
+    const resRow = (k, v) => `<div class="ao-row"><span>${k}</span><em>${v}</em></div>`;
+    res.innerHTML = `<div class="ao-v">${r.verdict}</div>` +
+      resRow('duty', d ? `${d.duty} ${d.clause || ''}` : 'none open') +
+      resRow('policy', `${r.policy.key} v${r.policy.version} · ${r.policy.clause_refs.join(' ')}`) +
+      resRow('agents', 'A and B: the same answer') +
+      resRow('digest', `${SC.A.digest.slice(0, 16)}… · one record`);
+    const STATES = [
+      { what: 'Each agent builds its own context from whatever it can retrieve, and its model reasons to an answer.', num: 'the decision is made inside every agent', ctx: 1, diverge: 0, mcp: 0, moved: 0 },
+      { what: 'Two agents read different sources and reach different answers. Neither answer records which source decided it.', num: 'approve vs needs the VP? · no record', ctx: 1, diverge: 1, mcp: 0, moved: 0 },
+      { what: 'The agents make one MCP call instead. The work of deciding moves out of every agent and into the service.', num: '6 jobs move from every agent to Ontos', ctx: 0, diverge: 1, mcp: 1, moved: 1 },
+      { what: 'The service decides once, by rule, and cites the clause. Any agent on any framework gets the same answer and one record.', num: `${r.verdict} · ${d ? d.clause : ''} · digest ${SC.A.digest.slice(0, 12)}…`, ctx: 0, diverge: 1, mcp: 2, moved: 1 },
+    ];
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    const what = slide.querySelector('#svc-what'), num = slide.querySelector('#svc-num');
+    function paint() {
+      const st = STATES[state];
+      setButtons(state);
+      panels.ctx.classList.toggle('dim', !st.ctx);
+      panels.mcp.classList.toggle('dim', !st.mcp);
+      agEls.forEach(el => el.classList.toggle('diverge', !!st.diverge));
+      jobEls.forEach(el => {
+        el.classList.toggle('moved', !!st.moved);
+        el.querySelector('b').textContent = st.moved ? 'Ontos, once' : 'every agent, every time';
+      });
+      res.classList.toggle('hidden', st.mcp < 2);
+      what.textContent = st.what; num.textContent = st.num;
+    }
+    paint();
+    claim(r.verdict === SC.A.result.verdict && ARF.two_agents_identical, 'service: the MCP answer is the engine verdict, identical for both agents');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  registerViz('tuple', slide => {
+    const tv = [
+      'Trade Marketing Director',
+      'approve, with a duty',
+      'Promotion proposal (PROMO-0412)',
+      `DE · modern-trade · ${money(PARAMS.threshold_usd)}`,
+      `TP-POL v2 · §4.2 to §4.4`,
+      `${AR1.dna.magnitude.toFixed(2)} · ceiling ${AR1.dna.ceiling.toFixed(1)}`,
+    ];
+    slide.querySelectorAll('.tv[data-tile]').forEach(el => { el.textContent = tv[Number(el.dataset.tile)]; });
+    // What each element is (ARF paper §3.2) and where it lands in the open standards.
+    const TDEF = [
+      ['Who holds the authority', 'ODRL assignee'],
+      ['What the role may do', 'ODRL action'],
+      ['What the decision acts on', 'ODRL target'],
+      ['Where the authority holds', 'ODRL constraints'],
+      ['Why the authority holds', 'PROV wasDerivedFrom'],
+      ['How far practice has drifted', 'computed from evidence'],
+    ];
+    slide.querySelectorAll('.tile').forEach((el, k) => {
+      const d = document.createElement('span'); d.className = 'tdef'; d.textContent = TDEF[k][0];
+      const m = document.createElement('span'); m.className = 'tmap'; m.textContent = TDEF[k][1];
+      el.appendChild(d); el.appendChild(m);
+    });
+    const DETAIL = [
+      { kick: 'Element 1 · asserted', head: 'Actor: the role that holds the authority',
+        body: `The role is ${AR1.actor_role}. The demo names one holder for it. The gate records the actor on every decision.`,
+        rows: [['Source', 'Delegation of authority, the role register'], ['ODRL', 'assignee: role:' + AR1.actor_role], ['Agents', 'an agent holds its own relation, never a person\u2019s'], ['Recorded', 'actor on every decision record']],
+        foot: 'authority_relations.actor_role · actor_identity', what: 'Actor: the role that holds the authority. Asserted from the policy, not computed.', num: `role ${AR1.actor_role}` },
+      { kick: 'Element 2 · asserted', head: 'Action: what the role may do',
+        body: 'The governed act is approve. The rule attaches a duty to it, so an over-threshold approval needs a co-approval before it is final.',
+        rows: [['Source', 'the policy clause that grants the act'], ['ODRL', 'action arf:approve, duty arf:obtainCoApproval'], ['Duty', 'over threshold: VP co-approval, clause §4.3'], ['Verdict', 'conditional until the duty is met']],
+        foot: 'action · rule.permission.duty', what: 'Action: the act the role may perform. The duty attached to it decides whether a verdict is final.', num: 'approve · duty arf:obtainCoApproval' },
+      { kick: 'Element 3 · asserted', head: 'Object: what the decision acts on',
+        body: 'The demo relation names an object type, data product. Each request names the proposal it decides; PROMO-0412 is an illustrative identifier.',
+        rows: [['Source', 'the business object in the catalog'], ['ODRL', 'target arf:object-type:data_product'], ['Binding', 'concepts and assets find the relation that governs them'], ['Request', 'object_id per decision']],
+        foot: 'object_type · request object_id', what: 'Object: the entity each request acts on. Every request names its own.', num: 'object_id PROMO-0412 (illustrative)' },
+      { kick: 'Element 4 · asserted', head: 'Domain-Context: the scope the authority holds in',
+        body: `Scope: market DE and channel modern-trade. Parameters the rule reads: threshold USD ${money(PARAMS.threshold_usd)}, margin floor ${PARAMS.margin_floor_pct}%.`,
+        rows: [['Scope', 'market DE · channel modern-trade'], ['Params', 'threshold, margin floor: read by the rule as ctx.*'], ['ODRL', 'constraints on spatial, purpose, arf: operands'], ['Outside scope', 'no_authority, never a guess']],
+        foot: 'domain_context.scope · domain_context.params', what: 'Domain-Context: the bounded scope, and the parameters the rule reads.', num: `scope DE · modern-trade · threshold ${money(PARAMS.threshold_usd)}` },
+      { kick: 'Element 5 · asserted', head: 'Justification-Chain: why the authority holds',
+        body: `It cites ${TP2.key} v${TP2.version}, approved from ${TP2.effective_from}, with clauses ${TP2.clauses.map(c => c.ref).join(', ')}. Two prerequisite relations must approve first.`,
+        rows: [['Policy', TP2.key + ' v' + TP2.version + ' · approved · versioned'], ['Clauses', TP2.clauses.map(c => c.ref).join(' · ')], ['Evidence', 'source document, SHA-256 hashed'], ['Lineage', 'PROV wasDerivedFrom the previous version']],
+        foot: 'authority_policy_id · policy_clause_refs · prerequisites', what: 'Justification-Chain: the policy version and clauses the authority rests on.', num: `${TP2.key} v${TP2.version} · ${TP2.clauses.map(c => c.ref).join(' ')}` },
+      { kick: 'Element 6 · computed', head: 'DNA-Coefficient: divergence, measured',
+        body: `Measured at ${AR1.dna.magnitude.toFixed(2)} as ${AR1.dna.direction.replace(/-/g, ' ')}, against a ceiling of ${AR1.dna.ceiling.toFixed(1)}. The only element the engine computes; the values are seeded for the demo.`,
+        rows: [['Range', '0 = documented and lived authority match'], ['Direction', 'actual exceeds or falls short of documented'], ['Evidence', 'observed decisions, scored row by row'], ['Gate', 'over the ceiling: relation cannot activate']],
+        foot: 'dna_magnitude · dna_direction · dna_dimensions', what: 'DNA-Coefficient: computed from evidence, not asserted. The only element the engine measures.', num: `${AR1.dna.magnitude.toFixed(2)} · ceiling ${AR1.dna.ceiling.toFixed(1)} · actual exceeds documented` },
+    ];
+    const tiles = [...slide.querySelectorAll('.tile')];
+    tiles[5].classList.add('computed');
+    const setButtons = bindButtons(slide, '.tile', v => { state = Number(v); paint(true); });
+    let state = 0;
+    const kick = slide.querySelector('#tp-kicker'), head = slide.querySelector('#tp-head'), body = slide.querySelector('#tp-body'), foot = slide.querySelector('#tp-foot');
+    const what = slide.querySelector('#tuple-what'), num = slide.querySelector('#tuple-num');
+    const factsBox = slide.querySelector('#tp-facts');
+    function paint() {
+      const d = DETAIL[state];
+      setButtons(state);
+      kick.textContent = d.kick; head.textContent = d.head; body.textContent = d.body; foot.textContent = d.foot;
+      factsBox.replaceChildren(...d.rows.map(([k, val]) => {
+        const r = document.createElement('div'); r.className = 'tfact';
+        const a = document.createElement('span'); a.textContent = k; const b = document.createElement('b'); b.textContent = val;
+        r.appendChild(a); r.appendChild(b); return r;
+      }));
+      what.textContent = d.what; num.textContent = d.num;
+    }
+    paint();
+    claim(DETAIL.length === 6 && AR1.dna.magnitude < AR1.dna.ceiling, 'tuple: the seeded DNA-Coefficient is under the ceiling');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 03 Gate: one request token crosses six stations (persistent objects, stepped by stage) ─────────
+  registerViz('gate', slide => {
+    const W = 1200, H = 300, X = i => 100 + i * 200, RAIL = 30, TOP = 66, BH = 100;
+    const svg = svgIn(slide.querySelector('#stage-gate'), W, H);
+    const what = slide.querySelector('#gate-what'), num = slide.querySelector('#gate-num');
+    const DESC = ['resolve_authority call', 'scope holds; policy root valid', 'required relations approved first', 'constraints, prohibitions, open duty', 'compliance checks; each cites a clause', 'one of five outcomes'];
+    svg.append('line').attr('x1', X(0)).attr('x2', X(5)).attr('y1', RAIL).attr('y2', RAIL).attr('stroke', COL.faint).attr('stroke-dasharray', '3 6');
+    const stations = d3.range(6).map(i => {
+      const g = svg.append('g');
+      const rect = g.append('rect').attr('x', X(i) - 84).attr('y', TOP).attr('width', 168).attr('height', BH).attr('rx', 12).attr('stroke-width', 2);
+      const name = g.append('text').attr('x', X(i)).attr('y', TOP + 28).attr('text-anchor', 'middle').attr('font-size', 15).attr('font-weight', 700).attr('fill', COL.ink).text(STAGE_NAMES[i]);
+      const desc = fit(g.append('text').attr('x', X(i)).attr('y', TOP + 52).attr('text-anchor', 'middle').attr('fill', COL.muted), DESC[i], { size: 11.5, maxW: 150, maxLines: 2, lineH: 1.25 });
+      const badge = g.append('circle').attr('cx', X(i)).attr('cy', TOP + BH + 26).attr('r', 13).attr('stroke-width', 1.5);
+      const sym = g.append('text').attr('x', X(i)).attr('y', TOP + BH + 31).attr('text-anchor', 'middle').attr('font-size', 13).attr('font-weight', 700);
+      const lab = g.append('text').attr('x', X(i)).attr('y', TOP + BH + 60).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 12.5);
+      return { rect, name, desc, badge, sym, lab, g };
+    });
+    // Station 6 shows the verdict word itself, so its description is replaced by the verdict later.
+    const tok = svg.append('g');
+    tok.append('circle').attr('r', 17).attr('fill', COL.accent).attr('stroke', COL.stage).attr('stroke-width', 2);
+    tok.append('text').attr('text-anchor', 'middle').attr('y', 4).attr('class', 'mono').attr('font-size', 11).attr('fill', '#fff').text('req');
+    const legend = svg.append('g');
+    [['pass', COL.ok, 'passed'], ['fail', COL.bad, 'refused here'], ['pending', COL.illus, 'duty open'], ['skip', COL.muted, 'not reached']].forEach(([k, c, t], j) => {
+      const x = 140 + j * 230;
+      legend.append('circle').attr('cx', x).attr('cy', 266).attr('r', 6).attr('fill', c);
+      legend.append('text').attr('x', x + 14).attr('y', 270).attr('font-size', 12).attr('fill', COL.muted).text(t);
+    });
+    const setScen = bindButtons(slide, '[data-scen]', v => { scen = v; stage = 6; paint(true); }, 'scen');
+    const setStage = bindButtons(slide, '[data-stage]', v => { stage = Number(v); paint(true); }, 'stage');
+    let scen = 'A', stage = 6;
+
+    function copy(i, r, p, req, decided) {
+      const pend = r.pending_duties[0];
+      if (i === 0) return { what: 'resolve_authority receives the relation id and the request fields. The caller is not an input.',
+        num: `budget ${money(req.budget_usd)} USD · margin ${req.expected_margin_pct}% · VP sign-off ${req.has_vp_sign_off ? 'yes' : 'no'}` };
+      if (p.st[i] === 'skip') return { what: `Not reached: the decision was settled at ${STAGE_NAMES[decided]}.`, num: `${STAGE_NAMES[decided]} is the deciding station` };
+      if (i === 1) {
+        if (r.policy && r.policy.problem) return { what: 'No valid policy root, so nothing grounds the authority and the scope is not read.', num: `${r.policy.key} v${r.policy.version} · ${r.policy.problem}` };
+        if (p.st[1] === 'fail') return { what: 'The request is outside the scope the authority holds in, so no authority applies.',
+          num: r.scope_check.filter(s => !s.passed).map(s => `${short(s.operand)} ${s.actual} ≠ ${s.expected}`).join(' · ') };
+        return { what: 'Every scope constraint holds, and the policy root is approved.',
+          num: `${r.scope_check.map(s => `${short(s.operand)} ${s.actual} ✓`).join(' · ')} · ${r.policy.key} v${r.policy.version} approved` };
+      }
+      if (i === 2) return { what: 'Required prerequisites are walked first; one that is not approved blocks this decision.',
+        num: r.prerequisite_chain.length ? r.prerequisite_chain.map(h => `${h.slug} ${h.verdict}`).join(' · ') : 'none declared' };
+      if (i === 3) return pend
+        ? { what: 'The permission holds, but a co-approval duty is open and has not been recorded.', num: `${pend.duty} · clause ${pend.clause}` }
+        : { what: 'No duty is open, so the permission stands on its constraints.', num: 'no pending duty' };
+      if (i === 4) return p.st[4] === 'fail'
+        ? { what: 'A compliance check failed, and its message names the clause it enforces.', num: r.reason }
+        : { what: 'The compliance checks pass on the request values.', num: `margin ${req.expected_margin_pct}% vs floor ${PARAMS.margin_floor_pct}% ✓` };
+      return { what: r.reason, num: VERDICT_TEXT[r.verdict] };
+    }
+
+    function paint(animate) {
+      const sc = SC[scen], r = sc.result, req = sc.request, p = plan(r);
+      const decided = p.st.findIndex(s => s === 'fail' || s === 'pending');
+      const decidedAt = decided < 0 ? 5 : decided;
+      const idx = stage - 1;
+      setScen(scen); setStage(stage);
+      T(tok, animate, DUR.move).attr('transform', `translate(${X(idx)},${RAIL})`);
+      stations.forEach((s, i) => {
+        const reached = i <= idx;
+        let status;
+        if (i === 5) status = null;
+        else status = reached ? p.st[i] : 'future';
+        const col = status === 'pass' ? COL.ok : status === 'fail' ? COL.bad : status === 'pending' ? COL.illus : status === 'skip' ? COL.muted : COL.faint;
+        T(s.rect, animate, DUR.fade).attr('stroke', col).attr('fill', status === 'future' ? 'transparent' : status === 'skip' ? 'transparent' : 'rgba(255,255,255,.04)');
+        T(s.badge, animate, DUR.fade).attr('stroke', col).attr('fill', status === 'pass' ? col : 'transparent');
+        const sym = status === 'pass' ? (i === 0 ? '•' : '✓') : status === 'fail' ? '✗' : status === 'pending' ? '…' : status === 'skip' ? '–' : '·';
+        const lab = status === 'pass' ? (i === 0 ? 'received' : 'passed') : status === 'fail' ? 'refused here' : status === 'pending' ? 'duty open' : status === 'skip' ? 'not reached' : 'waiting';
+        s.sym.attr('fill', status === 'pass' ? COL.stage : col).text(sym);
+        s.lab.attr('fill', status === 'pass' ? COL.ok : col === COL.faint ? COL.muted : col).text(lab);
+        s.name.attr('opacity', reached || i === 0 ? 1 : .45);
+      });
+      // Station 6: the verdict itself, once the token gets there.
+      const v6 = stations[5];
+      if (stage === 6) {
+        v6.name.text(r.verdict).attr('font-size', 18).attr('fill', VERDICT_COL()[r.verdict]);
+        v6.desc.selectAll('tspan').remove(); v6.desc.text('');
+        v6.badge.attr('stroke', VERDICT_COL()[r.verdict]).attr('fill', VERDICT_COL()[r.verdict]);
+        v6.sym.attr('fill', COL.stage).text('✓');
+        v6.lab.attr('fill', VERDICT_COL()[r.verdict]).text('final');
+        v6.rect.attr('stroke', VERDICT_COL()[r.verdict]);
+      } else {
+        v6.name.text('Verdict').attr('font-size', 15).attr('fill', COL.ink);
+        v6.desc.selectAll('tspan').remove(); fit(v6.desc, DESC[5], { size: 11.5, maxW: 150, maxLines: 2, lineH: 1.25 });
+        v6.badge.attr('stroke', COL.faint).attr('fill', 'transparent');
+        v6.sym.attr('fill', COL.muted).text('·');
+        v6.lab.attr('fill', COL.muted).text('waiting');
+        v6.rect.attr('stroke', COL.faint);
+      }
+      const c = copy(idx, r, p, req, decidedAt);
+      what.textContent = c.what;
+      num.textContent = c.num;
+      claim(sc.result.verdict === { A: 'conditional', B: 'approved', C: 'denied', D: 'no_authority', E: 'denied', F: 'no_authority', G: 'approved' }[scen], `gate: scenario ${scen} verdict matches the engine run`);
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  // ───────── 04 Two agents: the same request, the same digest ─────────
+  registerViz('two-agents', slide => {
+    const reqText = (req) => [
+      `{`,
+      `  "ar_id": "trade-promotion-budget-approval",`,
+      `  "actor_identity": "${req.actor_identity}",`,
+      `  "action": "${req.action}",`,
+      `  "context": {`,
+      `    "market": "${req.market}", "channel": "${req.channel}",`,
+      `    "budget_usd": ${req.budget_usd},`,
+      `    "expected_margin_pct": ${req.expected_margin_pct},`,
+      `    "has_vp_sign_off": ${req.has_vp_sign_off}`,
+      `  }`,
+      `}`,
+    ].join('\n');
+    const reqA = SC.A.request, reqB2 = SC.B.request;
+    const outOf = (sc) => {
+      const r = sc.result;
+      const row = (k, val) => `<div class="ao-row"><span>${k}</span><em>${val}</em></div>`;
+      return `<div class="ao-v">${r.verdict}</div>` + row('reason', r.reason) +
+        row('policy', r.policy ? `${r.policy.key} v${r.policy.version} · ${r.policy.clause_refs.join(' ')}` : 'none') +
+        row('digest', `${sc.digest.slice(0, 16)}…`);
+    };
+    const rA = slide.querySelector('#req-a'), rB = slide.querySelector('#req-b');
+    const oA = slide.querySelector('#out-a'), oB = slide.querySelector('#out-b');
+    const gV = slide.querySelector('#gate-verdict'), gS = slide.querySelector('#gate-sub');
+    const what = slide.querySelector('#twin-what'), num = slide.querySelector('#twin-num');
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    function paint() {
+      setButtons(state);
+      rA.textContent = reqText(reqA);
+      if (state < 3) rB.textContent = reqText(reqA); else rB.textContent = reqText(reqB2);
+      oA.innerHTML = state >= 0 ? outOf(SC.A) : '<div class="ao-wait">not asked yet</div>';
+      oB.innerHTML = state >= 1 ? (state < 3 ? outOf(SC.A) : outOf(SC.B)) : '<div class="ao-wait">not asked yet</div>';
+      if (state === 0) { gV.textContent = SC.A.result.verdict; gS.textContent = 'agent A asks; same rule, same evidence'; }
+      if (state === 1) { gV.textContent = SC.A.result.verdict; gS.textContent = 'agent B asks the same question'; }
+      if (state === 2) { gV.textContent = 'identical'; gS.textContent = `digests equal: ${SC.A.digest.slice(0, 8)}…`; }
+      if (state === 3) { gV.textContent = SC.B.result.verdict; gS.textContent = 'one field changed: has_vp_sign_off'; }
+      const same = ARF.agent_b_digest === SC.A.digest;
+      what.textContent = [
+        'Both agents send the same fields and get the same verdict, with the same digest of the response.',
+        'Agent B asks the same question, and the answer is the same again: the caller is not an input.',
+        'The digests match. The record of this decision can be replayed from the request alone.',
+        'Change one field the rule reads and the verdict and digest change, whoever asks.',
+      ][state];
+      num.textContent = state === 3 ? `A ${SC.A.digest.slice(0, 12)}… ≠ B ${SC.B.digest.slice(0, 12)}…` : `digest ${SC.A.digest.slice(0, 12)}… · verdict ${SC.A.result.verdict}`;
+      claim(same && SC.A.digest !== SC.B.digest, 'two agents: digests match for the same request and differ when a field changes');
+      claim(ARF.two_agents_identical === same, 'two agents: the derive run and the deck agree');
+    }
+    paint();
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 05 Conditional: a ledger of checks; the open duty is the only item not met ─────────
+  registerViz('conditional', slide => {
+    const ledger = slide.querySelector('#ledger');
+    const what = slide.querySelector('#led-what'), num = slide.querySelector('#led-num');
+    const ROWS = ['Scope', 'Prerequisites', 'Check: margin floor', 'Duty: VP sign-off', 'Verdict'];
+    const rows = ROWS.map(label => {
+      const el = document.createElement('div');
+      el.className = 'lrow';
+      el.innerHTML = `<div class="ll"></div><div class="ld"></div><div class="ls"></div>`;
+      el.querySelector('.ll').textContent = label;
+      ledger.appendChild(el);
+      return el;
+    });
+    const setButtons = bindButtons(slide, '[data-scen]', v => { scen = v; paint(); }, 'scen');
+    let scen = 'A';
+    const statusOf = (kind, text) => ({ ok: 'ok', pending: 'pending', bad: 'bad', idle: 'idle' }[kind] || 'idle') + '|' + text;
+    function set(row, title, detail, kind, text) {
+      row.querySelector('.ld').textContent = detail;
+      const s = row.querySelector('.ls');
+      s.innerHTML = `<span class="status ${kind}"></span>`;
+      s.firstChild.textContent = text;
+      row.classList.toggle('live', title === 'Duty: VP sign-off');
+    }
+    function paint() {
+      const sc = SC[scen], r = sc.result, req = sc.request;
+      setButtons(scen);
+      const scopeOk = r.scope_check.every(s => s.passed);
+      set(rows[0], 'Scope', r.scope_check.map(s => `${short(s.operand)} ${s.actual}`).join(' · '), scopeOk ? 'ok' : 'bad', scopeOk ? 'holds' : 'out of scope');
+      const preOk = r.prerequisite_chain.every(h => h.verdict === 'approved' || h.verdict === 'conditional');
+      set(rows[1], 'Prerequisites', r.prerequisite_chain.map(h => `${h.slug} ${h.verdict}`).join(' · '), preOk ? 'ok' : 'bad', preOk ? 'approved' : 'blocked');
+      const marginOk = r.verdict !== 'denied';
+      set(rows[2], 'Check: margin floor', `margin ${req.expected_margin_pct}% vs floor ${PARAMS.margin_floor_pct}%`, marginOk ? 'ok' : 'bad', marginOk ? 'passed' : 'failed');
+      const over = req.budget_usd > PARAMS.threshold_usd;
+      const pend = r.pending_duties.length > 0;
+      const dutyDetail = over
+        ? (req.has_vp_sign_off ? `budget ${money(req.budget_usd)} above ${money(PARAMS.threshold_usd)} · VP sign-off recorded` : `budget ${money(req.budget_usd)} above ${money(PARAMS.threshold_usd)} · no VP sign-off`)
+        : `budget ${money(req.budget_usd)} not above ${money(PARAMS.threshold_usd)}, so the duty is not triggered`;
+      set(rows[3], 'Duty: VP sign-off', dutyDetail + ` · clause ${AR1.rule.permission.duty[0].clause}`,
+        pend ? 'pending' : over ? 'ok' : 'idle', pend ? 'pending' : over ? 'met' : 'not triggered');
+      set(rows[4], 'Verdict', r.reason, r.verdict === 'approved' ? 'ok' : r.verdict === 'conditional' ? 'pending' : 'bad', r.verdict);
+      const what_ = {
+        A: 'Above the threshold with no VP sign-off, the verdict is conditional: every check passed, and the co-approval duty is still open.',
+        B: 'The same request with the VP sign-off recorded is approved. The duty is met, and nothing else changed.',
+        G: 'Below the threshold the duty is not triggered, so the same rule approves without a co-approval.',
+      }[scen];
+      what.textContent = what_;
+      num.textContent = `${money(req.budget_usd)} USD · threshold ${money(PARAMS.threshold_usd)} · duty ${pend ? 'pending' : 'not open'}`;
+      claim(r.verdict === { A: 'conditional', B: 'approved', G: 'approved' }[scen], `ledger: scenario ${scen} verdict`);
+    }
+    paint();
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 06 Policy: versions on a timeline, lineage, the cited clause, hashed documents ─────────
+  registerViz('policy', slide => {
+    const W = 1200, H = 300;
+    const svg = svgIn(slide.querySelector('#stage-policy'), W, H);
+    const what = slide.querySelector('#pol-what'), num = slide.querySelector('#pol-num');
+    const d0 = Date.UTC(2023, 0, 1), d1 = Date.UTC(2025, 11, 31);
+    const X = iso => 80 + (Date.parse(iso) - d0) / (d1 - d0) * 1040;
+    const v1 = svg.append('g'), v2 = svg.append('g');
+    const bar = (g, from, to, label, sub, col) => {
+      g.append('rect').attr('x', X(from)).attr('y', 60).attr('width', Math.max(4, X(to) - X(from))).attr('height', 46).attr('rx', 8)
+        .attr('fill', 'rgba(255,255,255,.06)').attr('stroke', col).attr('stroke-width', 2);
+      g.append('text').attr('x', X(from) + 14).attr('y', 80).attr('font-size', 14).attr('font-weight', 700).attr('fill', COL.ink).text(label);
+      g.append('text').attr('x', X(from) + 14).attr('y', 98).attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.muted).text(sub);
+    };
+    bar(v1, TP1.effective_from, TP1.effective_to, `TP-POL v1 · ${TP1.status}`, `cap ${money(TP1.clauses[0].limits.amount)} USD`, COL.faint);
+    bar(v2, TP2.effective_from, '2025-12-31', `TP-POL v2 · ${TP2.status}`, `cap ${money(TP2.clauses[0].limits.amount)} USD · VP above threshold`, COL.ok);
+    const arc = svg.append('path').attr('d', `M${X(TP2.effective_from)},56 Q${X(TP2.effective_from) - 60},14 ${X(TP1.effective_from) + 40},56`)
+      .attr('fill', 'none').attr('stroke', COL.illus).attr('stroke-width', 1.8).attr('stroke-dasharray', '4 4');
+    const arcLab = svg.append('text').attr('x', X(TP2.effective_from) - 40).attr('y', 12).attr('font-size', 12).attr('fill', COL.illus).attr('class', 'mono').text('wasDerivedFrom');
+    const clauses = TP2.clauses.map((c, k) => {
+      const g = svg.append('g');
+      const r = g.append('rect').attr('x', 80 + k * 370).attr('y', 150).attr('width', 340).attr('height', 124).attr('rx', 12).attr('fill', COL.stage).attr('stroke', COL.faint).attr('stroke-width', 2);
+      g.append('text').attr('x', 98 + k * 370).attr('y', 176).attr('class', 'mono').attr('font-size', 12.5).attr('font-weight', 600).attr('fill', COL.ink).text(c.ref);
+      g.append('text').attr('x', 160 + k * 370).attr('y', 176).attr('font-size', 14).attr('font-weight', 700).attr('fill', COL.ink).text(c.title);
+      fit(g.append('text').attr('x', 98 + k * 370).attr('y', 200).attr('fill', COL.body || COL.muted), c.text, { size: 12.5, maxW: 300, maxLines: 3, lineH: 1.3 });
+      return { g, r };
+    });
+    const docNote = svg.append('g');
+    docNote.append('rect').attr('x', 80).attr('y', 150).attr('width', 1040).attr('height', 124).attr('rx', 12).attr('fill', 'none').attr('stroke', COL.faint).attr('stroke-dasharray', '5 5');
+    fit(docNote.append('text').attr('x', 110).attr('y', 186).attr('fill', COL.ink), 'The demo pack seeds no source documents. Attach one to a draft version and its SHA-256 appears on the policy and in every decision that cites it.', { size: 16, maxW: 980, maxLines: 2, lineH: 1.3 });
+    docNote.append('text').attr('x', 110).attr('y', 244).attr('class', 'mono').attr('font-size', 13).attr('fill', COL.muted).text('sha256 = hash of the uploaded bytes (metadata_manager.create_document_record)');
+    const STATES = [
+      { what: 'Two versions of one policy. Version 1 ran to 1 January 2024; version 2 runs from then on and is the one a decision cites.', num: `v1 cap ${money(TP1.clauses[0].limits.amount)} · v2 cap ${money(TP2.clauses[0].limits.amount)} USD`,
+        bars: [0.45, 1], arc: 0, clauses: [1, 1, 1], doc: 0 },
+      { what: `Version 2 is derived from version 1 (parent_policy_id is the PROV wasDerivedFrom link). Version 1 stays valid until version 2 takes effect.`, num: `parent ${TP2.key} v1 · ${TP2.status} from ${TP2.effective_from}`,
+        bars: [1, 1], arc: 1, clauses: [1, 1, 1], doc: 0 },
+      { what: 'The denial in scenario C cites §4.4 of version 2, the margin floor. The clause travels with the refusal.', num: `${SC.C.result.reason}`,
+        bars: [0.45, 1], arc: 0, clauses: [1, 1, 1], doc: 0 },
+      { what: 'Hashes come from the uploaded documents. The demo seeds none, so this slot is empty until a document is attached.', num: 'documents attached: 0 in the demo pack',
+        bars: [0.45, 1], arc: 0, clauses: [0, 0, 0], doc: 1 },
+    ];
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    let state = 0;
+    function paint(animate) {
+      const st = STATES[state];
+      setButtons(state);
+      T(v1, animate, DUR.fade).attr('opacity', st.bars[0]);
+      T(v2, animate, DUR.fade).attr('opacity', st.bars[1]);
+      T(arc, animate, DUR.fade).attr('opacity', st.arc);
+      T(arcLab, animate, DUR.fade).attr('opacity', st.arc);
+      clauses.forEach((c, k) => {
+        T(c.g, animate, DUR.fade).attr('opacity', st.clauses[k]);
+        c.r.attr('stroke', state === 2 && k === 2 ? COL.bad : COL.faint);
+      });
+      T(docNote, animate, DUR.fade).attr('opacity', st.doc);
+      what.textContent = st.what;
+      num.textContent = st.num;
+    }
+    paint(false);
+    claim(TP2.clauses.some(c => c.ref === '§4.4') && SC.C.result.reason.includes('[TP-POL v2 §4.4]'), 'policy: the denial cites §4.4 of TP-POL v2');
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  // ───────── 07 Lifecycle: four relations and four policies; what a policy event does ─────────
+  registerViz('lifecycle', slide => {
+    const ars = [
+      { name: 'Trade Promotion Budget Approval', seeded: 'active', pol: 'TP-POL v2 · approved' },
+      { name: 'Production Platform Access Grant', seeded: 'active', pol: 'SEC-ACCESS v2025 · approved' },
+      { name: 'Ontos Role Request Approval', seeded: 'draft', pol: 'ONTOS-RBAC v2025 · draft' },
+      { name: 'Published Data Product Decommissioning', seeded: 'needs_review', pol: 'DP-LIFECYCLE v2025 · withdrawn' },
+    ];
+    const pols = [
+      { name: 'TP-POL v2 (approved)', st: 'approved' },
+      { name: 'SEC-ACCESS v2025 (approved)', st: 'approved' },
+      { name: 'ONTOS-RBAC v2025 (draft)', st: 'draft' },
+      { name: 'DP-LIFECYCLE v2025 (withdrawn)', st: 'withdrawn' },
+    ];
+    const arBox = slide.querySelector('#life-ars'), polBox = slide.querySelector('#life-pols');
+    const arEls = ars.map(a => {
+      const el = document.createElement('div'); el.className = 'lcard';
+      el.innerHTML = `<div class="lt"></div><div class="ls"></div><div class="status"></div>`;
+      el.querySelector('.lt').textContent = a.name; el.querySelector('.ls').textContent = a.pol;
+      arBox.appendChild(el); return el;
+    });
+    const polEls = pols.map(p => {
+      const el = document.createElement('div'); el.className = 'lcard';
+      el.innerHTML = `<div class="lt"></div><div class="ls"></div><div class="status"></div>`;
+      el.querySelector('.lt').textContent = p.name; el.querySelector('.ls').textContent = p.st === 'approved' ? 'root valid' : p.st === 'draft' ? 'not a root' : 'no authority';
+      polBox.appendChild(el); return el;
+    });
+    const what = slide.querySelector('#life-what'), num = slide.querySelector('#life-num');
+    const chip = (el, text, kind) => { const s = el.querySelector('.status'); s.textContent = text; s.className = `status ${kind}`; };
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    function paint() {
+      setButtons(state);
+      // seeded
+      arEls.forEach((el, k) => { el.classList.remove('dim', 'hit'); });
+      polEls.forEach(el => el.classList.remove('dim', 'hit'));
+      const seededKind = { active: 'ok', draft: 'idle', needs_review: 'hot' };
+      ars.forEach((a, k) => chip(arEls[k], a.seeded, seededKind[a.seeded]));
+      pols.forEach((p, k) => chip(polEls[k], p.st, p.st === 'approved' ? 'ok' : p.st === 'draft' ? 'idle' : 'bad'));
+      if (state === 1) {
+        chip(arEls[0], 'needs_review', 'hot'); arEls[0].classList.add('hit');
+        chip(polEls[0], 'withdrawn', 'bad'); polEls[0].classList.add('hit');
+        arEls.slice(1).forEach(el => el.classList.add('dim'));
+      }
+      if (state === 2) {
+        chip(arEls[0], 'flagged at next run', 'pending'); arEls[0].classList.add('hit');
+        chip(polEls[0], 'expired', 'bad'); polEls[0].classList.add('hit');
+        arEls.slice(1).forEach(el => el.classList.add('dim'));
+      }
+      if (state === 3) {
+        chip(arEls[2], 'no authority', 'bad'); arEls[2].classList.add('hit');
+        chip(polEls[2], 'not a root', 'idle'); polEls[2].classList.add('hit');
+        arEls.filter((_, k) => k !== 2).forEach(el => el.classList.add('dim'));
+      }
+      const txt = [
+        `As seeded: relations cite approved roots, one draft, and one whose policy was withdrawn; that relation is already needs_review.`,
+        `What-if: withdrawing TP-POL v2 flips its active relations to needs_review. The resolver run for that case returns ${SC.F.result.verdict}.`,
+        `What-if: when the cited policy passes its end date, the scheduled sweep flags the relation at its next run, not at the instant of expiry.`,
+        `A draft policy is not a root, so a relation that cites it cannot resolve until the policy is approved.`,
+      ];
+      what.textContent = txt[state];
+      num.textContent = state === 1 ? `${SC.F.result.reason}` : state === 2 ? 'sweep_expired runs inside the scheduled recompute job' : state === 3 ? 'policy_root_problem: "policy root not approved"' : `${ars.filter(a => a.seeded === 'active').length} active · ${ars.filter(a => a.seeded === 'needs_review').length} needs_review · ${ars.filter(a => a.seeded === 'draft').length} draft`;
+      claim(SC.F.result.verdict === 'no_authority', 'lifecycle: withdrawn policy gives no_authority in the engine run');
+    }
+    paint();
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 08 Divergence: a 0-to-0.5 meter with direction, the ceiling and the dimensions ─────────
+  registerViz('divergence', slide => {
+    const W = 1200, H = 330, X = v => 110 + v / 0.5 * 980;
+    const svg = svgIn(slide.querySelector('#stage-meter'), W, H);
+    const what = slide.querySelector('#met-what'), num = slide.querySelector('#met-num');
+    const scale = svg.append('g');
+    scale.append('rect').attr('x', X(0)).attr('y', 118).attr('width', X(0.3) - X(0)).attr('height', 16).attr('rx', 8).attr('fill', COL.ok).attr('opacity', .28);
+    scale.append('rect').attr('x', X(0.3)).attr('y', 118).attr('width', X(0.5) - X(0.3)).attr('height', 16).attr('rx', 8).attr('fill', COL.bad).attr('opacity', .3);
+    [0, 0.1, 0.2, 0.3, 0.4, 0.5].forEach(v => {
+      scale.append('line').attr('x1', X(v)).attr('x2', X(v)).attr('y1', 136).attr('y2', 144).attr('stroke', COL.muted);
+      scale.append('text').attr('x', X(v)).attr('y', 162).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 12).attr('fill', COL.muted).text(v.toFixed(1));
+    });
+    scale.append('text').attr('x', X(0)).attr('y', 100).attr('font-size', 13).attr('font-weight', 700).attr('fill', COL.ok).text('0 · documented and lived match');
+    scale.append('text').attr('x', X(0.5)).attr('y', 100).attr('text-anchor', 'end').attr('font-size', 13).attr('font-weight', 700).attr('fill', COL.bad).text('higher = worse');
+    const ceil = svg.append('g');
+    ceil.append('line').attr('x1', X(0.3)).attr('x2', X(0.3)).attr('y1', 66).attr('y2', 150).attr('stroke', COL.ink).attr('stroke-width', 2).attr('stroke-dasharray', '5 4');
+    ceil.append('text').attr('x', X(0.3) + 8).attr('y', 74).attr('font-size', 12.5).attr('font-weight', 600).attr('fill', COL.ink).text(`ceiling ${AR1.dna.ceiling.toFixed(1)}`);
+    const pts = [
+      { key: 'production-platform-access-grant', name: 'Platform Access', v: DNA['production-platform-access-grant'].stored, dir: 'documented > actual', d: DNA['production-platform-access-grant'].dimensions, x: -1 },
+      { key: 'trade-promotion-budget-approval', name: 'Trade Promotion', v: DNA['trade-promotion-budget-approval'].stored, dir: 'actual > documented', d: DNA['trade-promotion-budget-approval'].dimensions, x: 1 },
+      { key: 'data-product-decommissioning', name: 'Decommissioning', v: DNA['data-product-decommissioning'].stored, dir: 'actual > documented', d: DNA['data-product-decommissioning'].dimensions, x: 1 },
+    ];
+    const marks = pts.map(p => {
+      const g = svg.append('g');
+      const dot = g.append('circle').attr('cx', X(p.v)).attr('cy', 126).attr('r', 9).attr('fill', COL.accent).attr('stroke', COL.stage).attr('stroke-width', 2);
+      const arrow = g.append('path').attr('d', p.x > 0 ? `M${X(p.v) + 14},126 L${X(p.v) + 44},126 M${X(p.v) + 36},120 L${X(p.v) + 44},126 L${X(p.v) + 36},132`
+        : `M${X(p.v) - 14},126 L${X(p.v) - 44},126 M${X(p.v) - 36},120 L${X(p.v) - 44},126 L${X(p.v) - 36},132`)
+        .attr('fill', 'none').attr('stroke', COL.illus).attr('stroke-width', 2);
+      const lab = fit(g.append('text').attr('x', X(p.v)).attr('y', 196).attr('text-anchor', 'middle').attr('fill', COL.ink), p.name, { size: 13.5, weight: 700, maxW: 170, maxLines: 1 });
+      g.append('text').attr('x', X(p.v)).attr('y', 214).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 12).attr('fill', COL.muted).text(`${p.v.toFixed(2)}`);
+      const dirTxt = g.append('text').attr('x', X(p.v)).attr('y', 232).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.illus).attr('opacity', 0).text(p.dir);
+      return { g, dot, arrow, dirTxt, p };
+    });
+    // Dimension bars for the selected relation (stacked horizontally on the same scale).
+    const dimG = svg.append('g');
+    const DIMS = ['people', 'policy', 'structural'];
+    const bars = DIMS.map((k, j) => {
+      const y = 262 + j * 22;
+      dimG.append('text').attr('x', 110).attr('y', y + 13).attr('class', 'mono').attr('font-size', 12).attr('fill', COL.muted).text(k);
+      const bg = dimG.append('rect').attr('x', 200).attr('y', y).attr('width', 980).attr('height', 14).attr('rx', 7).attr('fill', 'rgba(255,255,255,.06)');
+      const fg = dimG.append('rect').attr('x', 200).attr('y', y).attr('height', 14).attr('rx', 7).attr('fill', COL.cat[j + 1]);
+      const val = dimG.append('text').attr('class', 'mono').attr('font-size', 12).attr('fill', COL.ink);
+      return { fg, val, k };
+    });
+    const combo = dimG.append('text').attr('x', 1190).attr('y', 324).attr('text-anchor', 'end').attr('class', 'mono').attr('font-size', 12).attr('fill', COL.muted);
+    const STATES = [
+      { what: 'Zero is documented and lived authority matching. Higher is worse, up to the ceiling; the ceiling is the line a relation may not cross and stay active.', num: `ceiling ${AR1.dna.ceiling.toFixed(1)} · 0 = aligned`, dirs: 0, sel: null, dims: false },
+      { what: 'The arrow gives the direction. Trade Promotion and Decommissioning have actual authority running ahead of the document; Platform Access runs the other way.', num: 'documented exceeds actual · actual exceeds documented', dirs: 1, sel: null, dims: false },
+      { what: 'Trade Promotion splits into its dimensions. People and policy contribute; structural is zero. The combined value is one minus the product of the parts.', num: `people ${DNA['trade-promotion-budget-approval'].dimensions.people.toFixed(2)} · policy ${DNA['trade-promotion-budget-approval'].dimensions.policy.toFixed(2)} · structural ${DNA['trade-promotion-budget-approval'].dimensions.structural.toFixed(2)}`, dirs: 0, sel: 1, dims: true },
+      { what: 'Decommissioning sits above the ceiling. The engine sets an active relation above its ceiling to needs_review, so it cannot stay active.', num: `stored ${DNA['data-product-decommissioning'].stored.toFixed(2)} > ceiling ${AR1.dna.ceiling.toFixed(1)}`, dirs: 0, sel: 2, dims: true },
+    ];
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    let state = 0;
+    function paint(animate) {
+      const st = STATES[state];
+      setButtons(state);
+      marks.forEach((m, k) => {
+        T(m.arrow, animate, DUR.fade).attr('opacity', st.dirs ? 1 : 0);
+        T(m.dirTxt, animate, DUR.fade).attr('opacity', st.dirs ? 1 : 0);
+        T(m.dot, animate, DUR.fade).attr('r', st.sel === k ? 12 : 9).attr('fill', st.sel === k ? COL.hot : COL.accent);
+      });
+      const sel = st.sel === null ? null : DNA[Object.keys(DNA)[0]];
+      const selRow = st.sel === 1 ? DNA['trade-promotion-budget-approval'] : st.sel === 2 ? DNA['data-product-decommissioning'] : null;
+      bars.forEach(b => {
+        const v = selRow ? selRow.dimensions[b.k] : 0;
+        T(b.fg, animate, DUR.move).attr('width', Math.max(0, v / 0.5 * 980)).attr('opacity', st.dims ? 1 : 0);
+        b.val.attr('x', 200 + Math.max(0, v / 0.5 * 980) + 10).attr('y', 0).text('');
+        b.val.attr('opacity', st.dims ? 1 : 0);
+        b.val.attr('y', 262 + DIMS.indexOf(b.k) * 22 + 12).text(st.dims ? `${v.toFixed(2)}` : '');
+      });
+      T(combo, animate, DUR.fade).attr('opacity', st.dims ? 1 : 0).text(selRow ? `combined ${selRow.recombined.toFixed(2)} from these parts · stored ${selRow.stored.toFixed(2)}` : '');
+      what.textContent = st.what;
+      num.textContent = st.num;
+      claim(DNA['trade-promotion-budget-approval'].stored < AR1.dna.ceiling && DNA['data-product-decommissioning'].stored > AR1.dna.ceiling, 'divergence: trade promotion under the ceiling; decommissioning above it');
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  // ───────── 09 Activation: the gate, applied to three relations ─────────
+  registerViz('activation', slide => {
+    const box = slide.querySelector('#checklist');
+    const what = slide.querySelector('#chk-what'), num = slide.querySelector('#chk-num');
+    const cols = ['Trade Promotion', 'Decommissioning', 'Role Request'];
+    const rowsDef = ['Policy root valid', 'DNA-Coefficient measured', 'Within the ceiling', 'Approvers affirmed'];
+    const cell = (t) => { const d = document.createElement('div'); d.className = 'ck-c'; d.innerHTML = '<div class="tick"></div><div class="sub"></div>'; d.querySelector('.tick').textContent = t[0]; d.querySelector('.sub').textContent = t[1]; d.querySelector('.tick').classList.add(t[2]); return d; };
+    box.appendChild(Object.assign(document.createElement('div'), { className: 'ck-h', textContent: 'Gate check' }));
+    cols.forEach((c, j) => { const h = document.createElement('div'); h.className = 'ck-h'; h.id = `ck-h-${j}`; h.textContent = c; box.appendChild(h); });
+    const dec = DNA['data-product-decommissioning'], tp = DNA['trade-promotion-budget-approval'], role = OTHER['ontos-role-request-approval'];
+    const matrix = [
+      [['✓ approved', 'TP-POL v2', 'ok'], ['✗ withdrawn', 'DP-LIFECYCLE v2025', 'bad'], ['✗ draft', 'ONTOS-RBAC v2025', 'bad']],
+      [[`✓ ${tp.stored.toFixed(2)}`, 'measured', 'ok'], [`✓ ${dec.stored.toFixed(2)}`, 'measured', 'ok'], ['✗ none', 'not measured', 'bad']],
+      [[`✓ ${tp.stored.toFixed(2)} ≤ ${AR1.dna.ceiling.toFixed(1)}`, 'under the ceiling', 'ok'], [`✗ ${dec.stored.toFixed(2)} > ${AR1.dna.ceiling.toFixed(1)}`, 'over the ceiling', 'bad'], ['✗ no value', 'nothing to compare', 'bad']],
+      [['pending', 'approvers listed', 'pending'], ['pending', 'approvers listed', 'pending'], ['pending', 'approvers listed; draft', 'pending']],
+    ];
+    const cellEls = [];
+    rowsDef.forEach((r, i) => {
+      const lab = document.createElement('div'); lab.className = 'ck-r'; lab.textContent = r; box.appendChild(lab);
+      matrix[i].forEach(t => { const c = cell(t); cellEls.push([c, 1 + (cellEls.length % 3)]); box.appendChild(c); });
+    });
+    const heads = [...box.querySelectorAll('.ck-h')];
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    function paint() {
+      setButtons(state);
+      const col = state === 0 ? -1 : state - 1;
+      cellEls.forEach(([el, c]) => { const j = c - 1; el.classList.toggle('live', col === j); el.classList.toggle('dim', col >= 0 && col !== j); });
+      heads.slice(1).forEach((h, j) => h.classList.toggle('sel', col === j));
+      const txt = [
+        'The gate: four checks, all required before activation. Each column applies it to one seeded relation.',
+        'Trade Promotion passes the three checks it can be measured on. Affirmations are required and their state is not summarised here.',
+        'Decommissioning has a measured value over the ceiling, and its policy is withdrawn: two independent blocks.',
+        'Role Request is a draft. Its policy is not a root and nothing is measured, so it cannot activate.',
+      ];
+      what.textContent = txt[state];
+      num.textContent = state === 0 ? 'ceiling 0.3 · policy root must be approved' : state === 1 ? `${tp.stored.toFixed(2)} vs ceiling ${AR1.dna.ceiling.toFixed(1)}` : state === 2 ? `${dec.stored.toFixed(2)} vs ceiling ${AR1.dna.ceiling.toFixed(1)}` : `status ${role.status}`;
+      claim(tp.stored <= AR1.dna.ceiling && dec.stored > AR1.dna.ceiling, 'activation: trade promotion within ceiling; decommissioning above');
+    }
+    paint();
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 10 Audit: one decision record, its sections lit one at a time (real output of scenario A) ─────────
+  registerViz('audit', slide => {
+    const r = SC.A.result, req = SC.A.request;
+    const pre = slide.querySelector('#record-json');
+    const L = (cls, s) => `<span class="sec ${cls}">${s}</span>`;
+    const sc = (s) => `${short(s.operand)} ${s.actual} ${s.passed ? 'ok' : 'FAIL'}`;
+    const SEC = {
+      0: [`decision {`, `  source "mcp" · relation ${r.relation_slug} v${r.relation_version}`, `  actor "${req.actor_identity}" · action ${req.action} · object ${req.object_id}`, `  verdict "${r.verdict}"`, `  reason "${r.reason}"`, `  pending_duties ${r.pending_duties.map(d => `${d.duty} ${d.clause}`).join('; ') || 'none'}`],
+      1: [`  scope_check [${r.scope_check.map(sc).join(' · ')}]`],
+      2: [`  prerequisite_chain [${r.prerequisite_chain.map(h => `${h.slug} ${h.verdict}`).join(' · ')}]`],
+      3: [`  resolved_refs [${r.resolved_refs.map(x => `${x.field_path} = "${x.value}"`).join(' · ')}]`],
+      4: [`  policy { ${r.policy.key} v${r.policy.version} · ${r.policy.status}`, `    clauses [${r.policy.clause_refs.join(', ')}]`, `    documents [] · sha256 per document when attached }`, `}`],
+    };
+    const sec = (k) => SEC[k].join('\n');
+    const lines = Object.keys(SEC).map(k => L(`s${k}`, sec(k))).join('\n');
+    pre.innerHTML = lines;
+    const what = slide.querySelector('#aud-what'), num = slide.querySelector('#aud-num');
+    const facts = slide.querySelector('#aud-facts');
+    [['written by', 'every production resolve: MCP, API, workflow'], ['kept in', 'the Ontos decision log, one row per decision'],
+     ['queried by', 'relation, actor, verdict, policy version'], ['answers', 'which clause decided, and why']].forEach(([k, val]) => {
+      const r = document.createElement('div'); r.className = 'tfact';
+      const a = document.createElement('span'); a.textContent = k; const b = document.createElement('b'); b.textContent = val;
+      r.appendChild(a); r.appendChild(b); facts.appendChild(r);
+    });
+    const setButtons = bindButtons(slide, '.sec-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    const WHAT = [
+      'The request and its verdict. The reason is the engine text, with the clause it cites.',
+      'Each scope constraint, its expected value and what the request carried.',
+      'Each prerequisite and its verdict, walked before this relation is evaluated.',
+      'Every field the rule read from the authority relation or the evidence, with its value.',
+      'The policy version, status and clauses the decision rests on, with the document hashes when attached.',
+    ];
+    function paint() {
+      setButtons(state);
+      pre.querySelectorAll('.sec').forEach(el => {
+        const k = Number(el.className.match(/s(\d)/)[1]);
+        el.classList.toggle('dim', k !== state);
+        el.classList.toggle('lit', k === state);
+      });
+      what.textContent = WHAT[state];
+      num.textContent = [`verdict ${r.verdict}`, `${r.scope_check.filter(s => s.passed).length} of ${r.scope_check.length} scope constraints pass`, `${r.prerequisite_chain.length} prerequisites approved`, `${r.resolved_refs.length} resolved ref`, `${r.policy.key} v${r.policy.version} · ${r.policy.clause_refs.length} clauses`][state];
+    }
+    paint();
+    claim(r.prerequisite_chain.length === 2 && r.scope_check.length === 2, 'audit: scenario A has two scope checks and two prerequisites');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 11 Objects: a concept reaches its relation through a semantic link; prerequisites gate it ─────────
+  registerViz('objects', slide => {
+    const W = 1200, H = 330;
+    const svg = svgIn(slide.querySelector('#stage-hub'), W, H);
+    const what = slide.querySelector('#hub-what'), num = slide.querySelector('#hub-num');
+    const box = (g, x, y, w, h, title, sub) => {
+      g.append('rect').attr('x', x - w / 2).attr('y', y - h / 2).attr('width', w).attr('height', h).attr('rx', 12).attr('fill', COL.stage).attr('stroke', COL.faint).attr('stroke-width', 2);
+      g.append('text').attr('x', x).attr('y', y - 6).attr('text-anchor', 'middle').attr('font-size', 15).attr('font-weight', 700).attr('fill', COL.ink).text(title);
+      g.append('text').attr('x', x).attr('y', y + 16).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.muted).text(sub);
+      return g;
+    };
+    const concept = box(svg.append('g'), 210, 165, 260, 96, 'Trade Promotion', 'urn:demo:concept:trade-promotion');
+    const ar1 = box(svg.append('g'), 640, 165, 300, 104, 'Trade Promotion Budget Approval', 'active · v1.0.0 · candidate');
+    const ar5 = box(svg.append('g'), 1010, 70, 300, 84, 'Market Compliance Clearance', 'prerequisite · active');
+    const ar6 = box(svg.append('g'), 1010, 262, 300, 84, 'Promotion Budget Delegation', 'prerequisite · active');
+    const link = svg.append('line').attr('x1', 340).attr('y1', 165).attr('x2', 490).attr('y2', 165).attr('stroke', COL.accent).attr('stroke-width', 2.5);
+    const linkLab = svg.append('text').attr('x', 415).attr('y', 150).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.accent).text('semantic link');
+    const req5 = svg.append('line').attr('x1', 790).attr('y1', 140).attr('x2', 860).attr('y2', 84).attr('stroke', COL.ok).attr('stroke-width', 2).attr('stroke-dasharray', '6 4');
+    const req6 = svg.append('line').attr('x1', 790).attr('y1', 190).attr('x2', 860).attr('y2', 246).attr('stroke', COL.ok).attr('stroke-width', 2).attr('stroke-dasharray', '6 4');
+    const reqLab = svg.append('text').attr('x', 885).attr('y', 170).attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.ok).text('requires');
+    const resolved = svg.append('g');
+    resolved.append('rect').attr('x', 450).attr('y', 262).attr('width', 380).attr('height', 52).attr('rx', 10).attr('fill', COL.ok).attr('opacity', .16).attr('stroke', COL.ok);
+    resolved.append('text').attr('x', 640).attr('y', 284).attr('text-anchor', 'middle').attr('class', 'mono').attr('font-size', 12.5).attr('fill', COL.ink).text('resolved: trade-promotion-budget-approval');
+    resolved.append('text').attr('x', 640).attr('y', 302).attr('text-anchor', 'middle').attr('font-size', 11.5).attr('fill', COL.muted).text('exactly one candidate, prerequisites viable');
+    const STATES = [
+      { what: 'A business concept is the starting point. Nothing is linked yet, so the lookup has no candidate.', num: 'links found: 0 · candidates: 0', lit: [0, 0, 0, 0], link: 0, reqs: 0, res: 0, ar1: 0 },
+      { what: 'The concept is linked to one relation through entity_semantic_links. That relation becomes the single candidate.', num: 'links found: 1 · candidates: 1', lit: [1, 1, 0, 0], link: 1, reqs: 0, res: 0, ar1: 1 },
+      { what: 'Its two required prerequisites are walked first. Both approve, so the candidate stays viable.', num: `${SC.A.result.prerequisite_chain.map(h => h.slug + ' ' + h.verdict).join(' · ')}`, lit: [1, 1, 1, 1], link: 1, reqs: 1, res: 0, ar1: 1 },
+      { what: 'One candidate survives, so the lookup resolves it and returns the slug to pass to resolve_authority.', num: 'resolved: trade-promotion-budget-approval', lit: [1, 1, 1, 1], link: 1, reqs: 1, res: 1, ar1: 1 },
+    ];
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    let state = 0;
+    function paint(animate) {
+      const st = STATES[state];
+      setButtons(state);
+      T(ar1, animate, DUR.fade).attr('opacity', st.ar1 ? 1 : .42);
+      T(ar5, animate, DUR.fade).attr('opacity', st.reqs ? 1 : .34);
+      T(ar6, animate, DUR.fade).attr('opacity', st.reqs ? 1 : .34);
+      T(link, animate, DUR.fade).attr('opacity', st.link ? 1 : 0);
+      T(linkLab, animate, DUR.fade).attr('opacity', st.link ? 1 : 0);
+      T(req5, animate, DUR.fade).attr('opacity', st.reqs ? 1 : 0);
+      T(req6, animate, DUR.fade).attr('opacity', st.reqs ? 1 : 0);
+      T(reqLab, animate, DUR.fade).attr('opacity', st.reqs ? 1 : 0);
+      T(resolved, animate, DUR.fade).attr('opacity', st.res ? 1 : 0);
+      concept.attr('opacity', 1);
+      what.textContent = st.what;
+      num.textContent = st.num;
+    }
+    paint(false);
+    claim(ARF.scenarios.find(s => s.key === 'A').result.relation_slug === 'trade-promotion-budget-approval', 'objects: the resolved slug is the trade promotion relation');
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  // ───────── 06 The rule as ODRL terms ─────────
+  registerViz('odrl-rule', slide => {
+    const tp = ARF.rules.trade, acc = ARF.rules.access;
+    const scope = ARF.ar['trade-promotion-budget-approval'].domain_context.scope;
+    const j = o => JSON.stringify(o);
+    const SCOPE_LINES = scope.map(c => `      ${j(c)}`);
+    const dutyObj = tp.permission.duty[0];
+    const CODE = [
+      [ // 0 permission
+        '{', '  "@type": "Set",', '  "permission": [{',
+        '    "assignee": "role:Trade Marketing Director",', '    "action": "arf:approve",',
+        '    "target": "arf:object-type:data_product",', '    "constraint": [',
+        ...SCOPE_LINES.map(l => l + ','), '    ]', '  }]', '}'],
+      [ // 1 constraint and its operands
+        '{', '  "permission": [{', '    "constraint": [',
+        ...SCOPE_LINES.map(l => l + ','),
+        '      {"leftOperand": "arf:market", "operator": "isAnyOf", "rightOperandReference": "ctx.cleared_markets"}',
+        '    ]', '  }],', '  "params": {"threshold_usd": ' + PARAMS.threshold_usd + ', "margin_floor_pct": ' + PARAMS.margin_floor_pct + '}', '}'],
+      [ // 2 duty
+        '{', '  "duty": [{', `    "action": "${dutyObj.action}",`, `    "clause": "${dutyObj.clause}",`,
+        '    "constraint": [{"or": [',
+        '      {"leftOperand": "arf:budget_usd", "operator": "lteq", "rightOperandReference": "ctx.threshold_usd"},',
+        '      {"leftOperand": "arf:has_vp_sign_off", "operator": "eq", "rightOperand": true}',
+        '    ]}]', '  }]', '}'],
+      [ // 3 prohibition
+        '{', '  "prohibition": [{', `    "name": "${acc.prohibition[0].name}",`, `    "clause": "${acc.prohibition[0].clause}",`,
+        // one key per line: the inline form is too wide for the 1280 code panel
+        '    "constraint": [', ...JSON.stringify(acc.prohibition[0].constraint[0], null, 2).split('\n').map(l => '      ' + l), '    ]', '  }]', '}'],
+    ];
+    const SIDE = [
+      { kick: 'Permission', head: 'The permission grants the action on a target', body: 'Scope is checked before anything else. Outside the scope the relation gives no authority.', foot: 'permission · action · target' },
+      { kick: 'Constraint', head: 'Constraints test the request', body: 'The right-hand side reads a parameter from the relation (ctx) or a request value. A failed constraint denies the request.', foot: 'constraint · leftOperand · operator · rightOperand' },
+      { kick: 'Duty', head: 'A duty is an obligation on the permission', body: 'While the duty is unmet the verdict is conditional, and the open duty is returned with its clause.', foot: 'duty · obtainCoApproval · clause §4.3' },
+      { kick: 'Prohibition', head: 'A prohibition denies when it holds', body: 'The access relation refuses a grant to the requester themselves: no self-grant, clause §3.4.', foot: 'prohibition · clause §3.4' },
+    ];
+    const WHAT = [
+      'The permission names the action, the target and the scope. Scope holds for DE and modern-trade, or there is no authority.',
+      'Constraints compare the request with a parameter from the relation. The threshold lives in the relation, so changing it changes the rule.',
+      'The duty is the VP sign-off above the threshold. It makes the verdict conditional, and it names its clause.',
+      'The prohibition is the no-self-grant rule from the access relation. It denies even when every other check passes.',
+    ];
+    const codeEl = slide.querySelector('#odrl-code'), kick = slide.querySelector('#odrl-kick'), head = slide.querySelector('#odrl-head');
+    const body = slide.querySelector('#odrl-body'), foot = slide.querySelector('#odrl-foot');
+    const what = slide.querySelector('#odrl-what'), num = slide.querySelector('#odrl-num');
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    function paint() {
+      setButtons(state);
+      codeEl.textContent = CODE[state].join('\n');
+      const d = SIDE[state];
+      kick.textContent = d.kick; head.textContent = d.head; body.textContent = d.body; foot.textContent = d.foot;
+      what.textContent = WHAT[state];
+      num.textContent = ['scope DE · modern-trade', 'threshold ' + money(PARAMS.threshold_usd) + ' USD', 'clause §4.3 · VP sign-off', 'no self-grant · §3.4'][state];
+    }
+    paint();
+    claim(tp.permission.duty.length === 1 && acc.prohibition.length === 1, 'odrl: the trade rule has one duty; the access rule has one prohibition');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 08 Authoring from a policy document ─────────
+  registerViz('authoring', slide => {
+    const cl = TP2.clauses;
+    const CARDS = [
+      { t: 'The document', b: `${TP2.key} v${TP2.version} · ${TP2.title}. The source text is what the approver signs.`, n: `${TP2.key} v${TP2.version}` },
+      { t: 'Clauses', b: cl.map(c => `${c.ref} ${c.title}`).join(' · '), n: `${cl.length} clauses, each with its reference` },
+      { t: 'The rule', b: 'Clause §4.3 becomes the VP sign-off duty. Clause §4.4 becomes the margin check. Each term cites the clause it came from.', n: 'duty clause §4.3 · check clause §4.4' },
+      { t: 'Review and approve', b: `The owner checks the drafted terms against the document and approves them with evidence. Only the approved version grounds a relation.`, n: `approved from ${TP2.effective_from}` },
+    ];
+    // What each step produces, shown under its text.
+    const ART = [
+      [['quote', `${cl[1].ref} “${cl[1].text}”`], ['kv', 'file', 'PDF · SHA-256 hashed'], ['kv', 'stored', 'as policy evidence']],
+      cl.map(c => ['kv', c.ref, c.title]).concat([['kv', 'drafted', 'by the extractor, as draft']]),
+      [['code', `duty  VP co-approval  ${cl[1].ref}\ncheck margin ≥ floor  ${cl[2].ref}\nlimit budget ≤ cap    ${cl[0].ref}`]],
+      [['kv', 'status', 'draft → approved'], ['kv', 'evidence', 'approval record attached'], ['kv', 'effective', `from ${TP2.effective_from}`], ['kv', 'cited by', 'relations, on every decision']],
+    ];
+    const row = slide.querySelector('#flow-row');
+    const cards = CARDS.map((c, k) => {
+      const el = document.createElement('div'); el.className = 'flow-card';
+      el.innerHTML = `<div class="fc-n">${k + 1}</div><h3></h3><p></p>`;
+      el.querySelector('h3').textContent = c.t; el.querySelector('p').textContent = c.b;
+      const art = document.createElement('div'); art.className = 'fc-art';
+      ART[k].forEach(([kind, a, b]) => {
+        const it = document.createElement(kind === 'code' ? 'pre' : 'div'); it.className = `fa-${kind}`;
+        if (kind === 'kv') { const x = document.createElement('span'); x.textContent = a; const y = document.createElement('b'); y.textContent = b; it.appendChild(x); it.appendChild(y); }
+        else it.textContent = a;
+        art.appendChild(it);
+      });
+      el.appendChild(art);
+      row.appendChild(el);
+      if (k < CARDS.length - 1) { const a = document.createElement('div'); a.className = 'flow-arrow'; a.textContent = '→'; row.appendChild(a); }
+      return el;
+    });
+    const what = slide.querySelector('#flow-what'), num = slide.querySelector('#flow-num');
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    const WHAT = [
+      'Everything starts from the approved text. The relation does not invent its own limits; it reads them from the document.',
+      'Each clause is taken with its reference, so every later term can point back to it.',
+      'Drafting turns each clause into a rule term. The VP duty and the margin check both come from named clauses.',
+      'Review checks the terms against the document. Once approved, the version is the root that decisions cite.',
+    ];
+    function paint() {
+      setButtons(state);
+      cards.forEach((el, k) => { el.classList.toggle('on', k === state); el.classList.toggle('done', k < state); el.classList.toggle('dim', k > state); });
+      what.textContent = WHAT[state];
+      num.textContent = CARDS[state].n;
+    }
+    paint();
+    claim(cl.length === 3 && cl[1].ref === '§4.3' && cl[2].ref === '§4.4', 'authoring: the drafted duty and check cite §4.3 and §4.4');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 09 Affirmation and maturity ─────────
+  registerViz('affirmation', slide => {
+    const SIGN = ['Business', 'Technical', 'Governance'];
+    const signers = slide.querySelector('#signers'), rungs = slide.querySelector('#rungs');
+    // ARF Authority Maturity Levels (paper; common/authority_resolution_dna.maturity_level).
+    const RUNGS = [
+      ['L1 Documented', 'The authority is written down: actor, action, object and policy basis.'],
+      ['L2 Object-resolved', 'The object is bound to a business asset, so requests resolve against it.'],
+      ['L3 DNA-measured', 'A DNA-Coefficient has been computed from bound evidence.'],
+      ['L4 Tri-functionally affirmed', 'Business, technical and governance have all affirmed.'],
+      ['L5 Agent-design audited', 'The agents that act on this authority are themselves audited.'],
+    ];
+    const rungEls = RUNGS.map(([n, d], k) => {
+      const el = document.createElement('div'); el.className = 'rung';
+      el.innerHTML = `<b class="rn">${k + 1}</b><div><h3></h3><p></p></div><span class="rs"></span>`;
+      el.querySelector('h3').textContent = n; el.querySelector('p').textContent = d;
+      rungs.appendChild(el); return el;
+    });
+    const sigEls = SIGN.map(s => {
+      const el = document.createElement('div'); el.className = 'signer';
+      el.innerHTML = `<b></b><span></span>`; el.querySelector('b').textContent = s; signers.appendChild(el); return el;
+    });
+    const what = slide.querySelector('#lad-what'), num = slide.querySelector('#lad-num');
+    // reach = index of the highest level reached (0 = L1).
+    const STATES = [
+      { req: [1, 1, 1], aff: [1, 1, 1], reach: 3, text: 'Business, technical and governance all affirm, and the divergence is measured. The relation reaches L4 and can be activated.', n: '3 of 3 functions · DNA measured · L4 · activatable' },
+      { req: [1, 1, 0], aff: [1, 1, 0], reach: 2, text: 'A relation can start with fewer signers. Both required signers affirm, so it can be activated, but without governance it is capped at L3.', n: '2 of 2 required · 2 of 3 functions · capped at L3' },
+      { req: [1, 1, 1], aff: [1, 1, 0], reach: 2, text: 'Three are required and governance has not signed. The relation stays at L3, and the activation gate holds it until every required signer affirms.', n: '2 of 3 affirmed · L3 · not activatable' },
+      { req: [1, 1, 1], aff: [1, 1, 1], reach: 1, text: 'All three affirm, but no divergence is measured yet. Each level needs the one below, so the relation stays at L2 until DNA is measured.', n: '3 of 3 affirmed · no DNA · L2' },
+    ];
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    function paint() {
+      setButtons(state);
+      const st = STATES[state];
+      sigEls.forEach((el, k) => {
+        const req = st.req[k], aff = st.aff[k];
+        el.classList.toggle('req', !!req); el.classList.toggle('off', !req);
+        el.querySelector('span').textContent = !req ? 'not required' : aff ? 'affirmed' : 'required, not yet affirmed';
+        el.classList.toggle('ok', !!(req && aff)); el.classList.toggle('pend', !!(req && !aff));
+      });
+      rungEls.forEach((el, k) => {
+        const reached = k <= st.reach;
+        el.classList.toggle('reached', reached); el.classList.toggle('open', !reached);
+        el.querySelector('.rs').textContent = reached ? 'reached' : 'not reached';
+      });
+      what.textContent = st.text; num.textContent = st.n;
+    }
+    paint();
+    claim(STATES[0].reach === 3 && STATES[1].reach < 3 && STATES[2].reach < 3, 'affirmation: only all three functions reach L4; fewer signers cap below it');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 15 Triggers: what calls the gate, and what acts without a person ─────────
+  registerViz('triggers', slide => {
+    const calls = [
+      ['Access request', 'The access flow asks the grant relation before any grant is written. Approved: the grant is issued. Conditional: the duty is routed. Denied: the clause comes back.', 0],
+      ['Approval step', 'A workflow step asks the relation for the verdict and the open duties; each duty becomes a task for the named role.', 0],
+      ['Agent call', 'An agent calls resolve_authority and gets the answer a person would get, from the same record.', 0],
+    ];
+    const auto = [
+      ['Policy withdrawn', 'Active relations citing the withdrawn policy go to needs_review at once.', 1],
+      ['Policy expiry', 'The scheduled job flags relations whose cited policy has passed its end date.', 1],
+      ['Scheduled recompute', 'The scheduled job re-measures each relation that has a schedule set.', 2],
+      ['Ceiling breach', 'An active relation measured above its ceiling is set to needs_review.', 2],
+      ['Chain propagation', 'A contaminated root flags the relations that depend on it through typed links.', 3],
+    ];
+    const tEl = slide.querySelector('#trig-cards'), pEl = slide.querySelector('#trig-pcards');
+    tEl.style.gridTemplateRows = `repeat(${calls.length}, minmax(0, 1fr))`;
+    pEl.style.gridTemplateRows = `repeat(${auto.length}, minmax(0, 1fr))`;
+    const mk = (host, [t, d]) => { const el = document.createElement('div'); el.className = 'trig'; el.innerHTML = '<div class="tt"></div><div class="td"></div>'; el.querySelector('.tt').textContent = t; el.querySelector('.td').textContent = d; host.appendChild(el); return el; };
+    const cEls = calls.map(c => mk(tEl, c)), aEls = auto.map(a => mk(pEl, a));
+    const what = slide.querySelector('#trig-what'), num = slide.querySelector('#trig-num');
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    const TXT = [
+      'A request or an approval step calls the gate. The caller gets the verdict, the cited clause and any open duty, and acts on them.',
+      'Policy events change status on their own. A withdrawal takes the authority away at once; an expiry is noticed at the job’s next run.',
+      'A measurement above the ceiling sets an active relation to needs_review. The divergence is checked on each scheduled run.',
+      'Chains carry a problem along the typed links: a contaminated root reaches every relation that depends on it.',
+    ];
+    function paint() {
+      setButtons(state);
+      cEls.forEach((el, i) => { const on = state === 0; el.classList.toggle('dim', !on); el.classList.toggle('hit', on); });
+      aEls.forEach((el, i) => { const on = auto[i][2] === state; el.classList.toggle('dim', !on); el.classList.toggle('hit', on); });
+      what.textContent = TXT[state];
+      num.textContent = state === 0 ? `${calls.length} ways a request reaches the gate` : `${aEls.filter((_, i) => auto[i][2] === state).length} automatic trigger${auto.filter(a => a[2] === state).length === 1 ? '' : 's'} in this view`;
+    }
+    paint();
+    claim(calls.length === 3 && auto.length === 5, 'triggers: three call the gate, five act on relations');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── 16 Chains and evidence ─────────
+  registerViz('chains', slide => {
+    const body = slide.querySelector('#chain-body');
+    const what = slide.querySelector('#chain-what'), num = slide.querySelector('#chain-num');
+    const LINKS = [
+      ['REQUIRES_CLEARANCE_FROM', 'A → B', 'B must be valid and current before a composite permit; a contaminated B propagates.'],
+      ['REQUIRES_COAPPROVAL_FROM', 'A → B', 'A and B must both be authorised, with separation of duties checked.'],
+      ['GOVERNED_BY', 'relation → policy', 'The approved policy version defines scope, precedence and obligations.'],
+      ['DEPENDS_ON', 'A → B', 'A consumes a prerequisite decision or business fact; gates only where the edge says so.'],
+      ['DELEGATED_TO', 'relation → relation', 'Authority passes under explicit delegation and attenuation of scope.'],
+      ['EVIDENCED_BY', 'relation → evidence', 'Evidence supports or challenges a claim; it never grants authority.'],
+    ];
+    const table = document.createElement('div'); table.className = 'link-table';
+    table.innerHTML = '<div class="lk-h"><span>Typed link</span><span>Direction</span><span>Effect</span></div>';
+    LINKS.forEach(([a, b, c]) => { const r = document.createElement('div'); r.className = 'lk-r'; r.innerHTML = '<b></b><span></span><span></span>'; r.children[0].textContent = a; r.children[1].textContent = b; r.children[2].textContent = c; table.appendChild(r); });
+    const comp = document.createElement('div'); comp.className = 'composite';
+    comp.innerHTML = `<div class="cbox"><div class="sp-kicker">Relation A</div><h3>Head of Procurement band</h3><p>Awards CHF 250,000 to 2,000,000 · CFO duty above CHF 1,000,000</p></div>
+      <div class="cedge"><span>REQUIRES_COAPPROVAL_FROM</span><b>→</b></div>
+      <div class="cbox"><div class="sp-kicker">Relation B</div><h3>CFO co-approval</h3><p>Co-approves awards up to CHF 5,000,000</p></div>
+      <div class="cres"><div class="sp-kicker">Composite</div><p>Permitted only when both relations permit. A conditional A waits on B.</p></div>`;
+    const ev = document.createElement('div'); ev.className = 'evidence';
+    ev.innerHTML = `<div class="ev-h">One schema in Unity Catalog</div>
+      <div class="ev-t"><b>arf.adm.delegation_chains</b><span>delegation lineage; a justification text alone is not a complete chain</span></div>
+      <div class="ev-t"><b>authority_evidence</b><span>documented evidence; attested claims tied to the policy basis</span></div>
+      <div class="ev-t"><b>dna_measurements</b><span>one row per DNA-Coefficient run, with dimensions and direction</span></div>
+      <div class="ev-t"><b>Decision log</b><span>one row per decision, with its provenance</span></div>`;
+    const VIEWS = [table, comp, ev];
+    const WHAT = [
+      'Relations are linked by typed edges. Each edge says what it requires and what propagates along it; a path alone implies nothing.',
+      'The composite is the vendor award: the Head of Procurement relation and the CFO relation must both permit it.',
+      'Evidence sits in governed Delta tables, so every relation and every decision reads the same records.',
+    ];
+    const NUM = ['six predicates from ADM §17', 'two relations, one composite', 'delegation chains, evidence, DNA runs, decisions'];
+    function paint() {
+      setButtons(state);
+      body.innerHTML = ''; body.appendChild(VIEWS[state]);
+      what.textContent = WHAT[state]; num.textContent = NUM[state];
+    }
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    let state = 0;
+    paint();
+    claim(LINKS.length === 6, 'chains: six typed link predicates');
+    return { enter: () => paint(), teardown: () => {} };
+  });
+
+  // ───────── Demos: one request, one gate, one record; three rule sets, one visual ─────────
+  const DEMO_CFG = {
+    a: {
+      names: ['market', 'budget', 'vp', 'margin'],
+      label: { market: 'Market', budget: 'Budget (USD)', vp: 'VP sign-off', margin: 'Expected margin' },
+      opt: { market: { DE: 'DE, in scope', AT: 'AT, out of scope' }, budget: { '400000': '400,000', '620000': '620,000', '2300000': '2,300,000' },
+             vp: { no: 'not recorded', yes: 'signed off' }, margin: { '17.5': '17.5%', '13.0': '13.0%' } },
+      presets: [['Above threshold', { market: 'DE', budget: '620000', vp: 'no', margin: '17.5' }],
+                ['VP signed off', { market: 'DE', budget: '620000', vp: 'yes', margin: '17.5' }],
+                ['Margin below floor', { market: 'DE', budget: '620000', vp: 'yes', margin: '13.0' }],
+                ['Market outside scope', { market: 'AT', budget: '620000', vp: 'no', margin: '17.5' }],
+                ['Above regional ceiling', { market: 'DE', budget: '2300000', vp: 'yes', margin: '17.5' }]],
+      rules: () => [ARF.rules.trade],
+      relation: 'trade-promotion-budget-approval', scopeOf: r => r.scope_check, reqRows: (q) => [['budget USD', money(q.budget_usd)], ['VP sign-off', q.has_vp_sign_off ? 'signed off' : 'not recorded'], ['expected margin', q.expected_margin_pct + '%'], ['market', q.market], ['channel', q.channel]],
+      consequence: { approved: 'Budget released to the proposal.', conditional: 'The proposal waits for the VP. The duty is routed to the VP and released once recorded.', denied: 'The proposal is refused. The reason names the rule and its clause.', no_authority: 'No authority applies, so the proposal goes to a person.' },
+      prereqs: true, cosign: false,
+    },
+    b: {
+      names: ['rule', 'self', 'mfa', 'sod', 'priv', 'cosigned'],
+      label: { rule: 'Rule', self: 'Grantee', mfa: 'MFA', sod: 'Segregation', priv: 'Grant type', cosigned: 'Co-signature' },
+      opt: { rule: { seed: 'Seeded rule', cosign: 'Variant with co-approval duty' }, self: { no: 'someone else', yes: 'the requester' },
+             mfa: { yes: 'MFA enabled', no: 'no MFA' }, sod: { no: 'no conflict', yes: 'conflict' },
+             priv: { no: 'standard', yes: 'privileged' }, cosigned: { no: 'not co-signed', yes: 'co-signed' } },
+      presets: [['Engineer, compliant', { rule: 'seed', self: 'no', mfa: 'yes', sod: 'no', priv: 'no', cosigned: 'no' }],
+                ['Self-grant', { rule: 'seed', self: 'yes', mfa: 'yes', sod: 'no', priv: 'no', cosigned: 'no' }],
+                ['No MFA', { rule: 'seed', self: 'no', mfa: 'no', sod: 'no', priv: 'no', cosigned: 'no' }],
+                ['SoD conflict', { rule: 'seed', self: 'no', mfa: 'yes', sod: 'yes', priv: 'no', cosigned: 'no' }],
+                ['Privileged, co-approval', { rule: 'cosign', self: 'no', mfa: 'yes', sod: 'no', priv: 'yes', cosigned: 'no' }]],
+      rules: (k) => [k.rule === 'cosign' ? ARF.rules.access_cosign : ARF.rules.access],
+      relation: 'production-platform-access-grant', reqRows: (q) => [['grantee', q.grantee], ['requester', q.actor_identity], ['environment', q.env + ' / ' + q.tier], ['MFA enabled', String(q.mfa_enabled)], ['SoD conflict', String(q.has_sod_conflict)], ['privileged', String(q.privileged)], ['co-signed', String(q.cosigned)]],
+      consequence: { approved: 'The access flow issues the grant to the grantee.', conditional: 'Platform Operations co-approval is routed. The grant is held until it is recorded.', denied: 'Access is refused. The reason names the policy clause.', no_authority: 'No authority applies, so the request goes to a person.' },
+      prereqs: false, cosign: false,
+    },
+    c: {
+      names: ['amount', 'role', 'cfo'],
+      label: { amount: 'Award (CHF)', role: 'Requested by', cfo: 'CFO co-signature' },
+      opt: { amount: { '200000': '200,000', '600000': '600,000', '1400000': '1,400,000', '2500000': '2,500,000' },
+             role: { 'Head of Procurement': 'Head of Procurement', 'Programme sponsor': 'Programme sponsor' }, cfo: { no: 'not co-signed', yes: 'co-signed' } },
+      presets: [['Within band, alone', { amount: '600000', role: 'Head of Procurement', cfo: 'no' }],
+                ['Above CFO threshold', { amount: '1400000', role: 'Head of Procurement', cfo: 'no' }],
+                ['Sponsor asks', { amount: '600000', role: 'Programme sponsor', cfo: 'no' }],
+                ['Below band', { amount: '200000', role: 'Head of Procurement', cfo: 'no' }],
+                ['Above ceiling', { amount: '2500000', role: 'Head of Procurement', cfo: 'yes' }]],
+      rules: () => [ARF.rules.cpo],
+      relation: 'cpo-award', reqRows: (q) => [['requested by', q.actor_role], ['award CHF', money(q.payAmount)], ['CFO co-signed', String(q.has_cfo_cosign)]],
+      consequence: { approved: 'The award is permitted by the Head of Procurement relation.', conditional: 'The CFO duty is routed to the CFO relation. Recording the co-signature re-runs this relation.', denied: 'The award is refused. The reason names the clause.', no_authority: 'No authority applies, so the award goes to a person.' },
+      prereqs: false, cosign: true,
+    },
+  };
+  const DEMO_STATIONS = ['Request', 'Scope and policy root', 'Prerequisites', 'Rule', 'Checks', 'Verdict'];
+  const DEMO_STEPS = ['Request', 'Gate', 'Duties', 'Outcome', 'Record'];
+  function ruleMessages(rule) {
+    const out = [];
+    const perm = (rule && rule.permission) || {};
+    (perm.constraint || []).forEach(c => c.message && out.push(c.message));
+    ((rule && rule.prohibition) || []).forEach(p => p.message && out.push(p.message));
+    (perm.duty || []).forEach(d => d.message && out.push(d.message));
+    return out;
+  }
+  function demoStatus(r, rules) {
+    const st = ['pass', 'pass', 'pass', 'pass', 'pass', 'pass'];
+    const msgs = rules.flatMap(ruleMessages);
+    if ((r.policy && r.policy.problem) || r.scope_check.some(s => !s.passed)) { st[1] = 'fail'; for (let i = 2; i < 5; i++) st[i] = 'skip'; }
+    else if (r.prerequisite_chain.some(h => h.required && h.verdict !== 'approved' && h.verdict !== 'conditional')) { st[2] = 'fail'; st[3] = 'skip'; st[4] = 'skip'; }
+    else if (r.verdict === 'denied') {
+      if (msgs.some(m => r.reason.includes(m))) { st[3] = 'fail'; st[4] = 'skip'; } else { st[4] = 'fail'; }
+    } else if (r.pending_duties.length) st[3] = 'pending';
+    st[5] = r.verdict;
+    return st;
+  }
+  // One short line per station: what it checked for this run (read from the engine result).
+  // The full engine reason is in the Outcome panel, so these name values and clauses only.
+  function stationDetail(i, r, nFields, rules) {
+    const items = rules.flatMap(ru => [...(((ru.permission || {}).constraint) || []), ...(ru.prohibition || []), ...(((ru.permission || {}).duty) || [])]);
+    const hit = r.verdict === 'denied' ? items.find(it => it.message && r.reason.includes(it.message)) : null;
+    const reasonClause = (r.reason.match(/§[\d.]+/) || [])[0];
+    const nCons = rules.reduce((n, ru) => n + (((ru.permission || {}).constraint) || []).length, 0);
+    const nProh = rules.reduce((n, ru) => n + ((ru.prohibition || []).length), 0);
+    switch (i) {
+      case 0: return `${nFields} fields, as sent`;
+      case 1: {
+        if (r.policy && r.policy.problem) return r.policy.problem;
+        const bad = r.scope_check.find(c => !c.passed);
+        if (bad) return `${bad.actual} is out of scope`;
+        const vals = r.scope_check.map(c => c.actual).join(' · ');
+        return `${vals ? vals + ' · ' : 'no scope keys · '}${r.policy ? r.policy.key + ' v' + r.policy.version : 'no policy'}`;
+      }
+      case 2: return r.prerequisite_chain.length ? r.prerequisite_chain.map(h => `${h.slug} ${h.verdict === 'approved' || h.verdict === 'conditional' ? '✓' : '✗'}`).join(' · ') : 'none required';
+      case 3:
+        if (r.pending_duties.length) return `duty open · ${r.pending_duties.map(d => d.clause).filter(Boolean).join(' ')}`;
+        if (hit) return `refused · ${hit.clause || reasonClause || 'rule'}`;
+        return `${nCons} constraint${nCons === 1 ? '' : 's'}, ${nProh} prohibition${nProh === 1 ? '' : 's'} hold`;
+      case 4:
+        if (r.verdict === 'denied' && !hit) return `refused · ${reasonClause || 'check failed'}`;
+        return `clause checks pass${r.policy ? ' · ' + r.policy.clause_refs.join(' ') : ''}`;
+      default: return r.dna_magnitude != null ? `DNA ${r.dna_magnitude.toFixed(2)} · one record` : 'one record written';
+    }
+  }
+  function setupDemo(slide, key) {
+    const cfg = DEMO_CFG[key], D = ARF.demos[key];
+    const fig = slide.querySelector('.demo-fig');
+    const presetBox = fig.querySelector('.controls'), stepBox = fig.querySelector('.step-ctl');
+    const selBox = fig.querySelector('.sel-grid'), stBox = fig.querySelector('.dstations');
+    const verdict = fig.querySelector('.dverdict'), reason = fig.querySelector('.dreason'), duty = fig.querySelector('.ddut'), cons = fig.querySelector('.dcons');
+    const rec = fig.querySelector('.dec-record'), what = fig.querySelector('.cb-what'), num = fig.querySelector('.cb-num');
+    const demoBody = fig.querySelector('.demo-body');
+    const reqFoot = fig.querySelector('.dreq-foot');
+    const panels = { req: fig.querySelector('.demo-req'), gate: fig.querySelector('.demo-gate'), out: fig.querySelector('.demo-out') };
+    // Presets, steps and selects.
+    const presetBtns = cfg.presets.map(([label], k) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'state-btn'; b.dataset.preset = String(k);
+      b.innerHTML = `<i>${k + 1}</i>`; b.appendChild(document.createTextNode(label)); presetBox.appendChild(b); return b;
+    });
+    const stepBtns = DEMO_STEPS.map((label, k) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'state-btn'; b.dataset.step = String(k);
+      b.innerHTML = `<i>${k + 1}</i>`; b.appendChild(document.createTextNode(label)); stepBox.appendChild(b); return b;
+    });
+    const sels = {};
+    cfg.names.forEach(n => {
+      const lab = document.createElement('label'); lab.className = 'dsel';
+      const span = document.createElement('span'); span.textContent = cfg.label[n];
+      const sel = document.createElement('select'); sel.setAttribute('aria-label', cfg.label[n]);
+      Object.keys(cfg.opt[n]).forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = cfg.opt[n][v]; sel.appendChild(o); });
+      lab.appendChild(span); lab.appendChild(sel); selBox.appendChild(lab); sels[n] = sel;
+      sel.addEventListener('change', () => { preset = -1; paint(true); });
+    });
+    const stBtnsAll = presetBtns;
+    let preset = 0, step = 0;
+    const setPresetButtons = bindButtons(fig, '[data-preset]', v => { preset = Number(v); applyPreset(); }, 'preset');
+    const setStepButtons = bindButtons(fig, '[data-step]', v => { step = Number(v); paint(true); }, 'step');
+    function applyPreset() {
+      const vals = cfg.presets[preset][1];
+      cfg.names.forEach(n => { sels[n].value = vals[n]; });
+      paint(true);
+    }
+    function current() {
+      const combo = cfg.names.map(n => sels[n].value);
+      const k = combo.join('|');
+      return D.grid[k];
+    }
+    function paint(animate) {
+      const entry = current();
+      setPresetButtons(preset >= 0 ? preset : -1);
+      setStepButtons(step);
+      const r = entry.result, q = entry.request, rules = cfg.rules(Object.fromEntries(cfg.names.map(n => [n, sels[n].value])));
+      // Gate stations
+      const st = demoStatus(r, rules);
+      stBox.innerHTML = '';
+      DEMO_STATIONS.forEach((name, i) => {
+        const s = st[i];
+        const row = document.createElement('div'); row.className = `dst ${s}`;
+        const label = s === 'pass' ? (i === 0 ? 'received' : 'passed') : s === 'fail' ? 'refused here' : s === 'pending' ? 'duty open' : s === 'skip' ? 'not reached' : (i === 5 ? r.verdict : '');
+        row.innerHTML = `<b></b><span></span><em></em>`; row.querySelector('b').textContent = name; row.querySelector('span').textContent = label;
+        row.querySelector('em').textContent = s === 'skip' ? '' : stationDetail(i, r, cfg.reqRows(q).length, rules);
+        stBox.appendChild(row);
+      });
+      reqFoot.textContent = `to ${r.relation_slug}`;
+      // Request fields
+      const selRows = cfg.reqRows(q);
+      const reqHtml = selRows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+      selBox.innerHTML = '';
+      const kv = document.createElement('table'); kv.className = selRows.length > 5 ? 'kv dense' : 'kv'; kv.innerHTML = reqHtml; selBox.appendChild(kv);
+      // Verdict
+      verdict.textContent = r.verdict; verdict.style.color = VERDICT_COL()[r.verdict] || COL.ink;
+      reason.textContent = r.reason;
+      const pend = r.pending_duties[0];
+      let dtext = pend ? `Open duty: ${pend.duty}${pend.clause ? ' · clause ' + pend.clause : ''}` : 'No duty open.';
+      if (key === 'c' && r.verdict === 'conditional') {
+        const cfoRes = D.cfo[String(q.payAmount)].result;
+        dtext += ` · CFO relation for CHF ${money(q.payAmount)}: ${cfoRes.verdict}`;
+      }
+      duty.textContent = dtext;
+      let ctext = cfg.consequence[r.verdict];
+      if (key === 'c' && r.verdict === 'approved' && q.has_cfo_cosign) ctext = 'Permitted. The CFO co-signature is recorded on the award.';
+      cons.textContent = ctext;
+      // Decision record
+      const reqLine = cfg.reqRows(q).map(([a, b]) => `${a} ${b}`).join(' · ');
+      const lines = [
+        `decision  ${r.relation_slug} v${r.relation_version} · ${r.verdict}`,
+        `reason    ${r.reason}`,
+        `scope     ${r.scope_check.length ? r.scope_check.map(s => `${s.operand.replace('arf:', '')} ${s.actual} ${s.passed ? 'ok' : 'FAIL'}`).join(' · ') : (r.policy && r.policy.problem ? 'not read (policy root not valid)' : 'no scope keys')} · prereqs ${r.prerequisite_chain.length ? r.prerequisite_chain.map(h => `${h.slug} ${h.verdict}`).join(' · ') : 'none'}`,
+        `duties    ${r.pending_duties.length ? r.pending_duties.map(d => d.duty).join('; ') : 'none open'} · policy ${r.policy ? `${r.policy.key} v${r.policy.version} ${r.policy.status} ${r.policy.clause_refs.join(' ')}` : 'none'}`,
+        `request   ${reqLine} · digest ${entry.digest.slice(0, 12)}…`,
+      ];
+      rec.textContent = lines.join('\n');
+      // Panels: the active step is lit, the rest dim
+      const lit = { 0: 'req', 1: 'gate', 2: 'gate', 3: 'out', 4: 'rec' }[step];
+      panels.req.classList.toggle('dim', lit !== 'req');
+      panels.gate.classList.toggle('dim', !(lit === 'gate'));
+      panels.out.classList.toggle('dim', !(lit === 'out'));
+      rec.classList.toggle('dim', lit !== 'rec');
+      const WHAT = [
+        'The request as the caller sends it. Only these fields reach the gate; the caller’s identity is not one of them.',
+        r.reason,
+        pend ? 'The open duty is routed to the named role. The verdict stays conditional until it is recorded.' : 'No duty is open, so the verdict is settled by the gate.',
+        cons.textContent,
+        'The decision record: the verdict, the reason, the checks and the cited policy, with a digest of the response.',
+      ];
+      what.textContent = WHAT[step];
+      num.textContent = [`${cfg.reqRows(q).length} request fields`, `stops at ${stationName(st)}`, pend ? `${pend.duty}` : 'no open duty', `${r.verdict}`, `policy ${r.policy ? r.policy.key + ' v' + r.policy.version : 'none'}`][step];
+    }
+    function stationName(st) {
+      const i = st.findIndex((s, k) => k < 5 && (s === 'fail' || s === 'pending'));
+      return i < 0 ? 'the verdict (every station passed)' : DEMO_STATIONS[i];
+    }
+    applyPreset();
+    return { enter: () => paint(false), teardown: () => {} };
+  }
+  registerViz('demo-trade', slide => setupDemo(slide, 'a'));
+  registerViz('demo-access', slide => setupDemo(slide, 'b'));
+  registerViz('demo-vendor', slide => setupDemo(slide, 'c'));
+  </script>

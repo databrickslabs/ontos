@@ -57,10 +57,12 @@ TEMPLATES: Tuple[CheckTemplate, ...] = (
     ),
     CheckTemplate(
         # A missing grantee or actor fails the check (ARF rules fail closed on a missing operand).
+        # LOWER makes the comparison case-insensitive; the request's identity fields arrive
+        # trimmed, and a name of the caller as their email (canonical_identity_fields, #859 follow-up).
         key="no_self_grant",
         name="No self-grant",
         description="The grantee must not be the requesting actor (request params grantee, actor_identity).",
-        rule="ASSERT obj.grantee != obj.actor_identity",
+        rule="ASSERT LOWER(obj.grantee) != LOWER(obj.actor_identity)",
         failure_message="The grantee must not be the requesting actor.",
         dimension="people",
     ),

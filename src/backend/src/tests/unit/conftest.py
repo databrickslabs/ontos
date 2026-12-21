@@ -9,7 +9,6 @@
 # TODO(coverage): unquarantine each module after rewriting its fixtures.
 collect_ignore = [
     "test_audit_manager.py",
-    "test_comments_manager.py",
     "test_costs_manager.py",
     "test_data_products_manager.py",
     "test_llm_client.py",
@@ -19,5 +18,4 @@ collect_ignore = [
     "test_settings_manager.py",
     "test_users_manager.py",
     "test_workflow_executor_scripts.py",
-    "test_workflow_notification_channels.py",
 ]

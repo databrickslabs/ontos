@@ -216,6 +216,15 @@
       },
       "authority-relation-review-request": {
         "notify-reviewer": "Authority Relation '{{entity_name}}' のレビューを依頼されました。Asset Review を完了して、実態を反映していることを確認してください。"
+      },
+      "metadata-generation-review": {
+        "notify-requester": "生成された説明がレビューに提出されました。",
+        "notify-approved": "レビュー担当者が生成された説明を承認しました。",
+        "notify-rejected": "レビュー担当者が生成された説明を却下しました。コメントはレビューで確認してください。"
+      },
+      "access-policy-review-request": {
+        "notify-requester": "アクセスポリシーのレビュー依頼を送信しました。データスチュワードがまもなく確認します。",
+        "notify-stewards": "アクセスポリシーの項目がレビューに提出されました。アクセスポリシーを開いて承認するか差し戻してください。"
       }
     },
     "approval": {
@@ -244,7 +253,8 @@
         "ontology_concept": "コンセプト",
         "ontology_collection": "コンセプトスキーム",
         "concept_changeset": "コンセプト変更セット",
-        "metric_view": "メトリックビュー"
+        "metric_view": "メトリックビュー",
+        "metadata_generation_run": "生成実行"
       }
     },
     "approvalMessages": {
@@ -299,5 +309,11 @@
   },
   "complianceRunVisibility": {
     "notShown": "閲覧できないもの {{count}} 件"
+  },
+  "metadataGeneration": {
+    "reviewAssigned": {
+      "title": "レビュー待ちの生成された説明",
+      "description": "{{requester}} から {{selection}} の生成された説明 {{count}} 件のレビュー依頼が届いています。"
+    }
   }
 }

@@ -924,5 +924,18 @@
     "adminOnly": "Ein Administrator kann eine Ausnahme zur Richtlinien-Grundlage erfassen.",
     "recorded": "Ausnahme zur Grundlage erfasst.",
     "withdrawn": "Ausnahme zur Grundlage zurückgezogen."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Agent-Vertrag",
+    "title": "Agent-Vertrag",
+    "description": "Was ein Agent braucht, um diese Authority Relation aufzurufen: Kopieren Sie den Prompt-Abschnitt in den System-Prompt des Agenten.",
+    "loading": "Agent-Vertrag wird geladen...",
+    "loadFailed": "Der Agent-Vertrag konnte nicht geladen werden.",
+    "warnings": "Vor der Anbindung eines Agenten prüfen",
+    "promptTitle": "Prompt-Abschnitt",
+    "exampleTitle": "Beispiel für den Aufruf von resolve_authority",
+    "copy": "Kopieren",
+    "copied": "In die Zwischenablage kopiert.",
+    "copyFailed": "Konnte nicht in die Zwischenablage kopiert werden."
   }
 }

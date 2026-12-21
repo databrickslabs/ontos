@@ -924,5 +924,18 @@
     "adminOnly": "Een beheerder kan een uitzondering op de beleidsgrondslag vastleggen.",
     "recorded": "Uitzondering op de grondslag vastgelegd.",
     "withdrawn": "Uitzondering op de grondslag ingetrokken."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Agentcontract",
+    "title": "Agentcontract",
+    "description": "Wat een agent nodig heeft om deze Authority Relation aan te roepen: kopieer het promptfragment naar de systeemprompt van de agent.",
+    "loading": "Agentcontract wordt geladen...",
+    "loadFailed": "Het agentcontract kon niet worden geladen.",
+    "warnings": "Controleren voordat je een agent koppelt",
+    "promptTitle": "Promptfragment",
+    "exampleTitle": "Voorbeeld van een resolve_authority-aanroep",
+    "copy": "Kopiëren",
+    "copied": "Naar het klembord gekopieerd.",
+    "copyFailed": "Kopiëren naar het klembord is mislukt."
   }
 }

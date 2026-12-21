@@ -924,5 +924,18 @@
     "adminOnly": "Um administrador pode registrar uma exceção à base de política.",
     "recorded": "Exceção à base registrada.",
     "withdrawn": "Exceção à base retirada."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Contrato do agente",
+    "title": "Contrato do agente",
+    "description": "O que um agente precisa para chamar esta Authority Relation: copie o trecho do prompt para o prompt de sistema do agente.",
+    "loading": "Carregando o contrato do agente...",
+    "loadFailed": "Não foi possível carregar o contrato do agente.",
+    "warnings": "Verificar antes de conectar um agente",
+    "promptTitle": "Trecho do prompt",
+    "exampleTitle": "Exemplo de chamada resolve_authority",
+    "copy": "Copiar",
+    "copied": "Copiado para a área de transferência.",
+    "copyFailed": "Não foi possível copiar para a área de transferência."
   }
 }

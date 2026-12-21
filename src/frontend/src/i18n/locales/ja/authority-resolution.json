@@ -924,5 +924,18 @@
     "adminOnly": "管理者のみ、ポリシーの根拠に対する例外を記録できます。",
     "recorded": "根拠の例外を記録しました。",
     "withdrawn": "根拠の例外を取り消しました。"
+  },
+  "agentContract": {
+    "buttonAgentContract": "エージェント契約",
+    "title": "エージェント契約",
+    "description": "エージェントがこの Authority Relation を呼び出すために必要な内容です。プロンプトの断片をエージェントのシステムプロンプトにコピーしてください。",
+    "loading": "エージェント契約を読み込んでいます...",
+    "loadFailed": "エージェント契約を読み込めませんでした。",
+    "warnings": "エージェントを接続する前に確認してください",
+    "promptTitle": "プロンプトの断片",
+    "exampleTitle": "resolve_authority 呼び出しの例",
+    "copy": "コピー",
+    "copied": "クリップボードにコピーしました。",
+    "copyFailed": "クリップボードにコピーできませんでした。"
   }
 }

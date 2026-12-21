@@ -924,5 +924,18 @@
     "adminOnly": "Un amministratore può registrare un'eccezione alla base della policy.",
     "recorded": "Eccezione alla base registrata.",
     "withdrawn": "Eccezione alla base ritirata."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Contratto dell'agente",
+    "title": "Contratto dell'agente",
+    "description": "Ciò di cui un agente ha bisogno per chiamare questa Authority Relation: copiare il frammento di prompt nel prompt di sistema dell'agente.",
+    "loading": "Caricamento del contratto dell'agente...",
+    "loadFailed": "Impossibile caricare il contratto dell'agente.",
+    "warnings": "Da verificare prima di collegare un agente",
+    "promptTitle": "Frammento di prompt",
+    "exampleTitle": "Esempio di chiamata resolve_authority",
+    "copy": "Copia",
+    "copied": "Copiato negli appunti.",
+    "copyFailed": "Impossibile copiare negli appunti."
   }
 }

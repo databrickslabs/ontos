@@ -8,7 +8,7 @@ import json
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import uuid
 
 from src.common.logging import get_logger
@@ -27,6 +27,9 @@ class TriggerType(str, Enum):
     BEFORE_CREATE = "before_create"  # Pre-creation validation (inline/blocking)
     BEFORE_UPDATE = "before_update"  # Pre-update validation (inline/blocking)
     BEFORE_STATUS_CHANGE = "before_status_change"  # Pre-status-change validation (inline/blocking)
+    # Pre-publish gate (inline/blocking, #996): passes once the entity's current
+    # version has a succeeded run of the workflow, else starts (or waits for) one
+    BEFORE_PUBLISH = "before_publish"
     
     # Request triggers - fire when a request action is initiated
     ON_REQUEST_REVIEW = "on_request_review"  # When review is requested (datasets, contracts, products)
@@ -97,6 +100,8 @@ class EntityType(str, Enum):
     ONTOLOGY_COLLECTION = "ontology_collection"  # A concept scheme / collection
     CONCEPT_CHANGESET = "concept_changeset"  # A bulk RDF-upload changeset awaiting approval
     METRIC_VIEW = "metric_view"  # The asset of a Unity Catalog metric view (#1124)
+    METADATA_GENERATION_RUN = "metadata_generation_run"  # Review of a Generation Run's description suggestions
+    ACCESS_POLICY = "access_policy"  # Access Policies (ODRL) lifecycle reviews
 
 
 class ScopeType(str, Enum):
@@ -138,6 +143,9 @@ class StepType(str, Enum):
     DELIVER = "deliver"
     GRANT_PERMISSIONS = "grant_permissions"  # Process workflow: grant UC permissions via SP workspace client
     ON_BEHALF_OF = "on_behalf_of"  # Approval workflow: capture self/group/SP principal at wizard start ()
+    # Process workflow: bulk maturity evaluation of table and view assets (#1414), for
+    # scheduled and manual workflows
+    EVALUATE_ASSET_MATURITY = "evaluate_asset_maturity"
 
 
 # Steps that end a process workflow run with their own outcome. They have no next
@@ -186,7 +194,7 @@ class StepExecutionStatus(str, Enum):
 # --- Trigger Configuration ---
 
 class GateErrorMode(str, Enum):
-    """What a ``before_status_change`` gate does when evaluating it raises."""
+    """What a ``before_status_change`` or ``before_update`` gate does when evaluating it raises."""
     FAIL_OPEN = "fail_open"  # The transition proceeds (the error is logged and audited)
     FAIL_CLOSED = "fail_closed"  # The transition is refused
 
@@ -235,13 +243,14 @@ class WorkflowTrigger(BaseModel):
         None, description="scheduled only: IANA timezone of the schedule; empty means UTC",
     )
 
-    # For before_status_change
+    # For before_status_change, before_update and before_publish
     on_error: GateErrorMode = Field(
         GateErrorMode.FAIL_OPEN,
         description=(
-            "before_status_change only: what happens when evaluating this gate raises. "
-            "fail_open lets the transition proceed, fail_closed refuses it. "
-            "A gate that fails normally blocks in both modes."
+            "before_status_change, before_update and before_publish: what happens when "
+            "evaluating this gate raises. fail_open lets the transition, update or "
+            "publication proceed, fail_closed refuses it. A gate that fails normally "
+            "blocks in every mode."
         ),
     )
     disabled_for: GateExemptions = Field(
@@ -528,17 +537,15 @@ class ConditionalStepConfig(BaseModel):
 
 
 class ScriptStepConfig(BaseModel):
-    """Configuration for script execution steps."""
-    language: str = Field(default="python", description="Script language: 'python' or 'sql'")
-    code: str = Field(..., description="Script code to execute")
-    timeout_seconds: int = Field(default=60, description="Execution timeout")
-    
+    """Configuration for script execution steps (SQL; Python steps are disabled)."""
+    language: str = Field(default="sql", description="Script language: 'sql'")
+    code: str = Field(..., description="SQL statement; ${...} values are bound as parameters")
+
     class Config:
         json_schema_extra = {
             "example": {
-                "language": "python",
-                "code": "result = {'passed': True, 'data': {'status': 'ok'}}",
-                "timeout_seconds": 30
+                "language": "sql",
+                "code": "SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}",
             }
         }
 
@@ -736,6 +743,16 @@ class TriggerContext(BaseModel):
     # For status change triggers
     from_status: Optional[str] = None
     to_status: Optional[str] = None
+
+    # before_publish: the version the gate run is for; a run approves that version only
+    entity_version: Optional[str] = None
+    # before_publish: the digest of the gate's definition the run ran (``publish_gate_digest``);
+    # editing the gate's steps makes earlier runs of it count no more
+    gate_digest: Optional[str] = None
+
+    # before_update: the entity's tags and the pending tag removals after the
+    # gates that already ran, so the next gate starts from them (not stored)
+    _update_gate_tags: Optional[Dict[str, Any]] = PrivateAttr(default=None)
 
 
 class WorkflowStepExecutionResult(BaseModel):

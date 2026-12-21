@@ -23,6 +23,14 @@
     "name": "Products",
     "description": "Group and manage related Databricks assets with tags."
   },
+  "marketplace": {
+    "name": "Marketplace",
+    "description": "Browse and subscribe to available data products."
+  },
+  "my-products": {
+    "name": "My Products",
+    "description": "View and manage your subscribed data products."
+  },
   "concepts": {
     "name": "Concepts",
     "description": "Browse, search, and manage business concepts, schemes, and hierarchies."
@@ -67,13 +75,9 @@
     "name": "Security Features",
     "description": "Enable advanced security like differential privacy."
   },
-  "entitlements": {
-    "name": "Entitlements",
-    "description": "Manage access privileges through personas and groups."
-  },
-  "entitlements-sync": {
-    "name": "Entitlements Sync",
-    "description": "Synchronize entitlements with external systems."
+  "access-policies": {
+    "name": "Access Policies",
+    "description": "Define who may do what on which data as W3C ODRL policies, audiences and asset collections."
   },
   "search": {
     "name": "Search",
@@ -90,5 +94,9 @@
   "about": {
     "name": "About",
     "description": "Information about the application and its features."
+  },
+  "metadata-generation": {
+    "name": "Metadata Generation",
+    "description": "Generate, review and apply Unity Catalog descriptions with dbxmetagen."
   }
 }

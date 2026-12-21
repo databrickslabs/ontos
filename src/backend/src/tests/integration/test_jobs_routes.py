@@ -108,8 +108,54 @@ class TestTagSyncConfigurationUpgrade:
                                               ("data_product", "{PRODUCT.STATUS}"))
         ]
 
-        put = client.put(self.URL, json={"configuration": {"tag_sync_configs": configs}})
+        version = client.get(self.URL).json()["version"]  # save carries the version read
+        put = client.put(self.URL, json={"configuration": {"tag_sync_configs": configs},
+                                         "version": version})
         response = client.get(self.URL)
 
         assert put.status_code == 200
-        assert response.json()["configuration"]["tag_sync_configs"] == configs
+        # The asset maturity default (#1316) the list lacks is added, disabled
+        returned = response.json()["configuration"]["tag_sync_configs"]
+        assert returned[:3] == configs
+        assert [(c["mapping"], c["enabled"]) for c in returned[3:]] == [("maturity", False)]
+
+
+class TestWorkflowConfigurationSaveErrors:
+    """The save's coded server errors reach the UI with their code (#1095 review): the
+    app's handler answers a 5xx whose detail repeats its cause's text with a generic
+    internal_error, which would hide jobs_config_push_failed and jobs_run_as_unavailable."""
+
+    URL = "/api/jobs/workflows/search_index_reindex/configuration"
+
+    @pytest.mark.parametrize("error, status, code", [
+        ("push", 502, "jobs_config_push_failed"),
+        ("run_as", 503, "jobs_run_as_unavailable"),
+        ("stale", 409, "jobs_config_stale"),
+    ])
+    def test_a_refused_save_answers_its_code(self, client: TestClient, monkeypatch, error, status, code):
+        from src.controller import jobs_manager as jm
+
+        raised = {
+            "push": jm.WorkflowConfigPushError(),
+            "run_as": jm.JobRunAsError("The app service principal is not configured."),
+            "stale": jm.WorkflowConfigStaleError(),
+        }[error]
+
+        def refuse(self, *args, **kwargs):
+            raise raised
+
+        monkeypatch.setattr(jm.JobsManager, "update_workflow_configuration", refuse)
+        response = client.put(self.URL, json={"configuration": {"reindex_all": True}, "version": 1})
+        assert response.status_code == status
+        assert response.json()["detail"] == {"code": code, "message": str(raised), "params": {}}
+
+    def test_an_unknown_team_answers_its_code_not_the_generic_400(self, client: TestClient):
+        # WorkflowConfigurationError is a ValueError: the route must answer its code (#1640)
+        response = client.put(
+            "/api/jobs/workflows/uc_bulk_import/configuration",
+            json={"configuration": {"owner_team_id": "no-such-team"}},
+        )
+        assert response.status_code == 400
+        detail = response.json()["detail"]
+        assert detail["code"] == "team_not_found"
+        assert detail["params"] == {"parameter": "owner_team_id", "team_id": "no-such-team"}

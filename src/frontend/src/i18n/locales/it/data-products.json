@@ -28,7 +28,7 @@
     "noEdit": "Non hai il permesso di modificare prodotti dati.",
     "noDelete": "Non hai il permesso di eliminare prodotti dati.",
     "noBulkDelete": "Non hai il permesso per l'eliminazione massiva.",
-    "noGenieSpace": "Non hai il permesso di creare Genie Space.",
+    "noGenieSpace": "Non hai il permesso di creare Genie Agent.",
     "noUpload": "Non hai l'autorizzazione per caricare prodotti dati."
   },
   "bulk": {
@@ -39,8 +39,8 @@
     "deleteErrorCount": "{{count}} prodotto/i non è stato possibile eliminare. Primo errore: {{error}}",
     "requestAccessTitle": "Richiedi accesso per la selezione",
     "requestAccess": "Richiedi Accesso ({{count}})",
-    "createGenieSpaceTitle": "Crea Genie Space dalla selezione",
-    "createGenieSpace": "Crea Genie Space ({{count}})",
+    "createGenieSpaceTitle": "Crea Genie Agent dalla selezione",
+    "createGenieSpace": "Crea Genie Agent ({{count}})",
     "deleteTitle": "Elimina selezione",
     "deleteSelected": "Elimina Selezionati ({{count}})"
   },
@@ -83,12 +83,12 @@
   "genie": {
     "noSelection": "Nessuna Selezione",
     "selectAtLeastOne": "Seleziona almeno un prodotto dati.",
-    "createConfirm": "Creare un Genie Space per {{count}} prodotto/i selezionato/i?",
-    "initiating": "Avvio Genie Space",
-    "requestingCreation": "Richiesta creazione Genie Space per {{count}} prodotto/i...",
+    "createConfirm": "Creare un Genie Agent per {{count}} prodotto/i selezionato/i?",
+    "initiating": "Avvio Genie Agent",
+    "requestingCreation": "Richiesta creazione Genie Agent per {{count}} prodotto/i...",
     "requestSubmitted": "Richiesta Inviata",
-    "willBeNotified": "Creazione Genie Space avviata. Sarai notificato.",
-    "creationError": "Avvio creazione Genie Space fallito."
+    "willBeNotified": "Creazione Genie Agent avviata. Sarai notificato.",
+    "creationError": "Avvio creazione Genie Agent fallito."
   },
   "navigation": {
     "error": "Errore di Navigazione",
@@ -236,7 +236,7 @@
     "actions": {
       "requestAccess": "Richiedi...",
       "certify": "Certifica",
-      "createGenieSpace": "Crea Genie Space",
+      "createGenieSpace": "Crea Genie Agent",
       "cloneForEditing": "Clona per la modifica",
       "commitChanges": "Esegui il commit delle modifiche",
       "discardDraft": "Annulla la bozza",
@@ -364,8 +364,8 @@
       "iriLinkedMessage": "IRI collegato al prodotto dati.",
       "iriRemovedTitle": "Rimosso",
       "iriRemovedMessage": "Collegamento IRI rimosso.",
-      "genieSpaceRequesting": "Richiesta di creazione del Genie Space in corso...",
-      "genieSpaceInitiated": "Creazione del Genie Space avviata."
+      "genieSpaceRequesting": "Richiesta di creazione del Genie Agent in corso...",
+      "genieSpaceInitiated": "Creazione del Genie Agent avviata."
     },
     "confirms": {
       "deleteProduct": "Eliminare il prodotto dati \"{{name}}\"?",
@@ -375,9 +375,13 @@
       "deleteManagementPort": "Eliminare questa porta di gestione?",
       "deleteSupportChannel": "Eliminare questo canale di supporto?",
       "unlinkContract": "Scollegare il contratto da questo deliverable?",
-      "createGenieSpace": "Creare un Genie Space per \"{{name}}\"?"
+      "createGenieSpace": "Creare un Genie Agent per \"{{name}}\"?"
     },
-    "contractDangling": "Il contratto non esiste più"
+    "contractDangling": "Il contratto non esiste più",
+    "errors": {
+      "complianceIncomplete": "Impossibile pubblicare: mancano i campi di conformità obbligatori: {{missing}}.",
+      "complianceIncompleteReactivate": "Impossibile riattivare il prodotto: mancano i campi di conformità obbligatori: {{missing}}."
+    }
   },
   "form": {
     "createTitle": "Crea Prodotto Dati",
@@ -1014,7 +1018,28 @@
     "required": "Obbligatorio",
     "advisory": "Consultivo",
     "overTime": "Maturità nel tempo",
-    "retry": "Riprova"
+    "retry": "Riprova",
+    "currentLevel": "Livello attuale",
+    "nextLevel": "Livello successivo",
+    "belowFirstLevel": "Sotto il primo livello",
+    "topLevelReached": "Livello più alto raggiunto",
+    "noLevels": "Non sono ancora definiti livelli di maturità per questo tipo.",
+    "gateStatus": {
+      "pass": "Superato",
+      "fail": "Non superato",
+      "warn": "Non soddisfatto"
+    }
+  },
+  "maturityGateCodes": {
+    "maturity_uc_table_client_unavailable": "Unity Catalog non è raggiungibile, quindi mancano i campi della tabella {{tableName}}.",
+    "maturity_uc_table_unreadable": "La tabella {{tableName}} non può essere letta da Unity Catalog, quindi i suoi campi mancano.",
+    "maturity_uc_table_read_failed": "Non è stato possibile leggere la tabella {{tableName}} da Unity Catalog, quindi mancano i suoi campi.",
+    "maturity_gate_error": "Non è stato possibile valutare il gate {{gateName}}. I dettagli sono nel log del server.",
+    "maturity_level_partial": "Il livello conta solo i controlli che non richiedono la tabella {{tableName}}; l'asset può raggiungere un livello più alto."
+  },
+  "maturityResult": {
+    "notStored": "Calcolato ora e non salvato: la cronologia mostra le valutazioni salvate. Rivaluta per salvare questo risultato.",
+    "notEvaluated": "Non valutato"
   },
   "createDialog": {
     "editTitle": "Modifica metadati del prodotto dati",
@@ -1066,7 +1091,7 @@
     "contractLabel": "Contratto:",
     "productNameLabel": "Nome del prodotto *",
     "productNamePlaceholder": "ad es. Customer Analytics Product",
-    "productTypeLabel": "Tipo di prodotto *",
+    "productTypeLabel": "Tipo di prodotto",
     "productTypePlaceholder": "Seleziona il tipo di prodotto",
     "versionLabel": "Versione *",
     "versionPlaceholder": "ad es. v1.0.0",
@@ -1078,8 +1103,8 @@
     "errors": {
       "nameRequired": "Il nome del prodotto è obbligatorio",
       "versionRequired": "La versione è obbligatoria",
-      "typeRequired": "Il tipo di prodotto è obbligatorio",
-      "createError": "Impossibile creare il prodotto dal contratto"
+      "createError": "Impossibile creare il prodotto dal contratto",
+      "unknown_data_product_type": "Il tipo di prodotto \"{{key}}\" non esiste o è stato disattivato. Scegli un altro tipo."
     },
     "messages": {
       "productCreated": "Prodotto creato",
@@ -1187,5 +1212,36 @@
     "colSubscriber": "Sottoscrittore",
     "colSubscribed": "Sottoscritto",
     "colReason": "Motivo"
+  },
+  "dataProductType": {
+    "source-aligned": "Allineato alla sorgente",
+    "aggregate": "Aggregato",
+    "consumer-aligned": "Allineato al consumatore",
+    "source": "Sorgente",
+    "sink": "Destinazione"
+  },
+  "compliance": {
+    "modal": {
+      "defaultTitle": "Conformità",
+      "descriptionWrite": "Completa le informazioni di conformità per questo elemento.",
+      "descriptionReadOnly": "Informazioni di conformità per questo elemento (sola lettura).",
+      "noTemplate": "Nessun modello di conformità attivo per questo elemento.",
+      "loadFailed": "Impossibile caricare i dati di conformità",
+      "saved": "Salvato",
+      "savedDescription": "Informazioni di conformità aggiornate.",
+      "saveFailed": "Salvataggio non riuscito",
+      "yes": "Sì",
+      "no": "No",
+      "notSet": "Non impostato",
+      "selectPlaceholder": "Seleziona…",
+      "noOptions": "Nessuna opzione definita.",
+      "low": "Basso",
+      "high": "Alto",
+      "rangeLowLabel": "{{label}} minimo",
+      "rangeHighLabel": "{{label}} massimo",
+      "cancel": "Annulla",
+      "close": "Chiudi",
+      "save": "Salva"
+    }
   }
 }

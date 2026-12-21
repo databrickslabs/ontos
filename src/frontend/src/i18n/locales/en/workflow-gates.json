@@ -1,5 +1,7 @@
 {
   "blocked": "The status change from {{fromStatus}} to {{toStatus}} was blocked by a workflow: {{reasons}}",
+  "createBlocked": "Creation blocked by a workflow: {{reasons}}",
+  "updateBlocked": "Update blocked by a workflow: {{reasons}}",
   "reasons": {
     "waitingForApproval": "waiting for approval ({{step}})",
     "entityLoadFailed": "could not load {{entityType}} {{entityId}} to evaluate the rule",
@@ -18,6 +20,15 @@
   "invalidStatus": "{{status}} is not a lifecycle status. Use one of: {{allowed}}.",
   "gateError": "The status change from {{fromStatus}} to {{toStatus}} was refused: the workflow gate {{workflows}} could not be evaluated. Ask an administrator to check the workflow.",
   "gateErrorUnnamed": "The status change from {{fromStatus}} to {{toStatus}} was refused: a workflow gate could not be evaluated. Ask an administrator to check the workflow.",
+  "publishBlocked": "The publication was blocked by a workflow: {{reasons}}",
+  "publishGateError": "The publication was refused: the workflow gate {{workflows}} could not be evaluated. Ask an administrator to check the workflow.",
+  "publishGateErrorUnnamed": "The publication was refused: a workflow gate could not be evaluated. Ask an administrator to check the workflow.",
+  "updateGate": {
+    "error": "The update was refused: the workflow gate {{workflows}} could not be evaluated. Ask an administrator to check the workflow.",
+    "errorUnnamed": "The update was refused: a workflow gate could not be evaluated. Ask an administrator to check the workflow.",
+    "tagWriteFailed": "The update was refused: a tag change of its workflow gates could not be saved. Ask an administrator to check the server log.",
+    "tagListWriteFailed": "The update was refused: its tags, which its workflow gates checked, could not be saved. Ask an administrator to check the server log."
+  },
   "certifiedDeprecationRequiresApproval": "{{name}} is certified, so it can only be deprecated through an approved status change request. Request the status change instead.",
   "requestInstead": "Request the status change",
   "certifiedGuard": {

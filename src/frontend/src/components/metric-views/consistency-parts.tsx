@@ -11,6 +11,11 @@ import type {
 /** Verdicts that mean two measures disagree, shown in red. */
 const ALARMING: ReadonlySet<MeasureVerdict> = new Set(['conflict', 'link_conflict']);
 
+/** A parameter's default as written: a list or a map as JSON, not "[object Object]". */
+function parameterDefault(value: unknown): string {
+    return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
+}
+
 /** `catalog.schema.view.measure`, with the measure's display name when it has one. */
 export function measureLabel(measure: MeasureRef): string {
     const name = measure.display_name || measure.name;
@@ -53,7 +58,7 @@ export function DefinitionSummary({ definition }: { definition: MeasureDefinitio
         ['joins', definition.joins.map((j) => [
             j.source, j.on ? `ON ${j.on}` : null, j.cardinality,
         ].filter(Boolean).join(' '))],
-        ['parameters', definition.parameters.map((p) => `${p.name} = ${String(p.default)}`)],
+        ['parameters', definition.parameters.map((p) => `${p.name} = ${parameterDefault(p.default)}`)],
     ];
     return (
         <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-0.5 text-xs">

@@ -23,6 +23,14 @@
     "name": "Produtos",
     "description": "Agrupe e gerencie ativos relacionados do Databricks com tags."
   },
+  "marketplace": {
+    "name": "Marketplace",
+    "description": "Navegue pelos produtos de dados disponíveis e assine."
+  },
+  "my-products": {
+    "name": "Meus produtos",
+    "description": "Veja e gerencie os produtos de dados que você assina."
+  },
   "concepts": {
     "name": "Conceitos",
     "description": "Navegue, busque e gerencie conceitos de negócio, esquemas de conceitos e hierarquias."
@@ -67,13 +75,9 @@
     "name": "Recursos de Segurança",
     "description": "Habilite segurança avançada, como privacidade diferencial."
   },
-  "entitlements": {
-    "name": "Direitos de Acesso",
-    "description": "Gerencie privilégios de acesso por meio de personas e grupos."
-  },
-  "entitlements-sync": {
-    "name": "Sincronização de Direitos",
-    "description": "Sincronize direitos de acesso com sistemas externos."
+  "access-policies": {
+    "name": "Políticas de Acesso",
+    "description": "Defina quem pode fazer o quê com quais dados como políticas W3C ODRL, audiências e coleções de ativos."
   },
   "search": {
     "name": "Busca",
@@ -90,5 +94,9 @@
   "about": {
     "name": "Sobre",
     "description": "Informações sobre o aplicativo e seus recursos."
+  },
+  "metadata-generation": {
+    "name": "Geração de metadados",
+    "description": "Gere, revise e aplique descrições do Unity Catalog com o dbxmetagen."
   }
 }

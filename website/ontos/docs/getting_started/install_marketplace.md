@@ -21,7 +21,7 @@ To install Ontos from the Databricks Marketplace, follow these steps:
 5. After accessing the Databricks Apps portal, select:
     1. Your Lakebase project, branch, and database.
     2. A DBSQL Warehouse Endpoint
-    3. A LLM Serving Endpoint
+    3. A Unity Gateway model service for the AI features (e.g. `system.ai.claude-sonnet-4-5`)
     4. The managed Unity Catalog volume created as part of the required resources stated in the [Getting Started](./) section
 
 :::info

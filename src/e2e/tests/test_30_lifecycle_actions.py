@@ -800,11 +800,10 @@ class TestDataContractLifecycle:
     def test_my_drafts_returns_list(self, api, url):
         """GET /api/data-contracts/my-drafts must return a list (possibly empty)."""
         resp = api.get(url("/api/data-contracts/my-drafts"))
-        assert resp.status_code in (200, 404), (
+        assert resp.status_code == 200, (
             f"my-drafts unexpected status: {resp.status_code} {resp.text[:300]}"
         )
-        if resp.status_code == 200:
-            assert isinstance(resp.json(), list), "my-drafts should return a JSON array"
+        assert isinstance(resp.json(), list), "my-drafts should return a JSON array"
 
     @pytest.mark.lifecycle
     def test_my_drafts_includes_clone(self, api, url):
@@ -824,9 +823,7 @@ class TestDataContractLifecycle:
 
         # Fetch drafts
         drafts_resp = api.get(url("/api/data-contracts/my-drafts"))
-        if drafts_resp.status_code == 404:
-            pytest.skip("my-drafts endpoint not available")
-        assert drafts_resp.status_code == 200
+        assert drafts_resp.status_code == 200, drafts_resp.text[:300]
         drafts = drafts_resp.json()
         ids = [d.get("id") for d in drafts]
         assert clone_id in ids, (

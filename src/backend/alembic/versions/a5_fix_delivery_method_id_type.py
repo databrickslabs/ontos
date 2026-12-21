@@ -23,7 +23,7 @@ def upgrade() -> None:
         BEGIN
             IF EXISTS (
                 SELECT 1 FROM information_schema.columns
-                WHERE table_name = 'data_product_output_ports'
+                WHERE table_schema = current_schema() AND table_name = 'data_product_output_ports'
                   AND column_name = 'delivery_method_id'
                   AND data_type = 'character varying'
             ) THEN

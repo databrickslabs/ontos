@@ -6,6 +6,9 @@ os.environ['SKIP_STARTUP_TASKS'] = 'true'
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
 
 from src.common.workflow_executor import _resolve_role_to_users
 from src.controller.agreement_wizard_manager import AgreementWizardManager
@@ -14,6 +17,18 @@ from src.db_models.data_products import DataProductDb, DataProductTeamDb, DataPr
 from src.db_models.settings import AppRoleDb
 from src.db_models.teams import TeamDb, TeamMemberDb
 from src.repositories.entity_owners_repository import resolve_owner_emails
+
+
+@pytest.fixture(autouse=True)
+def _no_workspace():
+    """Owner groups are looked up in the workspace (#1784); these tests have none.
+
+    Without this, a group in an owner team builds a real workspace client and
+    waits for it to time out. test_approval_bells_1733_1784 covers the expansion.
+    """
+    with patch('src.common.workspace_client.get_directory_lookup_client',
+               side_effect=RuntimeError('no workspace in unit tests')):
+        yield
 
 
 def _context(entity_type='data_product', entity_id='x', user_email='requester@example.com',

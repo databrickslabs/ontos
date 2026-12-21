@@ -28,9 +28,7 @@
     "searchGraph": "Cerca nel grafo",
     "assetTypes": "Tipi di asset",
     "tags": "Tag",
-    "entitlements": "Entitlement",
     "securityFeatures": "Funzionalità di sicurezza",
-    "entitlementsSync": "Sincronizzazione entitlement",
     "general": "Generale",
     "uiCustomization": "Personalizzazione UI",
     "connectors": "Connettori",
@@ -111,8 +109,11 @@
     "uiCustomization": "Personalizzazione UI",
     "connectors": "Connettori",
     "schemaImporter": "Importatore di schemi",
+    "dataProductTypes": "Tipi di prodotto dati",
     "certificationLevels": "Livelli di certificazione",
-    "maturityLevels": "Livelli di maturità"
+    "maturityLevels": "Livelli di maturità",
+    "complianceTemplates": "Modelli di conformità",
+    "notificationRecipients": "Destinatari delle notifiche"
   },
   "accessDenied": {
     "title": "Accesso negato",
@@ -182,9 +183,11 @@
         "label": "Abilita funzionalità AI"
       },
       "endpoint": {
-        "label": "Endpoint LLM",
-        "placeholder": "databricks-claude-sonnet-4-5",
-        "help": "Nome dell'endpoint di serving Databricks per l'LLM."
+        "label": "Model service dell'LLM",
+        "placeholder": "system.ai.claude-sonnet-4-5",
+        "help": "Model service di Unity Gateway, con il nome in tre parti (es. system.ai.claude-sonnet-4-5). L'app ha bisogno di EXECUTE su di esso.",
+        "legacy": "Questo è un serving endpoint legacy; gli endpoint pay-per-token legacy raggiungono la fine del ciclo di vita. Usa invece un model service di Unity Gateway (catalog.schema.service).",
+        "legacyWithSuggestion": "Questo è un serving endpoint legacy; gli endpoint pay-per-token legacy raggiungono la fine del ciclo di vita. Usa invece il model service {{suggestion}}."
       },
       "systemPrompt": {
         "label": "Prompt di sistema",
@@ -252,6 +255,8 @@
       "newFile": "Nuovo file",
       "noChanges": "Nessuna modifica in sospeso",
       "noDiff": "Nessun diff disponibile",
+      "orphaned": "Orfano",
+      "orphanedHint": "Nessun record ha più questo file: Sincronizza tutto lo ha eliminato",
       "title": "Modifiche in sospeso"
     },
     "errorTitle": "Errore",
@@ -261,6 +266,10 @@
       "cloneSuccess": "Repository clonato correttamente",
       "pullError": "Impossibile eseguire il pull delle modifiche",
       "pullSuccess": "Repository aggiornato",
+      "syncSuccess": "Sincronizzazione completata",
+      "syncPartial": "Sincronizzazione completata con errori",
+      "syncSummary": "{{written}} scritti, {{unchanged}} invariati, {{deleted}} orfani eliminati, {{errors}} non riusciti",
+      "syncError": "Sincronizzazione non riuscita",
       "pushError": "Impossibile eseguire il push delle modifiche",
       "pushSuccess": "Modifiche inviate correttamente",
       "saveError": "Impossibile salvare le impostazioni Git",
@@ -269,6 +278,18 @@
     },
     "pendingChanges": "Modifiche in sospeso",
     "pullButton": "Pull",
+    "syncAllButton": "Sincronizza tutto",
+    "syncAllHint": "Scrivi tutti i record di governance nella copia di lavoro ed elimina i file orfani",
+    "syncItems": {
+      "git_sync_read_failed": "Non è stato possibile leggere i record {{entity_type}}; i loro file in {{file}}/ restano invariati.",
+      "git_sync_serialize_failed": "Non è stato possibile convertire {{entity_type}} {{entity_id}} in YAML; il suo file in {{file}}/ resta invariato.",
+      "delivery_git_filename_taken": "{{file}} è già usato da un altro record o da un file non scritto dall'app; {{entity_type}} {{entity_id}} non è stato scritto.",
+      "delivery_git_write_failed": "Impossibile scrivere {{file}} ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Impossibile eliminare il file orfano {{file}}.",
+      "git_sync_unknown_files_left": "{{count}} file senza record non sono stati scritti dall'app e restano invariati: {{files}}",
+      "git_sync_no_records_files_kept": "Nessun record {{entity_type}} trovato; i loro file restano invariati.",
+      "more": "…e altri {{count}}"
+    },
     "pushButton": "Push",
     "repoStatus": "Stato del repository",
     "saveButton": "Salva impostazioni",
@@ -286,7 +307,14 @@
     "volumeSyncWarningTitle": "Esportazione non scritta nel volume",
     "errors": {
       "git_volume_invalid": "L'impostazione del volume \"{{value}}\" non indica un volume Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o il nome di un volume con catalogo e schema impostati nelle impostazioni generali.",
-      "git_volume_sync_failed": "Impossibile scrivere {{path}} nel volume. La modifica è nel repository e viene inviata come sempre; verifica che l'app possa scrivere nel volume (WRITE VOLUME)."
+      "git_volume_sync_failed": "Impossibile scrivere {{path}} nel volume. La modifica è nel repository e viene inviata come sempre; verifica che l'app possa scrivere nel volume (WRITE VOLUME).",
+      "git_sync_in_progress": "È già in corso una sincronizzazione. Attendi che finisca, quindi riprova.",
+      "git_sync_unavailable": "Clona il repository Git prima di sincronizzare.",
+      "git_push_conflict": "Il branch remoto {{branch}} contiene modifiche in conflitto con le modifiche locali a {{files}}. Non è stato inviato nulla e le modifiche sono ancora in sospeso. Risolvi il conflitto nel repository remoto, quindi esegui di nuovo il push.",
+      "git_push_rejected": "Il repository remoto ha rifiutato il push su {{branch}}. Le modifiche sono ancora in sospeso; verifica che il branch accetti push dall'app.",
+      "git_leftover_rebase_conflict": "Le modifiche scritte nella copia di lavoro durante un rebase interrotto sono in conflitto con {{branch}} in {{files}}. Non è stato inviato nulla; le modifiche restano nella copia di lavoro e nel commit di stash {{snapshot}}. Risolvi il conflitto nella copia di lavoro, poi esegui di nuovo il push.",
+      "git_clone_leftover_rebase_kept": "Una modifica di un rebase interrotto è conservata nella copia di lavoro Git in {{ref}}. Risolvila (poi esegui il push) o scartala prima nel repository: un nuovo clone la eliminerebbe.",
+      "git_sync_failed": "Sincronizza tutto non è riuscito. Non è stato eseguito alcun commit; controlla i log dell'app e riprova."
     },
     "removeTokenButton": "Rimuovi token salvato"
   },
@@ -423,10 +451,12 @@
         "title": "Sezioni home",
         "description": "Selezionare quali sezioni appaiono nella pagina home per gli utenti con questo ruolo.",
         "labels": {
-          "JOURNEY": "Home per percorso"
+          "JOURNEY": "Home per percorso",
+          "MARKETPLACE": "Home Marketplace"
         },
         "descriptions": {
-          "JOURNEY": "Sostituisce la home completa con Trova, Comprendi, Fidati, Pubblica e Mantieni. Non può essere combinata con altre sezioni."
+          "JOURNEY": "Sostituisce la home completa con Trova, Comprendi, Fidati, Pubblica e Mantieni. Non può essere combinata con altre sezioni.",
+          "MARKETPLACE": "Sostituisce la home page completa con il marketplace. Non può essere combinata con altre sezioni."
         }
       },
       "approvalPrivileges": {
@@ -578,6 +608,62 @@
       "submitFailed": "Impossibile inviare la richiesta di accesso al ruolo",
       "sending": "Invio della richiesta...",
       "send": "Invia richiesta"
+    }
+  },
+  "navigationPresets": {
+    "title": "Preset di navigazione",
+    "help": "Imposta i menu e la home page dei ruoli predefiniti in un solo passaggio. Un preset cambia soltanto ciò che mostrano i menu e la home page, mai i livelli di accesso. I ruoli sono riconosciuti dal nome e ogni ruolo resta modificabile in seguito.",
+    "loadFailed": "Impossibile caricare i preset di navigazione.",
+    "presets": {
+      "essentials": {
+        "name": "Essenziali",
+        "description": "Home per percorso e un menu breve: catalogo, asset e concetti, più revisioni e conformità per steward e governance."
+      },
+      "data-consumer": {
+        "name": "Consumatore di dati",
+        "description": "Home Marketplace per i consumatori di dati, con Marketplace e I miei prodotti nel menu."
+      }
+    },
+    "preview": {
+      "role": "Ruolo",
+      "menu": "Menu dopo l'applicazione",
+      "home": "Home page",
+      "status": "Stato",
+      "menuEmpty": "Nessuna voce di menu",
+      "homeUnchanged": "Invariata",
+      "noAccess": "Non mostrato: il ruolo non ha accesso a {{features}}."
+    },
+    "status": {
+      "changes": "Modifica",
+      "noChange": "Nessuna modifica",
+      "notFound": "Ruolo non trovato"
+    },
+    "actions": {
+      "apply": "Applica preset",
+      "undo": "Annulla ultimo preset"
+    },
+    "nothingToApply": "Tutti i ruoli corrispondono già a questo preset.",
+    "lastApplied": "Ultima applicazione: {{preset}} da {{user}}, {{date}}",
+    "unknownUser": "utente sconosciuto",
+    "confirm": {
+      "applyTitle": "Applicare il preset {{preset}}?",
+      "applyDescription_one": "Questo modifica il menu e la home page di {{count}} ruolo. I livelli di accesso non cambiano e potrai annullare in seguito.",
+      "applyDescription_other": "Questo modifica i menu e le home page di {{count}} ruoli. I livelli di accesso non cambiano e potrai annullare in seguito.",
+      "undoTitle": "Annullare l'ultimo preset?",
+      "undoDescription_one": "Questo ripristina il menu e la home page che {{preset}} ha modificato su {{count}} ruolo.",
+      "undoDescription_other": "Questo ripristina i menu e le home page che {{preset}} ha modificato su {{count}} ruoli."
+    },
+    "applied": "Preset {{preset}} applicato",
+    "nothingChanged": "Niente da modificare",
+    "appliedSummary": "Modificati: {{changed}}, invariati: {{unchanged}}, non trovati: {{missing}}.",
+    "applyFailed": "Impossibile applicare il preset",
+    "undone": "Preset {{preset}} annullato",
+    "undoneSummary": "Ripristinati: {{restored}}, non trovati: {{missing}}.",
+    "undoFailed": "Impossibile annullare il preset",
+    "errors": {
+      "navigation_preset_nothing_to_undo": "Non c'è nessuna applicazione di preset da annullare.",
+      "navigation_preset_unknown": "Questo preset non esiste.",
+      "generic": "La richiesta non è riuscita. Riprova."
     }
   },
   "mcpTokens": {
@@ -897,7 +983,23 @@
     "saveSuccess": "Configurazione del workflow salvata correttamente",
     "selectOption": "Seleziona un'opzione",
     "noParameters": "Nessun parametro configurabile per questo workflow.",
-    "saveButton": "Salva configurazione"
+    "saveButton": "Salva configurazione",
+    "noTeam": "Nessun team",
+    "teamsUnavailable": "Impossibile caricare i team",
+    "unknownTeam": "Team sconosciuto ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Il team {{teamId}} non esiste. Scegli un team esistente o nessun team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvato, ma il job installato non è stato aggiornato, quindi non passa ancora {{arguments}}. Reinstalla il job."
+    },
+    "errorCodes": {
+      "jobs_config_stale": "Qualcun altro ha salvato questa configurazione dopo che l'hai aperta, quindi le tue modifiche non sono state salvate. Chiudi e riapri la finestra per caricare la versione più recente, poi ripeti le modifiche.",
+      "jobs_config_push_failed": "Non è stato possibile aggiornare il job installato con questa configurazione, quindi il salvataggio è stato annullato. Riprova.",
+      "jobs_schedule_cron_invalid": "La pianificazione non è un'espressione cron Quartz valida. Usa 6 o 7 campi, ad esempio \"0 30 2 * * ?\". Non è stato salvato nulla.",
+      "jobs_schedule_cron_too_frequent": "La pianificazione viene eseguita più di una volta all'ora. L'intervallo minimo è di 1 ora. Non è stato salvato nulla.",
+      "jobs_run_as_unavailable": "Non è stato possibile aggiornare il job installato perché il service principal dell'app non è configurato (DATABRICKS_CLIENT_ID). Il salvataggio è stato annullato."
+    }
   },
   "tags": {
     "enable": "Abilita",
@@ -1035,6 +1137,24 @@
         "descriptionContract": "Assegna a ogni tabella lo stato del ciclo di vita del contratto dati che la usa. Su una tabella usata da più contratti vince lo stato migliore (active per primo, retired per ultimo).",
         "valueLabel": "Valore del tag:",
         "sharedKeyHint": "Quando i tag di stato del prodotto e del contratto sono entrambi attivi con la stessa chiave, viene scritto lo stato del prodotto."
+      },
+      "maturityThreshold": {
+        "variable": "true o false: il numero del livello è almeno <order>",
+        "invalid": "Usa {ASSET.MATURITY_AT_LEAST:<ordine>} con un numero di livello, ad esempio {ASSET.MATURITY_AT_LEAST:1}."
+      },
+      "assetVariables": {
+        "assetId": "UUID dell'asset",
+        "assetType": "Nome del tipo di asset (Table, View, ...)",
+        "assetFqn": "Nome della tabella in Unity Catalog (catalog.schema.table)",
+        "assetMaturity": "Nome del livello di maturità di un asset tabella o vista (ultima valutazione)",
+        "assetMaturityOrder": "Numero del livello di maturità di un asset tabella o vista (1 = primo livello)"
+      },
+      "maturity": {
+        "title": "Tag del livello di maturità",
+        "description": "Aggiunge a ogni asset tabella o vista il suo livello di maturità (ultima valutazione). Le tabelle senza livello non ricevono il tag.",
+        "valueNeedsVariable": "Usa {ASSET.MATURITY} o {ASSET.MATURITY_ORDER} nella chiave o nel valore.",
+        "tablesOnlyHint": "Ricevono il tag solo tabelle e viste con un nome in Unity Catalog, non schemi né cataloghi. L'output dell'esecuzione conta gli asset saltati e il motivo.",
+        "prefixHint": "Inizia la chiave con lo stesso prefisso delle altre chiavi attive (ontos_ per impostazione predefinita), così il job può rimuovere il tag quando una tabella perde il livello."
       }
     },
     "entityPatterns": {
@@ -1151,6 +1271,13 @@
       "dataAssetReview": "Revisioni degli asset",
       "tag": "Tag",
       "dataDomain": "Domini dati"
+    },
+    "engine": {
+      "title": "Motore di ricerca",
+      "backend": "Backend (richiesto / attivo)",
+      "engine": "Motore (richiesto / attivo)",
+      "reason": "Motivo del ripiego",
+      "lastProbe": "Ultimo controllo"
     }
   },
   "ontologyLibrary": {
@@ -1197,6 +1324,139 @@
       "warningTitle": "Avviso",
       "importErrorTitle": "Errore di importazione",
       "importErrorDescription": "Impossibile importare l'ontologia"
+    }
+  },
+  "deliveryOutbox": {
+    "title": "Modifiche non ancora consegnate",
+    "description": "Modifiche salvate in Ontos che una modalità di consegna non ha ancora consegnato. Una consegna non riuscita viene ritentata automaticamente, fino a {{max}} tentativi.",
+    "empty": "Tutte le modifiche sono state consegnate.",
+    "loadError": "Impossibile caricare le modifiche non ancora consegnate.",
+    "refresh": "Aggiorna",
+    "deletedEntity": "(non esiste più)",
+    "deliverAgain": "Consegna di nuovo",
+    "noRetry": "Nessun altro tentativo automatico",
+    "attempts": "{{attempts}} di {{max}}",
+    "columns": {
+      "entity": "Entità",
+      "change": "Modifica",
+      "mode": "Modalità",
+      "status": "Stato",
+      "reason": "Motivo",
+      "attempts": "Tentativi",
+      "nextAttempt": "Prossimo tentativo"
+    },
+    "status": {
+      "pending": "In attesa",
+      "failed": "Non riuscita",
+      "delivered": "Consegnata"
+    },
+    "mode": {
+      "direct": "Diretta",
+      "indirect": "Indiretta",
+      "manual": "Manuale"
+    },
+    "change": {
+      "product_create": "Prodotto dati creato",
+      "product_update": "Prodotto dati aggiornato"
+    },
+    "result": {
+      "delivered": "Consegnato.",
+      "skipped": "Niente da consegnare: nessuna modalità attiva si applica.",
+      "pending": "In coda: verrà consegnato a breve.",
+      "failed": "Ancora non consegnato: {{reason}}",
+      "refused": "Impossibile consegnarlo di nuovo."
+    },
+    "reason": {
+      "delivery_git_unavailable": "Il repository Git non è disponibile. Controlla Impostazioni > Git.",
+      "delivery_git_write_failed": "Impossibile scrivere il file nel repository Git.",
+      "delivery_entity_not_found": "L'entità non esiste più.",
+      "delivery_entity_type_unsupported": "Questo tipo di entità non può essere consegnato di nuovo.",
+      "delivery_no_active_mode": "Nessuna modalità di consegna è attiva.",
+      "delivery_failed": "La consegna non è riuscita. I log del server contengono i dettagli."
+    }
+  },
+  "delivery": {
+    "description": "Configura come le modifiche di governance vengono propagate ai sistemi esterni. Più modalità possono essere attive contemporaneamente.",
+    "direct": {
+      "description": "Applica le modifiche direttamente a Unity Catalog tramite SDK (GRANT, assegnazioni di tag).",
+      "dryRun": "Modalità dry-run (registra le modifiche senza applicarle)",
+      "label": "Modalità diretta"
+    },
+    "indirect": {
+      "description": "Rendi persistenti le modifiche come file YAML in un repository Git per l'integrazione CI/CD.",
+      "gitInfo": "Configura il repository Git nella scheda Git. Le modifiche verranno esportate nel volume UC configurato in /git-export/.",
+      "label": "Modalità indiretta"
+    },
+    "manual": {
+      "description": "Genera notifiche affinché gli amministratori applichino manualmente le modifiche nei sistemi esterni.",
+      "label": "Modalità manuale"
+    },
+    "saveButton": "Impostazioni di consegna salvate correttamente",
+    "title": "Modalità di consegna"
+  },
+  "dataProductTypes": {
+    "title": "Tipi di prodotto dati",
+    "description": "Definisci i tipi che un prodotto dati può avere. I tipi integrati possono essere rinominati o disattivati, ma non eliminati.",
+    "addType": "Aggiungi tipo",
+    "table": {
+      "label": "Etichetta",
+      "key": "Chiave",
+      "products": "Prodotti",
+      "active": "Attivo"
+    },
+    "badges": {
+      "default": "Predefinito",
+      "builtIn": "Integrato",
+      "imported": "Importato"
+    },
+    "actions": {
+      "moveUp": "Sposta su {{name}}",
+      "moveDown": "Sposta giù {{name}}",
+      "toggleActive": "Attivo: {{name}}",
+      "makeDefault": "Imposta come predefinito",
+      "makeDefaultFor": "Imposta {{name}} come predefinito",
+      "edit": "Modifica {{name}}",
+      "delete": "Elimina {{name}}"
+    },
+    "emptyState": "Nessun tipo di prodotto dati. Fai clic su \"Aggiungi tipo\" per crearne uno.",
+    "defaultCannotBeInactive": "Il tipo predefinito non può essere disattivato. Imposta prima un altro tipo come predefinito.",
+    "dialog": {
+      "editTitle": "Modifica tipo di prodotto dati",
+      "createTitle": "Aggiungi tipo di prodotto dati",
+      "editDescription": "Cambia come viene mostrato questo tipo. La chiave resta la stessa.",
+      "createDescription": "Crea un tipo che i produttori possono scegliere per i loro prodotti dati."
+    },
+    "form": {
+      "label": "Etichetta",
+      "labelPlaceholder": "ad es. Golden Record",
+      "seededLabelHint": "I tipi integrati vengono mostrati tradotti finché non cambi l'etichetta.",
+      "key": "Chiave",
+      "keyHint": "Parole minuscole unite da trattini, ad es. golden-record. Non può essere modificata in seguito ed è il valore usato nei file ODPS.",
+      "keyImmutable": "La chiave non può essere modificata.",
+      "color": "Colore"
+    },
+    "delete": {
+      "title": "Eliminare il tipo di prodotto dati?",
+      "description": "Vuoi davvero eliminare \"{{name}}\"? L'operazione non può essere annullata."
+    },
+    "deleteBlocked": {
+      "seeded": "I tipi integrati non possono essere eliminati. Disattivalo invece.",
+      "inUse_one": "Usato da {{count}} prodotto dati. Disattivalo invece.",
+      "inUse_other": "Usato da {{count}} prodotti dati. Disattivalo invece."
+    },
+    "messages": {
+      "updated": "Tipo di prodotto dati \"{{name}}\" aggiornato.",
+      "created": "Tipo di prodotto dati \"{{name}}\" creato.",
+      "deleted": "Tipo di prodotto dati \"{{name}}\" eliminato.",
+      "reorderFailed": "Riordinamento non riuscito"
+    },
+    "errors": {
+      "data_product_type_not_found": "Questo tipo di prodotto dati non esiste più.",
+      "data_product_type_key_exists": "Esiste già un tipo di prodotto dati con la chiave \"{{key}}\".",
+      "data_product_type_in_use_one": "\"{{key}}\" è usato da {{count}} prodotto dati. Disattivalo invece di eliminarlo.",
+      "data_product_type_in_use_other": "\"{{key}}\" è usato da {{count}} prodotti dati. Disattivalo invece di eliminarlo.",
+      "data_product_type_seeded": "\"{{key}}\" è un tipo integrato e non può essere eliminato. Disattivalo invece.",
+      "data_product_type_default_inactive": "\"{{key}}\" non può essere predefinito e inattivo contemporaneamente. Imposta prima un altro tipo come predefinito."
     }
   },
   "delivery": {
@@ -1252,11 +1512,45 @@
       "reorderFailed": "Impossibile riordinare"
     }
   },
+  "maturityBulkEvaluation": {
+    "title": "Valuta tutti gli asset di tabella, vista e vista di metriche",
+    "description": "Valuta ogni asset di tabella, vista e vista di metriche nell'ambito con i livelli Asset attuali. Un asset valutato dall'inizio dell'esecuzione viene saltato; una sola esecuzione alla volta.",
+    "catalog": "Catalogo (facoltativo)",
+    "schema": "Schema (facoltativo)",
+    "start": "Valuta gli asset",
+    "running": "Valutazione: {{processed}} di {{total}} asset",
+    "noAssetLevels": "Crea prima i livelli Asset: senza di essi non viene valutato nulla.",
+    "lastRun": "Ultima esecuzione",
+    "none": "Nessuna esecuzione completata finora.",
+    "scope": "Ambito: {{scope}}",
+    "allCatalogs": "Tutti i cataloghi",
+    "startedBy": "Avviata da {{user}}",
+    "summary": "{{total}} asset: {{evaluated}} valutati, {{changed}} con livello cambiato, {{errors}} errori.",
+    "skipped": "Saltati",
+    "errors": "Errori",
+    "state": {
+      "running": "In esecuzione",
+      "completed": "Completata",
+      "failed": "Non riuscita"
+    },
+    "codes": {
+      "maturity_bulk_skipped_evaluated_in_run": "Valutato dall'inizio dell'esecuzione",
+      "maturity_bulk_skipped_not_found": "Asset non trovato",
+      "maturity_bulk_skipped_no_levels": "Nessun livello Asset",
+      "maturity_bulk_skipped_asset_type": "Non è né tabella, né vista, né vista di metriche",
+      "maturity_bulk_skipped_not_stored": "Non salvato: non è stato possibile leggere la tabella",
+      "maturity_bulk_evaluation_failed": "Valutazione non riuscita (vedi il log del server)",
+      "maturity_bulk_run_failed": "L'esecuzione si è interrotta (vedi il log del server)",
+      "maturity_bulk_authentication_failed": "Interrotta: Unity Catalog ha rifiutato il token (potrebbe essere scaduto); eseguila di nuovo",
+      "maturity_bulk_run_in_progress": "Una valutazione in blocco è già in corso.",
+      "maturity_bulk_scope_invalid": "L'ambito non è valido."
+    }
+  },
   "maturityLevels": {
     "title": "Livelli di maturità",
     "description": "Definisci la scala di maturità per prodotti dati e contratti. Ogni livello è vincolato da criteri di conformità.",
     "addLevel": "Aggiungi livello",
-    "allTypes": "Tutti i tipi",
+    "allTypes": "Prodotti e contratti",
     "gateCount_one": "{{count}} gate",
     "gateCount_other": "{{count}} gate",
     "complianceGates": "Gate dei criteri di conformità",
@@ -1283,7 +1577,8 @@
       "levelNamePreview": "Nome livello"
     },
     "entityTypes": {
-      "all": "Tutti i tipi di entità",
+      "all": "Prodotti e contratti di dati",
+      "Asset": "Asset (tabelle, viste e viste di metriche)",
       "DataProduct": "Prodotti dati",
       "DataContract": "Contratti dati"
     },
@@ -1299,6 +1594,15 @@
     },
     "gateErrors": {
       "maturity_gate_policy_uses_llm_check": "Questa policy usa LLM_CHECK, che viene valutato solo nelle esecuzioni di conformità, quindi un gate di maturità farebbe fallire ogni entità. Seleziona una policy senza LLM_CHECK."
+    },
+    "assetDefaults": {
+      "load": "Carica i livelli predefiniti degli asset",
+      "hint": "Aggiunge una scala predefinita per asset tabella e vista (Prerequisite, 1 star, 2 stars, 3 stars) con policy di gate di esempio",
+      "loadedTitle": "Livelli degli asset caricati",
+      "loaded_one": "{{count}} livello di asset creato",
+      "loaded_other": "{{count}} livelli di asset creati",
+      "alreadyLoaded": "Esistono già livelli di asset: non è stato modificato nulla",
+      "loadFailed": "Impossibile caricare i livelli predefiniti degli asset"
     }
   },
   "directory": {
@@ -1413,6 +1717,140 @@
       "saveError": "Salvataggio non riuscito",
       "clearTitleError": "Impossibile cancellare il titolo",
       "clearError": "Impossibile cancellare"
+    },
+    "system": {
+      "title": "Ontologie di sistema",
+      "description": "Ontologie fornite con Ontos. Disattivane una per escludere i suoi concetti dal browser dei concetti, dalla ricerca e dalla mappatura dei termini.",
+      "required": "Obbligatoria",
+      "requiredTooltip": "Ontos ha bisogno di questa ontologia (vi sono definiti i tipi di asset), quindi non può essere disattivata.",
+      "toggleLabel": "Attiva {{name}}"
+    }
+  },
+  "notificationRecipients": {
+    "groupTarget": "{{name}} (gruppo)",
+    "description": "Destinatari con nome per l'azione NOTIFY delle policy di conformità. Una policy lo indica come recipient:'Nome'. Solo i membri dei ruoli autorizzati possono usare un destinatario nelle proprie policy; gli amministratori possono sempre farlo.",
+    "add": "Aggiungi destinatario",
+    "edit": "Modifica destinatario",
+    "delete": "Elimina",
+    "deleteConfirm": "Eliminare il destinatario '{{name}}'? Le policy che lo indicano non riusciranno nelle loro azioni NOTIFY.",
+    "dialogDescription": "Utenti, gruppi e ruoli che ricevono la notifica, e i ruoli autorizzati a indicare questo destinatario nelle proprie policy.",
+    "empty": "Nessun destinatario per ora.",
+    "noAllowedRoles": "Solo amministratori",
+    "saved": "Destinatario salvato",
+    "deleted": "Destinatario eliminato",
+    "saveFailed": "Impossibile salvare il destinatario",
+    "columns": {
+      "name": "Nome",
+      "targets": "Notifica",
+      "allowedRoles": "Utilizzabile da",
+      "status": "Stato"
+    },
+    "status": {
+      "active": "Attivo",
+      "disabled": "Disattivato"
+    },
+    "fields": {
+      "name": "Nome",
+      "nameHint": "Usato nelle regole come recipient:'Nome'. Niente virgole o virgolette.",
+      "namePlaceholder": "es. Data Stewards",
+      "description": "Descrizione",
+      "principals": "Utenti e gruppi",
+      "principalsPlaceholder": "Aggiungi utenti o gruppi",
+      "roleTargets": "Ruoli dell'app da notificare",
+      "allowedRoles": "Ruoli autorizzati a usarlo",
+      "allowedRolesHint": "I membri di questi ruoli possono indicare questo destinatario nelle proprie policy di conformità. Gli amministratori possono sempre farlo.",
+      "active": "Attivo",
+      "activeHint": "Un destinatario disattivato fa fallire, indicando il motivo, le azioni NOTIFY che lo indicano."
+    },
+    "errors": {
+      "notification_recipient_name_taken": "Esiste già un destinatario con questo nome",
+      "notification_recipient_name_invalid": "Il nome non può essere vuoto né contenere virgole, virgolette o caratteri di controllo",
+      "notification_recipient_target_invalid": "'{{target}}' non può essere un destinatario: i destinatari sono e-mail, gruppi, ruoli o i proprietari dell'entità",
+      "notification_recipient_role_unknown": "Il ruolo dell'app '{{role}}' non esiste",
+      "notification_recipient_in_use": "'{{recipient}}' è indicato da policy di conformità ({{policyNames}}), quindi non può essere eliminato. Modifica prima queste policy.",
+      "notification_recipient_rename_failed": "La policy '{{policy}}' indica questo destinatario, ma non può essere aggiornata al nuovo nome. Correggi o modifica prima questa policy."
+    }
+  },
+  "complianceTemplates": {
+    "title": "Modelli di conformità",
+    "intro": "Definisci campi di governance tipizzati e raggruppati, associati a un tipo di entità. Per ogni tipo di entità può essere attivo un solo modello.",
+    "addTemplate": "Aggiungi modello",
+    "columns": {
+      "name": "Nome",
+      "entityType": "Tipo di entità",
+      "fields": "Campi",
+      "status": "Stato",
+      "actions": "Azioni"
+    },
+    "entityTypes": {
+      "data_product": "Data product"
+    },
+    "status": {
+      "active": "Attivo",
+      "inactive": "Inattivo"
+    },
+    "actions": {
+      "edit": "Modifica",
+      "activate": "Attiva",
+      "deactivate": "Disattiva"
+    },
+    "emptyState": "Nessun modello di conformità configurato. Fai clic su «Aggiungi modello» per crearne uno.",
+    "dialog": {
+      "editTitle": "Modifica modello di conformità",
+      "createTitle": "Aggiungi modello di conformità",
+      "editDescription": "Modifica campi, valori predefiniti, suggerimenti e flag obbligatori. Cambiare il tipo di un campo o rimuovere un campo o un valore di enumerazione è bloccato se i prodotti hanno già valori salvati.",
+      "createDescription": "Crea un modello e, se vuoi, aggiungi dei campi. Attivalo per renderlo disponibile sul tipo di entità associato.",
+      "name": "Nome",
+      "namePlaceholder": "es. Termini di utilizzo",
+      "description": "Descrizione",
+      "descriptionPlaceholder": "Cosa raccoglie questo modello…",
+      "entityType": "Tipo di entità",
+      "fields": "Campi",
+      "addField": "Aggiungi campo",
+      "noFields": "Nessun campo ancora. Fai clic su «Aggiungi campo» per definirne uno.",
+      "fieldLabelPlaceholder": "Etichetta campo",
+      "groupPlaceholder": "Gruppo (facoltativo)",
+      "optionsPlaceholder": "Opzioni (separate da virgole)",
+      "hintPlaceholder": "Testo di suggerimento (facoltativo)",
+      "defaultPlaceholder": "Predefinito (facoltativo)",
+      "referencePlaceholder": "ID di riferimento (automatico)",
+      "mandatory": "Obbligatorio",
+      "mandatoryWithDefault": "Questo campo è obbligatorio ma ha un valore predefinito: il valore predefinito soddisfa il requisito, quindi i responsabili possono pubblicare senza modificarlo.",
+      "cancel": "Annulla",
+      "saveChanges": "Salva modifiche",
+      "create": "Crea"
+    },
+    "valueTypes": {
+      "string": "Testo",
+      "numeric": "Numero",
+      "boolean": "Sì/No",
+      "date": "Data",
+      "enum": "Scelta singola",
+      "multi_enum": "Scelta multipla",
+      "range": "Intervallo (minimo–massimo)"
+    },
+    "deleteDialog": {
+      "title": "Eliminare il modello di conformità?",
+      "description": "Sei sicuro di voler eliminare «{{name}}»? I suoi campi verranno rimossi. Un modello i cui prodotti hanno già valori salvati non può essere eliminato. L’operazione non può essere annullata.",
+      "confirm": "Elimina",
+      "cancel": "Annulla"
+    },
+    "toast": {
+      "created": "Creato",
+      "createdDescription": "Modello «{{name}}» creato.",
+      "saved": "Salvato",
+      "savedDescription": "Modello «{{name}}» aggiornato.",
+      "activated": "Attivato",
+      "activatedDescription": "Il modello «{{name}}» è ora attivo.",
+      "deactivated": "Disattivato",
+      "deactivatedDescription": "Modello «{{name}}» disattivato.",
+      "deleted": "Eliminato",
+      "deletedDescription": "Modello «{{name}}» eliminato.",
+      "cannotDelete": "Impossibile eliminare",
+      "saveFailed": "Salvataggio non riuscito",
+      "cannotAdd": "Impossibile aggiungere «{{label}}»: {{error}}",
+      "cannotUpdate": "Impossibile aggiornare «{{label}}»: {{error}}",
+      "cannotRemove": "Impossibile rimuovere «{{label}}»: {{error}}"
     }
   }
 }

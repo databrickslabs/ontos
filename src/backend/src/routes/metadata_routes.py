@@ -1,5 +1,5 @@
-from io import BytesIO
-from typing import Annotated, List, Optional
+import hashlib
+from typing import Annotated, Any, Callable, List, Optional
 
 from src.common.api_errors import CodedValueError
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Body, Request, Query
@@ -20,8 +20,11 @@ from src.common.entity_metadata_access import (
 from src.models.users import UserInfo
 from src.common.logging import get_logger
 from src.common.file_security import sanitize_filename, sanitize_filename_for_header, is_safe_path_component
-from src.controller.metadata_manager import ENTITY_FEATURES, MetadataManager, SHARED_ENTITY_ID
+from src.controller.metadata_manager import (
+    ENTITY_FEATURES, MetadataManager, SHARED_ENTITY_ID, SharedScopeNotAllowedError,
+)
 from src.common.manager_dependencies import get_metadata_manager
+from src.routes.business_lineage_routes import contracts_feature_admin
 from src.models.metadata import (
     RichText, RichTextCreate, RichTextUpdate,
     Link, LinkCreate, LinkUpdate,
@@ -42,7 +45,17 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api", tags=["Metadata"])
 
-FEATURE_ID = "data-domains"  # Use domain feature for now; can widen later
+# The shared library's feature (/metadata/shared..., the Markdown import), also
+# the feature audit entries are logged under. Routes on one entity's metadata
+# check the feature of that entity's kind (entity_metadata_access).
+FEATURE_ID = "data-domains"
+
+
+def _storage_segment(entity_id: str) -> str:
+    """Volume path segment for an entity id. IRIs (concepts, collections) contain '/', so they're hashed."""
+    if is_safe_path_component(entity_id):
+        return entity_id
+    return "iri-" + hashlib.sha256(entity_id.encode("utf-8")).hexdigest()[:32]
 
 
 # --- Rich Text ---
@@ -267,8 +280,9 @@ async def upload_document(
     _: None = Depends(EntityMetadataPermission(FeatureAccessLevel.READ_WRITE)),
 ):
     try:
-        # Validate path components to prevent directory traversal
-        if not is_safe_path_component(entity_type) or not is_safe_path_component(entity_id):
+        # Validate path components to prevent directory traversal. The entity id
+        # isn't a path component as such: _storage_segment hashes ids that can't be.
+        if not is_safe_path_component(entity_type):
             raise HTTPException(status_code=400, detail="Invalid entity_type or entity_id")
 
         # Validate the request before touching the volume, so a rejected
@@ -284,7 +298,7 @@ async def upload_document(
             raise HTTPException(status_code=422, detail=e.errors(include_url=False, include_context=False))
         
         # Ensure volume/path
-        base_dir = f"uploads/{entity_type}/{entity_id}"
+        base_dir = f"uploads/{entity_type}/{_storage_segment(entity_id)}"
         volume_fs_base = manager.ensure_volume_path(ws, settings, base_dir)
 
         # Read file content
@@ -297,28 +311,26 @@ async def upload_document(
         content_type = file.content_type
         size_bytes = len(content) if content else 0
 
-        # Destination path (filename is now sanitized)
-        dest_path = f"{volume_fs_base}/{base_dir}/{filename}"
-
-        # Ensure directory exists in UC Volumes filesystem
-        try:
-            ws.files.create_directory(f"{volume_fs_base}/{base_dir}")
-        except Exception:
-            pass
-
-        # Upload file bytes to the UC Volume path (path, file-like object, overwrite)
-        ws.files.upload(dest_path, BytesIO(content))
-
-        result = manager.create_document_record(
-            db,
-            data=payload,
-            filename=filename,
-            content_type=content_type,
-            size_bytes=size_bytes,
-            storage_path=dest_path,
-            user_email=current_user.email if current_user else None,
+        # Upload file bytes to a directory of its own in the UC Volume (filename is now sanitized)
+        dest_path = manager.store_document_file(
+            ws, volume_fs_base=volume_fs_base, base_dir=base_dir, filename=filename, content=content,
         )
-        
+
+        try:
+            result = manager.create_document_record(
+                db,
+                data=payload,
+                filename=filename,
+                content_type=content_type,
+                size_bytes=size_bytes,
+                storage_path=dest_path,
+                user_email=current_user.email if current_user else None,
+            )
+        except Exception:
+            # Don't leave the file in the volume, unless its row was stored before the failure
+            manager.delete_unreferenced_upload(db, ws, dest_path)
+            raise
+
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else 'unknown',
@@ -484,6 +496,21 @@ async def upload_shared_document(
 ):
     """Upload a new shared document asset. Stored in shared folder."""
     try:
+        # Validate the request before touching the volume, so a rejected
+        # request never leaves an orphaned file behind.
+        try:
+            payload = DocumentCreate(
+                entity_type="data_domain",  # Shared assets use a generic type
+                entity_id=SHARED_ENTITY_ID,
+                title=title,
+                short_description=short_description,
+                is_shared=True,
+                level=level,
+                inheritable=inheritable,
+            )
+        except ValidationError as e:
+            raise HTTPException(status_code=422, detail=e.errors(include_url=False, include_context=False))
+
         # Use shared folder for shared documents
         base_dir = "uploads/__shared__"
         volume_fs_base = manager.ensure_volume_path(ws, settings, base_dir)
@@ -494,33 +521,24 @@ async def upload_shared_document(
         content_type = file.content_type
         size_bytes = len(content) if content else 0
 
-        dest_path = f"{volume_fs_base}/{base_dir}/{filename}"
+        dest_path = manager.store_document_file(
+            ws, volume_fs_base=volume_fs_base, base_dir=base_dir, filename=filename, content=content,
+        )
 
         try:
-            ws.files.create_directory(f"{volume_fs_base}/{base_dir}")
+            result = manager.create_shared_document_record(
+                db,
+                data=payload,
+                filename=filename,
+                content_type=content_type,
+                size_bytes=size_bytes,
+                storage_path=dest_path,
+                user_email=current_user.email if current_user else None,
+            )
         except Exception:
-            pass
-
-        ws.files.upload(dest_path, BytesIO(content))
-
-        payload = DocumentCreate(
-            entity_type="data_domain",  # Shared assets use a generic type
-            entity_id=SHARED_ENTITY_ID,
-            title=title,
-            short_description=short_description,
-            is_shared=True,
-            level=level,
-            inheritable=inheritable,
-        )
-        result = manager.create_document_record(
-            db,
-            data=payload,
-            filename=filename,
-            content_type=content_type,
-            size_bytes=size_bytes,
-            storage_path=dest_path,
-            user_email=current_user.email if current_user else None,
-        )
+            # Don't leave the file in the volume, unless its row was stored before the failure
+            manager.delete_unreferenced_upload(db, ws, dest_path)
+            raise
         
         audit_manager.log_action(
             db=db,
@@ -636,31 +654,86 @@ async def detach_shared_asset(
 # Merged Metadata Endpoint (with inheritance)
 # =========================================================================
 
+def build_inheritance_source_access(
+    request: Request, db, current_user, contracts_admin: bool,
+) -> Callable[[str, Any], bool]:
+    """Read check for inheritance sources, mirroring the source's own read route.
+
+    Contracts use the lineage contract gate (PRD #442: published, or elevated
+    for the version family; never another user's personal draft). Assets use
+    the ``GET /api/assets/{id}`` rule: ``assets`` READ_WRITE reads every asset,
+    others only assets linked to an accessible Data Product (issue #347).
+    The accessible asset set is resolved once per request. Fails closed.
+    """
+    from src.routes.assets_routes import _get_data_products_manager, _user_has_assets_feature
+    from src.routes.business_lineage_routes import build_lineage_access
+
+    contract_access = build_lineage_access(request, db, current_user, contracts_admin)
+    asset_ids: List[Optional[set]] = []  # [None] = unrestricted; resolved lazily
+
+    def accessible_asset_ids() -> Optional[set]:
+        if not asset_ids:
+            ids: Optional[set] = set()
+            if current_user is not None:
+                if _user_has_assets_feature(request, current_user, FeatureAccessLevel.READ_WRITE):
+                    ids = None
+                else:
+                    assets_mgr = getattr(request.app.state, "assets_manager", None)
+                    dpm = _get_data_products_manager(request)
+                    if assets_mgr is not None and dpm is not None:
+                        found = assets_mgr.resolve_accessible_asset_ids(
+                            db, data_products_manager=dpm, is_admin=False,
+                        )
+                        ids = None if found is None else {str(i) for i in found}
+            asset_ids.append(ids)
+        return asset_ids[0]
+
+    def can_read(kind: str, row: Any) -> bool:
+        if kind == "data_contract":
+            return bool(contract_access.can_read_contract(row))
+        if kind == "asset":
+            allowed = accessible_asset_ids()
+            return allowed is None or str(row.id) in allowed
+        return False
+
+    return can_read
+
+
 @router.get("/entities/{entity_type}/metadata/merged", response_model=MergedMetadataResponse)
 async def get_merged_metadata(
     entity_type: str,
     entity_id: Annotated[str, Query(min_length=1, description='Entity id (may be an IRI)')],
     request: Request,
     contract_ids: Optional[str] = Query(None, description="Comma-separated contract IDs for inheritance"),
-    max_level: int = Query(99, ge=0, le=999, description="Maximum inheritance level"),
+    max_level: Optional[int] = Query(None, ge=0, le=999, description="Maximum inheritance level (defaults to the product's max_level_inheritance, else 99)"),
     db: DBSessionDep = None,
     user_details=Depends(get_user_details_from_sdk),
+    current_user: CurrentUserDep = None,
+    contracts_admin: bool = Depends(contracts_feature_admin),
     manager: MetadataManager = Depends(get_metadata_manager),
     _: None = Depends(EntityMetadataPermission(
         FeatureAccessLevel.READ_ONLY, contract_ids_need_domains=True,
     )),
 ):
     """
-    Get merged metadata for an entity, including inherited metadata from contracts.
-    
-    For Data Products and Datasets, pass contract_ids to include inherited metadata.
-    Only metadata with level <= max_level and inheritable=True will be inherited.
+    Get merged metadata for an entity, including inherited metadata.
+
+    Inheritance sources are resolved server-side: a contract inherits from the
+    assets that implement it, a product from its output ports' contracts and
+    assets. ``contract_ids`` adds further contracts.
+    Only metadata with level <= max_level and inheritable=True will be inherited,
+    and only from sources the caller may read (retired sources never count).
     """
-    contract_id_list = [cid.strip() for cid in contract_ids.split(",")] if contract_ids else None
+    contract_id_list = [cid.strip() for cid in contract_ids.split(",") if cid.strip()] if contract_ids else None
+    if SHARED_ENTITY_ID in (contract_id_list or []):
+        # The library's rows are stored under this id: they aren't a contract's.
+        err = SharedScopeNotAllowedError("Shared library records are served by the shared metadata routes.")
+        raise HTTPException(status_code=400, detail=str(err)) from err
     return manager.get_merged_metadata(
         db, entity_type=entity_type, entity_id=entity_id,
         contract_ids=contract_id_list, max_level_inheritance=max_level,
         can_read_row=readable_row_filter(request, db, user_details),
+        can_read_source=build_inheritance_source_access(request, db, current_user, contracts_admin),
     )
 
 
@@ -688,7 +761,9 @@ async def _writable_target_kinds(
     auth_manager = getattr(request.app.state, 'authorization_manager', None)
     if auth_manager is None:
         return set()
-    permissions = await resolve_effective_permissions(user.email, user.groups, request)
+    permissions = await resolve_effective_permissions(
+        user.email, user.groups, request, user_username=user.username,
+    )
     return {
         kind for kind, feature in TARGET_FEATURES.items()
         if auth_manager.has_permission(permissions, feature, FeatureAccessLevel.READ_WRITE)
@@ -782,7 +857,9 @@ async def _may_read_feature(request: Request, user: UserInfo, feature: str) -> b
     auth_manager = getattr(request.app.state, 'authorization_manager', None)
     if auth_manager is None:
         return False
-    permissions = await resolve_effective_permissions(user.email, user.groups, request)
+    permissions = await resolve_effective_permissions(
+        user.email, user.groups, request, user_username=user.username,
+    )
     return auth_manager.has_permission(permissions, feature, FeatureAccessLevel.READ_ONLY)
 
 

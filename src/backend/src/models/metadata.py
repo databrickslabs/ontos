@@ -9,9 +9,31 @@ from pydantic import BaseModel, Field, HttpUrl
 # ============================================================================
 # Entity Types Pattern
 # ============================================================================
-# ``concept`` (id = the concept IRI) is what the concept page lists documents for;
-# imported Markdown files can name concepts in their front matter.
-ENTITY_TYPE_PATTERN = r"^(data_domain|data_product|data_contract|dataset|asset|concept)$"
+# Every entity kind that renders EntityMetadataPanel (see the EntityKind union in
+# frontend components/metadata/entity-metadata-panel.tsx). Kept as an explicit
+# allow-list because entity_type is also used in document upload paths.
+#
+# Each kind maps to the feature that authorizes its metadata: writing a note on a
+# data product needs write access to data products, not to domains.
+METADATA_ENTITY_FEATURES = {
+    "data_domain": "data-domains",
+    "data_product": "data-products",
+    "data_contract": "data-contracts",
+    "dataset": "assets",  # removed entity; Assets replaced Datasets, old rows stay readable
+    "asset": "assets",
+    "concept": "semantic-models",
+    "collection": "semantic-models",
+    "compliance_policy": "compliance",
+    # Access Policies pages: notes and links are visible to every access-policies reader, also on an
+    # Agreement (which is otherwise party-scoped) — keep confidential terms out of them.
+    "access_policy": "access-policies",
+    "access_audience": "access-policies",
+    "access_asset_collection": "access-policies",
+    "access_target": "access-policies",
+    "access_policy_release": "access-policies",
+}
+METADATA_ENTITY_TYPES = tuple(METADATA_ENTITY_FEATURES)
+ENTITY_TYPE_PATTERN = rf"^({'|'.join(METADATA_ENTITY_TYPES)})$"
 
 
 # ============================================================================
@@ -243,15 +265,16 @@ class SharedAssetListResponse(BaseModel):
 class MergedMetadataResponse(BaseModel):
     """Response containing merged metadata with inheritance applied.
     
-    For Data Products and Datasets, this includes:
+    This includes:
     - Direct metadata attached to the entity
-    - Inherited metadata from associated contracts (filtered by level and inheritable flag)
+    - Inherited metadata from its contracts and assets (filtered by level and inheritable flag)
     """
     rich_texts: List[RichText] = Field(default_factory=list)
     links: List[Link] = Field(default_factory=list)
     documents: List[Document] = Field(default_factory=list)
     # Source tracking
     sources: dict = Field(default_factory=dict, description="Mapping of asset IDs to their source entity")
+    source_names: dict = Field(default_factory=dict, description="Display names of inheritance sources, keyed like `sources` values (contract:<id>, asset:<id>)")
 
 from pydantic import BaseModel
 

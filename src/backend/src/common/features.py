@@ -9,6 +9,11 @@ class FeatureAccessLevel(str, Enum):
     FULL = "Full"           # Full access within the feature scope (potentially includes config)
     ADMIN = "Admin"         # Full access + administrative actions (e.g., delete glossary, manage feature settings)
 
+# Retired features (#1206): their stored role grants are dropped, deliberately not mapped. The
+# Entitlements mockups never granted anything; Access Policies push real grants, so inheriting
+# their Admin level would escalate. The v81 migration keeps its own frozen copy of these ids.
+RETIRED_FEATURE_IDS = frozenset({'entitlements', 'entitlements-sync'})
+
 # Define the order of access levels from lowest to highest
 ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, int] = {
     FeatureAccessLevel.NONE: 0,
@@ -100,6 +105,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_BUILD,  # lives under /concepts/mapping alongside Concepts
     },
+    'metadata-generation': {
+        'name': 'Metadata Generation',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_BUILD,
+    },
     'schema-importer': {
         # Cross-cutting: schema-importer has no top-level sidebar entry; it
         # is launched inline from Data Contracts / Data Products to populate
@@ -131,14 +141,9 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': ADMIN_ONLY_LEVELS,  # Likely admin only
         'group': GROUP_GOVERN,
     },
-    'entitlements': {
-        'name': 'Entitlements',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages personas/groups
-        'group': GROUP_GOVERN,
-    },
-    'entitlements-sync': {
-        'name': 'Entitlements Sync',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages sync jobs
+    'access-policies': {
+        'name': 'Access Policies',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ODRL policies, audiences, asset collections
         'group': GROUP_GOVERN,
     },
     'process-workflows': {
@@ -198,6 +203,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_SETTINGS,
     },
+    'settings-data-product-types': {
+        'name': 'Data Product Types',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_SETTINGS,
+    },
     'settings-certification-levels': {
         'name': 'Certification Levels',
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
@@ -210,6 +220,14 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     },
     'settings-lifecycle-stage-groups': {
         'name': 'Lifecycle Stage Groups',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_SETTINGS,
+    },
+    'settings-compliance-templates': {
+        # Admin management of compliance template DEFINITIONS (typed, grouped
+        # governance-field schemas). Distinct from per-entity value read/write
+        # which is gated by the cross-cutting `compliance-template-values`.
+        'name': 'Compliance Templates',
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_SETTINGS,
     },
@@ -387,6 +405,15 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'group': GROUP_BUILD,
         'cross_cutting': True,
     },
+    'compliance-template-values': {
+        # Per-entity compliance template values, filled via the button+modal on
+        # entity detail pages. Read-only users can view; READ_WRITE can fill.
+        # No sidebar entry — the modal is surfaced inline.
+        'name': 'Compliance Template Values',
+        'allowed_levels': IMPLICIT_FEATURE_LEVELS,
+        'group': GROUP_GOVERN,
+        'cross_cutting': True,
+    },
 
     # --- Backend-only permissions ---
     # These gate backend APIs that are not currently surfaced in the UI for
@@ -421,6 +448,44 @@ SETTINGS_SUBPAGE_FEATURE_IDS: List[str] = [
     for feature_id, config in APP_FEATURES.items()
     if feature_id.startswith('settings-')
 ]
+
+
+# Menu entries that have their own "show in navigation" flag although they are not features
+# (#1325). Key: the entry id a role stores in ``hidden_nav_features``; value: the feature
+# whose access level decides whether the entry can show at all (the entry's permission id in
+# frontend/src/config/features.ts). Hiding Marketplace therefore doesn't hide Products.
+NAV_ENTRY_FEATURES: Dict[str, str] = {
+    'marketplace': 'data-products',
+    'my-products': 'data-products',
+}
+
+# Every sidebar entry a role can hide: entry id -> the feature whose access level decides
+# whether the entry can show. Mirrors the sidebar entries of frontend/src/config/features.ts
+# in their order (Search and My Requests have no feature and no flag; ``semantic-models`` is
+# the Concepts entry).
+NAV_MENU_ENTRIES: Dict[str, str] = {
+    'marketplace': 'data-products',
+    'data-catalog': 'data-catalog',
+    'assets': 'assets',
+    'metadata-generation': 'metadata-generation',
+    'semantic-models': 'semantic-models',
+    'data-contracts': 'data-contracts',
+    'data-products': 'data-products',
+    'my-products': 'data-products',
+    'compliance': 'compliance',
+    'master-data': 'master-data',
+    'data-asset-reviews': 'data-asset-reviews',
+    'security-features': 'security-features',
+    'access-policies': 'access-policies',
+    'estate-manager': 'estate-manager',
+    'catalog-commander': 'catalog-commander',
+}
+
+
+def is_known_nav_id(entry_id: str) -> bool:
+    """Whether a role may list ``entry_id`` in ``hidden_nav_features``: a feature id or a
+    menu entry with its own flag."""
+    return entry_id in APP_FEATURES or entry_id in NAV_ENTRY_FEATURES
 
 
 def get_feature_config() -> Dict[str, Dict[str, str | List[FeatureAccessLevel]]]:

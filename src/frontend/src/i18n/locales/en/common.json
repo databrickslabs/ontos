@@ -214,7 +214,8 @@
     "permissionDenied": "Permission denied",
     "notFound": "Not found",
     "required": "This field is required",
-    "invalidDate": "Invalid Date"
+    "invalidDate": "Invalid Date",
+    "versionsLoadFailed": "Failed to load {{kind}} versions"
   },
   "tooltips": {
     "zoomIn": "Zoom In",
@@ -326,6 +327,7 @@
       "on_certify": "On Certify",
       "on_decertify": "On Decertify",
       "before_status_change": "Before Status Change",
+      "before_publish": "Before Publish",
       "on_publish": "On Publish",
       "on_unpublish": "On Unpublish",
       "on_job_success": "Job Success",
@@ -363,7 +365,8 @@
       "ontology_concept": "Concept",
       "ontology_collection": "Collection",
       "concept_changeset": "Concept Changeset",
-      "metric_view": "Metric View"
+      "metric_view": "Metric View",
+      "metadata_generation_run": "Generation Run"
     },
     "stepTypes": {
       "validation": "Validation",
@@ -388,6 +391,7 @@
       "generate_pdf": "Generate PDF",
       "deliver": "Deliver",
       "grant_permissions": "Grant Permissions",
+      "evaluate_asset_maturity": "Evaluate Asset Maturity",
       "on_behalf_of": "On Behalf Of"
     }
   },
@@ -402,7 +406,15 @@
     "rolePlaceholder": "Select a role...",
     "assignedSuccess": "Owner assigned successfully.",
     "errorAssigning": "Error assigning owner",
-    "ownerUserAria": "Owner user"
+    "ownerUserAria": "Owner user",
+    "errors": {
+      "business_role_inactive": "Business role '{{role}}' is deprecated. Pick an active role."
+    }
+  },
+  "assignOwnerRole": {
+    "noRoles": "No business roles are configured. Ask an admin to add one.",
+    "ownerBadge": "Owner",
+    "notOwnerHint": "Owners with this role don't receive owner approvals or owner notifications. Pick Data Owner or Owner for that."
   },
   "versionFamily": {
     "countBadge_one": "{{count}} version",
@@ -742,7 +754,12 @@
     "create": "Create \"{{value}}\"",
     "selectedCount_one": "{{count}} tag selected",
     "selectedCount_other": "{{count}} tags selected",
-    "selectedOfMax": "{{count}} of {{max}} tags selected"
+    "selectedOfMax": "{{count}} of {{max}} tags selected",
+    "valueLabel": "Value",
+    "valuePlaceholder": "Enter a value",
+    "noValue": "No value",
+    "valueLoading": "Loading the tag's values...",
+    "valueUnavailable": "Values unavailable: the tag definitions could not be loaded."
   },
   "userInfo": {
     "actingAs": "Acting as {{label}} (test mode)",
@@ -751,6 +768,11 @@
     "testPersona": "Test persona",
     "noToken": "No token",
     "noneRealIdentity": "None (real identity)",
+    "testBadge": "Test",
+    "nowViewingAs": "Now viewing Ontos as",
+    "stopActing": "Stop acting: back to your own identity",
+    "presenterSize": "Presenter size",
+    "cycleShortcut": "Alt + ] next persona, Alt + [ previous",
     "actual": " (Actual)",
     "unknownRole": "Unknown Role",
     "accessLevel": {
@@ -788,6 +810,20 @@
     "createdFailed": "Created: {{created}}, failed: {{failed}}.",
     "createdSkippedFailed": "Created: {{created}}, skipped: {{skipped}}, failed: {{failed}}."
   },
+  "importDelivery": {
+    "notDelivered": "Delivered: {{delivered}}, not delivered: {{failed}}.",
+    "reason": {
+      "delivery_git_unavailable": "Imported, but not delivered: the Git repository isn't available. Check Settings > Git.",
+      "delivery_git_write_failed": "Imported, but not delivered: the file couldn't be written to the Git repository.",
+      "delivery_entity_not_found": "Imported, but not delivered: the product was no longer there after the import.",
+      "delivery_failed": "Imported, but not delivered. The server logs have the details."
+    }
+  },
+  "importDeliveryOutbox": {
+    "pending": "Imported; its delivery is queued and runs shortly.",
+    "notDelivered": "Not delivered yet: {{count}}. Ontos retries them automatically.",
+    "openSettings": "Open Settings > Delivery Modes"
+  },
   "deprecation": {
     "reason": "Deprecation reason",
     "reasonPlaceholder": "Why is it deprecated? Consumers will see this.",
@@ -802,6 +838,7 @@
       "replacement_is_self": "An entity can't be its own replacement.",
       "replacement_not_found": "The replacement {{replacementId}} was not found.",
       "replacement_retired": "The replacement {{replacementId}} is retired.",
+      "replacement_not_active": "The replacement {{replacementId}} is not approved or active.",
       "replacement_deprecated": "The replacement {{replacementId}} is deprecated.",
       "replacement_deprecated_replaced": "The replacement {{replacementId}} is deprecated; it is replaced by {{replacedBy}}.",
       "replacement_leads_back": "The replacement {{replacementId}} leads back to this entity: {{chain}}."
@@ -814,12 +851,42 @@
       "imported_replacement_leads_back": "The replacement {{replacementId}} leads back to this entity ({{chain}}), so it was not linked.",
       "imported_status_mapped": "'{{status}}' isn't a lifecycle status, so it was imported as '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' is an older status name, so it was imported as '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' is no longer a status, so it was imported as '{{mappedTo}}'. Certification isn't imported: certify the entity in Ontos."
+      "imported_certified_as_active": "'{{status}}' is no longer a status, so it was imported as '{{mappedTo}}'. Certification isn't imported: certify the entity in Ontos.",
+      "imported_lifecycle_group_unknown": "The lifecycle “{{group}}” doesn't exist here, so it was imported into “{{mappedTo}}”."
     },
     "notice": {
       "deprecated": "Deprecated",
       "retired": "Retired",
       "noReason": "No reason recorded"
+    }
+  },
+  "importItem": {
+    "import_failed": {
+      "DataProduct": "Could not import this data product. The server logs have the details.",
+      "DataContract": "Could not import this contract. The server logs have the details."
+    },
+    "wrong_entity_kind": {
+      "DataContract": "Skipped: this is an ODCS Data Contract, not a Data Product. Import it from the Data Contracts page.",
+      "DataProduct": "Skipped: this is an ODPS Data Product, not a Data Contract. Import it from the Data Products page."
+    },
+    "not_recognized": {
+      "DataProduct": "Skipped: not a recognizable ODPS Data Product (expected kind: DataProduct or product ports).",
+      "DataContract": "Skipped: not a recognizable ODCS Data Contract (expected kind: DataContract or a contract schema)."
+    },
+    "file_empty": {
+      "DataProduct": "The file contains no data products.",
+      "DataContract": "The file contains no contracts."
+    },
+    "duplicate_id": "Skipped: already present (same id).",
+    "id_not_adoptable": "Skipped: the id in the file can't be used (the import options or an existing entity prevent it).",
+    "entity_not_mapping": "Not imported: the entry is not an object.",
+    "file_unparseable": "Could not parse the file. The server logs have the details.",
+    "file_not_utf8": "The file is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
+    "odcs_fields_not_exported": "Imported. Ontos keeps its {{fields}}, but they aren't part of ODCS {{apiVersion}}, so its export leaves them out. Upgrade the contract to {{latestVersion}} to export them.",
+    "status": {
+      "created": "Created",
+      "skipped": "Skipped",
+      "failed": "Failed"
     }
   }
 }

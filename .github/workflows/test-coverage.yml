@@ -52,7 +52,11 @@ jobs:
           DATABRICKS_VOLUME: test_volume
           APP_AUDIT_LOG_DIR: /tmp/audit_logs
         run: |
+          # -n auto: one xdist worker per core; pytest-cov combines the
+          # workers' data, so coverage.xml/htmlcov and the threshold below
+          # see the same totals as a serial run.
           hatch -e dev run pytest \
+            -n auto \
             --cov=backend/src \
             --cov-report=xml \
             --cov-report=term \
@@ -96,8 +100,11 @@ jobs:
           # quarantined modules in tests/unit/conftest.py are fixed.
           hatch -e dev run coverage report --fail-under=30
 
-  frontend-tests:
-    name: Frontend Tests
+  backend-pg-search-tests:
+    # The main backend suite runs on SQLite, where the Postgres search SQL can't
+    # execute and these tests skip. This job runs them against a real Postgres
+    # with the portable search extensions (pgvector image; pg_trgm is contrib).
+    name: Backend Postgres Search Tests
     runs-on:
       group: databrickslabs-protected-runner-group
       labels: linux-ubuntu-latest
@@ -105,6 +112,84 @@ jobs:
     permissions:
       contents: read
       id-token: write # JFrog OIDC
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ontos_test
+          POSTGRES_PASSWORD: ontos_test_pw
+          POSTGRES_DB: search_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      SEARCH_TEST_PG_URL: postgresql+psycopg2://ontos_test:ontos_test_pw@localhost:5432/search_test
+      DATABRICKS_HOST: https://test.databricks.com
+      DATABRICKS_WAREHOUSE_ID: test_warehouse_id
+      DATABRICKS_CATALOG: test_catalog
+      DATABRICKS_SCHEMA: test_schema
+      DATABRICKS_VOLUME: test_volume
+      APP_AUDIT_LOG_DIR: /tmp/audit_logs
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-python-jfrog
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        working-directory: ./src
+        run: |
+          python -m pip install --upgrade pip
+          pip install "virtualenv<21" hatch==1.16.3
+          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+
+      - name: Check Postgres is reachable
+        # The PG tests skip (not fail) when the database is unreachable, so prove
+        # connectivity first; otherwise this job could go green without running them.
+        working-directory: ./src
+        run: |
+          hatch -e dev run python -c "import os, sqlalchemy as sa; e = sa.create_engine(os.environ['SEARCH_TEST_PG_URL']); c = e.connect(); print(c.execute(sa.text('select version()')).scalar()); exts = sorted(r[0] for r in c.execute(sa.text(\"select name from pg_available_extensions where name in ('pg_trgm','vector')\"))); print(exts); assert exts == ['pg_trgm', 'vector'], exts"
+
+      - name: Run Postgres search tests
+        working-directory: ./src
+        run: |
+          hatch -e dev run pytest \
+            backend/src/tests/integration/test_search_repository_pg.py \
+            backend/src/tests/integration/test_search_settings_parity_pg.py \
+            backend/src/tests/integration/test_search_engine_pg.py \
+            backend/src/tests/integration/test_search_reconcile_pg.py \
+            backend/src/tests/integration/test_search_bm25_pg.py \
+            backend/src/tests/integration/test_search_reindex_job_pg.py \
+            backend/src/tests/integration/test_search_embeddings_pg.py \
+            --no-cov -rs -v
+
+  # Vitest runs in 3 shards (one job each, blob reporter + raw V8 coverage), then
+  # the "Frontend Tests" job below merges the blobs, applies the coverage
+  # thresholds from vitest.config.ts and uploads the reports. The shard jobs are
+  # NOT required checks; "Frontend Tests" keeps its name and fails when any shard
+  # fails, is cancelled or is skipped.
+  frontend-tests-shard:
+    name: Frontend Tests (shard ${{ matrix.shard }}/3)
+    runs-on:
+      group: databrickslabs-protected-runner-group
+      labels: linux-ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # JFrog OIDC
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
       - name: Checkout code
@@ -118,9 +203,75 @@ jobs:
         working-directory: ./src/frontend
         run: npm ci
 
-      - name: Run tests with coverage
+      # The coverage thresholds are global: a third of the suite can't meet them,
+      # so they're zeroed here and enforced on the merged report in the
+      # "Frontend Tests" job (the values live in vitest.config.ts).
+      - name: Run tests with coverage (shard ${{ matrix.shard }}/3)
         working-directory: ./src/frontend
-        run: npm run test:coverage
+        run: |
+          npx vitest run --coverage \
+            --coverage.thresholds.lines=0 \
+            --coverage.thresholds.functions=0 \
+            --coverage.thresholds.branches=0 \
+            --coverage.thresholds.statements=0 \
+            --shard=${{ matrix.shard }}/3 \
+            --reporter=default --reporter=blob \
+            --outputFile.blob=blob-reports/blob-${{ matrix.shard }}.json
+
+      - name: Upload blob report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: frontend-vitest-blob-${{ matrix.shard }}
+          path: ./src/frontend/blob-reports/
+          retention-days: 3
+          if-no-files-found: ignore
+
+  # The required check. Same name as before the sharding, so branch protection
+  # and the merge queue are untouched.
+  frontend-tests:
+    name: Frontend Tests
+    needs: frontend-tests-shard
+    if: always()
+    runs-on:
+      group: databrickslabs-protected-runner-group
+      labels: linux-ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # JFrog OIDC
+
+    steps:
+      - name: Check the shards
+        if: needs.frontend-tests-shard.result != 'success'
+        env:
+          SHARDS_RESULT: ${{ needs.frontend-tests-shard.result }}
+        run: |
+          echo "::error::Frontend test shards did not all succeed (${SHARDS_RESULT})"
+          exit 1
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-node-jfrog
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        working-directory: ./src/frontend
+        run: npm ci
+
+      - name: Download blob reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: frontend-vitest-blob-*
+          merge-multiple: true
+          path: ./src/frontend/blob-reports
+
+      # Fails when the merged coverage is under the thresholds in vitest.config.ts.
+      - name: Merge reports and check coverage
+        working-directory: ./src/frontend
+        run: npx vitest run --merge-reports=blob-reports --coverage
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -139,12 +290,7 @@ jobs:
         with:
           name: frontend-coverage-html
           path: ./src/frontend/coverage/
-
-      - name: Check coverage threshold
-        working-directory: ./src/frontend
-        run: |
-          # vitest already fails if thresholds not met (configured in vitest.config.ts)
-          echo "Coverage thresholds checked by vitest"
+          if-no-files-found: ignore
 
   playwright-cache:
     name: Playwright Browser Cache
@@ -414,7 +560,7 @@ jobs:
           cache: ''
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Regenerate lockfiles
         run: ./scripts/lock-requirements.sh

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 class WorkflowParameterDefinition(BaseModel):
     """Definition of a configurable parameter in a workflow YAML"""
     name: str = Field(..., description="Parameter name")
-    type: str = Field(..., description="Parameter type: string, integer, boolean, select, entity_patterns")
+    type: str = Field(..., description="Parameter type: string, integer, boolean, select, team (a team id), entity_patterns, tag_sync_configs")
     default: Optional[Any] = Field(None, description="Default value for the parameter")
     description: str = Field("", description="Human-readable description")
     required: bool = Field(False, description="Whether parameter is required")
@@ -88,17 +88,32 @@ class WorkflowConfiguration(BaseModel):
         }
 
 
+class WorkflowConfigurationSaved(WorkflowConfiguration):
+    """A saved workflow configuration, with the coded warnings of the save."""
+    warnings: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Coded warnings ({code, params, message}), e.g. the installed job could "
+                    "not be given new task arguments; the configuration is saved either way",
+    )
+
+
 class TagSyncConfig(BaseModel):
     """Configuration for a single tag sync entity type (used in tag_sync_configs parameter type)"""
-    entity_type: str = Field(..., description="Entity type: semantic_assignment, data_domain, data_contract, data_product")
+    entity_type: str = Field(
+        ...,
+        description=(
+            "Entity type: semantic_assignment, data_domain, data_contract, data_product, asset"
+        ),
+    )
     enabled: bool = Field(True, description="Whether syncing is enabled for this entity type")
     tag_key_format: str = Field(..., description="Format string for tag key with {VARIABLE} placeholders")
     tag_value_format: str = Field(..., description="Format string for tag value with {VARIABLE} placeholders")
     mapping: Optional[str] = Field(
         None,
         description=(
-            "Id of a named mapping, e.g. 'lifecycle_status'. A YAML default entry with an id"
-            " is added to saved configurations without an entry of that entity type and id."
+            "Id of a named mapping, e.g. 'lifecycle_status' or 'maturity'. A YAML default"
+            " entry with an id is added to saved configurations without an entry of that"
+            " entity type and id."
         ),
     )
 
@@ -142,6 +157,21 @@ class WorkflowConfigurationUpdate(BaseModel):
                 }
             }
         }
+
+
+class WorkflowConfigurationSave(BaseModel):
+    """Save request. ``version`` is the version the client read (GET); a stale one is
+    refused with 409 ``jobs_config_stale``. 0 means nothing is saved yet. It is optional
+    so API clients written before it existed keep working: when absent, the save is not
+    version-checked (last write wins). The Settings dialog always sends it."""
+    configuration: Dict[str, Any] = Field(..., description="Parameter name to value mapping")
+    version: Optional[int] = Field(
+        default=None, ge=0,
+        description=(
+            "Version read with GET (0 if never saved). A stale one gets 409 jobs_config_stale. "
+            "Optional: without it the save is not checked and the last write wins."
+        ),
+    )
 
 
 class WorkflowConfigurationResponse(BaseModel):

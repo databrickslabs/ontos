@@ -345,3 +345,125 @@ class TestSearchManager:
         )
         assert len(results) >= 1
 
+
+
+class TestUpsertItemsDisabledTypes:
+    """upsert_items must use the same disabled-type rule as build_index/upsert_item."""
+
+    @staticmethod
+    def _manager_with_asset_disabled(uses_postgres: bool):
+        from src.models.search_config import AssetTypeConfig, SearchConfig
+
+        config = SearchConfig()
+        config.asset_types["asset"] = AssetTypeConfig(enabled=False)
+        loader = Mock()
+        loader.load.return_value = config
+        manager = SearchManager(searchable_managers=[], config_loader=loader)
+        manager._backend = MagicMock()
+        manager._uses_postgres = Mock(return_value=uses_postgres)
+        return manager
+
+    @staticmethod
+    def _asset_item():
+        return SearchIndexItem(
+            id="asset::1",
+            type="asset",
+            feature_id="assets",
+            title="Edited Asset",
+            description="",
+            link="/assets/1",
+        )
+
+    def test_postgres_keeps_disabled_type_item_indexed(self):
+        """On Postgres a disabled-type item is stored (filtered at query time), not deleted."""
+        manager = self._manager_with_asset_disabled(uses_postgres=True)
+        item = self._asset_item()
+
+        manager.upsert_items([item])
+
+        manager._backend.upsert.assert_called_once_with([item])
+        manager._backend.remove.assert_not_called()
+
+    def test_memory_removes_disabled_type_item(self):
+        """The in-memory backend still drops disabled-type items."""
+        manager = self._manager_with_asset_disabled(uses_postgres=False)
+
+        manager.upsert_items([self._asset_item()])
+
+        manager._backend.remove.assert_called_once_with("asset::1")
+        manager._backend.upsert.assert_not_called()
+class TestSearchTypesFilter:
+    """The REST ``types`` filter is applied to the candidates before the candidate limit."""
+
+    @staticmethod
+    def _items(n_other=250):
+        items = [
+            SearchIndexItem(
+                id=f"term::{i}", type="glossary-term", feature_id="glossary",
+                title="customer customer", description="customer", link=f"/t/{i}", tags=[],
+            )
+            for i in range(n_other)
+        ]
+        items.append(SearchIndexItem(
+            id="product::p1", type="data-product", feature_id="data-products",
+            title="Shoppers 360", description="about customer", link="/p/1", tags=[],
+        ))
+        return items
+
+    def test_in_memory_backend_filters_before_limit(self):
+        from src.controller.search_backend import InMemoryBackend
+        from src.models.search_config import SearchConfig
+
+        class _M:
+            index = self._items()
+            config = SearchConfig()
+
+        backend = InMemoryBackend(_M())
+        assert "product::p1" not in [i.id for i in backend.search_items("customer", limit=200)]
+        typed = backend.search_items("customer", limit=200, types=["data-product"])
+        assert [i.id for i in typed] == ["product::p1"]
+
+    def test_postgres_path_passes_types_and_keeps_permission_filter(self):
+        from src.controller.search_backend import PostgresBackend
+
+        seen = {}
+        items = self._items(3)
+
+        class _FakePg(PostgresBackend):
+            def __init__(self):
+                pass
+
+            def search_items(self, query, *, limit=200, types=None, allowed_features=None,
+                             allowed_ids_by_type=None):
+                seen.update(limit=limit, types=types)
+                return [i for i in items if types is None or i.type in types]
+
+            def indexed_types(self):
+                return ["data-product", "glossary-term"]
+
+        manager = SearchManager(searchable_managers=[])
+        manager._backend = _FakePg()
+        auth = Mock()
+        auth.has_permission.side_effect = (
+            lambda perms, feature_id, level: feature_id == "data-products"
+        )
+        user = UserInfo(username="t", email="t@example.com", user="T", ip="127.0.0.1", groups=["g"])
+
+        results = manager.search(
+            "customer", auth, user, effective_permissions={}, types=["data-product"],
+        )
+        assert seen["types"] == ["data-product"] and seen["limit"] == 200
+        assert [r.id for r in results] == ["product::p1"]
+
+        # A feature the user cannot read is dropped even when its type was asked for
+        auth.has_permission.side_effect = lambda perms, feature_id, level: False
+        assert manager.search(
+            "customer", auth, user, effective_permissions={}, types=["data-product"],
+        ) == []
+
+    def test_known_types_include_config_and_indexed(self):
+        manager = SearchManager(searchable_managers=[])
+        manager.index = self._items(1)
+        known = manager.known_types()
+        assert "data-product" in known and "glossary-term" in known
+        assert "nonsense" not in known

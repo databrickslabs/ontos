@@ -1,5 +1,7 @@
 {
   "blocked": "{{fromStatus}} から {{toStatus}} へのステータス変更はワークフローによってブロックされました: {{reasons}}",
+  "createBlocked": "ワークフローによって作成がブロックされました: {{reasons}}",
+  "updateBlocked": "ワークフローによって更新がブロックされました: {{reasons}}",
   "reasons": {
     "waitingForApproval": "承認待ち ({{step}})",
     "entityLoadFailed": "ルールを評価するために {{entityType}} {{entityId}} を読み込めませんでした",
@@ -18,6 +20,15 @@
   "invalidStatus": "{{status}} はライフサイクルのステータスではありません。次のいずれかを使用してください: {{allowed}}。",
   "gateError": "{{fromStatus}} から {{toStatus}} へのステータス変更は拒否されました: ワークフローゲート {{workflows}} を評価できませんでした。管理者にワークフローの確認を依頼してください。",
   "gateErrorUnnamed": "{{fromStatus}} から {{toStatus}} へのステータス変更は拒否されました: ワークフローゲートを評価できませんでした。管理者にワークフローの確認を依頼してください。",
+  "publishBlocked": "ワークフローにより公開がブロックされました: {{reasons}}",
+  "publishGateError": "公開は拒否されました: ワークフローゲート {{workflows}} を評価できませんでした。管理者にワークフローの確認を依頼してください。",
+  "publishGateErrorUnnamed": "公開は拒否されました: ワークフローゲートを評価できませんでした。管理者にワークフローの確認を依頼してください。",
+  "updateGate": {
+    "error": "更新は拒否されました: ワークフローゲート {{workflows}} を評価できませんでした。管理者にワークフローの確認を依頼してください。",
+    "errorUnnamed": "更新は拒否されました: ワークフローゲートを評価できませんでした。管理者にワークフローの確認を依頼してください。",
+    "tagWriteFailed": "更新は拒否されました: ワークフローゲートによるタグの変更を保存できませんでした。管理者にサーバーログの確認を依頼してください。",
+    "tagListWriteFailed": "更新は拒否されました: ワークフローゲートが確認したタグを保存できませんでした。管理者にサーバーログの確認を依頼してください。"
+  },
   "certifiedDeprecationRequiresApproval": "{{name}}は認定済みのため、承認されたステータス変更リクエストを通じてのみ非推奨にできます。代わりにステータス変更をリクエストしてください。",
   "requestInstead": "ステータス変更をリクエスト",
   "certifiedGuard": {

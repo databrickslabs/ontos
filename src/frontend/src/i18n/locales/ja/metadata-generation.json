@@ -1,0 +1,164 @@
+{
+  "title": "メタデータ生成",
+  "subtitle": "dbxmetagen で Unity Catalog のテーブルと列の説明を生成し、レビューして適用します。",
+  "actions": {
+    "newRun": "新規実行",
+    "cancelRun": "実行をキャンセル",
+    "deleteRun": "実行を削除"
+  },
+  "list": {
+    "empty": "生成実行はまだありません。説明を生成するには実行を開始してください。",
+    "selectionMore": "{{first}} ほか {{count}} 件",
+    "columns": {
+      "selection": "選択",
+      "status": "ステータス",
+      "suggestions": "提案",
+      "startedBy": "開始者",
+      "created": "作成日時"
+    },
+    "jobNotInstalled": "メタデータ生成のバックグラウンドジョブが有効になっていません。管理者に [設定] > [ジョブ] で有効にするよう依頼してください。"
+  },
+  "newRun": {
+    "title": "新しい生成実行",
+    "description": "カタログ、スキーマ、テーブル、またはビューを選択してください。カタログまたはスキーマには、そのすべてのテーブルが含まれます。",
+    "selectObjects": "説明を生成するオブジェクト",
+    "catalogLoadFailed": "カタログを読み込めませんでした",
+    "removeSelection": "{{fqn}} を削除",
+    "commentStyle": "説明のスタイル",
+    "model": "サービングエンドポイント",
+    "modelPlaceholder": "デフォルトのエンドポイント",
+    "regenerateExisting": "既存の説明を再生成する",
+    "regenerateExistingHint": "デフォルトでは、説明のないオブジェクトにのみ提案が作成されます。",
+    "autoSubmit": "完了したらレビューに提出",
+    "autoSubmitHint": "実行が終わり次第、生成された説明をアセットレビューに提出します。",
+    "selectionRequired": "少なくとも 1 つのオブジェクトを選択してください。",
+    "startFailed": "生成実行を開始できませんでした",
+    "start": "実行を開始"
+  },
+  "selectionType": {
+    "catalog": "カタログ",
+    "schema": "スキーマ",
+    "table": "テーブル"
+  },
+  "commentStyle": {
+    "concise": "簡潔",
+    "standard": "標準",
+    "detailed": "詳細"
+  },
+  "runStatus": {
+    "pending": "保留中",
+    "running": "実行中",
+    "ingesting": "結果を読み込み中",
+    "completed": "完了",
+    "failed": "失敗",
+    "cancelled": "キャンセル済み"
+  },
+  "suggestionStatus": {
+    "pending": "保留中",
+    "accepted": "承認済み",
+    "rejected": "却下",
+    "applied": "適用済み",
+    "conflict": "競合",
+    "not_applicable": "対象外",
+    "superseded": "置き換え済み"
+  },
+  "objectType": {
+    "table": "テーブルの説明",
+    "view": "ビューの説明",
+    "column": "列の説明"
+  },
+  "detail": {
+    "runTitle": "実行 {{id}}",
+    "startedBy": "開始者: {{user}}",
+    "selection": "選択",
+    "options": "オプション",
+    "regenerateExisting": "既存の説明を再生成",
+    "suggestionsTitle": "説明の提案",
+    "statusFilter": "ステータスで絞り込み",
+    "allStatuses": "すべてのステータス",
+    "noSuggestions": "提案はありません。",
+    "suggestionsLoadFailed": "提案を読み込めませんでした",
+    "current": "現在",
+    "proposed": "提案",
+    "noDescription": "説明なし"
+  },
+  "confirm": {
+    "cancel": "この生成実行をキャンセルしますか？",
+    "delete": "この生成実行とその提案を削除しますか？"
+  },
+  "toast": {
+    "cancelFailed": "実行をキャンセルできませんでした",
+    "deleteFailed": "実行を削除できませんでした",
+    "deleted": "生成実行を削除しました"
+  },
+  "review": {
+    "header": "生成された説明",
+    "progress": "{{total}} 件中 {{current}} 件目",
+    "loadFailed": "提案を読み込めませんでした",
+    "invalidFqn": "メタデータ生成の提案ではありません: {{fqn}}",
+    "emptyText": "説明を空にすることはできません",
+    "edited": "編集済み",
+    "generated": "生成内容",
+    "comment": "コメント",
+    "commentPlaceholder": "任意 (例: 確認が必要な点)",
+    "sentBack": "差し戻し",
+    "sentBackHint": "確認のため差し戻されました。再生成するか、もう一度レビューに提出できます。",
+    "closedHint": "この提案はこれ以上変更できません。",
+    "accept": "承認",
+    "reject": "却下",
+    "clarify": "確認が必要",
+    "acceptNext": "承認して次へ",
+    "toast": {
+      "accept": "説明を承認しました",
+      "reject": "説明を却下しました",
+      "clarify": "確認のため差し戻しました",
+      "failed": "判断を保存できませんでした",
+      "submitted": "{{count}} 件の提案をレビューに提出しました",
+      "submittedTo": "レビュー担当者: {{reviewer}}"
+    },
+    "reviewer": "レビュー担当者",
+    "reviewerPlaceholder": "ユーザーを検索",
+    "reviewerHint": "空欄の場合は、ドメインオーナー、いなければデータスチュワード、いなければ管理者が割り当てられます(あなた自身は割り当てられません)。",
+    "notes": "レビュー担当者へのメモ",
+    "notesPlaceholder": "任意",
+    "submitTitle": "レビューに提出",
+    "submitDescription": "保留中の提案 {{count}} 件を 1 つのアセットレビューにまとめます。レビュー担当者が各説明を承認、編集、または却下します。",
+    "submit": "提出",
+    "submitFailed": "レビューに提出できませんでした",
+    "noReviewerFound": "この実行をレビューできる、あなた以外のドメインオーナー、データスチュワード、管理者が見つかりませんでした。レビュー担当者を選択してください。",
+    "submitButton": "{{count}} 件をレビューに提出",
+    "reviews": "レビュー:",
+    "openReview": "レビュー {{number}}",
+    "inReview": "レビュー中",
+    "editedByReviewer": "レビュー担当者が編集"
+  },
+  "errors": {
+    "metadata_generation_active_run_limit": "すでに実行中の生成ランがあります。終了するまで待つか、キャンセルしてください。",
+    "metadata_generation_invalid_selection": "「{{fqn}}」はカタログ、スキーマ、テーブルの名前として有効ではありません。",
+    "metadata_generation_llm_disabled": "LLM 機能がオフになっているため、説明を生成できません。管理者にオンにするよう依頼してください。",
+    "metadata_generation_jobs_unavailable": "バックグラウンドジョブを利用できません。アプリにワークスペース接続がありません。",
+    "metadata_generation_job_not_enabled": "メタデータ生成のバックグラウンドジョブが有効になっていません。管理者に [設定] > [ジョブ] で有効にするよう依頼してください。",
+    "metadata_generation_overlapping_run": "別の生成ランが {{fqn}} 内のオブジェクトの一部をすでに説明しています。終了するまで待つか、別のオブジェクトを選択してください。",
+    "metadata_generation_overlapping_own_run": "{{fqn}} を対象とするあなたの生成ランが、これらのオブジェクトの一部をすでに説明しています。終了するまで待つか、キャンセルしてください。",
+    "metadata_generation_object_not_accessible": "Unity Catalog で {{fqn}} を読み取れないか、存在しません。",
+    "metadata_generation_no_readable_tables": "選択内容に、Unity Catalog で読み取れるテーブルがありません。",
+    "metadata_generation_run_finished": "このランはすでに終了しています。",
+    "metadata_generation_run_ingesting": "ジョブが終了し結果を読み込んでいるため、このランはもうキャンセルできません。",
+    "metadata_generation_run_active": "削除する前にランをキャンセルしてください。",
+    "metadata_generation_run_in_review": "このランには未完了のレビュー中の提案があるため、削除できません。",
+    "metadata_generation_too_many_tables": "選択内容が {{limit}} 個を超えるテーブルを含んでいます。スキーマやテーブルを減らしてください。",
+    "metadata_generation_selection_too_large": "選択内容のテーブルが多すぎて 1 回のランでは処理できません。スキーマやテーブルを減らしてください。"
+  },
+  "runErrors": {
+    "job_launch_failed": "バックグラウンドジョブを開始できませんでした。",
+    "job_never_started": "バックグラウンドジョブは開始されませんでした。",
+    "job_status_unavailable": "バックグラウンドジョブの状態を取得できません。",
+    "job_ended": "バックグラウンドジョブは {{state}} で終了しました。",
+    "results_unreadable": "生成された説明を読み取れませんでした。"
+  },
+  "progress": {
+    "generating": "説明を生成しています",
+    "loading": "生成された説明を読み込んでいます",
+    "retrying_load": "生成された説明の読み込みを再試行しています"
+  }
+}

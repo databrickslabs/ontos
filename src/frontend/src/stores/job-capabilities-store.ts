@@ -8,7 +8,7 @@ import { create } from 'zustand';
  * /api/jobs/capabilities instead. It returns booleans only, for an allowlist of
  * workflow IDs.
  */
-export type FeatureGatingWorkflowId = 'dqx_profile_datasets' | 'mdm_match_detect';
+export type FeatureGatingWorkflowId = 'dqx_profile_datasets' | 'mdm_match_detect' | 'metagen_generate';
 
 interface JobCapabilitiesState {
   installed: Partial<Record<FeatureGatingWorkflowId, boolean>>;

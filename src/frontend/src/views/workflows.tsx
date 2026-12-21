@@ -275,6 +275,14 @@ export default function Workflows() {
         return { updated: null, conflicts: [], refusal };
       }
     }
+    if (response.status === 403) {
+      // Activating a workflow that runs the asset maturity evaluation needs Settings write
+      const body = await response.json().catch(() => null);
+      if (body?.detail?.code === 'workflow_step_requires_settings_write') {
+        const refusal = t('workflows:assetMaturityStep.permissionRequired');
+        return { updated: null, conflicts: [], refusal };
+      }
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return { updated: await response.json() as ProcessWorkflow, conflicts: [], refusal: null };
   };
@@ -529,10 +537,15 @@ export default function Workflows() {
   };
 
   // A refused force approve / reject: with require_all only the approvers decide
-  const forceDecisionErrorText = (errorCode: string | null | undefined, fallbackKey: string) =>
-    errorCode === 'approval_not_an_approver'
-      ? t('workflows:view.messages.forceDecisionRequireAll')
-      : t(fallbackKey);
+  const forceDecisionErrorText = (errorCode: string | null | undefined, fallbackKey: string) => {
+    if (errorCode === 'approval_not_an_approver') {
+      return t('workflows:view.messages.forceDecisionRequireAll');
+    }
+    if (errorCode === 'access_request_resume_refused') {
+      return t('workflows:view.messages.forceDecisionAccessRequest');
+    }
+    return t(fallbackKey);
+  };
 
   const handleRetryExecution = async (execution: WorkflowExecution) => {
     if (!canEdit) {
@@ -546,7 +559,7 @@ export default function Workflows() {
     
     setIsActionInProgress(true);
     try {
-      const response = await apiPost<{ message: string }>(`/api/workflows/executions/${execution.id}/retry`, {});
+      const response = await apiPost<{ message: string }>(`/api/workflows/executions/${execution.id}/retry?wait=false`, {});
       if (response.data) {
         toast({
           title: t('common:toast.success'),
@@ -608,7 +621,7 @@ export default function Workflows() {
     setIsActionInProgress(true);
     try {
       const response = await apiPost<{ message: string }>(
-        `/api/workflows/executions/${execution.id}/resume`,
+        `/api/workflows/executions/${execution.id}/resume?wait=false`,
         { approved: true, message: t('workflows:view.messages.forceApprovedByAdmin') }
       );
       if (response.error) {
@@ -650,7 +663,7 @@ export default function Workflows() {
     setIsActionInProgress(true);
     try {
       const response = await apiPost<{ message: string }>(
-        `/api/workflows/executions/${execution.id}/resume`,
+        `/api/workflows/executions/${execution.id}/resume?wait=false`,
         { approved: false, message: t('workflows:view.messages.forceRejectedByAdmin') }
       );
       if (response.error) {
@@ -878,7 +891,7 @@ export default function Workflows() {
 
     try {
       const results = await Promise.allSettled(
-        retriable.map(e => apiPost<{ message: string }>(`/api/workflows/executions/${e.id}/retry`, {}))
+        retriable.map(e => apiPost<{ message: string }>(`/api/workflows/executions/${e.id}/retry?wait=false`, {}))
       );
       const successes = results.filter(r => r.status === 'fulfilled').length;
       const failures = results.filter(r => r.status === 'rejected').length;

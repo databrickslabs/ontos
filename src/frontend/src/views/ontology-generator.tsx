@@ -36,6 +36,7 @@ import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { useKnowledgeGraphStore } from '@/stores/knowledge-graph-store';
 import type { Connection } from '@/types/connections';
 import SchemaBrowser from '@/components/schema-importer/schema-browser';
+import { errorText } from '@/lib/error-text';
 
 // -- Types --
 
@@ -101,7 +102,7 @@ const STATUS_CONFIG: Record<string, { icon: typeof Loader2; variant: 'default' |
 };
 
 export default function OntologyGeneratorView() {
-  const { t } = useTranslation(['semantic-models', 'common']);
+  const { t } = useTranslation(['semantic-models', 'concepts', 'common']);
   const { get: apiGet, post, delete: apiDelete } = useApi();
   const { toast } = useToast();
   const setStaticSegments = useBreadcrumbStore((s) => s.setStaticSegments);
@@ -147,10 +148,10 @@ export default function OntologyGeneratorView() {
     // Generator is reached from Define, so anchor the trail there:
     // Concepts > Define > Ontology Generator.
     setStaticSegments([
-      { label: 'Concepts', path: '/concepts/browser' },
-      { label: 'Define', path: '/concepts/define' },
+      { label: t('concepts:title'), path: '/concepts/browser' },
+      { label: t('concepts:sections.define'), path: '/concepts/define' },
     ]);
-    setDynamicTitle('Ontology Generator');
+    setDynamicTitle(t('semantic-models:ontologyGenerator.title'));
     return () => {
       setStaticSegments([]);
       setDynamicTitle(null);
@@ -334,7 +335,7 @@ export default function OntologyGeneratorView() {
         toast({ title: t('semantic-models:ontologyGenerator.toasts.startedTitle'), description: t('semantic-models:ontologyGenerator.toasts.startedDescription') });
       }
     } catch (err) {
-      toast({ title: t('common:toast.error'), description: String(err), variant: 'destructive' });
+      toast({ title: t('common:toast.error'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsStarting(false);
     }
@@ -345,13 +346,18 @@ export default function OntologyGeneratorView() {
   const handleCancel = async () => {
     if (!activeRunId) return;
     try {
-      await apiDelete(`/api/ontology/runs/${activeRunId}`);
+      // useApi returns a failed request's error instead of throwing it
+      const resp = await apiDelete(`/api/ontology/runs/${activeRunId}`);
+      if (resp.error) {
+        toast({ title: t('semantic-models:ontologyGenerator.toasts.cancelFailed'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       stopPolling();
       setActiveRunId(null);
       setProgressMessage(null);
       fetchRuns();
     } catch (err) {
-      toast({ title: t('semantic-models:ontologyGenerator.toasts.cancelFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('semantic-models:ontologyGenerator.toasts.cancelFailed'), description: errorText(err), variant: 'destructive' });
     }
   };
 
@@ -360,6 +366,10 @@ export default function OntologyGeneratorView() {
   const loadRunResult = async (runId: string) => {
     try {
       const resp = await apiGet<RunDetail>(`/api/ontology/runs/${runId}`);
+      if (resp.error) {
+        toast({ title: t('common:toast.error'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       if (resp.data?.result) {
         setResult(resp.data.result);
         setSelectedRunId(runId);
@@ -369,14 +379,18 @@ export default function OntologyGeneratorView() {
         toast({ title: t('semantic-models:ontologyGenerator.toasts.noResultTitle'), description: t('semantic-models:ontologyGenerator.toasts.noResultDescription'), variant: 'destructive' });
       }
     } catch (err) {
-      toast({ title: t('common:toast.error'), description: String(err), variant: 'destructive' });
+      toast({ title: t('common:toast.error'), description: errorText(err), variant: 'destructive' });
     }
   };
 
   const deleteRun = async (runId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await apiDelete(`/api/ontology/runs/${runId}`);
+      const resp = await apiDelete(`/api/ontology/runs/${runId}`);
+      if (resp.error) {
+        toast({ title: t('semantic-models:ontologyGenerator.toasts.deleteFailed'), description: resp.error, variant: 'destructive' });
+        return;
+      }
       if (selectedRunId === runId) {
         setResult(null);
         setSelectedRunId(null);
@@ -385,7 +399,7 @@ export default function OntologyGeneratorView() {
       }
       fetchRuns();
     } catch (err) {
-      toast({ title: t('semantic-models:ontologyGenerator.toasts.deleteFailed'), description: String(err), variant: 'destructive' });
+      toast({ title: t('semantic-models:ontologyGenerator.toasts.deleteFailed'), description: errorText(err), variant: 'destructive' });
     }
   };
 
@@ -449,7 +463,7 @@ export default function OntologyGeneratorView() {
         toast({ title: t('semantic-models:ontologyGenerator.toasts.saveFailed'), description: response.data?.error || t('semantic-models:ontologyGenerator.toasts.unknownError'), variant: 'destructive' });
       }
     } catch (err) {
-      toast({ title: t('common:toast.error'), description: String(err), variant: 'destructive' });
+      toast({ title: t('common:toast.error'), description: errorText(err), variant: 'destructive' });
     } finally {
       setIsSaving(false);
     }

@@ -28,7 +28,9 @@ const projectContext = vi.hoisted(() => ({
 vi.mock('@/stores/project-store', () => ({
   useProjectContext: () => projectContext,
 }));
-vi.mock('@/components/ui/tag-selector', () => ({
+// Keep the real selection helpers (toTagSelections, toTagPayload).
+vi.mock('@/components/ui/tag-selector', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/ui/tag-selector')>()),
   default: ({ onChange }: { onChange: (tags: unknown[]) => void }) => (
     <button type="button" onClick={() => onChange([])}>remove all tags</button>
   ),

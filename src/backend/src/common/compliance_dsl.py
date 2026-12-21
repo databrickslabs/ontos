@@ -15,6 +15,8 @@ Supported Operators:
 
 Functions:
     HAS_TAG, TAG, LENGTH, UPPER, LOWER,
+    COLUMNS_WITHOUT_TAG_COUNT('<key>'), TAGGED_COLUMN_COUNT('<key>') (the columns
+    of a Unity Catalog table without / with the governed tag ``key``),
     LLM_CHECK(<text>, '<criterion>') (the serving endpoint's verdict on the text;
     see compliance_llm_check)
 
@@ -23,7 +25,7 @@ Actions:
     FAIL <message>
     ASSIGN_TAG <key>: <value>
     REMOVE_TAG <key>
-    NOTIFY <recipients>
+    NOTIFY <recipients>          e.g. NOTIFY 'self, entity_owner' or NOTIFY recipient:'Data Stewards'
 
 Example:
     MATCH (obj:Object)
@@ -74,10 +76,13 @@ class TokenType(Enum):
     # Functions
     HAS_TAG = "HAS_TAG"
     TAG = "TAG"
+    HAS_CONCEPT = "HAS_CONCEPT"
     LENGTH = "LENGTH"
     UPPER = "UPPER"
     LOWER = "LOWER"
     LLM_CHECK = "LLM_CHECK"
+    COLUMNS_WITHOUT_TAG_COUNT = "COLUMNS_WITHOUT_TAG_COUNT"
+    TAGGED_COLUMN_COUNT = "TAGGED_COLUMN_COUNT"
 
     # Actions
     PASS = "PASS"
@@ -123,7 +128,8 @@ class Lexer:
         'MATCH', 'WHERE', 'ASSERT', 'ON_PASS', 'ON_FAIL',
         'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
         'MATCHES', 'IN', 'CONTAINS', 'AND', 'OR', 'NOT',
-        'HAS_TAG', 'TAG', 'LENGTH', 'UPPER', 'LOWER', 'LLM_CHECK',
+        'HAS_TAG', 'TAG', 'HAS_CONCEPT', 'LENGTH', 'UPPER', 'LOWER', 'LLM_CHECK',
+        'COLUMNS_WITHOUT_TAG_COUNT', 'TAGGED_COLUMN_COUNT',
         'PASS', 'FAIL', 'ASSIGN_TAG', 'REMOVE_TAG', 'NOTIFY',
         'TRUE', 'FALSE'
     }
@@ -430,8 +436,10 @@ class Parser:
             return self.parse_case_expression()
 
         # Function call
-        if token.type in (TokenType.HAS_TAG, TokenType.TAG, TokenType.LENGTH,
-                          TokenType.UPPER, TokenType.LOWER, TokenType.LLM_CHECK):
+        if token.type in (TokenType.HAS_TAG, TokenType.TAG, TokenType.HAS_CONCEPT,
+                          TokenType.LENGTH, TokenType.UPPER, TokenType.LOWER,
+                          TokenType.LLM_CHECK, TokenType.COLUMNS_WITHOUT_TAG_COUNT,
+                          TokenType.TAGGED_COLUMN_COUNT):
             return self.parse_function_call()
 
         # Property access or identifier
@@ -632,6 +640,15 @@ class Evaluator:
             tags = self.obj.get('tags', {})
             return tags.get(key)
 
+        if node.name == 'HAS_CONCEPT':
+            # The entity's semantic links (``concepts``): matched by IRI or by label
+            if len(node.args) != 1:
+                raise self.error("HAS_CONCEPT expects 1 argument")
+            key = self.evaluate(node.args[0])
+            if key is None:
+                return False
+            return any(key in (c.get('iri'), c.get('label')) for c in self.obj.get('concepts') or [])
+
         if node.name == 'LENGTH':
             if len(node.args) != 1:
                 raise self.error("LENGTH expects 1 argument")
@@ -653,7 +670,33 @@ class Evaluator:
         if node.name == 'LLM_CHECK':
             return self.evaluate_llm_check(node)
 
+        if node.name in ('COLUMNS_WITHOUT_TAG_COUNT', 'TAGGED_COLUMN_COUNT'):
+            return self.evaluate_column_tag_count(node)
+
         raise self.error(f"Unknown function: {node.name}")
+
+    def evaluate_column_tag_count(self, node: FunctionCall) -> int:
+        """How many columns of the table have (TAGGED_COLUMN_COUNT) or lack
+        (COLUMNS_WITHOUT_TAG_COUNT) the governed tag ``key``.
+
+        Reads ``column_tags`` (``{column: {tag: value}}``). Where it wasn't read
+        (not a UC table, or an asset's maturity gate), the call is an evaluation
+        error, so the rule fails under any operator (``!=``, ``NOT``) instead of
+        passing on tags nobody read.
+        """
+        if len(node.args) != 1:
+            raise self.error(f"{node.name} expects 1 argument: a tag key")
+        key = self.evaluate(node.args[0])
+        if not isinstance(key, str):
+            raise self.error(f"{node.name} expects a tag key as a string")
+        column_tags = self.obj.get('column_tags')
+        if not isinstance(column_tags, dict):
+            raise self.error(
+                f"{node.name} needs the column tags of a Unity Catalog table, "
+                f"which weren't read for this object"
+            )
+        tagged = sum(1 for tags in column_tags.values() if key in (tags or {}))
+        return tagged if node.name == 'TAGGED_COLUMN_COUNT' else len(column_tags) - tagged
 
     def evaluate_llm_check(self, node: FunctionCall) -> bool:
         """LLM_CHECK(<text>, '<criterion>'): the model's verdict on the text.
@@ -920,6 +963,34 @@ def _tag_key(parser: Parser) -> str:
     return parser.expect(TokenType.IDENTIFIER).value
 
 
+RECIPIENT_REFERENCE = 'recipient'
+
+
+def _notify_recipients(parser: Parser) -> str:
+    """A NOTIFY action's recipients: a string, or ``recipient:name`` / ``recipient:'name'``.
+
+    A reference is returned as ``recipient:<name>``, the same text as the quoted form.
+    """
+    current = parser.current()
+    if current.type == TokenType.IDENTIFIER and current.value.lower() == RECIPIENT_REFERENCE:
+        parser.advance()
+        parser.expect(TokenType.COLON)
+        if parser.current().type == TokenType.STRING:
+            name = parser.advance().value
+        else:
+            name = parser.expect(TokenType.IDENTIFIER).value
+            if parser.current().type == TokenType.DOT:
+                # recipient:team.a would name 'team' and drop the rest
+                raise parser.error(
+                    "Quote a recipient name that isn't one word of letters, digits and "
+                    "underscores: recipient:'name'"
+                )
+        if not name.strip():
+            raise parser.error("Recipient name must not be empty")
+        return f'recipient:{name.strip()}'
+    return parser.expect(TokenType.STRING).value
+
+
 def parse_actions(parser: Parser) -> List[Dict[str, Any]]:
     """Parse action list from current parser position."""
     actions = []
@@ -956,8 +1027,8 @@ def parse_actions(parser: Parser) -> List[Dict[str, Any]]:
             actions.append({'type': 'REMOVE_TAG', 'key': key})
 
         elif action_type == TokenType.NOTIFY:
-            # NOTIFY recipients
-            recipients = parser.expect(TokenType.STRING).value
+            # NOTIFY 'recipients', or NOTIFY recipient:'name' for a Notification Recipient
+            recipients = _notify_recipients(parser)
             actions.append({'type': 'NOTIFY', 'recipients': recipients})
 
     return actions

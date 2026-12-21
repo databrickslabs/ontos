@@ -11,6 +11,7 @@ node_modules.bak
 
 # local artifacts
 coverage/
+blob-reports/
 coverage.xml
 **/coverage.xml
 .coverage
@@ -35,9 +36,11 @@ __pycache__
 
 # Backend cache directory
 src/backend/src/data/cache/
+src/backend/src/data/cache_building/
 
 .databricks
 .env
+.env.aside
 .venv/
 venv/
 ENV/

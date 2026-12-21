@@ -15,7 +15,8 @@
     "criticalIssues": "重大な問題",
     "requireAttention": "対応が必要",
     "lastUpdated": "最終更新",
-    "today": "今日"
+    "today": "今日",
+    "basedOn": "{{scored}} 件の有効なポリシーのスコアに基づく。{{notYetRun}} 件は未実行のため対象外。"
   },
   "form": {
     "name": "名前",
@@ -28,7 +29,11 @@
     "rulePlaceholder": "コンプライアンスDSL形式でルールを入力",
     "failureMessage": "失敗メッセージ",
     "failureMessagePlaceholder": "例: 名前はスネークケース（小文字とアンダースコア）を使用する必要があります",
-    "failureMessageHint": "このポリシーが失敗した場合にユーザーに表示される分かりやすいメッセージ。問題点と修正方法を説明します。"
+    "failureMessageHint": "このポリシーが失敗した場合にユーザーに表示される分かりやすいメッセージ。問題点と修正方法を説明します。",
+    "notifyRecipients": "通知先",
+    "insertNotifyRecipient": "通知先への NOTIFY を挿入",
+    "notifyRecipientsHint": "カーソル位置に NOTIFY recipient:'名前' を挿入します。ロールで許可された通知先を使用できます。",
+    "noNotifyRecipients": "ロールで利用できる通知先はありません。管理者が設定画面で定義します。"
   },
   "categories": {
     "security": "セキュリティ",
@@ -198,6 +203,10 @@
       "query_failed": "クエリが失敗しました",
       "timed_out": "制限時間に達した時点でクエリがまだ実行中でした",
       "budget_exceeded": "この実行は SQL ウェアハウスでのクエリ数の上限に達しました",
+      "table_no_access": "テーブルにアクセスできません",
+      "table_not_found": "テーブルが見つかりません",
+      "table_read_failed": "テーブルを読み取れませんでした",
+      "table_read_limit": "この実行はテーブル読み取り数の上限に達しました",
       "transient": "SQL ウェアハウスが一時的に利用できず、再試行しても回復しませんでした",
       "not_found": "システムテーブルが見つかりません (システムスキーマは有効ですか?)",
       "not_loaded": "このオブジェクト種別のタグはまだ読み込まれません"
@@ -206,10 +215,13 @@
   "runScoreCoverage": {
     "noScore": "スコアなし",
     "coverage": "{{total}} 件中 {{evaluated}} 件のオブジェクトを評価しました。残りはスコアに含まれません。",
-    "hiddenResults": "{{count}} 件の結果は読み取り権限のない Unity Catalog オブジェクトのものなので、表示されません。"
+    "hiddenResults": "{{count}} 件の結果は読み取り権限のないオブジェクトのものなので、表示されません。"
   },
   "saveErrors": {
     "rule_trailing_input": "ルールに無効な入力があります（{{line}} 行 {{column}} 列、'{{text}}' から）。それ以降は無視されるため、ルールは記述より少ない内容しか検査しません。削除するか、構文を修正してください。",
+    "notify_target_not_allowed": "このポリシーは '{{target}}' に通知できません。管理者は誰にでも通知できます。その他のユーザーは、自分、エンティティの所有者、ロールで許可された通知先に通知できます。",
+    "notify_recipient_not_allowed": "あなたのロールは通知先 '{{recipient}}' を使用できません",
+    "notify_recipient_not_found": "通知先 '{{recipient}}' は存在しません",
     "llm_check_criterion_not_literal": "LLM_CHECK にはテキストと、文字列リテラルで書いた基準を指定します。例: LLM_CHECK(t.comment, 'states the grain of the table')。"
   },
   "runWarnings": {
@@ -237,8 +249,13 @@
       "tag_entity_without_id": "エンティティに ID がありません",
       "notification_manager_unavailable": "この実行では通知を利用できません",
       "notify_no_recipients": "{{recipients}} に該当する受信者がいません",
-      "notify_unknown_recipient": "{{recipient}} は既知の受信者ではありません。メールアドレス、group:<名前>、アプリロール、または受信者キーワードを使用してください",
-      "action_failed": "アクションに失敗しました"
+      "action_failed": "アクションに失敗しました",
+      "notify_recipient_disabled": "通知先 '{{recipient}}' は無効です",
+      "notify_recipient_not_allowed": "ポリシーの作成者は通知先 '{{recipient}}' を使用できません",
+      "notify_recipient_not_found": "通知先 '{{recipient}}' は存在しません",
+      "notify_target_not_allowed": "ポリシーの作成者は '{{target}}' に通知できません",
+      "notify_audience_unavailable": "NOTIFY をスキップしました: この実行ではポリシーの作成者の権限を読み取れませんでした",
+      "notify_unknown_recipient": "{{recipient}} は既知の受信者ではありません。メールアドレス、group:<名前>、アプリロール、または受信者キーワードを使用してください"
     }
   },
   "llmCheck": {
@@ -260,10 +277,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK はコンプライアンス実行の ASSERT でのみ評価されます。",
       "llm_check_disabled": "LLM 機能がオフになっているため、LLM_CHECK は失敗します。",
-      "llm_check_no_endpoint": "サービングエンドポイントが設定されていないため、LLM_CHECK は失敗します。",
+      "llm_check_no_endpoint": "モデルサービスもサービングエンドポイントも設定されていないため、LLM_CHECKは失敗します。",
       "llm_check_budget_exceeded": "未チェック: 実行がモデル呼び出しの上限に達しました。",
       "llm_check_text_too_long": "未チェック: テキストが長すぎます。",
-      "llm_check_call_failed": "サービングエンドポイントを呼び出せませんでした。",
+      "llm_check_call_failed": "モデルを呼び出せませんでした。",
       "llm_check_refused": "モデルがテキストの判定を拒否しました。",
       "llm_check_empty_reply": "モデルから回答がありませんでした。",
       "llm_check_truncated": "モデルの回答が完了しませんでした。",
@@ -273,7 +290,7 @@
       "rule_evaluation_failed": "このエンティティでルールを評価できませんでした。",
       "llm_check_text_rejected": "未チェック: 安全性チェックがテキストを検出しました (モデルへの指示など)。",
       "llm_check_daily_quota_exceeded": "未チェック: 本日のモデル呼び出しを使い切りました。",
-      "llm_check_external_endpoint": "未チェック: LLM_BASE_URL がこの Databricks ワークスペースの外を指しています。LLM_CHECK はエンティティのテキストをワークスペースのサービングエンドポイントにのみ送信します。"
+      "llm_check_external_endpoint": "未チェック: LLM_BASE_URLがこのDatabricksワークスペースの外を指しています。LLM_CHECKはエンティティのテキストをワークスペースのモデルサービスまたはサービングエンドポイントにのみ送信します。"
     },
     "errors": {
       "sample_entity_not_found": "ルールに一致するエンティティが見つかりませんでした。名前を確認するか、空欄にして最初の一致を使用してください。",
@@ -289,5 +306,32 @@
     "usage": "LLM_CHECK: モデル呼び出し {{calls}} 回、キャッシュからの判定 {{cached}} 件。",
     "notEvaluated": "未評価",
     "notEvaluatedCount": "未評価: {{count}} 件 (LLM_CHECK を実行できませんでした。不合格にもスコアにも含まれません)。"
+  },
+  "kinds": {
+    "label": "ポリシーの種類",
+    "general": "一般",
+    "maturity": "成熟度",
+    "all": "すべて",
+    "help": "種類の説明",
+    "helpGeneral": "一般: データ品質、セキュリティ、ガバナンスのポリシー。実行によって採点され、全体のコンプライアンススコアを構成します。",
+    "helpMaturity": "成熟度: 成熟度レベルのゲート。エンティティごとに確認され、コンプライアンススコアには加算されません。",
+    "notScored": "採点なし",
+    "notScoredHint": "成熟度チェックは、コンプライアンススコアではなく成熟度レベルに反映されます。",
+    "kindLabel": "種類",
+    "maturityManaged": "成熟度チェックは成熟度レベルで管理されます。",
+    "maturityLevelsLink": "成熟度レベルを開く"
+  },
+  "objectTypes": {
+    "data_product": "データプロダクト",
+    "data_contract": "データコントラクト",
+    "domain": "ドメイン",
+    "review": "アセットレビュー",
+    "catalog": "カタログ",
+    "schema": "スキーマ",
+    "function": "関数",
+    "volume": "ボリューム",
+    "unknown": "その他",
+    "table": "テーブル",
+    "view": "ビュー"
   }
 }

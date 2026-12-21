@@ -379,6 +379,12 @@
       "addServer": "Add Server",
       "noServers": "No server configurations defined."
     },
+    "context": {
+      "edit": "Edit Context",
+      "none": "No context defined.",
+      "noAnswer": "No answer recorded.",
+      "notExported": "Kept with the contract, but its ODCS {{apiVersion}} export leaves it out. Upgrade the contract to {{version}} to export it."
+    },
     "accessControl": {
       "classification": "Classification",
       "containsPii": "Contains PII"
@@ -396,7 +402,8 @@
     },
     "panels": {
       "importedContacts": "Imported Contacts",
-      "relatedEntities": "Related Entities"
+      "relatedEntities": "Related Entities",
+      "ratings": "Ratings & Reviews"
     },
     "common": {
       "yes": "Yes",
@@ -547,6 +554,9 @@
     "ownerTeamIdHint": "Optional: Inherited from product if available",
     "creating": "Creating..."
   },
+  "apiVersionErrors": {
+    "unsupported": "apiVersion {{apiVersion}} is not an ODCS version. Use one of the ODCS versions, for example v3.1.0."
+  },
   "basicForm": {
     "editTitle": "Edit Contract Metadata",
     "createTitle": "Create New Data Contract",
@@ -570,315 +580,6 @@
     "discardDescription": "You have unsaved changes that will be lost if you close this dialog. Are you sure you want to discard them?",
     "continueEditing": "Continue Editing",
     "discardChanges": "Discard Changes"
-  },
-  "wizard": {
-    "title": "Data Contract Wizard",
-    "titleWithName": "Data Contract Wizard: {{name}}",
-    "description": "Build a contract incrementally according to ODCS v3.1.0",
-    "progress": {
-      "step": "Step {{step}} of {{total}}",
-      "percentComplete": "{{percent}}% Complete"
-    },
-    "steps": {
-      "fundamentals": {
-        "tab": "Fundamentals",
-        "title": "Contract Fundamentals",
-        "descriptionSection": "Contract Description"
-      },
-      "schema": {
-        "tab": "Schema",
-        "title": "Data Schema Definition",
-        "subtitle": "Define your data structure",
-        "subtitleHint": "Add schema objects that represent tables, views, or data assets",
-        "emptyTitle": "No schema objects defined yet",
-        "emptyHint": "Start by adding a schema object or inferring from an existing asset",
-        "objectLabel": "Schema Object {{index}}",
-        "noColumns": "No columns defined"
-      },
-      "quality": {
-        "tab": "Quality",
-        "title": "Data Quality & Validation",
-        "frameworkTitle": "ODCS Quality Framework",
-        "frameworkHint": "Define quality rules using ODCS v3.1.0 dimensions and types",
-        "emptyTitle": "No quality rules defined yet",
-        "emptyHint": "Start by adding quality rules to ensure data integrity",
-        "ruleLabel": "Quality Rule {{index}}"
-      },
-      "team": {
-        "tab": "Team & Roles",
-        "title": "Team & Access Control",
-        "teamMembers": "Team Members",
-        "dataStewards": "Data Stewards",
-        "ownerBadge": "Owner",
-        "dataConsumers": "Data Consumers",
-        "consumersPlaceholder": "consumer-team@company.com",
-        "consumersHint": "Stakeholders who will consume this data.",
-        "subjectMatterExperts": "Subject Matter Experts",
-        "smePlaceholder": "expert@company.com",
-        "smeHint": "Domain experts for business context and validation.",
-        "accessControl": "Access Control & Permissions",
-        "readAccess": "Read Access",
-        "readGroupsPlaceholder": "data-consumers-group",
-        "readGroupsAria": "Read access groups",
-        "writeAccess": "Write Access",
-        "writeGroupsPlaceholder": "data-engineers-group",
-        "writeGroupsAria": "Write access groups",
-        "adminAccess": "Admin Access",
-        "securityClassifications": "Security Classifications",
-        "containsPii": "Contains PII (Personally Identifiable Information)",
-        "requiresEncryption": "Requires encryption at rest",
-        "regulatoryCompliance": "Subject to regulatory compliance (GDPR, HIPAA, etc.)",
-        "supportChannels": "Support & Communication Channels"
-      },
-      "sla": {
-        "tab": "SLA & Infrastructure",
-        "title": "Service Level Agreement & Infrastructure",
-        "slaSection": "Service Level Agreement",
-        "availabilityRequirements": "Availability Requirements",
-        "performanceRequirements": "Performance Requirements",
-        "supportResponseTimes": "Support Response Times",
-        "serverConfig": "ODCS Server Configuration",
-        "emptyServersTitle": "No servers configured yet",
-        "emptyServersHint": "Add server configurations to define data sources",
-        "serverLabel": "Server {{index}}",
-        "infrastructureManagement": "Infrastructure Management",
-        "backupRecovery": "Backup & Recovery",
-        "costPricing": "Cost & Pricing"
-      }
-    },
-    "actions": {
-      "inferFromAsset": "Infer from Asset",
-      "addSchemaObject": "Add Schema Object",
-      "removeObject": "Remove Object",
-      "addColumn": "Add Column",
-      "addQualityRule": "Add Quality Rule",
-      "removeRule": "Remove Rule",
-      "add": "+ Add",
-      "addServer": "Add Server",
-      "saveDraft": "Save Draft",
-      "saveContract": "Save Contract"
-    },
-    "validation": {
-      "title": "Validation Error",
-      "nameRequired": "Contract name is required",
-      "versionRequired": "Version is required",
-      "statusRequired": "Status is required",
-      "nameRequiredDraft": "Contract name is required to save a draft",
-      "versionRequiredDraft": "Version is required to save a draft",
-      "statusRequiredDraft": "Status is required to save a draft"
-    },
-    "toast": {
-      "domainError": {
-        "title": "Domain Error",
-        "description": "The selected domain is no longer available. Please select a different domain."
-      },
-      "domainsUpdated": {
-        "title": "Domains Updated",
-        "description": "Available domains have been refreshed. Please select a domain again."
-      },
-      "schemaInferred": {
-        "title": "Schema inferred successfully",
-        "description_one": "Added {{count}} schema with {{columnCount}} columns",
-        "description_other": "Added {{count}} schemas with {{columnCount}} columns"
-      },
-      "submissionError": {
-        "title": "Submission Error",
-        "description": "Failed to save contract. Please try again."
-      },
-      "saveError": {
-        "title": "Save Error",
-        "description": "Failed to save draft. Please try again."
-      }
-    },
-    "fields": {
-      "contractName": "Contract Name *",
-      "contractNamePlaceholder": "e.g., Customer Data Contract",
-      "version": "Version *",
-      "versionPlaceholder": "e.g., v1.0",
-      "status": "Status *",
-      "contractOwner": "Contract Owner",
-      "contractOwnerPlaceholder": "e.g., data-team@company.com",
-      "domains": "Domains",
-      "domainsPlaceholder": "Select data domains",
-      "tenant": "Tenant",
-      "tenantPlaceholder": "e.g., production, staging",
-      "dataProduct": "Data Product",
-      "dataProductPlaceholder": "Associated data product name",
-      "usage": "Usage",
-      "usagePlaceholder": "Describe how this data should be used...",
-      "purpose": "Purpose",
-      "purposePlaceholder": "Describe the business purpose and goals...",
-      "limitations": "Limitations",
-      "limitationsPlaceholder": "Describe any limitations or constraints...",
-      "businessConceptsHint": "Link business concepts to this data contract for better discoverability and context",
-      "logicalName": "Logical Name *",
-      "logicalNamePlaceholder": "e.g., customers, orders",
-      "physicalName": "Physical Name (Optional)",
-      "physicalNamePlaceholder": "e.g., catalog.schema.table_name",
-      "businessNameOdcs": "Business Name (ODCS)",
-      "businessNamePlaceholder": "Business-friendly name",
-      "physicalTypeOdcs": "Physical Type (ODCS)",
-      "selectPhysicalType": "Select physical type",
-      "schemaDescriptionOdcs": "Schema Description (ODCS)",
-      "schemaDescriptionPlaceholder": "Describe this schema object...",
-      "dataGranularityOdcs": "Data Granularity Description (ODCS)",
-      "dataGranularityPlaceholder": "e.g., One row per customer per day",
-      "columnsCount": "Columns ({{count}})",
-      "columnName": "Column Name *",
-      "columnNamePlaceholder": "column_name",
-      "physicalTypeShort": "Physical Type",
-      "columnPhysicalTypePlaceholder": "e.g., VARCHAR(255), BIGINT",
-      "logicalType": "Logical Type *",
-      "columnDescription": "Description",
-      "columnDescriptionPlaceholder": "Column description...",
-      "required": "Required",
-      "unique": "Unique",
-      "primaryKey": "Primary Key",
-      "advanced": "Advanced",
-      "classification": "Classification",
-      "classificationPlaceholder": "confidential, pii, internal",
-      "partition": "Partition",
-      "partitionKey": "Partition Key",
-      "examples": "Examples (comma-separated)",
-      "examplesPlaceholder": "123, 456, 789",
-      "encryptedNameOdcs": "Encrypted Name (ODCS)",
-      "encryptedNamePlaceholder": "Encrypted field name",
-      "criticalDataElement": "Critical Data Element",
-      "isCriticalDataElement": "Is Critical Data Element",
-      "transformLogicOdcs": "Transform Logic (ODCS)",
-      "transformLogicPlaceholder": "Transformation SQL or logic",
-      "transformSourceObjectsOdcs": "Transform Source Objects (ODCS)",
-      "transformSourceObjectsPlaceholder": "Source table/column references",
-      "ruleName": "Rule Name *",
-      "ruleNamePlaceholder": "e.g., Email Format Validation",
-      "qualityDimension": "Quality Dimension *",
-      "selectDimension": "Select dimension",
-      "ruleType": "Rule Type *",
-      "severity": "Severity *",
-      "businessImpact": "Business Impact *",
-      "selectImpact": "Select impact",
-      "description": "Description",
-      "ruleDescriptionPlaceholder": "Describe the quality rule...",
-      "libraryRule": "Library Rule *",
-      "libraryRulePlaceholder": "e.g., not_null, unique, range_check",
-      "libraryRuleHint": "Library-defined rule name or identifier",
-      "sqlQuery": "SQL Query *",
-      "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE condition...",
-      "sqlQueryHint": "SQL query should return a numeric result for validation",
-      "engine": "Engine *",
-      "enginePlaceholder": "e.g., great_expectations, deequ, pydantic",
-      "engineHint": "Custom quality engine or framework name",
-      "implementation": "Implementation",
-      "implementationPlaceholder": "Implementation details (JSON config, code, etc.)",
-      "implementationHint": "Engine-specific implementation configuration or code",
-      "validationCriteria": "Validation Criteria (Optional)",
-      "mustBe": "Must Be",
-      "mustBePlaceholder": "Expected value",
-      "mustNotBe": "Must Not Be",
-      "mustNotBePlaceholder": "Forbidden value",
-      "mustBeGt": "Must Be Greater Than",
-      "mustBeGtPlaceholder": "Minimum value",
-      "mustBeLt": "Must Be Less Than",
-      "mustBeLtPlaceholder": "Maximum value",
-      "rangeMin": "Range Min",
-      "rangeMinPlaceholder": "Range minimum",
-      "rangeMax": "Range Max",
-      "rangeMaxPlaceholder": "Range maximum",
-      "dataClassification": "Data Classification",
-      "selectClassification": "Select classification",
-      "primarySupportEmail": "Primary Support Email",
-      "primarySupportEmailPlaceholder": "data-support@company.com",
-      "slackChannel": "Slack Channel",
-      "slackChannelPlaceholder": "#data-contracts-support",
-      "documentationUrl": "Documentation URL",
-      "documentationUrlPlaceholder": "https://company.com/data-docs",
-      "uptimeTarget": "Uptime Target",
-      "maxDowntime": "Maximum Downtime per Month",
-      "queryResponseTime": "Query Response Time (P95)",
-      "dataFreshness": "Data Freshness",
-      "criticalIssues": "Critical Issues",
-      "standardIssues": "Standard Issues",
-      "serverIdentifier": "Server Identifier *",
-      "serverIdentifierPlaceholder": "e.g., production-db, analytics-warehouse",
-      "serverType": "Server Type *",
-      "selectServerType": "Select server type",
-      "environment": "Environment *",
-      "selectEnvironment": "Select environment",
-      "serverDescriptionPlaceholder": "Describe this server...",
-      "host": "Host",
-      "hostPlaceholder": "server.example.com",
-      "database": "Database",
-      "databasePlaceholder": "database_name",
-      "apiLocation": "API Location",
-      "apiLocationPlaceholder": "https://api.example.com/v1",
-      "s3Location": "S3 Location",
-      "s3LocationPlaceholder": "s3://bucket-name/path/*.json",
-      "backupFrequency": "Backup Frequency",
-      "selectFrequency": "Select frequency",
-      "retentionPeriod": "Retention Period",
-      "pricingModel": "Pricing Model",
-      "selectPricingModel": "Select pricing model",
-      "costCenter": "Cost Center / Budget Code",
-      "costCenterPlaceholder": "DEPT-DATA-001"
-    },
-    "constraints": {
-      "string": "String Constraints",
-      "minLength": "Min Length",
-      "maxLength": "Max Length",
-      "pattern": "Pattern (Regex)",
-      "number": "Number Constraints",
-      "minimum": "Minimum",
-      "maximum": "Maximum",
-      "multipleOf": "Multiple Of",
-      "precision": "Precision",
-      "integer": "Integer Constraints",
-      "date": "Date Constraints",
-      "format": "Format",
-      "dateFormats": {
-        "dateYmd": "YYYY-MM-DD",
-        "iso8601": "ISO 8601",
-        "timeHms": "HH:MM:SS",
-        "unixTimestamp": "Unix timestamp"
-      },
-      "timezone": "Timezone",
-      "timezonePlaceholder": "UTC, America/New_York",
-      "customFormat": "Custom Format",
-      "customFormatPlaceholder": "%Y-%m-%d %H:%M:%S",
-      "array": "Array Constraints",
-      "itemType": "Item Type",
-      "selectItemType": "Select item type",
-      "minItems": "Min Items",
-      "maxItems": "Max Items"
-    },
-    "classifications": {
-      "public": "Public",
-      "internal": "Internal",
-      "confidential": "Confidential",
-      "restricted": "Restricted"
-    },
-    "units": {
-      "percentAvailability": "% availability",
-      "minutes": "minutes",
-      "ms": "ms",
-      "seconds": "seconds",
-      "hours": "hours",
-      "days": "days",
-      "months": "months",
-      "years": "years"
-    },
-    "frequencies": {
-      "realtime": "Real-time",
-      "hourly": "Hourly",
-      "daily": "Daily",
-      "weekly": "Weekly"
-    },
-    "pricingModels": {
-      "free": "Free",
-      "perQuery": "Per Query",
-      "perUser": "Per User",
-      "perGb": "Per GB",
-      "monthly": "Monthly Subscription"
-    }
   },
   "schema": {
     "addTitle": "Add New Schema",
@@ -1024,7 +725,8 @@
     },
     "toast": {
       "validationError": "Validation Error",
-      "columnNameRequired": "Column name is required"
+      "columnNameRequired": "Column name is required",
+      "vectorDimensionsRequired": "A vector column needs its dimensions: a whole number above 0"
     },
     "empty": "No columns added yet. Add at least one column above.",
     "emptyReadOnly": "No columns defined."
@@ -1208,20 +910,21 @@
     "responseMessageLabel": "Response Message (optional)",
     "responseMessagePlaceholder": "Add notes about your decision...",
     "messageHint": "This message will be sent to the requester along with your decision.",
-    "executeLabel": "Execute deployment immediately upon approval",
-    "executeHint": "If checked, the deployment will be triggered automatically when you approve this request.",
     "warningLabel": "Warning:",
     "warningText": "Deployment will create physical assets in Unity Catalog. Ensure you have reviewed the contract schema and configuration.",
     "deny": "Deny",
-    "approveAndDeploy": "Approve & Deploy",
     "toast": {
       "approvedTitle": "Deploy Approved",
       "deniedTitle": "Deploy Denied",
       "approvedDescription": "Deployment request has been approved.",
       "deniedDescription": "Deployment request has been denied.",
-      "deploymentInitiated": "Deployment has been initiated.",
       "failedTitle": "Failed",
       "couldNotSubmit": "Could not submit decision"
+    },
+    "errors": {
+      "deploy_request_not_an_approver": "You aren't an approver of this deployment request, so you can't decide it.",
+      "deploy_request_already_decided": "This deployment request has already been decided.",
+      "deploy_request_own_request": "You can't decide your own deployment request."
     }
   },
   "publishRequest": {
@@ -1280,7 +983,8 @@
     "contractSuffix": ", contract {{id}}",
     "working": "Working…",
     "errors": {
-      "createFailed": "Failed to create"
+      "createFailed": "Failed to create",
+      "bootstrapFailed": "Failed to load default catalog and schema"
     }
   },
   "versioning": {
@@ -1404,7 +1108,11 @@
     "summaryPlaceholder": "Describe what changed in this version...",
     "summaryHint": "This summary will help your team understand what changed.",
     "committing": "Committing...",
-    "commitVersionButton": "Commit Version {{version}}"
+    "commitVersionButton": "Commit Version {{version}}",
+    "errors": {
+      "newVersionRequired": "A version is required to commit the draft.",
+      "changeSummaryRequired": "A change summary is required to commit the draft."
+    }
   },
   "diff": {
     "analyzeError": "Failed to analyze contract changes",
@@ -1627,5 +1335,70 @@
     "currentDeliverables": "Current deliverables: {{total}} ({{available}} available for linking)",
     "linking": "Linking...",
     "linkButton": "Link to Product"
+  },
+  "context": {
+    "title": "Context — AI / Semantic Guidance",
+    "hint": "ODCS v3.2.0 context: instructions, verified Q&A, and constraints for LLMs and BI tools.",
+    "instructions": "Instructions",
+    "instructionsPlaceholder": "Guidance for consumers / AI agents using this contract...",
+    "verifiedStatements": "Verified Statements (Q&A)",
+    "addVerifiedStatement": "Add a verified statement",
+    "question": "Question",
+    "answer": "Answer",
+    "constraints": "Constraints",
+    "constraint": "Constraint",
+    "addConstraint": "Add a constraint",
+    "constraintPlaceholder": "e.g. Do not join to marketing_events",
+    "add": "Add",
+    "remove": "Remove"
+  },
+  "contextDialog": {
+    "title": "Edit Context",
+    "save": "Save",
+    "saving": "Saving...",
+    "cancel": "Cancel"
+  },
+  "upgradeDialog": {
+    "title": "Upgrade ODCS Version",
+    "description": "Create a new draft version of <name>{{name}}</name> on a newer ODCS standard. The draft goes through the usual review process; nothing is changed in place.",
+    "current": "Current",
+    "target": "Target",
+    "unknown": "unknown",
+    "upToDateTitle": "Already up to date",
+    "upToDate": "This contract is already on the latest supported ODCS version.",
+    "targetLabel": "Target ODCS version",
+    "selectVersion": "Select version",
+    "latest": "{{version}} (latest)",
+    "bumpLabel": "Version bump",
+    "bump": {
+      "major": "Major",
+      "minor": "Minor",
+      "patch": "Patch"
+    },
+    "summaryLabel": "Change summary (optional)",
+    "summaryPlaceholder": "Upgrade to ODCS {{version}}...",
+    "errorTitle": "Error",
+    "cancel": "Cancel",
+    "submit": "Create Upgraded Draft",
+    "submitting": "Upgrading...",
+    "successTitle": "Contract Upgraded",
+    "successDescription": "Created a new draft ({{version}}) on ODCS {{apiVersion}}.",
+    "errors": {
+      "failed": "Failed to upgrade the contract.",
+      "contract_not_found": "The contract no longer exists.",
+      "odcs_version_unsupported": "Ontos doesn't support ODCS {{targetVersion}} (supported: {{supported}}).",
+      "odcs_upgrade_not_newer": "{{targetVersion}} isn't newer than the contract's {{currentVersion}} (upgrade targets: {{validTargets}}).",
+      "odcs_upgrade_target_required": "Select a target ODCS version.",
+      "odcs_upgrade_invalid_one": "Nothing was created: the upgrade to ODCS {{targetVersion}} would add {{count}} schema error the contract's current document doesn't have. The error: {{firstError}}",
+      "odcs_upgrade_invalid_other": "Nothing was created: the upgrade to ODCS {{targetVersion}} would add {{count}} schema errors the contract's current document doesn't have. First: {{firstError}}",
+      "invalid_version_format": "The new version {{version}} must have the form X.Y.Z.",
+      "odcs_upgrade_version_taken": "Version {{version}} already exists for this contract."
+    },
+    "warningTitle": "Draft created with a warning",
+    "openDraft": "Open the new draft",
+    "warnings": {
+      "odcs_upgrade_preexisting_errors_one": "The contract already had {{count}} schema error in its ODCS {{currentVersion}} document; the new ODCS {{targetVersion}} draft keeps it. Fix it in the draft. The error: {{firstError}}",
+      "odcs_upgrade_preexisting_errors_other": "The contract already had {{count}} schema errors in its ODCS {{currentVersion}} document; the new ODCS {{targetVersion}} draft keeps them. Fix them in the draft. First: {{firstError}}"
+    }
   }
 }

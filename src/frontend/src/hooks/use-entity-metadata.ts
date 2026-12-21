@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePermissions } from '@/stores/permissions-store';
+import { FeatureAccessLevel } from '@/types/settings';
 
 // Note: entity-metadata-panel.tsx and costs.ts also define EntityKind - keep in sync
-export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'asset' | 'concept' | 'collection' | 'compliance_policy';
+export type EntityKind = 'data_domain' | 'data_product' | 'data_contract' | 'asset' | 'concept' | 'collection' | 'compliance_policy' | 'access_policy' | 'access_audience' | 'access_asset_collection' | 'access_target' | 'access_policy_release';
 
 export interface RichTextItem { 
   id: string; 
@@ -72,6 +74,8 @@ export interface MergedMetadataResponse {
   links: LinkItem[];
   documents: DocumentItem[];
   sources: Record<string, string>;
+  /** Display names of inheritance sources, keyed like `sources` values (`contract:<id>`, `asset:<id>`). */
+  source_names?: Record<string, string>;
 }
 
 export interface UseEntityMetadataResult {
@@ -89,6 +93,7 @@ export interface UseMergedMetadataResult {
   links: LinkItem[];
   documents: DocumentItem[];
   sources: Record<string, string>;
+  sourceNames: Record<string, string>;
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -160,18 +165,22 @@ export function useEntityMetadata(entityType: EntityKind, entityId: string | nul
 }
 
 /**
- * Hook to fetch merged metadata with inheritance from contracts.
+ * Hook to fetch merged metadata with inheritance. The server resolves the
+ * sources (a contract's assets; a product's port contracts and assets);
+ * `contractIds` adds further contracts. Without `maxLevel` the server uses
+ * the product's max_level_inheritance.
  */
 export function useMergedMetadata(
   entityType: EntityKind, 
   entityId: string | null | undefined,
   contractIds?: string[],
-  maxLevel: number = 99
+  maxLevel?: number
 ): UseMergedMetadataResult {
   const [richTexts, setRichTexts] = useState<RichTextItem[]>([]);
   const [links, setLinks] = useState<LinkItem[]>([]);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [sources, setSources] = useState<Record<string, string>>({});
+  const [sourceNames, setSourceNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -185,7 +194,9 @@ export function useMergedMetadata(
       if (contractIds && contractIds.length > 0) {
         params.set('contract_ids', contractIds.join(','));
       }
-      params.set('max_level', String(maxLevel));
+      if (maxLevel !== undefined) {
+        params.set('max_level', String(maxLevel));
+      }
       params.set('entity_id', entityId);
       
       const resp = await fetch(`/api/entities/${entityType}/metadata/merged?${params.toString()}`);
@@ -196,12 +207,14 @@ export function useMergedMetadata(
       setLinks(data.links || []);
       setDocuments(data.documents || []);
       setSources(data.sources || {});
+      setSourceNames(data.source_names || {});
     } catch (e: any) {
       setError(e?.message || 'Failed to load merged metadata');
       setRichTexts([]);
       setLinks([]);
       setDocuments([]);
       setSources({});
+      setSourceNames({});
     } finally {
       setLoading(false);
     }
@@ -214,10 +227,11 @@ export function useMergedMetadata(
     links,
     documents,
     sources,
+    sourceNames,
     loading,
     error,
     refresh,
-  }), [richTexts, links, documents, sources, loading, error, refresh]);
+  }), [richTexts, links, documents, sources, sourceNames, loading, error, refresh]);
 }
 
 /**
@@ -229,8 +243,18 @@ export function useSharedAssets(entityType?: EntityKind): UseSharedAssetsResult 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  // The shared library is data-domains (#1887): without READ it isn't fetched, so a
+  // compliance-only user doesn't get a 403 on every panel. Attaching needs it too.
+  const { hasPermission, isLoading: permissionsLoading } = usePermissions();
+  const canReadLibrary = !permissionsLoading && hasPermission('data-domains', FeatureAccessLevel.READ_ONLY);
 
   const refresh = useCallback(async () => {
+    if (!canReadLibrary) {
+      setRichTexts([]);
+      setLinks([]);
+      setDocuments([]);
+      return;
+    }
     try {
       setLoading(true);
       setError(null);
@@ -251,7 +275,7 @@ export function useSharedAssets(entityType?: EntityKind): UseSharedAssetsResult 
     } finally {
       setLoading(false);
     }
-  }, [entityType]);
+  }, [entityType, canReadLibrary]);
 
   useEffect(() => { refresh(); }, [refresh]);
 

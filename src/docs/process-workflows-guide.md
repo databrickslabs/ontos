@@ -230,7 +230,13 @@ The `scope_config` JSON restricts workflow applicability:
 | `catalog` | Only entities in specified catalogs |
 | `domain` | Only entities in specified domains |
 
-> **Not applied yet:** the scope is saved with the workflow, but no trigger event carries a scope today, so a scoped workflow fires for every entity that matches its trigger ([#1118](https://github.com/databrickslabs/ontos/issues/1118)).
+When a trigger fires, the registry resolves the scopes the entity is in (`common/workflow_scope.py`) and `get_for_trigger` keeps a scoped workflow only if one of its `ids` is among them (#1118):
+
+- `domain`: every domain assigned to a data product, data contract or asset (a table or view fired by its UC name uses the asset at that location); a domain is in itself. An entity in a domain is also in all of that domain's ancestors (parent, grandparent, ...), so a workflow scoped to a domain covers its whole subtree: the domain and every child domain at any depth. A workflow scoped to a child domain doesn't apply to entities of its parent or of a sibling. An explicit `scope_id` domain counts with its ancestors too.
+- `project`: the project of a data product or data contract; a project is in itself.
+- `catalog`: the first part of a catalog, schema, table or view name, or the catalog of a metric view's asset (compared case-insensitively).
+
+The event payload counts too (`domain_ids`, `primary_domain_id`, `project_id`, `catalog_name`), so a `before_create` gate sees the scope of an entity that isn't stored yet. An entity in no scope of that type runs only the `all` workflows. For other entity kinds (access grants, roles, jobs, users, concepts), and for a product, contract or asset that isn't stored (e.g. an `on_delete` fired after the delete) whose payload names no scope, the scope is unknown: it isn't checked and scoped workflows run, as before. The same holds when the lookup fails (logged). Callers may also pass `scope_type` / `scope_id` explicitly.
 
 ### Pydantic Models
 
@@ -278,6 +284,7 @@ The `TriggerRegistry` provides a centralized interface for firing events and exe
 | Before Create | `before_create` | **Pre-creation validation** - blocks creation if workflow fails |
 | Before Update | `before_update` | **Pre-update validation** - blocks update if workflow fails |
 | Before Status Change | `before_status_change` | **Status gate** - blocks a product or contract status transition if workflow fails |
+| Before Publish | `before_publish` | **Publish gate** - blocks a product or contract publication until the workflow has succeeded for the current version (see [Publish gates](#publish-gates-before_publish)) |
 | On Create | `on_create` | Entity is created (post-creation) |
 | On Update | `on_update` | Entity is modified (post-update) |
 | On Delete | `on_delete` | Entity is deleted |
@@ -288,6 +295,14 @@ The `TriggerRegistry` provides a centralized interface for firing events and exe
 > **Pre-Creation vs Post-Creation Triggers:** Use `before_create`/`before_update` for inline validation that must pass before an entity is saved. Use `on_create`/`on_update` for asynchronous actions like notifications or tagging that run after the entity is already persisted.
 
 > **Scheduled and Manual:** a `scheduled` workflow runs on its Quartz cron (`trigger.schedule`, in `trigger.timezone`), each slot at most once across app instances; see the [Workflow Authoring Guide](/user-docs/workflow-authoring-guide) for the rules ([#941](https://github.com/databrickslabs/ontos/issues/941)). A `manual` workflow is started from the **Run** action in the row menu of the Workflows list (or with `POST /api/workflows/{id}/execute`); it asks for the entity type and the entity.
+
+### Publish gates (`before_publish`)
+
+A `before_publish` workflow runs whenever a data product or data contract goes from unpublished to published, on every publish path (set publication scope, publish, an approved publish request, a workflow's publish step), before anything is written ([#996](https://github.com/databrickslabs/ontos/issues/996)). The publication goes through only when each gate that applies has a succeeded run for the entity's current `version`; otherwise it is refused with `409 publish_blocked` and one reason per gate.
+
+- **One run per version.** A run waiting for its approval is reused, not started again. With no run, or only failed, cancelled or stale ones (for example a rejected approval), a new run starts. A gate has at most one open run (pending, running or paused) per entity and version: the database refuses a second one (`uq_wf_exec_open_gate_run`, on `workflow_executions.gate_key`), so when two publications of the same entity run at the same time, the second one reuses the first one's run (or, when that run has already ended, its outcome), and there is one approval request. A gate run isn't retried from the executions list (`409 publish_gate_run_retry`): publishing again starts the new run. A run still pending or running 15 minutes after it started is left over from a crash: it is failed and a new run starts.
+- **Editing a gate invalidates its earlier runs.** Each run stores a digest of the gate's definition (`gate_digest` in its trigger context): its steps, with their ids, types, configuration and links, in order. A run counts only while the gate still has that digest. After an edit of the steps (another approver, another rule), earlier runs of the version, succeeded ones included, no longer let it through, and the next publication starts a new run. A paused run of the earlier definition is closed then (cancelled, without its `on_fail`; its open approval requests are marked handled with decision `superseded`). Renaming the gate, changing its description, scope, `on_error` or layout, or switching it off and on, keeps its runs valid.
+- **The gates evaluate as the requester.** The run's user (`user_email`, `triggered_by`) is whoever asked for the publication, for products and contracts alike: the publisher, or, when a publish request is approved (`handle-publish`, or the publish step of an approved Publication Request Review workflow), its requester (as if they had published it themselves), not the approver. With no recorded request, or a product request denied since, the approver publishes it themselves and the gates run for them.
 
 ### Entity Types
 
@@ -570,14 +585,14 @@ Creates an approval request and pauses workflow execution.
 |------------|------|-------------|
 | `approvers` | String | Approver specification (email, group, or role) |
 | `timeout_days` | Integer | Days before approval expires; `0` means no timeout, default 7 (accepted, not enforced yet: a pending approval never expires, [#1119](https://github.com/databrickslabs/ontos/issues/1119)) |
-| `require_all` | Boolean | Every resolved notification target must approve (a user target that user, a group or role target any one member; one person fills one target); any rejection fails the step. Default `false`: the first decision resumes the workflow |
+| `require_all` | Boolean | Every resolved notification target must approve (a user target that user, a group or role target any one member; one person decides once, for all the user targets naming them or else one group or role target); any rejection fails the step. Default `false`: the first decision resumes the workflow |
 
 **Approver Specifications:**
 - `domain_owners` - Owners of the entity's domain
 - `project_owners` - Owners of the entity's project
 - `requester` - User who triggered the workflow
 - `user@example.com` - Specific email address
-- `group-name` - Directory group name
+- `group:group-name` - Directory group (a bare `group-name` also works unless it matches a token or a role name)
 
 **Example Configuration:**
 ```yaml
@@ -606,7 +621,7 @@ Sends notifications to specified recipients.
 - `requester` - User who triggered the workflow
 - `owner` - Entity owner
 - `user@example.com` - Specific email
-- `group-name` - Directory group
+- `group:group-name` - Directory group (a bare `group-name` also works unless it matches a token or a role name)
 
 **Available Templates:**
 - `validation_failed` - Validation failure notification
@@ -694,32 +709,24 @@ A condition that could be evaluated makes the step succeed, true or false. True 
 
 #### 7. Script Step
 
-Executes custom Python or SQL code.
+Runs a SQL statement on the SQL warehouse set in Settings. The step passes when the statement succeeds; it waits up to 50 seconds.
 
 | Config Key | Type | Description |
 |------------|------|-------------|
-| `language` | String | `python` or `sql` |
-| `code` | String | Script code to execute |
-| `timeout_seconds` | Integer | Maximum execution time |
+| `language` | String | `sql` |
+| `code` | String | The SQL statement |
 
 **Example Configuration:**
 ```yaml
 step_type: script
 config:
-  language: python
-  code: |
-    # Access entity data via 'entity' variable
-    # Access step results via 'step_results' dict
-    # Return a dict with 'passed' boolean and optional 'message'
-    if entity.get('row_count', 0) > 1000000:
-        return {'passed': True, 'message': 'Large table detected'}
-    return {'passed': True}
-  timeout_seconds: 30
+  language: sql
+  code: SELECT COUNT(*) FROM ${entity_id} WHERE owner = ${user_email}
 ```
 
 **Handler:** `ScriptStepHandler`
 
-> **Security Note:** Script execution runs in a restricted sandbox. Only approved functions and modules are available.
+> **Security Note:** Python script steps are disabled: code run in the app's process can't be sandboxed. Saving or activating a workflow with one is refused (`script_python_disabled`), and a stored one fails when it runs. A step without `language` counts as Python (the former default). In SQL, `${...}` values are sent as statement parameters, never pasted into the SQL; see [Scripts](/user-docs/workflow-authoring-guide#scripts) for where a placeholder can go.
 
 #### 8. Pass Step (Terminal)
 

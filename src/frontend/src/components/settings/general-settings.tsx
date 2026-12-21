@@ -11,6 +11,7 @@ import { SettingsFormSkeleton } from '@/components/common/list-view-skeleton';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { useToast } from '@/hooks/use-toast';
+import { legacyLlmEndpoint } from '@/lib/llm-endpoint';
 
 interface AppSettings {
   databricksCatalog: string;
@@ -522,19 +523,40 @@ export default function GeneralSettings() {
 
             <div className="space-y-2">
               <Label htmlFor="llmEndpoint">
-                {t('settings:general.llm.endpoint.label', 'LLM Endpoint')}
+                {t('settings:general.llm.endpoint.label', 'LLM Model Service')}
               </Label>
               <Input
                 id="llmEndpoint"
                 name="llmEndpoint"
                 value={settings.llmEndpoint}
                 onChange={handleChange}
-                placeholder={t('settings:general.llm.endpoint.placeholder', 'databricks-claude-sonnet-4-5')}
+                placeholder={t('settings:general.llm.endpoint.placeholder', 'system.ai.claude-sonnet-4-5')}
                 disabled={!hasWriteAccess || isLoading || !settings.llmEnabled}
               />
               <p className="text-sm text-muted-foreground">
-                {t('settings:general.llm.endpoint.help', 'Databricks serving endpoint name for the LLM.')}
+                {t(
+                  'settings:general.llm.endpoint.help',
+                  'Unity Gateway model service, by its three-part name (e.g. system.ai.claude-sonnet-4-5). The app needs EXECUTE on it.',
+                )}
               </p>
+              {(() => {
+                const { legacy, suggestion } = legacyLlmEndpoint(settings.llmEndpoint);
+                if (!legacy) return null;
+                return (
+                  <p className="text-sm text-amber-600 dark:text-amber-500" role="status" data-testid="llm-endpoint-legacy">
+                    {suggestion
+                      ? t('settings:general.llm.endpoint.legacyWithSuggestion', {
+                          suggestion,
+                          defaultValue:
+                            'This is a legacy serving endpoint; legacy pay-per-token endpoints reach end of life. Use the model service {{suggestion}} instead.',
+                        })
+                      : t(
+                          'settings:general.llm.endpoint.legacy',
+                          'This is a legacy serving endpoint; legacy pay-per-token endpoints reach end of life. Use a Unity Gateway model service (catalog.schema.service) instead.',
+                        )}
+                  </p>
+                );
+              })()}
             </div>
 
             <div className="space-y-2">

@@ -73,6 +73,7 @@ import {
   Database,
   Send,
   KeyRound,
+  Activity,
   Eye,
   Edit2,
   Check,
@@ -109,9 +110,14 @@ import {
   GeneratePdfNode,
   DeliverNode,
   GrantPermissionsNode,
+  EvaluateAssetMaturityNode,
   OnBehalfOfNode,
 } from './workflow-nodes';
-import { ConditionalStepConfig, ScriptStepConfig } from './step-config-forms';
+import {
+  ConditionalStepConfig,
+  EvaluateAssetMaturityStepConfig,
+  ScriptStepConfig,
+} from './step-config-forms';
 import {
   localStepConfigIssue,
   stepConfigIssueText,
@@ -146,6 +152,7 @@ import {
   isTriggerEntitySupported,
   ENTITY_TYPE_TO_APPROVAL_ENTITY,
   statusValuesForEntities,
+  stageKeysByEntityType,
   getTriggerTypeLabel,
   getEntityTypeLabel,
 } from '@/lib/workflow-labels';
@@ -165,6 +172,7 @@ import {
 } from './workflow-layout';
 import { PrincipalPicker } from '@/components/common/principal-picker';
 import { WorkflowCanvasSkeleton } from '@/components/common/list-view-skeleton';
+import { useLifecycleStageGroups } from '@/hooks/use-lifecycle-stage-groups';
 import {
   CONTRACT_APPROVER_TOKEN,
   ASSET_OWNER_TOKEN,
@@ -172,7 +180,9 @@ import {
   joinRoleAndPrincipals,
   roleSelectValue,
   splitRoleAndPrincipals,
+  workflowPrincipalValue,
 } from '@/lib/workflow-principals';
+import { cn } from '@/lib/utils';
 
 interface WorkflowActivationConflict {
   id: string;
@@ -486,6 +496,7 @@ const nodeTypes = {
   generate_pdf: GeneratePdfNode,
   deliver: DeliverNode,
   grant_permissions: GrantPermissionsNode,
+  evaluate_asset_maturity: EvaluateAssetMaturityNode,
   on_behalf_of: OnBehalfOfNode,
   default: DefaultStepNode,
 };
@@ -493,6 +504,53 @@ const nodeTypes = {
 // Schema-driven configuration panel for new step types.
 // Reads the JSON schema from the backend step-types API and generates form fields automatically.
 const SCHEMA_DRIVEN_STEP_TYPES = ['legal_document', 'acknowledgement_checklist', 'co_signers', 'persist_agreement', 'generate_pdf', 'deliver', 'grant_permissions', 'on_behalf_of'];
+
+/** The JSON value a config property holds, from its schema type (or type list). */
+function jsonValueKind(type: unknown): 'array' | 'object' | null {
+  const types = Array.isArray(type) ? type : [type];
+  if (types.includes('array')) return 'array';
+  if (types.includes('object')) return 'object';
+  return null;
+}
+
+/**
+ * A JSON config value as editable text. The text is kept as typed and only
+ * saved once it parses to the property's kind (a list, or a plain object), so
+ * typing isn't undone on every key and a wrong kind is never saved.
+ */
+export function JsonConfigField({
+  kind,
+  value,
+  onChange,
+}: {
+  kind: 'array' | 'object';
+  value: unknown;
+  onChange: (parsed: unknown) => void;
+}) {
+  const [draft, setDraft] = useState(() => JSON.stringify(value ?? (kind === 'object' ? {} : []), null, 2));
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <Textarea
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        try {
+          const parsed: unknown = JSON.parse(e.target.value);
+          const fits = kind === 'array'
+            ? Array.isArray(parsed)
+            : typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+          setInvalid(!fits);
+          if (fits) onChange(parsed);
+        } catch {
+          setInvalid(true);
+        }
+      }}
+      rows={4}
+      aria-invalid={invalid || undefined}
+      className={cn('font-mono text-sm', invalid && 'border-destructive focus-visible:ring-destructive')}
+    />
+  );
+}
 
 function SchemaConfigPanel({
   schema,
@@ -599,22 +657,17 @@ function SchemaConfigPanel({
           );
         }
 
-        // Array → JSON Textarea
-        if (propSchema.type === 'array') {
+        // Array or object → JSON editor (the text input below would show and
+        // save "[object Object]")
+        const jsonKind = jsonValueKind(propSchema.type);
+        if (jsonKind) {
           return (
             <div key={key}>
               <Label>{title}</Label>
-              <Textarea
-                value={JSON.stringify(value || propSchema.default || [], null, 2)}
-                onChange={(e) => {
-                  try {
-                    onUpdate({ ...config, [key]: JSON.parse(e.target.value) });
-                  } catch {
-                    /* ignore parse errors while typing */
-                  }
-                }}
-                rows={4}
-                className="font-mono text-sm"
+              <JsonConfigField
+                kind={jsonKind}
+                value={value ?? propSchema.default}
+                onChange={(parsed) => onUpdate({ ...config, [key]: parsed })}
               />
               {description && (
                 <p className="text-xs text-muted-foreground mt-1">{description}</p>
@@ -719,6 +772,7 @@ const PROCESS_PALETTE_STEPS: { type: StepType; label: string; icon: typeof Shiel
   { type: 'create_asset_review', label: 'Asset Review', icon: FileSearch },
   { type: 'webhook', label: 'Webhook', icon: Globe },
   { type: 'grant_permissions', label: 'Grant Permissions', icon: KeyRound },
+  { type: 'evaluate_asset_maturity', label: 'Evaluate Asset Maturity', icon: Activity },
 ];
 
 const APPROVAL_PALETTE_STEPS: { type: StepType; label: string; icon: typeof Shield; disabled?: boolean }[] = [
@@ -889,6 +943,15 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
   const { t } = useTranslation(['workflows', 'common']);
   const { get, post, put } = useApi();
   const { toast } = useToast();
+  // The stage keys of the Lifecycle Stage Groups, for the status trigger pickers;
+  // per entity type, as each needs only read access to that entity's feature
+  const { groups: productGroups } = useLifecycleStageGroups('data_product');
+  const { groups: contractGroups } = useLifecycleStageGroups('data_contract');
+  const { groups: assetGroups } = useLifecycleStageGroups('asset');
+  const lifecycleStages = useMemo(
+    () => stageKeysByEntityType([...productGroups, ...contractGroups, ...assetGroups]),
+    [productGroups, contractGroups, assetGroups],
+  );
 
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
@@ -898,6 +961,8 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
   const [isSaving, setIsSaving] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [_stepTypes, setStepTypes] = useState<StepTypeSchema[]>([]);
+  // Step-config validation needs the schemas: an edited workflow isn't shown before they're in
+  const [stepTypesLoaded, setStepTypesLoaded] = useState(false);
   // Step whose config blocked the last save; its form shows the missing field.
   const [invalidStepId, setInvalidStepId] = useState<string | null>(null);
   // Errors and warnings of the last Check, with the draft (draftKey) it checked
@@ -915,11 +980,15 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
     [compliancePolicies, compliancePoliciesLoaded],
   );
   const [availableRoles, setAvailableRoles] = useState<{ id: string; name: string; source: 'app' | 'business'; has_groups?: boolean; category?: string; description?: string }[]>([]);
+  const [availableRolesLoaded, setAvailableRolesLoaded] = useState(false);
   // approverRoles is the approval-entity-filtered subset of availableRoles used
   // specifically in the Approvers (Role) picker. It is re-computed whenever
   // entityTypes changes so the dropdown tracks the trigger configuration.
   const [approverRoles, setApproverRoles] = useState<typeof availableRoles>([]);
-  const [httpConnections, setHttpConnections] = useState<HttpConnectionRef[]>([]);
+  // null until the first webhook step is opened: most workflows have none and listing UC
+  // connections is slow, so they are fetched on demand, once per designer
+  const [httpConnections, setHttpConnections] = useState<HttpConnectionRef[] | null>(null);
+  const httpConnectionsRequested = useRef(false);
   const [triggerTypeOptions, setTriggerTypeOptions] = useState<TriggerTypeOption[]>([]);
   const [showDiscardDialog, setShowDiscardDialog] = useState(false);
   const [showRearrangeDialog, setShowRearrangeDialog] = useState(false);
@@ -1169,70 +1238,44 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
     let cancelled = false;
     // A superseded edit load no longer clears it: a new workflow must not stay "loading"
     if (isNew) setIsLoading(false);
+    // The picker lookups depend neither on each other nor on the workflow: all start at once and
+    // each is applied when it arrives, so a slow one only holds up its own selector. A failed or
+    // non-list response is applied as `undefined`; a superseded run's results are dropped. HTTP
+    // connections are loaded only when a webhook step is opened (see below).
+    const loadLookup = <T extends unknown[]>(url: string, label: string, apply: (data: T | undefined) => void) => {
+      get<T>(url)
+        .then(response => { if (!cancelled) apply(Array.isArray(response.data) ? response.data : undefined); })
+        .catch(error => {
+          console.error(`Failed to load ${label}:`, error);
+          if (!cancelled) apply(undefined);
+        });
+    };
+
+    // Load step types
+    loadLookup<StepTypeSchema[]>('/api/workflows/step-types', 'step types', data => {
+      if (data) setStepTypes(data);
+      setStepTypesLoaded(true);
+    });
+
+    // Load trigger-type catalog (powers the grouped picker + entity-type
+    // multiselect — single source of truth, mirrors the backend enum).
+    loadLookup<TriggerTypeOption[]>('/api/workflows/trigger-types', 'trigger types', data => {
+      if (data) setTriggerTypeOptions(data);
+    });
+
+    // Load compliance policies for policy_check step selector
+    loadLookup<CompliancePolicyRef[]>('/api/workflows/compliance-policies', 'compliance policies', data => {
+      setCompliancePolicies(data ?? []);
+      if (data) setCompliancePoliciesLoaded(true);
+    });
+
+    // Load available roles for approval/notification step selectors
+    loadLookup<{ id: string; name: string; source: 'app' | 'business'; has_groups?: boolean; category?: string; description?: string }[]>('/api/workflows/roles', 'roles', data => {
+      setAvailableRoles(data ?? []);
+      setAvailableRolesLoaded(true);
+    });
+
     const loadData = async () => {
-      // Load step types
-      try {
-        const typesResponse = await get<StepTypeSchema[]>('/api/workflows/step-types');
-        if (typesResponse.data) {
-          setStepTypes(typesResponse.data);
-        }
-      } catch (error) {
-        console.error('Failed to load step types:', error);
-      }
-
-      // Load trigger-type catalog (powers the grouped picker + entity-type
-      // multiselect — single source of truth, mirrors the backend enum).
-      try {
-        const triggerTypesResponse = await get<TriggerTypeOption[]>('/api/workflows/trigger-types');
-        if (triggerTypesResponse.data && Array.isArray(triggerTypesResponse.data)) {
-          setTriggerTypeOptions(triggerTypesResponse.data);
-        }
-      } catch (error) {
-        console.error('Failed to load trigger types:', error);
-      }
-      
-      // Load compliance policies for policy_check step selector
-      try {
-        const policiesResponse = await get<CompliancePolicyRef[]>('/api/workflows/compliance-policies');
-        if (policiesResponse.data && Array.isArray(policiesResponse.data)) {
-          setCompliancePolicies(policiesResponse.data);
-          setCompliancePoliciesLoaded(true);
-        } else {
-          setCompliancePolicies([]);
-        }
-      } catch (error) {
-        console.error('Failed to load compliance policies:', error);
-        setCompliancePolicies([]);
-      }
-      
-      // Load available roles for approval/notification step selectors
-      try {
-        const rolesResponse = await get<{ id: string; name: string; source: 'app' | 'business'; has_groups?: boolean; category?: string; description?: string }[]>('/api/workflows/roles');
-        if (rolesResponse.data && Array.isArray(rolesResponse.data)) {
-          setAvailableRoles(rolesResponse.data);
-        } else {
-          setAvailableRoles([]);
-        }
-      } catch (error) {
-        console.error('Failed to load roles:', error);
-        setAvailableRoles([]);
-      }
-      
-      // Load HTTP connections for webhook step selector
-      try {
-        const connectionsResponse = await get<HttpConnectionRef[]>('/api/workflows/http-connections');
-        if (connectionsResponse.data && Array.isArray(connectionsResponse.data)) {
-          setHttpConnections(connectionsResponse.data);
-        } else {
-          setHttpConnections([]);
-        }
-      } catch (error) {
-        console.error('Failed to load HTTP connections:', error);
-        setHttpConnections([]);
-      }
-
-      if (cancelled) return;
-
       // Load workflow if editing
       if (!isNew) {
         setIsLoading(true);
@@ -1281,8 +1324,8 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
               steps: loadedSteps.map(s => ({ ...s })),
             });
             
-            // Convert to flow elements - rolesMap will be empty initially, but nodes will be updated
-            // when availableRoles loads (via updateNodesWithRoles effect)
+            // Convert to flow elements - rolesMap is filled in by the rolesMap effect below, which
+            // also re-runs for a newly loaded workflow (roles may have arrived first)
             const { nodes: flowNodes, edges: flowEdges } = workflowToElements(response.data, {}, t);
             setNodes(flowNodes);
             setEdges(flowEdges);
@@ -1348,6 +1391,10 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
       return;
     }
 
+    // The base role list loads in parallel with the workflow: fetching before it has answered
+    // would repeat every per-entity request once it does. A failed list still counts as answered.
+    if (!availableRolesLoaded) return;
+
     let cancelled = false;
 
     const fetchIntersection = async () => {
@@ -1384,9 +1431,9 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
 
     fetchIntersection();
     return () => { cancelled = true; };
-  }, [entityTypes, availableRoles, get]);
+  }, [entityTypes, availableRoles, availableRolesLoaded, get]);
 
-  // Update node data when rolesMap changes
+  // Update node data when rolesMap changes, or when a loaded workflow replaces the nodes
   useEffect(() => {
     if (Object.keys(rolesMap).length > 0) {
       setNodes(prevNodes => prevNodes.map(node => {
@@ -1397,7 +1444,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
         };
       }));
     }
-  }, [rolesMap, setNodes]);
+  }, [rolesMap, workflow, setNodes]);
 
   // Keep the canvas trigger node in sync with the trigger picker state.
   // Without this the node renders only the initial default (on_create / table)
@@ -1514,7 +1561,9 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
       step_id: stepId,
       name: t('workflows:designer.newStepName', { type }),
       step_type: type,
-      config: type === 'entity_action' ? { action: 'certify' } : {},
+      // A Script step without a language is a (disabled) Python step: new ones are SQL
+      config: type === 'entity_action' ? { action: 'certify' }
+        : type === 'script' ? { language: 'sql' } : {},
       order: steps.length,
       // Below the lowest node, on a spot no other node takes.
       position: newStepPosition(nodes.map(n => n.position)),
@@ -1597,8 +1646,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
   // Conditional and Script steps the backend would reject, with a translatable issue.
   const findStepConfigIssue = async (): Promise<{ step: WorkflowStepCreate; issue: StepConfigIssue } | null> => {
     for (const step of steps) {
-      const schema = _stepTypes.find(s => s.type === step.step_type)?.config_schema;
-      const local = localStepConfigIssue(step, schema);
+      const local = localStepConfigIssue(step);
       if (local) {
         return { step, issue: local };
       }
@@ -1625,6 +1673,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
       ...(triggerFromStatus ? { from_status: triggerFromStatus } : {}),
       ...(triggerToStatus ? { to_status: triggerToStatus } : {}),
       ...(triggerType === 'before_status_change' ? { on_error: triggerOnError, disabled_for: triggerDisabledFor } : {}),
+      ...(triggerType === 'before_update' || triggerType === 'before_publish' ? { on_error: triggerOnError } : {}),
       // Both sent, even empty: an empty schedule gets the backend's schedule_required
       ...(triggerType === 'scheduled'
         ? { schedule: triggerSchedule.trim(), timezone: triggerTimezone.trim() || null }
@@ -1785,6 +1834,14 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
           setShowOverlapDialog(true);
           return;
         }
+        if (response.errorCode === 'workflow_step_requires_settings_write') {
+          toast({
+            title: t('common:toast.error'),
+            description: t('workflows:assetMaturityStep.permissionRequired'),
+            variant: 'destructive',
+          });
+          return;
+        }
         const issues = response.errorCode === 'workflow_invalid' && Array.isArray(response.errorParams?.issues)
           ? (response.errorParams.issues as WorkflowValidationIssue[])
           : null;
@@ -1852,7 +1909,22 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
     return steps.find(s => s.step_id === selectedNodeId);
   }, [selectedNodeId, steps]);
 
-  if (isLoading) {
+  // Load HTTP connections for the webhook step selector the first time one is opened
+  const webhookStepOpen = selectedStep?.step_type === 'webhook';
+  useEffect(() => {
+    if (!webhookStepOpen || httpConnectionsRequested.current) return;
+    httpConnectionsRequested.current = true;
+    get<HttpConnectionRef[]>('/api/workflows/http-connections')
+      .then(response => setHttpConnections(Array.isArray(response.data) ? response.data : []))
+      .catch(error => {
+        console.error('Failed to load HTTP connections:', error);
+        setHttpConnections([]);
+        // Opening a webhook step again retries
+        httpConnectionsRequested.current = false;
+      });
+  }, [webhookStepOpen, get]);
+
+  if (isLoading || (!isNew && !stepTypesLoaded)) {
     return (
       <div className="py-6 space-y-4 h-[calc(100vh-120px)] flex flex-col">
         <WorkflowCanvasSkeleton showSidebar height="flex-1" />
@@ -2181,7 +2253,9 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                     // or unknown entity) falls back to a plain input. "Any" =
                     // unset (fires regardless of that side of the transition).
                     const ANY = '__any__';
-                    const statusOpts = statusValuesForEntities(entityTypes as string[]);
+                    const statusOpts = statusValuesForEntities(
+                      entityTypes as string[], lifecycleStages,
+                    );
                     const StatusField = ({
                       label, value, onChange,
                     }: { label: string; value: string; onChange: (v: string) => void }) => (
@@ -2227,14 +2301,23 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                     />
                   )}
 
-                  {triggerType === 'before_status_change' && (
+                  {(triggerType === 'before_status_change' || triggerType === 'before_update'
+                    || triggerType === 'before_publish') && (
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1">
                         <Label htmlFor="trigger-on-error">
-                          {t('workflows:designer.triggerConfig.failClosed')}
+                          {triggerType === 'before_update'
+                            ? t('workflows:designer.triggerConfig.updateGate.failClosed')
+                            : triggerType === 'before_publish'
+                              ? t('workflows:designer.triggerConfig.publishGate.failClosed')
+                              : t('workflows:designer.triggerConfig.failClosed')}
                         </Label>
                         <p className="text-xs text-muted-foreground">
-                          {t('workflows:designer.triggerConfig.failClosedHint')}
+                          {triggerType === 'before_update'
+                            ? t('workflows:designer.triggerConfig.updateGate.failClosedHint')
+                            : triggerType === 'before_publish'
+                              ? t('workflows:designer.triggerConfig.publishGate.failClosedHint')
+                              : t('workflows:designer.triggerConfig.failClosedHint')}
                         </p>
                       </div>
                       <Switch
@@ -2576,6 +2659,16 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                     />
                   )}
 
+                  {selectedStep.step_type === 'evaluate_asset_maturity' && (
+                    <EvaluateAssetMaturityStepConfig
+                      key={selectedStep.step_id}
+                      config={(selectedStep.config || {}) as Record<string, unknown>}
+                      onChange={(config) => updateStep(selectedStep.step_id, { config })}
+                      triggerType={triggerType}
+                      showRequired={invalidStepId === selectedStep.step_id}
+                    />
+                  )}
+
                   {selectedStep.step_type === 'script' && (
                     <ScriptStepConfig
                       key={selectedStep.step_id}
@@ -2657,6 +2750,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                                   accepts={['user', 'group']}
                                   value={split.principals}
                                   onChange={setPrincipals}
+                                  pickValue={workflowPrincipalValue}
                                   placeholder={t('workflows:designer.customPrincipals.addPlaceholder')}
                                   aria-label={t('workflows:designer.notification.additionalRecipientsAria')}
                                 />
@@ -2808,6 +2902,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                                   accepts={['user', 'group']}
                                   value={split.principals}
                                   onChange={setPrincipals}
+                                  pickValue={workflowPrincipalValue}
                                   placeholder={t('workflows:designer.customPrincipals.addPlaceholder')}
                                   aria-label={t('workflows:designer.approval.additionalApproversAria')}
                                 />
@@ -2977,7 +3072,11 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                                 <SelectValue placeholder={t('workflows:designer.webhook.selectConnection')} />
                               </SelectTrigger>
                               <SelectContent>
-                                {httpConnections.length === 0 ? (
+                                {httpConnections === null ? (
+                                  <div className="px-2 py-3 text-sm text-muted-foreground">
+                                    {t('common:states.loading')}
+                                  </div>
+                                ) : httpConnections.length === 0 ? (
                                   <div className="px-2 py-3 text-sm text-muted-foreground">
                                     {t('workflows:designer.webhook.noConnections')}
                                   </div>
@@ -3144,6 +3243,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                   {/* Schema-driven config for new step types */}
                   {SCHEMA_DRIVEN_STEP_TYPES.includes(selectedStep.step_type) && (
                     <SchemaConfigPanel
+                      key={selectedStep.step_id}
                       schema={_stepTypes.find(s => s.type === selectedStep.step_type)?.config_schema || {}}
                       config={selectedStep.config as Record<string, unknown>}
                       onUpdate={(newConfig) => updateStep(selectedStep.step_id, { config: newConfig })}

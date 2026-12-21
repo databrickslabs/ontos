@@ -26,6 +26,8 @@ export interface AuditLogFilters {
   username?: string;
   feature?: string;
   action?: string;
+  action_type?: AuditActionType;
+  include_reads?: boolean;
   success?: boolean;
   skip?: number;
   limit?: number;
@@ -44,6 +46,9 @@ export const AUDIT_ACTIONS = {
 
 export type AuditAction = typeof AUDIT_ACTIONS[keyof typeof AUDIT_ACTIONS];
 
+// Action buckets understood by GET /api/audit?action_type=
+export type AuditActionType = 'create' | 'update' | 'approve' | 'delete';
+
 // Feature IDs (should match backend features.py)
 export const AUDIT_FEATURES = {
   SETTINGS: 'settings',
@@ -55,7 +60,7 @@ export const AUDIT_FEATURES = {
   SEMANTIC_MODELS: 'semantic-models',
   COMPLIANCE: 'compliance',
   DATA_ASSET_REVIEWS: 'data-asset-reviews',
-  ENTITLEMENTS: 'entitlements',
+  ACCESS_POLICIES: 'access-policies',
   AUDIT: 'audit',
 } as const;
 

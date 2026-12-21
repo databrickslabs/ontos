@@ -77,11 +77,11 @@ describe('import report lines', () => {
         + 'O substituto 1111 não existe aqui, então não foi vinculado.');
   });
 
-  it('keeps the message of an unknown code or an uncoded item', () => {
+  it('keeps the message of an unknown code, and labels the status of an item without one', () => {
     expect(importItemLine({ index: 3, name: 'X', status: 'failed', message: 'Could not import',
       code: 'something_else' }, i18n.t)).toBe('• X: Could not import');
     expect(importItemLine({ index: 4, status: 'skipped', source_id: 's-4' }, i18n.t))
-      .toBe('• s-4: skipped');
+      .toBe('• s-4: Skipped');
   });
 
   it('translates a refused `certified` status', async () => {
@@ -101,5 +101,19 @@ describe('import report lines', () => {
     expect(line).toContain('Cert Product');
     expect(line).not.toContain("'certified' is not a status");
     expect(line).toBe(`• Cert Product: ${i18n.t('workflow-gates:certifiedIsNotAStatus')}`);
+  });
+
+  it('translates a refused apiVersion', async () => {
+    await i18n.changeLanguage('pt');
+
+    const line = importItemLine({
+      index: 0, name: 'Orders', status: 'failed',
+      message: 'apiVersion v9.9.9 is not an ODCS version',
+      code: 'odcs_api_version_unsupported', params: { api_version: 'v9.9.9' },
+    }, i18n.t);
+
+    expect(line).toBe(
+      '• Orders: O apiVersion v9.9.9 não é uma versão ODCS. '
+      + 'Use uma das versões ODCS, por exemplo v3.1.0.');
   });
 });

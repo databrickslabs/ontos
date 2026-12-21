@@ -1,101 +1,116 @@
-"""Indirect contract delivery serializes the contract before the request session closes."""
-
+"""Contract saves persist delivery intent and export ODCS after the save commits."""
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import uuid
 
-from fastapi import BackgroundTasks
+import pytest
+from sqlalchemy.orm import Session, object_session
 
-from src.common.delivery_mixin import DeliveryMixin
-from src.controller.delivery_service import (
-    DeliveryChangeType,
-    DeliveryMode,
-)
-from src.file_models.data_contracts import DataContractFileModel
-
-
-class ContractDelivery(DeliveryMixin):
-    DELIVERY_ENTITY_TYPE = "DataContract"
+from src.controller.data_contracts_manager import DataContractsManager
+from src.controller.delivery_service import DeliveryMode, DeliveryResult, DeliveryResults
+from src.db_models.data_contracts import DataContractDb
+from src.db_models.delivery_outbox import DeliveryOutboxDb
+from src.file_models import DataContractFileModel
 
 
-def test_indirect_mode_runs_before_background_modes(monkeypatch):
-    delivery_service = MagicMock()
-    delivery_service.get_active_modes.return_value = [
-        DeliveryMode.INDIRECT,
-        DeliveryMode.MANUAL,
+@pytest.fixture
+def saving_session(db_session):
+    with Session(bind=db_session.connection(), join_transaction_mode='create_savepoint') as db:
+        yield db
+
+
+@pytest.fixture
+def delivery(saving_session, monkeypatch):
+    calls = []
+    service = SimpleNamespace(get_active_modes=lambda: [DeliveryMode.INDIRECT, DeliveryMode.MANUAL])
+
+    def deliver(payload, modes=None):
+        record = payload.data['entity']
+        assert isinstance(record, DataContractDb)
+        assert object_session(record) is not saving_session
+        # The saving transaction has ended before any external effect.
+        assert not saving_session.in_transaction()
+        document = DataContractFileModel.to_yaml_dict(record)
+        calls.append((payload.change_type.value, modes, document))
+        results = DeliveryResults()
+        for mode in modes:
+            results.add(DeliveryResult(
+                success=True, mode=mode, change_type=payload.change_type,
+                entity_type=payload.entity_type, entity_id=payload.entity_id,
+            ))
+        return results
+
+    service.deliver = deliver
+    monkeypatch.setattr('src.controller.delivery_service.get_delivery_service', lambda: service)
+    return service, calls
+
+
+def _manager():
+    return DataContractsManager(data_dir=Path('.'))
+
+
+def _create(db):
+    return _manager().create_contract_with_relations(db, {
+        'name': f'Order Events {uuid.uuid4().hex}', 'version': '1.0.0', 'status': 'active',
+        'schema': [{'name': 'events', 'logicalType': 'object', 'properties': [
+            {'name': 'event_id', 'logicalType': 'string', 'required': True},
+        ]}],
+    }, current_user='producer@example.com')
+
+
+def test_create_and_update_deliver_after_commit_in_a_fresh_session(saving_session, delivery):
+    _, calls = delivery
+    record = _create(saving_session)
+    _manager().update_contract_with_relations(
+        saving_session, record.id, {'description': {'purpose': 'Updated events'}},
+        current_user='producer@example.com',
+    )
+    assert [call[0] for call in calls] == [
+        'contract_create', 'contract_create', 'contract_update', 'contract_update',
     ]
-    delivery_service.deliver.return_value.all_success = True
-    monkeypatch.setattr(
-        "src.controller.delivery_service.get_delivery_service",
-        lambda: delivery_service,
-    )
-    background_tasks = BackgroundTasks()
-    contract = SimpleNamespace(id="contract-1")
-
-    queued = ContractDelivery()._queue_delivery(
-        entity=contract,
-        change_type=DeliveryChangeType.CONTRACT_CREATE,
-        user="producer@example.com",
-        background_tasks=background_tasks,
-    )
-
-    assert queued is True
-    delivery_service.deliver.assert_called_once()
-    assert delivery_service.deliver.call_args.kwargs["modes"] == [DeliveryMode.INDIRECT]
-    assert len(background_tasks.tasks) == 1
-    assert background_tasks.tasks[0].args[1] == [DeliveryMode.MANUAL]
+    assert [call[1] for call in calls[:2]] == [[DeliveryMode.INDIRECT], [DeliveryMode.MANUAL]]
+    assert calls[-1][2]['description']['purpose'] == 'Updated events'
+    assert calls[-1][2]['schema'][0]['properties'][0]['name'] == 'event_id'
+    assert {row.status for row in saving_session.query(DeliveryOutboxDb)} == {'delivered'}
 
 
-def test_contract_file_model_uses_current_odcs_orm_fields():
-    contract = SimpleNamespace(
-        id="contract-1",
-        name="Marketplace Order Events",
-        base_name=None,
-        version="1.0.0",
-        status="draft",
-        owner_team_id=None,
-        data_product=None,
-        description_purpose="Governed order events.",
-        description_usage=None,
-        description_limitations=None,
-        schema_objects=[SimpleNamespace(
-            name="order_event",
-            physical_type="table",
-            logical_type="object",
-            description="One row per event.",
-            physical_name=None,
-            properties=[SimpleNamespace(
-                name="order_id",
-                logical_type="string",
-                required=True,
-                primary_key=True,
-                classification="confidential",
-            )],
-        )],
-        servers=[],
-        roles=[],
-        sla_properties=[SimpleNamespace(property="freshness", value="15")],
-        custom_properties=[SimpleNamespace(property="sourceOfTruth", value="ontos")],
-        tags=[],
-        created_at=None,
-        updated_at=None,
-    )
+@pytest.mark.parametrize('updating', [False, True])
+def test_failed_save_rolls_back_the_contract_and_its_outbox(saving_session, delivery, monkeypatch, updating):
+    _, calls = delivery
+    record = _create(saving_session) if updating else None
+    calls.clear()
+    before = saving_session.query(DeliveryOutboxDb).count()
 
-    resource = DataContractFileModel.wrap_as_resource(
-        contract,
-        DataContractFileModel.to_yaml_dict(contract),
-    )
+    def fail_commit():
+        saving_session.flush()
+        # Positive control: delivery intent exists in the transaction that fails.
+        assert saving_session.query(DeliveryOutboxDb).count() == before + 2
+        assert calls == []
+        raise RuntimeError('commit refused')
 
-    assert resource["spec"]["schema"] == [{
-        "name": "order_event",
-        "type": "table",
-        "description": "One row per event.",
-        "columns": [{
-            "name": "order_id",
-            "type": "string",
-            "primaryKey": True,
-            "nullable": False,
-            "classification": "confidential",
-        }],
-    }]
-    assert resource["spec"]["sla"] == {"freshness": "15"}
-    assert resource["spec"]["customProperties"] == {"sourceOfTruth": "ontos"}
+    monkeypatch.setattr(saving_session, 'commit', fail_commit)
+    with pytest.raises(RuntimeError, match='commit refused'):
+        if updating:
+            _manager().update_contract_with_relations(
+                saving_session, record.id, {'description': {'purpose': 'Uncommitted'}},
+            )
+        else:
+            _create(saving_session)
+    assert calls == []
+    assert saving_session.query(DeliveryOutboxDb).count() == before
+    if updating:
+        saving_session.refresh(record)
+        assert record.description_purpose is None
+    else:
+        assert saving_session.query(DataContractDb).count() == 0
+
+
+def test_delivery_failure_keeps_the_saved_contract_and_retryable_intent(saving_session, delivery):
+    service, _ = delivery
+    service.deliver = MagicMock(side_effect=OSError('write failed'))
+    record = _create(saving_session)
+    assert saving_session.get(DataContractDb, record.id) is not None
+    rows = saving_session.query(DeliveryOutboxDb).all()
+    assert len(rows) == 2
+    assert all(row.status == 'pending' and row.attempts == 1 for row in rows)

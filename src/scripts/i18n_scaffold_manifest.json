@@ -9500,20 +9500,8 @@
   {
     "language": "de",
     "namespace": "settings",
-    "key": "personaNav.entitlements",
-    "en": "Entitlements"
-  },
-  {
-    "language": "de",
-    "namespace": "settings",
     "key": "personaNav.securityFeatures",
     "en": "Security Features"
-  },
-  {
-    "language": "de",
-    "namespace": "settings",
-    "key": "personaNav.entitlementsSync",
-    "en": "Entitlements Sync"
   },
   {
     "language": "de",
@@ -24839,26 +24827,6 @@
   {
     "language": "de",
     "namespace": "about",
-    "key": "details.entitlements",
-    "en": [
-      "• Define reusable personas (e.g., Analyst, Engineer).",
-      "• Assign personas to Databricks groups.",
-      "• Simplify privilege management at scale."
-    ]
-  },
-  {
-    "language": "de",
-    "namespace": "about",
-    "key": "details.entitlements-sync",
-    "en": [
-      "• Keep entitlements aligned with external systems (e.g., IDP).",
-      "• Detect and resolve synchronization conflicts.",
-      "• Maintain audit logs of all changes."
-    ]
-  },
-  {
-    "language": "de",
-    "namespace": "about",
     "key": "details.catalog-commander",
     "en": [
       "• Norton Commander-inspired dual-pane explorer for managing catalog assets.",
@@ -26984,7 +26952,7 @@
     "language": "de",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "de",
@@ -27620,13 +27588,13 @@
     "language": "de",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "de",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "de",
@@ -27674,7 +27642,7 @@
     "language": "de",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "de",
@@ -40669,20 +40637,8 @@
   {
     "language": "es",
     "namespace": "settings",
-    "key": "personaNav.entitlements",
-    "en": "Entitlements"
-  },
-  {
-    "language": "es",
-    "namespace": "settings",
     "key": "personaNav.securityFeatures",
     "en": "Security Features"
-  },
-  {
-    "language": "es",
-    "namespace": "settings",
-    "key": "personaNav.entitlementsSync",
-    "en": "Entitlements Sync"
   },
   {
     "language": "es",
@@ -56242,26 +56198,6 @@
   {
     "language": "es",
     "namespace": "about",
-    "key": "details.entitlements",
-    "en": [
-      "• Define reusable personas (e.g., Analyst, Engineer).",
-      "• Assign personas to Databricks groups.",
-      "• Simplify privilege management at scale."
-    ]
-  },
-  {
-    "language": "es",
-    "namespace": "about",
-    "key": "details.entitlements-sync",
-    "en": [
-      "• Keep entitlements aligned with external systems (e.g., IDP).",
-      "• Detect and resolve synchronization conflicts.",
-      "• Maintain audit logs of all changes."
-    ]
-  },
-  {
-    "language": "es",
-    "namespace": "about",
     "key": "details.catalog-commander",
     "en": [
       "• Norton Commander-inspired dual-pane explorer for managing catalog assets.",
@@ -58387,7 +58323,7 @@
     "language": "es",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "es",
@@ -59023,13 +58959,13 @@
     "language": "es",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "es",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "es",
@@ -59077,7 +59013,7 @@
     "language": "es",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "es",
@@ -72072,20 +72008,8 @@
   {
     "language": "fr",
     "namespace": "settings",
-    "key": "personaNav.entitlements",
-    "en": "Entitlements"
-  },
-  {
-    "language": "fr",
-    "namespace": "settings",
     "key": "personaNav.securityFeatures",
     "en": "Security Features"
-  },
-  {
-    "language": "fr",
-    "namespace": "settings",
-    "key": "personaNav.entitlementsSync",
-    "en": "Entitlements Sync"
   },
   {
     "language": "fr",
@@ -87645,26 +87569,6 @@
   {
     "language": "fr",
     "namespace": "about",
-    "key": "details.entitlements",
-    "en": [
-      "• Define reusable personas (e.g., Analyst, Engineer).",
-      "• Assign personas to Databricks groups.",
-      "• Simplify privilege management at scale."
-    ]
-  },
-  {
-    "language": "fr",
-    "namespace": "about",
-    "key": "details.entitlements-sync",
-    "en": [
-      "• Keep entitlements aligned with external systems (e.g., IDP).",
-      "• Detect and resolve synchronization conflicts.",
-      "• Maintain audit logs of all changes."
-    ]
-  },
-  {
-    "language": "fr",
-    "namespace": "about",
     "key": "details.catalog-commander",
     "en": [
       "• Norton Commander-inspired dual-pane explorer for managing catalog assets.",
@@ -89790,7 +89694,7 @@
     "language": "fr",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "fr",
@@ -90426,13 +90330,13 @@
     "language": "fr",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "fr",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "fr",
@@ -90480,7 +90384,7 @@
     "language": "fr",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "fr",
@@ -103475,20 +103379,8 @@
   {
     "language": "it",
     "namespace": "settings",
-    "key": "personaNav.entitlements",
-    "en": "Entitlements"
-  },
-  {
-    "language": "it",
-    "namespace": "settings",
     "key": "personaNav.securityFeatures",
     "en": "Security Features"
-  },
-  {
-    "language": "it",
-    "namespace": "settings",
-    "key": "personaNav.entitlementsSync",
-    "en": "Entitlements Sync"
   },
   {
     "language": "it",
@@ -119048,26 +118940,6 @@
   {
     "language": "it",
     "namespace": "about",
-    "key": "details.entitlements",
-    "en": [
-      "• Define reusable personas (e.g., Analyst, Engineer).",
-      "• Assign personas to Databricks groups.",
-      "• Simplify privilege management at scale."
-    ]
-  },
-  {
-    "language": "it",
-    "namespace": "about",
-    "key": "details.entitlements-sync",
-    "en": [
-      "• Keep entitlements aligned with external systems (e.g., IDP).",
-      "• Detect and resolve synchronization conflicts.",
-      "• Maintain audit logs of all changes."
-    ]
-  },
-  {
-    "language": "it",
-    "namespace": "about",
     "key": "details.catalog-commander",
     "en": [
       "• Norton Commander-inspired dual-pane explorer for managing catalog assets.",
@@ -121193,7 +121065,7 @@
     "language": "it",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "it",
@@ -121829,13 +121701,13 @@
     "language": "it",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "it",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "it",
@@ -121883,7 +121755,7 @@
     "language": "it",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "it",
@@ -134878,20 +134750,8 @@
   {
     "language": "ja",
     "namespace": "settings",
-    "key": "personaNav.entitlements",
-    "en": "Entitlements"
-  },
-  {
-    "language": "ja",
-    "namespace": "settings",
     "key": "personaNav.securityFeatures",
     "en": "Security Features"
-  },
-  {
-    "language": "ja",
-    "namespace": "settings",
-    "key": "personaNav.entitlementsSync",
-    "en": "Entitlements Sync"
   },
   {
     "language": "ja",
@@ -150451,26 +150311,6 @@
   {
     "language": "ja",
     "namespace": "about",
-    "key": "details.entitlements",
-    "en": [
-      "• Define reusable personas (e.g., Analyst, Engineer).",
-      "• Assign personas to Databricks groups.",
-      "• Simplify privilege management at scale."
-    ]
-  },
-  {
-    "language": "ja",
-    "namespace": "about",
-    "key": "details.entitlements-sync",
-    "en": [
-      "• Keep entitlements aligned with external systems (e.g., IDP).",
-      "• Detect and resolve synchronization conflicts.",
-      "• Maintain audit logs of all changes."
-    ]
-  },
-  {
-    "language": "ja",
-    "namespace": "about",
     "key": "details.catalog-commander",
     "en": [
       "• Norton Commander-inspired dual-pane explorer for managing catalog assets.",
@@ -152596,7 +152436,7 @@
     "language": "ja",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "ja",
@@ -153232,13 +153072,13 @@
     "language": "ja",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "ja",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "ja",
@@ -153286,7 +153126,7 @@
     "language": "ja",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "ja",
@@ -166203,20 +166043,8 @@
   {
     "language": "nl",
     "namespace": "settings",
-    "key": "personaNav.entitlements",
-    "en": "Entitlements"
-  },
-  {
-    "language": "nl",
-    "namespace": "settings",
     "key": "personaNav.securityFeatures",
     "en": "Security Features"
-  },
-  {
-    "language": "nl",
-    "namespace": "settings",
-    "key": "personaNav.entitlementsSync",
-    "en": "Entitlements Sync"
   },
   {
     "language": "nl",
@@ -181470,26 +181298,6 @@
   {
     "language": "nl",
     "namespace": "about",
-    "key": "details.entitlements",
-    "en": [
-      "• Define reusable personas (e.g., Analyst, Engineer).",
-      "• Assign personas to Databricks groups.",
-      "• Simplify privilege management at scale."
-    ]
-  },
-  {
-    "language": "nl",
-    "namespace": "about",
-    "key": "details.entitlements-sync",
-    "en": [
-      "• Keep entitlements aligned with external systems (e.g., IDP).",
-      "• Detect and resolve synchronization conflicts.",
-      "• Maintain audit logs of all changes."
-    ]
-  },
-  {
-    "language": "nl",
-    "namespace": "about",
     "key": "details.catalog-commander",
     "en": [
       "• Norton Commander-inspired dual-pane explorer for managing catalog assets.",
@@ -183615,7 +183423,7 @@
     "language": "nl",
     "namespace": "data-products",
     "key": "details.actions.createGenieSpace",
-    "en": "Create Genie Space"
+    "en": "Create Genie Agent"
   },
   {
     "language": "nl",
@@ -184251,13 +184059,13 @@
     "language": "nl",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceRequesting",
-    "en": "Requesting Genie Space creation..."
+    "en": "Requesting Genie Agent creation..."
   },
   {
     "language": "nl",
     "namespace": "data-products",
     "key": "details.toasts.genieSpaceInitiated",
-    "en": "Genie Space creation initiated."
+    "en": "Genie Agent creation initiated."
   },
   {
     "language": "nl",
@@ -184305,7 +184113,7 @@
     "language": "nl",
     "namespace": "data-products",
     "key": "details.confirms.createGenieSpace",
-    "en": "Create a Genie Space for \"{{name}}\"?"
+    "en": "Create a Genie Agent for \"{{name}}\"?"
   },
   {
     "language": "nl",

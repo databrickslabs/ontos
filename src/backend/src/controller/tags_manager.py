@@ -147,7 +147,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         
         return result
 
-    def delete_namespace(self, db: Session, *, namespace_id: UUID) -> bool:
+    def delete_namespace(
+        self, db: Session, *, namespace_id: UUID, user_email: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
+    ) -> bool:
         # Ensure it's not the default namespace
         db_namespace = self._namespace_repo.get(db, id=namespace_id)
         if db_namespace and db_namespace.name == DEFAULT_NAMESPACE_NAME:
@@ -158,13 +161,67 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # if tags_in_namespace:
         #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Namespace not empty. Delete tags first.")
         
+        # Its Git file name, read while the namespace is there
+        delivery_snapshot = self._delivery_snapshot(db_namespace) if db_namespace else None
         deleted_count = self._namespace_repo.remove(db, id=namespace_id)
         if deleted_count:
+            if delivery_snapshot:
+                # The file goes once the delete is committed
+                from src.controller.delivery_service import DeliveryChangeType
+                self._queue_delivery(
+                    entity=delivery_snapshot, change_type=DeliveryChangeType.TAG_DELETE, db=db,
+                    user=user_email, background_tasks=background_tasks,
+                )
             db.commit()
             return True
         return False
 
     # --- Entity Tagging Methods (generic across entity types) ---
+    @staticmethod
+    def _check_possible_value(tag_db: TagDb, value: Optional[str]) -> None:
+        """Refuse a value outside the tag's possible_values (422). ``None`` keeps the
+        stored value and ``""`` clears it, so neither is checked."""
+        allowed = tag_db.possible_values or []
+        if value and allowed and value not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "tag_value_not_allowed",
+                    "message": f"Value '{value}' is not one of the possible values of tag '{tag_db.name}'.",
+                    "params": {"tag": tag_db.name, "value": value, "allowed": list(allowed)},
+                },
+            )
+
+    def check_assigned_values(
+        self, db: Session, tags: List[Any], *, entity_id: Optional[str] = None, entity_type: Optional[str] = None,
+    ) -> None:
+        """Refuse out-of-list values before anything is written. Takes FQN strings, dicts
+        or AssignedTagCreate; entries that don't parse are left to the caller's own handling.
+        With an entity, a value the entity already stores is not checked again (#1421)."""
+        stored: Dict[UUID, Optional[str]] = {}
+        if entity_id is not None and entity_type is not None:
+            stored = {
+                t.tag_id: t.assigned_value
+                for t in self.list_assigned_tags(db, entity_id=str(entity_id), entity_type=entity_type)
+            }
+        for tag_in in tags:
+            try:
+                if isinstance(tag_in, str):
+                    tag_in = AssignedTagCreate(tag_fqn=tag_in)
+                elif isinstance(tag_in, dict):
+                    tag_in = AssignedTagCreate(**tag_in)
+            except (ValueError, TypeError):
+                continue
+            if not tag_in.assigned_value:
+                continue
+            tag_db = (
+                self._tag_repo.get(db, id=tag_in.tag_id) if tag_in.tag_id
+                else self._tag_repo.get_by_fully_qualified_name(db, fqn=tag_in.tag_fqn) if tag_in.tag_fqn
+                else None
+            )
+            if tag_db and stored.get(tag_db.id) != tag_in.assigned_value:
+                self._check_possible_value(tag_db, tag_in.assigned_value)
+
     def list_assigned_tags(self, db: Session, *, entity_id: str, entity_type: str) -> List[AssignedTag]:
         return self._entity_assoc_repo.get_assigned_tags_for_entity(db, entity_id=entity_id, entity_type=entity_type)
 
@@ -180,6 +237,8 @@ class TagsManager(DeliveryMixin, SearchableAsset):
     ) -> List[AssignedTag]:
         """Replace the tags of an entity. With ``commit=False`` (a batch import,
         inside the savepoint of the entity) the change is only flushed."""
+        self.check_assigned_values(db, tags, entity_id=str(entity_id), entity_type=entity_type)
+        before = {t.tag_id: t.assigned_value for t in self.list_assigned_tags(db, entity_id=str(entity_id), entity_type=entity_type)}
         ns_repo = self._namespace_repo
         # Clearing is logged only when there was something to clear (#1435).
         had_tags = not tags and db.query(EntityTagAssociationDb.id).filter_by(
@@ -195,8 +254,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             ns_repo=ns_repo,
         )
         
-        # Log to change log for timeline
-        if tags or had_tags:
+        # Log to change log for timeline, only when the set of tags or values
+        # changed; clearing is logged only when there was something to clear (#1435).
+        changed = before != {t.tag_id: t.assigned_value for t in assigned}
+        if (tags and changed) or had_tags:
             try:
                 from src.controller.change_log_manager import change_log_manager
                 tag_names = [t.tag_fqn if hasattr(t, 'tag_fqn') else str(t) for t in tags[:5]]
@@ -235,8 +296,12 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         self, db: Session, *, entity_id: str, entity_type: str, tag_id: UUID,
         assigned_value: Optional[str], user_email: Optional[str], commit: bool = True,
     ) -> AssignedTag:
-        """Assign a tag to an entity. With ``commit=False`` (a workflow step, inside
-        its savepoint) the change is only flushed."""
+        """Assign a tag to an entity. With ``commit=False`` (inside the caller's
+        transaction: a workflow step's savepoint, a contract update) the change is
+        only flushed."""
+        tag_to_assign = self._tag_repo.get(db, id=tag_id)
+        if tag_to_assign:
+            self._check_possible_value(tag_to_assign, assigned_value)
         previous = (
             db.query(EntityTagAssociationDb.assigned_value)
             .filter_by(entity_id=entity_id, entity_type=entity_type, tag_id=tag_id)
@@ -260,24 +325,17 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # assignment changed: re-adding a tag without a value keeps it (#1420)
         stored_value = assoc.assigned_value
         if previous is None or previous[0] != stored_value:
-            try:
-                from src.controller.change_log_manager import change_log_manager
-                change_log_manager.log_change_with_details(
-                    db,
-                    entity_type=entity_type,
-                    entity_id=str(entity_id),
-                    action="TAG_ASSIGN",
-                    username=user_email,
-                    commit=commit,
-                    details={
-                        "tag": tag_fqn,
-                        "assigned_value": stored_value,
-                        "summary": f"Tag '{tag_fqn}' assigned" + (f" with value '{stored_value}'" if stored_value else "") + (f" by {user_email}" if user_email else ""),
-                    },
-                )
-            except Exception as log_err:
-                logger.warning(f"Failed to log change for tag assign: {log_err}")
-        
+            self._log_tag_change(db, commit, entity_type=entity_type, entity_id=str(entity_id),
+                action="TAG_ASSIGN", username=user_email,
+                details={
+                    "tag": tag_fqn,
+                    "assigned_value": stored_value,
+                    "summary": f"Tag '{tag_fqn}' assigned"
+                    + (f" with value '{stored_value}'" if stored_value else "")
+                    + (f" by {user_email}" if user_email else ""),
+                },
+            )
+
         if commit:
             db.commit()
         else:
@@ -299,8 +357,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         self, db: Session, *, entity_id: str, entity_type: str, tag_id: UUID,
         user_email: Optional[str] = None, commit: bool = True,
     ) -> bool:
-        """Remove a tag from an entity. With ``commit=False`` (a workflow step, inside
-        its savepoint) the change is only flushed."""
+        """Remove a tag from an entity; ``commit=False`` only flushes (as ``add_tag_to_entity``)."""
         # Get tag info before removal for change log
         tag_db = self._tag_repo.get(db, id=tag_id)
         tag_fqn = None
@@ -311,27 +368,36 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         ok = self._entity_assoc_repo.remove_tag_from_entity(db, entity_id=entity_id, entity_type=entity_type, tag_id=tag_id)
         if ok:
             # Log to change log for timeline
-            try:
-                from src.controller.change_log_manager import change_log_manager
-                change_log_manager.log_change_with_details(
-                    db,
-                    entity_type=entity_type,
-                    entity_id=str(entity_id),
-                    action="TAG_REMOVE",
-                    username=user_email,
-                    commit=commit,
-                    details={
-                        "tag": tag_fqn or str(tag_id),
-                        "summary": f"Tag '{tag_fqn or str(tag_id)}' removed" + (f" by {user_email}" if user_email else ""),
-                    },
-                )
-            except Exception as log_err:
-                logger.warning(f"Failed to log change for tag removal: {log_err}")
+            self._log_tag_change(db, commit, entity_type=entity_type, entity_id=str(entity_id),
+                action="TAG_REMOVE", username=user_email,
+                details={
+                    "tag": tag_fqn or str(tag_id),
+                    "summary": f"Tag '{tag_fqn or str(tag_id)}' removed"
+                    + (f" by {user_email}" if user_email else ""),
+                },
+            )
             if commit:
                 db.commit()
             else:
                 db.flush()
         return ok
+
+    @staticmethod
+    def _log_tag_change(db: Session, commit: bool, **entry: Any) -> None:
+        """A change-log entry of a tag change; a failed write is only logged.
+
+        With ``commit=False`` it is written in a savepoint, so a failed write doesn't
+        abort the caller's transaction (Postgres), and isn't committed here.
+        """
+        from src.controller.change_log_manager import change_log_manager
+        try:
+            if commit:
+                change_log_manager.log_change_with_details(db, **entry)
+            else:
+                with db.begin_nested():
+                    change_log_manager.log_change_with_details(db, **entry, commit=False)
+        except Exception as log_err:
+            logger.warning(f"Failed to log change for {entry.get('action')}: {log_err}")
 
     def get_or_create_default_namespace(self, db: Session, *, user_email: Optional[str]) -> TagNamespaceDb:
         """Ensures the default namespace exists, creating it if necessary."""
@@ -339,7 +405,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         return self._namespace_repo.get_or_create_default_namespace(db, user_email=user_email)
 
     # --- Tag Methods ---
-    def create_tag(self, db: Session, *, tag_in: TagCreate, user_email: Optional[str]) -> Tag:
+    def create_tag(
+        self, db: Session, *, tag_in: TagCreate, user_email: Optional[str],
+        background_tasks: Optional[Any] = None,
+    ) -> Tag:
         namespace_id_to_use: Optional[UUID] = tag_in.namespace_id
         
         if not namespace_id_to_use:
@@ -372,6 +441,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         db_tag = self._tag_repo.create_with_namespace(db, obj_in=tag_in, namespace_id=namespace_id_to_use, user_email=user_email)
         db.commit()
+        self._deliver_namespace_of_tag(db, namespace_id_to_use, user_email, background_tasks)
         db.refresh(db_tag)
         # Eager load namespace for the response model
         db.refresh(db_tag, attribute_names=['namespace'])
@@ -404,7 +474,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         )
         return [Tag.from_orm(tag) for tag in db_tags]
 
-    def update_tag(self, db: Session, *, tag_id: UUID, tag_in: TagUpdate, user_email: Optional[str]) -> Optional[Tag]:
+    def update_tag(
+        self, db: Session, *, tag_id: UUID, tag_in: TagUpdate, user_email: Optional[str],
+        background_tasks: Optional[Any] = None,
+    ) -> Optional[Tag]:
         db_tag = self._tag_repo.get(db, id=tag_id)
         if not db_tag:
             return None
@@ -429,29 +502,119 @@ class TagsManager(DeliveryMixin, SearchableAsset):
 
         updated_db_tag = self._tag_repo.update(db, db_obj=db_tag, obj_in=tag_in, user_email=user_email)
         db.commit()
+        self._deliver_namespace_of_tag(db, updated_db_tag.namespace_id, user_email, background_tasks)
         db.refresh(updated_db_tag)
         db.refresh(updated_db_tag, attribute_names=['namespace']) # Ensure namespace is loaded for FQN
         self._update_search_index(updated_db_tag)
         return Tag.from_orm(updated_db_tag)
 
-    def delete_tag(self, db: Session, *, tag_id: UUID) -> bool:
+    def delete_tag(
+        self, db: Session, *, tag_id: UUID, user_email: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
+    ) -> bool:
         # Check if tag is a parent to any other tags
         children_count = db.query(func.count(TagDb.id)).filter(TagDb.parent_id == tag_id).scalar()
         if children_count > 0:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, 
                                 detail=f"Tag ID '{tag_id}' is a parent to {children_count} other tag(s). Delete children first or reassign parent.")
-        
-        # Check if tag is associated with any entities (future enhancement)
-        # assoc_count = db.query(func.count(EntityTagAssociationDb.id)).filter(EntityTagAssociationDb.tag_id == tag_id).scalar()
-        # if assoc_count > 0:
-        #     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Tag is associated with {assoc_count} entities. Remove associations first.")
 
+        # The assignments go with the tag, in this transaction (#1539): the foreign key
+        # on entity_tag_associations.tag_id has no ON DELETE, so PostgreSQL refuses the
+        # tag delete while any assignment exists. The entities that lose the tag get
+        # their search entries rebuilt after the commit.
+        affected = self._entity_assoc_repo.get_entities_for_tag(db, tag_id=tag_id)
+        tag_db = self._tag_repo.get(db, id=tag_id)
+        tag_fqn = None
+        if tag_db:
+            ns = self._namespace_repo.get(db, id=tag_db.namespace_id) if tag_db.namespace_id else None
+            tag_fqn = f"{(ns.name if ns else DEFAULT_NAMESPACE_NAME)}{TAG_NAMESPACE_SEPARATOR}{tag_db.name}"
+        db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id == tag_id).delete(
+            synchronize_session=False,
+        )
+
+        namespace_id = db.query(TagDb.namespace_id).filter(TagDb.id == tag_id).scalar()
         deleted_count = self._tag_repo.remove(db, id=tag_id)
         if deleted_count:
             self._notify_index_remove(f"tag::{tag_id}")
+            # One TAG_REMOVE per entity that loses the tag, as a tag removal logs it,
+            # in this transaction (#1539).
+            for entity_id, entity_type in affected:
+                self._log_tag_change(
+                    db, False, entity_type=entity_type, entity_id=str(entity_id),
+                    action="TAG_REMOVE", username=user_email,
+                    details={
+                        "tag": tag_fqn or str(tag_id),
+                        "summary": f"Tag '{tag_fqn or str(tag_id)}' removed"
+                        + (f" by {user_email}" if user_email else "")
+                        + " (tag deleted)",
+                    },
+                )
             db.commit()
+            self._refresh_tagged_search_entries(db, affected)
+            self._deliver_namespace_of_tag(db, namespace_id, user_email, background_tasks)
             return True
         return False
+
+    def _refresh_tagged_search_entries(self, db: Session, affected: List[tuple]) -> None:
+        """Rebuild the search entries of the entities that lost a tag (#1539).
+
+        Only products and contracts index their assigned tags; assets index their own
+        JSON tags column. Best effort: a failure is logged and never fails the delete.
+        Products are built with this TagsManager, so the rebuilt entry keeps the tags
+        the product still has (a manager without it indexes no tags at all).
+        """
+        from src.common.app_state import get_app_state_manager
+        from src.controller.data_contracts_manager import reindex_contract_in_search_index
+        from src.controller.data_products_manager import DataProductsManager
+        from src.db_models.data_contracts import DataContractDb
+        from src.db_models.data_products import DataProductDb
+
+        search_manager = get_app_state_manager('search_manager')
+        if search_manager is None:
+            return
+        for entity_id, entity_type in affected:
+            # A savepoint per entity: on PostgreSQL a failed read would otherwise abort
+            # the request transaction, and the audit write after this delete with it.
+            try:
+                with db.begin_nested():
+                    if entity_type == 'data_product':
+                        if db.get(DataProductDb, entity_id) is None:
+                            continue
+                        manager = DataProductsManager(
+                            db=db,
+                            notifications_manager=get_app_state_manager('notifications_manager'),
+                            tags_manager=self,
+                        )
+                        manager.set_search_manager(search_manager)
+                        product = manager.get_product(str(entity_id))
+                        if product is not None:
+                            manager._update_search_index(product)
+                    elif entity_type == 'data_contract':
+                        row = db.get(DataContractDb, entity_id)
+                        if row is not None:
+                            reindex_contract_in_search_index(row, db)
+            except Exception as e:
+                logger.warning(f"Search entry of {entity_type} {entity_id} not refreshed after tag delete: {e}")
+
+    def _deliver_namespace_of_tag(
+        self, db: Session, namespace_id: Optional[UUID], user_email: Optional[str],
+        background_tasks: Optional[Any] = None,
+    ) -> None:
+        """A tag changed: its namespace's file, which lists the tags, is delivered again.
+
+        Called after the commit. With ``background_tasks`` (the routes) the delivery
+        runs after the response, off the event loop: a Git write can wait for the
+        working-copy lock during a push. Without them it runs inline.
+        """
+        if namespace_id is None:
+            return
+        from src.controller.delivery_service import DeliveryChangeType
+        db_namespace = self._namespace_repo.get(db, id=namespace_id)
+        if db_namespace is not None:
+            self._queue_delivery(
+                entity=db_namespace, change_type=DeliveryChangeType.TAG_UPDATE, user=user_email,
+                background_tasks=background_tasks,
+            )
 
     # --- Namespace Permission Methods ---
     def add_permission_to_namespace(self, db: Session, *, namespace_id: UUID, perm_in: TagNamespacePermissionCreate, user_email: Optional[str]) -> TagNamespacePermission:

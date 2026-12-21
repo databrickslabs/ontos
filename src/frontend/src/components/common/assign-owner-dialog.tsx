@@ -6,6 +6,10 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, AlertCircle } from 'lucide-react';
@@ -26,6 +30,25 @@ interface AssignOwnerDialogProps {
   initialName?: string;
 }
 
+// Business role names that make their holder an owner for owner-routed approvals and
+// notifications. Compared lowercased and untrimmed, exactly as the backend's owner
+// resolution does (is_owner_business_role, which also gives an owner's is_owner_role).
+const OWNER_ROLE_NAMES = ['data owner', 'owner'];
+
+/** Whether owners holding this role are resolved as the entity's owners. */
+export function isOwnerRole(role: Pick<BusinessRoleRead, 'name'>): boolean {
+  return OWNER_ROLE_NAMES.includes(role.name.toLowerCase());
+}
+
+/**
+ * The role the dialog preselects: Data Owner, else Owner, else the first approver role,
+ * else the first role. Never silently a role that doesn't own the entity when one exists.
+ */
+export function defaultOwnerRole(roles: BusinessRoleRead[]): BusinessRoleRead | undefined {
+  const byName = (name: string) => roles.find((r) => r.name.toLowerCase() === name);
+  return byName('data owner') ?? byName('owner') ?? roles.find((r) => r.is_approver) ?? roles[0];
+}
+
 export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, onSuccess, initialEmail, initialName }: AssignOwnerDialogProps) {
   const { t } = useTranslation('common');
   const { get: apiGet, post: apiPost } = useApi();
@@ -37,7 +60,7 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
 
   const [userEmail, setUserEmail] = useState('');
   const [userName, setUserName] = useState('');
-  const [defaultRoleId, setDefaultRoleId] = useState<string | null>(null);
+  const [roleId, setRoleId] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && roles.length === 0) {
@@ -49,15 +72,20 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
             if (active.length === 0) {
               setNoRolesError(true);
             } else {
-              // Prefer a role named "Business Owner", else use the first active role
-              const boRole = active.find((r) => r.name.toLowerCase() === 'business owner');
-              setDefaultRoleId(boRole ? boRole.id : active[0].id);
+              setRoleId(defaultOwnerRole(active)?.id ?? null);
               setNoRolesError(false);
             }
           }
         });
     }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reopened with the roles already loaded: preselect the default role again
+  useEffect(() => {
+    if (open && roles.length > 0 && roleId == null) {
+      setRoleId(defaultOwnerRole(roles)?.id ?? null);
+    }
+  }, [open, roles, roleId]);
 
   useEffect(() => {
     if (open) {
@@ -66,13 +94,13 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
     } else {
       setUserEmail('');
       setUserName('');
-      setDefaultRoleId(null);
+      setRoleId(null);
       setNoRolesError(false);
     }
   }, [open, initialEmail, initialName]);
 
   const handleSubmit = async () => {
-    if (!userEmail.trim() || !defaultRoleId) return;
+    if (!userEmail.trim() || !roleId) return;
     setSubmitting(true);
     try {
       const res = await apiPost('/api/business-owners', {
@@ -80,9 +108,14 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
         object_id: objectId,
         user_email: userEmail.trim(),
         user_name: userName.trim() || null,
-        role_id: defaultRoleId,
+        role_id: roleId,
       });
-      if (res.error) throw new Error(res.error);
+      if (res.error) {
+        // A coded refusal (e.g. business_role_inactive) in the user's language
+        throw new Error(res.errorCode
+          ? t(`common:assignOwner.errors.${res.errorCode}`, { ...(res.errorParams ?? {}), defaultValue: res.error })
+          : res.error);
+      }
       toast({ title: t('common:assignOwner.title'), description: t('common:assignOwner.assignedSuccess') });
       onOpenChange(false);
       onSuccess();
@@ -93,7 +126,8 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
     }
   };
 
-  const isValid = userEmail.trim().length > 0 && !noRolesError && defaultRoleId != null;
+  const isValid = userEmail.trim().length > 0 && !noRolesError && roleId != null;
+  const selectedRole = roles.find((r) => r.id === roleId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -101,7 +135,7 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
         <DialogHeader>
           <DialogTitle>{t('common:assignOwner.title')}</DialogTitle>
           <DialogDescription>
-            {t('assignDialog.description', { defaultValue: 'Assign a business owner.' })}
+            {t('common:assignOwner.description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -110,7 +144,7 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
               <AlertDescription>
-                {t('assignDialog.noRolesError', { defaultValue: 'No business roles configured; ask an admin.' })}
+                {t('common:assignOwnerRole.noRoles')}
               </AlertDescription>
             </Alert>
           )}
@@ -135,6 +169,39 @@ export function AssignOwnerDialog({ open, onOpenChange, objectType, objectId, on
               onChange={(e) => setUserName(e.target.value)}
             />
           </div>
+
+          {roles.length > 0 && (
+            <div className="grid gap-2">
+              <Label htmlFor="owner-role">{t('common:assignOwner.roleLabel')} *</Label>
+              <Select value={roleId ?? undefined} onValueChange={setRoleId}>
+                <SelectTrigger id="owner-role" aria-label={t('common:assignOwner.roleLabel')}>
+                  <SelectValue placeholder={t('common:assignOwner.rolePlaceholder')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {roles.map((role) => (
+                    <SelectItem key={role.id} value={role.id}>
+                      <span className="flex items-center gap-2">
+                        {role.name}
+                        {isOwnerRole(role) && (
+                          <Badge variant="secondary" className="text-xs">
+                            {t('common:assignOwnerRole.ownerBadge')}
+                          </Badge>
+                        )}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {selectedRole?.description && (
+                <p className="text-xs text-muted-foreground">{selectedRole.description}</p>
+              )}
+              {selectedRole && !isOwnerRole(selectedRole) && objectType !== 'data_domain' && (
+                <p className="text-xs text-amber-700 dark:text-amber-400" role="note">
+                  {t('common:assignOwnerRole.notOwnerHint')}
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         <DialogFooter>

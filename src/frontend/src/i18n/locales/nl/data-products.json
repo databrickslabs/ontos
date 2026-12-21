@@ -28,7 +28,7 @@
     "noEdit": "Je hebt geen toestemming om dataproducten te bewerken.",
     "noDelete": "Je hebt geen toestemming om dataproducten te verwijderen.",
     "noBulkDelete": "Je hebt geen toestemming voor bulk verwijdering.",
-    "noGenieSpace": "Je hebt geen toestemming om Genie Spaces aan te maken.",
+    "noGenieSpace": "Je hebt geen toestemming om Genie Agents aan te maken.",
     "noUpload": "Je hebt geen toestemming om dataproducten te uploaden."
   },
   "bulk": {
@@ -39,8 +39,8 @@
     "deleteErrorCount": "{{count}} product(en) konden niet worden verwijderd. Eerste fout: {{error}}",
     "requestAccessTitle": "Toegang aanvragen voor geselecteerde",
     "requestAccess": "Toegang Aanvragen ({{count}})",
-    "createGenieSpaceTitle": "Genie Space aanmaken van geselecteerde",
-    "createGenieSpace": "Genie Space Aanmaken ({{count}})",
+    "createGenieSpaceTitle": "Genie Agent aanmaken van geselecteerde",
+    "createGenieSpace": "Genie Agent Aanmaken ({{count}})",
     "deleteTitle": "Geselecteerde verwijderen",
     "deleteSelected": "Geselecteerde Verwijderen ({{count}})"
   },
@@ -83,12 +83,12 @@
   "genie": {
     "noSelection": "Geen Selectie",
     "selectAtLeastOne": "Selecteer alstublieft minimaal één dataproduct.",
-    "createConfirm": "Een Genie Space aanmaken voor {{count}} geselecteerde product(en)?",
-    "initiating": "Genie Space Initiëren",
-    "requestingCreation": "Genie Space aanmaak aanvragen voor {{count}} product(en)...",
+    "createConfirm": "Een Genie Agent aanmaken voor {{count}} geselecteerde product(en)?",
+    "initiating": "Genie Agent Initiëren",
+    "requestingCreation": "Genie Agent aanmaak aanvragen voor {{count}} product(en)...",
     "requestSubmitted": "Verzoek Verzonden",
-    "willBeNotified": "Genie Space aanmaak geïnitieerd. Je wordt op de hoogte gebracht.",
-    "creationError": "Kon Genie Space aanmaak niet starten."
+    "willBeNotified": "Genie Agent aanmaak geïnitieerd. Je wordt op de hoogte gebracht.",
+    "creationError": "Kon Genie Agent aanmaak niet starten."
   },
   "navigation": {
     "error": "Navigatie Fout",
@@ -236,7 +236,7 @@
     "actions": {
       "requestAccess": "Aanvragen...",
       "certify": "Certificeren",
-      "createGenieSpace": "Genie Space aanmaken",
+      "createGenieSpace": "Genie Agent aanmaken",
       "cloneForEditing": "Klonen voor bewerking",
       "commitChanges": "Wijzigingen committen",
       "discardDraft": "Concept verwerpen",
@@ -364,8 +364,8 @@
       "iriLinkedMessage": "IRI gekoppeld aan dataproduct.",
       "iriRemovedTitle": "Verwijderd",
       "iriRemovedMessage": "IRI-koppeling verwijderd.",
-      "genieSpaceRequesting": "Genie Space aanmaak aanvragen...",
-      "genieSpaceInitiated": "Genie Space aanmaak geïnitieerd."
+      "genieSpaceRequesting": "Genie Agent aanmaak aanvragen...",
+      "genieSpaceInitiated": "Genie Agent aanmaak geïnitieerd."
     },
     "confirms": {
       "deleteProduct": "Dataproduct \"{{name}}\" verwijderen?",
@@ -375,9 +375,13 @@
       "deleteManagementPort": "Deze management poort verwijderen?",
       "deleteSupportChannel": "Dit supportkanaal verwijderen?",
       "unlinkContract": "Contract ontkoppelen van deze levering?",
-      "createGenieSpace": "Een Genie Space aanmaken voor \"{{name}}\"?"
+      "createGenieSpace": "Een Genie Agent aanmaken voor \"{{name}}\"?"
     },
-    "contractDangling": "Contract bestaat niet meer"
+    "contractDangling": "Contract bestaat niet meer",
+    "errors": {
+      "complianceIncomplete": "Publiceren niet mogelijk: verplichte compliancevelden ontbreken: {{missing}}.",
+      "complianceIncompleteReactivate": "Het product kan niet opnieuw worden geactiveerd: verplichte compliancevelden ontbreken: {{missing}}."
+    }
   },
   "form": {
     "createTitle": "Dataproduct Aanmaken",
@@ -1014,7 +1018,28 @@
     "required": "Vereist",
     "advisory": "Adviserend",
     "overTime": "Volwassenheid in de tijd",
-    "retry": "Opnieuw proberen"
+    "retry": "Opnieuw proberen",
+    "currentLevel": "Huidig niveau",
+    "nextLevel": "Volgend niveau",
+    "belowFirstLevel": "Onder het eerste niveau",
+    "topLevelReached": "Hoogste niveau bereikt",
+    "noLevels": "Er zijn nog geen volwassenheidsniveaus voor dit type gedefinieerd.",
+    "gateStatus": {
+      "pass": "Geslaagd",
+      "fail": "Niet geslaagd",
+      "warn": "Niet voldaan"
+    }
+  },
+  "maturityGateCodes": {
+    "maturity_uc_table_client_unavailable": "Unity Catalog is niet bereikbaar, dus de velden van tabel {{tableName}} ontbreken.",
+    "maturity_uc_table_unreadable": "Tabel {{tableName}} kan niet uit Unity Catalog worden gelezen, dus de velden ontbreken.",
+    "maturity_uc_table_read_failed": "Tabel {{tableName}} kon niet uit Unity Catalog worden gelezen, dus de velden ontbreken.",
+    "maturity_gate_error": "Gate {{gateName}} kon niet worden geëvalueerd. De details staan in het serverlogboek.",
+    "maturity_level_partial": "Het niveau telt alleen de controles die tabel {{tableName}} niet nodig hebben; het asset kan een hoger niveau halen."
+  },
+  "maturityResult": {
+    "notStored": "Nu berekend en niet opgeslagen: de geschiedenis toont de opgeslagen evaluaties. Evalueer opnieuw om dit resultaat op te slaan.",
+    "notEvaluated": "Niet geëvalueerd"
   },
   "createDialog": {
     "editTitle": "Dataproduct-metadata bewerken",
@@ -1066,7 +1091,7 @@
     "contractLabel": "Contract:",
     "productNameLabel": "Productnaam *",
     "productNamePlaceholder": "bijv. Customer Analytics Product",
-    "productTypeLabel": "Producttype *",
+    "productTypeLabel": "Producttype",
     "productTypePlaceholder": "Selecteer producttype",
     "versionLabel": "Versie *",
     "versionPlaceholder": "bijv. v1.0.0",
@@ -1078,8 +1103,8 @@
     "errors": {
       "nameRequired": "Productnaam is verplicht",
       "versionRequired": "Versie is verplicht",
-      "typeRequired": "Producttype is verplicht",
-      "createError": "Aanmaken van product vanuit contract mislukt"
+      "createError": "Aanmaken van product vanuit contract mislukt",
+      "unknown_data_product_type": "Het producttype \"{{key}}\" bestaat niet of is gedeactiveerd. Kies een ander type."
     },
     "messages": {
       "productCreated": "Product Aangemaakt",
@@ -1187,5 +1212,36 @@
     "colSubscriber": "Abonnee",
     "colSubscribed": "Geabonneerd",
     "colReason": "Reden"
+  },
+  "dataProductType": {
+    "source-aligned": "Brongericht",
+    "aggregate": "Aggregaat",
+    "consumer-aligned": "Consumentgericht",
+    "source": "Bron",
+    "sink": "Bestemming"
+  },
+  "compliance": {
+    "modal": {
+      "defaultTitle": "Compliance",
+      "descriptionWrite": "Vul de complianceinformatie voor dit item in.",
+      "descriptionReadOnly": "Complianceinformatie voor dit item (alleen-lezen).",
+      "noTemplate": "Er is geen actieve compliancesjabloon voor dit item.",
+      "loadFailed": "Compliancegegevens laden mislukt",
+      "saved": "Opgeslagen",
+      "savedDescription": "Complianceinformatie bijgewerkt.",
+      "saveFailed": "Opslaan mislukt",
+      "yes": "Ja",
+      "no": "Nee",
+      "notSet": "Niet ingesteld",
+      "selectPlaceholder": "Selecteren…",
+      "noOptions": "Geen opties gedefinieerd.",
+      "low": "Laag",
+      "high": "Hoog",
+      "rangeLowLabel": "{{label}} minimum",
+      "rangeHighLabel": "{{label}} maximum",
+      "cancel": "Annuleren",
+      "close": "Sluiten",
+      "save": "Opslaan"
+    }
   }
 }

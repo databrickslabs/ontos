@@ -42,6 +42,13 @@
       "pageSize": "Por página",
       "requestReview": "Solicitar revisão"
     },
+    "maturity": {
+      "title": "Tabelas abaixo do primeiro nível",
+      "description": "Suas tabelas e views cuja última avaliação de maturidade não alcançou nenhum nível.",
+      "empty": "Nenhuma das suas tabelas avaliadas está abaixo do primeiro nível.",
+      "more": "Mostrando {{shown}} de {{total}}.",
+      "error": "Não foi possível carregar suas tabelas abaixo do primeiro nível."
+    },
     "maintain": {
       "title": "Manter",
       "description": "Suas solicitações e revisões em aberto.",
@@ -123,6 +130,10 @@
     "title": "Minhas ações",
     "approvals": "Aprovações"
   },
+  "approvalOverdue": {
+    "badge": "Atrasada",
+    "hint": "Aguardando além do prazo; os aprovadores e o solicitante foram lembrados."
+  },
   "quickActions": {
     "title": "Ações rápidas",
     "loading": "Carregando...",
@@ -133,7 +144,6 @@
       "createProduct": "Criar produto de dados",
       "defineContract": "Definir contrato de dados",
       "reviewAssets": "Revisar ativos de dados",
-      "manageEntitlements": "Gerenciar direitos de acesso",
       "catalogCommander": "Catalog Commander",
       "settings": "Configurações"
     }
@@ -240,7 +250,8 @@
       "actions": "Ações"
     },
     "approveDenyRequest": "Aprovar/Negar solicitação",
-    "approveDenyWorkflow": "Aprovar/Negar solicitação de fluxo de trabalho"
+    "approveDenyWorkflow": "Aprovar/Negar solicitação de fluxo de trabalho",
+    "reviewButton": "Revisar"
   },
   "marketplace": {
     "welcome": "Olá",
@@ -295,12 +306,62 @@
       "pills": "Lista",
       "graph": "Grafo"
     },
+    "details": {
+      "status": "Status",
+      "publishedTo": "Publicado para",
+      "statusLabels": {
+        "sandbox": "Sandbox",
+        "draft": "Rascunho",
+        "proposed": "Proposto",
+        "active": "Ativo",
+        "deprecated": "Em desativação",
+        "retired": "Desativado",
+        "under_review": "Em revisão",
+        "approved": "Aprovado"
+      },
+      "scopes": {
+        "domain": "Domínio",
+        "organization": "Organização",
+        "external": "Externo"
+      }
+    },
+    "filters": {
+      "activeDomains": "Filtrado por:",
+      "removeDomain": "Remover {{name}} do filtro",
+      "focusNotFiltering": "{{name}} aparece no grafo, mas não está filtrando. Clique em um nó para filtrar por ele.",
+      "noDomainFilter": "Mostrando produtos de todos os domínios. Clique em um domínio no grafo para filtrar.",
+      "advanced": "Filtros avançados"
+    },
+    "graph": {
+      "rootDomain": "Domínio de nível superior"
+    },
+    "trust": {
+      "retiring": "Em desativação",
+      "preview": "Prévia",
+      "retiringUseInstead": "Em desativação, use {{name}}",
+      "retiringNoReplacement": "Em desativação, sem substituto indicado"
+    },
+    "search": {
+      "error": "A busca está indisponível no momento.",
+      "clear": "Limpar busca",
+      "searchAllDomains": "Buscar em todos os domínios"
+    },
     "exactMatchOnly": "Somente correspondência exata",
     "selectDomainForGraph": "Selecione um domínio para ver sua hierarquia.",
     "domainInfo": {
       "parentDomain": "Pai",
       "childDomains": "{{count}} domínio filho",
-      "childDomains_other": "{{count}} domínios filhos"
+      "childDomains_other": "{{count}} domínios filhos",
+      "open": "Informações do domínio: {{name}}",
+      "loading": "Carregando domínio…",
+      "unavailable": "Domínio indisponível",
+      "title": "Domínio de dados",
+      "subDomains": "Subdomínios",
+      "ownerTeam": "Equipe responsável",
+      "teams": "Equipes",
+      "publishedProducts": "Produtos publicados",
+      "activeContracts": "Contratos ativos",
+      "assets": "Ativos"
     },
     "tilesPerRow": {
       "placeholder": "Cartões",

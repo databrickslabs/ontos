@@ -28,7 +28,7 @@
     "noEdit": "Sie haben keine Berechtigung, Datenprodukte zu bearbeiten.",
     "noDelete": "Sie haben keine Berechtigung, Datenprodukte zu löschen.",
     "noBulkDelete": "Sie haben keine Berechtigung für Massenlöschung.",
-    "noGenieSpace": "Sie haben keine Berechtigung, Genie Spaces zu erstellen.",
+    "noGenieSpace": "Sie haben keine Berechtigung, Genie Agents zu erstellen.",
     "noUpload": "Sie haben keine Berechtigung, Datenprodukte hochzuladen."
   },
   "bulk": {
@@ -39,8 +39,8 @@
     "deleteErrorCount": "{{count}} Produkt(e) konnten nicht gelöscht werden. Erster Fehler: {{error}}",
     "requestAccessTitle": "Zugriff für Auswahl anfordern",
     "requestAccess": "Zugriff anfordern ({{count}})",
-    "createGenieSpaceTitle": "Genie Space aus Auswahl erstellen",
-    "createGenieSpace": "Genie Space erstellen ({{count}})",
+    "createGenieSpaceTitle": "Genie Agent aus Auswahl erstellen",
+    "createGenieSpace": "Genie Agent erstellen ({{count}})",
     "deleteTitle": "Auswahl löschen",
     "deleteSelected": "Auswahl löschen ({{count}})"
   },
@@ -83,12 +83,12 @@
   "genie": {
     "noSelection": "Keine Auswahl",
     "selectAtLeastOne": "Bitte wählen Sie mindestens ein Datenprodukt aus.",
-    "createConfirm": "Genie Space für {{count}} ausgewählte(s) Produkt(e) erstellen?",
-    "initiating": "Genie Space wird initiiert",
-    "requestingCreation": "Genie Space Erstellung für {{count}} Produkt(e) wird angefordert...",
+    "createConfirm": "Genie Agent für {{count}} ausgewählte(s) Produkt(e) erstellen?",
+    "initiating": "Genie Agent wird initiiert",
+    "requestingCreation": "Genie Agent Erstellung für {{count}} Produkt(e) wird angefordert...",
     "requestSubmitted": "Anfrage gesendet",
-    "willBeNotified": "Genie Space Erstellung initiiert. Sie werden benachrichtigt.",
-    "creationError": "Fehler beim Starten der Genie Space Erstellung."
+    "willBeNotified": "Genie Agent Erstellung initiiert. Sie werden benachrichtigt.",
+    "creationError": "Fehler beim Starten der Genie Agent Erstellung."
   },
   "navigation": {
     "error": "Navigationsfehler",
@@ -236,7 +236,7 @@
     "actions": {
       "requestAccess": "Anfordern...",
       "certify": "Zertifizieren",
-      "createGenieSpace": "Genie Space erstellen",
+      "createGenieSpace": "Genie Agent erstellen",
       "cloneForEditing": "Zum Bearbeiten klonen",
       "commitChanges": "Änderungen committen",
       "discardDraft": "Entwurf verwerfen",
@@ -364,8 +364,8 @@
       "iriLinkedMessage": "IRI mit Datenprodukt verknüpft.",
       "iriRemovedTitle": "Entfernt",
       "iriRemovedMessage": "IRI-Verknüpfung entfernt.",
-      "genieSpaceRequesting": "Genie Space Erstellung wird angefordert...",
-      "genieSpaceInitiated": "Genie Space Erstellung initiiert."
+      "genieSpaceRequesting": "Genie Agent Erstellung wird angefordert...",
+      "genieSpaceInitiated": "Genie Agent Erstellung initiiert."
     },
     "confirms": {
       "deleteProduct": "Datenprodukt \"{{name}}\" löschen?",
@@ -375,9 +375,13 @@
       "deleteManagementPort": "Diesen Management-Port löschen?",
       "deleteSupportChannel": "Diesen Support-Kanal löschen?",
       "unlinkContract": "Vertragsverknüpfung mit diesem Deliverable lösen?",
-      "createGenieSpace": "Einen Genie Space für \"{{name}}\" erstellen?"
+      "createGenieSpace": "Einen Genie Agent für \"{{name}}\" erstellen?"
     },
-    "contractDangling": "Vertrag existiert nicht mehr"
+    "contractDangling": "Vertrag existiert nicht mehr",
+    "errors": {
+      "complianceIncomplete": "Veröffentlichung nicht möglich: Pflichtfelder der Compliance fehlen: {{missing}}.",
+      "complianceIncompleteReactivate": "Das Produkt kann nicht reaktiviert werden: Pflichtfelder der Compliance fehlen: {{missing}}."
+    }
   },
   "form": {
     "createTitle": "Datenprodukt erstellen",
@@ -1014,7 +1018,28 @@
     "required": "Erforderlich",
     "advisory": "Beratend",
     "overTime": "Reifegrad im Zeitverlauf",
-    "retry": "Erneut versuchen"
+    "retry": "Erneut versuchen",
+    "currentLevel": "Aktuelle Stufe",
+    "nextLevel": "Nächste Stufe",
+    "belowFirstLevel": "Unter der ersten Stufe",
+    "topLevelReached": "Höchste Stufe erreicht",
+    "noLevels": "Für diesen Typ sind noch keine Reifegradstufen definiert.",
+    "gateStatus": {
+      "pass": "Bestanden",
+      "fail": "Nicht bestanden",
+      "warn": "Nicht erfüllt"
+    }
+  },
+  "maturityGateCodes": {
+    "maturity_uc_table_client_unavailable": "Unity Catalog ist nicht erreichbar, daher fehlen die Felder der Tabelle {{tableName}}.",
+    "maturity_uc_table_unreadable": "Tabelle {{tableName}} kann nicht aus Unity Catalog gelesen werden, daher fehlen ihre Felder.",
+    "maturity_uc_table_read_failed": "Die Tabelle {{tableName}} konnte nicht aus Unity Catalog gelesen werden, daher fehlen ihre Felder.",
+    "maturity_gate_error": "Das Gate {{gateName}} konnte nicht ausgewertet werden. Die Details stehen im Serverprotokoll.",
+    "maturity_level_partial": "Die Stufe zählt nur die Prüfungen, die Tabelle {{tableName}} nicht benötigen; das Asset kann eine höhere Stufe erreichen."
+  },
+  "maturityResult": {
+    "notStored": "Jetzt berechnet und nicht gespeichert: Der Verlauf zeigt die gespeicherten Auswertungen. Neu auswerten, um dieses Ergebnis zu speichern.",
+    "notEvaluated": "Nicht ausgewertet"
   },
   "createDialog": {
     "editTitle": "Datenprodukt-Metadaten bearbeiten",
@@ -1066,7 +1091,7 @@
     "contractLabel": "Vertrag:",
     "productNameLabel": "Produktname *",
     "productNamePlaceholder": "z. B. Customer Analytics Product",
-    "productTypeLabel": "Produkttyp *",
+    "productTypeLabel": "Produkttyp",
     "productTypePlaceholder": "Produkttyp auswählen",
     "versionLabel": "Version *",
     "versionPlaceholder": "z. B. v1.0.0",
@@ -1078,8 +1103,8 @@
     "errors": {
       "nameRequired": "Produktname ist erforderlich",
       "versionRequired": "Version ist erforderlich",
-      "typeRequired": "Produkttyp ist erforderlich",
-      "createError": "Produkt konnte nicht aus dem Vertrag erstellt werden"
+      "createError": "Produkt konnte nicht aus dem Vertrag erstellt werden",
+      "unknown_data_product_type": "Der Produkttyp „{{key}}“ existiert nicht oder wurde deaktiviert. Wählen Sie einen anderen Typ."
     },
     "messages": {
       "productCreated": "Produkt erstellt",
@@ -1187,5 +1212,36 @@
     "colSubscriber": "Abonnent",
     "colSubscribed": "Abonniert",
     "colReason": "Grund"
+  },
+  "dataProductType": {
+    "source-aligned": "Quellorientiert",
+    "aggregate": "Aggregat",
+    "consumer-aligned": "Verbraucherorientiert",
+    "source": "Quelle",
+    "sink": "Senke"
+  },
+  "compliance": {
+    "modal": {
+      "defaultTitle": "Compliance",
+      "descriptionWrite": "Vervollständige die Compliance-Informationen für dieses Element.",
+      "descriptionReadOnly": "Compliance-Informationen zu diesem Element (nur lesen).",
+      "noTemplate": "Für dieses Element gibt es keine aktive Compliance-Vorlage.",
+      "loadFailed": "Compliance-Daten konnten nicht geladen werden",
+      "saved": "Gespeichert",
+      "savedDescription": "Compliance-Informationen aktualisiert.",
+      "saveFailed": "Speichern fehlgeschlagen",
+      "yes": "Ja",
+      "no": "Nein",
+      "notSet": "Nicht festgelegt",
+      "selectPlaceholder": "Auswählen…",
+      "noOptions": "Keine Optionen definiert.",
+      "low": "Niedrig",
+      "high": "Hoch",
+      "rangeLowLabel": "{{label}} untere Grenze",
+      "rangeHighLabel": "{{label}} obere Grenze",
+      "cancel": "Abbrechen",
+      "close": "Schließen",
+      "save": "Speichern"
+    }
   }
 }

@@ -15,7 +15,8 @@
     "criticalIssues": "Kritieke Problemen",
     "requireAttention": "Vereisen aandacht",
     "lastUpdated": "Laatst Bijgewerkt",
-    "today": "Vandaag"
+    "today": "Vandaag",
+    "basedOn": "Gebaseerd op {{scored}} actieve beleidsregels met een score; {{notYetRun}} nog niet uitgevoerd, telt niet mee."
   },
   "form": {
     "name": "Naam",
@@ -28,7 +29,11 @@
     "rulePlaceholder": "Voer de compliance regel in Compliance DSL formaat in",
     "failureMessage": "Foutmelding",
     "failureMessagePlaceholder": "bijv. Namen moeten snake_case gebruiken (kleine letters met underscores)",
-    "failureMessageHint": "Leesbare melding die aan gebruikers wordt getoond wanneer dit beleid faalt. Helpt uit te leggen wat er mis ging en hoe het op te lossen."
+    "failureMessageHint": "Leesbare melding die aan gebruikers wordt getoond wanneer dit beleid faalt. Helpt uit te leggen wat er mis ging en hoe het op te lossen.",
+    "notifyRecipients": "Meldingsontvangers",
+    "insertNotifyRecipient": "Een NOTIFY voor een ontvanger invoegen",
+    "notifyRecipientsHint": "Voegt NOTIFY recipient:'Naam' in op de cursorpositie. Je kunt de ontvangers gebruiken die je rollen toestaan.",
+    "noNotifyRecipients": "Er zijn geen meldingsontvangers beschikbaar voor je rollen. Beheerders stellen ze in via Instellingen."
   },
   "categories": {
     "security": "Beveiliging",
@@ -198,6 +203,10 @@
       "query_failed": "de query is mislukt",
       "timed_out": "de query liep nog bij de tijdslimiet",
       "budget_exceeded": "de uitvoering heeft haar limiet aan query's op het SQL-warehouse bereikt",
+      "table_no_access": "geen toegang tot de tabel",
+      "table_not_found": "de tabel is niet gevonden",
+      "table_read_failed": "de tabel kon niet worden gelezen",
+      "table_read_limit": "de uitvoering heeft haar limiet aan tabelleesacties bereikt",
       "transient": "het SQL-warehouse was tijdelijk niet beschikbaar, ook na nieuwe pogingen",
       "not_found": "de systeemtabel is niet gevonden (is het systeemschema ingeschakeld?)",
       "not_loaded": "tags worden voor dit objecttype nog niet gelezen"
@@ -206,10 +215,13 @@
   "runScoreCoverage": {
     "noScore": "Geen score",
     "coverage": "{{evaluated}} van {{total}} objecten geëvalueerd; de overige tellen niet mee in de score.",
-    "hiddenResults": "{{count}} resultaten gaan over Unity Catalog-objecten die u niet kunt lezen en worden daarom niet getoond."
+    "hiddenResults": "{{count}} resultaten gaan over objecten die u niet kunt lezen en worden daarom niet getoond."
   },
   "saveErrors": {
     "rule_trailing_input": "De regel bevat ongeldige invoer, vanaf regel {{line}}, kolom {{column}} ('{{text}}'). Alles vanaf dat punt zou worden genegeerd, waardoor de regel minder controleert dan er staat. Verwijder het of corrigeer de syntaxis.",
+    "notify_target_not_allowed": "Dit beleid mag '{{target}}' niet informeren. Beheerders kunnen iedereen informeren. Anderen kunnen zichzelf, de eigenaren van de entiteit en de ontvangers die hun rollen toestaan informeren.",
+    "notify_recipient_not_allowed": "Je rollen mogen de ontvanger '{{recipient}}' niet gebruiken",
+    "notify_recipient_not_found": "De ontvanger '{{recipient}}' bestaat niet",
     "llm_check_criterion_not_literal": "LLM_CHECK verwacht een tekst en een criterium als string-literal, bijvoorbeeld LLM_CHECK(t.comment, 'states the grain of the table')."
   },
   "runWarnings": {
@@ -237,8 +249,13 @@
       "tag_entity_without_id": "De entiteit heeft geen id",
       "notification_manager_unavailable": "Meldingen zijn in deze uitvoering niet beschikbaar",
       "notify_no_recipients": "{{recipients}} levert geen ontvanger op",
-      "notify_unknown_recipient": "{{recipient}} is geen bekende ontvanger: gebruik een e-mailadres, group:<naam>, een app-rol of een ontvanger-trefwoord",
-      "action_failed": "De actie is mislukt"
+      "action_failed": "De actie is mislukt",
+      "notify_recipient_disabled": "Ontvanger '{{recipient}}' is uitgeschakeld",
+      "notify_recipient_not_allowed": "De auteur van het beleid mag ontvanger '{{recipient}}' niet gebruiken",
+      "notify_recipient_not_found": "Ontvanger '{{recipient}}' bestaat niet",
+      "notify_target_not_allowed": "De auteur van het beleid mag '{{target}}' niet informeren",
+      "notify_audience_unavailable": "NOTIFY overgeslagen: de rechten van de auteur van het beleid konden in deze run niet worden gelezen",
+      "notify_unknown_recipient": "{{recipient}} is geen bekende ontvanger: gebruik een e-mailadres, group:<naam>, een app-rol of een ontvanger-trefwoord"
     }
   },
   "llmCheck": {
@@ -260,10 +277,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK wordt alleen geëvalueerd in compliance-runs, in de ASSERT.",
       "llm_check_disabled": "De LLM-functies staan uit, dus LLM_CHECK mislukt.",
-      "llm_check_no_endpoint": "Er is geen serving-endpoint geconfigureerd, dus LLM_CHECK mislukt.",
+      "llm_check_no_endpoint": "Er is geen modelservice of serving endpoint geconfigureerd, dus LLM_CHECK faalt.",
       "llm_check_budget_exceeded": "Niet gecontroleerd: de run heeft zijn budget aan modelaanroepen bereikt.",
       "llm_check_text_too_long": "Niet gecontroleerd: de tekst is te lang.",
-      "llm_check_call_failed": "Het serving-endpoint kon niet worden aangeroepen.",
+      "llm_check_call_failed": "Het model kon niet worden aangeroepen.",
       "llm_check_refused": "Het model weigerde de tekst te beoordelen.",
       "llm_check_empty_reply": "Het model gaf geen antwoord.",
       "llm_check_truncated": "Het antwoord van het model werd niet afgemaakt.",
@@ -273,7 +290,7 @@
       "rule_evaluation_failed": "De regel kon niet worden geëvalueerd op deze entiteit.",
       "llm_check_text_rejected": "Niet gecontroleerd: de veiligheidscontrole heeft de tekst gemarkeerd (bijvoorbeeld instructies aan het model).",
       "llm_check_daily_quota_exceeded": "Niet gecontroleerd: u hebt uw modelaanroepen voor vandaag gebruikt.",
-      "llm_check_external_endpoint": "Niet gecontroleerd: LLM_BASE_URL wijst buiten deze Databricks-workspace, en LLM_CHECK stuurt entiteitstekst alleen naar de serving endpoints van de workspace."
+      "llm_check_external_endpoint": "Niet gecontroleerd: LLM_BASE_URL wijst buiten deze Databricks-workspace, en LLM_CHECK stuurt entiteitstekst alleen naar de modelservices of serving endpoints van de workspace."
     },
     "errors": {
       "sample_entity_not_found": "Er is geen entiteit gevonden waarop de regel van toepassing is. Controleer de naam, of laat hem leeg om de eerste overeenkomst te gebruiken.",
@@ -289,5 +306,32 @@
     "usage": "LLM_CHECK: {{calls}} modelaanroepen, {{cached}} oordelen uit de cache.",
     "notEvaluated": "Niet geëvalueerd",
     "notEvaluatedCount": "Niet geëvalueerd: {{count}} (een LLM_CHECK kon niet worden uitgevoerd; telt niet als mislukt en niet mee in de score)."
+  },
+  "kinds": {
+    "label": "Soort beleidsregel",
+    "general": "Algemeen",
+    "maturity": "Volwassenheid",
+    "all": "Alle",
+    "help": "Wat de soorten betekenen",
+    "helpGeneral": "Algemeen: beleidsregels voor datakwaliteit, beveiliging en governance. Runs scoren ze en ze vormen samen de totale compliancescore.",
+    "helpMaturity": "Volwassenheid: de gates van de volwassenheidsniveaus. Ze worden per entiteit gecontroleerd en tellen nooit mee in de compliancescore.",
+    "notScored": "Geen score",
+    "notScoredHint": "Volwassenheidscontroles voeden de volwassenheidsniveaus, niet de compliancescore.",
+    "kindLabel": "Soort",
+    "maturityManaged": "Volwassenheidscontroles worden beheerd via de volwassenheidsniveaus.",
+    "maturityLevelsLink": "Volwassenheidsniveaus openen"
+  },
+  "objectTypes": {
+    "data_product": "Dataproduct",
+    "data_contract": "Datacontract",
+    "domain": "Domein",
+    "review": "Asset-review",
+    "catalog": "Catalogus",
+    "schema": "Schema",
+    "function": "Functie",
+    "volume": "Volume",
+    "unknown": "Overig",
+    "table": "Tabel",
+    "view": "Weergave"
   }
 }

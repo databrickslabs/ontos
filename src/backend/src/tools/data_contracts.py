@@ -5,9 +5,11 @@ Tools for searching, creating, updating, and deleting data contracts.
 """
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from src.common.features import FeatureAccessLevel
-from src.tools.write_audit import audit_change, audited, caller_email
+from src.tools.write_audit import (
+    agent_status_refusal, audit_change, audited, caller_email, next_step_hint,
+)
 from src.tools import read_access
 from src.tools import visibility as vis
 
@@ -17,7 +19,8 @@ from src.controller.lifecycle_fields import (
     LIFECYCLE_AUDIT_ACTIONS, contract_status_audit, deprecation_details_from_strings,
 )
 from src.tools.base import (
-    BaseTool, ToolContext, ToolResult, invalid_transition, tool_failure,
+    ANY_CALLER,
+    INVALID_TRANSITION_CODE, BaseTool, ToolContext, ToolResult, invalid_transition, tool_failure,
 )
 
 logger = get_logger(__name__)
@@ -126,19 +129,51 @@ def _transition_status(
     return updated
 
 
+def _check_transition(
+    ctx: ToolContext, tool_name: str, contract_id: str, from_status: str, status: str,
+    deprecation: Any,
+) -> None:
+    """A status change's checks and gates before the call writes its fields
+    (``check_transition_gates``); a refusal is audited as ``_transition_status``
+    audits it, and raised."""
+    try:
+        ctx.data_contracts_manager.check_transition_gates(
+            db=ctx.db, contract_id=contract_id, new_status=status,
+            current_user=caller_email(ctx), deprecation=deprecation,
+        )
+    except Exception:
+        action = LIFECYCLE_AUDIT_ACTIONS.get(status.lower(), "CHANGE_STATUS")
+        audit_change(ctx, DATA_CONTRACTS_FEATURE_ID, tool_name, action, False, {
+            "contract_id": contract_id, "from": from_status,
+        })
+        raise
+
+
 def _update_refusal(
     ctx: ToolContext, tool_name: str, contract: Any, changes: Dict[str, Any]
-) -> Optional[ToolResult]:
-    """The PUT route's before_update gates (``run_update_gates``); None = may update."""
-    passed, executions = ctx.data_contracts_manager.run_update_gates(
-        ctx.db, contract, changes, caller_email(ctx)
-    )
+) -> Tuple[Optional[ToolResult], List[Any]]:
+    """The PUT route's before_update gates (``run_update_gates``).
+
+    ``(refusal, executions)``: the refusal is None when the contract may be
+    updated, and the update gets the executions (their tag steps' changes are
+    written with it). A ``fail_closed`` gate that couldn't be evaluated raises
+    its coded error, audited here as a refused update.
+    """
+    contract_id = str(contract.id)
+    try:
+        passed, executions = ctx.data_contracts_manager.run_update_gates(
+            ctx.db, contract, changes, caller_email(ctx)
+        )
+    except CodedValueError as err:
+        audit_change(ctx, DATA_CONTRACTS_FEATURE_ID, tool_name, "UPDATE", False, {
+            "params": {"contract_id": contract_id}, "error_code": err.code,
+        })
+        raise
     if passed:
-        return None
+        return None, executions
     from src.common.workflow_triggers import (
         describe_failed_executions, failed_execution_reasons,
     )
-    contract_id = str(contract.id)
     audit_change(ctx, DATA_CONTRACTS_FEATURE_ID, tool_name, "UPDATE", False, {
         "params": {"contract_id": contract_id}, "error_code": UPDATE_BLOCKED_CODE,
     })
@@ -147,7 +182,7 @@ def _update_refusal(
         error=f"Update blocked by workflow: {describe_failed_executions(executions)}",
         error_code=UPDATE_BLOCKED_CODE,
         data={"contract_id": contract_id, "reasons": failed_execution_reasons(executions)},
-    )
+    ), executions
 
 
 class CreateDraftDataContractTool(BaseTool):
@@ -289,7 +324,12 @@ class UpdateDataContractTool(BaseTool):
     
     name = "update_data_contract"
     category = "data_contracts"
-    description = "Update an existing data contract's properties like domain, description, or status."
+    description = (
+        "Update an existing data contract's properties like domain, description, or status. "
+        "It can move the contract into and through review, deprecate and retire it, but "
+        "not into a released (active-category) stage: that is done in the Ontos UI, "
+        "for every caller."
+    )
     parameters = {
         "contract_id": {
             "type": "string",
@@ -309,7 +349,10 @@ class UpdateDataContractTool(BaseTool):
                 "New status: a stage key of the contract's lifecycle stage group (draft, "
                 "active, deprecated, retired, ... by default; a custom group has its own "
                 "stages). Applied as a lifecycle transition: only an allowed transition, "
-                "and status change workflows can block it."
+                "and status change workflows can block it. A stage of the active "
+                "(released) category, e.g. active, is refused for every caller of this "
+                "tool (code agent_status_change_requires_ui): publishing and "
+                "reactivating are done in the Ontos UI and its review workflow."
             ),
         },
         "deprecation_reason": {
@@ -380,25 +423,15 @@ class UpdateDataContractTool(BaseTool):
                     error="No fields to update. Provide at least one of: domain, description, status"
                 )
 
-            # A field change runs the before_update gates of PUT
-            # /data-contracts/{id}, before the status change, so a refused call
-            # writes nothing. A status change alone runs only the
-            # before_status_change gates, as the change-status route.
-            if update_data:
-                if not target:
-                    return ToolResult(
-                        success=False,
-                        error=f"Data contract '{contract_id}' not found"
-                    )
-                refusal = _update_refusal(ctx, self.name, target, update_data)
-                if refusal:
-                    return refusal
-
             # A status change goes through the lifecycle transition (allowed
             # transitions, before_status_change gates), like the change-status
-            # route; an update can't change it.
+            # route; an update can't change it. Checked first, written last: a
+            # refused or failed field update leaves the status as it was.
+            transition = None
             updated = None
             if status is not None:
+                # As the refusal reads it: a padded stage key is the same stage
+                status = status.strip()
                 from src.repositories.data_contracts_repository import data_contract_repo
                 current = data_contract_repo.get(ctx.db, id=contract_id)
                 if not current:
@@ -408,15 +441,36 @@ class UpdateDataContractTool(BaseTool):
                     )
                 current_status = (current.status or 'draft').lower()
                 if current_status != status.lower():
+                    agent_refusal = agent_status_refusal(
+                        ctx, self.name, DATA_CONTRACTS_FEATURE_ID, 'data_contract', current,
+                        status, {"contract_id": contract_id, "from": current_status},
+                    )
+                    if agent_refusal:
+                        return agent_refusal
                     # The contract's lifecycle stage group, as transition_status checks it
                     from src.controller.lifecycle_service import lifecycle_service
                     allowed = lifecycle_service.allowed_target_keys(
                         ctx.db, 'data_contract', current
                     )
                     if status.lower() not in allowed:
+                        # A refused attempt is audited to the caller, as for a product
+                        audit_change(
+                            ctx, DATA_CONTRACTS_FEATURE_ID, self.name,
+                            # By the target's Stage Category, as transition_status
+                            LIFECYCLE_AUDIT_ACTIONS.get(
+                                lifecycle_service.group_for(
+                                    ctx.db, 'data_contract', current
+                                ).category(status.lower()) or status.lower(),
+                                "CHANGE_STATUS",
+                            ), False,
+                            {"contract_id": contract_id, "from": current_status},
+                        )
+                        hint = lifecycle_service.next_step_hint(
+                            ctx.db, 'data_contract', current, status.lower()
+                        )
                         return ToolResult(
                             success=False,
-                            **invalid_transition(current_status, status.lower(), allowed),
+                            **invalid_transition(current_status, status.lower(), allowed, hint),
                         )
                     try:
                         deprecation = deprecation_details_from_strings(
@@ -427,12 +481,27 @@ class UpdateDataContractTool(BaseTool):
                             success=False, error=INVALID_SUNSET_DATE,
                             error_code=INVALID_SUNSET_DATE_CODE,
                         )
-                    updated = _transition_status(
-                        ctx, self.name, contract_id, current_status, status.lower(),
-                        deprecation=deprecation,
-                    )
+                    transition = (current_status, status.lower(), deprecation)
                 else:
                     updated = current
+
+            # With fields, the status change's checks and before_status_change gates
+            # run first (a refusal writes nothing), then the before_update gates of
+            # PUT /data-contracts/{id} and the update, then the status write, so a
+            # refused or failed update writes no status either. A status change
+            # alone runs only the before_status_change gates, as change-status.
+            if transition is not None and update_data:
+                _check_transition(ctx, self.name, contract_id, *transition)
+            gate_executions: List[Any] = []
+            if update_data:
+                if not target:
+                    return ToolResult(
+                        success=False,
+                        error=f"Data contract '{contract_id}' not found"
+                    )
+                refusal, gate_executions = _update_refusal(ctx, self.name, target, update_data)
+                if refusal:
+                    return refusal
 
             # Update the contract
             if update_data:
@@ -445,6 +514,7 @@ class UpdateDataContractTool(BaseTool):
                         contract_id=contract_id,
                         contract_data=update_data,
                         current_user=caller_email(ctx),
+                        gate_executions=gate_executions,
                     )
                     if updated is not None:
                         details["updated_resource_id"] = contract_id
@@ -455,6 +525,13 @@ class UpdateDataContractTool(BaseTool):
                     ctx.data_contracts_manager.fire_update_trigger(
                         ctx.db, contract_id, updated, update_data, caller_email(ctx)
                     )
+
+            if transition is not None:
+                from_status, to_status, deprecation = transition
+                updated = _transition_status(
+                    ctx, self.name, contract_id, from_status, to_status,
+                    deprecation=deprecation, gates_checked=bool(update_data),
+                )
             
             if not updated:
                 return ToolResult(
@@ -490,7 +567,11 @@ class UpdateDataContractTool(BaseTool):
             # a status change a workflow blocks): no SQL or internal text, so its
             # message and code go to the client, like the API's coded 400.
             # Anything else stays generic (tool_failure).
-            return ToolResult(success=False, error=str(err), error_code=err.code or None)
+            error = str(err)
+            if err.code == INVALID_TRANSITION_CODE and status is not None:
+                hint = next_step_hint(ctx, 'data_contract', contract_id, status)
+                error = f"{error} {hint}" if hint else error
+            return ToolResult(success=False, error=error, error_code=err.code or None)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("update_data_contract", e))
 
@@ -499,6 +580,7 @@ class SearchDataContractsTool(BaseTool):
     """Search for data contracts via the shared, tokenized search index."""
 
     name = "search_data_contracts"
+    alternative_scopes = ("search:read",)  # #1871
     category = "data_contracts"
     description = (
         "Search data contracts by name, domain, description or tags. Use FEW BROAD "
@@ -552,6 +634,7 @@ class SearchDataContractsTool(BaseTool):
     }
     required_params = ["query"]
     required_scope = "contracts:read"
+    required_permission = ANY_CALLER
 
     async def execute(
         self,
@@ -664,6 +747,7 @@ class GetDataContractTool(BaseTool):
     }
     required_params = ["contract_id"]
     required_scope = "contracts:read"
+    required_permission = ANY_CALLER
     
     async def execute(self, ctx: ToolContext, contract_id: str) -> ToolResult:
         """Get a data contract by ID."""
@@ -727,6 +811,7 @@ class GetDataContractsBulkTool(BaseTool):
 
     DEFAULT_LIMIT = 20
     MAX_LIMIT = 100
+    required_permission = ANY_CALLER
 
     async def execute(
         self,
@@ -821,6 +906,7 @@ class ListDataContractsTool(BaseTool):
     }
     required_params = []
     required_scope = "contracts:read"
+    required_permission = ANY_CALLER
 
     async def execute(
         self,

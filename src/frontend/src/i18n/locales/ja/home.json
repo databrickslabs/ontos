@@ -42,6 +42,13 @@
       "pageSize": "1 ページの件数",
       "requestReview": "レビューを依頼"
     },
+    "maturity": {
+      "title": "最初のレベル未満のテーブル",
+      "description": "最新の成熟度評価でどのレベルにも達していない、あなたのテーブルとビューです。",
+      "empty": "評価済みのテーブルで最初のレベル未満のものはありません。",
+      "more": "{{total}} 件中 {{shown}} 件を表示しています。",
+      "error": "最初のレベルに満たないテーブルを読み込めませんでした。"
+    },
     "maintain": {
       "title": "維持する",
       "description": "未完了のリクエストとレビュー。",
@@ -123,6 +130,10 @@
     "title": "マイアクション",
     "approvals": "承認"
   },
+  "approvalOverdue": {
+    "badge": "期限超過",
+    "hint": "期限を過ぎても待機中です。承認者と申請者にリマインドを送りました。"
+  },
   "quickActions": {
     "title": "クイックアクション",
     "loading": "読み込み中...",
@@ -133,7 +144,6 @@
       "createProduct": "データ製品を作成",
       "defineContract": "データ契約を定義",
       "reviewAssets": "データアセットをレビュー",
-      "manageEntitlements": "エンタイトルメントを管理",
       "catalogCommander": "カタログコマンダー",
       "settings": "設定"
     }
@@ -240,7 +250,8 @@
       "actions": "アクション"
     },
     "approveDenyRequest": "リクエストを承認／却下",
-    "approveDenyWorkflow": "ワークフローリクエストを承認／却下"
+    "approveDenyWorkflow": "ワークフローリクエストを承認／却下",
+    "reviewButton": "確認"
   },
   "marketplace": {
     "welcome": "こんにちは",
@@ -295,12 +306,62 @@
       "pills": "リスト",
       "graph": "グラフ"
     },
+    "details": {
+      "status": "ステータス",
+      "publishedTo": "公開範囲",
+      "statusLabels": {
+        "sandbox": "サンドボックス",
+        "draft": "下書き",
+        "proposed": "提案済み",
+        "active": "有効",
+        "deprecated": "提供終了予定",
+        "retired": "提供終了",
+        "under_review": "レビュー中",
+        "approved": "承認済み"
+      },
+      "scopes": {
+        "domain": "ドメイン",
+        "organization": "組織",
+        "external": "外部"
+      }
+    },
+    "filters": {
+      "activeDomains": "絞り込み:",
+      "removeDomain": "フィルターから{{name}}を削除",
+      "focusNotFiltering": "{{name}}はグラフに表示されていますが、絞り込みには使われていません。ノードをクリックするとそのドメインで絞り込めます。",
+      "noDomainFilter": "すべてのドメインの製品を表示中です。グラフでドメインをクリックすると絞り込めます。",
+      "advanced": "詳細フィルター"
+    },
+    "graph": {
+      "rootDomain": "最上位ドメイン"
+    },
+    "trust": {
+      "retiring": "提供終了予定",
+      "preview": "プレビュー",
+      "retiringUseInstead": "提供終了予定です。代わりに{{name}}をご利用ください",
+      "retiringNoReplacement": "提供終了予定(代替先の指定なし)"
+    },
+    "search": {
+      "error": "現在、検索を利用できません。",
+      "clear": "検索をクリア",
+      "searchAllDomains": "すべてのドメインで検索"
+    },
     "exactMatchOnly": "完全一致のみ",
     "selectDomainForGraph": "ドメインを選択して階層を表示します。",
     "domainInfo": {
       "parentDomain": "親",
       "childDomains": "{{count}}個の子ドメイン",
-      "childDomains_other": "{{count}}個の子ドメイン"
+      "childDomains_other": "{{count}}個の子ドメイン",
+      "open": "ドメイン情報: {{name}}",
+      "loading": "ドメインを読み込み中…",
+      "unavailable": "ドメインは利用できません",
+      "title": "データドメイン",
+      "subDomains": "サブドメイン",
+      "ownerTeam": "オーナーチーム",
+      "teams": "チーム",
+      "publishedProducts": "公開済みプロダクト",
+      "activeContracts": "有効な契約",
+      "assets": "アセット"
     },
     "tilesPerRow": {
       "placeholder": "タイル",

@@ -379,6 +379,12 @@
       "addServer": "サーバーを追加",
       "noServers": "サーバー構成が定義されていません。"
     },
+    "context": {
+      "edit": "コンテキストを編集",
+      "none": "コンテキストが定義されていません。",
+      "noAnswer": "回答は記録されていません。",
+      "notExported": "コントラクトには保存されますが、ODCS {{apiVersion}} のエクスポートには含まれません。エクスポートするには、コントラクトを {{version}} にアップグレードしてください。"
+    },
     "accessControl": {
       "classification": "分類",
       "containsPii": "PII を含む"
@@ -396,7 +402,8 @@
     },
     "panels": {
       "importedContacts": "インポートされた連絡先",
-      "relatedEntities": "関連エンティティ"
+      "relatedEntities": "関連エンティティ",
+      "ratings": "評価とレビュー"
     },
     "common": {
       "yes": "はい",
@@ -547,6 +554,9 @@
     "ownerTeamIdHint": "任意: 利用可能な場合はプロダクトから継承されます",
     "creating": "作成中..."
   },
+  "apiVersionErrors": {
+    "unsupported": "apiVersion {{apiVersion}} は ODCS のバージョンではありません。ODCS のバージョン (例: v3.1.0) を使用してください。"
+  },
   "basicForm": {
     "editTitle": "コントラクトのメタデータを編集",
     "createTitle": "新しいデータコントラクトを作成",
@@ -570,315 +580,6 @@
     "discardDescription": "このダイアログを閉じると失われる未保存の変更があります。破棄してもよろしいですか？",
     "continueEditing": "編集を続ける",
     "discardChanges": "変更を破棄"
-  },
-  "wizard": {
-    "title": "データコントラクトウィザード",
-    "titleWithName": "データコントラクトウィザード: {{name}}",
-    "description": "ODCS v3.1.0 に従ってコントラクトを段階的に構築します",
-    "progress": {
-      "step": "ステップ {{step}} / {{total}}",
-      "percentComplete": "{{percent}}% 完了"
-    },
-    "steps": {
-      "fundamentals": {
-        "tab": "基本情報",
-        "title": "コントラクトの基本情報",
-        "descriptionSection": "コントラクトの説明"
-      },
-      "schema": {
-        "tab": "スキーマ",
-        "title": "データスキーマの定義",
-        "subtitle": "データ構造を定義します",
-        "subtitleHint": "テーブル、ビュー、またはデータアセットを表すスキーマオブジェクトを追加します",
-        "emptyTitle": "スキーマオブジェクトがまだ定義されていません",
-        "emptyHint": "スキーマオブジェクトを追加するか、既存のアセットから推論して開始してください",
-        "objectLabel": "スキーマオブジェクト {{index}}",
-        "noColumns": "列が定義されていません"
-      },
-      "quality": {
-        "tab": "品質",
-        "title": "データ品質と検証",
-        "frameworkTitle": "ODCS 品質フレームワーク",
-        "frameworkHint": "ODCS v3.1.0 のディメンションとタイプを使用して品質ルールを定義します",
-        "emptyTitle": "品質ルールがまだ定義されていません",
-        "emptyHint": "データの整合性を確保するために品質ルールを追加して開始してください",
-        "ruleLabel": "品質ルール {{index}}"
-      },
-      "team": {
-        "tab": "チームとロール",
-        "title": "チームとアクセス制御",
-        "teamMembers": "チームメンバー",
-        "dataStewards": "データスチュワード",
-        "ownerBadge": "所有者",
-        "dataConsumers": "データ利用者",
-        "consumersPlaceholder": "consumer-team@company.com",
-        "consumersHint": "このデータを利用する関係者です。",
-        "subjectMatterExperts": "専門家（SME）",
-        "smePlaceholder": "expert@company.com",
-        "smeHint": "ビジネスコンテキストと検証のためのドメインエキスパートです。",
-        "accessControl": "アクセス制御と権限",
-        "readAccess": "読み取りアクセス",
-        "readGroupsPlaceholder": "data-consumers-group",
-        "readGroupsAria": "読み取りアクセスグループ",
-        "writeAccess": "書き込みアクセス",
-        "writeGroupsPlaceholder": "data-engineers-group",
-        "writeGroupsAria": "書き込みアクセスグループ",
-        "adminAccess": "管理者アクセス",
-        "securityClassifications": "セキュリティ分類",
-        "containsPii": "PII（個人を特定できる情報）を含む",
-        "requiresEncryption": "保存時の暗号化が必要",
-        "regulatoryCompliance": "規制コンプライアンスの対象（GDPR、HIPAA など）",
-        "supportChannels": "サポートとコミュニケーションチャネル"
-      },
-      "sla": {
-        "tab": "SLA とインフラストラクチャ",
-        "title": "サービスレベルアグリーメントとインフラストラクチャ",
-        "slaSection": "サービスレベルアグリーメント",
-        "availabilityRequirements": "可用性要件",
-        "performanceRequirements": "パフォーマンス要件",
-        "supportResponseTimes": "サポート応答時間",
-        "serverConfig": "ODCS サーバー構成",
-        "emptyServersTitle": "サーバーがまだ構成されていません",
-        "emptyServersHint": "サーバー構成を追加してデータソースを定義します",
-        "serverLabel": "サーバー {{index}}",
-        "infrastructureManagement": "インフラストラクチャ管理",
-        "backupRecovery": "バックアップとリカバリ",
-        "costPricing": "コストと料金"
-      }
-    },
-    "actions": {
-      "inferFromAsset": "アセットから推論",
-      "addSchemaObject": "スキーマオブジェクトを追加",
-      "removeObject": "オブジェクトを削除",
-      "addColumn": "列を追加",
-      "addQualityRule": "品質ルールを追加",
-      "removeRule": "ルールを削除",
-      "add": "+ 追加",
-      "addServer": "サーバーを追加",
-      "saveDraft": "ドラフトを保存",
-      "saveContract": "コントラクトを保存"
-    },
-    "validation": {
-      "title": "検証エラー",
-      "nameRequired": "コントラクト名は必須です",
-      "versionRequired": "バージョンは必須です",
-      "statusRequired": "ステータスは必須です",
-      "nameRequiredDraft": "ドラフトを保存するにはコントラクト名が必須です",
-      "versionRequiredDraft": "ドラフトを保存するにはバージョンが必須です",
-      "statusRequiredDraft": "ドラフトを保存するにはステータスが必須です"
-    },
-    "toast": {
-      "domainError": {
-        "title": "ドメインエラー",
-        "description": "選択したドメインは利用できなくなりました。別のドメインを選択してください。"
-      },
-      "domainsUpdated": {
-        "title": "ドメインを更新しました",
-        "description": "利用可能なドメインが更新されました。ドメインを再度選択してください。"
-      },
-      "schemaInferred": {
-        "title": "スキーマを推論しました",
-        "description_one": "{{count}} 件のスキーマ（{{columnCount}} 列）を追加しました",
-        "description_other": "{{count}} 件のスキーマ（{{columnCount}} 列）を追加しました"
-      },
-      "submissionError": {
-        "title": "送信エラー",
-        "description": "コントラクトの保存に失敗しました。もう一度お試しください。"
-      },
-      "saveError": {
-        "title": "保存エラー",
-        "description": "ドラフトの保存に失敗しました。もう一度お試しください。"
-      }
-    },
-    "fields": {
-      "contractName": "コントラクト名 *",
-      "contractNamePlaceholder": "例: Customer Data Contract",
-      "version": "バージョン *",
-      "versionPlaceholder": "例: v1.0",
-      "status": "ステータス *",
-      "contractOwner": "コントラクトの所有者",
-      "contractOwnerPlaceholder": "例: data-team@company.com",
-      "domains": "ドメイン",
-      "domainsPlaceholder": "データドメインを選択",
-      "tenant": "テナント",
-      "tenantPlaceholder": "例: production、staging",
-      "dataProduct": "データプロダクト",
-      "dataProductPlaceholder": "関連するデータプロダクト名",
-      "usage": "利用方法",
-      "usagePlaceholder": "このデータの使用方法を記述してください...",
-      "purpose": "目的",
-      "purposePlaceholder": "ビジネス上の目的と目標を記述してください...",
-      "limitations": "制限事項",
-      "limitationsPlaceholder": "制限事項や制約を記述してください...",
-      "businessConceptsHint": "発見しやすさとコンテキストの向上のため、ビジネスコンセプトをこのデータコントラクトにリンクします",
-      "logicalName": "論理名 *",
-      "logicalNamePlaceholder": "例: customers、orders",
-      "physicalName": "物理名（任意）",
-      "physicalNamePlaceholder": "例: catalog.schema.table_name",
-      "businessNameOdcs": "ビジネス名（ODCS）",
-      "businessNamePlaceholder": "ビジネス向けの分かりやすい名前",
-      "physicalTypeOdcs": "物理タイプ（ODCS）",
-      "selectPhysicalType": "物理タイプを選択",
-      "schemaDescriptionOdcs": "スキーマの説明（ODCS）",
-      "schemaDescriptionPlaceholder": "このスキーマオブジェクトを記述してください...",
-      "dataGranularityOdcs": "データ粒度の説明（ODCS）",
-      "dataGranularityPlaceholder": "例: 顧客ごと・日ごとに1行",
-      "columnsCount": "列（{{count}}）",
-      "columnName": "列名 *",
-      "columnNamePlaceholder": "column_name",
-      "physicalTypeShort": "物理タイプ",
-      "columnPhysicalTypePlaceholder": "例: VARCHAR(255)、BIGINT",
-      "logicalType": "論理タイプ *",
-      "columnDescription": "説明",
-      "columnDescriptionPlaceholder": "列の説明...",
-      "required": "必須",
-      "unique": "一意",
-      "primaryKey": "主キー",
-      "advanced": "詳細",
-      "classification": "分類",
-      "classificationPlaceholder": "confidential、pii、internal",
-      "partition": "パーティション",
-      "partitionKey": "パーティションキー",
-      "examples": "例（カンマ区切り）",
-      "examplesPlaceholder": "123, 456, 789",
-      "encryptedNameOdcs": "暗号化名（ODCS）",
-      "encryptedNamePlaceholder": "暗号化されたフィールド名",
-      "criticalDataElement": "重要データ要素",
-      "isCriticalDataElement": "重要データ要素かどうか",
-      "transformLogicOdcs": "変換ロジック（ODCS）",
-      "transformLogicPlaceholder": "変換 SQL またはロジック",
-      "transformSourceObjectsOdcs": "変換ソースオブジェクト（ODCS）",
-      "transformSourceObjectsPlaceholder": "ソーステーブル/列の参照",
-      "ruleName": "ルール名 *",
-      "ruleNamePlaceholder": "例: メール形式の検証",
-      "qualityDimension": "品質ディメンション *",
-      "selectDimension": "ディメンションを選択",
-      "ruleType": "ルールタイプ *",
-      "severity": "重要度 *",
-      "businessImpact": "ビジネスへの影響 *",
-      "selectImpact": "影響を選択",
-      "description": "説明",
-      "ruleDescriptionPlaceholder": "品質ルールを記述してください...",
-      "libraryRule": "ライブラリルール *",
-      "libraryRulePlaceholder": "例: not_null、unique、range_check",
-      "libraryRuleHint": "ライブラリ定義のルール名または識別子",
-      "sqlQuery": "SQL クエリ *",
-      "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE condition...",
-      "sqlQueryHint": "SQL クエリは検証のために数値結果を返す必要があります",
-      "engine": "エンジン *",
-      "enginePlaceholder": "例: great_expectations、deequ、pydantic",
-      "engineHint": "カスタム品質エンジンまたはフレームワーク名",
-      "implementation": "実装",
-      "implementationPlaceholder": "実装の詳細（JSON 構成、コードなど）",
-      "implementationHint": "エンジン固有の実装構成またはコード",
-      "validationCriteria": "検証基準（任意）",
-      "mustBe": "次と一致する必要がある",
-      "mustBePlaceholder": "期待値",
-      "mustNotBe": "次と一致してはならない",
-      "mustNotBePlaceholder": "禁止値",
-      "mustBeGt": "次より大きい必要がある",
-      "mustBeGtPlaceholder": "最小値",
-      "mustBeLt": "次より小さい必要がある",
-      "mustBeLtPlaceholder": "最大値",
-      "rangeMin": "範囲の最小値",
-      "rangeMinPlaceholder": "範囲の最小値",
-      "rangeMax": "範囲の最大値",
-      "rangeMaxPlaceholder": "範囲の最大値",
-      "dataClassification": "データ分類",
-      "selectClassification": "分類を選択",
-      "primarySupportEmail": "主要サポートメール",
-      "primarySupportEmailPlaceholder": "data-support@company.com",
-      "slackChannel": "Slack チャンネル",
-      "slackChannelPlaceholder": "#data-contracts-support",
-      "documentationUrl": "ドキュメント URL",
-      "documentationUrlPlaceholder": "https://company.com/data-docs",
-      "uptimeTarget": "稼働率目標",
-      "maxDowntime": "月あたりの最大ダウンタイム",
-      "queryResponseTime": "クエリ応答時間（P95）",
-      "dataFreshness": "データの鮮度",
-      "criticalIssues": "重大な問題",
-      "standardIssues": "標準的な問題",
-      "serverIdentifier": "サーバー識別子 *",
-      "serverIdentifierPlaceholder": "例: production-db、analytics-warehouse",
-      "serverType": "サーバータイプ *",
-      "selectServerType": "サーバータイプを選択",
-      "environment": "環境 *",
-      "selectEnvironment": "環境を選択",
-      "serverDescriptionPlaceholder": "このサーバーを記述してください...",
-      "host": "ホスト",
-      "hostPlaceholder": "server.example.com",
-      "database": "データベース",
-      "databasePlaceholder": "database_name",
-      "apiLocation": "API の場所",
-      "apiLocationPlaceholder": "https://api.example.com/v1",
-      "s3Location": "S3 の場所",
-      "s3LocationPlaceholder": "s3://bucket-name/path/*.json",
-      "backupFrequency": "バックアップ頻度",
-      "selectFrequency": "頻度を選択",
-      "retentionPeriod": "保持期間",
-      "pricingModel": "料金モデル",
-      "selectPricingModel": "料金モデルを選択",
-      "costCenter": "コストセンター / 予算コード",
-      "costCenterPlaceholder": "DEPT-DATA-001"
-    },
-    "constraints": {
-      "string": "文字列の制約",
-      "minLength": "最小長",
-      "maxLength": "最大長",
-      "pattern": "パターン（正規表現）",
-      "number": "数値の制約",
-      "minimum": "最小値",
-      "maximum": "最大値",
-      "multipleOf": "倍数",
-      "precision": "精度",
-      "integer": "整数の制約",
-      "date": "日付の制約",
-      "format": "形式",
-      "dateFormats": {
-        "dateYmd": "YYYY-MM-DD",
-        "iso8601": "ISO 8601",
-        "timeHms": "HH:MM:SS",
-        "unixTimestamp": "Unix タイムスタンプ"
-      },
-      "timezone": "タイムゾーン",
-      "timezonePlaceholder": "UTC, America/New_York",
-      "customFormat": "カスタム形式",
-      "customFormatPlaceholder": "%Y-%m-%d %H:%M:%S",
-      "array": "配列の制約",
-      "itemType": "項目タイプ",
-      "selectItemType": "項目タイプを選択",
-      "minItems": "最小項目数",
-      "maxItems": "最大項目数"
-    },
-    "classifications": {
-      "public": "公開",
-      "internal": "社内",
-      "confidential": "機密",
-      "restricted": "制限"
-    },
-    "units": {
-      "percentAvailability": "% 稼働率",
-      "minutes": "分",
-      "ms": "ミリ秒",
-      "seconds": "秒",
-      "hours": "時間",
-      "days": "日",
-      "months": "か月",
-      "years": "年"
-    },
-    "frequencies": {
-      "realtime": "リアルタイム",
-      "hourly": "毎時",
-      "daily": "毎日",
-      "weekly": "毎週"
-    },
-    "pricingModels": {
-      "free": "無料",
-      "perQuery": "クエリ単位",
-      "perUser": "ユーザー単位",
-      "perGb": "GB 単位",
-      "monthly": "月額サブスクリプション"
-    }
   },
   "schema": {
     "addTitle": "新しいスキーマを追加",
@@ -1024,7 +725,8 @@
     },
     "toast": {
       "validationError": "検証エラー",
-      "columnNameRequired": "列名は必須です"
+      "columnNameRequired": "列名は必須です",
+      "vectorDimensionsRequired": "ベクトル列には次元数（0 より大きい整数）が必要です"
     },
     "empty": "列がまだ追加されていません。上で少なくとも1つの列を追加してください。",
     "emptyReadOnly": "列が定義されていません。"
@@ -1208,20 +910,21 @@
     "responseMessageLabel": "返信メッセージ（任意）",
     "responseMessagePlaceholder": "判断に関するメモを追加...",
     "messageHint": "このメッセージは判断結果とともにリクエスト元に送信されます。",
-    "executeLabel": "承認後すぐにデプロイを実行",
-    "executeHint": "チェックすると、このリクエストを承認した際にデプロイが自動的にトリガーされます。",
     "warningLabel": "警告:",
     "warningText": "デプロイにより Unity Catalog に物理アセットが作成されます。コントラクトのスキーマと構成を確認済みであることを確認してください。",
     "deny": "却下",
-    "approveAndDeploy": "承認してデプロイ",
     "toast": {
       "approvedTitle": "デプロイを承認しました",
       "deniedTitle": "デプロイを却下しました",
       "approvedDescription": "デプロイリクエストが承認されました。",
       "deniedDescription": "デプロイリクエストが却下されました。",
-      "deploymentInitiated": "デプロイが開始されました。",
       "failedTitle": "失敗",
       "couldNotSubmit": "判断を送信できませんでした"
+    },
+    "errors": {
+      "deploy_request_not_an_approver": "このデプロイ要求の承認者ではないため、決定できません。",
+      "deploy_request_already_decided": "このデプロイ要求はすでに決定されています。",
+      "deploy_request_own_request": "自分のデプロイ要求は決定できません。"
     }
   },
   "publishRequest": {
@@ -1280,7 +983,8 @@
     "contractSuffix": "、コントラクト {{id}}",
     "working": "処理中…",
     "errors": {
-      "createFailed": "作成に失敗しました"
+      "createFailed": "作成に失敗しました",
+      "bootstrapFailed": "既定のカタログとスキーマを読み込めませんでした"
     }
   },
   "versioning": {
@@ -1404,7 +1108,11 @@
     "summaryPlaceholder": "このバージョンで変更された内容を記述してください...",
     "summaryHint": "この概要は、チームが何が変更されたかを理解するのに役立ちます。",
     "committing": "コミット中...",
-    "commitVersionButton": "バージョン {{version}} をコミット"
+    "commitVersionButton": "バージョン {{version}} をコミット",
+    "errors": {
+      "newVersionRequired": "下書きをコミットするにはバージョンが必要です。",
+      "changeSummaryRequired": "下書きをコミットするには変更の概要が必要です。"
+    }
   },
   "diff": {
     "analyzeError": "コントラクトの変更の分析に失敗しました",
@@ -1627,5 +1335,70 @@
     "currentDeliverables": "現在の成果物: {{total}} 件（リンク可能 {{available}} 件）",
     "linking": "リンク中...",
     "linkButton": "プロダクトにリンク"
+  },
+  "context": {
+    "title": "コンテキスト — AI / セマンティックガイダンス",
+    "hint": "ODCS v3.2.0 のコンテキスト: LLM や BI ツール向けの指示、検証済みの Q&A、制約。",
+    "instructions": "指示",
+    "instructionsPlaceholder": "このコントラクトを使用するコンシューマー / AI エージェント向けのガイダンス...",
+    "verifiedStatements": "検証済みステートメント (Q&A)",
+    "addVerifiedStatement": "検証済みステートメントを追加",
+    "question": "質問",
+    "answer": "回答",
+    "constraints": "制約",
+    "constraint": "制約",
+    "addConstraint": "制約を追加",
+    "constraintPlaceholder": "例: marketing_events と結合しない",
+    "add": "追加",
+    "remove": "削除"
+  },
+  "contextDialog": {
+    "title": "コンテキストを編集",
+    "save": "保存",
+    "saving": "保存中...",
+    "cancel": "キャンセル"
+  },
+  "upgradeDialog": {
+    "title": "ODCS バージョンのアップグレード",
+    "description": "<name>{{name}}</name> の新しいドラフトバージョンを、より新しい ODCS 標準で作成します。ドラフトは通常のレビュープロセスを経ます。既存のコントラクトは変更されません。",
+    "current": "現在",
+    "target": "対象",
+    "unknown": "不明",
+    "upToDateTitle": "すでに最新です",
+    "upToDate": "このコントラクトは、すでにサポートされている最新の ODCS バージョンです。",
+    "targetLabel": "対象の ODCS バージョン",
+    "selectVersion": "バージョンを選択",
+    "latest": "{{version}} (最新)",
+    "bumpLabel": "バージョンの上げ方",
+    "bump": {
+      "major": "メジャー",
+      "minor": "マイナー",
+      "patch": "パッチ"
+    },
+    "summaryLabel": "変更の概要 (任意)",
+    "summaryPlaceholder": "ODCS {{version}} へのアップグレード...",
+    "errorTitle": "エラー",
+    "cancel": "キャンセル",
+    "submit": "アップグレードしたドラフトを作成",
+    "submitting": "アップグレード中...",
+    "successTitle": "コントラクトをアップグレードしました",
+    "successDescription": "ODCS {{apiVersion}} で新しいドラフト ({{version}}) を作成しました。",
+    "errors": {
+      "failed": "コントラクトをアップグレードできませんでした。",
+      "contract_not_found": "コントラクトはもう存在しません。",
+      "odcs_version_unsupported": "Ontos は ODCS {{targetVersion}} をサポートしていません (サポート: {{supported}})。",
+      "odcs_upgrade_not_newer": "{{targetVersion}} はコントラクトの {{currentVersion}} より新しくありません (アップグレード先: {{validTargets}})。",
+      "odcs_upgrade_target_required": "対象の ODCS バージョンを選択してください。",
+      "odcs_upgrade_invalid_one": "何も作成されませんでした: ODCS {{targetVersion}} へのアップグレードで、コントラクトの現在のドキュメントにない {{count}} 件のスキーマエラーが追加されます。エラー: {{firstError}}",
+      "odcs_upgrade_invalid_other": "何も作成されませんでした: ODCS {{targetVersion}} へのアップグレードで、コントラクトの現在のドキュメントにない {{count}} 件のスキーマエラーが追加されます。最初のエラー: {{firstError}}",
+      "invalid_version_format": "新しいバージョン {{version}} は X.Y.Z の形式である必要があります。",
+      "odcs_upgrade_version_taken": "このコントラクトにはバージョン {{version}} がすでに存在します。"
+    },
+    "warningTitle": "警告付きでドラフトを作成しました",
+    "openDraft": "新しいドラフトを開く",
+    "warnings": {
+      "odcs_upgrade_preexisting_errors_one": "コントラクトの ODCS {{currentVersion}} ドキュメントには既に {{count}} 件のスキーマエラーがあり、新しい ODCS {{targetVersion}} ドラフトにも残ります。ドラフトで修正してください。エラー: {{firstError}}",
+      "odcs_upgrade_preexisting_errors_other": "コントラクトの ODCS {{currentVersion}} ドキュメントには既に {{count}} 件のスキーマエラーがあり、新しい ODCS {{targetVersion}} ドラフトにも残ります。ドラフトで修正してください。最初のエラー: {{firstError}}"
+    }
   }
 }

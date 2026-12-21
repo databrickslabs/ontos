@@ -15,7 +15,8 @@
     "criticalIssues": "Problèmes Critiques",
     "requireAttention": "Nécessitent attention",
     "lastUpdated": "Dernière Mise à Jour",
-    "today": "Aujourd'hui"
+    "today": "Aujourd'hui",
+    "basedOn": "Basé sur {{scored}} politiques actives notées ; {{notYetRun}} non encore exécutées, non comptées."
   },
   "form": {
     "name": "Nom",
@@ -28,7 +29,11 @@
     "rulePlaceholder": "Entrez la règle de conformité au format DSL",
     "failureMessage": "Message d'Échec",
     "failureMessagePlaceholder": "ex. Les noms doivent utiliser snake_case (minuscules avec underscores)",
-    "failureMessageHint": "Message lisible affiché aux utilisateurs lorsque cette politique échoue. Aide à expliquer le problème et comment le résoudre."
+    "failureMessageHint": "Message lisible affiché aux utilisateurs lorsque cette politique échoue. Aide à expliquer le problème et comment le résoudre.",
+    "notifyRecipients": "Destinataires de notification",
+    "insertNotifyRecipient": "Insérer un NOTIFY pour un destinataire",
+    "notifyRecipientsHint": "Insère NOTIFY recipient:'Nom' à la position du curseur. Vous pouvez utiliser les destinataires autorisés par vos rôles.",
+    "noNotifyRecipients": "Aucun destinataire de notification n'est disponible pour vos rôles. Les administrateurs les définissent dans les Paramètres."
   },
   "categories": {
     "security": "Sécurité",
@@ -198,6 +203,10 @@
       "query_failed": "la requête a échoué",
       "timed_out": "la requête était encore en cours à la limite de temps",
       "budget_exceeded": "l'exécution a atteint sa limite de requêtes sur le SQL warehouse",
+      "table_no_access": "pas d'accès à la table",
+      "table_not_found": "la table est introuvable",
+      "table_read_failed": "la table n'a pas pu être lue",
+      "table_read_limit": "l'exécution a atteint sa limite de lectures de tables",
       "transient": "le SQL warehouse était temporairement indisponible, même après de nouvelles tentatives",
       "not_found": "la table système est introuvable (le schéma système est-il activé ?)",
       "not_loaded": "les tags de ce type d'objet ne sont pas encore lus"
@@ -206,10 +215,13 @@
   "runScoreCoverage": {
     "noScore": "Aucun score",
     "coverage": "{{evaluated}} objets évalués sur {{total}} ; les autres ne comptent pas dans le score.",
-    "hiddenResults": "{{count}} résultats portent sur des objets Unity Catalog que vous ne pouvez pas lire ; ils ne sont pas affichés."
+    "hiddenResults": "{{count}} résultats portent sur des objets que vous ne pouvez pas lire ; ils ne sont pas affichés."
   },
   "saveErrors": {
     "rule_trailing_input": "La règle contient un fragment non valide, à partir de la ligne {{line}}, colonne {{column}} ('{{text}}'). Tout ce qui suit serait ignoré, et la règle vérifierait moins que ce qu'elle indique. Supprimez-le ou corrigez la syntaxe.",
+    "notify_target_not_allowed": "Cette politique ne peut pas notifier '{{target}}'. Les administrateurs peuvent notifier n'importe qui. Les autres peuvent se notifier eux-mêmes, les propriétaires de l'entité et les destinataires autorisés par leurs rôles.",
+    "notify_recipient_not_allowed": "Vos rôles ne peuvent pas utiliser le destinataire '{{recipient}}'",
+    "notify_recipient_not_found": "Le destinataire '{{recipient}}' n'existe pas",
     "llm_check_criterion_not_literal": "LLM_CHECK prend un texte et un critère écrit comme littéral de chaîne, par exemple LLM_CHECK(t.comment, 'states the grain of the table')."
   },
   "runWarnings": {
@@ -237,8 +249,13 @@
       "tag_entity_without_id": "L'entité n'a pas d'identifiant",
       "notification_manager_unavailable": "Les notifications ne sont pas disponibles dans cette exécution",
       "notify_no_recipients": "{{recipients}} ne correspond à aucun destinataire",
-      "notify_unknown_recipient": "{{recipient}} n'est pas un destinataire connu : utilisez un e-mail, group:<nom>, un rôle de l'application ou un mot-clé de destinataire",
-      "action_failed": "L'action a échoué"
+      "action_failed": "L'action a échoué",
+      "notify_recipient_disabled": "Le destinataire '{{recipient}}' est désactivé",
+      "notify_recipient_not_allowed": "L'auteur de la politique ne peut pas utiliser le destinataire '{{recipient}}'",
+      "notify_recipient_not_found": "Le destinataire '{{recipient}}' n'existe pas",
+      "notify_target_not_allowed": "L'auteur de la politique ne peut pas notifier '{{target}}'",
+      "notify_audience_unavailable": "NOTIFY ignoré : les autorisations de l'auteur de la politique n'ont pas pu être lues lors de cette exécution",
+      "notify_unknown_recipient": "{{recipient}} n'est pas un destinataire connu : utilisez un e-mail, group:<nom>, un rôle de l'application ou un mot-clé de destinataire"
     }
   },
   "llmCheck": {
@@ -260,10 +277,10 @@
     "codes": {
       "llm_check_not_available": "LLM_CHECK n'est évalué que dans les exécutions de conformité, dans l'ASSERT.",
       "llm_check_disabled": "Les fonctions LLM sont désactivées, donc LLM_CHECK échoue.",
-      "llm_check_no_endpoint": "Aucun endpoint de serving n'est configuré, donc LLM_CHECK échoue.",
+      "llm_check_no_endpoint": "Aucun model service ni point de terminaison de service n'est configuré, donc LLM_CHECK échoue.",
       "llm_check_budget_exceeded": "Non vérifié : l'exécution a atteint son budget d'appels au modèle.",
       "llm_check_text_too_long": "Non vérifié : le texte est trop long.",
-      "llm_check_call_failed": "L'endpoint de serving n'a pas pu être appelé.",
+      "llm_check_call_failed": "Le modèle n'a pas pu être appelé.",
       "llm_check_refused": "Le modèle a refusé de juger le texte.",
       "llm_check_empty_reply": "Le modèle n'a renvoyé aucune réponse.",
       "llm_check_truncated": "La réponse du modèle ne s'est pas terminée.",
@@ -273,7 +290,7 @@
       "rule_evaluation_failed": "La règle n'a pas pu être évaluée sur cette entité.",
       "llm_check_text_rejected": "Non vérifié : le contrôle de sécurité a signalé le texte (par exemple, des instructions au modèle).",
       "llm_check_daily_quota_exceeded": "Non vérifié : vous avez utilisé vos appels au modèle pour aujourd’hui.",
-      "llm_check_external_endpoint": "Non vérifié : LLM_BASE_URL pointe en dehors de cet espace de travail Databricks, et LLM_CHECK n’envoie le texte des entités qu’aux serving endpoints de l’espace de travail."
+      "llm_check_external_endpoint": "Non vérifié : LLM_BASE_URL pointe hors de ce workspace Databricks, et LLM_CHECK n'envoie le texte des entités qu'aux model services ou points de terminaison de service du workspace."
     },
     "errors": {
       "sample_entity_not_found": "Aucune entité à laquelle la règle s'applique n'a été trouvée. Vérifiez le nom, ou laissez-le vide pour utiliser la première correspondance.",
@@ -289,5 +306,32 @@
     "usage": "LLM_CHECK : {{calls}} appels au modèle, {{cached}} verdicts issus du cache.",
     "notEvaluated": "Non évalué",
     "notEvaluatedCount": "Non évalués : {{count}} (un LLM_CHECK n’a pas pu s’exécuter ; ni comptés comme échecs ni dans le score)."
+  },
+  "kinds": {
+    "label": "Type de politique",
+    "general": "Général",
+    "maturity": "Maturité",
+    "all": "Toutes",
+    "help": "Signification des types",
+    "helpGeneral": "Général : politiques de qualité des données, de sécurité et de gouvernance. Les exécutions les notent et elles composent le score de conformité global.",
+    "helpMaturity": "Maturité : les portes des niveaux de maturité. Elles sont vérifiées par entité et n'entrent jamais dans le score de conformité.",
+    "notScored": "Non noté",
+    "notScoredHint": "Les contrôles de maturité alimentent les niveaux de maturité, pas le score de conformité.",
+    "kindLabel": "Type",
+    "maturityManaged": "Les contrôles de maturité sont gérés par les niveaux de maturité.",
+    "maturityLevelsLink": "Ouvrir les niveaux de maturité"
+  },
+  "objectTypes": {
+    "data_product": "Produit de données",
+    "data_contract": "Contrat de données",
+    "domain": "Domaine",
+    "review": "Revue d'actif",
+    "catalog": "Catalogue",
+    "schema": "Schéma",
+    "function": "Fonction",
+    "volume": "Volume",
+    "unknown": "Autre",
+    "table": "Table",
+    "view": "Vue"
   }
 }

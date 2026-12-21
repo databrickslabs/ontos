@@ -1,7 +1,7 @@
 """Authority Resolution — decision correlation: case, parent decision, trace and span (ARF 1.2.0)
 
 Revision ID: ao5_decision_correlation
-Revises: ao4_authority_policy_change
+Revises: ap1_merge_ao4_o6
 Create Date: 2026-12-16
 
 An agent's decision was not linked to its case, to the decision it follows, or to its trace.
@@ -28,7 +28,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = 'ao5_decision_correlation'
-down_revision: Union[str, None] = 'ao4_authority_policy_change'
+down_revision: Union[str, None] = 'ap1_merge_ao4_o6'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

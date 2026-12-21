@@ -57,9 +57,9 @@ def _self_foreign_key(conn):
                  if fk["referred_table"] == "authority_decisions"), None)
 
 
-def test_the_revision_follows_ao4_and_its_id_fits_the_alembic_version_column():
+def test_the_revision_follows_the_merge_head_and_its_id_fits_the_alembic_version_column():
     module = _module()
-    assert module.down_revision == "ao4_authority_policy_change"
+    assert module.down_revision == "ap1_merge_ao4_o6"
     assert module.revision == REVISION
     assert len(REVISION) <= 32
 

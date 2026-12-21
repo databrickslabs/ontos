@@ -53,6 +53,7 @@ from src.db_models.data_products import (
 )
 from src.common.logging import get_logger
 from src.utils.odcs_values import typed_text
+from src.common.odps_extras import extras_json, merge_extras, mentions_extras, ID_KEY
 
 logger = get_logger(__name__)
 
@@ -86,13 +87,52 @@ def _nth_name(seen: Dict[str, int], name: str) -> Tuple[str, int]:
     return name, n
 
 
-def _ports_by_name(ports, keys: Iterable[str]) -> Dict[Tuple[str, int], Dict[str, Any]]:
+def _ports_by_name(
+    ports, keys: Iterable[str], name_attr: str = 'name',
+) -> Dict[Tuple[str, int], Dict[str, Any]]:
     """The stored ports' values of ``keys``, read before the ports are replaced."""
     seen: Dict[str, int] = {}
     return {
-        _nth_name(seen, port.name): {key: getattr(port, key) for key in keys}
+        _nth_name(seen, getattr(port, name_attr)): {key: getattr(port, key) for key in keys}
         for port in ports
     }
+
+
+ROOT_EXTRA_FIELDS = {'deprecated', 'synonyms', 'context'}
+_EXTRA_FIELDS = {
+    'elementId', 'tags', 'customProperties', 'authoritativeDefinitions', 'deprecated',
+    'synonyms', 'context',
+}
+
+
+def _dump(model, fields: Iterable[str]) -> Dict[str, Any]:
+    """The ``fields`` an API model was sent with, as the plain dict extras are stored from."""
+    return model.model_dump(
+        include=set(fields), by_alias=True, mode='json', exclude_unset=True,
+    )
+
+
+def _extras_of(model) -> Optional[str]:
+    """``extra_json`` of an element sent as an API model: its id, tags, custom properties,
+    definitions and the v1.1.0 fields it names."""
+    return extras_json(_dump(model, _EXTRA_FIELDS))
+
+
+def _extras_after(stored: Optional[str], payload: Dict[str, Any]) -> Optional[str]:
+    """``extra_json`` of an updated element: the stored one, with what the payload names."""
+    return merge_extras(stored, payload) if mentions_extras(payload) else stored
+
+
+def _nested_extras(item: Any) -> Optional[str]:
+    """``extra_json`` of a custom property or authoritative definition: its ODPS id and vendor."""
+    data = item if isinstance(item, dict) else _dump(item, {'elementId', 'vendor'})
+    element_id = data.get(ID_KEY, data.get('elementId'))
+    found = {}
+    if element_id not in (None, ''):
+        found['id'] = str(element_id)
+    if data.get('vendor') not in (None, ''):
+        found['vendor'] = data['vendor']
+    return json.dumps(found) if found else None
 
 
 def _sent_or_stored(
@@ -102,6 +142,13 @@ def _sent_or_stored(
     if key in port_dict:
         return port_dict[key]
     return (stored or {}).get(key)
+
+
+def _sbom_of(sbom_dict: Dict[str, Any]) -> SBOMDb:
+    return SBOMDb(
+        type=sbom_dict.get('type') or 'external', url=sbom_dict.get('url'),
+        extra_json=_extras_after(None, sbom_dict),
+    )
 
 
 class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProductUpdate]):
@@ -152,6 +199,7 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                 change_summary=getattr(obj_in, 'change_summary', None),
                 draft_owner_id=getattr(obj_in, 'draft_owner_id', None),
                 consumer_principals=cp_json,
+                extra_json=extras_json(_dump(obj_in, ROOT_EXTRA_FIELDS)),
             )
             # An imported ODPS document carries its own creation timestamp; without
             # one the column's server default (now) applies.
@@ -164,7 +212,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                 desc_obj = DescriptionDb(
                     purpose=obj_in.description.purpose,
                     limitations=obj_in.description.limitations,
-                    usage=obj_in.description.usage
+                    usage=obj_in.description.usage,
+                    extra_json=_extras_of(obj_in.description),
                 )
                 db_obj.description = desc_obj
 
@@ -174,7 +223,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     auth_obj = AuthoritativeDefinitionDb(
                         type=auth_def.type,
                         url=auth_def.url,
-                        description=auth_def.description
+                        description=auth_def.description,
+                        extra_json=_nested_extras(auth_def),
                     )
                     db_obj.authoritative_definitions.append(auth_obj)
 
@@ -189,7 +239,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     prop_obj = CustomPropertyDb(
                         property=custom_prop.property,
                         value=value_str,
-                        description=custom_prop.description
+                        description=custom_prop.description,
+                        extra_json=_nested_extras(custom_prop),
                     )
                     db_obj.custom_properties.append(prop_obj)
 
@@ -199,9 +250,10 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     port_obj = InputPortDb(
                         name=port.name,
                         version=port.version,
-                        contract_id=port.contractId,  # REQUIRED in ODPS!
+                        contract_id=port.contractId,
                         asset_type=port.assetType,
-                        asset_identifier=port.assetIdentifier
+                        asset_identifier=port.assetIdentifier,
+                        extra_json=_extras_of(port),
                     )
                     db_obj.input_ports.append(port_obj)
 
@@ -225,7 +277,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         status=port.status,
                         server=server_json,
                         contains_pii=port.containsPii,
-                        auto_approve=port.autoApprove
+                        auto_approve=port.autoApprove,
+                        extra_json=_extras_of(port),
                     )
 
                     # Create SBOM entries for this output port
@@ -233,7 +286,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         for sbom in port.sbom:
                             sbom_obj = SBOMDb(
                                 type=sbom.type,
-                                url=sbom.url
+                                url=sbom.url,
+                                extra_json=_extras_of(sbom),
                             )
                             port_obj.sbom.append(sbom_obj)
 
@@ -257,7 +311,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         port_type=mgmt_port.type,
                         url=mgmt_port.url,
                         channel=mgmt_port.channel,
-                        description=mgmt_port.description
+                        description=mgmt_port.description,
+                        extra_json=_extras_of(mgmt_port),
                     )
                     db_obj.management_ports.append(mgmt_obj)
 
@@ -270,7 +325,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         description=support.description,
                         tool=support.tool,
                         scope=support.scope,
-                        invitation_url=support.invitationUrl
+                        invitation_url=support.invitationUrl,
+                        extra_json=_extras_of(support),
                     )
                     db_obj.support_channels.append(support_obj)
 
@@ -278,7 +334,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             if obj_in.team:
                 team_obj = DataProductTeamDb(
                     name=obj_in.team.name,
-                    description=obj_in.team.description
+                    description=obj_in.team.description,
+                    extra_json=_extras_of(obj_in.team),
                 )
 
                 # Create Team Members
@@ -291,7 +348,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                             role=member.role,
                             date_in=member.dateIn,
                             date_out=member.dateOut,
-                            replaced_by_username=member.replacedByUsername
+                            replaced_by_username=member.replacedByUsername,
+                            extra_json=_extras_of(member),
                         )
                         team_obj.members.append(member_obj)
 
@@ -350,6 +408,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     else None
                 )
                 db_obj.consumer_principals = json.dumps(cp_serializable) if cp_serializable else None
+            if any(k in update_data for k in ROOT_EXTRA_FIELDS):
+                db_obj.extra_json = merge_extras(db_obj.extra_json, update_data)
 
             # 2. Update Structured Description
             if 'description' in update_data:
@@ -359,13 +419,16 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     db_obj.description.purpose = desc_data.get('purpose', db_obj.description.purpose)
                     db_obj.description.limitations = desc_data.get('limitations', db_obj.description.limitations)
                     db_obj.description.usage = desc_data.get('usage', db_obj.description.usage)
+                    db_obj.description.extra_json = _extras_after(
+                        db_obj.description.extra_json, desc_data)
                 else:
                     # Create new
                     desc_data = update_data['description']
                     desc_obj = DescriptionDb(
                         purpose=desc_data.get('purpose'),
                         limitations=desc_data.get('limitations'),
-                        usage=desc_data.get('usage')
+                        usage=desc_data.get('usage'),
+                        extra_json=_extras_after(None, desc_data),
                     )
                     db_obj.description = desc_obj
 
@@ -376,7 +439,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     auth_obj = AuthoritativeDefinitionDb(
                         type=auth_def_dict['type'],
                         url=auth_def_dict['url'],
-                        description=auth_def_dict.get('description')
+                        description=auth_def_dict.get('description'),
+                        extra_json=_nested_extras(auth_def_dict),
                     )
                     db_obj.authoritative_definitions.append(auth_obj)
 
@@ -388,7 +452,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     prop_obj = CustomPropertyDb(
                         property=prop_dict['property'],
                         value=value_str,
-                        description=prop_dict.get('description')
+                        description=prop_dict.get('description'),
+                        extra_json=_nested_extras(prop_dict),
                     )
                     db_obj.custom_properties.append(prop_obj)
 
@@ -397,17 +462,19 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             # of that name (the n-th of a repeated name), as for output ports.
             if 'input_ports' in update_data:
                 stored_ports = _ports_by_name(
-                    db_obj.input_ports, ('asset_type', 'asset_identifier'))
+                    db_obj.input_ports,
+                    ('version', 'contract_id', 'asset_type', 'asset_identifier', 'extra_json'))
                 db_obj.input_ports.clear()
                 incoming_names: Dict[str, int] = {}
                 for port_dict in update_data['input_ports'] or []:
                     stored = stored_ports.get(_nth_name(incoming_names, port_dict['name']))
                     port_obj = InputPortDb(
                         name=port_dict['name'],
-                        version=port_dict['version'],
-                        contract_id=port_dict['contract_id'],
+                        version=_sent_or_stored(port_dict, 'version', stored),
+                        contract_id=_sent_or_stored(port_dict, 'contract_id', stored),
                         asset_type=_sent_or_stored(port_dict, 'asset_type', stored),
                         asset_identifier=_sent_or_stored(port_dict, 'asset_identifier', stored),
+                        extra_json=_extras_after((stored or {}).get('extra_json'), port_dict),
                     )
                     db_obj.input_ports.append(port_obj)
 
@@ -458,12 +525,13 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                             port_obj.contains_pii = bool(port_dict.get('contains_pii'))
                         if 'auto_approve' in port_dict:
                             port_obj.auto_approve = bool(port_dict.get('auto_approve'))
+                        port_obj.extra_json = _extras_after(port_obj.extra_json, port_dict)
 
                         # Replace SBOM
                         if 'sbom' in port_dict:
                             port_obj.sbom.clear()
                             for sbom_dict in port_dict['sbom'] or []:
-                                port_obj.sbom.append(SBOMDb(type=sbom_dict.get('type', 'external'), url=sbom_dict['url']))
+                                port_obj.sbom.append(_sbom_of(sbom_dict))
                         # Replace InputContracts
                         if 'input_contracts' in port_dict:
                             port_obj.input_contracts.clear()
@@ -485,11 +553,12 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                             status=port_dict.get('status'),
                             server=server_json,
                             contains_pii=port_dict.get('contains_pii', False),
-                            auto_approve=port_dict.get('auto_approve', False)
+                            auto_approve=port_dict.get('auto_approve', False),
+                            extra_json=_extras_after(None, port_dict),
                         )
                         if port_dict.get('sbom'):
                             for sbom_dict in port_dict['sbom']:
-                                port_obj.sbom.append(SBOMDb(type=sbom_dict.get('type', 'external'), url=sbom_dict['url']))
+                                port_obj.sbom.append(_sbom_of(sbom_dict))
                         if port_dict.get('input_contracts'):
                             for contract_dict in port_dict['input_contracts']:
                                 port_obj.input_contracts.append(InputContractDb(contract_id=contract_dict['id'], contract_version=contract_dict['version']))
@@ -507,7 +576,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             # out of the list is removed, a field left out of a port is kept.
             if 'management_ports' in update_data:
                 stored_ports = _ports_by_name(
-                    db_obj.management_ports, ('port_type', 'url', 'channel', 'description'))
+                    db_obj.management_ports,
+                    ('port_type', 'url', 'channel', 'description', 'extra_json'))
                 db_obj.management_ports.clear()
                 incoming_names = {}
                 for mgmt_dict in update_data['management_ports'] or []:
@@ -523,20 +593,25 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         url=_sent_or_stored(mgmt_dict, 'url', stored),
                         channel=_sent_or_stored(mgmt_dict, 'channel', stored),
                         description=_sent_or_stored(mgmt_dict, 'description', stored),
+                        extra_json=_extras_after((stored or {}).get('extra_json'), mgmt_dict),
                     )
                     db_obj.management_ports.append(mgmt_obj)
 
             # 8. Update Support Channels (replace all)
             if 'support_channels' in update_data:
+                stored_support = _ports_by_name(db_obj.support_channels, ('extra_json',), 'channel')
                 db_obj.support_channels.clear()
+                incoming_names = {}
                 for support_dict in update_data['support_channels'] or []:
+                    stored = stored_support.get(_nth_name(incoming_names, support_dict['channel']))
                     support_obj = SupportDb(
                         channel=support_dict['channel'],
                         url=support_dict['url'],
                         description=support_dict.get('description'),
                         tool=support_dict.get('tool'),
                         scope=support_dict.get('scope'),
-                        invitation_url=support_dict.get('invitation_url')
+                        invitation_url=support_dict.get('invitation_url'),
+                        extra_json=_extras_after((stored or {}).get('extra_json'), support_dict),
                     )
                     db_obj.support_channels.append(support_obj)
 
@@ -549,11 +624,17 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                         # Update existing team
                         db_obj.team.name = team_dict.get('name', db_obj.team.name)
                         db_obj.team.description = team_dict.get('description', db_obj.team.description)
+                        db_obj.team.extra_json = _extras_after(db_obj.team.extra_json, team_dict)
 
                         # Replace members
+                        stored_members = _ports_by_name(
+                            db_obj.team.members, ('extra_json',), 'username')
                         db_obj.team.members.clear()
+                        incoming_names = {}
                         if team_dict.get('members'):
                             for member_dict in team_dict['members']:
+                                stored = stored_members.get(
+                                    _nth_name(incoming_names, member_dict['username']))
                                 member_obj = DataProductTeamMemberDb(
                                     username=member_dict['username'],
                                     name=member_dict.get('name'),
@@ -561,14 +642,17 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                                     role=member_dict.get('role'),
                                     date_in=member_dict.get('date_in'),
                                     date_out=member_dict.get('date_out'),
-                                    replaced_by_username=member_dict.get('replaced_by_username')
+                                    replaced_by_username=member_dict.get('replaced_by_username'),
+                                    extra_json=_extras_after(
+                                        (stored or {}).get('extra_json'), member_dict),
                                 )
                                 db_obj.team.members.append(member_obj)
                     else:
                         # Create new team
                         team_obj = DataProductTeamDb(
                             name=team_dict.get('name'),
-                            description=team_dict.get('description')
+                            description=team_dict.get('description'),
+                            extra_json=_extras_after(None, team_dict),
                         )
 
                         if team_dict.get('members'):
@@ -580,7 +664,8 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                                     role=member_dict.get('role'),
                                     date_in=member_dict.get('date_in'),
                                     date_out=member_dict.get('date_out'),
-                                    replaced_by_username=member_dict.get('replaced_by_username')
+                                    replaced_by_username=member_dict.get('replaced_by_username'),
+                                    extra_json=_extras_after(None, member_dict),
                                 )
                                 team_obj.members.append(member_obj)
 

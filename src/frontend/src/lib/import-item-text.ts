@@ -36,6 +36,8 @@ const ITEM_CODES = new Set([
   'file_unparseable',
   'file_not_utf8',
   'odcs_fields_not_exported',
+  'odps_api_version_unsupported',
+  'odps_fields_not_exported',
 ]);
 
 /**

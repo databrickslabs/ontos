@@ -883,6 +883,8 @@
     "file_unparseable": "ファイルを解析できませんでした。詳細はサーバーログを確認してください。",
     "file_not_utf8": "ファイルが有効な UTF-8 テキストではありません (ODCS の .yaml、.yml、.json ファイルが必要です)。",
     "odcs_fields_not_exported": "インポートしました。Ontos は {{fields}} を保持しますが、これらは ODCS {{apiVersion}} に含まれないため、エクスポートでは省略されます。エクスポートするには、コントラクトを {{latestVersion}} にアップグレードしてください。",
+    "odps_api_version_unsupported": "インポートしませんでした。ODPS の apiVersion {{apiVersion}} はサポートされていません (v1.0.0 または v1.1.0 を使用してください)。",
+    "odps_fields_not_exported": "インポートしました。Ontos は {{fields}} を保持しますが、これらは ODPS {{apiVersion}} に含まれないため、エクスポートでは省略されます。エクスポートするには、ファイルの apiVersion を {{latestVersion}} に設定してください。",
     "status": {
       "created": "作成済み",
       "skipped": "スキップ",

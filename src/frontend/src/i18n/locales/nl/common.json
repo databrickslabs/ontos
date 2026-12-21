@@ -883,6 +883,8 @@
     "file_unparseable": "Het bestand kon niet worden gelezen. De serverlogs bevatten de details.",
     "file_not_utf8": "Het bestand is geen geldige UTF-8-tekst (verwacht een ODCS-bestand .yaml, .yml of .json).",
     "odcs_fields_not_exported": "Geïmporteerd. Ontos bewaart {{fields}}, maar die horen niet bij ODCS {{apiVersion}}, dus de export laat ze weg. Upgrade het contract naar {{latestVersion}} om ze te exporteren.",
+    "odps_api_version_unsupported": "Niet geïmporteerd: de ODPS-apiVersion {{apiVersion}} wordt niet ondersteund (gebruik v1.0.0 of v1.1.0).",
+    "odps_fields_not_exported": "Geïmporteerd. Ontos bewaart {{fields}}, maar die horen niet bij ODPS {{apiVersion}}, dus de export laat ze weg. Zet apiVersion in het bestand op {{latestVersion}} om ze te exporteren.",
     "status": {
       "created": "Aangemaakt",
       "skipped": "Overgeslagen",

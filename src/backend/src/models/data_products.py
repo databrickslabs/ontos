@@ -137,13 +137,27 @@ class ConsumerPrincipal(BaseModel):
 # ODPS v1.0.0 Core Models
 # ============================================================================
 
+def _id_as_element_id(data):
+    """A document's ``id`` of a custom property or definition is the model's ``element_id``."""
+    if isinstance(data, dict) and 'id' in data and 'element_id' not in data \
+            and 'elementId' not in data:
+        data = {**{k: v for k, v in data.items() if k != 'id'}, 'element_id': data['id']}
+    return data
+
+
 class AuthoritativeDefinition(BaseModel):
     """ODPS v1.0.0 Authoritative Definition"""
     type: str = Field(..., description="Type of definition (businessDefinition, transformationImplementation, etc.)")
     url: str = Field(..., description="URL to the authoritative source")
     description: Optional[str] = Field(None, description="Optional description")
+    elementId: Optional[str] = Field(None, alias="element_id", description="ODPS v1.1.0 `id`")
 
-    model_config = {"from_attributes": True}
+    @model_validator(mode='before')
+    @classmethod
+    def _read_id(cls, data):
+        return _id_as_element_id(data)
+
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class CustomProperty(BaseModel):
@@ -151,10 +165,13 @@ class CustomProperty(BaseModel):
     property: str = Field(..., description="Property name in camelCase")
     value: Any = Field(None, description="Property value (can be any type, including null)")
     description: Optional[str] = Field(None, description="Optional description")
+    elementId: Optional[str] = Field(None, alias="element_id", description="ODPS v1.1.0 `id`")
+    vendor: Optional[str] = Field(None, description="ODPS v1.1.0 vendor of the property")
 
     @model_validator(mode='before')
     @classmethod
     def _typed_stored_value(cls, data):
+        data = _id_as_element_id(data)
         # A stored row holds the value as `typed_text` wrote it (plain text as is, any
         # other value as JSON): read it back with its type. API input is typed already.
         if isinstance(data, dict) or not hasattr(data, '_sa_instance_state'):
@@ -163,6 +180,8 @@ class CustomProperty(BaseModel):
             'property': data.property,
             'value': typed_value(data.value),
             'description': data.description,
+            'element_id': getattr(data, 'element_id', None),
+            'vendor': getattr(data, 'vendor', None),
         }
 
     # Normalize the legacy literal string "null" back to None. Older writes
@@ -175,7 +194,7 @@ class CustomProperty(BaseModel):
             return None
         return v
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class Description(BaseModel):
@@ -197,11 +216,18 @@ class InputPort(BaseModel):
     """ODPS v1.0.0 Input Port"""
     # ODPS required fields
     name: str = Field(..., description="Name of the input port")
-    version: str = Field(..., description="Version of the input port")
-    contractId: str = Field(..., alias="contract_id", description="Contract ID for the input port (REQUIRED in ODPS)")
+    # Both are optional since ODPS v1.1.0 (v1.0.0 requires them)
+    version: Optional[str] = Field(None, description="Version of the input port")
+    contractId: Optional[str] = Field(
+        None, alias="contract_id", description="Contract ID for the input port"
+    )
     contractName: Optional[str] = Field(None, alias="contract_name", description="Contract name (resolved at query time)")
 
     # ODPS optional fields
+    elementId: Optional[str] = Field(
+        None, alias="element_id", description="ODPS v1.1.0 `id` of the element"
+    )
+    deprecated: Optional[bool] = Field(None, description="ODPS v1.1.0: the port is deprecated")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
     customProperties: Optional[List[CustomProperty]] = Field(None, description="Custom properties")
     authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = Field(None, description="Authoritative definitions")
@@ -225,9 +251,17 @@ class InputPort(BaseModel):
 class SBOM(BaseModel):
     """ODPS v1.0.0 Software Bill of Materials"""
     type: str = Field("external", description="Type of SBOM")
-    url: str = Field(..., description="URL to the SBOM")
+    url: Optional[str] = Field(None, description="URL to the SBOM (optional since ODPS v1.1.0)")
+    elementId: Optional[str] = Field(
+        None, alias="element_id", description="ODPS v1.1.0 `id` of the element"
+    )
+    tags: Optional[List[str]] = Field(None, description="Tags")
+    customProperties: Optional[List[CustomProperty]] = Field(None, description="Custom properties")
+    authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = Field(
+        None, description="Authoritative definitions"
+    )
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class InputContract(BaseModel):
@@ -281,6 +315,14 @@ class OutputPort(BaseModel):
     contractId: Optional[str] = Field(None, alias="contract_id", description="Contract ID for the output port")
     contractName: Optional[str] = Field(None, alias="contract_name", description="Contract name (resolved at query time)")
     sbom: Optional[List[SBOM]] = Field(None, description="Software Bill of Materials")
+    elementId: Optional[str] = Field(
+        None, alias="element_id", description="ODPS v1.1.0 `id` of the element"
+    )
+    deprecated: Optional[bool] = Field(None, description="ODPS v1.1.0: the port is deprecated")
+    synonyms: Optional[List[Dict[str, Any]]] = Field(None, description="ODPS v1.1.0 synonyms")
+    context: Optional[Dict[str, Any]] = Field(
+        None, description="ODPS v1.1.0 AI and semantic context"
+    )
     inputContracts: Optional[List[InputContract]] = Field(None, alias="input_contracts", description="Input contract dependencies")
     tags: Optional[List[str]] = Field(None, description="Tags for categorization")
     customProperties: Optional[List[CustomProperty]] = Field(None, description="Custom properties")
@@ -361,6 +403,10 @@ class ManagementPort(BaseModel):
     url: Optional[str] = Field(None, description="URL to access the endpoint")
     channel: Optional[str] = Field(None, description="Channel to communicate with the data product")
     description: Optional[str] = Field(None, description="Purpose and usage")
+    elementId: Optional[str] = Field(
+        None, alias="element_id", description="ODPS v1.1.0 `id` of the element"
+    )
+    deprecated: Optional[bool] = Field(None, description="ODPS v1.1.0: the port is deprecated")
     tags: Optional[List[str]] = Field(None, description="Tags")
     customProperties: Optional[List[CustomProperty]] = Field(None, description="Custom properties")
     authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = Field(None, description="Authoritative definitions")
@@ -386,6 +432,9 @@ class Support(BaseModel):
     tool: Optional[str] = Field(None, description="Tool name (email, slack, teams, discord, ticket, other)")
     scope: Optional[str] = Field(None, description="Scope (interactive, announcements, issues)")
     invitationUrl: Optional[str] = Field(None, alias="invitation_url", description="Invitation URL")
+    elementId: Optional[str] = Field(
+        None, alias="element_id", description="ODPS v1.1.0 `id` of the element"
+    )
     tags: Optional[List[str]] = Field(None, description="Tags")
     customProperties: Optional[List[CustomProperty]] = Field(None, description="Custom properties")
     authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = Field(None, description="Authoritative definitions")
@@ -412,6 +461,9 @@ class TeamMember(BaseModel):
     dateIn: Optional[date] = Field(None, alias="date_in", description="Date when user joined")
     dateOut: Optional[date] = Field(None, alias="date_out", description="Date when user left")
     replacedByUsername: Optional[str] = Field(None, alias="replaced_by_username", description="Replacement username")
+    elementId: Optional[str] = Field(
+        None, alias="element_id", description="ODPS v1.1.0 `id` of the element"
+    )
     tags: Optional[List[str]] = Field(None, description="Tags")
     customProperties: Optional[List[CustomProperty]] = Field(None, description="Custom properties")
     authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = Field(None, description="Authoritative definitions")
@@ -465,6 +517,11 @@ class DataProduct(BaseModel):
     owner_team_name: Optional[str] = Field(None, description="Owner team name (resolved at query time)")
     project_id: Optional[str] = Field(None, description="Project association")
     project_name: Optional[str] = Field(None, description="Project name (resolved at query time)")
+    deprecated: Optional[bool] = Field(None, description="ODPS v1.1.0: the product is deprecated")
+    synonyms: Optional[List[Dict[str, Any]]] = Field(None, description="ODPS v1.1.0 synonyms")
+    context: Optional[Dict[str, Any]] = Field(
+        None, description="ODPS v1.1.0 AI and semantic context"
+    )
     authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = Field(None, alias="authoritative_definitions", description="Authoritative definitions")
     description: Optional[Description] = Field(None, description="Structured description")
     customProperties: Optional[List[CustomProperty]] = Field(None, alias="custom_properties", description="Custom properties")
@@ -677,6 +734,11 @@ class DataProductCreate(BaseModel):
     tenant: Optional[str] = Field(None, description="Tenant")
     owner_team_id: Optional[str] = Field(None, description="Owner team UUID")
     project_id: Optional[str] = Field(None, description="Project association")
+    deprecated: Optional[bool] = Field(None, description="ODPS v1.1.0: the product is deprecated")
+    synonyms: Optional[List[Dict[str, Any]]] = Field(None, description="ODPS v1.1.0 synonyms")
+    context: Optional[Dict[str, Any]] = Field(
+        None, description="ODPS v1.1.0 AI and semantic context"
+    )
     description: Optional[Description] = Field(None, description="Description")
     authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = Field(None, description="Authoritative definitions")
     customProperties: Optional[List[CustomProperty]] = Field(None, description="Custom properties")
@@ -761,6 +823,11 @@ class DataProductUpdate(BaseModel):
     tenant: Optional[str] = None
     owner_team_id: Optional[str] = None
     project_id: Optional[str] = None
+    deprecated: Optional[bool] = Field(None, description="ODPS v1.1.0: the product is deprecated")
+    synonyms: Optional[List[Dict[str, Any]]] = Field(None, description="ODPS v1.1.0 synonyms")
+    context: Optional[Dict[str, Any]] = Field(
+        None, description="ODPS v1.1.0 AI and semantic context"
+    )
     description: Optional[Description] = None
     authoritativeDefinitions: Optional[List[AuthoritativeDefinition]] = None
     customProperties: Optional[List[CustomProperty]] = None

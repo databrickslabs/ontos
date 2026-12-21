@@ -13,6 +13,62 @@ from sqlalchemy.orm import backref, relationship
 from uuid import uuid4
 
 from src.common.database import Base
+from src.common.odps_extras import STORED_ID, read_extras
+
+
+# ============================================================================
+# ODPS element extras (id, tags, custom properties, ...)
+# ============================================================================
+
+class ElementExtrasMixin:
+    """The ODPS ``id``, ``tags``, ``customProperties``, ``authoritativeDefinitions`` and (v1.1.0)
+    ``deprecated``, ``synonyms``, ``context`` of an element, as one JSON text column
+    (see ``src.common.odps_extras``). The properties below are what the API models read."""
+    extra_json = Column(Text, nullable=True)
+
+    def _extra(self, key):
+        return read_extras(self.extra_json).get(key)
+
+    @property
+    def element_id(self):
+        return self._extra(STORED_ID)
+
+    @property
+    def tags(self):
+        return self._extra('tags')
+
+    @property
+    def customProperties(self):
+        return self._extra('customProperties')
+
+    @property
+    def authoritativeDefinitions(self):
+        return self._extra('authoritativeDefinitions')
+
+    @property
+    def deprecated(self):
+        return self._extra('deprecated')
+
+    @property
+    def synonyms(self):
+        return self._extra('synonyms')
+
+    @property
+    def context(self):
+        return self._extra('context')
+
+
+class NestedIdMixin:
+    """The ODPS ``id`` and ``vendor`` of a custom property or an authoritative definition."""
+    extra_json = Column(Text, nullable=True)
+
+    @property
+    def element_id(self):
+        return read_extras(self.extra_json).get(STORED_ID)
+
+    @property
+    def vendor(self):
+        return read_extras(self.extra_json).get('vendor')
 
 
 # ============================================================================
@@ -110,6 +166,10 @@ class DataProductDb(Base):
     # Loaded with the product so reads (API, ODPS export) don't query per product.
     product_type = relationship("DataProductTypeDb", lazy="selectin")
 
+    # ==================== ODPS v1.1.0 root fields ====================
+    # JSON object with the product's `deprecated`, `synonyms` and `context`
+    extra_json = Column(Text, nullable=True)
+
     # ==================== Maturity ====================
     maturity_level_order = Column(Integer, nullable=True)
     maturity_evaluated_at = Column(DateTime(timezone=True), nullable=True)
@@ -124,6 +184,21 @@ class DataProductDb(Base):
     support_channels = relationship("SupportDb", back_populates="product", cascade="all, delete-orphan", lazy="selectin")
     team = relationship("DataProductTeamDb", back_populates="product", uselist=False, cascade="all, delete-orphan", lazy="selectin")
     owner_team = relationship("TeamDb", foreign_keys=[owner_team_id])
+
+    def _extra(self, key):
+        return read_extras(self.extra_json).get(key)
+
+    @property
+    def deprecated(self):
+        return self._extra('deprecated')
+
+    @property
+    def synonyms(self):
+        return self._extra('synonyms')
+
+    @property
+    def context(self):
+        return self._extra('context')
 
     def __repr__(self):
         return f"<DataProductDb(id='{self.id}', name='{self.name}', status='{self.status}')>"
@@ -144,7 +219,7 @@ def _seed_product_version_family_id(_mapper, _connection, target):
 # ODPS Description (Structured)
 # ============================================================================
 
-class DescriptionDb(Base):
+class DescriptionDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 Structured Description"""
     __tablename__ = 'data_product_descriptions'
 
@@ -165,7 +240,7 @@ class DescriptionDb(Base):
 # ODPS Authoritative Definitions
 # ============================================================================
 
-class AuthoritativeDefinitionDb(Base):
+class AuthoritativeDefinitionDb(NestedIdMixin, Base):
     """ODPS v1.0.0 Authoritative Definition - Links to business definitions, implementations, tutorials"""
     __tablename__ = 'data_product_authoritative_definitions'
 
@@ -186,7 +261,7 @@ class AuthoritativeDefinitionDb(Base):
 # ODPS Custom Properties
 # ============================================================================
 
-class CustomPropertyDb(Base):
+class CustomPropertyDb(NestedIdMixin, Base):
     """ODPS v1.0.0 Custom Property - Key/value pairs for extensibility"""
     __tablename__ = 'data_product_custom_properties'
 
@@ -207,7 +282,7 @@ class CustomPropertyDb(Base):
 # ODPS Input Ports
 # ============================================================================
 
-class InputPortDb(Base):
+class InputPortDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 Input Port - Describes data product inputs"""
     __tablename__ = 'data_product_input_ports'
 
@@ -216,8 +291,9 @@ class InputPortDb(Base):
 
     # ==================== ODPS v1.0.0 Required Fields ====================
     name = Column(String, nullable=False)
-    version = Column(String, nullable=False)
-    contract_id = Column(String, nullable=False, index=True)  # REQUIRED in ODPS!
+    # Optional since ODPS v1.1.0, which requires the port's name only
+    version = Column(String, nullable=True)
+    contract_id = Column(String, nullable=True, index=True)
 
     # ==================== Databricks Extensions ====================
     asset_type = Column(String, nullable=True, index=True)  # table, notebook, job, etc.
@@ -233,7 +309,7 @@ class InputPortDb(Base):
 # ODPS Output Ports
 # ============================================================================
 
-class OutputPortDb(Base):
+class OutputPortDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 Output Port - Describes data product outputs"""
     __tablename__ = 'data_product_output_ports'
 
@@ -273,7 +349,7 @@ class OutputPortDb(Base):
 # ODPS SBOM (Software Bill of Materials)
 # ============================================================================
 
-class SBOMDb(Base):
+class SBOMDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 SBOM - Software Bill of Materials for output ports"""
     __tablename__ = 'data_product_output_port_sbom'
 
@@ -281,7 +357,7 @@ class SBOMDb(Base):
     output_port_id = Column(String, ForeignKey('data_product_output_ports.id'), nullable=False, index=True)
 
     type = Column(String, default="external")
-    url = Column(String, nullable=False)
+    url = Column(String, nullable=True)  # optional since ODPS v1.1.0
 
     output_port = relationship("OutputPortDb", back_populates="sbom")
 
@@ -313,7 +389,7 @@ class InputContractDb(Base):
 # ODPS Management Ports (NEW CONCEPT)
 # ============================================================================
 
-class ManagementPortDb(Base):
+class ManagementPortDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 Management Port - Endpoints for managing the data product"""
     __tablename__ = 'data_product_management_ports'
 
@@ -340,7 +416,7 @@ class ManagementPortDb(Base):
 # ODPS Support Channels
 # ============================================================================
 
-class SupportDb(Base):
+class SupportDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 Support Channel - Communication channels for support"""
     __tablename__ = 'data_product_support_channels'
 
@@ -367,7 +443,7 @@ class SupportDb(Base):
 # ODPS Team
 # ============================================================================
 
-class DataProductTeamDb(Base):
+class DataProductTeamDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 Team - Team information for the data product"""
     __tablename__ = 'data_product_teams'
 
@@ -388,7 +464,7 @@ class DataProductTeamDb(Base):
 # ODPS Team Members
 # ============================================================================
 
-class DataProductTeamMemberDb(Base):
+class DataProductTeamMemberDb(ElementExtrasMixin, Base):
     """ODPS v1.0.0 Team Member - Individual team member information"""
     __tablename__ = 'data_product_team_members'
 

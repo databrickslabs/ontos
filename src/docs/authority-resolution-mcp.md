@@ -29,6 +29,12 @@ Arguments:
 | `cosign_present` | no | boolean | Whether a required co-sign is present. |
 | `escalated` | no | boolean | Whether an over-threshold value was escalated. |
 | `context` | no | object | Decision context checked against the AR's scope and read by checks. |
+| `case_id` | no | string | The agent's case this decision belongs to. Recorded with a recorded decision. |
+| `parent_decision_id` | no | string | The decision this one follows. Must exist and belong to the same case (a case-less child takes the parent's case). Not an evidence row. |
+| `trace_id` | no | string | The caller's trace id, recorded with the decision. |
+| `span_id` | no | string | The caller's span id (the one resolve call), recorded with the decision and with its prerequisite rows. |
+
+The four correlation ids are letters, digits and `. _ : / -`, at most 128 characters, and are read from the top level only: a key of the same name in `context` is dropped. A bad value is refused with a coded error that names the field.
 
 Example:
 
@@ -70,7 +76,7 @@ Response (abridged; the fields below are the ones a caller acts on):
 
 `fact_gaps` lists why a fact a rule read could not be read (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). A fact gap makes the verdict `indeterminate` (not approved, not refused), and these codes explain it. Who sees what: the codes about the person (`no_identity`, `identity_unverified`, `no_entitlement`, `no_role`) and the reason of a check that read that person's facts go only to a caller with Use, or to the person the request names (`actor_identity` is the caller). Anyone else gets those codes left out and a generic reason, so a Read-only caller can't probe another person's identity link or entitlement; `no_schema` and `read_failed` stay visible, because they are about the AR's setup. The verdict itself is always returned, and the recorded decision keeps everything. `reads_facts` in the result (and on each prerequisite hop) says whether a person's facts were read.
 
-Whether a decision was recorded is not in the body. A recorded resolve appears in the AR's decision list (`GET /api/authority/relations/{relation_id}/decisions`).
+The body's `decision_id` is the recorded decision's id, or null when nothing was recorded. A recorded resolve appears in the AR's decision list (`GET /api/authority/relations/{relation_id}/decisions`), and a case's decisions across relations are listed by `GET /api/authority/decisions?case_id=...` as a chain, with paging (see [Decision correlation](/user-docs/authority-resolution-guide#decision-correlation)).
 
 The `verdict` is one of:
 
@@ -139,6 +145,8 @@ Scopes only narrow what a token may do. The user behind the token also needs the
 So a recorded resolve needs a token that can record (`authority:use` or `authority:write`, or `authority:*`, or `*`) and the Use level. A read-scoped token never records, even for a user with Use or Read-write.
 
 A read-only caller resolves only as itself: `actor_identity` must be the caller (a blank one means the caller, matched by email or username). A read-only caller gets the verdict without a record, and naming anyone else is refused with a 403 that names the required level Use. A caller can also pass `record=false` on the REST route to get a verdict without a row.
+
+The correlation ids (`case_id`, `parent_decision_id`, `trace_id`, `span_id`) are stored only with a recorded decision. Each prerequisite the decision walked is stored as a child row under it, with the same case, trace and span. A read-only caller's ids are checked for shape and then dropped, so the parent is not looked up for them.
 
 ## Identity
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,11 +20,17 @@ export default function AgentContractDialog({ relationId }: Props) {
   const [contract, setContract] = useState<AgentContract | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Each load gets a number; a response from an earlier load (the dialog was closed and reopened)
+  // is dropped, so it cannot replace the contract the latest open asked for.
+  const latestLoad = useRef(0);
 
   const load = async () => {
+    const attempt = ++latestLoad.current;
+    setContract(null);
     setLoading(true);
     setFailed(false);
     const { data, error } = await get<AgentContract>(`/api/authority/relations/${encodeURIComponent(relationId)}/agent-contract`);
+    if (attempt !== latestLoad.current) return;
     setLoading(false);
     if (error || !data) {
       setFailed(true);

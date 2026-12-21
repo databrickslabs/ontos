@@ -17,6 +17,7 @@ vi.mock('@/hooks/use-api', () => ({
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }));
 
 const PROMPT = '## Authority check: Discount approval (discount-approval, version 1.0.0)\n\nBefore you approve a deal, call `resolve_authority`.\n';
+const RELOADED_PROMPT = '## Authority check: Discount approval (discount-approval, version 1.0.1)\n\nAfter the reload.\n';
 const contract = {
   ar_id: 'discount-approval',
   relation: { id: 'ar-1', slug: 'discount-approval', name: 'Discount approval', version: '1.0.0', status: 'active', ready: true },
@@ -53,6 +54,41 @@ describe('AgentContractDialog', () => {
     expect(mockGet).toHaveBeenCalledWith('/api/authority/relations/ar-1/agent-contract');
     expect(screen.getByText(/"market": "DE"/)).toBeInTheDocument();
     expect(screen.getByText(/No business concept is linked/)).toBeInTheDocument();
+  });
+
+  it('does not show the previous contract while a reopened dialog reloads it', async () => {
+    mockGet.mockResolvedValueOnce({ data: contract });
+    renderWithProviders(<AgentContractDialog relationId="ar-1" />);
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+    await screen.findByText(/Before you approve a deal/);
+    fireEvent.click(screen.getByTestId('dialog-close'));
+
+    let finishReload: (value: unknown) => void = () => {};
+    mockGet.mockReturnValueOnce(new Promise((resolve) => { finishReload = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+
+    expect(await screen.findByText('Loading the agent contract...')).toBeInTheDocument();
+    expect(screen.queryByText(/Before you approve a deal/)).not.toBeInTheDocument();
+
+    finishReload({ data: { ...contract, prompt: RELOADED_PROMPT } });
+    expect(await screen.findByText(/After the reload/)).toBeInTheDocument();
+    expect(screen.queryByText(/Before you approve a deal/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the latest load when an earlier load answers after the dialog was reopened', async () => {
+    let finishFirst: (value: unknown) => void = () => {};
+    mockGet.mockReturnValueOnce(new Promise((resolve) => { finishFirst = resolve; }));
+    renderWithProviders(<AgentContractDialog relationId="ar-1" />);
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+    fireEvent.click(screen.getByTestId('dialog-close'));
+
+    mockGet.mockResolvedValueOnce({ data: { ...contract, prompt: RELOADED_PROMPT } });
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+    expect(await screen.findByText(/After the reload/)).toBeInTheDocument();
+
+    finishFirst({ data: contract });
+    await waitFor(() => expect(screen.queryByText(/Before you approve a deal/)).not.toBeInTheDocument());
+    expect(screen.getByText(/After the reload/)).toBeInTheDocument();
   });
 
   it('copies the prompt fragment to the clipboard', async () => {

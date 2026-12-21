@@ -250,6 +250,7 @@ from src.repositories.data_product_types_repository import (
 )
 from src.controller.compliance_templates_manager import compliance_templates_manager, raise_if_incomplete
 from src.controller import compliance_template_exchange
+from src.models.data_products import SHOW_COMPLIANCE_UNMATCHED
 
 logger = get_logger(__name__)
 
@@ -2930,7 +2931,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Create new product data (exclude id, created_at, updated_at; the new version
         # gets its own creation timestamp)
         new_product_data = original_product.model_dump(
-            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'}
+            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'},
+            # A new version keeps the compliance values an import couldn't write
+            context={SHOW_COMPLIANCE_UNMATCHED: True},
         )
 
         # Generate new ID and set new version

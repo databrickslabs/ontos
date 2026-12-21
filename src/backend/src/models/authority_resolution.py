@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from src.common.api_errors import CodedValueError
 from src.common.authority_rule import checked_weight
@@ -274,19 +274,19 @@ def correlation_from_args(args: Dict[str, Any]) -> Dict[str, Optional[str]]:
 
 
 class DecisionCorrelation(BaseModel):
-    """The optional correlation ids of one decision (see ``CORRELATION_FIELDS``)."""
+    """The optional correlation ids of one decision (see ``CORRELATION_FIELDS``).
+
+    The values are not checked here: ``correlation()`` checks them, so a bad id is the coded 400
+    every other refusal gives, not a Pydantic 422 (the resolve and dry-run routes both call it).
+    """
     case_id: Optional[str] = None
     parent_decision_id: Optional[str] = None
     trace_id: Optional[str] = None
     span_id: Optional[str] = None
 
-    @field_validator(*CORRELATION_FIELDS)
-    @classmethod
-    def _check_correlation_id(cls, value: Optional[str], info: ValidationInfo) -> Optional[str]:
-        return check_correlation_id(info.field_name, value)
-
     def correlation(self) -> Dict[str, Optional[str]]:
-        return {name: getattr(self, name) for name in CORRELATION_FIELDS}
+        """The four ids, each checked at the boundary; a bad one raises ``CorrelationIdError``."""
+        return {name: check_correlation_id(name, getattr(self, name)) for name in CORRELATION_FIELDS}
 
 
 class ResolveRequest(DecisionCorrelation):

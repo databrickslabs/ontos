@@ -73,6 +73,8 @@ def test_upgrade_adds_the_columns_indexes_and_foreign_key_and_keeps_existing_row
         assert _indexes(conn) >= INDEXES
         fk = _self_foreign_key(conn)
         assert fk is not None and fk["constrained_columns"] == ["parent_decision_id"]
+        # The model names the same constraint, so a database built from the model and one upgraded from here match.
+        assert fk["name"] == "fk_authority_decisions_parent_decision_id"
         row = conn.execute(sa.text(
             "SELECT case_id, parent_decision_id, trace_id, span_id FROM authority_decisions WHERE id = 'old-1'"
         )).one()

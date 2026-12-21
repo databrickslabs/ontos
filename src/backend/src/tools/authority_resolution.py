@@ -27,7 +27,7 @@ from src.controller.authority_resolution_manager import (
     resolve_actor,
 )
 from src.common.api_errors import CodedValueError
-from src.models.authority_resolution import correlation_from_args
+from src.models.authority_resolution import CORRELATION_FIELDS, correlation_from_args
 
 _manager = AuthorityResolutionManager()
 
@@ -104,8 +104,10 @@ class ResolveAuthorityTool(BaseTool):
         "a record. Resolving for anyone else needs Use; otherwise the call is refused "
         "naming the required level Use. Optional case_id, parent_decision_id, trace_id and "
         "span_id (letters, digits and . _ : / -, at most 128 characters) are recorded with a "
-        "recorded decision and let the case's decisions be listed together; decision_id is "
-        "the recorded decision's id, or null when nothing was recorded."
+        "recorded decision and let the case's decisions be listed together; they are read from "
+        "the top level only, not from context. The parent must exist, be in the same case and "
+        "not be an evidence row. decision_id is the recorded decision's id, or null when nothing "
+        "was recorded."
     )
     parameters = {
         "ar_id": {"type": "string", "description": "Authority Relation id or slug to resolve against."},
@@ -117,7 +119,7 @@ class ResolveAuthorityTool(BaseTool):
         "escalated": {"type": "boolean", "description": "Whether an over-threshold value was escalated."},
         "context": {"type": "object", "description": "Decision context checked against the AR's scope, e.g. {\"market\": \"DE\", \"legal_entity\": \"NBG-CH\"}."},
         "case_id": {"type": "string", "description": "The agent's case this decision belongs to (recorded with the decision)."},
-        "parent_decision_id": {"type": "string", "description": "The id of the decision this one follows (must exist)."},
+        "parent_decision_id": {"type": "string", "description": "The id of the decision this one follows (must exist, in the same case)."},
         "trace_id": {"type": "string", "description": "The caller's trace id, recorded with the decision."},
         "span_id": {"type": "string", "description": "The caller's span id, recorded with the decision."},
     }
@@ -152,9 +154,10 @@ class ResolveAuthorityTool(BaseTool):
         }
         context = kwargs.get("context")
         if isinstance(context, dict):
-            # Context adds keys; it never overrides a typed field the caller set.
+            # Context adds keys; it never overrides a typed field the caller set. The correlation ids
+            # come from the top level only, so they never reach the rule's request.
             for k, v in context.items():
-                if req.get(k) is None:
+                if k not in CORRELATION_FIELDS and req.get(k) is None:
                     req[k] = v
         # Resolves may make blocking MCP/HTTP calls; keep them off the event loop.
         try:

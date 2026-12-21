@@ -289,10 +289,12 @@ class AuthorityDecisionDb(Base):
     dna_run_id = Column(String, ForeignKey('authority_dna_runs.id'), nullable=True, index=True)
 
     # Decision correlation: the agent's case, the decision it follows, and its trace and span.
-    # A prerequisite row points at the decision that walked it; the case and trace are copied from it.
+    # A prerequisite row points at the decision that walked it; its case, trace and span are the walk's.
     case_id = Column(String(128), nullable=True, index=True)
     parent_decision_id = Column(
-        String, ForeignKey('authority_decisions.id', ondelete='SET NULL'), nullable=True, index=True,
+        String,
+        ForeignKey('authority_decisions.id', ondelete='SET NULL', name='fk_authority_decisions_parent_decision_id'),
+        nullable=True, index=True,
     )
     trace_id = Column(String(128), nullable=True)
     span_id = Column(String(128), nullable=True)

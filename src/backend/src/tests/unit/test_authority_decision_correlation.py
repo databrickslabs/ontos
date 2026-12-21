@@ -5,11 +5,11 @@ A recorded resolve keeps the caller's ids. Each prerequisite it walked is writte
 or dry-run resolve writes nothing. The case's chain is listed by ``case_id``.
 """
 import asyncio
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
-from pydantic import ValidationError
 
 from src.common.features import FeatureAccessLevel
 from src.controller import authority_settings as asettings
@@ -23,6 +23,7 @@ from src.controller.authority_resolution_manager import (
 )
 from src.db_models.authority_resolution import AuthorityDecisionDb
 from src.models.authority_resolution import (
+    CORRELATION_FIELDS,
     CORRELATION_ID_MAX_LENGTH,
     AuthorityRelationCreate,
     CorrelationIdError,
@@ -104,20 +105,56 @@ def test_a_correlation_id_must_be_a_string():
         check_correlation_id("trace_id", 123)
 
 
-def test_the_request_model_refuses_a_bad_id_and_keeps_the_ids_out_of_the_request():
-    from src.routes.authority_resolution_routes import _resolve_req_dict
-
-    with pytest.raises(ValidationError):
-        ResolveRequest(case_id="bad id")
-    with pytest.raises(ValidationError):
-        ResolveRequest(parent_decision_id="x" * (CORRELATION_ID_MAX_LENGTH + 1))
+def test_a_bad_id_is_a_coded_refusal_from_correlation_not_a_pydantic_error():
+    # The model accepts the value and correlation() checks it, so the routes answer the coded 400.
+    with pytest.raises(CorrelationIdError, match="case_id"):
+        ResolveRequest(case_id="bad id").correlation()
+    with pytest.raises(CorrelationIdError, match="parent_decision_id"):
+        ResolveRequest(parent_decision_id="x" * (CORRELATION_ID_MAX_LENGTH + 1)).correlation()
 
     payload = ResolveRequest(actor_identity="a@x", case_id="case-1", trace_id="t-1")
     assert payload.correlation() == {"case_id": "case-1", "parent_decision_id": None,
                                      "trace_id": "t-1", "span_id": None}
-    # The ids are not decision parameters: they never reach the rule's request or its context.
+    from src.routes.authority_resolution_routes import _resolve_req_dict
+    assert "case_id" not in _resolve_req_dict(payload)
+
+
+def test_a_correlation_key_in_params_or_context_never_reaches_the_rule_request():
+    from src.routes.authority_resolution_routes import _resolve_req_dict
+    payload = ResolveRequest(
+        actor_identity="a@x", case_id="case-top",
+        params={"case_id": "smuggled", "market": "DE"},
+        context={"trace_id": "smuggled", "span_id": "smuggled", "parent_decision_id": "smuggled",
+                 "market": "CH", "legal_entity": "NBG-CH"},
+    )
     req = _resolve_req_dict(payload)
-    assert "case_id" not in req and "trace_id" not in req
+    assert req["market"] == "DE" and req["legal_entity"] == "NBG-CH"
+    assert not set(CORRELATION_FIELDS) & set(req)
+
+
+def test_the_mcp_tool_keeps_correlation_keys_in_context_out_of_the_rule_request(db_session, monkeypatch):
+    import src.tools.authority_resolution as artools
+    from src.tools.authority_resolution import ResolveAuthorityTool
+
+    seen = {}
+
+    def spy(db, ar_ref, req, **kwargs):
+        seen["req"], seen["correlation"] = req, kwargs.get("correlation")
+        return {"verdict": VERDICT_APPROVED}
+
+    async def run_here(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(artools._manager, "resolve", spy)
+    monkeypatch.setattr(artools._manager, "require_admin_for_app_sp", lambda *a, **k: None)
+    monkeypatch.setattr(artools, "run_in_threadpool", run_here)
+    out = asyncio.run(ResolveAuthorityTool().execute(
+        _ctx(db_session, _caller(USE, "u@x")), ar_id="any", actor_identity="a@x", case_id="case-top",
+        context={"case_id": "smuggled", "trace_id": "smuggled", "market": "DE"}))
+    assert out.success
+    assert seen["req"]["market"] == "DE"
+    assert not set(CORRELATION_FIELDS) & set(seen["req"])
+    assert seen["correlation"]["case_id"] == "case-top" and seen["correlation"]["trace_id"] is None
 
 
 def test_the_mcp_tool_refuses_a_bad_id_before_any_resolve(db_session, monkeypatch):
@@ -180,6 +217,125 @@ def test_a_known_parent_decision_is_stored_and_an_unknown_one_is_refused(db_sess
     assert len(_rows(db_session)) == before
 
 
+def test_a_parent_must_be_in_the_same_case_and_a_child_without_one_inherits_it(db_session):
+    mgr = AuthorityResolutionManager()
+    _ar(mgr, db_session, "corr-case")
+    top = mgr.resolve(db_session, "corr-case", {"actor_identity": "a@x"}, record=True,
+                      correlation={"case_id": "case-a"})
+    before = len(_rows(db_session))
+    with pytest.raises(AuthorityInvalidError, match="another case") as exc:
+        mgr.resolve(db_session, "corr-case", {"actor_identity": "a@x"}, record=True,
+                    correlation={"case_id": "case-b", "parent_decision_id": top["decision_id"]})
+    assert exc.value.params["field"] == "parent_decision_id"
+    assert len(_rows(db_session)) == before
+
+    inherited = mgr.resolve(db_session, "corr-case", {"actor_identity": "a@x"}, record=True,
+                            correlation={"parent_decision_id": top["decision_id"]})
+    row = db_session.get(AuthorityDecisionDb, inherited["decision_id"])
+    assert (row.case_id, row.parent_decision_id) == ("case-a", top["decision_id"])
+
+
+def test_a_child_with_a_case_cannot_hang_under_a_parent_with_none_and_an_evidence_row_is_no_parent(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "corr-nocase")
+    loose = mgr.resolve(db_session, "corr-nocase", {"actor_identity": "a@x"}, record=True)
+    with pytest.raises(AuthorityInvalidError, match="another case"):
+        mgr.resolve(db_session, "corr-nocase", {"actor_identity": "a@x"}, record=True,
+                    correlation={"case_id": "case-x", "parent_decision_id": loose["decision_id"]})
+
+    db_session.add(AuthorityDecisionDb(
+        id="corr-evidence-row", relation_id=rel.id, relation_version=rel.version,
+        source="evidence", verdict=VERDICT_APPROVED,
+    ))
+    db_session.flush()
+    with pytest.raises(AuthorityInvalidError, match="evidence row") as exc:
+        mgr.resolve(db_session, "corr-nocase", {"actor_identity": "a@x"}, record=True,
+                    correlation={"parent_decision_id": "corr-evidence-row"})
+    assert exc.value.params["field"] == "parent_decision_id"
+
+
+def test_a_caller_who_may_not_record_gets_the_same_answer_for_any_parent_id(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "corr-probe")
+    existing = mgr.resolve(db_session, "corr-probe", {"actor_identity": "a@x"}, record=True)
+    for parent in ("no-such-decision", existing["decision_id"]):
+        out = mgr.resolve(db_session, "corr-probe", {"actor_identity": "a@x"}, record=False,
+                          may_record=False, correlation={"parent_decision_id": parent})
+        assert (out["verdict"], out["decision_id"]) == (VERDICT_APPROVED, None)
+    dry = mgr.test_relation(db_session, rel.id, {"actor_identity": "a@x"}, caller_can_write=True,
+                            caller_is_admin=True, may_record=False,
+                            correlation={"parent_decision_id": "no-such-decision"})
+    assert dry["verdict"] == VERDICT_APPROVED
+
+    with pytest.raises(AuthorityInvalidError, match="not found"):
+        mgr.test_relation(db_session, rel.id, {"actor_identity": "a@x"}, caller_can_write=True,
+                          caller_is_admin=True, may_record=True,
+                          correlation={"parent_decision_id": "no-such-decision"})
+
+
+def test_the_dry_run_route_checks_the_ids_and_hands_them_to_the_manager(monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    seen = {}
+
+    def spy(db, ar_ref, req, **kwargs):
+        seen.update(kwargs)
+        return {"verdict": "approved"}
+
+    monkeypatch.setattr(routes.manager, "test_relation", spy)
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: True)
+    payload = ResolveRequest(actor_identity="u@x", case_id="case-t", parent_decision_id="p-1")
+    routes.test_resolve("ar", db=None, request=MagicMock(), user=_route_user("u@x"), auth_manager=None,
+                        payload=payload, _=True)
+    assert seen["correlation"] == {"case_id": "case-t", "parent_decision_id": "p-1",
+                                   "trace_id": None, "span_id": None}
+    assert seen["may_record"] is True
+
+
+def test_the_resolve_route_checks_the_parent_for_a_use_caller_even_without_a_record(db_session, monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: True)
+    monkeypatch.setattr(routes.manager, "require_admin_for_app_sp", lambda *a, **k: None)
+    _ar(AuthorityResolutionManager(), db_session, "corr-route-norec")
+    with pytest.raises(HTTPException) as exc:
+        routes.resolve("corr-route-norec", db=db_session, request=MagicMock(), user=_route_user("u@x"),
+                       auth_manager=None, payload=ResolveRequest(actor_identity="u@x", parent_decision_id="gone"),
+                       record=False)
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "The parent decision was not found."
+
+
+def test_the_dry_run_and_resolve_routes_answer_a_bad_id_as_a_coded_400(db_session, monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: True)
+    monkeypatch.setattr(routes.manager, "require_admin_for_app_sp", lambda *a, **k: None)
+    bad = ResolveRequest(actor_identity="u@x", span_id="a b")
+    for call in (
+        lambda: routes.test_resolve("ar", db=db_session, request=MagicMock(), user=_route_user("u@x"),
+                                    auth_manager=None, payload=bad, _=True),
+        lambda: routes.resolve("ar", db=db_session, request=MagicMock(), user=_route_user("u@x"),
+                               auth_manager=None, payload=bad, record=None),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            call()
+        assert exc.value.status_code == 400
+        assert "span_id" in exc.value.detail
+
+    with pytest.raises(HTTPException) as exc:
+        routes.test_resolve("ar", db=db_session, request=MagicMock(), user=_route_user("u@x"), auth_manager=None,
+                            payload=ResolveRequest(actor_identity="u@x", parent_decision_id="gone"), _=True)
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "The parent decision was not found."
+
+
+def test_the_parent_foreign_key_carries_the_name_the_migration_gives_it():
+    fk, = AuthorityDecisionDb.__table__.c.parent_decision_id.foreign_keys
+    assert fk.name == "fk_authority_decisions_parent_decision_id"
+    assert fk.ondelete == "SET NULL"
+
+
 def test_the_mcp_tool_records_the_correlation_for_a_use_caller(db_session, monkeypatch):
     import src.tools.authority_resolution as artools
     from src.tools.authority_resolution import ResolveAuthorityTool
@@ -205,13 +361,17 @@ def test_a_recorded_prerequisite_is_a_child_row_and_counts_no_usage(db_session):
     up = _ar(mgr, db_session, "corr-up")
     down = _ar(mgr, db_session, "corr-down", prerequisites=["corr-up"])
     out = mgr.resolve(db_session, "corr-down", {"actor_identity": "a@x"}, record=True,
-                      correlation={"case_id": "case-9", "trace_id": "trace-9"})
+                      correlation={"case_id": "case-9", "trace_id": "trace-9", "span_id": "span-9"})
     child, = _rows(db_session, relation_id=up.id)
     assert child.source == "prerequisite"
     assert child.parent_decision_id == out["decision_id"]
-    assert child.case_id == "case-9" and child.trace_id == "trace-9"
+    # The walk ran inside the one resolve call the span names, so the child carries its case, trace and span.
+    assert (child.case_id, child.trace_id, child.span_id) == ("case-9", "trace-9", "span-9")
     assert child.verdict == VERDICT_APPROVED
     assert child.relation_version == up.version
+    # The prerequisite's own decisions list shows the row it gave while another AR walked it.
+    listed = authority_decision_repo.list_for_relation(db_session, relation_id=up.id)
+    assert [(r.id, r.source) for r in listed] == [(child.id, "prerequisite")]
     db_session.refresh(up)
     db_session.refresh(down)
     assert up.usage_count == 0 and up.approved_count == 0
@@ -299,19 +459,89 @@ def test_the_case_route_lists_the_chain_and_refuses_a_bad_or_missing_case(db_ses
                 correlation={"case_id": "case-route"})
     monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
 
-    rows = asyncio.run(routes.list_case_decisions(
-        db=db_session, request=MagicMock(), case_id="case-route", limit=200,
+    body = asyncio.run(routes.list_case_decisions(
+        db=db_session, request=MagicMock(), case_id="case-route", limit=200, offset=0,
         user=_route_user("ro@x"), auth_manager=None))
+    rows = body["decisions"]
     assert [r["source"] for r in rows] == ["rest", "prerequisite"]
     assert rows[1]["parent_decision_id"] == rows[0]["id"]
     assert rows[0]["case_id"] == "case-route"
+    assert (body["total"], body["has_more"]) == (2, False)
 
     for bad in ("", "a b"):
         with pytest.raises(HTTPException) as exc:
             asyncio.run(routes.list_case_decisions(
-                db=db_session, request=MagicMock(), case_id=bad, limit=200,
+                db=db_session, request=MagicMock(), case_id=bad, limit=200, offset=0,
                 user=_route_user("ro@x"), auth_manager=None))
         assert exc.value.status_code == 400
+
+
+def test_the_case_route_pages_the_chain_and_says_when_more_is_left(db_session, monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    mgr = AuthorityResolutionManager()
+    _ar(mgr, db_session, "corr-page")
+    for _ in range(3):
+        mgr.resolve(db_session, "corr-page", {"actor_identity": "a@x"}, record=True,
+                    correlation={"case_id": "case-page"})
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+
+    def page(offset, limit):
+        return asyncio.run(routes.list_case_decisions(
+            db=db_session, request=MagicMock(), case_id="case-page", limit=limit, offset=offset,
+            user=_route_user("ro@x"), auth_manager=None))
+
+    first = page(0, 2)
+    assert (first["total"], len(first["decisions"]), first["has_more"]) == (3, 2, True)
+    last = page(2, 2)
+    assert (last["total"], len(last["decisions"]), last["has_more"]) == (3, 1, False)
+    assert last["decisions"][0]["id"] not in {r["id"] for r in first["decisions"]}
+
+
+def test_a_case_chain_puts_each_parent_before_its_children_when_timestamps_tie(db_session):
+    rel = _ar(AuthorityResolutionManager(), db_session, "corr-tie")
+    same = datetime(2026, 12, 16, 12, 0, 0)
+    shared = {"relation_id": rel.id, "relation_version": rel.version, "verdict": VERDICT_APPROVED,
+              "case_id": "case-tie", "created_at": same}
+    # The ids sort the children first, so a (created_at, id) order would put them before the parent.
+    db_session.add_all([
+        AuthorityDecisionDb(id="zz-parent", source="rest", **shared),
+        AuthorityDecisionDb(id="mm-child", source="prerequisite", parent_decision_id="zz-parent", **shared),
+        AuthorityDecisionDb(id="aa-grandchild", source="prerequisite", parent_decision_id="mm-child", **shared),
+    ])
+    db_session.flush()
+    chain = authority_decision_repo.list_for_case(db_session, case_id="case-tie")
+    assert [r.id for r in chain] == ["zz-parent", "mm-child", "aa-grandchild"]
+
+
+def test_roots_are_oldest_first_by_creation_not_by_id(db_session):
+    rel = _ar(AuthorityResolutionManager(), db_session, "corr-roots")
+    base = {"relation_id": rel.id, "relation_version": rel.version, "verdict": VERDICT_APPROVED,
+            "source": "rest", "case_id": "case-roots"}
+    db_session.add_all([
+        AuthorityDecisionDb(id="aa-late", created_at=datetime(2026, 12, 16, 12, 0, 5), **base),
+        AuthorityDecisionDb(id="zz-early", created_at=datetime(2026, 12, 16, 12, 0, 1), **base),
+    ])
+    db_session.flush()
+    chain = authority_decision_repo.list_for_case(db_session, case_id="case-roots")
+    assert [r.id for r in chain] == ["zz-early", "aa-late"]
+
+
+def test_a_row_whose_parent_is_outside_the_case_is_a_root_and_a_cycle_drops_no_row(db_session):
+    rel = _ar(AuthorityResolutionManager(), db_session, "corr-orphan")
+    same = {"relation_id": rel.id, "relation_version": rel.version, "verdict": VERDICT_APPROVED,
+            "source": "prerequisite", "case_id": "case-orph", "created_at": datetime(2026, 12, 16, 12, 0, 0)}
+    db_session.add_all([
+        AuthorityDecisionDb(id="yy-elsewhere", **{**same, "case_id": "case-other", "source": "rest"}),
+        AuthorityDecisionDb(id="bb-orphan", parent_decision_id="yy-elsewhere", **same),
+        AuthorityDecisionDb(id="zz-root", **{**same, "source": "rest"}),
+        AuthorityDecisionDb(id="cyc-a", parent_decision_id="cyc-b", **same),
+        AuthorityDecisionDb(id="cyc-b", parent_decision_id="cyc-a", **same),
+    ])
+    db_session.flush()
+    chain = authority_decision_repo.list_for_case(db_session, case_id="case-orph")
+    # The orphan is a root, sorted with the real root; the cycle has no root, so its rows come last.
+    assert [r.id for r in chain] == ["bb-orphan", "zz-root", "cyc-a", "cyc-b"]
 
 
 def test_the_resolve_route_hands_the_correlation_to_the_manager(monkeypatch):

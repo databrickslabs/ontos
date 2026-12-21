@@ -173,19 +173,38 @@ class AuthorityDecisionRepository(CRUDBase[AuthorityDecisionDb, Dict[str, Any], 
         stmt = stmt.order_by(AuthorityDecisionDb.created_at.desc()).limit(limit)
         return list(db.execute(stmt).scalars().all())
 
-    def list_for_case(self, db: Session, *, case_id: str, limit: int = 200) -> List[AuthorityDecisionDb]:
-        """The decisions of one case, across Authority Relations, oldest first.
+    def list_for_case(self, db: Session, *, case_id: str) -> List[AuthorityDecisionDb]:
+        """The decisions of one case, across Authority Relations, as a tree walked top down.
 
-        A recorded decision is written before the prerequisite rows it walked, so the chain reads
-        from the top decision down.
+        Every parent comes before its children; roots and siblings are oldest first, ``created_at``
+        then ``id``. The order is by the tree, not by ``created_at`` alone: a recorded resolve
+        writes its top row and the prerequisite rows under it in one go, so their timestamps can tie.
+        A row whose parent is not in the case is a root.
         """
-        stmt = (
+        rows = list(db.execute(
             select(AuthorityDecisionDb)
             .where(AuthorityDecisionDb.case_id == case_id)
             .order_by(AuthorityDecisionDb.created_at.asc(), AuthorityDecisionDb.id.asc())
-            .limit(limit)
-        )
-        return list(db.execute(stmt).scalars().all())
+        ).scalars().all())
+        in_case = {row.id for row in rows}
+        children: Dict[Optional[str], List[AuthorityDecisionDb]] = {}
+        for row in rows:
+            parent = row.parent_decision_id if row.parent_decision_id in in_case else None
+            children.setdefault(parent, []).append(row)
+        ordered: List[AuthorityDecisionDb] = []
+        placed: set = set()
+
+        def walk(parent: Optional[str]) -> None:
+            for row in children.get(parent, []):
+                if row.id not in placed:
+                    placed.add(row.id)
+                    ordered.append(row)
+                    walk(row.id)
+
+        walk(None)
+        # Unreachable only if a parent cycle existed; keep such rows rather than drop them.
+        ordered.extend(row for row in rows if row.id not in placed)
+        return ordered
 
 
 class AuthorityResourceRefRepository(CRUDBase[AuthorityResourceRefDb, Dict[str, Any], Dict[str, Any]]):

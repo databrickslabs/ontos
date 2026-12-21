@@ -134,7 +134,9 @@ def test_the_resolve_example_is_built_from_the_ar():
     assert example["context"]["grantee"] == "<value>"
     assert example["value"] == "<number>"
     assert example["cosign_present"] == "<boolean>"
-    assert example["actor_identity"] == "<string>"
+    # Review: a placeholder here is copied by a Read-only caller and resolves as someone else.
+    assert "actor_identity" not in example
+    assert "Leave `actor_identity` out: it defaults to the caller." in build_agent_contract(_demo_ar())["prompt"]
 
 
 def test_the_handle_is_the_one_given_and_defaults_to_the_row_id():

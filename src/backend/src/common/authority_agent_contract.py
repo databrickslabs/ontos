@@ -388,7 +388,7 @@ def _example_resolve(
     for name in sorted(fields):
         field = fields[name]
         if field["send"] == "argument":
-            if name in ("action", "object_id"):
+            if name in ("action", "object_id", "actor_identity"):
                 continue
             example[name] = _example_value(name, field, scope_values)
         else:
@@ -574,6 +574,7 @@ def render_prompt(contract: dict[str, Any]) -> str:
         f"Before you perform {_data(action)} on {_data(obj)}, call the Ontos tool `{RESOLVE_TOOL}` "
         f"with `ar_id` = {_data(handle)}."
     )
+    lines.append("Leave `actor_identity` out: it defaults to the caller.")
     if contract["concepts"]:
         iri = contract["concepts"][0]["iri"]
         lines.append(

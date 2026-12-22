@@ -1,8 +1,19 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  Plus, Pencil, Trash2, Loader2, ChevronDown, ChevronRight,
-  LockKeyhole, FileText, BookOpen, Activity, ShieldCheck, ExternalLink, Info, Download,
+  Plus,
+  Pencil,
+  Trash2,
+  ChevronDown,
+  ChevronRight,
+  LockKeyhole,
+  FileText,
+  BookOpen,
+  Activity,
+  ShieldCheck,
+  ExternalLink,
+  Info,
+  Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,8 +34,23 @@ import {
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
 import type { MaturityLevel, MaturityGate } from '@/types/maturity';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+
+// Stands in for the levels while they load (see ContentSkeleton)
+const SAMPLE_LEVELS: MaturityLevel[] = [
+  {
+    id: 'sample-1', level_order: 1, name: 'Bronze', description: 'Basic quality checks passed',
+    icon: 'shield', color: 'blue', entity_type: 'all',
+    gates: [{
+      id: 'sample-gate-1', maturity_level_id: 'sample-1', compliance_policy_id: 'sample-policy-1',
+      compliance_policy_name: 'Owner assigned', compliance_policy_rule: null,
+      required: true, display_order: 1, created_at: null,
+    }],
+    created_at: null, updated_at: null,
+  },
+];
 
 interface CompliancePolicy {
   id: string;
@@ -294,18 +320,19 @@ export default function MaturityLevelsSettings() {
   // Group levels by entity_type (ordering is per-type, so grouping makes the
   // within-type ladder — and the reorder arrows — unambiguous). `levels` is
   // already sorted by level_order desc, so each group's items inherit that order.
-  const presentTypes = Array.from(new Set(levels.map(l => l.entity_type || 'all')));
-  const orderedTypes = [
-    ...ENTITY_TYPE_ORDER.filter(t => presentTypes.includes(t)),
-    ...presentTypes.filter(t => !ENTITY_TYPE_ORDER.includes(t)).sort(),
-  ];
-  const groups = orderedTypes.map(type => ({
-    type,
-    items: levels.filter(l => (l.entity_type || 'all') === type),
-  }));
-  const visibleGroups = kindFilter === 'all_kinds'
-    ? groups
-    : groups.filter(g => g.type === kindFilter);
+  // A function of the list, so the loading skeleton groups its sample the same way.
+  const groupLevels = (list: MaturityLevel[]) => {
+    const presentTypes = Array.from(new Set(list.map(l => l.entity_type || 'all')));
+    const orderedTypes = [
+      ...ENTITY_TYPE_ORDER.filter(t => presentTypes.includes(t)),
+      ...presentTypes.filter(t => !ENTITY_TYPE_ORDER.includes(t)).sort(),
+    ];
+    return orderedTypes.map(type => ({
+      type,
+      items: list.filter(l => (l.entity_type || 'all') === type),
+    }));
+  };
+  const groups = groupLevels(levels);
   const kindFilterOptions = [
     { value: 'all_kinds', label: t('maturityLevels.filter.allKinds') },
     ...groups.map(g => ({ value: g.type, label: getEntityTypeLabel(t, g.type) })),
@@ -474,7 +501,7 @@ export default function MaturityLevelsSettings() {
               title={t('maturityLevels.assetDefaults.hint')}
             >
               {loadingAssetDefaults
-                ? <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                ? <ActionSpinner className="mr-1" />
                 : <Download className="h-4 w-4 mr-1" />}
               {t('maturityLevels.assetDefaults.load')}
             </Button>
@@ -485,37 +512,47 @@ export default function MaturityLevelsSettings() {
         </div>
       </div>
 
-      {loading ? (
-        <div className="space-y-2">
-          {[1, 2, 3].map((i) => (
-            <ListItemSkeleton key={i} />
-          ))}
-        </div>
-      ) : levels.length === 0 ? (
-        <div className="text-center text-muted-foreground py-8 border rounded-lg">
-          {t('maturityLevels.emptyState')}
-        </div>
-      ) : visibleGroups.length === 0 ? (
-        <div className="text-center text-muted-foreground py-8 border rounded-lg">
-          {t('maturityLevels.noLevelsForKind')}
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {visibleGroups.map(group => (
-            <div key={group.type} className="space-y-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-                  {getEntityTypeLabel(t, group.type)}
-                </h3>
-                <span className="text-xs text-muted-foreground">
-                  {t('maturityLevels.levelCount', { count: group.items.length })}
-                </span>
+      {/* Only the first load: a refetch (after a save, reorder or gate change) keeps the list */}
+      <ContentSkeleton data={levels} sample={SAMPLE_LEVELS} loading={loading && levels.length === 0}>
+        {(shownLevels) => {
+          const shownGroups = groupLevels(shownLevels);
+          // The sample is shown whatever the kind filter is
+          const visibleGroups = kindFilter === 'all_kinds' || shownLevels === SAMPLE_LEVELS
+            ? shownGroups
+            : shownGroups.filter(g => g.type === kindFilter);
+          if (shownLevels.length === 0) {
+            return (
+              <div className="text-center text-muted-foreground py-8 border rounded-lg">
+                {t('maturityLevels.emptyState')}
               </div>
-              {group.items.map((level, idxInGroup) => renderLevelRow(level, group.items, idxInGroup))}
+            );
+          }
+          if (visibleGroups.length === 0) {
+            return (
+              <div className="text-center text-muted-foreground py-8 border rounded-lg">
+                {t('maturityLevels.noLevelsForKind')}
+              </div>
+            );
+          }
+          return (
+            <div className="space-y-6">
+              {visibleGroups.map(group => (
+                <div key={group.type} className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+                      {getEntityTypeLabel(t, group.type)}
+                    </h3>
+                    <span className="text-xs text-muted-foreground">
+                      {t('maturityLevels.levelCount', { count: group.items.length })}
+                    </span>
+                  </div>
+                  {group.items.map((level, idxInGroup) => renderLevelRow(level, group.items, idxInGroup))}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+          );
+        }}
+      </ContentSkeleton>
 
       {/* Create/Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -594,7 +631,7 @@ export default function MaturityLevelsSettings() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('common:actions.cancel')}</Button>
             <Button onClick={handleSave} disabled={saving || !formData.name.trim()}>
-              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              {saving ? <ActionSpinner className="mr-1" /> : null}
               {editingLevel ? t('common:actions.update') : t('common:actions.create')}
             </Button>
           </DialogFooter>

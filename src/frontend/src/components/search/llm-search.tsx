@@ -7,7 +7,8 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Send, Bot, User, Loader2, AlertCircle, Trash2, MessageSquare, Plus, ChevronDown, Sparkles, RefreshCw, Pencil, Bug, ChevronRight, Clock, Wrench, CheckCircle2, XCircle } from 'lucide-react';
+import { Send, Bot, User, AlertCircle, Trash2, MessageSquare, Plus, ChevronDown, Sparkles, RefreshCw, Pencil, Bug, ChevronRight, Clock, Wrench, CheckCircle2, XCircle } from 'lucide-react';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
@@ -37,6 +38,7 @@ import type {
 import { fetchLLMStatus, fetchSessions, sendMessage, deleteSession } from './llm-search-api';
 import { chatMessageText } from '@/lib/chat-message-text';
 import { useUICustomizationStore } from '@/stores/ui-customization-store';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 
 // ============================================================================
@@ -328,6 +330,7 @@ interface SessionListProps {
   onSelectSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onNewSession: () => void;
+  loading?: boolean;
 }
 
 function SessionList({ 
@@ -335,9 +338,19 @@ function SessionList({
   currentSessionId, 
   onSelectSession, 
   onDeleteSession,
-  onNewSession 
+  onNewSession,
+  loading,
 }: SessionListProps) {
   const { t } = useTranslation(['search', 'common']);
+
+  if (loading) {
+    // Shaped like the History button below (size="sm")
+    return (
+      <LoadingSkeleton>
+        <SkeletonLine height="h-9" width="w-28" />
+      </LoadingSkeleton>
+    );
+  }
 
   if (sessions.length === 0) {
     return null;
@@ -449,6 +462,7 @@ export default function LLMSearch() {
   const shortName = useUICustomizationStore((s) => s.getShortName());
   const [status, setStatus] = useState<LLMSearchStatus | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
   const [currentSessionId, setCurrentSessionId] = useState<string | undefined>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -508,6 +522,8 @@ export default function LLMSearch() {
       } catch (err) {
         console.error('Failed to load LLM search data:', err);
         setError(t('search:llm.messages.loadFailed'));
+      } finally {
+        setSessionsLoading(false);
       }
     }
     loadInitialData();
@@ -748,6 +764,7 @@ export default function LLMSearch() {
           </div>
           <SessionList
             sessions={sessions}
+            loading={sessionsLoading}
             currentSessionId={currentSessionId}
             onSelectSession={handleSelectSession}
             onDeleteSession={handleDeleteSession}
@@ -796,7 +813,7 @@ export default function LLMSearch() {
                     <Sparkles className="w-4 h-4 text-white" />
                   </div>
                   <div className="bg-muted rounded-lg px-4 py-3 flex items-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <ActionSpinner />
                     <span className="text-sm text-muted-foreground">{t('search:llm.thinking')}</span>
                   </div>
                 </div>
@@ -836,7 +853,7 @@ export default function LLMSearch() {
             className="h-11 w-11 shrink-0"
           >
             {isLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <ActionSpinner />
             ) : (
               <Send className="w-4 h-4" />
             )}

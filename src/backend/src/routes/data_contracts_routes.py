@@ -108,6 +108,13 @@ def get_jobs_manager(request: Request):
 COMPLIANCE_VALUES_FEATURE_ID = "compliance-template-values"
 
 
+async def _may_read_compliance_values(request: Request, current_user) -> bool:
+    """Whether the caller may read compliance template values (read-only on the values feature)."""
+    return bool(current_user) and await has_feature_permission(
+        COMPLIANCE_VALUES_FEATURE_ID, FeatureAccessLevel.READ_ONLY, current_user, request
+    )
+
+
 async def _compliance_import(
     request: Request, current_user
 ) -> "contract_compliance_exchange.ComplianceImport":
@@ -281,7 +288,9 @@ async def get_my_personal_drafts(
 @router.get('/data-contracts/{contract_id}', response_model=DataContractRead)
 async def get_contract(
     contract_id: str,
+    request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
     _contract: DataContractDb = Depends(readable_contract),
@@ -291,7 +300,10 @@ async def get_contract(
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
 
-    return manager._build_contract_api_model(db, contract)
+    return manager._build_contract_api_model(
+        db, contract,
+        show_compliance_unmatched=await _may_read_compliance_values(request, current_user),
+    )
 
 
 # --- Lifecycle Transition Endpoints (minimal) ---
@@ -1750,7 +1762,10 @@ async def update_contract(
 
         # Load with relationships for full response
         updated_with_relations = data_contract_repo.get_with_all(db, id=contract_id)
-        return manager._build_contract_api_model(db, updated_with_relations)
+        return manager._build_contract_api_model(
+            db, updated_with_relations,
+            show_compliance_unmatched=await _may_read_compliance_values(request, current_user),
+        )
 
     except CodedValueError as e:
         # A status change sent with the update (src.common.lifecycle_status)
@@ -2309,9 +2324,7 @@ async def export_odcs(
         # The compliance template values, only for a user who may read them (#2157)
         contract_compliance_exchange.apply_contract_export(
             db, odcs, contract_id=contract_id,
-            readable=bool(current_user) and await has_feature_permission(
-                COMPLIANCE_VALUES_FEATURE_ID, FeatureAccessLevel.READ_ONLY, current_user, request
-            ),
+            readable=await _may_read_compliance_values(request, current_user),
         )
 
         # Convert to YAML format for ODCS compliance
@@ -2742,7 +2755,9 @@ async def reject_suggestions(
 @router.get('/data-contracts/{contract_id}/custom-properties', response_model=List[dict])
 async def get_custom_properties(
     contract_id: str,
+    request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
     _contract: DataContractDb = Depends(readable_contract),
 ):
@@ -2756,7 +2771,11 @@ async def get_custom_properties(
 
     try:
         properties = custom_property_repo.get_by_contract(db=db, contract_id=contract_id)
-        return [CustomPropertyRead.model_validate(prop).model_dump() for prop in properties]
+        shown = await _may_read_compliance_values(request, current_user)
+        return [
+            CustomPropertyRead.model_validate(prop).model_dump() for prop in properties
+            if shown or prop.property != contract_compliance_exchange.UNMATCHED_VALUES_PROPERTY
+        ]
     except Exception as e:
         logger.error("Error fetching custom properties for contract %s", contract_id, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch custom properties")

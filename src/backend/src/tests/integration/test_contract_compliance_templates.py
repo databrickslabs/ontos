@@ -582,3 +582,111 @@ def test_a_failing_rights_lookup_denies_the_write(as_persona, db_session, templa
     write = {"values": [{"field_id": str(_fields(template)["usage"].id), "value": "x"}]}
     denied = as_persona("producer").put(f"{API}/entities/data_contract/{cid}/values", json=write)
     assert denied.status_code == 403, denied.text
+
+
+# ----- The unmatched-values entry follows the values read rule ------------------------------
+
+UNMATCHED = "ontosComplianceValuesUnmatched"
+
+
+def _with_unmatched(db, cid):
+    db.add(DataContractCustomPropertyDb(
+        contract_id=cid, property=UNMATCHED, value='{"old": "x"}'))
+    db.add(DataContractCustomPropertyDb(contract_id=cid, property="tier", value="gold"))
+    db.commit()
+
+
+def _stored_props(db, cid):
+    db.expire_all()
+    rows = db.query(DataContractCustomPropertyDb).filter_by(contract_id=cid).all()
+    return {r.property: r.value for r in rows}
+
+
+@pytest.fixture
+def values_access(monkeypatch):
+    """Decide whether the caller holds the values feature (read) in the contracts routes."""
+    from src.routes import data_contracts_routes
+
+    original = data_contracts_routes.has_feature_permission
+
+    def _set(allowed):
+        async def _check(feature_id, level, *args, **kwargs):
+            if feature_id == "compliance-template-values":
+                return allowed
+            return await original(feature_id, level, *args, **kwargs)
+
+        monkeypatch.setattr(data_contracts_routes, "has_feature_permission", _check)
+
+    return _set
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_the_contract_api_shows_the_unmatched_entry_only_to_a_values_reader(
+    client, db_session, values_access, allowed,
+):
+    cid = _contract(db_session, status="active")
+    _with_unmatched(db_session, cid)
+    values_access(allowed)
+
+    body = client.get(f"/api/data-contracts/{cid}").json()
+    listed = client.get(f"/api/data-contracts/{cid}/custom-properties").json()
+
+    assert (UNMATCHED in body["customProperties"]) is allowed
+    assert body["customProperties"]["tier"] == "gold"
+    assert (UNMATCHED in [p["property"] for p in listed]) is allowed
+    assert "tier" in [p["property"] for p in listed]
+
+
+def test_the_unmatched_entry_is_hidden_from_the_assistant_tools_model(db_session):
+    from src.controller.data_contracts_manager import DataContractsManager
+    from src.repositories.data_contracts_repository import data_contract_repo
+
+    cid = _contract(db_session, status="active")
+    _with_unmatched(db_session, cid)
+    manager = DataContractsManager(data_contract_repo)
+    row = data_contract_repo.get_with_all(db_session, id=cid)
+
+    assert UNMATCHED not in manager._build_contract_api_model(db_session, row).customProperties
+    shown = manager._build_contract_api_model(db_session, row, show_compliance_unmatched=True)
+    assert UNMATCHED in shown.customProperties
+
+
+def test_an_edit_by_a_user_who_never_saw_the_entry_keeps_it(client, db_session, values_access):
+    cid = _contract(db_session, status="draft")
+    _with_unmatched(db_session, cid)
+    values_access(False)
+
+    # What the page sends back: the properties as the API showed them (no unmatched entry)
+    shown = client.get(f"/api/data-contracts/{cid}").json()["customProperties"]
+    res = client.put(
+        f"/api/data-contracts/{cid}", json={"customProperties": {**shown, "tier": "platinum"}})
+    assert res.status_code == 200, res.text
+    assert UNMATCHED not in res.json()["customProperties"]
+
+    props = _stored_props(db_session, cid)
+    assert props["tier"] == "platinum" and props[UNMATCHED] == '{"old": "x"}'
+
+
+def test_a_values_reader_who_sends_the_entry_back_edits_it(client, db_session, values_access):
+    cid = _contract(db_session, status="draft")
+    _with_unmatched(db_session, cid)
+    values_access(True)
+
+    shown = client.get(f"/api/data-contracts/{cid}").json()["customProperties"]
+    assert UNMATCHED in shown
+    res = client.put(f"/api/data-contracts/{cid}",
+                     json={"customProperties": {**shown, UNMATCHED: '{"new": 1}'}})
+    assert res.status_code == 200, res.text
+    props = _stored_props(db_session, cid)
+    assert props[UNMATCHED] == '{"new": 1}'
+
+
+def test_a_new_version_copies_the_unmatched_entry(client, db_session):
+    cid = _contract(db_session, status="active")
+    _with_unmatched(db_session, cid)
+
+    res = client.post(f"/api/data-contracts/{cid}/clone",
+                      json={"new_version": "2.0.0", "change_summary": "x"})
+
+    assert res.status_code in (200, 201), res.text
+    assert _stored_props(db_session, res.json()["id"])[UNMATCHED] == '{"old": "x"}'

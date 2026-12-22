@@ -259,3 +259,23 @@ def import_contract_values(
             value=typed_text(leftovers),
         ))
     db.flush()
+
+
+def keep_unmatched(
+    db: Session, contract_id: str, previous: Dict[str, tuple], incoming: Any
+) -> None:
+    """A custom property edit replaces all rows: put the stored unmatched entry back unless
+    the edit sends it (a reader without values access never sees it, so never sends it)."""
+    stored = previous.get(UNMATCHED_VALUES_PROPERTY)
+    if stored is None:
+        return
+    names = incoming.keys() if isinstance(incoming, dict) else {
+        p.get("property") for p in (incoming or []) if isinstance(p, dict)
+    }
+    if UNMATCHED_VALUES_PROPERTY in names:
+        return
+    stable_id, value = stored
+    db.add(DataContractCustomPropertyDb(
+        contract_id=str(contract_id), stable_id=stable_id,
+        property=UNMATCHED_VALUES_PROPERTY, value=value,
+    ))

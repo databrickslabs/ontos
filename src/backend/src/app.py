@@ -85,6 +85,8 @@ from src.routes import (
     maturity_routes,
     directory_routes,
     term_mapping_routes,
+    authority_resolution_routes,
+    authority_policy_routes,
     metadata_generation_routes,
 )
 
@@ -347,6 +349,10 @@ async def _startup_event():
         from src.common.search_interfaces import SearchableAsset
         from src.controller.search_manager import SearchManager
         logger.info("Initializing SearchManager after data load (app.py)...")
+        # The AR manager is a module-level singleton in its routes module; expose it on
+        # app.state so it is indexed and receives the SearchManager like the others.
+        app.state.authority_resolution_manager = authority_resolution_routes.manager
+        app.state.authority_policy_manager = authority_policy_routes.manager
         searchable_managers_instances = []
         for attr_name, manager_instance in list(getattr(app.state, '_state', {}).items()):
             try:
@@ -587,6 +593,8 @@ catalog_commander_routes.register_routes(app)
 # Security - Access control and security features
 security_features_routes.register_routes(app)
 access_policies_routes.register_routes(app)
+authority_resolution_routes.register_routes(app)
+authority_policy_routes.register_routes(app)
 access_grants_routes.register_routes(app)
 
 # System - Utilities, configuration, auxiliary services

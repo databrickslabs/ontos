@@ -95,6 +95,10 @@
     "name": "Info",
     "description": "Informationen über die Anwendung und ihre Funktionen."
   },
+  "authority-resolution": {
+    "name": "Authority Resolution",
+    "description": "Erstellen Sie Authority Relations (ARF) und lösen Sie Agentenentscheidungen dagegen auf."
+  },
   "metadata-generation": {
     "name": "Metadatengenerierung",
     "description": "Unity-Catalog-Beschreibungen mit dbxmetagen erzeugen, prüfen und anwenden."

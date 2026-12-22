@@ -235,57 +235,62 @@ export function isProductActive(
   return isActiveStage({ status, statusCategory });
 }
 
-/**
- * Output port → asset relationship predicates.
- *
- * Mirrors the `portHas*` predicates declared in `ontos-ontology.ttl` (lines
- * 838–891). The ontology intentionally restricts these relationships to
- * *deliverable* asset types — not container types like Catalog or Schema.
- * The picker filter and the POST predicate selection both flow from this map,
- * so they stay in lock-step with the ontology.
- *
- * If a new deliverable type is added to the TTL, add it here. If a caller
- * tries to link an unsupported type the POST is skipped with a warning;
- * the backend at `entity_relationships_manager.py` is the actual security
- * gate and will return 422 for any invalid (predicate, range) tuple.
- */
-export const PORT_TO_ASSET_PREDICATE: Readonly<Record<string, string>> = {
-  Table: 'portHasTable',
-  View: 'portHasView',
-  // ontos:MetricView is a subclass of ontos:View, so a port delivers it as a view
-  'Metric View': 'portHasView',
-  Dataset: 'portHasDataset',
-  APIEndpoint: 'portHasEndpoint',
-  MLModel: 'portHasModel',
-};
+/** Entity type whose outgoing relationships say what an output port can deliver. */
+const OUTPUT_PORT_TYPE_IRI = 'http://ontos.app/ontology#OutputPort';
 
-const PORT_DELIVERABLE_ASSET_TYPES = Object.keys(PORT_TO_ASSET_PREDICATE);
+/** What the ontology lets an output port link: asset type name to predicate. */
+export interface PortLinkTargets {
+  sourceType: string;
+  predicateByAssetType: Readonly<Record<string, string>>;
+  assetTypes: string[];
+}
 
 /**
- * Look up the ontology predicate for a port → asset relationship.
- * Returns `undefined` for unsupported / missing asset types so callers can
- * skip the POST instead of building a `portHas<X>` the backend will 422 on.
+ * Read the asset types a port can link from the relationships endpoint. The
+ * backend lists the valid target asset types per predicate (declared range plus
+ * subclasses), so nothing about the ontology is known here. The backend still
+ * validates every POST and answers 422 for an invalid triple.
  */
-export function selectPortAssetPredicate(assetTypeName: string | undefined | null): string | undefined {
-  if (!assetTypeName) return undefined;
-  return PORT_TO_ASSET_PREDICATE[assetTypeName];
+export function parsePortLinkTargets(data: any): PortLinkTargets | null {
+  if (!data || typeof data.type_iri !== 'string' || !Array.isArray(data.outgoing)) return null;
+  const predicateByAssetType: Record<string, string> = {};
+  for (const rel of data.outgoing) {
+    for (const assetType of rel?.target_asset_types ?? []) {
+      if (!(assetType in predicateByAssetType)) predicateByAssetType[assetType] = rel.property_name;
+    }
+  }
+  return {
+    sourceType: data.type_iri.split('#').pop() as string,
+    predicateByAssetType,
+    assetTypes: Object.keys(predicateByAssetType),
+  };
+}
+
+export interface LinkAssetRequestBody {
+  source_type: string;
+  source_id: string;
+  target_type: string;
+  target_id: string;
+  relationship_type: string;
 }
 
 /**
  * Build the POST body for `/api/entity-relationships` from an asset and the
- * owning port id. Returns `null` when the asset type has no port predicate
- * in the ontology — caller should skip + warn rather than send the request.
+ * owning port id. Returns `null` when the backend listed no predicate for the
+ * asset type - caller should skip + warn rather than send the request.
  */
 export function buildLinkAssetRequestBody(
   asset: any,
   portId: string,
-): { source_type: string; source_id: string; target_type: string; target_id: string; relationship_type: string } | null {
-  const predicate = selectPortAssetPredicate(asset?.asset_type_name);
+  targets: PortLinkTargets,
+): LinkAssetRequestBody | null {
+  const name = asset?.asset_type_name;
+  const predicate = name ? targets.predicateByAssetType[name] : undefined;
   if (!predicate) return null;
   return {
-    source_type: 'OutputPort',
+    source_type: targets.sourceType,
     source_id: portId,
-    target_type: asset.asset_type_name,
+    target_type: name,
     target_id: asset.id,
     relationship_type: predicate,
   };
@@ -314,13 +319,36 @@ const checkApiResponse: CheckApiResponseFn = (response, name) => {
  * Shows assets linked to a specific output port via entity relationships,
  * and provides a button to link new assets.
  */
-function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portName: string; canEdit: boolean }) {
+export function PortLinkedAssets(
+  { portId, portName, canEdit }: { portId: string; portName: string; canEdit: boolean },
+) {
   const { t } = useTranslation(['data-products', 'common']);
   const [relationships, setRelationships] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAssetSelectorOpen, setIsAssetSelectorOpen] = useState(false);
+  const [linkTargets, setLinkTargets] = useState<PortLinkTargets | null>(null);
+  const [linkTargetsFailed, setLinkTargetsFailed] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
+
+  const fetchLinkTargets = useCallback(async () => {
+    setLinkTargetsFailed(false);
+    try {
+      const iri = encodeURIComponent(OUTPUT_PORT_TYPE_IRI);
+      const res = await fetch(`/api/ontology/entity-types/relationships?type_iri=${iri}`);
+      const targets = res.ok ? parsePortLinkTargets(await res.json()) : null;
+      if (!targets || targets.assetTypes.length === 0) throw new Error('no link targets');
+      setLinkTargets(targets);
+    } catch {
+      // No local fallback list: the picker stays unavailable until the backend answers
+      setLinkTargets(null);
+      setLinkTargetsFailed(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (canEdit) fetchLinkTargets();
+  }, [canEdit, fetchLinkTargets]);
 
   const fetchRelationships = useCallback(async () => {
     try {
@@ -343,13 +371,14 @@ function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portN
   }, [fetchRelationships]);
 
   const handleLinkAssets = async (assets: any[]) => {
+    if (!linkTargets) return;
     try {
       let linkedCount = 0;
       for (const asset of assets) {
         // The picker is filtered to deliverable types, but be defensive:
         // if an asset of an unsupported type slips through, skip + warn rather
         // than build a `portHas<X>` predicate that the backend will 422 on.
-        const body = buildLinkAssetRequestBody(asset, portId);
+        const body = buildLinkAssetRequestBody(asset, portId, linkTargets);
         if (!body) {
           // eslint-disable-next-line no-console
           console.warn(
@@ -426,20 +455,31 @@ function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portN
             size="sm"
             variant="ghost"
             className="text-xs h-7 text-muted-foreground"
+            disabled={!linkTargets}
             onClick={() => setIsAssetSelectorOpen(true)}
           >
             <Plus className="mr-1 h-3 w-3" />
-            Link Asset
+            {t('data-products:details.deliverables.linkAsset')}
           </Button>
-          <AssetSelector
-            isOpen={isAssetSelectorOpen}
-            onOpenChange={setIsAssetSelectorOpen}
-            onConfirm={handleLinkAssets}
-            relationshipLabel={t('data-products:details.deliverables.linkedToPort')}
-            targetAssetTypes={PORT_DELIVERABLE_ASSET_TYPES}
-            title={t('data-products:details.deliverables.linkAssetsTitle', { portName })}
-            description={t('data-products:details.deliverables.linkAssetsDescription')}
-          />
+          {linkTargetsFailed && (
+            <p role="alert" className="text-xs text-destructive">
+              {t('data-products:details.deliverables.linkAssetTypesFailed')}{' '}
+              <button type="button" className="underline" onClick={fetchLinkTargets}>
+                {t('common:retry')}
+              </button>
+            </p>
+          )}
+          {linkTargets && (
+            <AssetSelector
+              isOpen={isAssetSelectorOpen}
+              onOpenChange={setIsAssetSelectorOpen}
+              onConfirm={handleLinkAssets}
+              relationshipLabel={t('data-products:details.deliverables.linkedToPort')}
+              targetAssetTypes={linkTargets.assetTypes}
+              title={t('data-products:details.deliverables.linkAssetsTitle', { portName })}
+              description={t('data-products:details.deliverables.linkAssetsDescription')}
+            />
+          )}
         </>
       )}
     </ContentSkeleton>

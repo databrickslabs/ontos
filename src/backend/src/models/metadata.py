@@ -24,6 +24,8 @@ METADATA_ENTITY_FEATURES = {
     "concept": "semantic-models",
     "collection": "semantic-models",
     "compliance_policy": "compliance",
+    # The Authority Resolution metadata panels (#1892); policy references have no documents.
+    "authority_relation": "authority-resolution",
     # Access Policies pages: notes and links are visible to every access-policies reader, also on an
     # Agreement (which is otherwise party-scoped) — keep confidential terms out of them.
     "access_policy": "access-policies",

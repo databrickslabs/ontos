@@ -270,12 +270,13 @@
       "deleteTitle": "Elimina deliverable",
       "linkAsset": "Collega asset",
       "linkAssetsTitle": "Collega asset a \"{{portName}}\"",
-      "linkAssetsDescription": "Solo i tipi di asset deliverable (tabella, vista, dataset, endpoint API, modello ML) possono essere collegati a una porta di output.",
+      "linkAssetsDescription": "Possono essere collegati solo i tipi di asset che l'ontologia consente per una porta di output.",
       "linkedToPort": "collegato alla porta",
       "assetsLinkedTitle": "Asset collegati",
       "assetsLinked": "{{count}} asset collegati a {{portName}}",
       "assetUnlinked": "Asset scollegato",
       "linkAssetsFailed": "Impossibile collegare gli asset",
+      "linkAssetTypesFailed": "Impossibile caricare i tipi di asset che questa porta può collegare. Riprova.",
       "unlinkAssetFailed": "Impossibile scollegare l'asset"
     },
     "description": {

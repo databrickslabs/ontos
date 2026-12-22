@@ -483,6 +483,13 @@ jobs:
           done
           curl -sf http://localhost:8000/api/time || (echo "Backend failed to start" && exit 1)
 
+      # Built in its own step (not in the Playwright webServer command) so the
+      # build time shows up separately and a build error fails here with its own log.
+      # --base=/ because the default build is served under /static/ by the backend.
+      - name: Build frontend for E2E
+        working-directory: ./src/frontend
+        run: npm run build -- --base=/ --outDir=dist-e2e
+
       - name: Run E2E tests
         working-directory: ./src/frontend
         env:

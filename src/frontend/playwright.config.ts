@@ -3,6 +3,14 @@ import { defineConfig, devices } from '@playwright/test';
 const baseURL = process.env.BASE_URL || 'http://localhost:3000'
 const devPort = new URL(baseURL).port || '3000'
 
+// CI serves the production build (`vite build --base=/ --outDir=dist-e2e`, run as its
+// own workflow step) with `vite preview`, so no route is compiled on demand while
+// the tests run. Locally the dev server is kept. `vite preview` reuses `server.proxy`
+// from vite.config.ts and falls back to index.html for deep links.
+const webServerCommand = process.env.CI
+  ? `npm run preview -- --port ${devPort} --strictPort --outDir dist-e2e`
+  : `npm run dev:frontend -- --port ${devPort}`
+
 // See https://playwright.dev/docs/test-configuration
 export default defineConfig({
   timeout: 90_000,
@@ -49,7 +57,7 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
-    command: `npm run dev:frontend -- --port ${devPort}`,
+    command: webServerCommand,
     url: baseURL,
     reuseExistingServer: true,
     stdout: 'pipe',

@@ -56,13 +56,16 @@ jobs:
 
       # Missing or invalid durations fall back to weights by test count and
       # 4 shards (with a warning); only an unsafe test file name fails here.
+      # About 2600 s of test time on 3 workers per shard at 180 s each gives 5
+      # shards (about 3 min of tests each). Integration runs in the merge queue,
+      # so its wall time sets, with Backend Tests, how long a queued PR waits.
       - name: Plan shards
         id: plan
         run: |
           matrix=$(python src/scripts/integration_shards.py plan \
             --durations integ-durations.json \
             --tests-dir src/backend/src/tests/integration \
-            --default-shards 4 --max-shards 6 --target-seconds 300 --workers 3 \
+            --default-shards 4 --max-shards 6 --target-seconds 180 --workers 3 \
             --plan-out plan.json)
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
 

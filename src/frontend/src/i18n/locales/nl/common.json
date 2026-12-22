@@ -803,7 +803,25 @@
     "tabInfo": "Info",
     "tabMemberships": "Lidmaatschappen",
     "detailsFailed": "Ophalen van gebruikersdetails mislukt",
-    "loadFailed": "Laden van profielgegevens mislukt"
+    "loadFailed": "Laden van profielgegevens mislukt",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Werkruimtegroepen niet beschikbaar",
+        "description": "Databricks gaf geen groepen voor u terug, dus uw e-mailadres wordt als enige groep gebruikt. Alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing."
+      },
+      "scope_missing": {
+        "title": "Ontos kan uw werkruimtegroepen niet lezen",
+        "description": "Uw Databricks-aanmelding voor deze app bevat niet de machtigingen die Ontos vraagt. Meestal is de machtigingsvraag van de app niet geaccepteerd. U bent alleen via e-mail aangemeld, dus alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing. Vraag uw Ontos-beheerder om u te helpen de machtigingen van de app te verlenen."
+      },
+      "user_token_missing": {
+        "title": "Ontos kan uw werkruimtegroepen niet lezen",
+        "description": "Databricks heeft uw gebruikersaanmelding niet aan Ontos doorgegeven, en de app kon u zelf niet opzoeken. U bent alleen via e-mail aangemeld, dus alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing. Vraag uw Ontos-beheerder de gebruikersautorisatie van de app te controleren."
+      },
+      "lookup_failed": {
+        "title": "Ontos kan uw werkruimtegroepen niet lezen",
+        "description": "Uw account kon niet uit Databricks worden gelezen. U bent alleen via e-mail aangemeld, dus alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing. Laad de pagina opnieuw en neem contact op met uw Ontos-beheerder als het probleem blijft."
+      }
+    }
   },
   "importSummary": {
     "created": "Aangemaakt: {{created}}.",

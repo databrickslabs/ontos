@@ -4,7 +4,7 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.iam import User as DatabricksUser
 from databricks.sdk.errors import DatabricksError, NotFound
 
-from src.models.users import UserInfo
+from src.models.users import UserInfo, IDENTITY_ISSUE_GROUPS_UNAVAILABLE
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -146,7 +146,9 @@ class UsersManager:
             group_names: List[str] = self._resolve_scim_groups(
                 self._ws_client, databricks_user, user_email
             )
+            identity_issue: Optional[str] = None
             if not group_names and user_email:
+                identity_issue = IDENTITY_ISSUE_GROUPS_UNAVAILABLE
                 logger.info(
                     "Falling back to email-as-implicit-group for %s (no SCIM groups resolved).",
                     user_email,
@@ -159,7 +161,8 @@ class UsersManager:
                 username=databricks_user.user_name,
                 user=databricks_user.display_name,
                 ip=real_ip, # Pass through the IP from the request
-                groups=group_names # Add the extracted group names
+                groups=group_names, # Add the extracted group names
+                identity_issue=identity_issue,
             )
             return user_info_response
 
@@ -212,12 +215,14 @@ class UsersManager:
             )
             user_label = user_email_resolved or databricks_user.user_name or "<unknown>"
             group_names: List[str] = self._resolve_scim_groups(obo_client, databricks_user, user_label)
+            identity_issue: Optional[str] = None
 
             # Fallback: if SCIM gave us nothing, preserve the legacy
             # email-as-implicit-group behaviour so role rules that match on
             # email continue to work in FEVM-style workspaces where SCIM
             # group reads aren't available.
             if not group_names and user_email_resolved:
+                identity_issue = IDENTITY_ISSUE_GROUPS_UNAVAILABLE
                 logger.info(
                     "Falling back to email-as-implicit-group for %s (no SCIM groups resolved).",
                     user_label,
@@ -230,7 +235,8 @@ class UsersManager:
                 username=databricks_user.user_name,
                 user=databricks_user.display_name,
                 ip=real_ip,
-                groups=group_names
+                groups=group_names,
+                identity_issue=identity_issue,
             )
             return user_info_response
 

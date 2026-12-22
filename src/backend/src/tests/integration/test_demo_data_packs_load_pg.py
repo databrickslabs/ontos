@@ -114,47 +114,59 @@ def pg_client(client: TestClient, pg_engine) -> Iterator[TestClient]:
 
 
 def _pack_rows(preset: str) -> dict[tuple[str, str], list[str]]:
-    """(table, key column) -> the distinct keys the pack inserts."""
+    """(table, key column) -> the key of every row the pack inserts.
+
+    The key is the first column of the INSERT (see ``parse_demo_inserts``); in a
+    junction table (``project_teams.project_id``) it repeats, once per row.
+    """
     rows: dict[tuple[str, str], list[str]] = {}
     for ins in parse_demo_inserts((DATA_DIR / f'demo_data_{preset}.sql').read_text(encoding='utf-8')):
         rows.setdefault((ins.table, ins.pk_column), []).extend(ins.pk_values)
-    return {key: list(dict.fromkeys(ids)) for key, ids in rows.items()}
+    return rows
 
 
-def _present(engine, rows) -> dict[str, tuple[int, int]]:
-    """Table -> (keys of the pack found, keys in the pack)."""
-    found = {}
+def _counts(engine, rows) -> dict[str, tuple[int, int]]:
+    """'table.column' -> (rows with a key of the pack, all rows of the table)."""
+    counts = {}
     with engine.connect() as conn:
-        for (table, column), ids in rows.items():
-            n = conn.execute(
-                text(f'SELECT count(DISTINCT "{column}"::text) FROM "{table}" '
-                     f'WHERE "{column}"::text = ANY(:ids)'),
-                {'ids': ids},
-            ).scalar_one()
-            found[table] = (n, len(ids))
-    return found
+        for (table, column), keys in rows.items():
+            counts[f'{table}.{column}'] = tuple(conn.execute(
+                text(f'SELECT count(*) FILTER (WHERE "{column}"::text = ANY(:keys)), count(*) '
+                     f'FROM "{table}"'),
+                {'keys': list(set(keys))},
+            ).one())
+    return counts
 
 
 @pytest.mark.parametrize('preset', DEMO_DATA_PRESETS)
 def test_pack_loads_and_clears_on_postgres(pg_client: TestClient, pg_engine, preset: str):
     rows = _pack_rows(preset)
     assert rows, f'demo_data_{preset}.sql inserts nothing'
+    before = _counts(pg_engine, rows)  # e.g. the synced asset types: they stay
 
     res = pg_client.post(f'/api/settings/demo-data/load?preset={preset}')
     assert res.status_code == 200, res.text
     body = res.json()
     assert body['status'] == 'success' and body['statements_failed'] == 0, body['failures']
 
-    missing = {t: c for t, c in _present(pg_engine, rows).items() if c[0] != c[1]}
-    assert not missing, f'rows of the pack not loaded (found, expected): {missing}'
+    loaded = _counts(pg_engine, rows)
+    missing = {
+        key: (loaded[key][0], len(rows[tuple(key.split('.', 1))]))
+        for key in loaded if loaded[key][0] != len(rows[tuple(key.split('.', 1))])
+    }
+    assert not missing, f'rows of the pack not loaded (found, in the pack): {missing}'
 
     dry = pg_client.delete('/api/settings/demo-data?dry_run=true')
     assert dry.status_code == 200, dry.text
     assert dry.json()['status'] == 'dry_run' and dry.json()['blocking'] == []
+    assert dry.json()['would_delete'], 'the dry run lists nothing to delete'
 
     res = pg_client.delete('/api/settings/demo-data')
     assert res.status_code == 200, res.text
     assert res.json()['status'] == 'success'
 
-    left = {t: c[0] for t, c in _present(pg_engine, rows).items() if c[0]}
+    after = _counts(pg_engine, rows)
+    left = {key: n for key, (n, _) in after.items() if n}
     assert not left, f'rows of the pack left after the clear: {left}'
+    others = {key: (before[key][1], after[key][1]) for key in after if after[key][1] != before[key][1]}
+    assert not others, f'rows outside the pack changed by the load and clear (before, after): {others}'

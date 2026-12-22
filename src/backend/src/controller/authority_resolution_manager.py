@@ -4663,8 +4663,13 @@ class AuthorityResolutionManager(SearchableAsset):
         app_ws_factory: Optional[Callable[[], Any]] = None,
         mcp_client_factory: Optional[Callable[..., Any]] = None,
         caller_is_admin: bool = True,
+        dry_run: bool = True,
     ) -> Dict[str, Any]:
         """Which active AR governs ``concept_iri`` in this context?
+
+        ``dry_run=False`` skips the prerequisite dry run: every candidate counts as viable and
+        the response says ``prerequisites_checked: false``. For a caller with no identity to
+        resolve as (a keyless MCP API key), whose dry run could only be refused.
 
         ``caller_is_admin``: a chain that resolves as the app SP is a candidate only for an
         Admin; for anyone else it's left out, as its MCP references would run as the app (#859 review).
@@ -4743,14 +4748,15 @@ class AuthorityResolutionManager(SearchableAsset):
 
             unmet: List[str] = []
             head_key = slug or relation.id
-            # Each candidate's walk gets its own fact budget (the reads it repeats are cached).
-            rctx.facts_deadline = Deadline(RESOLVE_FACTS_BUDGET_S)
-            _, _, chain, _ = self._walk_prerequisites(
-                db, relation.id, head_key, req, {head_key}, require_active=True, rctx=rctx,
-            )
-            # A conditional prerequisite passes (its duties carry over), as in resolve.
-            unmet = [e["slug"] for e in chain
-                     if e["required"] and e["verdict"] not in (VERDICT_APPROVED, VERDICT_CONDITIONAL)]
+            if dry_run:
+                # Each candidate's walk gets its own fact budget (the reads it repeats are cached).
+                rctx.facts_deadline = Deadline(RESOLVE_FACTS_BUDGET_S)
+                _, _, chain, _ = self._walk_prerequisites(
+                    db, relation.id, head_key, req, {head_key}, require_active=True, rctx=rctx,
+                )
+                # A conditional prerequisite passes (its duties carry over), as in resolve.
+                unmet = [e["slug"] for e in chain
+                         if e["required"] and e["verdict"] not in (VERDICT_APPROVED, VERDICT_CONDITIONAL)]
 
             candidates.append({
                 "family_slug": slug,
@@ -4798,17 +4804,19 @@ class AuthorityResolutionManager(SearchableAsset):
         pool = _keep_best(pool, lambda c: -(c["maturity_level_order"] if c["maturity_level_order"] is not None else -1))
         pool = _keep_best(pool, lambda c: c["dna_magnitude"] if c["dna_magnitude"] is not None else float("inf"))
 
+        checked = {"prerequisites_checked": dry_run}
         if not pool:
-            return {"candidates": candidates, "resolved": None, "reason": "no_authority"}
+            return {"candidates": candidates, "resolved": None, "reason": "no_authority", **checked}
         if not viable:
-            return {"candidates": candidates, "resolved": None, "reason": "prerequisites_unmet"}
+            return {"candidates": candidates, "resolved": None, "reason": "prerequisites_unmet", **checked}
         if len(pool) > 1:
-            return {"candidates": candidates, "resolved": None, "reason": "ambiguous"}
+            return {"candidates": candidates, "resolved": None, "reason": "ambiguous", **checked}
         winner = pool[0]
         return {
             "candidates": candidates,
             "resolved": winner["family_slug"] or winner["relation_id"],
             "reason": "unique match",
+            **checked,
         }
 
     # --------------------------------------------------------- read assembly

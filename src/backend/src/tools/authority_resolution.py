@@ -22,6 +22,7 @@ from src.common import authority_resolution_dna as authority_dna
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import (
     AuthorityResolutionManager,
+    caller_identity,
     canonical_identity_fields,
     may_see_fact_gaps,
     resolve_actor,
@@ -44,12 +45,25 @@ def _use_granted(ctx: Any) -> bool:
     restriction at all (Ask Ontos, the UI). A read-scoped token never gets Use, even for a
     user with Use or Read-write. Fails closed when there is no caller.
     """
-    caller = getattr(ctx, "caller", None)
+    return _caller_may_use(getattr(ctx, "caller", None))
+
+
+def _caller_may_use(caller: Any) -> bool:
+    """``_use_granted`` for a caller (the tools/list check has no tool context)."""
     if caller is None or not caller.has_level(FEATURE_ID, FeatureAccessLevel.USE):
         return False
     if caller.token_scopes is None:
         return True
     return any(s in _USE_TOKEN_SCOPES for s in caller.token_scopes)
+
+
+def _has_actor(caller: Any) -> bool:
+    """Whether a resolve can act for someone: Use names anyone, else the caller's own identity.
+
+    A keyless MCP API key has neither (Read-only, no identity), so every resolve it starts is
+    refused (``resolve_actor``).
+    """
+    return _caller_may_use(caller) or (caller is not None and caller_identity(caller) is not None)
 
 
 def _may_record(ctx: Any) -> bool:
@@ -113,6 +127,10 @@ class ResolveAuthorityTool(BaseTool):
     alternative_scopes = ("authority:use",)
     required_permission = (FEATURE_ID, FeatureAccessLevel.READ_ONLY)
     category = "authority"
+
+    def listed_for(self, caller: Any) -> bool:
+        # No one to resolve as: a keyless key isn't offered a tool that only refuses it.
+        return _has_actor(caller)
 
     async def execute(self, ctx: ToolContext, **kwargs: Any) -> ToolResult:
         ar_id = kwargs.get("ar_id")
@@ -192,9 +210,15 @@ class FindAuthorityForConceptTool(BaseTool):
             # The dry run of each candidate resolves as the actor it names: only as the caller
             # without Use (#1294 round 2).
             request = dict(kwargs.get("request") or {})
-            request["actor_identity"] = resolve_actor(
-                caller, request.get("actor_identity"), may_use=_use_granted(ctx))
-            canonical_identity_fields(request, caller)
+            named = request.get("actor_identity")
+            # With no one to resolve as (a keyless key) and no actor named, the lookup still
+            # ranks the candidates, without the prerequisite dry run. Naming an actor is
+            # still refused (resolve_actor).
+            blank = named is None or (isinstance(named, str) and not named.strip())
+            dry_run = _has_actor(caller) or not blank
+            if dry_run:
+                request["actor_identity"] = resolve_actor(caller, named, may_use=_use_granted(ctx))
+                canonical_identity_fields(request, caller)
             result = await run_in_threadpool(
                 _manager.find_authority_for_concept,
                 ctx.db, concept_iri,
@@ -205,6 +229,7 @@ class FindAuthorityForConceptTool(BaseTool):
                 obo_ws_factory=ctx.obo_workspace_client_factory,
                 caller_is_admin=is_admin,
                 app_ws_factory=_app_sp_workspace_client,
+                dry_run=dry_run,
             )
         except Exception as e:
             return ToolResult(success=False, **tool_failure("find_authority_for_concept", e))

@@ -556,9 +556,10 @@ def test_resolve(
         return manager.test_relation(
             db, relation_id, req,
             caller_can_write=can_write,
-            # A dry run is either Read-write or the caller as the signer (#1780), so the
-            # caller may see the fact details (#1659 review).
-            disclose_fact_gaps=True,
+            # A dry run is either Read-write (which includes Use) or the caller as the signer
+            # (#1780), so the caller sees the fact details (#1659 review). Asked of the same
+            # rule as resolve, not assumed, so a change to the guard above can't widen it.
+            disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_write),
             caller_is_admin=_may(request, user, auth_manager, FEATURE_ID, ADMIN),
             caller_identity=caller_identity,
             semantic_models_manager=_semantic_models_manager(request),

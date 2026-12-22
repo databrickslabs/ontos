@@ -1,0 +1,928 @@
+{
+  "duties": {
+    "confirm_basis_exception": "Registre uma exceção à base da política, ou cite uma referência de política vigente.",
+    "cite_or_confirm_basis": "Cite uma referência de política vigente, ou registre uma exceção à base da política.",
+    "remeasure_dna": "Meça novamente o coeficiente DNA sobre a definição atual."
+  },
+  "title": {
+    "main": "Resolução de Autoridade"
+  },
+  "list": {
+    "description": "Crie relações de autoridade (ARF) que tornam explícita e chamável por agentes a autoridade de decisão flexível. Cada relação tem um DNA-Coefficient (somente registro de decisões), uma medida de divergência em que 0.0 é o melhor, calculada a partir das evidências vinculadas, e só fica ativa quando está dentro do limite e totalmente confirmada.",
+    "buttonNew": "Nova Relação de Autoridade",
+    "buttonDeleteSelected": "Excluir selecionadas ({{count}})",
+    "columnDnaco": "DNAco",
+    "columnMaturity": "Maturidade",
+    "columnAction": "Ação",
+    "columnUsage": "Uso",
+    "confirmDelete": "Excluir a relação de autoridade \"{{name}}\"?",
+    "confirmBulkDelete": "Excluir {{count}} relação(ões) de autoridade selecionada(s)?",
+    "bulkDeleteSuccess": "{{count}} relação(ões) de autoridade excluída(s)."
+  },
+  "details": {
+    "defaultTitle": "Relação de Autoridade",
+    "notFound": "Relação de autoridade não encontrada.",
+    "backButton": "Voltar à lista",
+    "buttonNewVersion": "Nova versão",
+    "buttonRequest": "Solicitar...",
+    "buttonComputeDnaco": "Calcular DNAco",
+    "buttonActivate": "Ativar",
+    "buttonTest": "Testar",
+    "buttonAffirm": "Afirmar",
+    "buttonReview": "Revisar",
+    "dnaComputeFailed": "Falha no cálculo do DNAco",
+    "dnaComputed": "DNAco calculado",
+    "dnaComputedMsg": "magnitude {{magnitude}} · {{divergent}}/{{total}} divergentes",
+    "activateFailed": "Não foi possível ativar",
+    "activated": "Relação de autoridade ativada",
+    "affirmFailed": "Falha ao afirmar",
+    "confirmDelete": "Excluir esta relação de autoridade?",
+    "versionCreated": "Nova versão criada",
+    "versionCreatedMsg": "v{{version}} (rascunho)",
+    "familySlugHint": "@id voltado ao agente (família de versões)",
+    "tileUsage": "Uso",
+    "tileApproved": "Aprovadas",
+    "tileDenied": "Negadas",
+    "tileDnaco": "DNA-Coefficient (somente registro de decisões)",
+    "tileDnacoHint": "0,0 é o melhor",
+    "activationRequires": "A ativação exige que o DNA-Coefficient (somente registro de decisões) esteja medido e dentro do seu teto ({{threshold}}), e que todas as confirmações exigidas estejam concluídas{{affirmed}}.",
+    "notYetFullyAffirmed": "(ainda não totalmente afirmada)",
+    "cardApprovers": "Aprovadores (gate N-funcional)",
+    "noApprovers": "Nenhum aprovador definido.",
+    "alsoReviewer": "também revisor",
+    "affirmed": "afirmada",
+    "pending": "pendente",
+    "cardReviewers": "Revisores (entrevistados para confirmar que a relação reflete a realidade)",
+    "cardReviewProcess": "Processo de revisão",
+    "workflowsSection": "Fluxos de trabalho",
+    "assetReviewsSection": "Revisões de ativos",
+    "noReviewersAssigned": "Nenhum revisor atribuído.",
+    "reviewStatus": "revisão: {{status}}",
+    "linkWorkflow": "Fluxo de trabalho",
+    "linkOpenReview": "Abrir revisão",
+    "notStarted": "não iniciada",
+    "cardHistory": "Histórico",
+    "dnaRunsSection": "Execuções do DNA-Coefficient (somente registro de decisões)",
+    "dnaRunResult": "{{divergent}}/{{total}} divergentes",
+    "decisionsSection": "Decisões recentes",
+    "cardRelation": "Relação de Autoridade",
+    "labelActorRole": "Papel do ator",
+    "labelActorIdentity": "Identidade do ator",
+    "labelAction": "Ação",
+    "labelObject": "Objeto",
+    "labelDomainContext": "Contexto de domínio",
+    "labelJustificationChain": "Cadeia de justificativa",
+    "cardRuntimeEvidence": "Execução e evidências",
+    "labelDecisionCriteria": "Critérios de decisão",
+    "criterion": "Critério",
+    "noCriteria": "Nenhum critério — o gate não tem restrições (aprova qualquer solicitação).",
+    "labelGovernsConceptsHint": "Governa Conceitos de Negócio",
+    "labelPrerequisites": "Requer (ARs pré-requisito)",
+    "required": "obrigatório",
+    "optional": "opcional",
+    "noPrerequisites": "Nenhum — esta AR decide sem percorrer nenhum gate anterior.",
+    "labelResourceRefs": "Referências de recursos (ponteiros tipados)",
+    "mcpAuth": "Autenticação MCP: {{auth}}",
+    "noResourceRefs": "Nenhuma — campos canônicos lidos diretamente da linha da AR.",
+    "labelRecomputeSchedule": "Agendamento de recálculo",
+    "cronManualOnly": "Somente manual",
+    "cronCustom": "Personalizado ({{cron}})",
+    "cronHourly": "A cada hora (aos :{{min}})",
+    "cronDaily": "Diariamente às {{time}}",
+    "cronWeekly": "Semanalmente, {{day}} às {{time}}",
+    "cronMonthly": "Mensalmente (dia 1) às {{time}}",
+    "dialogTitleReview": "Revisão da relação de autoridade",
+    "dialogTitleVersion": "Criar nova versão",
+    "versionDialogDescription": "Cria um instantâneo desta relação de autoridade como uma nova versão em rascunho. A regra, os critérios, os participantes, as evidências e os domínios são copiados; o DNAco medido e os contadores de uso são redefinidos.",
+    "labelNewVersion": "Nova versão",
+    "labelChangeSummary": "Resumo da alteração (opcional)",
+    "placeholderChangeSummary": "O que mudou nesta versão?",
+    "buttonCreateVersion": "Criar versão",
+    "dialogTitleTest": "Testar resolução de autoridade",
+    "testDialogDescription": "Simulação da lógica de decisão desta relação de autoridade — funciona em qualquer status e não registra a decisão nem altera os contadores de uso. As decisões reais vêm da ferramenta MCP resolve_authority em uma AR ativa.",
+    "labelSigner": "Signatário (identidade do ator)",
+    "testSignerLockedNote": "Sem permissão de escrita, você só pode testar como você mesmo, o signatário.",
+    "labelValue": "Valor",
+    "testCosignLabel": "cossignatura presente",
+    "testEscalatedLabel": "escalada",
+    "testPrerequisiteChain": "Cadeia de pré-requisitos",
+    "testResolvedRefs": "Referências de recursos resolvidas",
+    "buttonTestResolve": "Resolver",
+    "labelRule": "Regra",
+    "testContextLabel": "Contexto",
+    "testContextValuePlaceholder": "valor",
+    "testContextAdd": "Adicionar chave de contexto",
+    "testPendingDuties": "Obrigações pendentes",
+    "testMissingFields": "Campos da solicitação ausentes:",
+    "testScopeCheck": "Verificação do âmbito",
+    "testScopeMissing": "em falta",
+    "affirmedEarlierDraft": "Confirmado em um rascunho anterior",
+    "dnaStale": "Medido em um rascunho anterior; recalcular",
+    "cardDnaco": "DNA-Coefficient (somente registro de decisões)",
+    "dnaMeasuredAt": "Medido",
+    "labelEvidenceSlice": "Subconjunto de evidências",
+    "noEvidenceSlice": "Nenhum subconjunto de evidências definido.",
+    "labelAdmSchema": "Esquema ADM",
+    "admSchemaNone": "Não configurado",
+    "admSchemaOverridden": "substituído para esta AR",
+    "evidenceObjects": "{{count}} objetos específicos",
+    "evidenceAllObjects": "Todos os objetos dessas ações",
+    "evidenceWindowSample": "Janela de {{days}} dias, amostra {{sample}}",
+    "evidenceDomainScoped": "Linhas limitadas ao domínio",
+    "evidenceUnscoped": "Linhas não limitadas ao domínio",
+    "missingFunctions": "O nível 4 exige um aprovador para cada função. Faltando: {{functions}}.",
+    "functionNames": {
+      "business": "negócio",
+      "technical": "técnica",
+      "governance": "governança"
+    },
+    "dnaDisclosure": {
+      "sample": "Amostra por status de observação: {{statuses}}.",
+      "excluded": "Excluídos da medição: {{notContributing}} sem contribuição ao DNA, {{outOfScope}} fora do escopo.",
+      "unknown": "desconhecido",
+      "skipped": "Ignorados pelas verificações: {{missingOperand}} linhas sem operando ({{unknownActor}} com ator desconhecido, {{factGaps}} com lacunas de fatos; podem se sobrepor).",
+      "none": "nenhum"
+    },
+    "dnaStructural": "Completude estrutural (apenas exibição): pontuação {{score}}; faltando: {{missing}}.",
+    "structuralNone": "nada",
+    "structuralItems": {
+      "justification": "uma base documentada",
+      "object": "um objeto governado",
+      "evidence_slice": "um subconjunto de evidências",
+      "decision_check": "uma verificação ou regra habilitada",
+      "approver": "um aprovador"
+    }
+  },
+  "conceptLinks": {
+    "failedLink": "Falha ao vincular o conceito",
+    "failedUnlink": "Falha ao desvincular o conceito",
+    "buttonAddConcept": "Adicionar conceito"
+  },
+  "status": {
+    "draft": "Rascunho",
+    "active": "Ativa",
+    "needs_review": "Requer revisão",
+    "retired": "Aposentada",
+    "deprecated": "Obsoleta"
+  },
+  "verdict": {
+    "approved": "Aprovada",
+    "denied": "Negada",
+    "indeterminate": "Indeterminado",
+    "conflict": "Conflito",
+    "no_authority": "Sem autoridade",
+    "error": "Erro",
+    "conditional": "Condicional"
+  },
+  "refType": {
+    "literal": "Literal",
+    "ontos_entity": "Entidade Ontos",
+    "mcp_tool": "Ferramenta MCP"
+  },
+  "resolverAuth": {
+    "obo": "chamador (OBO)",
+    "app_sp": "service principal do app"
+  },
+  "reviewStatus": {
+    "na": "N/D",
+    "pending": "Pendente",
+    "in_review": "Em revisão",
+    "completed": "Concluída"
+  },
+  "workflowStatus": {
+    "running": "Em execução",
+    "succeeded": "Bem-sucedido",
+    "failed": "Falhou",
+    "pending": "Pendente",
+    "completed": "Concluído",
+    "defined": "Definido",
+    "paused": "Aguardando aprovação",
+    "cancelled": "Cancelado"
+  },
+  "dnaRunStatus": {
+    "running": "Em execução",
+    "succeeded": "Bem-sucedida",
+    "failed": "Falhou"
+  },
+  "decisionSource": {
+    "mcp": "MCP",
+    "evidence": "Evidência",
+    "ui": "UI"
+  },
+  "direction": {
+    "actual-exceeds-documented": "O real excede o documentado",
+    "documented-exceeds-actual": "O documentado excede o real",
+    "neutral": "Neutro"
+  },
+  "editor": {
+    "title": {
+      "new": "Nova Relação de Autoridade",
+      "edit": "Editar Relação de Autoridade"
+    },
+    "labels": {
+      "name": "Nome",
+      "slug": "Slug",
+      "description": "Descrição",
+      "actorRole": "Papel do ator",
+      "actorIdentity": "Identidade do ator",
+      "action": "Ação",
+      "objectType": "Tipo de objeto",
+      "objectId": "ID do objeto",
+      "time": "Horário",
+      "dayOfWeek": "Dia da semana",
+      "minuteOfHour": "Minuto da hora",
+      "recomputeFrequency": "Frequência de recálculo",
+      "dnaMaxThreshold": "DNA-Coefficient máximo (somente registro de decisões) para ativar",
+      "admSchemaOverride": "Substituição de esquema (catalog.schema)",
+      "basisEnforcement": "Aplicação da base de política",
+      "dnaMaxAge": "Idade máxima da medição do DNA-Coefficient (somente registro de decisões) (dias)"
+    },
+    "hints": {
+      "slug": "Chave estável que os agentes usam para chamar esta AR. Compartilhada por todas as versões da família.",
+      "authorityRelation": "A tupla ARF: <strong>quem</strong> (papel do ator + identidade de assinatura) pode executar qual <strong>ação</strong> sobre qual <strong>objeto</strong>.",
+      "dnaMaxThreshold": "O teto de divergência. O DNA-Coefficient (somente registro de decisões) mede o quanto as decisões passadas <strong>divergem</strong> desta regra (0,0 = correspondência perfeita, maior = pior). A AR só pode ser ativada enquanto seu valor medido permanecer igual ou abaixo deste teto; uma AR ativa que depois ultrapassar o teto é marcada automaticamente como <strong>Requer revisão</strong>.",
+      "mcpResolverCredentials": "<strong>OBO:</strong> as ferramentas MCP são executadas com as permissões do próprio chamador; um chamador sem token encaminhado recebe no_authority. <strong>Service principal do app:</strong> as ferramentas são executadas como o app Ontos para qualquer chamador, de modo que o resultado não depende de quem pergunta. Use somente quando a ferramenta precisar ver dados que os chamadores não conseguem ver.",
+      "mcpNoCallerToken": "Nenhum token do chamador foi encaminhado, portanto esta lista foi obtida como o service principal do app Ontos. Os chamadores de uma AR autenticada por OBO podem não ter acesso a estes serviços.",
+      "basisEnforcement": "Somente administradores. Substitui a configuração do aplicativo para esta relação de autoridade: o efeito de uma referência de política expirada, ainda não válida ou substituída sobre uma decisão.",
+      "dnaMaxAge": "Somente administradores. Vazio usa a configuração do aplicativo. Uma aprovação com base em uma medição mais antiga torna-se condicional a uma nova medição."
+    },
+    "sections": {
+      "authorityRelation": "Relação de Autoridade",
+      "domainContext": "Contexto de domínio",
+      "decisionCriteria": "Compliance Checks",
+      "domains": "Domínios",
+      "participants": "Participantes",
+      "requires": "Requer",
+      "resourceRefs": "Referências de recursos",
+      "mcpResolverCredentials": "Credenciais do resolvedor MCP",
+      "dnaSchedule": "Agendamento do DNA-Coefficient (somente registro de decisões)",
+      "tags": "Tags",
+      "ownership": "Propriedade e projeto",
+      "rule": "Regra (ODRL)",
+      "justification": "Justificação (referência de política)",
+      "evidenceSlice": "Subconjunto de evidências",
+      "admSchema": "Esquema ADM"
+    },
+    "sectionDescriptions": {
+      "decisionCriteria": "Verificações que o gate aplica após a regra (e contra as quais o DNA-Coefficient (somente registro de decisões) mede a divergência). Cada uma é uma <strong>Compliance Check</strong> reutilizável.",
+      "participants": "O gate N-funcional e a revisão. Os <strong>Aprovadores</strong> contam para o gate de afirmação. Os <strong>Revisores</strong> são entrevistados durante o processo de revisão para confirmar que a relação reflete a realidade. Um principal pode ter ambos os papéis.",
+      "requires": "ARs pré-requisito: cada uma deve ser resolvida como <strong>aprovada</strong> antes que esta decida. Identificadas pelo slug da família (não pela versão), para que esta AR continue funcionando quando um pré-requisito mudar de versão. Para salvar, esta AR precisa ter um slug próprio.",
+      "resourceRefs": "De onde vêm os valores dos campos. Em vez de um literal simples, associe um campo canônico (<code>actor_identity</code>, <code>object_id</code>, <code>domain_context.{{keyPlaceholder}}</code>) a um ponteiro tipado. Uma referência a <strong>entidade Ontos</strong> é resolvida novamente no grafo de conhecimento no momento da avaliação, para que o valor permaneça atualizado quando o conceito, produto ou domínio subjacente mudar. As referências a <strong>ferramenta MCP</strong> chamam um serviço MCP do Unity Catalog no momento da decisão; os critérios podem comparar com o valor resolvido como <code>obj.ref_{{fieldPlaceholder}}</code> (pontos viram sublinhados, p. ex. <code>obj.ref_actor_identity</code>).",
+      "dnaSchedule": "Com que frequência o DNA-Coefficient (somente registro de decisões) é recalculado em relação às fontes de evidências.",
+      "domainContext": "O âmbito delimitado em que esta autoridade vale e os seus parâmetros. Uma solicitação fora do âmbito recebe no_authority; a regra e as verificações leem os parâmetros como ctx.<key>.",
+      "rule": "O que a autoridade permite, em ODRL: <strong>restrições</strong> que devem valer, <strong>obrigações</strong> ainda por cumprir (até lá a decisão é <strong>condicional</strong>, p. ex. uma coaprovação) e <strong>proibições</strong>. Compare com valores ou variáveis (<code>ctx.threshold</code>, <code>req.market</code>).",
+      "justification": "A referência de política em que esta Authority Relation assenta. A validade é mostrada, não aplicada. As etiquetas de cláusula são texto livre; a regra e as verificações podem citá-las.",
+      "evidenceSlice": "As decisões passadas contra as quais o DNA-Coefficient (somente registro de decisões) é medido: as observações ADM para estes <strong>códigos de ação</strong> dentro da janela. Cada observação é lida do esquema ADM compartilhado (ou da substituição desta AR).",
+      "admSchema": "O esquema ADM compartilhado é o padrão para toda relação de autoridade. Um administrador pode substituí-lo para esta AR. A substituição é verificada quanto à conformidade ao salvar."
+    },
+    "fields": {
+      "name": {
+        "placeholder": "EMEA-North discount approval"
+      },
+      "slug": {
+        "placeholder": "ar-disc-emea-north"
+      },
+      "actorRole": {
+        "placeholder": "Regional Sales Manager – East"
+      },
+      "actorIdentity": {
+        "placeholder": "rsm-east@example.com"
+      },
+      "objectType": {
+        "placeholder": "data_product | data_contract"
+      },
+      "objectId": {
+        "placeholder": "dp-1234"
+      },
+      "dnaMaxThreshold": {
+        "placeholder": "0.3"
+      },
+      "ownerTeam": "Equipe responsável",
+      "project": "Projeto",
+      "noTeam": "Nenhuma equipe",
+      "noProject": "Nenhum projeto",
+      "dnaMaxAge": {
+        "placeholder": "Configuração do aplicativo"
+      }
+    },
+    "affirmations": {
+      "selectRoleLabel": "Selecione um papel…",
+      "principalPlaceholder": "principal (e-mail ou grupo)",
+      "principalTypeUser": "usuário",
+      "principalTypeGroup": "grupo",
+      "approverLabel": "aprovador",
+      "reviewerLabel": "revisor",
+      "validation": {
+        "roleRequired": "Participante {{index}}: escolha uma função de negócio",
+        "roleRequiredDescription": "Todo participante com um principal deve estar vinculado a uma Função de Negócio (em Configurações).",
+        "principalRequired": "Participante {{index}}: informe um principal",
+        "principalRequiredDescription": "Todo participante com uma função deve ter um e-mail ou identificador de grupo."
+      }
+    },
+    "prerequisites": {
+      "selectPrerequisiteLabel": "Selecione uma AR pré-requisito…",
+      "requiredLabel": "obrigatório",
+      "notePlaceholder": "Nota opcional"
+    },
+    "resourceRefs": {
+      "fieldPathPlaceholder": "actor_identity | object_id | domain_context.market",
+      "literalPlaceholder": "Valor literal (p. ex. rsm-east@example.com)",
+      "entityTypePlaceholder": "Escolha um tipo…",
+      "entityIdPlaceholder": "Escolha uma entidade…",
+      "entityIdDisabledPlaceholder": "Escolha um tipo primeiro…",
+      "refType": {
+        "literal": "Literal",
+        "ontosEntity": "Entidade Ontos",
+        "mcpTool": "Ferramenta MCP"
+      },
+      "entityType": {
+        "businessConcept": "Conceito de negócio",
+        "dataProduct": "Produto de dados",
+        "dataDomain": "Domínio de dados"
+      }
+    },
+    "mcpResolverAuth": {
+      "obo": "Usuário / agente chamador (OBO) — padrão",
+      "appServicePrincipal": "Service principal do app Ontos"
+    },
+    "buttons": {
+      "addParticipant": "Adicionar participante",
+      "addPrerequisite": "Adicionar pré-requisito",
+      "addResourceRef": "Adicionar referência de recurso",
+      "cancel": "Cancelar",
+      "create": "Criar",
+      "save": "Salvar"
+    },
+    "actions": {
+      "approve": "Aprovar",
+      "escalate": "Escalar",
+      "override": "Substituir",
+      "delegate": "Delegar",
+      "veto": "Vetar"
+    },
+    "validation": {
+      "nameRequired": "O nome é obrigatório"
+    },
+    "immutableNotice": "Versões ativas e anteriores são imutáveis. Crie uma nova versão para alterar a definição.",
+    "admSchema": {
+      "placeholder": "Vazio usa o esquema compartilhado",
+      "shared": "Esquema compartilhado: {{schema}}",
+      "sharedNotConfigured": "Nenhum esquema compartilhado está configurado.",
+      "adminOnly": "Somente administradores podem alterar a substituição. O esquema efetivo é exibido.",
+      "invalidFormat": "Use catalog.schema, por exemplo demo.arf_adm.",
+      "nonconformant": "A substituição não está em conformidade com o subconjunto ADM. Corrija-a ou limpe-a."
+    },
+    "evidenceSlice": {
+      "actionCodes": "Códigos de ação",
+      "actionCodesHint": "Códigos de ação ADM em minúsculas, por exemplo approve. Pressione Enter ou vírgula para adicionar. Até {{max}}.",
+      "actionCodePlaceholder": "Adicionar um código de ação",
+      "objectRefs": "Referências de objeto (opcional)",
+      "objectRefsHint": "Restrinja a valores object_ref exatos. Deixe vazio para ler todos os objetos dessas ações. Até {{max}}.",
+      "objectRefPlaceholder": "Adicionar uma referência de objeto",
+      "domainScope": "Aplicar o escopo do contexto de domínio às linhas observadas",
+      "windowDays": "Janela (dias)",
+      "sampleSize": "Tamanho da amostra",
+      "removeChip": "Remover {{value}}",
+      "invalidToast": "Verifique o subconjunto de evidências.",
+      "errors": {
+        "actionCodesRequired": "Adicione pelo menos um código de ação.",
+        "actionCodesTooMany": "Use no máximo 20 códigos de ação.",
+        "actionCodeInvalid": "Códigos de ação são em minúsculas, começam com uma letra e usam letras, dígitos, _ ou -.",
+        "objectRefsTooMany": "Use no máximo 200 referências de objeto.",
+        "windowDaysRange": "Informe um número inteiro de dias de {{min}} a {{max}}.",
+        "sampleSizeRange": "Informe um número inteiro de {{min}} a {{max}}."
+      }
+    },
+    "basisEnforcement": {
+      "appSetting": "Usar a configuração do aplicativo"
+    }
+  },
+  "criteria": {
+    "description": "Predicados derivados e agregados que a regra não expressa. O gate só aprova se todas as verificações passarem; uma verificação que falha em uma decisão passada conta como divergência no DNA-Coefficient (somente registro de decisões), ponderada e com sinal conforme sua direção. As regras leem a solicitação como obj.<field> / req.<key> e os parâmetros como ctx.<param>.",
+    "mode": {
+      "raw": "ASSERT bruto"
+    },
+    "fields": {
+      "criterionNamePlaceholder": "Nome do critério",
+      "failureMessagePlaceholder": "Mensagem de negação exibida quando este critério falha",
+      "rawRulePlaceholder": "req.value <= ctx.threshold OR obj.escalated = True"
+    },
+    "validation": {
+      "validateButton": "Validar",
+      "ruleValid": "A regra é válida",
+      "ruleInvalid": "Inválida"
+    },
+    "divergence": {
+      "direction": "Direção",
+      "weight": "Peso",
+      "dimension": "Dimensão",
+      "dimensionPlaceholder": "people",
+      "enabled": "Habilitado"
+    },
+    "buttons": {
+      "addCriterion": "Adicionar critério",
+      "addCheck": "Adicionar verificação"
+    },
+    "variables": "Variáveis:",
+    "addMenu": {
+      "newCheck": "Nova verificação",
+      "fromTemplate": "Do modelo ARF",
+      "copyFromCompliance": "Copiar do Compliance",
+      "noComplianceChecks": "Nenhuma verificação do Compliance disponível"
+    },
+    "provenance": {
+      "copiedFromCompliance": "Copiado de {{label}}",
+      "fromTemplate": "Do modelo ARF: {{name}}",
+      "migratedFromCompliance": "Migrado da verificação do Compliance {{label}}"
+    },
+    "errors": {
+      "weightInvalid": "O peso deve ser um número igual ou maior que 0."
+    }
+  },
+  "mcp": {
+    "extraSchemas": {
+      "label": "Schemas extras",
+      "hint": "catalog.schema, separados por vírgula, para buscar serviços MCP. system.ai é sempre incluído.",
+      "placeholder": "main.app_ontos"
+    },
+    "services": {
+      "selectLabel": "Escolha um servidor MCP…"
+    },
+    "tools": {
+      "selectLabel": "Escolha uma ferramenta…",
+      "loadingLabel": "Carregando ferramentas…"
+    },
+    "params": {
+      "label": "Parâmetros (JSON)",
+      "hint": "Os valores string são templates Jinja sobre a solicitação mais <code>ar.*</code>, p. ex. <code>{{exampleActor}}</code>, <code>{{exampleMarket}}</code>.",
+      "errorInvalid": "JSON inválido.",
+      "errorNotObject": "Os parâmetros devem ser um objeto JSON."
+    },
+    "resultPointer": {
+      "label": "Ponteiro de resultado",
+      "hint": "JSONPath na resposta da ferramenta; <code>$</code> é a resposta inteira.",
+      "placeholder": "$  ou  $.user.email  ou  $.items[0].name"
+    },
+    "buttons": {
+      "refresh": "Atualizar"
+    }
+  },
+  "schedule": {
+    "frequency": {
+      "label": "Frequência de recálculo",
+      "off": "Desligado (somente manual)",
+      "hourly": "A cada hora",
+      "daily": "Diariamente",
+      "weekly": "Semanalmente",
+      "monthly": "Mensalmente (dia 1)",
+      "custom": "Personalizado"
+    },
+    "time": {
+      "label": "Horário"
+    },
+    "minuteOfHour": {
+      "label": "Minuto da hora"
+    },
+    "dayOfWeek": {
+      "label": "Dia da semana",
+      "sunday": "Domingo",
+      "monday": "Segunda-feira",
+      "tuesday": "Terça-feira",
+      "wednesday": "Quarta-feira",
+      "thursday": "Quinta-feira",
+      "friday": "Sexta-feira",
+      "saturday": "Sábado"
+    },
+    "descriptions": {
+      "off": "Sem recálculo automático. O DNA-Coefficient (somente registro de decisões) só é atualizado quando você clica em Calcular ou edita a AR.",
+      "custom": "Agendamento personalizado: <code>{{cron}}</code>",
+      "scheduled": "O job de recálculo agendado o executa nesta cadência (armazenado como <code>{{cron}}</code>)."
+    },
+    "errors": {
+      "invalid": "O agendamento de recálculo não é uma expressão Quartz que o agendador executa. Use seis ou sete campos, com os segundos em 0.",
+      "tooShort": "O agendamento de recálculo é executado com frequência excessiva. Use um intervalo de pelo menos cinco minutos.",
+      "noUpcoming": "O agendamento de recálculo não tem execução futura. Verifique os dias e meses que ele indica."
+    }
+  },
+  "infoHint": {
+    "ariaLabel": "Mais informações"
+  },
+  "review": {
+    "errors": {
+      "noReviewerIdentity": "Nenhuma identidade de revisor disponível.",
+      "noReviewFound": "Nenhuma revisão encontrada para você nesta relação de autoridade."
+    },
+    "toasts": {
+      "submitFailed": "Falha ao enviar a revisão",
+      "submitSuccess": "Revisão enviada"
+    },
+    "statuses": {
+      "completed": "concluída"
+    },
+    "details": {
+      "title": "Detalhes da Relação de Autoridade",
+      "actorIdentity": "Identidade do ator",
+      "action": "Ação",
+      "domainContext": "Contexto de domínio",
+      "decisionCriteria": "Critérios de decisão",
+      "criterion": "Critério",
+      "empty": "—",
+      "justificationChain": "Cadeia de justificativa",
+      "rule": "Regra",
+      "evidenceSlice": "Subconjunto de evidências",
+      "admSchema": "Esquema ADM"
+    },
+    "questionnaire": {
+      "confirmation": "Confirmação",
+      "elicitation": "Elicitação estruturada",
+      "placeholder": "Sua resposta…"
+    },
+    "outcome": {
+      "label": "Resultado",
+      "approve": "Aprovar: a Authority Relation corresponde à prática",
+      "needsClarification": "Precisa de esclarecimento: a Authority Relation não corresponde à prática"
+    },
+    "actions": {
+      "submitReview": "Enviar revisão"
+    }
+  },
+  "request": {
+    "types": {
+      "review": {
+        "title": "Solicitar revisão",
+        "description": "Inicia a revisão N-funcional: cada revisor atribuído recebe uma Revisão de Ativo para confirmar que a relação reflete a realidade, e o fluxo de trabalho de revisão é disparado."
+      },
+      "statusChange": {
+        "title": "Alterar status",
+        "description": "Avance esta relação de autoridade pelo seu ciclo de vida. A ativação exige que o DNA-Coefficient (somente registro de decisões) seja medido dentro do teto e que todas as confirmações exigidas estejam concluídas."
+      }
+    },
+    "dialog": {
+      "title": "Solicitar ação",
+      "description": "Selecione o tipo de solicitação que deseja enviar para esta relação de autoridade."
+    },
+    "relationInfo": {
+      "label": "Relação de Autoridade",
+      "status": "Status"
+    },
+    "form": {
+      "requestType": "Tipo de solicitação *",
+      "message": "Mensagem (opcional)",
+      "messagePlaceholder": "Adicione observações para os revisores…",
+      "targetStatus": "Status de destino *",
+      "statusPlaceholder": "Escolha o status de destino…"
+    },
+    "errors": {
+      "selectStatus": "Selecione um status de destino.",
+      "submitFailed": "Falha ao enviar a solicitação"
+    },
+    "toasts": {
+      "reviewRequested": "Revisão solicitada",
+      "reviewersNotified": "{{count}} revisor(es) notificado(s).",
+      "statusChanged": "Status alterado",
+      "statusSetTo": "Status definido como \"{{status}}\"."
+    },
+    "actions": {
+      "submitting": "Enviando…",
+      "changeStatus": "Alterar status",
+      "sendRequest": "Enviar solicitação"
+    }
+  },
+  "domainContext": {
+    "scope": {
+      "label": "Âmbito",
+      "hint": "Onde esta autoridade vale. O contexto da solicitação deve conter cada chave com um valor correspondente; caso contrário, a resolução retorna no_authority (também se a chave faltar). As chaves são guardadas como operandos ODRL (market → arf:market; spatial, purpose… mantêm o nome ODRL).",
+      "keyPlaceholder": "chave (ex. market)",
+      "valuesPlaceholder": "DE, AT, CH",
+      "add": "Adicionar chave",
+      "unscoped": "sem âmbito (vale em qualquer contexto)",
+      "match": {
+        "in": "é um de",
+        "notIn": "não é nenhum de",
+        "lt": "<",
+        "lteq": "≤",
+        "gt": ">",
+        "gteq": "≥"
+      }
+    },
+    "params": {
+      "label": "Parâmetros",
+      "hint": "Valores que a regra e as verificações leem como ctx.<key>, p. ex. um limite ou os mercados autorizados. Altere-os aqui em vez de editar cada regra.",
+      "keyPlaceholder": "nome (ex. threshold)",
+      "valuePlaceholder": "valor",
+      "listPlaceholder": "a, b, c",
+      "add": "Adicionar parâmetro",
+      "type": {
+        "string": "texto",
+        "number": "número",
+        "boolean": "sim/não",
+        "list": "lista",
+        "json": "JSON"
+      }
+    },
+    "remove": "Remover",
+    "validation": {
+      "title": "O contexto de domínio está incompleto",
+      "invalidKey": "'{{key}}' não é uma chave válida: use letras, dígitos e _.",
+      "missingValue": "A chave '{{key}}' precisa de um valor.",
+      "notANumber": "O parâmetro '{{key}}' deve ser um número.",
+      "badJson": "O parâmetro '{{key}}' não é JSON válido."
+    }
+  },
+  "rule": {
+    "kind": {
+      "constraint": "Restrição",
+      "duty": "Obrigação",
+      "prohibition": "Proibição"
+    },
+    "kindHint": {
+      "constraint": "deve valer, senão negado",
+      "duty": "não cumprida → condicional",
+      "prohibition": "se valer → negado"
+    },
+    "buttons": {
+      "remove": "Remover",
+      "removeAlternative": "Remover condição",
+      "addCondition": "Adicionar condição",
+      "add": {
+        "constraint": "Restrição",
+        "duty": "Obrigação",
+        "prohibition": "Proibição"
+      }
+    },
+    "operand": {
+      "value": "Valor (payAmount)",
+      "actor_identity": "Signatário (arf:actor)",
+      "action": "Ação",
+      "object_id": "Id do objeto",
+      "cosign_present": "Coassinatura presente",
+      "escalated": "Escalado",
+      "custom": "Chave de contexto…"
+    },
+    "customKeyPlaceholder": "chave",
+    "operator": {
+      "eq": "igual a",
+      "neq": "diferente de",
+      "lt": "menor que",
+      "lteq": "no máximo",
+      "gt": "maior que",
+      "gteq": "no mínimo",
+      "isAnyOf": "é um de",
+      "isNoneOf": "não é nenhum de"
+    },
+    "operatorSymbol": {
+      "eq": "=",
+      "neq": "≠",
+      "lt": "<",
+      "lteq": "≤",
+      "gt": ">",
+      "gteq": "≥",
+      "isAnyOf": "∈",
+      "isNoneOf": "∉"
+    },
+    "rightValue": "valor…",
+    "valuePlaceholder": "valor",
+    "valueListPlaceholder": "a, b, c",
+    "join": {
+      "or": "qualquer (ou)",
+      "and": "todas (e)",
+      "orWord": "ou",
+      "andWord": "e"
+    },
+    "namePlaceholder": "Nome (opcional)",
+    "messagePlaceholder": {
+      "constraint": "Mensagem de negação se falhar",
+      "duty": "Mensagem enquanto a obrigação estiver pendente",
+      "prohibition": "Mensagem de negação se proibido"
+    },
+    "variablesHint": "Compare com uma variável em vez de um valor fixo: ctx.<param> lê os parâmetros da AR, req.<key> a solicitação e o seu contexto. A lógica derivada ou agregada pertence às Compliance Checks abaixo.",
+    "rawJsonHint": "Esta condição usa lógica aninhada que o editor não consegue mostrar; edite-a como JSON ODRL.",
+    "validation": {
+      "title": "A regra está incompleta",
+      "badJson": "O JSON ODRL de uma condição não é JSON válido.",
+      "valid": "A regra é válida"
+    },
+    "none": "Sem regra: apenas as verificações regem esta autoridade.",
+    "fulfilledWhen": "cumprida quando",
+    "prohibitedWhen": "proibido quando"
+  },
+  "nav": {
+    "relations": "Relações de autoridade",
+    "policies": "Referências de política"
+  },
+  "policy": {
+    "list": {
+      "title": "Referências de política",
+      "description": "Os documentos de origem que as suas Authority Relations citam como justificação. Uma referência são apenas metadados: a Ontos guarda o nome, o ID externo, a versão e a validade, e liga ao documento. Aqui nada é aplicado; os aprovadores verificam o próprio documento.",
+      "buttonNew": "Nova referência",
+      "confirmDelete": "Eliminar {{key}} v{{version}}?",
+      "columnCitedBy": "Citada por"
+    },
+    "fields": {
+      "key": "ID externo",
+      "version": "Versão",
+      "title": "Nome",
+      "summary": "Descrição",
+      "owner": "Equipa responsável",
+      "url": "Ligação ao documento",
+      "validity": "Validade",
+      "validFrom": "Válida a partir de",
+      "validTo": "Válida até",
+      "derivedFrom": "Derivada de",
+      "changeSummary": "Resumo das alterações"
+    },
+    "validity": {
+      "openEnded": "sem termo",
+      "expired": "Expirada"
+    },
+    "editor": {
+      "titleNew": "Nova referência de política",
+      "titleEdit": "Editar {{key}} v{{version}}",
+      "keyHint": "Identificador partilhado por todas as versões do documento, p. ex. POL-DOA.",
+      "urlHint": "Opcional. Ligação ao documento de origem (http ou https). A Ontos não o abre.",
+      "validityHint": "A validade indicada pelo documento. Apenas informativa: nada é aplicado. As verificações podem lê-la como policy_ref.valid_to.",
+      "validation": {
+        "required": "O ID externo e o nome são obrigatórios",
+        "title": "A referência não é válida",
+        "clauseRef": "Cada sugestão de cláusula precisa de uma referência (p. ex. §7.1).",
+        "clauseDuplicate": "Duas sugestões de cláusula partilham uma referência."
+      }
+    },
+    "clauses": {
+      "title": "Sugestões de cláusulas",
+      "hint": "Opcional. As Authority Relations e as verificações citam cláusulas em texto livre; estas entradas são apenas sugestões no seletor.",
+      "titlePlaceholder": "Título da cláusula",
+      "textPlaceholder": "Texto da cláusula",
+      "add": "Adicionar sugestão",
+      "remove": "Remover sugestão",
+      "none": "Sem sugestões de cláusulas.",
+      "ref": "Ref.",
+      "clause": "Cláusula"
+    },
+    "details": {
+      "defaultTitle": "Referência de política",
+      "notFound": "Referência de política não encontrada.",
+      "backButton": "Voltar às referências",
+      "buttonNewVersion": "Nova versão",
+      "versionCreated": "Versão {{version}} criada",
+      "expiredNote": "A validade indicada por esta referência já passou. Por si só, a referência não bloqueia nada; uma verificação que leia policy_ref.expired pode bloquear.",
+      "cardReference": "Referência",
+      "cardDependents": "Citada por ({{count}})",
+      "noDependents": "Nenhuma Authority Relation cita esta referência."
+    },
+    "newVersion": {
+      "title": "Nova versão da referência",
+      "description": "Cria um novo registo para a nova versão do documento de origem, ligado a este. A validade define-se na nova versão."
+    },
+    "citation": {
+      "legacy": "Justificação livre (nenhuma referência de política citada)",
+      "none": "Nenhuma referência de política citada.",
+      "derivedFrom": "derivada da versão anterior",
+      "link": "Abrir documento",
+      "noClauses": "Nenhuma etiqueta de cláusula citada.",
+      "clause": "Cláusula",
+      "clausePlaceholder": "§7.1",
+      "clauseTitle": "Etiqueta de cláusula (texto livre). As sugestões vêm da referência.",
+      "clauses": "Etiquetas de cláusula",
+      "clausesPlaceholder": "§7.1, §7.2",
+      "clausesHint": "Texto livre, separado por vírgulas. As sugestões vêm das cláusulas da referência.",
+      "nonePicker": "Nenhuma referência de política",
+      "expiredHint": "A validade desta referência já passou. Por si só, não bloqueia nada; para a aplicar, adicione o modelo de verificação de justificação.",
+      "enforces": "Aplica esta cláusula da política"
+    },
+    "errors": {
+      "inUse": "A referência é citada por {{names}}. Remova primeiro essas citações.",
+      "conflict": "Esta referência de política conflita com uma existente ({{field}}).",
+      "invalid": "A referência de política tem um valor inválido ({{field}}).",
+      "notFound": "Referência de política não encontrada."
+    }
+  },
+  "errors": {
+    "generic": "Algo deu errado. Tente novamente.",
+    "immutable": "Apenas rascunhos podem ser alterados. Crie uma nova versão para alterar esta definição.",
+    "hasHistory": "Esta versão tem decisões ou execuções de DNA e não pode ser excluída. Retire-a em vez disso.",
+    "duplicateVersion": "A versão {{version}} já existe nesta família. Escolha outra versão.",
+    "invalidVersion": "A versão deve estar no formato X.Y.Z, por exemplo 2.0.0.",
+    "selfAffirmation": "Você criou ou editou por último esta definição, por isso não pode confirmá-la.",
+    "policyAuthorSoD": "Você criou a Authority Policy que esta relação cita, por isso não pode confirmá-la. Um administrador do workspace ou um administrador do Ontos pode dispensar isso no registro.",
+    "duplicateAffirmer": "Você já confirmou esta definição como outro participante. Outra pessoa deve confirmar esta.",
+    "permissionDenied": "Você não tem permissão para esta ação.",
+    "dnaMaxRange": "Insira um valor entre 0 e 1.",
+    "statusConflict": {
+      "no_enabled_checks": "Adicione uma regra ou pelo menos um critério habilitado antes de mudar o status.",
+      "not_measured": "Meça o DNA-Coefficient (somente registro de decisões) antes de mudar o status.",
+      "dna_stale": "O DNA-Coefficient (somente registro de decisões) foi medido em um rascunho anterior. Recalcule-o primeiro.",
+      "ceiling_exceeded": "O DNA-Coefficient (somente registro de decisões) está acima do teto. Aumente o teto ou reduza a divergência.",
+      "affirmations_missing": "Todos os participantes obrigatórios devem confirmar antes da mudança de status.",
+      "affirmations_stale": "As confirmações foram dadas em um rascunho anterior. Confirme novamente a definição atual.",
+      "transition_not_allowed": "Esta mudança de status não é permitida a partir do status atual.",
+      "functions_missing": "A ativação exige uma confirmação de cada função. Faltando: {{functions}}.",
+      "policy_changed": "Uma referência de política citada foi alterada após a medição. Meça esta definição novamente."
+    },
+    "dnaMaxAgeRange": "Informe um número inteiro de dias entre 1 e 3650."
+  },
+  "adm": {
+    "errors": {
+      "notConfigured": "Nenhum esquema ADM está configurado. Defina-o em Configurações > Níveis de maturidade.",
+      "nonconformant": "O esquema ADM não corresponde ao subconjunto ADM que esta versão lê. Corrija as tabelas e colunas listadas abaixo.",
+      "queryFailed": "Não foi possível consultar o esquema ADM.",
+      "queryTimeout": "A consulta de evidências ADM excedeu o tempo limite. Tente uma janela ou amostra menor.",
+      "noWarehouse": "Nenhum SQL warehouse está disponível para ler as evidências ADM.",
+      "schemaInvalid": "O esquema ADM deve ser catalog.schema.",
+      "evidenceSliceEmpty": "O subconjunto de evidências precisa de pelo menos um código de ação.",
+      "evidenceSliceInvalid": "O subconjunto de evidências não é válido. Verifique os códigos de ação, as referências de objeto, a janela e o tamanho da amostra.",
+      "notFound": "O esquema não foi encontrado ou não contém nenhuma das tabelas ADM. Verifique o nome e se o app pode lê-lo.",
+      "warehouseUnavailable": "O SQL warehouse não está disponível. Verifique se ele existe e está em execução e tente novamente."
+    },
+    "findings": {
+      "title": "Achados de conformidade ADM",
+      "missing_table": "Tabela ausente",
+      "missing_column": "Coluna ausente",
+      "type_mismatch": "Tipo incompatível",
+      "expected": "esperado {{value}}",
+      "actual": "encontrado {{value}}"
+    },
+    "settings": {
+      "title": "Esquema ADM",
+      "description": "O esquema compartilhado do qual cada relação de autoridade lê suas evidências de decisão. Uma relação de autoridade pode substituí-lo. O esquema deve estar em conformidade com o subconjunto ADM fixado.",
+      "schemaLabel": "Esquema (catalog.schema)",
+      "schemaPlaceholder": "catalog.schema",
+      "invalidFormat": "Use catalog.schema, por exemplo demo.arf_adm.",
+      "clearHint": "Deixe vazio e salve para limpar o esquema compartilhado.",
+      "readOnly": "Somente administradores podem alterar o esquema ADM.",
+      "refusedHint": "O esquema não foi salvo. Crie ou corrija as tabelas e colunas abaixo e salve novamente.",
+      "conformanceLabel": "Conformidade",
+      "notConfigured": "Nenhum esquema está configurado. relações de autoridade não têm evidências até que um seja definido.",
+      "notChecked": "Ainda não verificado.",
+      "conformant": "Em conformidade com {{version}}",
+      "nonconformant": "Não está em conformidade com {{version}}",
+      "unavailable": "Não foi possível verificar a conformidade",
+      "saved": "Esquema ADM salvo",
+      "copyDdl": "Copiar DDL",
+      "downloadDdl": "Baixar DDL",
+      "ddlCopied": "DDL copiado para a área de transferência",
+      "checkNow": "Verificar agora",
+      "checking": "Verificando...",
+      "checkedAt": "Verificado {{time}}",
+      "checkDone": "Verificação de conformidade concluída"
+    }
+  },
+  "dna": {
+    "empty": "Ainda não medido. Calcule o DNA-Coefficient (somente registro de decisões) para ver a posição e a magnitude.",
+    "loading": "Calculando o DNA-Coefficient (somente registro de decisões)",
+    "magnitudeOfCeiling": "Magnitude {{magnitude}} do teto {{ceiling}}",
+    "overCeiling": "Acima do teto",
+    "withinCeiling": "Dentro do teto",
+    "combinedPosition": "Posição combinada {{position}}",
+    "dimensionMagnitude": "magnitude {{value}}",
+    "definitionNote": "Completude da definição. Exibido apenas como informação; não condiciona a ativação.",
+    "legacyNote": "Medido antes das evidências ADM (execução legada). Só a magnitude por dimensão é conhecida; sem posição com sinal."
+  },
+  "appSettings": {
+    "title": "Configurações de Resolução de Autoridade",
+    "description": "Configurações globais do aplicativo para o framework de Resolução de Autoridade. Somente um administrador pode alterá-las.",
+    "saved": "Configurações de Resolução de Autoridade salvas.",
+    "adminOnly": "Somente um administrador pode alterar estas configurações.",
+    "basis": {
+      "label": "Aplicação da base de política",
+      "options": {
+        "off": "Desativado",
+        "conditional": "Condicional (recomendado)",
+        "strict": "Estrito"
+      },
+      "hint": {
+        "off": "A validade da referência de política é ignorada ao decidir.",
+        "conditional": "Uma aprovação com base em uma referência de política expirada, ainda não válida ou substituída torna-se condicional a uma exceção de base registrada. Uma AR que não cita nenhuma referência continua aprovada.",
+        "strict": "Uma referência de política expirada, ainda não válida ou substituída, ou a ausência de referência, recusa a decisão. Uma exceção registrada não suspende a recusa."
+      }
+    },
+    "threeFunctions": {
+      "label": "Exigir as três funções antes da ativação",
+      "hint": "Ativado: a ativação exige uma confirmação de cada função (negócio, técnica e governança), além de todos os aprovadores exigidos. Desativado: as aprovações bastam."
+    },
+    "dnaMaxAge": {
+      "label": "Idade máxima de uma medição do DNA-Coefficient (somente registro de decisões) (dias)",
+      "hint": "Uma aprovação com base em uma medição mais antiga que isto torna-se condicional a uma nova medição. Uma relação de autoridade pode definir seu próprio máximo. Alterar uma referência de política citada sempre exige uma nova medição.",
+      "invalid": "Informe um número inteiro de dias entre 1 e 3650."
+    }
+  },
+  "basisException": {
+    "title": "Base de política",
+    "holds": "A referência de política citada está válida agora.",
+    "problems": {
+      "uncited": "Nenhuma referência de política está citada. Cite uma ou registre uma exceção com um motivo.",
+      "expired": "A referência de política citada expirou.",
+      "not_yet_valid": "A referência de política citada ainda não está válida.",
+      "superseded": "Uma versão mais recente da referência de política citada está em vigor."
+    },
+    "recordedBy": "Exceção registrada por {{who}}",
+    "unknownUser": "um administrador",
+    "withdraw": "Retirar exceção",
+    "record": "Registrar exceção",
+    "reasonLabel": "Motivo (obrigatório)",
+    "reasonPlaceholder": "Por que esta base é aceita? O motivo é mantido na linha do tempo.",
+    "adminOnly": "Um administrador pode registrar uma exceção à base de política.",
+    "recorded": "Exceção à base registrada.",
+    "withdrawn": "Exceção à base retirada."
+  }
+}

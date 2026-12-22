@@ -33,6 +33,8 @@ class TestFeatures:
         """Test access level ordering."""
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.NONE] == 0
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_ONLY] == 1
+        # Use slots in at 1.5 so the other levels keep the values role matching sums
+        assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.USE] == 1.5
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FILTERED] == 2
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.READ_WRITE] == 3
         assert ACCESS_LEVEL_ORDER[FeatureAccessLevel.FULL] == 4
@@ -58,7 +60,7 @@ class TestFeatures:
         levels = get_all_access_levels()
         assert levels is not None
         assert isinstance(levels, list)
-        assert len(levels) == 6
+        assert len(levels) == 7
         assert FeatureAccessLevel.NONE in levels
         assert FeatureAccessLevel.ADMIN in levels
 

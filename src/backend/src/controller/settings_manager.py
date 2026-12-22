@@ -109,6 +109,7 @@ DEFAULT_ROLES = [
 # These should be validated against allowed_levels in ensure_default_roles_exist
 DEFAULT_ROLE_PERMISSIONS = {
     "Data Governance Officer": {
+        'authority-resolution': FeatureAccessLevel.ADMIN,
         'data-domains': FeatureAccessLevel.ADMIN,
         'data-products': FeatureAccessLevel.ADMIN,
         'data-contracts': FeatureAccessLevel.ADMIN,
@@ -132,6 +133,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Data Steward": {
+        'authority-resolution': FeatureAccessLevel.READ_WRITE,
         'data-domains': FeatureAccessLevel.READ_WRITE,
         'data-products': FeatureAccessLevel.READ_WRITE,
         'data-contracts': FeatureAccessLevel.READ_WRITE,
@@ -155,6 +157,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Data Consumer": {
+        'authority-resolution': FeatureAccessLevel.READ_ONLY,
         'data-domains': FeatureAccessLevel.READ_ONLY,
         'data-products': FeatureAccessLevel.READ_ONLY,
         'data-contracts': FeatureAccessLevel.READ_ONLY,
@@ -171,6 +174,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_ONLY,  # View product compliance (read-only)
     },
     "Data Producer": {
+        'authority-resolution': FeatureAccessLevel.READ_ONLY,
         'data-domains': FeatureAccessLevel.READ_ONLY,
         'data-products': FeatureAccessLevel.READ_WRITE,
         'data-contracts': FeatureAccessLevel.READ_WRITE,
@@ -186,6 +190,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Security Officer": {
+        'authority-resolution': FeatureAccessLevel.READ_ONLY,
         'security-features': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.READ_WRITE,
         'access-policies': FeatureAccessLevel.ADMIN,

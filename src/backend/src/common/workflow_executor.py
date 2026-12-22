@@ -27,6 +27,8 @@ from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
 from src.db_models.process_workflows import WorkflowStepDb, WorkflowExecutionDb
 from src.models.process_workflows import (
+    coerce_flag,
+    is_best_effort_step_type,
     ProcessWorkflow,
     WorkflowStep,
     WorkflowExecution,
@@ -273,6 +275,9 @@ class StepResult:
     # Set by a Conditional that evaluated cleanly: the step passed, and its
     # result picks on_pass (True) or on_fail (False). None: follow ``passed``.
     branch: Optional[bool] = None
+    # A failure the run went on past (a best-effort step with fail_flow_on_failure off).
+    # The step is recorded as failed, but the run succeeded: the UI shows it as non-fatal.
+    non_fatal: bool = False
 
     def takes_pass_branch(self) -> bool:
         return self.passed if self.branch is None else self.branch
@@ -282,14 +287,35 @@ class StepResult:
         entry: Dict[str, Any] = {'passed': self.passed, 'message': self.message, 'data': self.data}
         if self.branch is not None:
             entry['branch'] = 'true' if self.branch else 'false'
+        if self.non_fatal:
+            entry['non_fatal'] = True
         return entry
 
 
-def _next_step_id(workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: StepResult) -> Optional[str]:
+# Key of a step execution's result data that marks a non-fatal failure (see StepResult.non_fatal)
+NON_FATAL_DATA_KEY = 'non_fatal'
+
+
+def _recorded_data(result: StepResult, data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The result data stored with a step execution, with the non-fatal marker when set.
+
+    ``data`` is what the step records (the pause record's data for a blocking step).
+    """
+    if not result.non_fatal:
+        return data
+    return {**(data or {}), NON_FATAL_DATA_KEY: True}
+
+
+def _next_step_id(
+    workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: StepResult,
+    continue_on_failure: bool = False,
+) -> Optional[str]:
     """The step to run after ``step``: none after a Pass or Fail step, else its branch.
 
     A conditional's branches are its true and false results, so a condition that
-    couldn't be evaluated has no branch: the run ends there, failed.
+    couldn't be evaluated has no branch: the run ends there, failed. A non-fatal
+    failure (``continue_on_failure``) continues via ``on_pass``; a fatal failure
+    follows its ``on_fail`` as before.
     """
     if ends_process_run(getattr(workflow, 'workflow_type', None), step.step_type):
         return None
@@ -299,6 +325,8 @@ def _next_step_id(workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: Ste
         return None
     if is_conditional_step_type(step.step_type) and result.branch is None:
         return None
+    if continue_on_failure and not result.passed:
+        return step.on_pass
     return step.on_pass if result.takes_pass_branch() else step.on_fail
 
 
@@ -1554,6 +1582,11 @@ def _resolve_role_to_users(
     owner_approver = _OWNER_APPROVER_TOKENS.get(role_spec.lower().replace(' ', '').replace('_', ''))
     if owner_approver:
         return _owner_approvers(db, owner_approver, context, token=role_spec)
+
+    if role_spec == 'reviewers':
+        # Every named reviewer of an Authority Relation review (entity_data.reviewers)
+        reviewers = (context.entity or {}).get('reviewers') or []
+        return [(r['principal'], None) for r in reviewers if isinstance(r, dict) and r.get('principal')]
 
     if role_spec == 'reviewer':
         # Reviewer chosen by the requester (e.g. concept submit-for-review puts
@@ -4379,6 +4412,8 @@ class WorkflowExecutor:
             start_time = time.time()
             result = self._execute_step(step, context)
             duration_ms = (time.time() - start_time) * 1000
+            # Decided before the result is recorded: a failure the run goes on past is marked non_fatal
+            route_passed = self._route_after(step, result)
             
             # Record step execution
             step_status = StepExecutionStatus.SUCCEEDED if result.passed else StepExecutionStatus.FAILED
@@ -4390,7 +4425,9 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=_pause_result_data(result, context) if result.blocking else result.data,
+                result_data=_recorded_data(
+                    result, _pause_result_data(result, context) if result.blocking else result.data,
+                ),
                 error_message=result.error,
                 message=result.message,
                 duration_ms=duration_ms,
@@ -4419,11 +4456,13 @@ class WorkflowExecutor:
                 break
             
             # Determine next step
-            current_step_id = _next_step_id(workflow, step, result)
-            
+            current_step_id = _next_step_id(
+                workflow, step, result, continue_on_failure=route_passed,
+            )
+
             # If no next step, we're done
             if not current_step_id:
-                if result.passed:
+                if route_passed:
                     final_status = ExecutionStatus.SUCCEEDED
                 else:
                     final_status = ExecutionStatus.FAILED
@@ -5218,6 +5257,8 @@ class WorkflowExecutor:
             start_time = time.time()
             result = self._execute_step(step, context)
             duration_ms = (time.time() - start_time) * 1000
+            # Decided before the result is recorded: a failure the run goes on past is marked non_fatal
+            route_passed = self._route_after(step, result)
             
             # Record step execution
             step_status = StepExecutionStatus.SUCCEEDED if result.passed else StepExecutionStatus.FAILED
@@ -5229,7 +5270,9 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=_pause_result_data(result, context) if result.blocking else result.data,
+                result_data=_recorded_data(
+                    result, _pause_result_data(result, context) if result.blocking else result.data,
+                ),
                 error_message=result.error,
                 message=result.message,
                 duration_ms=duration_ms,
@@ -5258,11 +5301,13 @@ class WorkflowExecutor:
                 break
             
             # Determine next step
-            next_step_id = _next_step_id(workflow, step, result)
-            
+            next_step_id = _next_step_id(
+                workflow, step, result, continue_on_failure=route_passed,
+            )
+
             # If no next step, we're done
             if not next_step_id:
-                if result.passed:
+                if route_passed:
                     final_status = ExecutionStatus.SUCCEEDED
                 else:
                     final_status = ExecutionStatus.FAILED
@@ -5665,6 +5710,40 @@ class WorkflowExecutor:
             logger.error(f"Error updating entity status after workflow completion: {e}", exc_info=True)
             # Don't fail the workflow for status update issues
     
+    def _step_fail_flow(self, step: WorkflowStep) -> bool:
+        """Whether a failure of this step fails the whole flow.
+
+        ``fail_flow_on_failure: false`` is honoured only on best-effort steps
+        (notification, webhook): an approval, gate or script always fails the run
+        (#859 review B9). It is read as a boolean, so the string ``"false"`` counts (N7).
+        """
+        if not is_best_effort_step_type(step.step_type):
+            return True
+        config = step.config or {}
+        if isinstance(config, str):
+            try:
+                config = json.loads(config)
+            except Exception:
+                config = {}
+        return coerce_flag(config.get("fail_flow_on_failure", True), default=True)
+
+    def _route_after(self, step: WorkflowStep, result: StepResult) -> bool:
+        """Whether the run goes on past this step's result.
+
+        A failed best-effort step whose flag is off doesn't fail the run: the result
+        is marked ``non_fatal`` and the run continues via its ``on_pass``.
+        """
+        if result.passed:
+            return True
+        if is_conditional_step_type(step.step_type) or self._step_fail_flow(step):
+            return False
+        result.non_fatal = True
+        logger.warning(
+            f"Step '{step.step_id}' failed but is non-fatal "
+            f"(fail_flow_on_failure=false); continuing. Error: {result.error}"
+        )
+        return True
+
     # A reviewed product goes active through the lifecycle steps it still
     # needs (lifecycle_service.review_activation_steps), or back to its reject
     # stage; each step is a transition_status call.

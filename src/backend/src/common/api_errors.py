@@ -20,7 +20,7 @@ import uuid
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from databricks.sdk.errors import DatabricksError
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response
@@ -49,14 +49,82 @@ def new_error_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def log_failure(tag: str, exc: BaseException) -> str:
+    """Log an unexpected failure once, with an error id, and return that id.
+
+    The id is kept on the exception as ``error_id``. A later caller that answers
+    the same failure (a route, then the run row it failed) reuses the id and does
+    not log the failure again.
+    """
+    existing = getattr(exc, 'error_id', None)
+    if existing:
+        return existing
+    error_id = new_error_id()
+    logger.error(
+        "[%s] failed (error id %s): %s: %s", tag, error_id, type(exc).__name__, exc, exc_info=exc,
+    )
+    try:
+        exc.error_id = error_id
+    except AttributeError:
+        pass
+    return error_id
+
+
+def client_failure(tag: str, exc: BaseException, *, code: str, message: str) -> Dict[str, Any]:
+    """The coded client payload for an unexpected failure: ``{code, message, params}``.
+
+    ``message`` may contain ``{errorId}``, which is filled with the error id that
+    ``log_failure`` logged. The exception's text stays in the server log.
+    """
+    error_id = log_failure(tag, exc)
+    return {'code': code, 'message': message.format(errorId=error_id), 'params': {'errorId': error_id}}
+
+
 class CodedValueError(ValueError):
-    """A ``ValueError`` with a code and parameters for the UI."""
+    """A ``ValueError`` with a code and parameters for the UI.
+
+    ``http_status`` (optional) is the status a route answers the refusal with.
+    """
 
     code: str = ''
+    http_status: Optional[int] = None
 
     def __init__(self, message: str, **params: Any):
         super().__init__(message)
+        self.message: str = message
         self.params: Dict[str, Any] = params
+
+
+REQUEST_FAILED_CODE = 'request_failed'
+REQUEST_FAILED_MESSAGE = 'The request failed (error id {errorId}). See the server log.'
+
+
+def coded_http_error(
+    tag: str,
+    exc: BaseException,
+    *,
+    coded_status: int = 400,
+    unexpected_status: int = 500,
+    failure_code: str = REQUEST_FAILED_CODE,
+    message: str = REQUEST_FAILED_MESSAGE,
+) -> HTTPException:
+    """The HTTP answer for an exception raised while handling a request.
+
+    A ``CodedValueError`` keeps its code and message: the refusal is logged (at info),
+    answered with ``coded_status`` (or its own ``http_status``, e.g. 403 for a
+    permission refusal, 409 for a conflict), and its detail is built from the
+    exception's attributes. Any other exception is logged once with an error id and
+    answered generically with ``failure_code`` and ``message`` (``{errorId}`` is filled
+    in). Raise the result outside the ``except`` block where it is built.
+    """
+    if isinstance(exc, CodedValueError):
+        logger.info("[%s] refused: %s", tag, exc.code)
+        # The detail is the coded message; the handler matches it to the exception and sends the code.
+        error = HTTPException(status_code=exc.http_status or coded_status, detail=exc.message)
+        error.__cause__ = exc
+        return error
+    payload = client_failure(tag, exc, code=failure_code, message=message)
+    return HTTPException(status_code=unexpected_status, detail=payload)
 
 
 class InvalidStatusTransitionError(CodedValueError):
@@ -155,6 +223,25 @@ def _internal_error_response(request: Request, exc: StarletteHTTPException, caus
         },
         headers=getattr(exc, 'headers', None),
     )
+
+
+PERMISSION_CHECK_FAILED_CODE = 'permission_check_failed'
+
+
+def permission_check_failure(feature_id: str, exc: BaseException) -> StarletteHTTPException:
+    """The 500 for a permission check that raised (not a denial).
+
+    The exception's type and text go to the server log with an error id, which
+    the client gets with the code; the check's feature id is in the parameters.
+    Raise the result outside the ``except`` block, so the text is not chained.
+    """
+    payload = client_failure(
+        f"permission check for '{feature_id}'", exc,
+        code=PERMISSION_CHECK_FAILED_CODE,
+        message='Could not check your permissions (error id {errorId}). See the server log.',
+    )
+    payload['params']['feature'] = feature_id
+    return StarletteHTTPException(status_code=500, detail=payload)
 
 
 def _missing_user_scope(exc: BaseException) -> Optional[Tuple[BaseException, List[str]]]:

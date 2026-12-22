@@ -119,14 +119,8 @@ class EntityRelationshipsManager:
         for r in rels.outgoing:
             if r.property_iri == rel_iri:
                 target_iri = self._normalize_entity_type(target_type)
-                if r.target_type_iri == target_iri:
-                    return r.label
-                # Check if target is a subclass of the declared range
-                target_ancestors = set()
-                from rdflib import URIRef, RDFS
-                for ancestor in self._osm._graph.objects(URIRef(target_iri), RDFS.subClassOf):
-                    target_ancestors.add(str(ancestor))
-                if r.target_type_iri in target_ancestors:
+                # The declared range or any of its subclasses is a valid target
+                if self._osm.is_valid_target(r.target_type_iri, target_iri):
                     return r.label
 
         raise ValueError(

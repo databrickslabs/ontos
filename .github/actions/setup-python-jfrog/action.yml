@@ -16,6 +16,11 @@ inputs:
     required: false
     default: pip
 
+outputs:
+  python-version:
+    description: "The exact Python version that actions/setup-python resolved (e.g., '3.11.18')"
+    value: ${{ steps.setup-python.outputs.python-version }}
+
 runs:
   using: composite
   steps:
@@ -34,6 +39,7 @@ runs:
         echo "Python bootstrap configured to use JFrog registry"
 
     - name: Set up Python
+      id: setup-python
       uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
       with:
         python-version: ${{ inputs.python-version }}

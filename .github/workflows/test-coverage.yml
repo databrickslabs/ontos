@@ -24,6 +24,10 @@ jobs:
   # branch. They only change the balance and the shard count, never which tests
   # run. "Backend Tests" below combines the shards' coverage and keeps the name of
   # the required check.
+  #
+  # The jobs that run `hatch -e dev` set it up with .github/actions/setup-hatch-env:
+  # it restores the dev env from the Actions cache (saved only by pushes to
+  # development/main) and then installs the pinned requirements into it.
   backend-tests-plan:
     name: Plan Backend Test Shards
     runs-on:
@@ -99,16 +103,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-python-jfrog
-        with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        working-directory: ./src
-        run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+      # Python, hatch and the dev env (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - name: Run tests with coverage
         working-directory: ./src
@@ -373,16 +369,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-python-jfrog
-        with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        working-directory: ./src
-        run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+      # Python, hatch and the dev env (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - name: Check Postgres is reachable
         # The PG tests skip (not fail) when the database is unreachable, so prove
@@ -615,20 +603,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-python-jfrog
-        with:
-          python-version: '3.11'
+      # Python, hatch and the dev env (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - uses: ./.github/actions/setup-node-jfrog
         with:
           node-version: '24'
-
-      - name: Install backend dependencies
-        working-directory: ./src
-        run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
 
       - name: Install frontend dependencies
         working-directory: ./src/frontend
@@ -880,16 +860,8 @@ jobs:
           # Fetch enough history to diff against the PR base.
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-python-jfrog
-        with:
-          python-version: '3.11'
-
-      - name: Install backend deps (for alembic)
-        working-directory: ./src
-        run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+      # Python, hatch and the dev env, for alembic (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - name: Fetch PR base ref
         if: github.event_name == 'pull_request'

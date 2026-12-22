@@ -3793,6 +3793,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     self._create_custom_properties(
                         db, contract_id, data_dict['customProperties'],
                         previous=previous)
+                # The page may not have been shown the compliance values an import couldn't
+                # write (no values access): an edit doesn't drop the stored entry
+                contract_compliance_exchange.keep_unmatched(
+                    db, contract_id, previous, data_dict['customProperties'])
             
             # The tag changes of the before_update gates' tag steps, on top of the
             # update's tags (as the gates saw them) and in its commit; a failed
@@ -8903,8 +8907,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             ))
         return results
     
-    def _build_contract_api_model(self, db, db_contract) -> 'DataContractRead':
+    def _build_contract_api_model(
+        self, db, db_contract, *, show_compliance_unmatched: bool = False,
+    ) -> 'DataContractRead':
         """Build DataContractRead API model from normalized database models.
+
+        ``show_compliance_unmatched``: include the custom property of the compliance values
+        an import couldn't write; only for a caller who may read compliance values.
         
         Args:
             db: Database session
@@ -9061,6 +9070,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         custom_properties = {}
         if getattr(db_contract, 'custom_properties', None):
             for cp in db_contract.custom_properties:
+                if (cp.property == contract_compliance_exchange.UNMATCHED_VALUES_PROPERTY
+                        and not show_compliance_unmatched):
+                    continue
                 # Text without its JSON quoting; other values as JSON text
                 custom_properties[cp.property] = page_text(cp.value)
         

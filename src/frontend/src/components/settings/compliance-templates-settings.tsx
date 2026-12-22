@@ -63,7 +63,7 @@ interface ComplianceTemplate {
 }
 
 // Slice 1: Data Products is the only bound entity type exercised end-to-end.
-const ENTITY_TYPE_OPTIONS = [{ value: 'data_product' }];
+const ENTITY_TYPE_OPTIONS = [{ value: 'data_product' }, { value: 'data_contract' }];
 
 interface DraftField {
   id?: string; // present when editing an existing field

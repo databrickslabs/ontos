@@ -1779,7 +1779,8 @@
       "actions": "操作"
     },
     "entityTypes": {
-      "data_product": "データプロダクト"
+      "data_product": "データプロダクト",
+      "data_contract": "データ契約"
     },
     "status": {
       "active": "有効",

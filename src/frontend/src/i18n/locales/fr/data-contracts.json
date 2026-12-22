@@ -270,7 +270,8 @@
       "cloneForEditing": "Cloner pour modifier",
       "createNewVersion": "Créer une nouvelle version",
       "editMetadata": "Modifier les métadonnées",
-      "exportOdcs": "Exporter ODCS"
+      "exportOdcs": "Exporter ODCS",
+      "compliance": "Conformité"
     },
     "banners": {
       "personalDraftTitle": "Brouillon personnel",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Échec de la certification",
       "publishScopeUpdateFailed": "Échec de la mise à jour de la portée de publication",
       "publishScopeFailed": "Impossible de définir la portée de publication",
+      "complianceIncomplete": "Publication impossible : les champs de conformité obligatoires sont manquants : {{missing}}.",
+      "complianceIncompleteReactivate": "Impossible de réactiver le contrat : les champs de conformité obligatoires sont manquants : {{missing}}.",
       "deleteFailed": "Échec de la suppression",
       "failedToDelete": "Échec de la suppression",
       "failedToUpdate": "Échec de la mise à jour",

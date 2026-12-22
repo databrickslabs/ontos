@@ -1781,7 +1781,8 @@
       "actions": "Acciones"
     },
     "entityTypes": {
-      "data_product": "Productos de datos"
+      "data_product": "Productos de datos",
+      "data_contract": "Contratos de datos"
     },
     "status": {
       "active": "Activa",

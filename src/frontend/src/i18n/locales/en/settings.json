@@ -1800,7 +1800,8 @@
       "actions": "Actions"
     },
     "entityTypes": {
-      "data_product": "Data Products"
+      "data_product": "Data Products",
+      "data_contract": "Data Contracts"
     },
     "status": {
       "active": "Active",

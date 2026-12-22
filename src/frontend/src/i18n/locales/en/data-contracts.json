@@ -270,7 +270,8 @@
       "cloneForEditing": "Clone for Editing",
       "createNewVersion": "Create New Version",
       "editMetadata": "Edit Metadata",
-      "exportOdcs": "Export ODCS"
+      "exportOdcs": "Export ODCS",
+      "compliance": "Compliance"
     },
     "banners": {
       "personalDraftTitle": "Personal Draft",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Failed to certify",
       "publishScopeUpdateFailed": "Publish scope update failed",
       "publishScopeFailed": "Failed to set publication scope",
+      "complianceIncomplete": "Cannot publish: required compliance fields are missing: {{missing}}.",
+      "complianceIncompleteReactivate": "Cannot reactivate the contract: required compliance fields are missing: {{missing}}.",
       "deleteFailed": "Delete failed",
       "failedToDelete": "Failed to delete",
       "failedToUpdate": "Failed to update",

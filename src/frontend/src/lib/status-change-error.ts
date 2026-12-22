@@ -103,11 +103,14 @@ export function statusChangeErrorText(
       defaultValue: error,
     });
   }
-  // Mandatory compliance fields missing: a publish, or re-activating a product that is
-  // still published (#731)
+  // Mandatory compliance fields missing: a publish, or re-activating a product or contract that is
+  // still published (#731, #2157)
   if (response.errorCode === 'compliance_incomplete') {
     const key = params?.action === 'reactivate' ? 'complianceIncompleteReactivate' : 'complianceIncomplete';
-    return t(`data-products:details.errors.${key}`, {
+    const scope = statusNamespace === 'data-contracts'
+      ? 'data-contracts:detailsView'
+      : 'data-products:details';
+    return t(`${scope}.errors.${key}`, {
       missing: String(params?.missing ?? ''),
       defaultValue: error,
     });

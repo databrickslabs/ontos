@@ -270,7 +270,8 @@
       "cloneForEditing": "Clona per Modifica",
       "createNewVersion": "Crea Nuova Versione",
       "editMetadata": "Modifica Metadati",
-      "exportOdcs": "Esporta ODCS"
+      "exportOdcs": "Esporta ODCS",
+      "compliance": "Conformità"
     },
     "banners": {
       "personalDraftTitle": "Bozza Personale",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Impossibile certificare",
       "publishScopeUpdateFailed": "Aggiornamento ambito di pubblicazione non riuscito",
       "publishScopeFailed": "Impossibile impostare l'ambito di pubblicazione",
+      "complianceIncomplete": "Impossibile pubblicare: mancano i campi di conformità obbligatori: {{missing}}.",
+      "complianceIncompleteReactivate": "Impossibile riattivare il contratto: mancano i campi di conformità obbligatori: {{missing}}.",
       "deleteFailed": "Eliminazione non riuscita",
       "failedToDelete": "Impossibile eliminare",
       "failedToUpdate": "Impossibile aggiornare",

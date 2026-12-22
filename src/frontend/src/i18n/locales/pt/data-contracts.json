@@ -270,7 +270,8 @@
       "cloneForEditing": "Clonar para Edição",
       "createNewVersion": "Criar Nova Versão",
       "editMetadata": "Editar Metadados",
-      "exportOdcs": "Exportar ODCS"
+      "exportOdcs": "Exportar ODCS",
+      "compliance": "Conformidade"
     },
     "banners": {
       "personalDraftTitle": "Rascunho Pessoal",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Falha ao certificar",
       "publishScopeUpdateFailed": "Falha ao atualizar escopo de publicação",
       "publishScopeFailed": "Falha ao definir escopo de publicação",
+      "complianceIncomplete": "Não é possível publicar: faltam campos de conformidade obrigatórios: {{missing}}.",
+      "complianceIncompleteReactivate": "Não é possível reativar o contrato: faltam campos de conformidade obrigatórios: {{missing}}.",
       "deleteFailed": "Falha ao excluir",
       "failedToDelete": "Falha ao excluir",
       "failedToUpdate": "Falha ao atualizar",

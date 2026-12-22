@@ -270,7 +270,8 @@
       "cloneForEditing": "Klonen om te bewerken",
       "createNewVersion": "Nieuwe versie aanmaken",
       "editMetadata": "Metadata bewerken",
-      "exportOdcs": "ODCS exporteren"
+      "exportOdcs": "ODCS exporteren",
+      "compliance": "Compliance"
     },
     "banners": {
       "personalDraftTitle": "Persoonlijk concept",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "Certificeren mislukt",
       "publishScopeUpdateFailed": "Bijwerken van publicatiescope mislukt",
       "publishScopeFailed": "Instellen van publicatiescope mislukt",
+      "complianceIncomplete": "Publiceren niet mogelijk: verplichte compliancevelden ontbreken: {{missing}}.",
+      "complianceIncompleteReactivate": "Het contract kan niet opnieuw worden geactiveerd: verplichte compliancevelden ontbreken: {{missing}}.",
       "deleteFailed": "Verwijderen mislukt",
       "failedToDelete": "Verwijderen mislukt",
       "failedToUpdate": "Bijwerken mislukt",

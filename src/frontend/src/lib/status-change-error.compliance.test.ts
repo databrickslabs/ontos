@@ -38,4 +38,19 @@ describe('statusChangeErrorText for compliance_incomplete', () => {
     expect(text).toContain('Retention period');
     expect(text).toBe('Das Produkt kann nicht reaktiviert werden: Pflichtfelder der Compliance fehlen: Retention period.');
   });
+
+  it('says contract for the refusals of a data contract (#2157)', async () => {
+    expect(statusChangeErrorText(refused('Intended usage'), i18n.t, 'data-contracts')).toBe(
+      'Cannot reactivate the contract: required compliance fields are missing: Intended usage.',
+    );
+    const publish = refused('Intended usage', 'publish');
+    expect(statusChangeErrorText(publish, i18n.t, 'data-contracts')).toBe(
+      'Cannot publish: required compliance fields are missing: Intended usage.',
+    );
+    await i18n.changeLanguage('pt');
+    expect(statusChangeErrorText(refused('Uso previsto'), i18n.t, 'data-contracts')).toBe(
+      'Não é possível reativar o contrato: faltam campos de conformidade obrigatórios: '
+        + 'Uso previsto.',
+    );
+  });
 });

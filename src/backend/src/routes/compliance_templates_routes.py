@@ -121,6 +121,71 @@ def _assert_can_edit_values(request: Request, db, current_user, entity_type: str
         )
 
 
+async def _contract_for_values(request: Request, db, current_user):
+    """The contract read rule's inputs: ``(manager, scope)`` of the contracts routes."""
+    from src.routes.data_contracts_routes import contract_read_scope, get_data_contracts_manager
+
+    return get_data_contracts_manager(request), await contract_read_scope(request, db, current_user)
+
+
+async def _assert_can_read_contract_values(
+    request: Request, db, current_user, contract_id: str
+) -> None:
+    """Reading a contract's compliance values follows the contract read rule.
+
+    A contract the caller can't read (another user's personal draft, ...) answers 404, the
+    same body as a missing one, as the contract page does.
+    """
+    from src.repositories.data_contracts_repository import data_contract_repo
+
+    manager, scope = await _contract_for_values(request, db, current_user)
+    contract = data_contract_repo.get(db, id=contract_id)
+    if contract is None or not manager.can_read_contract(db, contract, **scope):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contract not found")
+
+
+async def _assert_can_edit_contract_values(
+    request: Request, db, current_user, contract_id: str
+) -> None:
+    """Writing a contract's compliance values needs the same rights as editing the contract.
+
+    The contract must be readable by the caller, who needs data-contracts at read/write
+    and, for a contract of a project, membership of that project (the rules of
+    ``PUT /data-contracts/{id}``). Lookup failures deny the write.
+    """
+    from src.common.authorization import has_feature_permission
+    from src.repositories.data_contracts_repository import data_contract_repo
+
+    await _assert_can_read_contract_values(request, db, current_user, contract_id)
+    contract = data_contract_repo.get(db, id=contract_id)
+    try:
+        allowed = await has_feature_permission(
+            "data-contracts", FeatureAccessLevel.READ_WRITE, current_user, request
+        )
+        if allowed and contract.project_id:
+            from src.common.config import get_settings
+            from src.controller.projects_manager import projects_manager
+
+            allowed = projects_manager.is_user_project_member(
+                db=db,
+                user_identifier=current_user.email,
+                user_groups=current_user.groups or [],
+                project_id=contract.project_id,
+                settings=get_settings(),
+            )
+    except Exception:
+        # Fail closed: a rights lookup that errors denies the write
+        logger.exception(
+            "Edit-rights check failed for compliance values of contract %s", contract_id
+        )
+        allowed = False
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only fill compliance values for contracts you can edit",
+        )
+
+
 # ----- Admin: template definitions ----------------------------------------
 
 @router.get("", response_model=list[ComplianceTemplateRead])
@@ -341,7 +406,10 @@ async def read_entity_compliance(
 ):
     """Composed read: { template, fields, values } for an entity. Read-only allowed; a product
     the caller can't read answers 404."""
-    _assert_can_read_values(request, db, current_user, entity_type, entity_id)
+    if entity_type == "data_contract":
+        await _assert_can_read_contract_values(request, db, current_user, entity_id)
+    else:
+        _assert_can_read_values(request, db, current_user, entity_type, entity_id)
     return compliance_templates_manager.read_for_entity(db, entity_type=entity_type, entity_id=entity_id)
 
 
@@ -356,7 +424,10 @@ async def entity_completeness(
 ):
     """Advisory completeness result for an entity. Never blocks; read-only allowed. Its
     missing-field list reveals values, so the read rule applies here too."""
-    _assert_can_read_values(request, db, current_user, entity_type, entity_id)
+    if entity_type == "data_contract":
+        await _assert_can_read_contract_values(request, db, current_user, entity_id)
+    else:
+        _assert_can_read_values(request, db, current_user, entity_type, entity_id)
     applicable = compliance_templates_manager.has_active_template(db, entity_type=entity_type)
     result = compliance_templates_manager.check_completeness(db, entity_type=entity_type, entity_id=entity_id)
     return ComplianceCompletenessRead(
@@ -378,7 +449,10 @@ async def replace_entity_values(
     _: None = Depends(PermissionChecker(VALUES_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
 ):
     """Replace-all write of an entity's values (the materialization event). Owners and admins only."""
-    _assert_can_edit_values(request, db, current_user, entity_type, entity_id)
+    if entity_type == "data_contract":
+        await _assert_can_edit_contract_values(request, db, current_user, entity_id)
+    else:
+        _assert_can_edit_values(request, db, current_user, entity_type, entity_id)
     try:
         return compliance_templates_manager.replace_values(
             db,

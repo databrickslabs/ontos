@@ -62,16 +62,20 @@ class ComplianceIncompleteError(CodedValueError):
     code = 'compliance_incomplete'
 
 
-def raise_if_incomplete(result: CompletenessResult, *, action: str = "publish") -> None:
+def raise_if_incomplete(
+    result: CompletenessResult, *, action: str = "publish", entity_type: str = "data_product",
+) -> None:
     """The publish gate, shared by every publish path (routes, publish_product, workflow steps).
 
     Raises ``ComplianceIncompleteError`` unless ``result`` passed. ``action`` is what was
-    refused: ``publish``, or ``reactivate`` (a published product made active again by a
-    status change); it is in the message and the params.
+    refused: ``publish``, or ``reactivate`` (a published product or contract made active
+    again by a status change); it is in the message and the params. ``entity_type``
+    (``data_product`` or ``data_contract``) only names the entity in the English message.
     """
     if result.passed:
         return
-    lead = ("Cannot reactivate the product" if action == "reactivate" else "Cannot publish")
+    noun = "contract" if entity_type == "data_contract" else "product"
+    lead = f"Cannot reactivate the {noun}" if action == "reactivate" else "Cannot publish"
     raise ComplianceIncompleteError(
         f"{lead}: required compliance fields are incomplete. " + " ".join(result.messages),
         missing=", ".join(result.missing),

@@ -530,9 +530,9 @@ cycler==0.12.1 \
     --hash=sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30 \
     --hash=sha256:88bb128f02ba341da8ef447245a9e138fae777f6a23943da4540077d3601eb1c
     # via matplotlib
-databricks-sdk==0.173.0 \
-    --hash=sha256:22f44a7c1e8f7e4a36836140540a38732be8372c3e227302ddd16941428b9e13 \
-    --hash=sha256:4a0c29ea050c429e0f013868df7ed87da5e2433d58c81d84639c4b7f160a06a6
+databricks-sdk==0.176.0 \
+    --hash=sha256:056179761d251b1c746267520b7847fe79d15b1ffaea489d6dbaea830cedd479 \
+    --hash=sha256:728159e1516df47c41a8d79f97c666eb8fb9028afb2f53b61b10e42c8763687c
     # via
     #   -r src/backend/requirements.in
     #   mlflow-skinny

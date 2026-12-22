@@ -803,7 +803,25 @@
     "tabInfo": "Informações",
     "tabMemberships": "Associações",
     "detailsFailed": "Falha ao buscar detalhes do usuário",
-    "loadFailed": "Falha ao carregar dados do perfil"
+    "loadFailed": "Falha ao carregar dados do perfil",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Grupos do espaço de trabalho indisponíveis",
+        "description": "O Databricks não retornou nenhum grupo para você, então seu e-mail é usado como seu único grupo. Apenas as funções atribuídas ao seu e-mail se aplicam."
+      },
+      "scope_missing": {
+        "title": "O Ontos não consegue ler seus grupos do espaço de trabalho",
+        "description": "Seu login do Databricks para este aplicativo não inclui as permissões que o Ontos solicita; normalmente a solicitação de permissões do aplicativo não foi aceita. Você está conectado apenas pelo e-mail, então apenas as funções atribuídas ao seu e-mail se aplicam. Peça ajuda ao seu administrador do Ontos para conceder as permissões do aplicativo."
+      },
+      "user_token_missing": {
+        "title": "O Ontos não consegue ler seus grupos do espaço de trabalho",
+        "description": "O Databricks não repassou seu login ao Ontos, e o aplicativo não conseguiu localizá-lo por conta própria. Você está conectado apenas pelo e-mail, então apenas as funções atribuídas ao seu e-mail se aplicam. Peça ao seu administrador do Ontos que verifique a autorização de usuário do aplicativo."
+      },
+      "lookup_failed": {
+        "title": "O Ontos não consegue ler seus grupos do espaço de trabalho",
+        "description": "Não foi possível ler sua conta no Databricks. Você está conectado apenas pelo e-mail, então apenas as funções atribuídas ao seu e-mail se aplicam. Recarregue a página e, se o problema persistir, entre em contato com seu administrador do Ontos."
+      }
+    }
   },
   "importSummary": {
     "created": "Criados: {{created}}.",

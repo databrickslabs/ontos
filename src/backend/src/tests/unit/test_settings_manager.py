@@ -253,6 +253,50 @@ class TestSettingsManager:
         # Assert
         assert result is False
 
+    def test_delete_app_role_with_role_hierarchy(self, manager, db_session, sample_role_db):
+        """Roles with request/approval rules (every seeded role) can be deleted (#1787)."""
+        from src.db_models.settings import RoleApprovalPermissionDb, RoleRequestPermissionDb
+        from src.repositories.settings_repository import role_hierarchy_repo
+
+        other_role = AppRoleDb(
+            id=str(uuid.uuid4()),
+            name="Other Role",
+            feature_permissions='{}',
+            assigned_groups='[]',
+            home_sections='[]',
+            approval_privileges='{}',
+        )
+        db_session.add(other_role)
+        db_session.commit()
+
+        # The role under test is requestable by / approved by the other role...
+        role_hierarchy_repo.set_requestable_by_roles(db_session, sample_role_db.id, [other_role.id, "__NO_ROLE__"])
+        role_hierarchy_repo.set_approver_roles(db_session, sample_role_db.id, [other_role.id])
+        # ...and is itself requester / approver for the other role.
+        role_hierarchy_repo.set_requestable_by_roles(db_session, other_role.id, [sample_role_db.id])
+        role_hierarchy_repo.set_approver_roles(db_session, other_role.id, [sample_role_db.id])
+        db_session.commit()
+        # Load the backref collections so the ORM tracks the child rows
+        db_session.refresh(sample_role_db)
+        assert len(sample_role_db.request_permissions) == 2
+        assert len(sample_role_db.approval_permissions) == 1
+
+        result = manager.delete_app_role(sample_role_db.id)
+
+        assert result is True
+        assert manager.get_app_role(sample_role_db.id) is None
+        role_id = sample_role_db.id
+        assert db_session.query(RoleRequestPermissionDb).filter(
+            (RoleRequestPermissionDb.role_id == role_id)
+            | (RoleRequestPermissionDb.requestable_by_role_id == role_id)
+        ).count() == 0
+        assert db_session.query(RoleApprovalPermissionDb).filter(
+            (RoleApprovalPermissionDb.role_id == role_id)
+            | (RoleApprovalPermissionDb.approver_role_id == role_id)
+        ).count() == 0
+        # The other role survives untouched
+        assert manager.get_app_role(other_role.id) is not None
+
     # =====================================================================
     # Role Permissions Tests
     # =====================================================================

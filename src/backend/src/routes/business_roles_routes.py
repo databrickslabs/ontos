@@ -12,6 +12,7 @@ from src.common.dependencies import (
     AuditManagerDep,
     AuditCurrentUserDep,
 )
+from src.common.api_errors import CodedValueError
 from src.common.errors import NotFoundError, ConflictError
 from src.common.logging import get_logger
 
@@ -163,6 +164,10 @@ def delete_role(
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except CodedValueError as e:
+        # Coded: the UI shows the message of its code (and the references, as params)
+        details["exception"] = {"type": type(e).__name__, "code": e.code, "status_code": 409}
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to delete business role %s", role_id)
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
@@ -184,26 +189,10 @@ def delete_role(
 def get_role_workflow_usage(
     role_id: UUID,
     db: DBSessionDep,
+    manager=Depends(get_business_roles_manager),
 ):
     """Check if a business role is referenced by any workflow steps (approval/notification)."""
-    from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
-
-    search_token = f"business:{role_id}"
-    # Search step configs for this role reference
-    steps = (
-        db.query(WorkflowStepDb)
-        .filter(WorkflowStepDb.config.contains(search_token))
-        .all()
-    )
-
-    workflows = []
-    seen = set()
-    for step in steps:
-        wf = db.query(ProcessWorkflowDb).filter(ProcessWorkflowDb.id == step.workflow_id).first()
-        if wf and str(wf.id) not in seen:
-            seen.add(str(wf.id))
-            workflows.append({"id": str(wf.id), "name": wf.name})
-
+    workflows = manager.get_workflow_usage(db, role_id=role_id)
     return {"role_id": str(role_id), "used_in_workflows": workflows, "count": len(workflows)}
 
 

@@ -243,12 +243,12 @@ class ComplianceRunNotifier:
         Not ``_owner_approvers``: its approval rules drop the requester and put the Data
         Stewards and admins in place of missing owners, which a notice must not do.
         """
+        from src.common.owner_groups import (
+            domain_owner_notification_emails,
+            owner_notification_emails,
+        )
         from src.common.workflow_executor import _underlying_entity
         from src.db_models.settings import AppRoleDb
-        from src.repositories.entity_owners_repository import (
-            resolve_domain_owner_emails,
-            resolve_owner_emails,
-        )
 
         names = {owner_role.lower(), normalized(token)}
         for role in self._db.query(AppRoleDb).all():
@@ -256,9 +256,9 @@ class ComplianceRunNotifier:
                 return [(role.name, role.id)]
         entity_type, entity_id = _underlying_entity(step_context)
         if owner_role == 'DomainOwner':
-            emails = resolve_domain_owner_emails(self._db, entity_type, entity_id)
+            emails = domain_owner_notification_emails(self._db, entity_type, entity_id)
         else:
-            emails = resolve_owner_emails(self._db, entity_type, entity_id)
+            emails = owner_notification_emails(self._db, entity_type, entity_id)
         return [(email, None) for email in emails if email]
 
     def _resolve_token(

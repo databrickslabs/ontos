@@ -14,8 +14,12 @@ class BusinessOwnerDb(Base):
     id = Column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     object_type = Column(String, nullable=False, index=True)  # data_product, data_contract, dataset, data_domain, business_term, asset, tag
     object_id = Column(String, nullable=False, index=True)  # The ID of the owned object
-    user_email = Column(String, nullable=False, index=True)  # Owner's email / identifier
-    user_name = Column(String, nullable=True)  # Cached display name
+    # 'user' (user_email) or 'group' (group_id: the workspace id of the group, #1795)
+    principal_type = Column(String, nullable=False, default='user', server_default='user')
+    # Owner's email / identifier; NULL for a group
+    user_email = Column(String, nullable=True, index=True)
+    group_id = Column(String, nullable=True)  # Workspace (SCIM) id of a group owner
+    user_name = Column(String, nullable=True)  # Cached display name (a group's display name)
     role_id = Column(PG_UUID(as_uuid=True), ForeignKey("business_roles.id"), nullable=False, index=True)
     is_active = Column(Boolean, nullable=False, default=True, index=True)
 

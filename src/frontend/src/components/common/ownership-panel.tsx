@@ -178,6 +178,11 @@ export function OwnershipPanel({
             <div key={owner.id} className="flex items-center justify-between text-sm">
               <div className="flex items-center gap-2">
                 <span className="font-medium">{owner.user_name || owner.user_email}</span>
+                {owner.principal_type === 'group' && (
+                  <Badge variant="secondary" className="text-xs" data-testid="owner-group-badge">
+                    {t('common:assignOwner.groupBadge')}
+                  </Badge>
+                )}
                 {owner.role_name && (
                   <Badge variant="outline" className="text-xs">{owner.role_name}</Badge>
                 )}
@@ -397,7 +402,8 @@ export function OwnershipPanel({
               <div className="space-y-2">
                 {teamMembers.map((member) => {
                   const alreadyOwner = currentOwners.some(
-                    (o) => o.user_email.toLowerCase() === member.member_identifier.toLowerCase()
+                    (o) => (o.user_email ?? '').toLowerCase()
+                      === member.member_identifier.toLowerCase()
                   );
                   return (
                     <div key={member.id} className="flex items-center justify-between p-2 border rounded-lg">

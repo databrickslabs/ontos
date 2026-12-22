@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "Wählen Sie einen Benutzer oder eine Gruppe. Die Mitglieder einer Gruppe sind ihre Eigentümer. Zum Eingeben einer Gruppe schreiben Sie group:<Name>.",
+    "groupBadge": "Gruppe",
     "title": "Owner zuweisen",
     "description": "Weisen Sie einen Business Owner mit einer bestimmten Rolle zu.",
     "emailLabel": "Benutzer",
@@ -408,6 +410,9 @@
     "errorAssigning": "Fehler beim Zuweisen des Owners",
     "ownerUserAria": "Owner-Benutzer",
     "errors": {
+      "owner_group_not_found": "Keine Arbeitsbereichsgruppe namens '{{group}}' gefunden. Prüfen Sie den Namen.",
+      "owner_group_ambiguous": "Mehr als eine Arbeitsbereichsgruppe heißt '{{group}}'.",
+      "owner_group_directory_unavailable": "Der Arbeitsbereich konnte nicht nach der Gruppe '{{group}}' gefragt werden. Versuchen Sie es erneut.",
       "business_role_inactive": "Die Geschäftsrolle „{{role}}“ ist veraltet. Wählen Sie eine aktive Rolle."
     }
   },

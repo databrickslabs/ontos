@@ -285,7 +285,9 @@ ASSERT LENGTH(obj.description) >= 50 AND obj.column_comment_ratio >= 0.5
 ```
 
 **What it checks**:
-- The asset's own fields: `has_owner`, `owner_count`, `has_domain`, `description`,
+- The asset's own fields: `has_owner`, `owner_count`, `has_group_owner`,
+  `owner_group_count`, `owner_groups` (groups are in the owner counts; see the DSL reference,
+  *Asset Business Owner Fields*), `has_domain`, `description`,
   `has_description`, `business_term_count`, `tag_count`, `HAS_TAG('x')`,
   `effective_certification`, `is_certification_expired`, `quality_check_count`, and one
   `prop_<key>` per custom property

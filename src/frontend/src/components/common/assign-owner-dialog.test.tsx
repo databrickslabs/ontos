@@ -139,6 +139,66 @@ describe('AssignOwnerDialog role (#1580)', () => {
   });
 });
 
+describe('AssignOwnerDialog group owners (#1795)', () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+    toast.mockReset();
+    get.mockResolvedValue({ data: ROLES });
+    post.mockResolvedValue({ data: { id: 'bo-1' } });
+  });
+
+  it('assigns a picked group by its name, the backend stores its id', async () => {
+    renderDialog();
+    await screen.findByRole('combobox', { name: 'Role' });
+    await userEvent.type(screen.getByLabelText('owner user'), 'group:Data Platform');
+    await userEvent.click(screen.getByRole('button', { name: 'Assign Owner' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledWith('/api/business-owners', {
+      object_type: 'data_product',
+      object_id: 'p-1',
+      principal_type: 'group',
+      group_name: 'Data Platform',
+      role_id: 'r-owner',
+    });
+  });
+
+  it('hides the display name field for a group, which takes the group name', async () => {
+    renderDialog();
+    await screen.findByRole('combobox', { name: 'Role' });
+    expect(screen.getByLabelText('Display Name (optional)')).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText('owner user'), 'group:Ops');
+
+    expect(screen.queryByLabelText('Display Name (optional)')).not.toBeInTheDocument();
+  });
+
+  it('keeps a user owner exactly as before: the email and the name', async () => {
+    renderDialog();
+    await screen.findByRole('combobox', { name: 'Role' });
+    await userEvent.type(screen.getByLabelText('owner user'), 'ana@example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Assign Owner' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledWith('/api/business-owners', {
+      object_type: 'data_product',
+      object_id: 'p-1',
+      user_email: 'ana@example.com',
+      user_name: null,
+      role_id: 'r-owner',
+    });
+  });
+
+  it('does not submit a group prefix with no name', async () => {
+    renderDialog();
+    await screen.findByRole('combobox', { name: 'Role' });
+    await userEvent.type(screen.getByLabelText('owner user'), 'group:  ');
+
+    expect(screen.getByRole('button', { name: 'Assign Owner' })).toBeDisabled();
+  });
+});
+
 describe('defaultOwnerRole', () => {
   it('prefers Data Owner, then Owner, then an approver role, then the first role', () => {
     const sponsor = role('s', 'Business Sponsor');

@@ -101,7 +101,7 @@ Resolve-time facts are readable in checks as `fact.<name>`. They are read at res
 | `fact.role_codes` | string | JSON list of the AR role's permission codes (current role row). |
 | `fact.delegation_active` | boolean | A current delegation to the entity for the AR role. |
 
-Requests cannot supply `fact.*` values. A fact that is absent or that fails to read is UNKNOWN and fails the check closed. DNA reads facts as of each event's time.
+Requests cannot supply `fact.*` values. A fact that is absent or that fails to read is UNKNOWN, so the verdict is `indeterminate` (not approved). DNA reads facts as of each event's time.
 
 When a fact is a gap, it carries one of these codes:
 

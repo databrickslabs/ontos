@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronsUpDown, Star, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -103,6 +103,7 @@ const DomainMultiSelector: React.FC<DomainMultiSelectorProps> = ({
   const { t } = useTranslation('common');
   const [open, setOpen] = useState(false);
   const [searchValue, setSearchValue] = useState('');
+  const rootRef = useRef<HTMLDivElement>(null);
   const { domains, loading, getDomainName } = useDomains();
 
   // When open inside a modal Dialog, a single Escape closes BOTH the popover and
@@ -151,7 +152,7 @@ const DomainMultiSelector: React.FC<DomainMultiSelectorProps> = ({
   );
 
   return (
-    <div className={cn('space-y-2', className)}>
+    <div ref={rootRef} className={cn('space-y-2', className)}>
       {label && <Label>{label}</Label>}
 
       {/* Selected domains display */}
@@ -227,7 +228,16 @@ const DomainMultiSelector: React.FC<DomainMultiSelectorProps> = ({
           painted but click/wheel-through, and the wheel scrolls the dialog
           behind it. Re-enabling it here makes the dropdown interactive again.
         */}
-        <PopoverContent className="w-full p-0 pointer-events-auto" align="start">
+        {/*
+          #1732 (same bug as the tag picker): inside a modal Dialog the focus trap
+          bounces focus out of a body-portaled popover, so typing in the search is
+          lost. Portal into the enclosing dialog so focus stays inside the trap.
+        */}
+        <PopoverContent
+          className="w-full p-0 pointer-events-auto"
+          align="start"
+          container={rootRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null}
+        >
           <Command shouldFilter={false}>
             <CommandInput
               placeholder={t('common:domainSelector.searchPlaceholder')}

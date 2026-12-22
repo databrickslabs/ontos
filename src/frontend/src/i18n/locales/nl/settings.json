@@ -1173,6 +1173,12 @@
         "valueNeedsVariable": "Gebruik {ASSET.MATURITY} of {ASSET.MATURITY_ORDER} in de sleutel of de waarde.",
         "tablesOnlyHint": "Alleen tabellen en views met een Unity Catalog-naam krijgen de tag, geen schema's of catalogi. De uitvoer van de run telt de overgeslagen assets en de reden.",
         "prefixHint": "Begin de sleutel met hetzelfde voorvoegsel als de andere actieve sleutels (standaard ontos_), zodat de job de tag kan verwijderen als een tabel zijn niveau verliest."
+      },
+      "ucDomain": {
+        "title": "Unity Catalog-domeintags",
+        "description": "Markeert elke tabel met de tag van elk Unity Catalog-domein waartoe ze behoort (primaire en extra domeinen die aan Unity Catalog zijn gekoppeld). De sleutel is de domeinnaam en de tag heeft geen waarde, zoals Unity Catalog-domeinen vereisen. Sleutel- en waardeformaten zijn hier niet van toepassing.",
+        "invalidNameHint": "Een domein waarvan de naam geen tagsleutel kan zijn (bijvoorbeeld met een koppelteken of punt) krijgt geen tag, en de uitvoer van de run noemt het. Hernoem het domein om dit op te lossen.",
+        "tablesOnlyHint": "Alleen tabellen: schema's en catalogi krijgen van deze job geen domeintag."
       }
     },
     "entityPatterns": {

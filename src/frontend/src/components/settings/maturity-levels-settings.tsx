@@ -512,10 +512,12 @@ export default function MaturityLevelsSettings() {
         </div>
       </div>
 
-      <ContentSkeleton data={levels} sample={SAMPLE_LEVELS} loading={loading}>
+      {/* Only the first load: a refetch (after a save, reorder or gate change) keeps the list */}
+      <ContentSkeleton data={levels} sample={SAMPLE_LEVELS} loading={loading && levels.length === 0}>
         {(shownLevels) => {
           const shownGroups = groupLevels(shownLevels);
-          const visibleGroups = kindFilter === 'all_kinds' || loading
+          // The sample is shown whatever the kind filter is
+          const visibleGroups = kindFilter === 'all_kinds' || shownLevels === SAMPLE_LEVELS
             ? shownGroups
             : shownGroups.filter(g => g.type === kindFilter);
           if (shownLevels.length === 0) {

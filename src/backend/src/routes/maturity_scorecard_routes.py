@@ -34,6 +34,10 @@ def _group_by_or_400(group_by: Optional[str]) -> Optional[str]:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
 
+def _user_key(current_user) -> str:
+    return str(getattr(current_user, "email", None) or getattr(current_user, "username", ""))
+
+
 @router.get("/assets", response_model=MaturityScorecard)
 def get_asset_scorecard(
     request: Request,
@@ -63,6 +67,7 @@ def get_asset_scorecard(
     restrict = readable_asset_ids(request, db, current_user, manager)
     return scorecard.build_scorecard(
         db, flt, get_workspace_client=RunIdentity.for_request(request).workspace_client,
+        user_key=_user_key(current_user),
         restrict_ids=restrict, group_by=grouping, skip=skip, limit=limit,
     )
 
@@ -96,6 +101,7 @@ def export_asset_scorecard(
     restrict = readable_asset_ids(request, db, current_user, manager)
     card = scorecard.build_scorecard(
         db, flt, get_workspace_client=RunIdentity.for_request(request).workspace_client,
+        user_key=_user_key(current_user),
         restrict_ids=restrict, group_by=grouping, skip=0, limit=10**9, with_gates=False,
     )
     return Response(

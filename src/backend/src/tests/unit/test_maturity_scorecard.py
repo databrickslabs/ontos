@@ -66,7 +66,15 @@ def env(db_session):
 def _card(db, flt, **kwargs):
     """The scorecard of a user who reads every UC table."""
     kwargs.setdefault("get_workspace_client", MagicMock)
+    kwargs.setdefault("user_key", "")
     return sc.build_scorecard(db, flt, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_uc_read_cache():
+    sc._read_cache.clear()
+    yield
+    sc._read_cache.clear()
 
 
 def _by_order(card):
@@ -339,3 +347,83 @@ def test_each_uc_table_is_read_once_per_scorecard(env):
 
     assert card.evaluated == 5
     assert ws.tables.get.call_count == 1
+
+
+def test_a_second_scorecard_of_the_same_user_does_not_read_uc_again(env):
+    db = _two_assets(env)
+    ws = _ws_reading("cat.s1.a")
+    kwargs = dict(get_workspace_client=lambda: ws, user_key="ann@x.com")
+
+    first = _card(db, sc.normalize_filter(), **kwargs)
+    reads = ws.tables.get.call_count
+    second = _card(db, sc.normalize_filter(), group_by="schema", **kwargs)
+
+    assert reads == 3  # one per distinct table, the refused ones too
+    assert ws.tables.get.call_count == reads
+    assert (second.total, second.evaluated) == (first.total, first.evaluated) == (3, 1)
+
+
+def test_another_user_reads_uc_with_their_own_client(env):
+    db = _two_assets(env)
+    ann, bob = _ws_reading("cat.s1.a"), _ws_reading("cat.s1.b", "cat.s1.c")
+
+    _card(db, sc.normalize_filter(), get_workspace_client=lambda: ann, user_key="ann")
+    card = _card(db, sc.normalize_filter(), get_workspace_client=lambda: bob, user_key="bob")
+
+    assert bob.tables.get.call_count == 3
+    assert (card.evaluated, _by_order(card)) == (2, {1: 1, 2: 1})
+
+
+def test_a_cached_answer_expires(env, monkeypatch):
+    db = _two_assets(env)
+    ws = _ws_reading("cat.s1.a")
+    kwargs = dict(get_workspace_client=lambda: ws, user_key="ann")
+    _card(db, sc.normalize_filter(), **kwargs)
+    now = sc.time.monotonic()
+    monkeypatch.setattr(sc.time, "monotonic", lambda: now + sc.UC_READ_TTL_SECONDS + 1)
+
+    _card(db, sc.normalize_filter(), **kwargs)
+
+    assert ws.tables.get.call_count == 6
+
+
+def test_no_client_is_never_cached(env):
+    db = _two_assets(env)
+    ws = _ws_reading("cat.s1.a")
+
+    def no_client():
+        raise RuntimeError("down")
+
+    assert _card(db, sc.normalize_filter(), get_workspace_client=no_client,
+                 user_key="ann").evaluated == 0
+    assert _card(db, sc.normalize_filter(), get_workspace_client=lambda: ws,
+                 user_key="ann").evaluated == 1
+
+
+def test_the_snapshot_queries_are_limited_to_the_population(env):
+    from sqlalchemy import event
+
+    db, asset, snap = env
+    mine = asset("mine", "cat.s1.mine")
+    snap(mine, 1, gates=_gates((1, "Desc", True)))
+    other = asset("other", "cat.s2.other")
+    snap(other, 1, gates=_gates((1, "Desc", True)))
+    statements = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if "maturity_snapshots" in statement:
+            statements.append((statement, parameters))
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        card = _card(db, sc.normalize_filter(catalog="cat", schema_name="s1"))
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    assert card.total == 1
+    assert len(statements) == 2  # levels and gate results
+    for statement, parameters in statements:
+        assert "entity_id IN" in statement
+        assert str(mine.id) in repr(parameters)
+        assert str(other.id) not in repr(parameters)

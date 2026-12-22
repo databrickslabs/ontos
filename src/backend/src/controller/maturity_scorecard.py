@@ -20,8 +20,10 @@ import io
 import json
 from collections import Counter
 from dataclasses import dataclass
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -52,6 +54,9 @@ logger = get_logger(__name__)
 
 # Parallel UC table reads of one scorecard request
 UC_CHECK_WORKERS = 8
+# How long a user's UC read of a table is kept, and how many are kept
+UC_READ_TTL_SECONDS = 90.0
+UC_READ_CACHE_SIZE = 20000
 _CURRENT_TABLE = object()
 
 GROUP_BY_VALUES = ("domain", "catalog", "schema")
@@ -311,21 +316,68 @@ def _platforms(db: Session) -> Dict[str, Optional[str]]:
     return {str(i): p for i, p in db.query(AssetDb.id, AssetDb.platform).all()}
 
 
+class _ReadCache:
+    """Answers of the UC reads, per user and table, for a short time (bounded)."""
+
+    def __init__(self, ttl: float = UC_READ_TTL_SECONDS, max_size: int = UC_READ_CACHE_SIZE):
+        self.ttl, self.max_size = ttl, max_size
+        self._items: Dict[Tuple[str, str], Tuple[float, bool]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, user: str, table: str) -> Optional[bool]:
+        if not user:
+            return None
+        with self._lock:
+            hit = self._items.get((user, table))
+            if hit is None:
+                return None
+            if time.monotonic() - hit[0] > self.ttl:
+                del self._items[(user, table)]
+                return None
+            return hit[1]
+
+    def put(self, user: str, table: str, readable: bool) -> None:
+        if not user:
+            return
+        with self._lock:
+            now = time.monotonic()
+            if len(self._items) >= self.max_size:
+                self._items = {k: v for k, v in self._items.items() if now - v[0] <= self.ttl}
+            if len(self._items) >= self.max_size:
+                self._items.pop(next(iter(self._items)))
+            self._items[(user, table)] = (now, readable)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+_read_cache = _ReadCache()
+
+
 def _readable_tables(
-    tables: Set[str], get_workspace_client: Callable[[], Any],
+    tables: Set[str], get_workspace_client: Callable[[], Any], user_key: str,
 ) -> Set[str]:
     """The UC tables the requesting user reads, one UC read per table.
 
-    The reads run on a small pool, with the user's one client. Fails closed: no
-    client, a refused read or any other error leaves the table out.
+    Answers are kept for ``UC_READ_TTL_SECONDS`` per user and table, so reloads of
+    the page don't read UC again; a refusal is kept too (the user sees less, never
+    more). Nothing is kept without a client. The reads run on a small pool, with
+    the user's one client. Fails closed: no client, a refused read or any other
+    error leaves the table out.
     """
     if not tables:
         return set()
+    known = {t: _read_cache.get(user_key, t) for t in tables}
+    tables = {t for t, ok in known.items() if ok is None}
+    allowed = {t for t, ok in known.items() if ok}
+    if not tables:
+        return allowed
     try:
         ws = get_workspace_client()
     except Exception:
         logger.warning("Workspace client unavailable for the scorecard", exc_info=True)
-        return set()
+        return allowed
 
     def readable(table: str) -> bool:
         try:
@@ -335,12 +387,15 @@ def _readable_tables(
 
     ordered = sorted(tables)
     with ThreadPoolExecutor(max_workers=min(UC_CHECK_WORKERS, len(ordered))) as pool:
-        return {t for t, ok in zip(ordered, pool.map(readable, ordered)) if ok}
+        answers = dict(zip(ordered, pool.map(readable, ordered)))
+    for table, ok in answers.items():
+        _read_cache.put(user_key, table, ok)
+    return allowed | {t for t, ok in answers.items() if ok}
 
 
 def _hidden_assets(
     db: Session, population: Dict[str, Optional[str]], latest: Dict[str, tuple],
-    get_workspace_client: Callable[[], Any],
+    get_workspace_client: Callable[[], Any], user_key: str,
 ) -> Set[str]:
     """The assets whose latest snapshot the user can't read in Unity Catalog.
 
@@ -361,7 +416,7 @@ def _hidden_assets(
             table = uc_table_name(platforms.get(asset_id), population[asset_id])
         table_of[asset_id] = table
     wanted = {t for t in table_of.values() if isinstance(t, str)}
-    readable = _readable_tables(wanted, get_workspace_client)
+    readable = _readable_tables(wanted, get_workspace_client, user_key)
     return {
         asset_id for asset_id, table in table_of.items()
         if table is SNAPSHOT_UC_TABLE_UNKNOWN or (isinstance(table, str) and table not in readable)
@@ -370,13 +425,14 @@ def _hidden_assets(
 
 def build_scorecard(
     db: Session, flt: ScorecardFilter, *, get_workspace_client: Callable[[], Any],
-    restrict_ids: Optional[Set[str]] = None,
+    user_key: str, restrict_ids: Optional[Set[str]] = None,
     group_by: Optional[str] = None, skip: int = 0, limit: int = DEFAULT_GROUP_LIMIT,
     with_gates: bool = True,
 ) -> MaturityScorecard:
     """The scorecard of the readable assets in the filter.
 
     ``restrict_ids``: when not None, the ids of the assets the caller may read.
+    ``user_key``: who is asking (their UC reads are cached for a short time).
     ``get_workspace_client``: the requesting user's client. A snapshot's level and
     gate results come from the UC read of whoever evaluated it, so an asset whose
     latest snapshot the user can't read in UC (as the history route decides) counts
@@ -384,9 +440,14 @@ def build_scorecard(
     ``limit``/``skip`` page the groups (largest first); ``group_total`` is their count.
     """
     population = _population(db, flt, restrict_ids)
-    snapshots = maturity_repo.latest_snapshot_levels(db, entity_type="Asset")
-    latest = maturity_repo.latest_gate_results(db, entity_type="Asset")
-    hidden = _hidden_assets(db, population, latest, get_workspace_client)
+    snapshots = maturity_repo.latest_snapshot_levels(
+        db, entity_type="Asset", entity_ids=population.keys(),
+    )
+    # All evaluated snapshots: the UC table a result came from is recorded in its gates
+    latest = maturity_repo.latest_gate_results(
+        db, entity_type="Asset", entity_ids=population.keys(),
+    )
+    hidden = _hidden_assets(db, population, latest, get_workspace_client, user_key)
     if hidden:
         snapshots = {k: v for k, v in snapshots.items() if k not in hidden}
         latest = {k: v for k, v in latest.items() if k not in hidden}

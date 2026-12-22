@@ -9,6 +9,14 @@ from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.maturity import MaturitySnapshotDb
 from src.repositories.maturity_repository import maturity_repo
 from src.common import asset_access
+from src.controller import maturity_scorecard as _scorecard
+
+@pytest.fixture(autouse=True)
+def _fresh_read_cache():
+    _scorecard._read_cache.clear()
+    yield
+    _scorecard._read_cache.clear()
+
 
 URL = '/api/maturity-scorecard/assets'
 EXPORT = URL + '/export'
@@ -147,7 +155,21 @@ class TestScorecardVisibleToUcReaders:
 
     @staticmethod
     def _as(token):
+        # The test user is the same for every token: start each request without cache
+        _scorecard._read_cache.clear()
         return {'x-forwarded-access-token': token}
+
+    def test_a_second_load_within_the_ttl_reads_no_table_again(self, client, estate, tokens):
+        headers = self._as('token-b')
+        client.get(URL, headers=headers)
+        reads = tokens['token-b'].tables.get.call_count
+
+        again = client.get(URL, headers=headers, params={'group_by': 'schema'})
+        export = client.get(EXPORT, headers=headers)
+
+        assert reads == 2  # a and b have a snapshot; c has none
+        assert tokens['token-b'].tables.get.call_count == reads
+        assert again.json()['evaluated'] == 1 and export.status_code == 200
 
     def test_a_reader_of_every_table_sees_every_level(self, client, estate, tokens):
         body = client.get(URL, headers=self._as('token-a')).json()

@@ -20,14 +20,21 @@ import io
 import json
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
 from src.common.logging import get_logger
-from src.controller.entity_dict_builder import MATURITY_ASSET_TYPES
+from src.controller.entity_dict_builder import (
+    MATURITY_ASSET_TYPES,
+    SNAPSHOT_UC_TABLE_UNKNOWN,
+    snapshot_uc_table,
+    uc_table_name,
+    uc_table_name_readable,
+)
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.business_owners import BusinessOwnerDb
 from src.db_models.data_domains import DataDomain
@@ -42,6 +49,10 @@ from src.models.maturity_scorecard import (
 from src.repositories.maturity_repository import maturity_repo
 
 logger = get_logger(__name__)
+
+# Parallel UC table reads of one scorecard request
+UC_CHECK_WORKERS = 8
+_CURRENT_TABLE = object()
 
 GROUP_BY_VALUES = ("domain", "catalog", "schema")
 EXPORT_KINDS = ("breakdown", "work-list")
@@ -246,21 +257,25 @@ def _parse_gates(raw: Optional[str]) -> List[Dict[str, Any]]:
 
 
 def _top_failing_gates(
-    db: Session, population: Dict[str, Optional[str]], levels: Sequence[ScorecardLevelCount],
+    population: Dict[str, Optional[str]], levels: Sequence[ScorecardLevelCount],
+    latest: Dict[str, tuple],
 ) -> List[ScorecardFailingGate]:
-    """Required gates of each asset's next level, by how many assets they fail."""
+    """Required gates of each asset's next level, by how many assets they fail.
+
+    ``latest``: ``{asset_id: (achieved_level_order, gate_results_json)}`` of the
+    snapshots the caller may see.
+    """
     if not levels:
         return []
     top_order = levels[-1].level_order
-    latest = maturity_repo.latest_gate_results(
-        db, entity_type="Asset", below_level_order=top_order,
-    )
     failing: Counter = Counter()
     unknown: Counter = Counter()
     meta: Dict[Any, Dict[str, Any]] = {}
     for asset_id, (achieved, raw) in latest.items():
         if asset_id not in population:
             continue
+        if achieved is not None and achieved >= top_order:
+            continue  # nothing left to fail
         gates = _parse_gates(raw)
         above = [g.get("level_order") for g in gates
                  if isinstance(g.get("level_order"), int)
@@ -292,18 +307,89 @@ def _top_failing_gates(
     ]
 
 
+def _platforms(db: Session) -> Dict[str, Optional[str]]:
+    return {str(i): p for i, p in db.query(AssetDb.id, AssetDb.platform).all()}
+
+
+def _readable_tables(
+    tables: Set[str], get_workspace_client: Callable[[], Any],
+) -> Set[str]:
+    """The UC tables the requesting user reads, one UC read per table.
+
+    The reads run on a small pool, with the user's one client. Fails closed: no
+    client, a refused read or any other error leaves the table out.
+    """
+    if not tables:
+        return set()
+    try:
+        ws = get_workspace_client()
+    except Exception:
+        logger.warning("Workspace client unavailable for the scorecard", exc_info=True)
+        return set()
+
+    def readable(table: str) -> bool:
+        try:
+            return uc_table_name_readable(table, lambda: ws)
+        except Exception:
+            return False
+
+    ordered = sorted(tables)
+    with ThreadPoolExecutor(max_workers=min(UC_CHECK_WORKERS, len(ordered))) as pool:
+        return {t for t, ok in zip(ordered, pool.map(readable, ordered)) if ok}
+
+
+def _hidden_assets(
+    db: Session, population: Dict[str, Optional[str]], latest: Dict[str, tuple],
+    get_workspace_client: Callable[[], Any],
+) -> Set[str]:
+    """The assets whose latest snapshot the user can't read in Unity Catalog.
+
+    The rule of the per-asset history: a snapshot is shown only to a user whose own
+    UC read of the table it was evaluated against succeeds now. A snapshot that
+    records no table is gated by the table the asset points to now; an unreadable
+    record or a failed read hides it.
+    """
+    platforms: Optional[Dict[str, Optional[str]]] = None
+    table_of: Dict[str, Any] = {}
+    for asset_id, (_achieved, raw) in latest.items():
+        if asset_id not in population:
+            continue
+        table = snapshot_uc_table(raw, _CURRENT_TABLE)
+        if table is _CURRENT_TABLE:
+            if platforms is None:
+                platforms = _platforms(db)
+            table = uc_table_name(platforms.get(asset_id), population[asset_id])
+        table_of[asset_id] = table
+    wanted = {t for t in table_of.values() if isinstance(t, str)}
+    readable = _readable_tables(wanted, get_workspace_client)
+    return {
+        asset_id for asset_id, table in table_of.items()
+        if table is SNAPSHOT_UC_TABLE_UNKNOWN or (isinstance(table, str) and table not in readable)
+    }
+
+
 def build_scorecard(
-    db: Session, flt: ScorecardFilter, *, restrict_ids: Optional[Set[str]] = None,
+    db: Session, flt: ScorecardFilter, *, get_workspace_client: Callable[[], Any],
+    restrict_ids: Optional[Set[str]] = None,
     group_by: Optional[str] = None, skip: int = 0, limit: int = DEFAULT_GROUP_LIMIT,
     with_gates: bool = True,
 ) -> MaturityScorecard:
     """The scorecard of the readable assets in the filter.
 
     ``restrict_ids``: when not None, the ids of the assets the caller may read.
+    ``get_workspace_client``: the requesting user's client. A snapshot's level and
+    gate results come from the UC read of whoever evaluated it, so an asset whose
+    latest snapshot the user can't read in UC (as the history route decides) counts
+    as never evaluated and adds no gate: it still counts in ``total``.
     ``limit``/``skip`` page the groups (largest first); ``group_total`` is their count.
     """
     population = _population(db, flt, restrict_ids)
     snapshots = maturity_repo.latest_snapshot_levels(db, entity_type="Asset")
+    latest = maturity_repo.latest_gate_results(db, entity_type="Asset")
+    hidden = _hidden_assets(db, population, latest, get_workspace_client)
+    if hidden:
+        snapshots = {k: v for k, v in snapshots.items() if k not in hidden}
+        latest = {k: v for k, v in latest.items() if k not in hidden}
     levels = _level_columns(db, snapshots)
     domains = _domains_of(db, population) if group_by == "domain" else {}
 
@@ -330,7 +416,7 @@ def build_scorecard(
             for key, tally in page
         ]
     if with_gates:
-        result.top_failing_gates = _top_failing_gates(db, population, levels)
+        result.top_failing_gates = _top_failing_gates(population, levels, latest)
     return result
 
 

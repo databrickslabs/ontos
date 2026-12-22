@@ -5,6 +5,8 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from src.controller import maturity_scorecard as sc
@@ -61,6 +63,12 @@ def env(db_session):
     return db, asset, snap
 
 
+def _card(db, flt, **kwargs):
+    """The scorecard of a user who reads every UC table."""
+    kwargs.setdefault("get_workspace_client", MagicMock)
+    return sc.build_scorecard(db, flt, **kwargs)
+
+
 def _by_order(card):
     return {lv.level_order: lv.count for lv in card.levels}
 
@@ -74,7 +82,7 @@ def test_counts_levels_below_first_and_never_evaluated_apart(env):
     snap(asset("e", "cat.s1.e"), None, total_levels=0)  # taken with no levels: not evaluated
     asset("board", "cat.s1.board", kind="Dashboard")  # not a table or view
 
-    card = sc.build_scorecard(db, sc.normalize_filter())
+    card = _card(db, sc.normalize_filter())
 
     assert (card.total, card.evaluated) == (5, 3)
     assert (card.never_evaluated, card.below_first_level) == (2, 1)
@@ -93,7 +101,7 @@ def test_the_latest_snapshot_wins_and_a_tie_goes_to_the_highest_id(env):
     snap(tie, 1, snap_id=uuid.UUID(int=1))
     snap(tie, 2, snap_id=uuid.UUID(int=2))  # same time, higher id
 
-    card = sc.build_scorecard(db, sc.normalize_filter())
+    card = _card(db, sc.normalize_filter())
 
     assert (card.below_first_level, _by_order(card)) == (1, {1: 0, 2: 1})
 
@@ -105,9 +113,9 @@ def test_groups_by_catalog_and_schema(env):
     asset("c", "other.s1.c")
     asset("nowhere", None)
 
-    by_catalog = {g.key: g for g in sc.build_scorecard(
+    by_catalog = {g.key: g for g in _card(
         db, sc.normalize_filter(), group_by="catalog").groups}
-    by_schema = {g.key: g for g in sc.build_scorecard(
+    by_schema = {g.key: g for g in _card(
         db, sc.normalize_filter(), group_by="schema").groups}
 
     assert set(by_catalog) == {"cat", "other", None}
@@ -131,13 +139,13 @@ def test_an_asset_with_two_domains_counts_in_each_group_and_once_in_the_total(en
                                          entity_id=str(row.id)))
     db.flush()
 
-    card = sc.build_scorecard(db, sc.normalize_filter(), group_by="domain")
+    card = _card(db, sc.normalize_filter(), group_by="domain")
 
     groups = {g.key: g for g in card.groups}
     assert card.total == 3
     assert (groups["d-fin"].total, groups["d-sal"].total, groups[None].total) == (2, 1, 1)
     assert groups["d-fin"].label == "Finance"
-    filtered = sc.build_scorecard(db, sc.normalize_filter(domain="d-sal"))
+    filtered = _card(db, sc.normalize_filter(domain="d-sal"))
     assert filtered.total == 1
 
 
@@ -153,10 +161,10 @@ def test_filters_by_catalog_schema_owner_and_type(env):
                                user_email=email, is_active=active))
     db.flush()
 
-    assert sc.build_scorecard(db, sc.normalize_filter(catalog="cat", schema_name="s2")).total == 1
-    assert sc.build_scorecard(db, sc.normalize_filter(owner="me@x.com")).total == 1
-    assert sc.build_scorecard(db, sc.normalize_filter(owner="old@x.com")).total == 0
-    assert sc.build_scorecard(db, sc.normalize_filter(asset_type="view")).total == 1
+    assert _card(db, sc.normalize_filter(catalog="cat", schema_name="s2")).total == 1
+    assert _card(db, sc.normalize_filter(owner="me@x.com")).total == 1
+    assert _card(db, sc.normalize_filter(owner="old@x.com")).total == 0
+    assert _card(db, sc.normalize_filter(asset_type="view")).total == 1
 
 
 def test_a_user_counts_only_the_assets_they_may_read(env):
@@ -165,8 +173,8 @@ def test_a_user_counts_only_the_assets_they_may_read(env):
     snap(visible, 1)
     snap(asset("hidden", "cat.s1.h"), 1)
 
-    card = sc.build_scorecard(db, sc.normalize_filter(), restrict_ids={str(visible.id)})
-    nothing = sc.build_scorecard(db, sc.normalize_filter(), restrict_ids=set(),
+    card = _card(db, sc.normalize_filter(), restrict_ids={str(visible.id)})
+    nothing = _card(db, sc.normalize_filter(), restrict_ids=set(),
                                  group_by="catalog")
 
     assert card.total == 1
@@ -188,7 +196,7 @@ def test_top_failing_gates_count_only_the_next_levels_required_gates(env):
     # Reached the top level: nothing above.
     snap(asset("top", "cat.s1.top"), 2, gates=_gates((1, "owner", True), (2, "desc", True)))
 
-    gates = sc.build_scorecard(db, sc.normalize_filter()).top_failing_gates
+    gates = _card(db, sc.normalize_filter()).top_failing_gates
 
     assert [(g.name, g.level_order, g.failing_assets, g.not_evaluated_assets)
             for g in gates] == [("owner", 1, 2, 0), ("desc", 2, 1, 1)]
@@ -210,10 +218,124 @@ def test_the_csv_has_one_row_per_group_and_guards_formulas(env):
     snap(asset("a", "cat.s1.a"), 1)
     asset("b", "=cmd.s1.b")
 
-    text = sc.breakdown_csv(sc.build_scorecard(db, sc.normalize_filter(), group_by="catalog"))
+    text = sc.breakdown_csv(_card(db, sc.normalize_filter(), group_by="catalog"))
 
     lines = text.strip().split("\r\n")
     assert lines[0] == ("group_by,key,label,total,never_evaluated,below_first_level,One,Two,"
                         "at_or_above_first_level,pct_at_or_above_first_level")
     assert "catalog,cat,cat,1,0,0,1,0,1,100.0" in lines
     assert any(line.startswith("catalog,'=cmd,") for line in lines)
+
+
+# --- a snapshot is counted only for a user who reads its UC table ---------------------
+
+def _ws_reading(*readable):
+    """A workspace client that reads only the given UC tables."""
+    from databricks.sdk.errors import PermissionDenied
+
+    ws = MagicMock()
+
+    def get(full_name):
+        if full_name not in readable:
+            raise PermissionDenied(f"no SELECT on {full_name}")
+        return MagicMock()
+
+    ws.tables.get.side_effect = get
+    return ws
+
+
+def _two_assets(env):
+    db, asset, snap = env
+    for name, order in (("a", 2), ("b", 2)):
+        row = asset(name, f"cat.s1.{name}")
+        snap(row, order, gates=_gates((2, "Docs", True), (1, "Desc", True)))
+    low = asset("c", "cat.s1.c")
+    snap(low, 1, gates=_gates((1, "Desc", True), (2, "Docs", False)))
+    return db
+
+
+def test_assets_the_user_cannot_read_in_uc_add_no_level_and_no_gate(env):
+    db = _two_assets(env)
+    ws = _ws_reading("cat.s1.a")
+
+    card = _card(db, sc.normalize_filter(), get_workspace_client=lambda: ws)
+
+    # b and c stay in the total, as never evaluated: what a user without a snapshot sees
+    assert (card.total, card.evaluated, card.never_evaluated) == (3, 1, 2)
+    assert _by_order(card) == {1: 0, 2: 1}
+    assert card.top_failing_gates == []
+
+
+def test_a_user_who_reads_every_table_sees_every_level_and_gate(env):
+    db = _two_assets(env)
+    ws = _ws_reading("cat.s1.a", "cat.s1.b", "cat.s1.c")
+
+    card = _card(db, sc.normalize_filter(), get_workspace_client=lambda: ws)
+
+    assert (card.total, card.evaluated, card.never_evaluated) == (3, 3, 0)
+    assert _by_order(card) == {1: 1, 2: 2}
+    assert [(g.name, g.failing_assets) for g in card.top_failing_gates] == [("Docs", 1)]
+
+
+def test_the_groups_count_only_the_snapshots_the_user_may_read(env):
+    db = _two_assets(env)
+
+    card = _card(db, sc.normalize_filter(), group_by="schema",
+                 get_workspace_client=lambda: _ws_reading("cat.s1.c"))
+
+    group = card.groups[0]
+    assert (group.total, group.evaluated, group.never_evaluated) == (3, 1, 2)
+    assert card.top_failing_gates[0].failing_assets == 1
+
+
+def test_a_snapshot_is_gated_by_the_table_it_was_evaluated_against(env):
+    db, asset, snap = env
+    row = asset("moved", "cat.s1.new")
+    table_gate = [{"level_order": 1, "policy_id": "p", "policy_name": "Desc",
+                   "passed": True, "uc_table_name": "cat.s1.old"}]
+    snap(row, 1, gates=json.dumps(table_gate))
+
+    # Reads the table the asset points to now, not the one the snapshot came from
+    new_only = _card(db, sc.normalize_filter(),
+                     get_workspace_client=lambda: _ws_reading("cat.s1.new"))
+    old_too = _card(db, sc.normalize_filter(),
+                    get_workspace_client=lambda: _ws_reading("cat.s1.old"))
+
+    assert new_only.evaluated == 0
+    assert old_too.evaluated == 1
+
+
+def test_unreadable_gate_results_hide_the_snapshot(env):
+    db, asset, snap = env
+    snap(asset("bad", "cat.s1.bad"), 1, gates="{not json")
+
+    card = _card(db, sc.normalize_filter())
+
+    assert (card.total, card.evaluated) == (1, 0)
+
+
+def test_a_uc_lookup_error_or_a_missing_client_fails_closed(env):
+    db = _two_assets(env)
+    broken = MagicMock()
+    broken.tables.get.side_effect = RuntimeError("UC is down")
+
+    def no_client():
+        raise RuntimeError("client could not be built")
+
+    for factory in (lambda: broken, no_client, lambda: None):
+        card = _card(db, sc.normalize_filter(), get_workspace_client=factory)
+
+        assert (card.total, card.evaluated) == (3, 0)
+        assert card.top_failing_gates == []
+
+
+def test_each_uc_table_is_read_once_per_scorecard(env):
+    db, asset, snap = env
+    for i in range(5):
+        snap(asset(f"t{i}", "cat.s1.same"), 1, gates=_gates((1, "Desc", True)))
+    ws = _ws_reading("cat.s1.same")
+
+    card = _card(db, sc.normalize_filter(), get_workspace_client=lambda: ws)
+
+    assert card.evaluated == 5
+    assert ws.tables.get.call_count == 1

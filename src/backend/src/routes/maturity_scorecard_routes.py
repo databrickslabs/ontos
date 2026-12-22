@@ -10,6 +10,7 @@ from fastapi.responses import Response
 
 from src.common.asset_access import readable_asset_ids
 from src.common.dependencies import CurrentUserDep, DBSessionDep
+from src.common.run_identity import RunIdentity
 from src.controller import maturity_scorecard as scorecard
 from src.models.maturity_scorecard import MaturityScorecard
 from src.routes.assets_routes import get_assets_manager
@@ -51,7 +52,9 @@ def get_asset_scorecard(
     """Coverage of the latest maturity snapshots, per level, with the top failing gates.
 
     With ``group_by`` it also returns the same numbers per domain, catalog or schema
-    (``skip``/``limit`` page the groups). Counts only the assets the caller may read.
+    (``skip``/``limit`` page the groups). Counts only the assets the caller may read;
+    an asset whose stored snapshot they can't read in Unity Catalog counts as never
+    evaluated and adds no gate (the rule of the per-asset history).
     Reads stored snapshots; evaluates nothing.
     """
     flt = _filter_or_400(domain=domain, catalog=catalog, schema_name=schema_, owner=owner,
@@ -59,7 +62,8 @@ def get_asset_scorecard(
     grouping = _group_by_or_400(group_by)
     restrict = readable_asset_ids(request, db, current_user, manager)
     return scorecard.build_scorecard(
-        db, flt, restrict_ids=restrict, group_by=grouping, skip=skip, limit=limit,
+        db, flt, get_workspace_client=RunIdentity.for_request(request).workspace_client,
+        restrict_ids=restrict, group_by=grouping, skip=skip, limit=limit,
     )
 
 
@@ -91,8 +95,8 @@ def export_asset_scorecard(
     grouping = _group_by_or_400(group_by)
     restrict = readable_asset_ids(request, db, current_user, manager)
     card = scorecard.build_scorecard(
-        db, flt, restrict_ids=restrict, group_by=grouping, skip=0,
-        limit=10**9, with_gates=False,
+        db, flt, get_workspace_client=RunIdentity.for_request(request).workspace_client,
+        restrict_ids=restrict, group_by=grouping, skip=0, limit=10**9, with_gates=False,
     )
     return Response(
         content=scorecard.breakdown_csv(card),

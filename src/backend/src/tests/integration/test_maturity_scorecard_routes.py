@@ -111,3 +111,103 @@ def test_export_kinds(client, estate):
     assert res.json()['detail']['code'] == 'maturity_scorecard_export_kind_unsupported'
     res = client.get(EXPORT, params={'kind': 'nope'})
     assert res.json()['detail']['code'] == 'maturity_scorecard_param_invalid'
+
+
+class TestScorecardVisibleToUcReaders:
+    """A stored snapshot counts only for a user whose own UC read of its table succeeds
+    now, the rule of the per-asset history (#2112 review)."""
+
+    @pytest.fixture
+    def tokens(self, monkeypatch):
+        """A workspace client per user token: A reads every table, B only cat.s1.a."""
+        from unittest.mock import MagicMock
+
+        from databricks.sdk.errors import PermissionDenied
+        from src.common import workspace_client as workspace_client_module
+
+        def reader(*readable):
+            ws = MagicMock()
+
+            def get(full_name):
+                if full_name not in readable:
+                    raise PermissionDenied(f'no SELECT on {full_name}')
+                return MagicMock()
+
+            ws.tables.get.side_effect = get
+            return ws
+
+        clients = {'token-a': reader('cat.s1.a', 'cat.s1.b', 'cat.s2.c'),
+                   'token-b': reader('cat.s1.a'), 'token-c': reader()}
+
+        def obo(request, *args, **kwargs):
+            return clients[request.headers['x-forwarded-access-token']]
+
+        monkeypatch.setattr(workspace_client_module, 'get_obo_workspace_client', obo)
+        return clients
+
+    @staticmethod
+    def _as(token):
+        return {'x-forwarded-access-token': token}
+
+    def test_a_reader_of_every_table_sees_every_level(self, client, estate, tokens):
+        body = client.get(URL, headers=self._as('token-a')).json()
+
+        assert (body['total'], body['evaluated']) == (3, 2)
+        assert (body['below_first_level'], body['at_or_above_first_level']) == (1, 1)
+
+    def test_a_reader_of_some_tables_counts_only_those_snapshots(self, client, estate, tokens):
+        res = client.get(URL, headers=self._as('token-b'), params={'group_by': 'schema'})
+
+        body = res.json()
+        # b's snapshot is hidden: it counts as never evaluated, not as below the first level
+        assert (body['total'], body['evaluated'], body['never_evaluated']) == (3, 1, 2)
+        assert (body['below_first_level'], body['at_or_above_first_level']) == (0, 1)
+        assert {g['key']: g['evaluated'] for g in body['groups']} == {'cat.s1': 1, 'cat.s2': 0}
+
+    def test_a_reader_of_no_table_gets_no_level(self, client, estate, tokens):
+        body = client.get(URL, headers=self._as('token-c')).json()
+
+        assert (body['total'], body['evaluated']) == (3, 0)
+        assert body['at_or_above_first_level'] == 0
+        assert [lv['count'] for lv in body['levels']] == [0]
+
+    def test_the_export_follows_the_same_rule(self, client, estate, tokens):
+        res = client.get(EXPORT, headers=self._as('token-b'), params={'group_by': 'catalog'})
+
+        assert res.text.strip().split('\r\n')[1] == 'catalog,cat,cat,3,2,0,1,1,33.3'
+
+    def test_the_gates_of_unreadable_assets_are_left_out(self, client, estate, tokens, db_session):
+        gates = ('[{"level_order": 2, "level_name": "Two", "policy_id": "p", '
+                 '"policy_name": "Docs", "required": true, "passed": false}]')
+        maturity_repo.create(db_session, name='Two', level_order=2, entity_type='Asset')
+        for row in db_session.query(MaturitySnapshotDb).all():
+            row.gate_results_json = gates
+        db_session.flush()
+
+        def failing(token):
+            body = client.get(URL, headers=self._as(token)).json()
+            return [g['failing_assets'] for g in body['top_failing_gates']]
+
+        assert failing('token-a') == [2]
+        assert failing('token-b') == [1]
+        assert failing('token-c') == []
+
+    def test_a_uc_lookup_error_fails_closed(self, client, estate, tokens):
+        tokens['token-a'].tables.get.side_effect = RuntimeError('UC is down')
+
+        body = client.get(URL, headers=self._as('token-a')).json()
+
+        assert (body['total'], body['evaluated']) == (3, 0)
+        assert client.get(EXPORT, headers=self._as('token-a')).status_code == 200
+
+    def test_no_client_for_the_user_fails_closed(self, client, estate, monkeypatch):
+        from src.common import workspace_client as workspace_client_module
+
+        def broken(*args, **kwargs):
+            raise RuntimeError('client could not be built')
+
+        monkeypatch.setattr(workspace_client_module, 'get_obo_workspace_client', broken)
+
+        body = client.get(URL).json()
+
+        assert (body['total'], body['evaluated']) == (3, 0)

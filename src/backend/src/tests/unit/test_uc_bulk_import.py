@@ -121,7 +121,8 @@ def test_an_imported_contract_is_readable_through_the_manager(engine):
     with Session(engine) as db:
         # The handler of GET /api/data-contracts/{id}, called without the HTTP layer
         contract = asyncio.run(get_contract(
-            contract_id, db, DataContractsManager(data_dir=Path('/tmp')), True, None))
+            contract_id, request=None, db=db, current_user=None,
+            manager=DataContractsManager(data_dir=Path('/tmp')), _=True, _contract=None))
 
     assert contract.status == 'draft'
     assert [(s.name, s.physicalName) for s in contract.contract_schema] == [('orders', _TABLES[0])]

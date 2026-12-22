@@ -1155,6 +1155,12 @@
         "valueNeedsVariable": "Usa {ASSET.MATURITY} o {ASSET.MATURITY_ORDER} nella chiave o nel valore.",
         "tablesOnlyHint": "Ricevono il tag solo tabelle e viste con un nome in Unity Catalog, non schemi né cataloghi. L'output dell'esecuzione conta gli asset saltati e il motivo.",
         "prefixHint": "Inizia la chiave con lo stesso prefisso delle altre chiavi attive (ontos_ per impostazione predefinita), così il job può rimuovere il tag quando una tabella perde il livello."
+      },
+      "ucDomain": {
+        "title": "Tag di dominio Unity Catalog",
+        "description": "Contrassegna ogni tabella con il tag di ogni dominio Unity Catalog a cui appartiene (domini principale e aggiuntivi collegati a Unity Catalog). La chiave è il nome del dominio e il tag non ha valore, come richiedono i domini Unity Catalog. I formati di chiave e di valore non si applicano.",
+        "invalidNameHint": "Un dominio il cui nome non può essere una chiave di tag (ad esempio contiene un trattino o un punto) non riceve alcun tag, e l'output dell'esecuzione lo nomina. Rinomina il dominio per correggere.",
+        "tablesOnlyHint": "Solo tabelle: schemi e cataloghi non ricevono tag di dominio da questo job."
       }
     },
     "entityPatterns": {
@@ -1385,6 +1391,12 @@
     "indirect": {
       "description": "Rendi persistenti le modifiche come file YAML in un repository Git per l'integrazione CI/CD.",
       "gitInfo": "Configura il repository Git nella scheda Git. Le modifiche verranno esportate nel volume UC configurato in /git-export/.",
+      "autoCommit": {
+        "label": "Commit automatico",
+        "description": "Esegui commit e push delle modifiche esportate a intervalli regolari. Disattivato: un amministratore le controlla e ne esegue il push dalla scheda Git.",
+        "interval": "Intervallo (secondi)",
+        "intervalInvalid": "Inserisci un numero intero di secondi tra {{min}} e {{max}}."
+      },
       "label": "Modalità indiretta"
     },
     "manual": {
@@ -1458,31 +1470,6 @@
       "data_product_type_seeded": "\"{{key}}\" è un tipo integrato e non può essere eliminato. Disattivalo invece.",
       "data_product_type_default_inactive": "\"{{key}}\" non può essere predefinito e inattivo contemporaneamente. Imposta prima un altro tipo come predefinito."
     }
-  },
-  "delivery": {
-    "description": "Configura come le modifiche di governance vengono propagate ai sistemi esterni. Più modalità possono essere attive contemporaneamente.",
-    "direct": {
-      "description": "Applica le modifiche direttamente a Unity Catalog tramite SDK (GRANT, assegnazioni di tag).",
-      "dryRun": "Modalità dry-run (registra le modifiche senza applicarle)",
-      "label": "Modalità diretta"
-    },
-    "indirect": {
-      "description": "Rendi persistenti le modifiche come file YAML in un repository Git per l'integrazione CI/CD.",
-      "gitInfo": "Configura il repository Git nella scheda Git. Le modifiche verranno esportate nel volume UC configurato in /git-export/.",
-      "autoCommit": {
-        "label": "Commit automatico",
-        "description": "Esegui commit e push delle modifiche esportate a intervalli regolari. Disattivato: un amministratore le controlla e ne esegue il push dalla scheda Git.",
-        "interval": "Intervallo (secondi)",
-        "intervalInvalid": "Inserisci un numero intero di secondi tra {{min}} e {{max}}."
-      },
-      "label": "Modalità indiretta"
-    },
-    "manual": {
-      "description": "Genera notifiche affinché gli amministratori applichino manualmente le modifiche nei sistemi esterni.",
-      "label": "Modalità manuale"
-    },
-    "saveButton": "Impostazioni di consegna salvate correttamente",
-    "title": "Modalità di consegna"
   },
   "certificationLevels": {
     "title": "Livelli di certificazione",
@@ -1580,13 +1567,16 @@
       "iconLabel": "Icona",
       "colorLabel": "Colore",
       "previewLabel": "Anteprima",
-      "levelNamePreview": "Nome livello"
+      "levelNamePreview": "Nome livello",
+      "entityTypeHelp": "Predefinito si applica a ogni tipo senza una propria scala (prodotti dati e contratti). I tipi che definiscono livelli propri (es. Authority Relation) ignorano Predefinito."
     },
     "entityTypes": {
       "all": "Prodotti e contratti di dati",
       "Asset": "Asset (tabelle, viste e viste di metriche)",
       "DataProduct": "Prodotti dati",
-      "DataContract": "Contratti dati"
+      "DataContract": "Contratti dati",
+      "AuthorityRelation": "Authority Relation",
+      "default": "Predefinito"
     },
     "delete": {
       "title": "Eliminare il livello di maturità?",
@@ -1609,7 +1599,15 @@
       "loaded_other": "{{count}} livelli di asset creati",
       "alreadyLoaded": "Esistono già livelli di asset: non è stato modificato nulla",
       "loadFailed": "Impossibile caricare i livelli predefiniti degli asset"
-    }
+    },
+    "noLevelsForKind": "Nessun livello di maturità per questo tipo. Cambia il filtro o aggiungine uno.",
+    "filter": {
+      "allKinds": "Tutti"
+    },
+    "noPoliciesAvailable": "Nessuna policy disponibile",
+    "descriptionPerKind": "Definisci la scala di maturità per tipo di entità (prodotti dati, contratti, authority relation). Ogni livello è controllato da policy di conformità; l'ordinamento è per tipo.",
+    "levelCount_one": "{{count}} livello",
+    "levelCount_other": "{{count}} livelli"
   },
   "directory": {
     "title": "Directory",

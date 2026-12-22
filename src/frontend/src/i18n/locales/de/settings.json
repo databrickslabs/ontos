@@ -1155,6 +1155,12 @@
         "valueNeedsVariable": "Verwenden Sie {ASSET.MATURITY} oder {ASSET.MATURITY_ORDER} im Schlüssel oder im Wert.",
         "tablesOnlyHint": "Nur Tabellen und Views mit einem Unity-Catalog-Namen werden getaggt, keine Schemas und Kataloge. Die Ausgabe des Laufs zählt die übersprungenen Assets und den Grund.",
         "prefixHint": "Beginnen Sie den Schlüssel mit demselben Präfix wie die anderen aktiven Schlüssel (standardmäßig ontos_), damit der Job das Tag entfernen kann, wenn eine Tabelle ihre Stufe verliert."
+      },
+      "ucDomain": {
+        "title": "Unity-Catalog-Domänen-Tags",
+        "description": "Versieht jede Tabelle mit dem Tag jeder Unity-Catalog-Domäne, zu der sie gehört (primäre und zusätzliche Domänen, die mit Unity Catalog verknüpft sind). Der Schlüssel ist der Domänenname, und der Tag hat keinen Wert, wie es Unity-Catalog-Domänen verlangen. Schlüssel- und Wertformate gelten hier nicht.",
+        "invalidNameHint": "Eine Domäne, deren Name kein Tag-Schlüssel sein kann (zum Beispiel mit Bindestrich oder Punkt), erhält keinen Tag, und die Ausgabe des Laufs nennt sie. Benennen Sie die Domäne um, um das zu beheben.",
+        "tablesOnlyHint": "Nur Tabellen: Schemas und Kataloge erhalten von diesem Job keinen Domänen-Tag."
       }
     },
     "entityPatterns": {
@@ -1385,6 +1391,12 @@
     "indirect": {
       "description": "Änderungen als YAML-Dateien in einem Git-Repository für die CI/CD-Integration speichern.",
       "gitInfo": "Konfigurieren Sie das Git-Repository im Git-Tab. Änderungen werden in das konfigurierte UC-Volume unter /git-export/ exportiert.",
+      "autoCommit": {
+        "label": "Automatisch committen",
+        "description": "Exportierte Änderungen in einem festen Intervall committen und pushen. Aus: Ein Admin prüft und pusht sie im Git-Tab.",
+        "interval": "Intervall (Sekunden)",
+        "intervalInvalid": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} Sekunden ein."
+      },
       "label": "Indirekter Modus"
     },
     "manual": {
@@ -1458,31 +1470,6 @@
       "data_product_type_seeded": "„{{key}}“ ist ein integrierter Typ und kann nicht gelöscht werden. Deaktivieren Sie ihn stattdessen.",
       "data_product_type_default_inactive": "„{{key}}“ kann nicht gleichzeitig Standard und inaktiv sein. Legen Sie zuerst einen anderen Typ als Standard fest."
     }
-  },
-  "delivery": {
-    "description": "Konfigurieren Sie, wie Governance-Änderungen an externe Systeme weitergegeben werden. Mehrere Modi können gleichzeitig aktiv sein.",
-    "direct": {
-      "description": "Änderungen direkt über das SDK auf Unity Catalog anwenden (GRANTs, Tag-Zuweisungen).",
-      "dryRun": "Testlauf-Modus (Änderungen protokollieren, ohne sie anzuwenden)",
-      "label": "Direkter Modus"
-    },
-    "indirect": {
-      "description": "Änderungen als YAML-Dateien in einem Git-Repository für die CI/CD-Integration speichern.",
-      "gitInfo": "Konfigurieren Sie das Git-Repository im Git-Tab. Änderungen werden in das konfigurierte UC-Volume unter /git-export/ exportiert.",
-      "autoCommit": {
-        "label": "Automatisch committen",
-        "description": "Exportierte Änderungen in einem festen Intervall committen und pushen. Aus: Ein Admin prüft und pusht sie im Git-Tab.",
-        "interval": "Intervall (Sekunden)",
-        "intervalInvalid": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} Sekunden ein."
-      },
-      "label": "Indirekter Modus"
-    },
-    "manual": {
-      "description": "Benachrichtigungen für Administratoren erstellen, um Änderungen in externen Systemen manuell anzuwenden.",
-      "label": "Manueller Modus"
-    },
-    "saveButton": "Zustellungseinstellungen erfolgreich gespeichert",
-    "title": "Zustellungsmodi"
   },
   "certificationLevels": {
     "title": "Zertifizierungsstufen",
@@ -1580,13 +1567,16 @@
       "iconLabel": "Symbol",
       "colorLabel": "Farbe",
       "previewLabel": "Vorschau",
-      "levelNamePreview": "Stufenname"
+      "levelNamePreview": "Stufenname",
+      "entityTypeHelp": "Standard gilt für jede Art ohne eigene Stufenfolge (Datenprodukte & Verträge). Arten mit eigenen Stufen (z. B. Authority Relations) ignorieren Standard."
     },
     "entityTypes": {
       "all": "Datenprodukte und Datenverträge",
       "Asset": "Assets (Tabellen, Views und Metric Views)",
       "DataProduct": "Datenprodukte",
-      "DataContract": "Datenverträge"
+      "DataContract": "Datenverträge",
+      "AuthorityRelation": "Authority Relations",
+      "default": "Standard"
     },
     "delete": {
       "title": "Reifegradstufe löschen?",
@@ -1609,7 +1599,15 @@
       "loaded_other": "{{count}} Asset-Stufen erstellt",
       "alreadyLoaded": "Asset-Stufen sind bereits vorhanden: nichts wurde geändert",
       "loadFailed": "Die Standardstufen für Assets konnten nicht geladen werden"
-    }
+    },
+    "noLevelsForKind": "Keine Reifegradstufen für diese Art. Ändern Sie den Filter oder fügen Sie eine hinzu.",
+    "filter": {
+      "allKinds": "Alle"
+    },
+    "noPoliciesAvailable": "Keine Richtlinien verfügbar",
+    "descriptionPerKind": "Definieren Sie die Reifegradstufenfolge pro Entitätsart (Datenprodukte, Verträge, Authority Relations). Jede Stufe wird durch Compliance-Richtlinien abgesichert; die Reihenfolge gilt pro Art.",
+    "levelCount_one": "{{count}} Stufe",
+    "levelCount_other": "{{count}} Stufen"
   },
   "directory": {
     "title": "Verzeichnis",

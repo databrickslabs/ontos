@@ -779,6 +779,7 @@
       "admin": "Accesso amministratore",
       "readWrite": "Accesso in lettura/scrittura",
       "readOnly": "Accesso in sola lettura",
+      "use": "Accesso di utilizzo",
       "none": "Nessun accesso",
       "unknown": "Accesso sconosciuto"
     }
@@ -802,7 +803,25 @@
     "tabInfo": "Info",
     "tabMemberships": "Appartenenze",
     "detailsFailed": "Impossibile recuperare i dettagli dell'utente",
-    "loadFailed": "Impossibile caricare i dati del profilo"
+    "loadFailed": "Impossibile caricare i dati del profilo",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Gruppi dell'area di lavoro non disponibili",
+        "description": "Databricks non ha restituito alcun gruppo per te, quindi la tua email viene usata come unico gruppo. Si applicano solo i ruoli assegnati alla tua email."
+      },
+      "scope_missing": {
+        "title": "Ontos non riesce a leggere i tuoi gruppi dell'area di lavoro",
+        "description": "Il tuo accesso Databricks per questa app non include le autorizzazioni richieste da Ontos; di solito la richiesta di autorizzazioni dell'app non è stata accettata. Hai effettuato l'accesso solo tramite email, quindi si applicano solo i ruoli assegnati alla tua email. Chiedi al tuo amministratore Ontos di aiutarti a concedere le autorizzazioni dell'app."
+      },
+      "user_token_missing": {
+        "title": "Ontos non riesce a leggere i tuoi gruppi dell'area di lavoro",
+        "description": "Databricks non ha trasmesso il tuo accesso a Ontos e l'app non è riuscita a trovarti autonomamente. Hai effettuato l'accesso solo tramite email, quindi si applicano solo i ruoli assegnati alla tua email. Chiedi al tuo amministratore Ontos di verificare l'autorizzazione utente dell'app."
+      },
+      "lookup_failed": {
+        "title": "Ontos non riesce a leggere i tuoi gruppi dell'area di lavoro",
+        "description": "La lettura del tuo account da Databricks non è riuscita. Hai effettuato l'accesso solo tramite email, quindi si applicano solo i ruoli assegnati alla tua email. Ricarica la pagina e, se il problema persiste, contatta il tuo amministratore Ontos."
+      }
+    }
   },
   "importSummary": {
     "created": "Creati: {{created}}.",

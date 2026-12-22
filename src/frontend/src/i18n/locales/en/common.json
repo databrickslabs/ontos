@@ -779,6 +779,7 @@
       "admin": "Admin Access",
       "readWrite": "Read/Write Access",
       "readOnly": "Read-Only Access",
+      "use": "Use Access",
       "none": "No Access",
       "unknown": "Unknown Access"
     }
@@ -802,7 +803,25 @@
     "tabInfo": "Info",
     "tabMemberships": "Memberships",
     "detailsFailed": "Failed to fetch user details",
-    "loadFailed": "Failed to load profile data"
+    "loadFailed": "Failed to load profile data",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Workspace groups unavailable",
+        "description": "Databricks returned no groups for you, so your email is used as your only group. Only roles assigned to your email apply."
+      },
+      "scope_missing": {
+        "title": "Ontos can't read your workspace groups",
+        "description": "Your Databricks sign-in for this app doesn't include the permissions Ontos requests, which usually means the app's permission prompt wasn't accepted. You're signed in by email only, so only roles assigned to your email apply. Ask your Ontos administrator to help you grant the app's permissions."
+      },
+      "user_token_missing": {
+        "title": "Ontos can't read your workspace groups",
+        "description": "Databricks didn't pass your user sign-in to Ontos, and the app couldn't look you up itself. You're signed in by email only, so only roles assigned to your email apply. Ask your Ontos administrator to check the app's user authorization."
+      },
+      "lookup_failed": {
+        "title": "Ontos can't read your workspace groups",
+        "description": "Reading your account from Databricks failed. You're signed in by email only, so only roles assigned to your email apply. Reload the page, and if this persists, contact your Ontos administrator."
+      }
+    }
   },
   "importSummary": {
     "created": "Created: {{created}}.",

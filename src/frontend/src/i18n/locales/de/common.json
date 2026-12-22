@@ -779,6 +779,7 @@
       "admin": "Admin-Zugriff",
       "readWrite": "Lese-/Schreibzugriff",
       "readOnly": "Nur-Lese-Zugriff",
+      "use": "Nutzungszugriff",
       "none": "Kein Zugriff",
       "unknown": "Unbekannter Zugriff"
     }
@@ -802,7 +803,25 @@
     "tabInfo": "Info",
     "tabMemberships": "Mitgliedschaften",
     "detailsFailed": "Benutzerdetails konnten nicht abgerufen werden",
-    "loadFailed": "Profildaten konnten nicht geladen werden"
+    "loadFailed": "Profildaten konnten nicht geladen werden",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Arbeitsbereichsgruppen nicht verfügbar",
+        "description": "Databricks hat keine Gruppen für Sie zurückgegeben, daher wird Ihre E-Mail-Adresse als einzige Gruppe verwendet. Es gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind."
+      },
+      "scope_missing": {
+        "title": "Ontos kann Ihre Arbeitsbereichsgruppen nicht lesen",
+        "description": "Ihre Databricks-Anmeldung für diese App enthält nicht die Berechtigungen, die Ontos anfordert. Meist wurde die Berechtigungsabfrage der App nicht bestätigt. Sie sind nur per E-Mail angemeldet, daher gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind. Bitten Sie Ihren Ontos-Administrator, Ihnen beim Erteilen der Berechtigungen zu helfen."
+      },
+      "user_token_missing": {
+        "title": "Ontos kann Ihre Arbeitsbereichsgruppen nicht lesen",
+        "description": "Databricks hat Ihre Benutzeranmeldung nicht an Ontos weitergegeben, und die App konnte Sie nicht selbst nachschlagen. Sie sind nur per E-Mail angemeldet, daher gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind. Bitten Sie Ihren Ontos-Administrator, die Benutzerautorisierung der App zu prüfen."
+      },
+      "lookup_failed": {
+        "title": "Ontos kann Ihre Arbeitsbereichsgruppen nicht lesen",
+        "description": "Ihr Konto konnte nicht aus Databricks gelesen werden. Sie sind nur per E-Mail angemeldet, daher gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind. Laden Sie die Seite neu und wenden Sie sich an Ihren Ontos-Administrator, falls das Problem bestehen bleibt."
+      }
+    }
   },
   "importSummary": {
     "created": "Erstellt: {{created}}.",

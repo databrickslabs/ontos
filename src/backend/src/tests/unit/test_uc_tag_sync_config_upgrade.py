@@ -51,6 +51,11 @@ ASSET_MATURITY = {
     "entity_type": "asset", "mapping": "maturity", "enabled": False,
     "tag_key_format": "ontos_maturity", "tag_value_format": "{ASSET.MATURITY}",
 }
+# The domain presence entry (#600), added the same way and disabled by default
+UC_DOMAIN_PRESENCE = {
+    "entity_type": "data_domain", "mapping": "uc_domain_presence", "enabled": False,
+    "tag_key_format": "", "tag_value_format": "",
+}
 
 
 @pytest.fixture
@@ -73,7 +78,7 @@ def test_the_yaml_default_marks_the_lifecycle_entries(definitions):
     param = next(d for d in definitions if d.name == "tag_sync_configs")
     marked = [e for e in param.default if e.get("mapping")]
 
-    assert marked == [CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY]
+    assert marked == [CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY, UC_DOMAIN_PRESENCE]
 
 
 def test_an_old_saved_list_gets_the_lifecycle_entries_appended(definitions):
@@ -85,7 +90,7 @@ def test_an_old_saved_list_gets_the_lifecycle_entries_appended(definitions):
     # first unmarked entry per type); the product entry comes last, so it wins the
     # shared key when both are enabled.
     assert result["tag_sync_configs"] == OLD_SAVED + [
-        CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY,
+        CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY, UC_DOMAIN_PRESENCE,
     ]
     assert result["prefix"] == "x_"
     assert configuration["tag_sync_configs"] == OLD_SAVED
@@ -98,11 +103,13 @@ def test_a_kept_but_disabled_lifecycle_entry_stays_disabled(definitions):
     result = add_missing_mapped_entries({"tag_sync_configs": saved}, definitions)
 
     # Only the missing contract entry is added; the product one is the admin's.
-    assert result["tag_sync_configs"] == saved + [CONTRACT_LIFECYCLE, ASSET_MATURITY]
+    assert result["tag_sync_configs"] == saved + [
+        CONTRACT_LIFECYCLE, ASSET_MATURITY, UC_DOMAIN_PRESENCE,
+    ]
 
 
 def test_a_list_with_both_lifecycle_entries_is_unchanged(definitions):
-    saved = OLD_SAVED + [CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY]
+    saved = OLD_SAVED + [CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY, UC_DOMAIN_PRESENCE]
 
     result = add_missing_mapped_entries({"tag_sync_configs": saved}, definitions)
 
@@ -125,8 +132,8 @@ def test_reading_an_old_saved_configuration_adds_the_mapping(db_session, jobs_ma
 
     configuration = jobs_manager.get_workflow_configuration(WORKFLOW)
 
-    assert configuration["tag_sync_configs"][-3:] == [
-        CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY,
+    assert configuration["tag_sync_configs"][-4:] == [
+        CONTRACT_LIFECYCLE, PRODUCT_LIFECYCLE, ASSET_MATURITY, UC_DOMAIN_PRESENCE,
     ]
     # Read only: the stored row isn't rewritten.
     stored = workflow_configuration_repo.get_configuration_dict(db_session,

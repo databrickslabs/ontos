@@ -198,6 +198,16 @@ import {
       maturity: 'alpha',
       showInLanding: true,
     },
+    {
+      id: 'authority-resolution',
+      name: 'Authority Resolution',
+      path: '/authority-resolution',
+      description: 'Author Authority Relations (ARF) and resolve agent decisions against them.',
+      icon: ClipboardCheck,
+      group: 'Govern',
+      maturity: 'beta',
+      showInLanding: true,
+    },
     // Deploy - Operationalize
     {
       id: 'estate-manager',

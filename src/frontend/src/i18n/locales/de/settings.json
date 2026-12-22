@@ -1155,6 +1155,12 @@
         "valueNeedsVariable": "Verwenden Sie {ASSET.MATURITY} oder {ASSET.MATURITY_ORDER} im Schlüssel oder im Wert.",
         "tablesOnlyHint": "Nur Tabellen und Views mit einem Unity-Catalog-Namen werden getaggt, keine Schemas und Kataloge. Die Ausgabe des Laufs zählt die übersprungenen Assets und den Grund.",
         "prefixHint": "Beginnen Sie den Schlüssel mit demselben Präfix wie die anderen aktiven Schlüssel (standardmäßig ontos_), damit der Job das Tag entfernen kann, wenn eine Tabelle ihre Stufe verliert."
+      },
+      "ucDomain": {
+        "title": "Unity-Catalog-Domänen-Tags",
+        "description": "Versieht jede Tabelle mit dem Tag jeder Unity-Catalog-Domäne, zu der sie gehört (primäre und zusätzliche Domänen, die mit Unity Catalog verknüpft sind). Der Schlüssel ist der Domänenname, und der Tag hat keinen Wert, wie es Unity-Catalog-Domänen verlangen. Schlüssel- und Wertformate gelten hier nicht.",
+        "invalidNameHint": "Eine Domäne, deren Name kein Tag-Schlüssel sein kann (zum Beispiel mit Bindestrich oder Punkt), erhält keinen Tag, und die Ausgabe des Laufs nennt sie. Benennen Sie die Domäne um, um das zu beheben.",
+        "tablesOnlyHint": "Nur Tabellen: Schemas und Kataloge erhalten von diesem Job keinen Domänen-Tag."
       }
     },
     "entityPatterns": {

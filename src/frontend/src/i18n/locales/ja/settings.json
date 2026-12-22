@@ -1155,6 +1155,12 @@
         "valueNeedsVariable": "キーまたは値に {ASSET.MATURITY} か {ASSET.MATURITY_ORDER} を使用してください。",
         "tablesOnlyHint": "タグが付くのは Unity Catalog 名を持つテーブルとビューだけで、スキーマやカタログには付きません。実行の出力に、スキップしたアセットの数と理由が表示されます。",
         "prefixHint": "テーブルがレベルを失ったときにジョブがタグを削除できるよう、キーは他の有効なキーと同じプレフィックス (既定は ontos_) で始めてください。"
+      },
+      "ucDomain": {
+        "title": "Unity Catalog ドメインのタグ",
+        "description": "各テーブルに、そのテーブルが属する Unity Catalog ドメイン(Unity Catalog にリンクされたプライマリドメインと追加ドメイン)のタグを付けます。キーはドメイン名で、Unity Catalog ドメインの要件に従い、タグに値はありません。キーと値の形式は適用されません。",
+        "invalidNameHint": "名前をタグキーにできないドメイン(たとえばハイフンやピリオドを含む)にはタグが付かず、実行の出力にその名前が表示されます。ドメイン名を変更して修正してください。",
+        "tablesOnlyHint": "テーブルのみ: スキーマとカタログには、このジョブによるドメインタグは付きません。"
       }
     },
     "entityPatterns": {

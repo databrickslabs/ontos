@@ -49,5 +49,5 @@ rdflib>=7.1.0
 pyshacl>=0.30.0
 jsonschema>=4.22.0
 bleach>=6.4.0
-pip-licenses>=5.1.0
+pip-licenses>=6.0.2
 fpdf2>=2.9.0

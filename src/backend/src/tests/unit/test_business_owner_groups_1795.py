@@ -25,10 +25,12 @@ from src.common.owner_groups import (
 )
 from src.common.workflow_executor import _resolve_role_to_users
 from src.controller.access_policies_manager import BusinessRoleAttributeSource
+from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.business_owners import BusinessOwnerDb
 from src.db_models.business_roles import BusinessRoleDb
 from src.db_models.data_domains import DataDomain
 from src.db_models.domain_associations import EntityDomainAssociationDb
+from src.db_models.metadata_generation import MetadataGenerationRunDb
 from src.repositories.entity_owners_repository import (
     resolve_domain_owner_emails,
     resolve_domain_owner_group_ids,
@@ -140,6 +142,72 @@ class TestOwnerRows:
         assert resolve_domain_owner_emails(db_session, 'data_contract', CONTRACT) == [
             'cro@example.com',
         ]
+
+
+def _run_with_domains(db, domain_names):
+    """A Generation Run selecting one table per domain name (None: a table with no domain).
+    Returns (run id, {domain name: domain})."""
+    asset_type = db.query(AssetTypeDb).filter(AssetTypeDb.name == 'Table').first()
+    if asset_type is None:
+        asset_type = AssetTypeDb(name='Table')
+        db.add(asset_type)
+        db.flush()
+    suffix = uuid.uuid4().hex[:6]
+    domains, selection = {}, []
+    for name in domain_names:
+        fqn = f'cat_{suffix}.sch.tbl_{name or "none"}'
+        asset = AssetDb(name=f'tbl_{name}', asset_type_id=asset_type.id, location=fqn)
+        db.add(asset)
+        db.flush()
+        selection.append({'fqn': fqn})
+        if name is not None:
+            domain = DataDomain(id=str(uuid.uuid4()), name=name, created_by='admin')
+            db.add(domain)
+            db.flush()
+            db.add(EntityDomainAssociationDb(
+                domain_id=domain.id, entity_id=str(asset.id), entity_type='asset',
+                is_primary=True,
+            ))
+            domains[name] = domain
+    run = MetadataGenerationRunDb(id=str(uuid.uuid4()), user_id='u', selection=selection)
+    db.add(run)
+    db.flush()
+    return run.id, domains
+
+
+class TestGenerationRunDomainOwners:
+    def test_users_give_emails_and_groups_give_group_ids(self, db_session):
+        run_id, domains = _run_with_domains(db_session, ['dom-a'])
+        role = _role(db_session, 'Chief Risk Officer')
+        _owner(db_session, 'data_domain', domains['dom-a'].id, role, email='cro@example.com')
+        _owner(db_session, 'data_domain', domains['dom-a'].id, role, group_id='g-risk',
+               name='Risk')
+
+        assert resolve_domain_owner_emails(
+            db_session, 'metadata_generation_run', run_id) == ['cro@example.com']
+        assert resolve_domain_owner_group_ids(
+            db_session, 'metadata_generation_run', run_id) == ['g-risk']
+
+    def test_domains_are_read_in_order_and_inactive_owners_skipped(self, db_session):
+        run_id, domains = _run_with_domains(db_session, ['dom-b', 'dom-a'])
+        role = _role(db_session, 'Chief Risk Officer')
+        _owner(db_session, 'data_domain', domains['dom-b'].id, role, group_id='g-b', name='B')
+        _owner(db_session, 'data_domain', domains['dom-a'].id, role, group_id='g-a', name='A')
+        _owner(db_session, 'data_domain', domains['dom-b'].id, role, group_id='g-old',
+               name='Old', active=False)
+
+        # Domains by name: dom-a before dom-b, whatever the selection order
+        assert resolve_domain_owner_group_ids(
+            db_session, 'metadata_generation_run', run_id) == ['g-a', 'g-b']
+        assert resolve_domain_owner_emails(
+            db_session, 'metadata_generation_run', run_id) == []
+
+    def test_a_run_without_domains_has_no_owners(self, db_session):
+        run_id, _ = _run_with_domains(db_session, [None])
+
+        assert resolve_domain_owner_emails(db_session, 'metadata_generation_run', run_id) == []
+        assert resolve_domain_owner_group_ids(
+            db_session, 'metadata_generation_run', run_id) == []
 
 
 class TestGroupMembersAreExpandedById:

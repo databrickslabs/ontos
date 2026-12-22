@@ -2388,7 +2388,10 @@ nothing, so run the bulk evaluation above to fill or refresh the numbers.
   be read) is counted in its own column, never as failed or passed.
 - **Who sees what.** The scorecard counts only the assets the user may read: users with
   Assets read/write access see all of them, others only the assets linked to data products
-  they can access. It needs no permission of its own.
+  they can access. It needs no permission of its own. A stored result also needs the
+  user's own Unity Catalog read of the table it was evaluated against, as in the asset's
+  maturity history: an asset the user cannot read there still counts in the total, as never
+  evaluated, and adds no level or failing gate. If the read fails, the result stays hidden.
 
 The API is `GET /api/maturity-scorecard/assets` (with `group_by`, `domain`, `catalog`,
 `schema`, `owner`, `asset_type`) and `GET /api/maturity-scorecard/assets/export?kind=breakdown`.

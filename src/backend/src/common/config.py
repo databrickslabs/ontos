@@ -145,6 +145,29 @@ class Settings(BaseSettings):
         except (TypeError, ValueError):
             return 60
 
+    # MCP write safety (#2190). Both are off by default: the defaults keep every write
+    # tool a token's scopes and the caller's levels allow, and a destructive tool runs
+    # on its first call.
+    # MCP_ALLOWED_WRITE_TOOLS: comma-separated tool names. When set, only the write and
+    # destructive tools named here are listed and callable over MCP (an empty value
+    # allows none); read tools are not affected.
+    MCP_ALLOWED_WRITE_TOOLS: Optional[str] = Field(None, env='MCP_ALLOWED_WRITE_TOOLS')
+    # MCP_CONFIRM_DESTRUCTIVE: a destructive tool first returns a preview and a
+    # confirmation token and changes nothing; the apply call repeats the token.
+    MCP_CONFIRM_DESTRUCTIVE: bool = Field(False, env='MCP_CONFIRM_DESTRUCTIVE')
+    # Seconds a confirmation token stays valid (10..3600).
+    MCP_CONFIRMATION_TTL_SECONDS: int = Field(300, env='MCP_CONFIRMATION_TTL_SECONDS')
+
+    @field_validator('MCP_CONFIRMATION_TTL_SECONDS', mode='before')
+    @classmethod
+    def _confirmation_ttl_in_range(cls, value: Any) -> int:
+        """A TTL out of 10..3600 (or not a number) is brought into it, so a bad
+        environment value can't block startup."""
+        try:
+            return min(max(int(value), 10), 3600)
+        except (TypeError, ValueError):
+            return 300
+
     # Job settings
     # Track the Databricks job cluster ID (string). Do not scan clusters.
     # If not set (None), jobs will use Databricks serverless compute.

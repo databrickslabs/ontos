@@ -41,6 +41,7 @@ from src.tools.caller import (
     resolve_tool_caller,
     scope_allows,
 )
+from src.tools import write_gate
 from src.tools.registry import create_default_registry
 
 logger = get_logger(__name__)
@@ -337,7 +338,8 @@ class MCPHandler:
                     continue
                 filtered_tools.append(tool_def)
         
-        return {"tools": filtered_tools}
+        # Opt-in write tools and the token parameter of destructive ones (#2190)
+        return {"tools": write_gate.list_definitions(filtered_tools, self._settings)}
     
     async def _handle_tools_call(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Handle tools/call request."""
@@ -373,6 +375,21 @@ class MCPHandler:
                 {"required_scope": required_scope, "token_scopes": self._token_info.scopes}
             )
         
+        # A write tool the server setting doesn't name is refused as if it weren't listed.
+        not_enabled = write_gate.refuse_if_not_enabled(self._settings, tool_name)
+        if not_enabled:
+            self._audit(
+                action=write_gate.NOT_ENABLED_AUDIT_ACTION,
+                success=False,
+                details={
+                    "tool_name": tool_name,
+                    "error_code": not_enabled.error_code,
+                    "token_name": self._token_info.name,
+                    "session_id": self._session_id,
+                },
+            )
+            return _tool_error_result(not_enabled.error or "", not_enabled.to_dict())
+
         # The UC workspace client is built only when a tool reads it (which sets
         # self._identity_mode); the identity itself is verified just below.
         ctx = self._create_tool_context()
@@ -390,8 +407,20 @@ class MCPHandler:
             "identity_mode": None,
             "auth_path": ctx.caller.auth_path,
         }
+        audit_action = write_gate.CALL_AUDIT_ACTION
         try:
-            result = check_tool_permission(tool, ctx) or await tool.execute(ctx, **tool_args)
+            result = check_tool_permission(tool, ctx)
+            if result is None:
+                # Destructive tools take two calls when confirmation is on (#2190)
+                gate = write_gate.confirm(tool, ctx, self._settings, self._token_info, tool_args)
+                if gate:
+                    audit_action = gate.audit_action
+                    details_for_audit.update(gate.audit)
+                    tool_args = gate.arguments
+                if gate and gate.result:
+                    result = gate.result
+                else:
+                    result = await tool.execute(ctx, **tool_args)
             if self._workspace_client_error is not None:
                 # The tool read the client and turned its failure into a result.
                 raise self._workspace_client_error
@@ -443,7 +472,7 @@ class MCPHandler:
                 # Links this entry to the IDENTITY_REJECTED one without relying on time.
                 details_for_audit["is_error"] = True
                 details_for_audit["error_code"] = "obo_setup_failed"
-            self._audit(action="TOOL_CALL", success=success, details=details_for_audit)
+            self._audit(action=audit_action, success=success, details=details_for_audit)
     
     def _has_scope(self, required_scope: str, alternatives: tuple = ()) -> bool:
         """Check if the token has the tool's required scope, or one of its alternatives.

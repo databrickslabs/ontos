@@ -167,6 +167,7 @@ class GraphFreshnessResponse(BaseModel):
 INTERNAL_GRAPH_CONTEXTS = frozenset({
     "urn:meta:sources",
     "urn:semantic-links",
+    "urn:concept-alignments",
     "urn:x-rdflib:default",
     "urn:app-entities",
     "urn:demo",

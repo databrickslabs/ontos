@@ -740,3 +740,85 @@ class GetConceptNeighborsTool(BaseTool):
                 data={"outgoing": [], "incoming": []}
             )
 
+
+
+class ListConceptAlignmentSuggestionsTool(BaseTool):
+    """Suggested alignments of a concept to concepts of other collections and bundled ontologies."""
+
+    name = "list_concept_alignment_suggestions"
+    category = "semantic"
+    description = (
+        "List suggested alignments of a concept to concepts in other collections and the bundled "
+        "industry ontologies: the proposed SKOS link (exactMatch, closeMatch or broadMatch), a "
+        "score over the signals that apply (label, synonym, parent, definition, embedding), the "
+        "evidence_coverage of that score and any same-name-different-meaning demotion. Read-only: "
+        "nothing is linked until a person accepts a suggestion in the app."
+    )
+    parameters = {
+        "concept_iri": {
+            "type": "string",
+            "description": "IRI of the concept to find alignments for",
+        },
+        "max_suggestions": {
+            "type": "integer",
+            "description": "Maximum number of suggestions (default: 10, max: 25)",
+        },
+    }
+    required_params = ["concept_iri"]
+    required_scope = "semantic:read"
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
+
+    async def execute(
+        self, ctx: ToolContext, concept_iri: str, max_suggestions: int = 10
+    ) -> ToolResult:
+        if not ctx.semantic_models_manager:
+            return ToolResult(success=False, error="Semantic models not available",
+                              data={"suggestions": []})
+        # A product or contract node the caller can't read is answered like an unknown concept.
+        if read_access.iri_is_unreadable(ctx, concept_iri):
+            return ToolResult(success=True, data={
+                "concept_iri": concept_iri, "suggestions": [], "total_found": 0})
+        try:
+            from src.controller.concept_alignment_manager import (
+                AlignmentError, ConceptAlignmentManager,
+            )
+            manager = ConceptAlignmentManager(
+                ctx.db, ctx.semantic_models_manager, ctx.search_manager)
+            try:
+                result = manager.suggest_for_concept(
+                    concept_iri, limit=max(1, min(int(max_suggestions or 10), 25)))
+            except AlignmentError as e:
+                return ToolResult(success=False, error=e.message, error_code=e.code,
+                                  data={"suggestions": []})
+            suggestions = [
+                {
+                    "target_iri": s.target_iri,
+                    "target_label": s.target_label,
+                    "target_collection": s.target_collection,
+                    "target_origin": s.target_origin,
+                    "link_type": s.link_type,
+                    "score": s.score,
+                    "evidence_coverage": s.evidence_coverage,
+                    "low_evidence": s.low_evidence,
+                    "signals": [
+                        {"name": g.name, "score": g.score, "informative": g.informative,
+                         "detail": g.detail, "not_informative_reason": g.reason_code}
+                        for g in s.signals
+                    ],
+                    "demotions": [d.code for d in s.demotions],
+                }
+                for s in result.suggestions
+                if not read_access.iri_is_unreadable(ctx, s.target_iri)
+            ]
+            return ToolResult(success=True, data={
+                "concept_iri": concept_iri,
+                "concept_label": result.concept_label,
+                "suggestions": suggestions,
+                "total_found": len(suggestions),
+                "embedding_used": result.run.embedding_used,
+                "rejected_count": result.rejected_count,
+            })
+        except Exception as e:
+            return ToolResult(
+                success=False, **tool_failure("list_concept_alignment_suggestions", e),
+                data={"suggestions": []})

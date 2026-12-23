@@ -66,6 +66,7 @@ SEMANTIC_READS = {
     'get_concept_neighbors': {'concept_iri': 'http://example.com/onto#Customer'},
     'list_semantic_links': {'entity_type': 'data_product', 'entity_id': 'p1'},
     'find_entities_by_concept': {'concept_iri': 'http://example.com/onto#Customer'},
+    'list_concept_alignment_suggestions': {'concept_iri': 'http://example.com/onto#Customer'},
 }
 
 

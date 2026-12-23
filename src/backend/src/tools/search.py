@@ -7,6 +7,7 @@ Tools for global search across all indexed features.
 from typing import Any, Dict, List, Optional
 
 from src.common.logging import get_logger
+from src.tools import clarification as clar
 from src.tools import read_access
 from src.tools import visibility as vis
 from src.tools.base import ANY_CALLER, BaseTool, ToolContext, ToolResult, tool_failure
@@ -36,6 +37,48 @@ def label_untrusted_rows(data: Dict[str, Any]) -> None:
             labelled = True
     if labelled:
         data["untrusted_content_note"] = UNTRUSTED_CONTENT_NOTE
+
+
+def _clarify(
+    ctx: ToolContext,
+    data: Dict[str, Any],
+    query: str,
+    offset: int,
+    allow_clarification: Optional[bool],
+    clarification_choice: Optional[str],
+) -> None:
+    """Ask which reading is meant when the best matches share a title, not a domain or definition.
+
+    Only for the first page of a scored query, among rows of the best match's type (a
+    glossary term and a product with one name are not the same term). See #2188.
+    """
+    rows = data.get("results", [])
+    if offset or not rows or rows[0].get("relevance_score") is None:
+        return
+    policy = clar.resolve_policy(ctx, allow_clarification, clarification_choice)
+    if not policy.allowed:
+        return
+    best_type = rows[0].get("type")
+    outcome = clar.evaluate(
+        policy, query, GlobalSearchTool.name, "query",
+        [
+            clar.Candidate(
+                id=str(row["id"]),
+                label=row.get("title") or "",
+                score=row["relevance_score"],
+                definition=row.get("description"),
+                context={k: row[k] for k in ("domain", "type") if row.get(k)},
+            )
+            for row in rows
+            if row.get("type") == best_type and row.get("relevance_score") is not None
+        ],
+    )
+    if outcome.kind == "narrow":
+        data["results"] = [r for r in rows if str(r["id"]) not in outcome.drop_ids]
+        dropped = len(rows) - len(data["results"])
+        data["returned"] = len(data["results"])
+        data["total_count"] = max(0, data.get("total_count", 0) - dropped)
+    clar.annotate(data, outcome)
 
 
 class GlobalSearchTool(BaseTool):
@@ -75,6 +118,7 @@ class GlobalSearchTool(BaseTool):
         "visibility": vis.VISIBILITY_PARAM,
         "min_certification_level": vis.MIN_CERTIFICATION_PARAM,
         "include_history": vis.INCLUDE_HISTORY_PARAM,
+        **clar.CLARIFICATION_PARAMS,
     }
     required_params = ["query"]
     required_scope = "search:read"
@@ -90,6 +134,8 @@ class GlobalSearchTool(BaseTool):
         visibility: Optional[str] = None,
         min_certification_level: Optional[int] = None,
         include_history: bool = False,
+        allow_clarification: Optional[bool] = None,
+        clarification_choice: Optional[str] = None,
     ) -> ToolResult:
         """Execute global search over the in-memory search index."""
         logger.info(f"[global_search] Starting - query='{query}', type={type}, limit={limit}, offset={offset}")
@@ -129,6 +175,7 @@ class GlobalSearchTool(BaseTool):
                 allowed_features=read_access.allowed_features(ctx),
             )
             vis.annotate(ctx, data["results"])
+            _clarify(ctx, data, query, offset, allow_clarification, clarification_choice)
             label_untrusted_rows(data)
             data["visibility"] = applied
             logger.info(

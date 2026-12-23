@@ -82,6 +82,22 @@ and the page the user is on (so an answer on a contract detail page is
 scoped to that contract). Deeper personalization — mode-aware starter
 prompts, page-specific tool selection — is evolving.
 
+### Asking instead of guessing {#clarification}
+
+When a search term has more than one plausible meaning, Ask Ontos asks
+which one you mean instead of answering a question you did not ask. A
+term is ambiguous when the best glossary or index matches share a name
+and score about the same, but differ in collection, domain, type or
+definition (for example two "Revenue" concepts in different glossaries).
+The decision is made by the search tools, not by the model.
+
+Ask Ontos then shows 2 to 5 choices, each with its context and a
+one-line definition. Picking one sends your question again, reworded
+with that choice, and the answer continues from it. It asks at most once
+per question: if another term is still ambiguous, Ask Ontos answers with
+its best match and lists the alternatives. A request can turn this off
+with `allow_clarification: false` on `POST /api/llm-search/chat`.
+
 ### What it deliberately won't do {#wont-do}
 
 - Run write queries against UC data tables. Read-only by default.
@@ -147,6 +163,20 @@ canonical JSON-schema definition from `tool.to_mcp_format()`. The MCP
 endpoint also implements the protocol's `initialize`, `ping`, and
 notification semantics; SSE transport is available for streaming agent
 sessions.
+
+#### Ambiguous terms over MCP {#mcp-clarification}
+
+`global_search` and `search_glossary_terms` take two optional arguments.
+`allow_clarification` (default `false`, so agents and benchmarks keep
+getting a best-effort answer) makes an ambiguous term come back with
+`needs_clarification: true` and a `clarification` object: a `code`,
+`params`, an English `message` and 2 to 5 `options`. Each option has an
+`id`, `label`, `context`, `definition`, a `reworded_query` and a
+`follow_up` (the tool call that continues with it). The ranked results
+are still returned, so a client that ignores the new fields works as
+before. Send the chosen `id` as `clarification_choice` to leave out the
+other readings; a call that carries a choice never asks again and lists
+any other ambiguity under `alternatives`.
 
 #### What MCP isn't {#mcp-isnt}
 

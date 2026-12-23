@@ -91,6 +91,10 @@ class ToolContext:
     # The search and list tools' default ``visibility`` (src.tools.visibility):
     # "published" for MCP, "readable" for Ask Ontos.
     default_visibility: str = "published"
+    # What the search tools do about an ambiguous term (src.tools.clarification.
+    # ClarificationPolicy), set by Ask Ontos from the chat request. None for MCP:
+    # the tool's own arguments decide, and clarification is off unless they ask.
+    clarification: Optional[Any] = None
     data_products_manager: Optional[Any] = None
     data_contracts_manager: Optional[Any] = None
     semantic_models_manager: Optional[Any] = None

@@ -292,6 +292,17 @@ def _user_context_block(
     return "\n".join(lines)
 
 
+# Added when the user is answering a clarification question (#2188): the search
+# tools already carry their choice, and the question is never asked twice.
+CLARIFICATION_ANSWERED_SECTION = (
+    "## Clarification already answered\n\n"
+    "The user's last message answers a clarification question: the search tools already "
+    "apply the reading they chose. Do not ask which reading they mean. If a tool result "
+    "still lists `alternatives` for another ambiguous term, answer with the best match and "
+    "mention those alternatives briefly."
+)
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -305,6 +316,7 @@ def get_system_prompt(
     page_url: Optional[str] = None,
     selected_entity: Optional[Dict[str, Any]] = None,
     adoption_mode: Optional[str] = None,
+    clarification_answered: bool = False,
 ) -> str:
     """Return the system prompt for the Ask Ontos copilot.
 
@@ -339,6 +351,9 @@ def get_system_prompt(
     user_block = _user_context_block(role, page_name, page_url, selected_entity)
     if user_block:
         sections.append(user_block)
+
+    if clarification_answered:
+        sections.append(CLARIFICATION_ANSWERED_SECTION)
 
     if not sections:
         return _DEFAULT_SYSTEM_PROMPT

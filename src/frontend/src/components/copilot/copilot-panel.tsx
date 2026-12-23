@@ -24,7 +24,13 @@ import {
 import { useCopilotQuestions } from '@/hooks/use-copilot-questions';
 import { useUICustomizationStore } from '@/stores/ui-customization-store';
 import type { LLMConfig } from '@/types/llm';
-import type { ChatMessage, LLMSearchStatus, SessionSummary } from '@/types/llm-search';
+import type {
+  ChatMessage,
+  ClarificationOption,
+  LLMSearchStatus,
+  SessionSummary,
+} from '@/types/llm-search';
+import { ClarificationChoices } from '@/components/search/clarification-choices';
 import { chatMessageText } from '@/lib/chat-message-text';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
@@ -35,7 +41,15 @@ const WELCOME_DISMISSED_KEY = 'copilot-welcome-dismissed';
 // as a structured `## Current user context` preamble in the system prompt.
 // No need to prefix the user's message client-side anymore.
 
-function CopilotMessage({ message }: { message: ChatMessage }) {
+function CopilotMessage({
+  message,
+  onChooseClarification,
+  clarificationDisabled,
+}: {
+  message: ChatMessage;
+  onChooseClarification?: (option: ClarificationOption) => void;
+  clarificationDisabled?: boolean;
+}) {
   const { t } = useTranslation(['search']);
   const isUser = message.role === 'user';
 
@@ -55,6 +69,13 @@ function CopilotMessage({ message }: { message: ChatMessage }) {
       `}>
         {isUser ? (
           <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.content}</p>
+        ) : message.clarification && onChooseClarification ? (
+          <ClarificationChoices
+            clarification={message.clarification}
+            onChoose={onChooseClarification}
+            disabled={clarificationDisabled}
+            compact
+          />
         ) : (
           <div className="prose prose-sm dark:prose-invert max-w-none break-words [overflow-wrap:anywhere] [&_code]:break-all [&_a]:break-all [&_pre]:whitespace-pre-wrap [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
             <ReactMarkdown
@@ -210,6 +231,20 @@ export default function CopilotPanel() {
       return;
     }
 
+    setInput('');
+    await submitMessage(messageContent);
+  };
+
+  // The user picked one reading of an ambiguous term: ask again with it (#2188).
+  const handleChooseClarification = (option: ClarificationOption) => {
+    if (isLoading || !hasLLMConsent(llmConfig)) return;
+    void submitMessage(option.reworded_query, { option_id: option.id });
+  };
+
+  const submitMessage = async (
+    messageContent: string,
+    clarificationReply?: { option_id: string },
+  ) => {
     const userMessage: ChatMessage = {
       id: `temp-${Date.now()}`,
       role: 'user',
@@ -218,11 +253,12 @@ export default function CopilotPanel() {
     };
 
     setMessages((prev) => [...prev, userMessage]);
-    setInput('');
     setIsLoading(true);
 
     try {
-      const response = await sendMessage(messageContent, currentSessionId);
+      const response = await sendMessage(
+        messageContent, currentSessionId, undefined, clarificationReply,
+      );
       setCurrentSessionId(response.session_id);
       setMessages((prev) => [...prev, response.message]);
       const updatedSessions = await fetchSessions();
@@ -497,8 +533,13 @@ export default function CopilotPanel() {
               </div>
             ) : (
               <div className="space-y-3">
-                {messages.map((message) => (
-                  <CopilotMessage key={message.id} message={message} />
+                {messages.map((message, index) => (
+                  <CopilotMessage
+                    key={message.id}
+                    message={message}
+                    onChooseClarification={handleChooseClarification}
+                    clarificationDisabled={isLoading || index < messages.length - 1}
+                  />
                 ))}
                 {isLoading && (
                   <div className="flex gap-2">

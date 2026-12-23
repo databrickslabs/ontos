@@ -34,7 +34,9 @@ from src.models.llm_search import (
     SearchDataProductsParams, SearchGlossaryTermsParams,
     GetDataProductCostsParams, GetTableSchemaParams, ExecuteAnalyticsQueryParams
 )
+from src.models.clarification import Clarification
 from src.tools import ToolRegistry, ToolContext, create_default_registry
+from src.tools import clarification as clar
 from src.tools.base import ToolCaller
 
 logger = get_logger(__name__)
@@ -384,6 +386,10 @@ class LLMSearchManager:
         self._chat_context: Optional[Dict[str, Any]] = None
         # The caller the tools act for, set by ``chat()`` like ``_chat_context``.
         self._tool_caller: Optional[ToolCaller] = None
+        # What the search tools do about an ambiguous term in this chat call (#2188), and
+        # the clarification a tool raised, which ends the turn. Set and cleared like the above.
+        self._clarification_policy: Optional[clar.ClarificationPolicy] = None
+        self._pending_clarification: Optional[Clarification] = None
 
         # Initialize tool registry with all default tools
         self._tool_registry = create_default_registry()
@@ -404,6 +410,7 @@ class LLMSearchManager:
             caller=self._tool_caller,
             # The chat shows what its user may read (drafts they own included).
             default_visibility="readable",
+            clarification=self._clarification_policy,
         )
     
     def _get_latest_user_message(self, session: ConversationSession) -> str:
@@ -475,6 +482,8 @@ class LLMSearchManager:
         feature_id: Optional[str] = None,
         selected_entity: Optional[Dict[str, Any]] = None,
         caller: Optional[ToolCaller] = None,
+        allow_clarification: bool = True,
+        clarification_choice: Optional[str] = None,
     ) -> ChatResponse:
         """
         Process a chat message and return the assistant's response.
@@ -497,6 +506,11 @@ class LLMSearchManager:
                 (Phase 3). Dict with optional ``type``, ``name``, ``id``.
             caller: Who the tools act for. Without one, tools that change
                 data are refused.
+            allow_clarification: When true, an ambiguous search term ends the
+                turn with a clarification (2-5 options) instead of a guess.
+            clarification_choice: The id of the option the user chose from an
+                earlier clarification. The answer continues with it, and no
+                second clarification is made for this question.
 
         Returns:
             ChatResponse with the assistant's message
@@ -512,6 +526,13 @@ class LLMSearchManager:
             "selected_entity": selected_entity,
         }
         self._tool_caller = caller
+        choice = (clarification_choice or "").strip() or None
+        self._clarification_policy = clar.ClarificationPolicy(
+            allowed=bool(allow_clarification) or choice is not None,
+            used=choice is not None,
+            choice=choice,
+        )
+        self._pending_clarification = None
         try:
             return await self._chat_inner(
                 user_message=user_message,
@@ -522,6 +543,8 @@ class LLMSearchManager:
         finally:
             self._chat_context = None
             self._tool_caller = None
+            self._clarification_policy = None
+            self._pending_clarification = None
 
     async def _chat_inner(
         self,
@@ -571,7 +594,12 @@ class LLMSearchManager:
             assistant_msg = self._session_store.add_message(
                 self._db, session.id, MessageRole.ASSISTANT, content=response_content
             )
-            
+            if self._pending_clarification is not None:
+                # The options ride on the response only: the session keeps the English text.
+                assistant_msg = assistant_msg.model_copy(
+                    update={"clarification": self._pending_clarification}
+                )
+
             return ChatResponse(
                 session_id=session.id,
                 message=assistant_msg,
@@ -658,7 +686,10 @@ class LLMSearchManager:
         categories = classify_query(user_query)
 
         # Get filtered tool definitions based on query categories
-        tool_definitions = self._tool_registry.get_openai_definitions_filtered(categories)
+        # The model doesn't set the clarification arguments: the chat request does.
+        tool_definitions = clar.without_clarification_params(
+            self._tool_registry.get_openai_definitions_filtered(categories)
+        )
         tool_names = [td["function"]["name"] for td in tool_definitions]
         logger.info(f"Using {len(tool_definitions)} tools for categories: {categories}")
 
@@ -699,6 +730,9 @@ class LLMSearchManager:
             page_url=self._chat_context.get("page_url") if self._chat_context else None,
             selected_entity=self._chat_context.get("selected_entity") if self._chat_context else None,
             adoption_mode=adoption_mode,
+            clarification_answered=bool(
+                self._clarification_policy and self._clarification_policy.choice
+            ),
         )
 
         if debug_info is not None:
@@ -837,6 +871,31 @@ class LLMSearchManager:
                     self._session_store.add_message(
                         self._db, session_id, MessageRole.TOOL,
                         content=json.dumps(result_dict), tool_call_id=tc.id
+                    )
+
+                    # An ambiguous term ends the turn: ask which reading is meant (#2188).
+                    if (
+                        result.success
+                        and result_dict.get("needs_clarification")
+                        and self._pending_clarification is None
+                        and self._clarification_policy is not None
+                        and self._clarification_policy.allowed
+                    ):
+                        self._pending_clarification = clar.reword_for_question(
+                            Clarification(**result_dict["clarification"]), user_query
+                        )
+
+                if self._pending_clarification is not None:
+                    if debug_info is not None:
+                        if iter_debug is not None:
+                            debug_info["iterations"].append(iter_debug)
+                        debug_info["total_tool_calls"] = total_tool_calls
+                        debug_info["total_iterations"] = iteration + 1
+                        debug_info["total_elapsed_ms"] = int((time.time() - process_start) * 1000)
+                        debug_info["clarification_requested"] = True
+                    return (
+                        clar.render_text(self._pending_clarification),
+                        total_tool_calls, sources, debug_info,
                     )
             else:
                 reply_content = assistant_message.content or ""

@@ -21,6 +21,7 @@ from src.common.features import FeatureAccessLevel
 from src.common import authority_resolution_dna as authority_dna
 from src.tools.base import BaseTool, ToolContext, ToolResult, tool_failure
 from src.controller.authority_resolution_manager import (
+    CORRELATION_REQUESTER,
     DECISION_SOURCE_MCP,
     AuthorityResolutionManager,
     canonical_identity_fields,
@@ -107,7 +108,8 @@ class ResolveAuthorityTool(BaseTool):
         "span_id (letters, digits and . _ : / -, at most 128 characters) are recorded with a "
         "recorded decision and let the case's decisions be listed together; they are read from "
         "the top level only, not from context. The parent must exist, be in the same case and "
-        "not be an evidence row. decision_id is the recorded decision's id, or null when nothing "
+        "not be an evidence row. The calling identity is kept as requested_by on such a row. "
+        "decision_id is the recorded decision's id, or null when nothing "
         "was recorded."
     )
     parameters = {
@@ -176,7 +178,7 @@ class ResolveAuthorityTool(BaseTool):
                 semantic_models_manager=ctx.semantic_models_manager,
                 obo_ws_factory=ctx.obo_workspace_client_factory,
                 app_ws_factory=_app_sp_workspace_client,
-                correlation=correlation,
+                correlation={**correlation, CORRELATION_REQUESTER: getattr(caller, "email", None)},
             )
         except Exception as e:
             return ToolResult(success=False, **tool_failure("resolve_authority", e))

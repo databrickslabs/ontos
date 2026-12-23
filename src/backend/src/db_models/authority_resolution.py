@@ -298,6 +298,8 @@ class AuthorityDecisionDb(Base):
     )
     trace_id = Column(String(128), nullable=True)
     span_id = Column(String(128), nullable=True)
+    # The caller who recorded a decision with a case or a parent (the Use caller, not the signer).
+    requested_by = Column(String, nullable=True)
 
     actor_identity = Column(String, nullable=True)    # who signed off in this decision
     action = Column(String, nullable=True)

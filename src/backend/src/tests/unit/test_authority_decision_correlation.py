@@ -352,6 +352,7 @@ def test_the_mcp_tool_records_the_correlation_for_a_use_caller(db_session, monke
     assert out.success and out.data["verdict"] == VERDICT_APPROVED
     row = db_session.get(AuthorityDecisionDb, out.data["decision_id"])
     assert (row.case_id, row.trace_id, row.span_id) == ("case-mcp", "trace-mcp", "span-mcp")
+    assert row.requested_by == "u@x"
 
 
 # ----------------------------------------------------------- prerequisite child rows
@@ -514,6 +515,25 @@ def test_a_case_chain_puts_each_parent_before_its_children_when_timestamps_tie(d
     assert [r.id for r in chain] == ["zz-parent", "mm-child", "aa-grandchild"]
 
 
+def test_the_paging_ids_and_the_page_rows_follow_the_chain_order(db_session):
+    rel = _ar(AuthorityResolutionManager(), db_session, "corr-paging-ids")
+    same = datetime(2026, 12, 16, 12, 0, 0)
+    shared = {"relation_id": rel.id, "relation_version": rel.version, "verdict": VERDICT_APPROVED,
+              "case_id": "case-paging", "created_at": same}
+    db_session.add_all([
+        AuthorityDecisionDb(id="zz-top", source="rest", **shared),
+        AuthorityDecisionDb(id="mm-kid", source="prerequisite", parent_decision_id="zz-top", **shared),
+        AuthorityDecisionDb(id="aa-kid", source="prerequisite", parent_decision_id="zz-top", **shared),
+    ])
+    db_session.flush()
+    chain_ids = [r.id for r in authority_decision_repo.list_for_case(db_session, case_id="case-paging")]
+    assert authority_decision_repo.case_chain_ids(db_session, case_id="case-paging") == chain_ids
+    # Equal timestamps: the siblings fall back to id order.
+    assert chain_ids == ["zz-top", "aa-kid", "mm-kid"]
+    page = authority_decision_repo.list_by_ids(db_session, ids=["aa-kid", "missing", "zz-top"])
+    assert [r.id for r in page] == ["aa-kid", "zz-top"]
+
+
 def test_roots_are_oldest_first_by_creation_not_by_id(db_session):
     rel = _ar(AuthorityResolutionManager(), db_session, "corr-roots")
     base = {"relation_id": rel.id, "relation_version": rel.version, "verdict": VERDICT_APPROVED,
@@ -544,6 +564,181 @@ def test_a_row_whose_parent_is_outside_the_case_is_a_root_and_a_cycle_drops_no_r
     assert [r.id for r in chain] == ["bb-orphan", "zz-root", "cyc-a", "cyc-b"]
 
 
+def test_siblings_under_one_parent_are_listed_oldest_first(db_session):
+    rel = _ar(AuthorityResolutionManager(), db_session, "corr-sibs")
+    base = {"relation_id": rel.id, "relation_version": rel.version, "verdict": VERDICT_APPROVED,
+            "source": "prerequisite", "case_id": "case-sibs"}
+    db_session.add_all([
+        AuthorityDecisionDb(id="sib-parent", **{**base, "source": "rest"}, created_at=datetime(2026, 12, 16, 12, 0, 0)),
+        AuthorityDecisionDb(id="aa-later", parent_decision_id="sib-parent", **base,
+                            created_at=datetime(2026, 12, 16, 12, 0, 5)),
+        AuthorityDecisionDb(id="zz-earlier", parent_decision_id="sib-parent", **base,
+                            created_at=datetime(2026, 12, 16, 12, 0, 1)),
+    ])
+    db_session.flush()
+    chain = authority_decision_repo.list_for_case(db_session, case_id="case-sibs")
+    assert [r.id for r in chain] == ["sib-parent", "zz-earlier", "aa-later"]
+
+
+def test_a_case_chain_deeper_than_the_recursion_limit_lists_in_order(db_session):
+    import sys
+
+    rel = _ar(AuthorityResolutionManager(), db_session, "corr-deep")
+    depth = sys.getrecursionlimit() + 100
+    same = datetime(2026, 12, 16, 12, 0, 0)
+    # Each row is the child of the one before it. The ids fall down the chain, so an order by id
+    # would put every child before its parent.
+    ids = [f"deep-{depth - i:05d}" for i in range(depth)]
+    db_session.add_all([
+        AuthorityDecisionDb(
+            id=rid, relation_id=rel.id, relation_version=rel.version, verdict=VERDICT_APPROVED,
+            source="prerequisite", case_id="case-deep", created_at=same,
+            parent_decision_id=ids[i - 1] if i else None,
+        )
+        for i, rid in enumerate(ids)
+    ])
+    db_session.flush()
+    chain = authority_decision_repo.list_for_case(db_session, case_id="case-deep")
+    assert [r.id for r in chain] == ids
+
+
+def test_the_case_route_answers_a_chain_deeper_than_the_recursion_limit_with_200(db_session, monkeypatch):
+    import sys
+
+    import src.routes.authority_resolution_routes as routes
+
+    rel = _ar(AuthorityResolutionManager(), db_session, "corr-deep-route")
+    depth = sys.getrecursionlimit() + 100
+    same = datetime(2026, 12, 16, 12, 0, 0)
+    ids = [f"deep-r-{depth - i:05d}" for i in range(depth)]
+    db_session.add_all([
+        AuthorityDecisionDb(
+            id=rid, relation_id=rel.id, relation_version=rel.version, verdict=VERDICT_APPROVED,
+            source="prerequisite", case_id="case-deep-route", created_at=same,
+            parent_decision_id=ids[i - 1] if i else None,
+        )
+        for i, rid in enumerate(ids)
+    ])
+    db_session.flush()
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    body = asyncio.run(routes.list_case_decisions(
+        db=db_session, request=MagicMock(), case_id="case-deep-route", limit=500, offset=0,
+        user=_route_user("ro@x"), auth_manager=None))
+    assert body["total"] == depth
+    assert body["has_more"] is True
+    assert [r["id"] for r in body["decisions"]] == ids[:500]
+
+
+def test_a_walked_prerequisite_chain_deeper_than_the_recursion_limit_is_recorded_in_order(db_session):
+    import sys
+
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "corr-walk-deep")
+    depth = sys.getrecursionlimit() + 100
+    db_session.add(AuthorityDecisionDb(
+        id="walk-top", relation_id=rel.id, relation_version=rel.version, verdict=VERDICT_APPROVED,
+        source="rest", case_id="case-walk",
+    ))
+    db_session.flush()
+    # The walk's nodes, built from the deepest node up: node i holds node i+1 as its only child.
+    nodes = []
+    for i in reversed(range(depth)):
+        decision = {"id": f"walk-{i:05d}", "relation_id": rel.id, "relation_version": rel.version,
+                    "verdict": VERDICT_APPROVED, "reason": None, "provenance": None}
+        nodes = [{"decision": decision, "children": nodes}]
+    mgr._record_walked_decisions(
+        db_session, parent_id="walk-top", nodes=nodes, req={"actor_identity": "a@x", "action": "use"},
+        correlation={"case_id": "case-walk", "trace_id": None, "span_id": None},
+    )
+    chain = authority_decision_repo.list_for_case(db_session, case_id="case-walk")
+    assert [r.id for r in chain] == ["walk-top"] + [f"walk-{i:05d}" for i in range(depth)]
+    assert chain[1].parent_decision_id == "walk-top"
+    assert chain[-1].parent_decision_id == f"walk-{depth - 2:05d}"
+
+
+def test_a_walk_is_written_in_pre_order_with_siblings_in_walk_order(db_session, monkeypatch):
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "corr-walk-order")
+    db_session.add(AuthorityDecisionDb(
+        id="order-top", relation_id=rel.id, relation_version=rel.version, verdict=VERDICT_APPROVED,
+        source="rest", case_id="case-order",
+    ))
+    db_session.flush()
+
+    def node(name, *children):
+        decision = {"id": name, "relation_id": rel.id, "relation_version": rel.version,
+                    "verdict": VERDICT_APPROVED, "reason": None, "provenance": None}
+        return {"decision": decision, "children": list(children)}
+
+    nodes = [node("A", node("A1", node("A1a")), node("A2")), node("B")]
+    written = []
+    real_create = authority_decision_repo.create
+
+    def spy(db, *, obj_in):
+        written.append((obj_in["id"], obj_in["parent_decision_id"]))
+        return real_create(db, obj_in=obj_in)
+
+    monkeypatch.setattr(authority_decision_repo, "create", spy)
+    mgr._record_walked_decisions(
+        db_session, parent_id="order-top", nodes=nodes, req={"actor_identity": "a@x"},
+        correlation={"case_id": "case-order"},
+    )
+    assert written == [
+        ("A", "order-top"), ("A1", "A"), ("A1a", "A1"), ("A2", "A"), ("B", "order-top"),
+    ]
+
+
+def test_a_linked_decision_records_its_requester_and_an_unlinked_one_does_not(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "corr-who")
+    linked = mgr.resolve(db_session, "corr-who", {"actor_identity": "a@x"}, record=True,
+                         correlation={"case_id": "case-who", "requested_by": "linker@x"})
+    trace_only = mgr.resolve(db_session, "corr-who", {"actor_identity": "a@x"}, record=True,
+                             correlation={"trace_id": "t-who", "requested_by": "linker@x"})
+    plain = mgr.resolve(db_session, "corr-who", {"actor_identity": "a@x"}, record=True,
+                        correlation={"requested_by": "linker@x"})
+    assert db_session.get(AuthorityDecisionDb, linked["decision_id"]).requested_by == "linker@x"
+    assert db_session.get(AuthorityDecisionDb, trace_only["decision_id"]).requested_by is None
+    assert db_session.get(AuthorityDecisionDb, plain["decision_id"]).requested_by is None
+    # A row linked only by a parent (the parent has no case) is linked too.
+    under_plain = mgr.resolve(db_session, "corr-who", {"actor_identity": "a@x"}, record=True,
+                              correlation={"parent_decision_id": plain["decision_id"], "requested_by": "linker@x"})
+    row = db_session.get(AuthorityDecisionDb, under_plain["decision_id"])
+    assert (row.case_id, row.parent_decision_id, row.requested_by) == (None, plain["decision_id"], "linker@x")
+
+
+def test_a_prerequisite_child_row_records_the_same_requester(db_session):
+    mgr = AuthorityResolutionManager()
+    _ar(mgr, db_session, "corr-who-up")
+    _ar(mgr, db_session, "corr-who-down", prerequisites=["corr-who-up"])
+    top = mgr.resolve(db_session, "corr-who-down", {"actor_identity": "a@x"}, record=True,
+                      correlation={"case_id": "case-who-kid", "requested_by": "linker@x"})
+    chain = authority_decision_repo.list_for_case(db_session, case_id="case-who-kid")
+    assert [r.source for r in chain] == ["rest", "prerequisite"]
+    assert [r.requested_by for r in chain] == ["linker@x", "linker@x"]
+    assert chain[0].id == top["decision_id"]
+
+
+def test_the_resolve_route_records_the_authenticated_caller_and_never_a_request_field(db_session, monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: True)
+    monkeypatch.setattr(routes.manager, "require_admin_for_app_sp", lambda *a, **k: None)
+    _ar(AuthorityResolutionManager(), db_session, "corr-caller")
+    out = routes.resolve(
+        "corr-caller", db=db_session, request=MagicMock(), user=_route_user("caller@x"), auth_manager=None,
+        payload=ResolveRequest(actor_identity="a@x", case_id="case-caller", params={"requested_by": "spoof@x"}),
+        record=True,
+    )
+    assert db_session.get(AuthorityDecisionDb, out["decision_id"]).requested_by == "caller@x"
+
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    body = asyncio.run(routes.list_case_decisions(
+        db=db_session, request=MagicMock(), case_id="case-caller", limit=200, offset=0,
+        user=_route_user("ro@x"), auth_manager=None))
+    assert [r["requested_by"] for r in body["decisions"]] == ["caller@x"]
+
+
 def test_the_resolve_route_hands_the_correlation_to_the_manager(monkeypatch):
     import src.routes.authority_resolution_routes as routes
 
@@ -561,7 +756,7 @@ def test_the_resolve_route_hands_the_correlation_to_the_manager(monkeypatch):
                          payload=payload, record=None)
     assert out["decision_id"] == "d-1"
     assert seen["correlation"] == {"case_id": "case-r", "parent_decision_id": None,
-                                   "trace_id": "t-r", "span_id": None}
+                                   "trace_id": "t-r", "span_id": None, "requested_by": "u@x"}
 
 
 def test_the_resolve_route_answers_a_refused_parent_as_a_coded_400(monkeypatch):

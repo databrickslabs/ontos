@@ -11,13 +11,15 @@ The four optional columns on ``authority_decisions`` make that link:
 * ``parent_decision_id`` (indexed, self-referencing, ON DELETE SET NULL): the decision that
   walked this one as a prerequisite, or the decision the caller says this one follows.
 * ``trace_id`` and ``span_id``: the caller's trace context, kept as opaque strings.
+* ``requested_by``: the caller who recorded a decision with a case or a parent (the Use caller,
+  not the signer), so a case that another agent's caller has added to can be traced.
 
 Upgrade
-- Adds the four columns, all nullable, and the two indexes and the foreign key. Existing
+- Adds the five columns, all nullable, and the two indexes and the foreign key. Existing
   rows keep NULL in every column; nothing is backfilled.
 
 Downgrade
-- Drops the indexes, the foreign key and the four columns.
+- Drops the indexes, the foreign key and the five columns.
 
 Both directions use batch mode (a table rebuild on SQLite, plain ALTERs on Postgres) and
 check the inspector first, so a schema that already has a column or index is left as it is.
@@ -64,6 +66,8 @@ def upgrade() -> None:
             batch.add_column(sa.Column('trace_id', sa.String(length=128), nullable=True))
         if 'span_id' not in columns:
             batch.add_column(sa.Column('span_id', sa.String(length=128), nullable=True))
+        if 'requested_by' not in columns:
+            batch.add_column(sa.Column('requested_by', sa.String(), nullable=True))
         if _FK not in foreign_keys:
             batch.create_foreign_key(_FK, _TABLE, ['parent_decision_id'], ['id'], ondelete='SET NULL')
         if _CASE_INDEX not in indexes:
@@ -84,6 +88,6 @@ def downgrade() -> None:
             batch.drop_index(_CASE_INDEX)
         if _FK in foreign_keys:
             batch.drop_constraint(_FK, type_='foreignkey')
-        for name in ('span_id', 'trace_id', 'parent_decision_id', 'case_id'):
+        for name in ('requested_by', 'span_id', 'trace_id', 'parent_decision_id', 'case_id'):
             if name in columns:
                 batch.drop_column(name)

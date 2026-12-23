@@ -203,6 +203,8 @@ DECISION_SOURCE_MCP = "mcp"
 DECISION_SOURCE_REST = "rest"
 DECISION_SOURCE_PREREQUISITE = "prerequisite"   # a prerequisite walked under a recorded decision
 DECISION_SOURCE_EVIDENCE = "evidence"           # a DNA measurement's evidence row, not a resolve
+# The caller who linked a decision into a case or under a parent; the boundary sets it, never the request.
+CORRELATION_REQUESTER = "requested_by"
 
 # Verdicts returned by the runtime gate.
 VERDICT_APPROVED = "approved"
@@ -4140,8 +4142,9 @@ class AuthorityResolutionManager(SearchableAsset):
         The recorded decision keeps them either way.
 
         ``correlation`` holds the caller's ``case_id``, ``parent_decision_id``, ``trace_id`` and
-        ``span_id`` (each optional; the boundary has checked them). A recorded decision keeps them,
-        and each prerequisite it walked is recorded as a child row (see :meth:`_record_walked_decisions`).
+        ``span_id`` (each optional; the boundary has checked them), and ``requested_by``, the caller's
+        identity as the boundary knows it. A recorded decision keeps them, and each prerequisite it walked
+        is recorded as a child row (see :meth:`_record_walked_decisions`).
         The response's ``decision_id`` is the recorded row, or ``None`` when nothing was recorded.
 
         ``may_record`` says whether the caller may write a decision (Use); it defaults to ``record``.
@@ -4314,26 +4317,31 @@ class AuthorityResolutionManager(SearchableAsset):
         before any lookup, so a Read-only resolve or dry run cannot probe which decision ids exist.
         For a caller who may record, the parent must exist, must be a resolve decision (not an
         evidence row) and must belong to the same case. A child with no case inherits the parent's
-        case; a child naming another case, or a parent with no case, is refused.
+        case; a child naming a case other than its parent's (any case, when the parent has none) is refused.
+
+        ``requested_by`` (the boundary's caller, never the request) is kept on a row that has a case or a
+        parent, so anyone who links a row into a case can be seen; other rows keep it empty.
         """
         ids = {name: (correlation or {}).get(name) or None for name in CORRELATION_FIELDS}
+        requester = (correlation or {}).get(CORRELATION_REQUESTER) or None
         if not may_record:
-            return dict.fromkeys(CORRELATION_FIELDS)
-        if ids["parent_decision_id"] is None:
-            return ids
-        parent = authority_decision_repo.get(db, ids["parent_decision_id"])
-        if parent is None:
-            raise AuthorityInvalidError("The parent decision was not found.", field="parent_decision_id")
-        if parent.source == DECISION_SOURCE_EVIDENCE:
-            raise AuthorityInvalidError(
-                "The parent decision is an evidence row, not a resolve decision.", field="parent_decision_id",
-            )
-        if ids["case_id"] is None:
-            ids["case_id"] = parent.case_id
-        elif ids["case_id"] != parent.case_id:
-            raise AuthorityInvalidError(
-                "The parent decision belongs to another case.", field="parent_decision_id",
-            )
+            return {**dict.fromkeys(CORRELATION_FIELDS), CORRELATION_REQUESTER: None}
+        if ids["parent_decision_id"] is not None:
+            parent = authority_decision_repo.get(db, ids["parent_decision_id"])
+            if parent is None:
+                raise AuthorityInvalidError("The parent decision was not found.", field="parent_decision_id")
+            if parent.source == DECISION_SOURCE_EVIDENCE:
+                raise AuthorityInvalidError(
+                    "The parent decision is an evidence row, not a resolve decision.", field="parent_decision_id",
+                )
+            if ids["case_id"] is None:
+                ids["case_id"] = parent.case_id
+            elif ids["case_id"] != parent.case_id:
+                raise AuthorityInvalidError(
+                    "The parent decision belongs to another case.", field="parent_decision_id",
+                )
+        linked = ids["case_id"] is not None or ids["parent_decision_id"] is not None
+        ids[CORRELATION_REQUESTER] = requester if linked else None
         return ids
 
     def _record_walked_decisions(
@@ -4351,19 +4359,23 @@ class AuthorityResolutionManager(SearchableAsset):
         one resolve call that walked it. Its ``parent_decision_id`` is the resolve that walked it
         (not the caller's own parent id), which gives the tree. A child row does not count in the
         usage counters: a prerequisite walk is not an agent's resolve, as before (``record=False``).
-        Parents are written before their children, so the foreign key holds.
+        Parents are written before their children, so the foreign key holds. The walk is iterative
+        (pre-order, as a recursion would be), so a deep prerequisite chain cannot exhaust the recursion limit.
         """
-        for node in nodes:
+        stack = [(parent_id, node) for node in reversed(nodes)]
+        while stack:
+            owner_id, node = stack.pop()
             decision = node["decision"]
             authority_decision_repo.create(db, obj_in={
                 "id": decision["id"],
                 "relation_id": decision["relation_id"],
                 "relation_version": decision["relation_version"],
                 "source": DECISION_SOURCE_PREREQUISITE,
-                "parent_decision_id": parent_id,
+                "parent_decision_id": owner_id,
                 "case_id": correlation.get("case_id"),
                 "trace_id": correlation.get("trace_id"),
                 "span_id": correlation.get("span_id"),
+                "requested_by": correlation.get(CORRELATION_REQUESTER),
                 "actor_identity": req.get("actor_identity"),
                 "action": req.get("action"),
                 "object_id": req.get("object_id"),
@@ -4372,9 +4384,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 "reason": decision["reason"],
                 "provenance": decision["provenance"],
             })
-            self._record_walked_decisions(
-                db, parent_id=decision["id"], nodes=node["children"], req=req, correlation=correlation,
-            )
+            stack.extend((decision["id"], child) for child in reversed(node["children"]))
 
     def _resolve_decision(
         self,
@@ -4708,7 +4718,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 "verdict": verdict,
                 "reason": reason,
                 "provenance": provenance,
-                **{name: (correlation or {}).get(name) for name in CORRELATION_FIELDS},
+                **{name: (correlation or {}).get(name) for name in (*CORRELATION_FIELDS, CORRELATION_REQUESTER)},
             })
             self._bump_usage_counters(db, relation, verdict)
 

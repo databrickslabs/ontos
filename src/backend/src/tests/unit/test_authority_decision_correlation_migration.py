@@ -13,7 +13,7 @@ from alembic.operations import Operations
 
 VERSIONS = Path(__file__).resolve().parents[3] / "alembic" / "versions"
 REVISION = "ao5_decision_correlation"
-ADDED = {"case_id", "parent_decision_id", "trace_id", "span_id"}
+ADDED = {"case_id", "parent_decision_id", "trace_id", "span_id", "requested_by"}
 INDEXES = {"ix_authority_decisions_case_id", "ix_authority_decisions_parent_decision_id"}
 
 

@@ -48,6 +48,7 @@ from src.controller.authority_resolution_manager import (
     AuthorityPermissionError,
     DECISION_SOURCE_REST,
     AuthorityResolutionManager,
+    CORRELATION_REQUESTER,
     canonical_identity_fields,
     may_see_fact_gaps,
     resolve_actor,
@@ -529,7 +530,8 @@ def resolve(
             semantic_models_manager=_semantic_models_manager(request),
             obo_ws_factory=obo, app_ws_factory=app_sp,
             disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),
-            correlation=payload.correlation(), may_record=can_use,
+            # The requester is the caller who authenticated, never a field of the request.
+            correlation={**payload.correlation(), CORRELATION_REQUESTER: user.email}, may_record=can_use,
         )
     except CodedValueError as e:
         raise _failure("resolve", e)
@@ -601,6 +603,8 @@ def _decision_read(d, user, can_use: bool) -> dict:
         # The decision correlation: the case, the decision this one follows, and the trace and span.
         "case_id": d.case_id, "parent_decision_id": d.parent_decision_id,
         "trace_id": d.trace_id, "span_id": d.span_id,
+        # Who linked the row into its case or under its parent (None on a row with neither).
+        "requested_by": d.requested_by,
         "created_at": d.created_at,
     }
 
@@ -648,13 +652,16 @@ async def list_case_decisions(
         raise HTTPException(status_code=400, detail={
             "code": "authority_invalid", "message": "case_id is required", "params": {"field": "case_id"},
         })
-    chain = authority_decision_repo.list_for_case(db, case_id=case)
-    page = chain[offset:offset + limit]
+    # The chain's order needs every row's parent, so the case's ids are read first (two columns each);
+    # only the rows of this page are loaded in full.
+    ids = authority_decision_repo.case_chain_ids(db, case_id=case)
+    page_ids = ids[offset:offset + limit]
+    page = authority_decision_repo.list_by_ids(db, ids=page_ids)
     can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
     return {
         "decisions": [_decision_read(d, user, can_use) for d in page],
-        "total": len(chain),
-        "has_more": offset + len(page) < len(chain),
+        "total": len(ids),
+        "has_more": offset + len(page_ids) < len(ids),
     }
 
 

@@ -113,6 +113,44 @@ The recommended path for a serious knowledge engineering effort:
 7. The model is now queryable via SPARQL, visible in the graph view, and
    available to Ask Ontos and MCP agents.
 
+### Quality checks (lint) {#quality-checks}
+
+Ontos can check the declarations of a collection or uploaded semantic model for
+structural defects, without a reasoner. Open **Concepts → Schemes** (the collections), select a
+scheme and choose **Run checks** in its **Quality checks** panel (or call
+`GET /api/knowledge/collections/{iri}/lint`, or `GET /api/semantic-models/{id}/lint`
+for an uploaded model).
+
+Each finding has a rule id, a severity (error, warning, info), the IRI it applies
+to, a message and a suggested fix. The rules of the first slice:
+
+| Rule | Severity | What it reports |
+|------|----------|-----------------|
+| `missing_label`, `missing_comment` | warning, info | a class, property or concept without a label or a comment/definition |
+| `property_missing_domain`, `property_missing_range` | info | a property without `rdfs:domain` or `rdfs:range` (annotation properties are exempt) |
+| `property_unknown_domain`, `property_unknown_range` | warning | a domain or range that no loaded model declares as a class or datatype |
+| `subclass_cycle` | error | a class that is its own ancestor through `rdfs:subClassOf` |
+| `unconnected_class` | info | a class with no relation to any other class or property |
+| `invalid_datatype` | error | an unknown XSD datatype, or a literal that is not valid for its XSD datatype |
+| `contradictory_characteristics` | error | for example a property both transitive and functional |
+| `disjoint_subclass` | error | a class that is a subclass of one it is declared disjoint with |
+| `duplicate_label` | warning | two or more terms with the same label (same language) |
+
+Findings only report: they never block saving, publishing or approving. A finding
+can be **accepted** (acknowledged, still listed) or **dismissed** (not a problem
+here, hidden until you tick **Show dismissed**), and **reopened**. The decision is
+stored per collection, rule and IRI, so it survives a re-run and a restart.
+Imported industry-library models, bundled taxonomies and imported vocabularies are
+not checked by default (they are noisy); tick **Include third-party vocabularies**
+or pass `include_third_party=true` to check them anyway.
+
+Agents can run the same checks with the read-only MCP tool `lint_ontology`
+(scope `semantic:read`), for example to review their own generated model.
+
+The rules are re-implemented against rdflib. They follow the kind of mistakes
+that the public OOPS! (OntOlogy Pitfall Scanner!) pitfall catalogue describes;
+no code of OOPS! or of any other tool is used.
+
 ### LLM-assisted inference (a starting point, not an ontology) {#inference}
 
 `OntologyGeneratorManager` is the LLM-assisted alternative for teams that

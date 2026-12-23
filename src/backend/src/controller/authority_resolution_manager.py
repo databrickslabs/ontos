@@ -5089,7 +5089,12 @@ class AuthorityResolutionManager(SearchableAsset):
         }
 
     def agent_contract(
-        self, db: Session, relation: AuthorityRelationDb, *, caller_is_admin: bool = False
+        self,
+        db: Session,
+        relation: AuthorityRelationDb,
+        *,
+        caller_is_admin: bool = False,
+        caller_reads_semantic_links: bool = False,
     ) -> dict[str, Any]:
         """The agent contract of one AR (``GET .../agent-contract``, MCP ``get_agent_contract``).
 
@@ -5097,6 +5102,9 @@ class AuthorityResolutionManager(SearchableAsset):
         policy-basis mode the gate applies to it (its own override, else the app setting), then
         hands them to the pure builder in ``common/authority_agent_contract``.
 
+        ``caller_reads_semantic_links``: the concept links are the semantic-links data, which
+        ``/api/semantic-links/entity/...`` answers only with Read-only on Semantic Models. Without
+        it the links are left out. Fails closed.
         ``caller_is_admin``: an AR whose chain resolves as the app SP is for an Admin only, as in
         ``find_authority_for_concept``, so its concept links are left out for anyone else.
         """
@@ -5105,7 +5113,8 @@ class AuthorityResolutionManager(SearchableAsset):
 
         read = self.to_read_dict(db, relation, include_state=False)
         family_id = getattr(relation, "version_family_id", None) or relation.id
-        hidden = not caller_is_admin and self._app_sp_in_prerequisite_walk(db, relation) is not None
+        app_sp = not caller_is_admin and self._app_sp_in_prerequisite_walk(db, relation) is not None
+        hidden = app_sp or not caller_reads_semantic_links
         links = [] if hidden else entity_semantic_links_repo.list_for_entity(
             db, entity_id=family_id, entity_type=ENTITY_TYPE)
         own = getattr(relation, "authority_basis_enforcement", None)

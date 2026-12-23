@@ -21,6 +21,7 @@ from src.tools.base import TOOL_NOT_PERMITTED_CODE, ToolCaller, ToolContext
 from src.tools.registry import create_default_registry
 
 FEATURE = "authority-resolution"
+SEMANTIC = "semantic-models"
 RO = FeatureAccessLevel.READ_ONLY
 IRI = "https://example.com/concepts/promotion"
 
@@ -63,7 +64,7 @@ def test_the_manager_reads_the_family_concept_link_and_the_scope(db_session):
     rel = _active_ar(mgr, db_session, "agent-contract-linked")
     _link_concept(db_session, rel.version_family_id or rel.id)
 
-    contract = mgr.agent_contract(db_session, rel)
+    contract = mgr.agent_contract(db_session, rel, caller_reads_semantic_links=True)
 
     assert contract["ar_id"] == "agent-contract-linked"
     assert contract["concepts"] == [{"iri": IRI, "label": "Promotion"}]
@@ -91,8 +92,10 @@ def test_an_app_sp_ar_hides_its_concept_links_from_a_non_admin(db_session):
     rel = _active_ar(mgr, db_session, "agent-contract-app-sp", resolver_auth="app_sp")
     _link_concept(db_session, rel.version_family_id or rel.id)
 
-    hidden = mgr.agent_contract(db_session, rel)
-    shown = mgr.agent_contract(db_session, rel, caller_is_admin=True)
+    hidden = mgr.agent_contract(db_session, rel, caller_reads_semantic_links=True)
+    shown = mgr.agent_contract(
+        db_session, rel, caller_is_admin=True, caller_reads_semantic_links=True
+    )
 
     assert hidden["concepts"] == []
     assert [t["name"] for t in hidden["tools"]] == ["resolve_authority"]
@@ -117,8 +120,30 @@ def test_an_ar_that_reaches_an_app_sp_prerequisite_hides_its_concepts_from_a_non
     )
     _link_concept(db_session, rel.version_family_id or rel.id)
 
-    assert mgr.agent_contract(db_session, rel)["concepts"] == []
-    assert mgr.agent_contract(db_session, rel, caller_is_admin=True)["concepts"] != []
+    assert mgr.agent_contract(db_session, rel, caller_reads_semantic_links=True)["concepts"] == []
+    admin = mgr.agent_contract(
+        db_session, rel, caller_is_admin=True, caller_reads_semantic_links=True
+    )
+    assert admin["concepts"] != []
+
+def test_a_caller_without_read_on_semantic_models_gets_no_concept_links(db_session):
+    """Review (lower a): the concept IRIs and labels are semantic-links data, so the contract needs
+    the same Read-only on Semantic Models as /api/semantic-links/entity/... (a Security Officer
+    without it sees no links). Left out, not reported missing."""
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-no-semantic")
+    _link_concept(db_session, rel.version_family_id or rel.id)
+
+    hidden = mgr.agent_contract(db_session, rel, caller_is_admin=True)
+    shown = mgr.agent_contract(db_session, rel, caller_is_admin=True, caller_reads_semantic_links=True)
+
+    assert hidden["concepts"] == []
+    assert [t["name"] for t in hidden["tools"]] == ["resolve_authority"]
+    assert IRI not in json.dumps(hidden)
+    assert "Promotion" not in json.dumps(hidden)
+    assert not any("No business concept" in w for w in hidden["warnings"])
+    assert shown["concepts"] == [{"iri": IRI, "label": "Promotion"}]
+    assert [t["name"] for t in shown["tools"]] == ["resolve_authority", "find_authority_for_concept"]
 
 
 def test_the_ar_basis_override_wins_over_the_app_setting(db_session):
@@ -204,6 +229,13 @@ def test_a_draft_newer_version_is_pinned_by_id_and_not_ready_while_the_slug_reac
 # ----------------------------------------------------------------- REST route
 
 
+def _grant_route(monkeypatch, routes, granted):
+    """Stub the route's permission checks: the caller holds exactly the (feature, level) pairs given."""
+    monkeypatch.setattr(
+        routes, "_may", lambda request, user, auth, feature, level: (feature, level) in granted
+    )
+
+
 def _route_contract(routes, db, relation_id):
     return asyncio.run(
         routes.get_agent_contract(
@@ -263,11 +295,30 @@ def test_the_route_hides_an_app_sp_ar_concepts_unless_the_caller_is_an_admin(db_
     rel = _active_ar(mgr, db_session, "agent-contract-route-sp", resolver_auth="app_sp")
     _link_concept(db_session, rel.version_family_id or rel.id)
 
-    monkeypatch.setattr(routes, "_may", lambda request, user, auth, feature, level: False)
+    _grant_route(monkeypatch, routes, {(FEATURE, RO), ("semantic-models", RO)})
     assert _route_contract(routes, db_session, rel.id)["concepts"] == []
 
-    monkeypatch.setattr(routes, "_may", lambda request, user, auth, feature, level: level == routes.ADMIN)
+    _grant_route(monkeypatch, routes, {(FEATURE, routes.ADMIN), ("semantic-models", RO)})
     assert _route_contract(routes, db_session, rel.id)["concepts"] == [{"iri": IRI, "label": "Promotion"}]
+
+
+def test_the_route_gives_the_concept_links_only_with_read_on_semantic_models(db_session, monkeypatch):
+    import src.routes.authority_resolution_routes as routes
+
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-route-semantic")
+    _link_concept(db_session, rel.version_family_id or rel.id)
+
+    _grant_route(monkeypatch, routes, {(FEATURE, RO)})
+    without = _route_contract(routes, db_session, rel.id)
+    assert without["concepts"] == []
+    assert [t["name"] for t in without["tools"]] == ["resolve_authority"]
+    assert IRI not in json.dumps(without)
+
+    _grant_route(monkeypatch, routes, {(FEATURE, RO), ("semantic-models", RO)})
+    with_links = _route_contract(routes, db_session, rel.id)
+    assert with_links["concepts"] == [{"iri": IRI, "label": "Promotion"}]
+    assert [t["name"] for t in with_links["tools"]] == ["resolve_authority", "find_authority_for_concept"]
 
 
 def test_the_route_is_read_only_on_the_feature():
@@ -294,9 +345,11 @@ def _ctx(db, caller):
 
 
 def _caller(level):
-    return ToolCaller(
-        email="reader@example.com", auth_path="test", permissions={FEATURE: level} if level else {}
-    )
+    return _caller_with({FEATURE: level} if level else {})
+
+
+def _caller_with(permissions):
+    return ToolCaller(email="reader@example.com", auth_path="test", permissions=permissions)
 
 
 def test_the_mcp_tool_returns_the_contract_for_a_read_only_caller(db_session):
@@ -329,12 +382,16 @@ def test_the_mcp_tool_hides_an_app_sp_ar_concepts_from_a_read_only_caller(db_ses
     registry = create_default_registry()
 
     read_only = asyncio.run(
-        registry.execute("get_agent_contract", _ctx(db_session, _caller(RO)), {"ar_id": "agent-contract-tool-sp"})
+        registry.execute(
+            "get_agent_contract",
+            _ctx(db_session, _caller_with({FEATURE: RO, SEMANTIC: RO})),
+            {"ar_id": "agent-contract-tool-sp"},
+        )
     )
     admin = asyncio.run(
         registry.execute(
             "get_agent_contract",
-            _ctx(db_session, _caller(FeatureAccessLevel.ADMIN)),
+            _ctx(db_session, _caller_with({FEATURE: FeatureAccessLevel.ADMIN, SEMANTIC: RO})),
             {"ar_id": "agent-contract-tool-sp"},
         )
     )
@@ -343,6 +400,31 @@ def test_the_mcp_tool_hides_an_app_sp_ar_concepts_from_a_read_only_caller(db_ses
     assert read_only.data["concepts"] == []
     assert IRI not in json.dumps(read_only.data)
     assert admin.data["concepts"] == [{"iri": IRI, "label": "Promotion"}]
+
+
+def test_the_mcp_tool_gives_the_concept_links_only_with_read_on_semantic_models(db_session):
+    mgr = AuthorityResolutionManager()
+    rel = _active_ar(mgr, db_session, "agent-contract-tool-semantic")
+    _link_concept(db_session, rel.version_family_id or rel.id)
+    registry = create_default_registry()
+
+    def run(permissions):
+        return asyncio.run(
+            registry.execute(
+                "get_agent_contract",
+                _ctx(db_session, _caller_with(permissions)),
+                {"ar_id": "agent-contract-tool-semantic"},
+            )
+        )
+
+    without = run({FEATURE: RO})
+    with_links = run({FEATURE: RO, SEMANTIC: RO})
+
+    assert without.success is True and with_links.success is True
+    assert without.data["concepts"] == []
+    assert [t["name"] for t in without.data["tools"]] == ["resolve_authority"]
+    assert IRI not in json.dumps(without.data)
+    assert with_links.data["concepts"] == [{"iri": IRI, "label": "Promotion"}]
 
 
 def test_the_mcp_tool_says_when_the_ar_is_unknown(db_session):

@@ -124,7 +124,7 @@ Returns what an agent needs to call this AR, generated from the AR's current def
 - `policy`: the cited policy reference and which verdicts its validity can return.
 - `prompt`: a system-prompt fragment that says how to act on each verdict.
 
-It records nothing. Every caller with Read-only on the feature gets the same answer, except that for an AR whose chain resolves as the app SP, a caller who is not an Admin gets no concept links and no `find_authority_for_concept` stanza (as `find_authority_for_concept` leaves that AR out for them). The REST route is `GET /api/authority/relations/{relation_id}/agent-contract`.
+It records nothing. A caller with Read-only on the feature gets the same answer, except for the concept links and the `find_authority_for_concept` stanza. Those need Read-only on Semantic Models too (as `/api/semantic-links` does), so a caller without it gets neither. For an AR whose chain resolves as the app SP, only an Admin gets them (as `find_authority_for_concept` leaves that AR out for others). The REST route is `GET /api/authority/relations/{relation_id}/agent-contract`.
 
 ### `compute_dna_coefficient`
 

@@ -318,7 +318,12 @@ class MCPHandler:
     async def _handle_tools_list(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Handle tools/list request, filtering by token scopes."""
         all_tools = self._tool_registry.get_mcp_definitions()
-        
+        # Tools this caller could only be refused are left out (``BaseTool.listed_for``), e.g.
+        # resolve_authority for a keyless API key. A forwarded user was verified by ``handle``;
+        # every tool still checks again on its call.
+        caller = await self._resolve_caller("tools/list")
+        caller.token_scopes = tuple(self._token_info.scopes or ())
+
         # Filter tools by scope
         filtered_tools = []
         for tool_def in all_tools:
@@ -326,8 +331,11 @@ class MCPHandler:
             if tool:
                 required_scope = getattr(tool, "required_scope", "*")
                 alternatives = getattr(tool, "alternative_scopes", ())
-                if self._has_scope(required_scope, alternatives):
-                    filtered_tools.append(tool_def)
+                if not self._has_scope(required_scope, alternatives):
+                    continue
+                if not tool.listed_for(caller):
+                    continue
+                filtered_tools.append(tool_def)
         
         return {"tools": filtered_tools}
     

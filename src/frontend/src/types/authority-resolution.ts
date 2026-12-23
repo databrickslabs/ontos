@@ -372,7 +372,7 @@ export interface AuthorityDnaRun {
 
 export interface AuthorityDecision {
   id: string;
-  source: string;                  // mcp | evidence | ui
+  source: string;                  // mcp | rest (DECISION_SOURCE_* in authority_resolution_manager.py)
   verdict?: string | null;         // approved | conditional | denied | no_authority | conflict | null (evidence sample)
   reason?: string | null;
   actor_identity?: string | null;

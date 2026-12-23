@@ -207,7 +207,8 @@
   "decisionSource": {
     "mcp": "MCP",
     "evidence": "Bewijs",
-    "ui": "UI"
+    "ui": "UI",
+    "rest": "REST"
   },
   "direction": {
     "actual-exceeds-documented": "Werkelijkheid overschrijdt gedocumenteerd",

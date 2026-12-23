@@ -71,7 +71,7 @@ Response (abridged; the fields below are the ones a caller acts on):
 
 `fact_gaps` lists why a fact a rule read could not be read (`no_schema`, `no_identity`, `identity_unverified`, `no_entitlement`, `no_role`, `read_failed`). A fact gap makes the verdict `indeterminate` (not approved, not refused), and these codes explain it. Who sees what: the codes about the person (`no_identity`, `identity_unverified`, `no_entitlement`, `no_role`) and the reason of a check that read that person's facts go only to a caller with Use, or to the person the request names (`actor_identity` is the caller). Anyone else gets those codes left out and a generic reason, so a Read-only caller can't probe another person's identity link or entitlement; `no_schema` and `read_failed` stay visible, because they are about the AR's setup. The verdict itself is always returned, and the recorded decision keeps everything. `reads_facts` in the result (and on each prerequisite hop) says whether a person's facts were read.
 
-Whether a decision was recorded is not in the body. A recorded resolve appears in the AR's decision list (`GET /api/authority/relations/{relation_id}/decisions`).
+Whether a decision was recorded is not in the body. A recorded resolve appears in the AR's decision list (`GET /api/authority/relations/{relation_id}/decisions`). Each row names its channel in `source`: `mcp` for the MCP tool, `rest` for the REST resolve route. The optional `?source=` filter returns one channel; `?source=mcp` no longer includes REST-recorded decisions. Rows recorded before the REST channel was named stay `mcp`.
 
 The `verdict` is one of:
 
@@ -99,7 +99,7 @@ Use it when you do not know the AR id.
 }
 ```
 
-The response ranks candidates with match scores, domain overlap and unmet prerequisites. `resolved` is the AR slug to pass to `resolve_authority`, and it is set only when exactly one AR applies. Otherwise `reason` is `ambiguous`, `prerequisites_unmet` or `no_authority`. Pick from the candidates or defer to a human.
+The response ranks candidates with match scores, domain overlap and unmet prerequisites. `resolved` is the AR slug to pass to `resolve_authority`, and it is set only when exactly one AR applies. Otherwise `reason` is `ambiguous`, `prerequisites_unmet` or `no_authority`. Pick from the candidates or defer to a human. `prerequisites_checked` is false when the dry run was skipped (a caller with no identity, such as a keyless API key).
 
 ### `get_authority_relation`
 
@@ -145,7 +145,7 @@ An MCP token carries scopes. Matching is exact: a token's scope list must contai
 - `authority:*` includes all of these.
 - `*` includes everything.
 
-Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Use to resolve for others or record, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide. An API key with no user behind it (no forwarded user token) has no identity and no role: it gets Read-only on Authority Resolution whatever its scopes, so it can look relations up but not resolve, record or recompute. An agent that records decisions signs in as a principal that holds Use.
+Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Use to resolve for others or record, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide. An API key with no user behind it (no forwarded user token) has no identity and no role: it gets Read-only on Authority Resolution whatever its scopes, so it can look relations up but not resolve, record or recompute. `tools/list` doesn't offer it `resolve_authority`, and its `find_authority_for_concept` ranks the candidates without the prerequisite dry run (the response says `prerequisites_checked: false`). An agent that records decisions signs in as a principal that holds Use.
 
 ## Recording a decision
 

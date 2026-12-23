@@ -5103,6 +5103,7 @@ class AuthorityResolutionManager(SearchableAsset):
         *,
         caller_is_admin: bool = False,
         caller_reads_semantic_links: bool = False,
+        caller_can_resolve: bool = True,
     ) -> dict[str, Any]:
         """The agent contract of one AR (``GET .../agent-contract``, MCP ``get_agent_contract``).
 
@@ -5115,6 +5116,8 @@ class AuthorityResolutionManager(SearchableAsset):
         it the links are left out. Fails closed.
         ``caller_is_admin``: an AR whose chain resolves as the app SP is for an Admin only, as in
         ``find_authority_for_concept``, so its concept links are left out for anyone else.
+        ``caller_can_resolve``: False for a caller not offered ``resolve_authority`` (a keyless MCP
+        key); the contract then has no resolve stanza and its prompt says so.
         """
         from src.common.authority_agent_contract import build_agent_contract
         from src.repositories.semantic_links_repository import entity_semantic_links_repo
@@ -5135,5 +5138,5 @@ class AuthorityResolutionManager(SearchableAsset):
         handle = slug if slug and active is not None and active.id == relation.id else relation.id
         return build_agent_contract(
             read, concepts=[{"iri": link.iri, "label": link.label} for link in links], basis_mode=mode,
-            handle=handle, concepts_hidden=hidden,
+            handle=handle, concepts_hidden=hidden, caller_can_resolve=caller_can_resolve,
         )

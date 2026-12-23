@@ -406,6 +406,7 @@ def test_tools_list_does_not_offer_a_keyless_key_resolve_authority(scopes):
     names = {t["name"] for t in asyncio.run(_keyless_handler(scopes)._handle_tools_list({}))["tools"]}
     assert "resolve_authority" not in names
     assert "find_authority_for_concept" in names
+    assert "get_agent_contract" in names  # a read: the keyless key is allowed it
 
 
 def test_resolve_authority_is_listed_for_a_caller_with_an_identity_or_use():

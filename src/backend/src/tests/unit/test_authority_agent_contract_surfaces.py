@@ -352,17 +352,41 @@ def _caller_with(permissions):
     return ToolCaller(email="reader@example.com", auth_path="test", permissions=permissions)
 
 
+def _keyless_caller(level):
+    """A keyless MCP API key: the level, no identity to resolve as."""
+    return ToolCaller(email=None, auth_path="test", permissions={FEATURE: level})
+
+
 def test_the_mcp_tool_returns_the_contract_for_a_read_only_caller(db_session):
     mgr = AuthorityResolutionManager()
     _active_ar(mgr, db_session, "agent-contract-tool")
     res = asyncio.run(
         create_default_registry().execute(
-            "get_agent_contract", _ctx(db_session, _caller(RO)), {"ar_id": "agent-contract-tool"}
+            "get_agent_contract", _ctx(db_session, _caller(RO)), {"ar_id": "agent-contract-tool"},
         )
     )
     assert res.success is True
     assert res.data["ar_id"] == "agent-contract-tool"
-    assert "`resolve_authority`" in res.data["prompt"]
+    assert [t["name"] for t in res.data["tools"]] == ["resolve_authority"]
+    assert "call the Ontos tool `resolve_authority`" in res.data["prompt"]
+
+
+def test_the_mcp_tool_for_a_keyless_key_has_no_resolve_stanza_and_says_it_cannot_resolve(db_session):
+    """A keyless key (Read-only, no identity) is offered get_agent_contract but not resolve_authority,
+    so the contract must not send it to resolve (#2171)."""
+    mgr = AuthorityResolutionManager()
+    _active_ar(mgr, db_session, "agent-contract-tool-keyless")
+    res = asyncio.run(
+        create_default_registry().execute(
+            "get_agent_contract", _ctx(db_session, _keyless_caller(RO)),
+            {"ar_id": "agent-contract-tool-keyless"}
+        )
+    )
+    assert res.success is True
+    assert res.data["tools"] == []
+    assert "call the Ontos tool `resolve_authority`" not in res.data["prompt"]
+    assert "This key cannot call `resolve_authority`" in res.data["prompt"]
+    assert "Leave `actor_identity` out" not in res.data["prompt"]
 
 
 def test_the_mcp_tool_refuses_a_caller_without_the_level(db_session):

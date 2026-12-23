@@ -466,6 +466,7 @@ def build_agent_contract(
     basis_mode: str = BASIS_CONDITIONAL,
     handle: str | None = None,
     concepts_hidden: bool = False,
+    caller_can_resolve: bool = True,
 ) -> dict[str, Any]:
     """The agent contract of one AR.
 
@@ -481,6 +482,9 @@ def build_agent_contract(
     the row id otherwise. The default, the row id, always resolves to this row. ``ready`` and
     every rule and scope in the contract come from ``ar`` alone. ``concepts_hidden`` says the
     caller may not see the linked concepts (they are left out and not reported missing).
+    ``caller_can_resolve`` is False for a caller that is not offered ``resolve_authority`` (a keyless
+    MCP key: no Use and no identity to resolve as). Then the contract has no resolve stanza and the
+    prompt says this key cannot give a verdict.
 
     ``warnings`` are the readable messages (the MCP answer); ``warning_details`` are the same,
     each as ``{code, message, params}``, for a UI that translates by ``code``.
@@ -503,15 +507,15 @@ def build_agent_contract(
         for p in ar.get("prerequisites") or []
     ]
 
-    tools = [
-        _tool_stanzas(
+    tools = []
+    if caller_can_resolve:
+        tools.append(_tool_stanzas(
             RESOLVE_TOOL,
             RESOLVE_ARGUMENTS,
             RESOLVE_REQUIRED,
             _example_resolve(handle, ar, fields, scope_values),
             "authority:read",
-        )
-    ]
+        ))
     if concept_rows:
         # find ranks its candidates on the scope values in ``context`` (matched by scope key), and
         # it has no typed arguments, so the example keeps every scope value there.
@@ -556,7 +560,7 @@ def build_agent_contract(
         "warnings": [w["message"] for w in warnings],
         "warning_details": warnings,
     }
-    contract["prompt"] = render_prompt(contract)
+    contract["prompt"] = render_prompt(contract, caller_can_resolve=caller_can_resolve)
     return contract
 
 
@@ -590,7 +594,7 @@ def _scope_as_sent(row: dict[str, Any]) -> str:
     return _data("context." + row["key"])
 
 
-def render_prompt(contract: dict[str, Any]) -> str:
+def render_prompt(contract: dict[str, Any], *, caller_can_resolve: bool = True) -> str:
     """The system-prompt fragment for an agent that calls this AR. Plain text with light markdown.
 
     Every value the author wrote (names, handles, actions, object types, concept IRIs, duty
@@ -618,17 +622,30 @@ def render_prompt(contract: dict[str, Any]) -> str:
             ),
             "",
         ]
-    lines.append(
-        f"Before you perform {_data(action)} on {_data(obj)}, call the Ontos tool `{RESOLVE_TOOL}` "
-        f"with `ar_id` = {_data(handle)}."
-    )
-    lines.append("Leave `actor_identity` out: it defaults to the caller.")
-    if contract["concepts"]:
-        iri = contract["concepts"][0]["iri"]
+    if caller_can_resolve:
         lines.append(
-            f"If you only know the business concept, call `{FIND_TOOL}` with `concept_iri` = {_data(iri)} "
-            "and the same context, then resolve against its `resolved` slug."
+            f"Before you perform {_data(action)} on {_data(obj)}, call the Ontos tool `{RESOLVE_TOOL}` "
+            f"with `ar_id` = {_data(handle)}."
         )
+        lines.append("Leave `actor_identity` out: it defaults to the caller.")
+        if contract["concepts"]:
+            iri = contract["concepts"][0]["iri"]
+            lines.append(
+                f"If you only know the business concept, call `{FIND_TOOL}` with `concept_iri` = {_data(iri)} "
+                "and the same context, then resolve against its `resolved` slug."
+            )
+    else:
+        lines.append(
+            f"This key cannot call `{RESOLVE_TOOL}`: it has no identity to resolve as and no Use level. "
+            f"Do not perform {_data(action)} on {_data(obj)} on the strength of this contract; "
+            "hand the decision to a caller that can resolve (Use, or a user identity)."
+        )
+        if contract["concepts"]:
+            iri = contract["concepts"][0]["iri"]
+            lines.append(
+                f"`{FIND_TOOL}` still ranks the candidates for {_data(iri)}, but its `resolved` is a lookup, "
+                "not a verdict: it is not checked against the prerequisites here (`prerequisites_checked` is false)."
+            )
     lines.append("")
     if contract["scope"]:
         keys = ", ".join(_scope_as_sent(s) for s in contract["scope"])

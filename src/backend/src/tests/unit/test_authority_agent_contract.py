@@ -117,6 +117,30 @@ def test_a_concept_link_adds_the_find_stanza_and_the_prompt_names_it():
     assert "`resolved` slug" in contract["prompt"]
 
 
+def test_a_caller_that_cannot_resolve_gets_no_resolve_stanza_and_no_resolve_instruction():
+    contract = build_agent_contract(_demo_ar(), concepts=[CONCEPT], caller_can_resolve=False)
+    assert [t["name"] for t in contract["tools"]] == ["find_authority_for_concept"]
+    assert "call the Ontos tool `resolve_authority`" not in contract["prompt"]
+    assert "Leave `actor_identity` out" not in contract["prompt"]
+    assert "This key cannot call `resolve_authority`" in contract["prompt"]
+    assert "`prerequisites_checked` is false" in contract["prompt"]
+    assert "`resolved` slug" not in contract["prompt"]
+    assert "Never act unless the verdict is `approved`." in contract["prompt"]
+
+
+def test_a_caller_that_cannot_resolve_without_a_concept_link_has_no_tools_at_all():
+    contract = build_agent_contract(_demo_ar(), caller_can_resolve=False)
+    assert contract["tools"] == []
+    assert "This key cannot call `resolve_authority`" in contract["prompt"]
+    assert "find_authority_for_concept" not in contract["prompt"]
+
+
+def test_the_default_still_names_resolve_for_a_caller_that_can():
+    contract = build_agent_contract(_demo_ar(), caller_can_resolve=True)
+    assert [t["name"] for t in contract["tools"]] == ["resolve_authority"]
+    assert "call the Ontos tool `resolve_authority`" in contract["prompt"]
+
+
 def test_without_a_concept_link_there_is_no_find_stanza_and_a_warning():
     contract = build_agent_contract(_demo_ar())
     assert [t["name"] for t in contract["tools"]] == ["resolve_authority"]

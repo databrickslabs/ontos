@@ -298,7 +298,9 @@ class GetAgentContractTool(BaseTool):
         try:
             contract = await run_in_threadpool(
                 _manager.agent_contract, ctx.db, relation,
-                caller_is_admin=is_admin, caller_reads_semantic_links=reads_links)
+                caller_is_admin=is_admin, caller_reads_semantic_links=reads_links,
+                # A keyless key is not offered resolve_authority (listed_for): no stanza for it.
+                caller_can_resolve=_has_actor(caller))
         except Exception as e:
             return ToolResult(success=False, **tool_failure("get_agent_contract", e))
         return ToolResult(success=True, data=contract)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke test for the Ontos MCP endpoint, directly or through Unity Gateway.
+"""Smoke test for the Ontos MCP endpoint (https://<app>/mcp), as Genie Code calls it.
 
 Checks, in order:
   1. ``initialize`` (and ``notifications/initialized``) succeed.
@@ -15,8 +15,13 @@ Usage:
     python scripts/mcp_gateway_smoke.py --url https://<app-host>/mcp
 
     # Token from the Databricks CLI profile (runs `databricks auth token -p <profile>`)
-    python scripts/mcp_gateway_smoke.py --profile my-profile \\
-        --url https://<workspace-host>/ai-gateway/mcp-services/<catalog>.<schema>.<name>
+    python scripts/mcp_gateway_smoke.py --profile my-profile --url https://<app-host>/mcp
+
+    # Send no MCP-Session-Id, to check Ontos works without a session
+    python scripts/mcp_gateway_smoke.py --profile my-profile --url https://<app-host>/mcp \\
+        --no-session
+
+The token must be a Databricks OAuth token: personal access tokens do not work for apps.
 
 Exit code 0 when every check passes, 1 when a check fails, 2 on a usage or token error.
 The token is never printed.
@@ -150,7 +155,8 @@ def is_refusal(result: HttpResult) -> Tuple[bool, str]:
 
 def run_checks(url: str, token: str, read_tool: str, read_args: Dict[str, Any],
                write_tool: str, check_write: bool,
-               extra_headers: Optional[Dict[str, str]] = None) -> List[Tuple[str, bool, str]]:
+               extra_headers: Optional[Dict[str, str]] = None,
+               use_session: bool = True) -> List[Tuple[str, bool, str]]:
     """Run the checks; return (name, passed, detail) for each."""
     results: List[Tuple[str, bool, str]] = []
     counter = iter(range(1, 100))
@@ -168,7 +174,7 @@ def run_checks(url: str, token: str, read_tool: str, read_args: Dict[str, Any],
     results.append(("initialize", init_ok, f"HTTP {init.status}"))
     if not init_ok:
         return results
-    session = _header(init.headers, "Mcp-Session-Id")
+    session = _header(init.headers, "Mcp-Session-Id") if use_session else None
 
     notify = post(url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"},
                   session, extra_headers)
@@ -202,7 +208,7 @@ def run_checks(url: str, token: str, read_tool: str, read_args: Dict[str, Any],
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--url", required=True,
-                        help="MCP URL: https://<app>/mcp or the Unity Gateway MCP URL")
+                        help="MCP URL of the Ontos app: https://<app-host>/mcp")
     parser.add_argument("--token-env", default=DEFAULT_TOKEN_ENV,
                         help=f"environment variable with the token (default {DEFAULT_TOKEN_ENV})")
     parser.add_argument("--profile", help="Databricks CLI profile; gets the token from the CLI")
@@ -211,6 +217,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--write-tool", default=DEFAULT_WRITE_TOOL)
     parser.add_argument("--skip-write-check", action="store_true",
                         help="use with an admin-scoped token, where the write tool is allowed")
+    parser.add_argument("--no-session", action="store_true",
+                        help="do not send the MCP-Session-Id that initialize returns")
     parser.add_argument("--header", action="append", default=[], metavar="NAME=VALUE",
                         help="extra request header, e.g. X-API-Key=... (repeatable)")
     args = parser.parse_args(argv)
@@ -220,7 +228,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         read_args = json.loads(args.read_args)
         extra = dict(h.split("=", 1) for h in args.header)
         results = run_checks(args.url, token, args.read_tool, read_args, args.write_tool,
-                             not args.skip_write_check, extra)
+                             not args.skip_write_check, extra, not args.no_session)
     except (SmokeError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

@@ -115,6 +115,14 @@ def test_write_that_gets_through_fails(monkeypatch):
     assert results["tools/list hides write tool create_domain"][0] is False
 
 
+def test_no_session_sends_no_session_header(monkeypatch):
+    calls = _server(monkeypatch, tools=["search_domains"])
+    results = smoke.run_checks(URL, "tok", "search_domains", {"query": "*"}, "create_domain",
+                               True, None, use_session=False)
+    assert all(passed for _, passed, _ in results)
+    assert not [h for _, h in calls if "Mcp-session-id" in h]
+
+
 def test_write_call_uses_empty_arguments(monkeypatch):
     calls = _server(monkeypatch, tools=["search_domains"])
     _run()

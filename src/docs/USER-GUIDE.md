@@ -3145,6 +3145,18 @@ Use wildcards for broader access:
 - `*:read` → Read access to all entities
 - `*` → Full access (use sparingly)
 
+### MCP Tool Profiles
+
+An administrator can narrow which tools the MCP server offers at all, whatever the token. Set the `MCP_TOOL_PROFILE` environment variable (for example in `app.yaml`) to one of the profiles defined in `data/mcp_tool_profiles.yaml`:
+
+| Profile | Tools |
+|---------|-------|
+| `full` (default) | Every tool, as before profiles existed |
+| `curator` | Reads, plus tools that create or change entities; no deletes |
+| `read-only` | Reads and searches only; nothing is created, changed, recorded or deleted |
+
+Every profile includes a mandatory floor: `get_app_state`, `search_ontos_handbook` and `global_search`, so basic discovery always works. `tools/list` leaves out tools outside the profile and `tools/call` refuses them with error `-32004` (`mcp_tool_not_in_profile`). A profile only narrows: the token's scopes and the caller's Ontos role still apply to the tools it keeps, so a profile never grants anything. A name that is not defined stops the app at startup with the list of profiles to choose from. The profile applies to the MCP endpoint only, not to Ask Ontos. Changing it takes a restart.
+
 ### Using the MCP Endpoint
 
 The MCP endpoint uses JSON-RPC 2.0 over HTTP.
@@ -3493,14 +3505,15 @@ The MCP endpoint returns standard JSON-RPC 2.0 errors:
 | `-32603` | Internal error |
 | `-32000` | Tool execution error |
 | `-32001` | Unauthorized (invalid/missing token) |
-| `-32003` | Forbidden (insufficient scopes) |
+| `-32002` | Forbidden (insufficient scopes) |
+| `-32004` | Tool not in the server's MCP tool profile (`data.code` is `mcp_tool_not_in_profile`) |
 
 **Example Error Response**:
 ```json
 {
   "jsonrpc": "2.0",
   "error": {
-    "code": -32003,
+    "code": -32002,
     "message": "Insufficient scope: requires 'data-products:write', token has ['data-products:read']"
   },
   "id": 1

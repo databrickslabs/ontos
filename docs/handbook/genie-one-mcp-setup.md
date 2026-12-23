@@ -8,10 +8,9 @@ For the conceptual split between the in-product Ask Ontos copilot and the MCP se
 (tokens, scopes, JSON-RPC), see [mcp-and-ask-ontos.md](mcp-and-ask-ontos.md). This page is
 the practical setup companion for the Genie connection specifically.
 
-To register Ontos as an external MCP server in **Unity Gateway** instead (UC `EXECUTE`
-grants, gateway audit, tool selection, per-user identity), see
-[unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md). This page remains the legacy
-single-credential recipe.
+This page is the **legacy** single-credential recipe. Ontos runs on Databricks Apps, which
+Unity Gateway cannot register as an MCP service; for Genie Code's custom MCP server path on
+the app itself, see [unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md).
 
 ## How the auth works (why this is single-credential)
 
@@ -230,7 +229,7 @@ permission, and delete the service principal.
 
 ## Cross-references {#cross-references}
 
-- [unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md) — register Ontos as an external MCP server in Unity Gateway: connection fields, grants, identity, verification checks
+- [unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md) — Genie Code custom MCP server on the Ontos app: URL, identity, grants, statelessness, verification checks
 - [mcp-and-ask-ontos.md](mcp-and-ask-ontos.md) — Ask Ontos vs the MCP server, tokens, scopes, JSON-RPC surface
 - [roles-and-rbac.md](roles-and-rbac.md#permission-model) — how MCP token scopes relate to Ontos permissions
 

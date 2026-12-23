@@ -98,7 +98,7 @@ Use it when you do not know the AR id.
 }
 ```
 
-The response ranks candidates with match scores, domain overlap and unmet prerequisites. `resolved` is the AR slug to pass to `resolve_authority`, and it is set only when exactly one AR applies. Otherwise `reason` is `ambiguous`, `prerequisites_unmet` or `no_authority`. Pick from the candidates or defer to a human. `prerequisites_checked` is false when the dry run was skipped (a caller with no identity, such as a keyless API key).
+The response ranks candidates with match scores, domain overlap and unmet prerequisites. `resolved` is the AR slug to pass to `resolve_authority`, and it is set only when exactly one AR applies. Otherwise `reason` is `ambiguous`, `prerequisites_unmet` or `no_authority`. Pick from the candidates or defer to a human. `prerequisites_checked` is false when the dry run was skipped (a caller with no identity, such as a keyless API key). Then a single candidate isn't `resolved`: `reason` is `prerequisites_unchecked`, since one of its prerequisites might still deny.
 
 ### `get_authority_relation`
 
@@ -126,7 +126,7 @@ An MCP token carries scopes. Matching is exact: a token's scope list must contai
 - `authority:*` includes all of these.
 - `*` includes everything.
 
-Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Use to resolve for others or record, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide. An API key with no user behind it (no forwarded user token) has no identity and no role: it gets Read-only on Authority Resolution whatever its scopes, so it can look relations up but not resolve, record or recompute. `tools/list` doesn't offer it `resolve_authority`, and its `find_authority_for_concept` ranks the candidates without the prerequisite dry run (the response says `prerequisites_checked: false`). An agent that records decisions signs in as a principal that holds Use.
+Scopes only narrow what a token may do. The user behind the token also needs the feature level (Read-only for the read tools, Use to resolve for others or record, Read-write for the write tool). See the [Permissions section](/user-docs/authority-resolution-guide#permissions) of the guide. An API key with no user behind it (no forwarded user token) has no identity and no role: it gets Read-only on Authority Resolution whatever its scopes, so it can look relations up but not resolve, record or recompute. `tools/list` doesn't offer it `resolve_authority`, and its `find_authority_for_concept` ranks the candidates without the prerequisite dry run (the response says `prerequisites_checked: false`, and never sets `resolved`). An agent that records decisions signs in as a principal that holds Use.
 
 ## Recording a decision
 

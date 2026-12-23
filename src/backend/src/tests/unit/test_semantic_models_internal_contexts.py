@@ -31,6 +31,7 @@ def test_internal_graphs_are_excluded_from_list() -> None:
         SemanticModelOntology(name="urn:app-entities", source_type="external"),
         SemanticModelOntology(name="urn:demo", source_type="external"),
         SemanticModelOntology(name="urn:semantic-links", source_type="external"),
+        SemanticModelOntology(name="urn:concept-alignments", source_type="external"),
         SemanticModelOntology(name="urn:meta:sources", source_type="external"),
         SemanticModelOntology(name="foo", source_type="file", format="ttl"),
     ]
@@ -47,6 +48,7 @@ def test_internal_graph_contexts_cover_known_namespaces() -> None:
     for key in (
         "urn:meta:sources",
         "urn:semantic-links",
+        "urn:concept-alignments",
         "urn:x-rdflib:default",
         "urn:app-entities",
         "urn:demo",

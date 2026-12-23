@@ -1,7 +1,7 @@
 """Definition change requests of Unity Catalog metric views (#1124 phase 3).
 
 A change request proposes a new YAML definition for the metric view behind an
-asset. Ontos proposes; it never applies a definition itself in this phase.
+asset. Ontos proposes; only Direct delivery (opt-in) applies a definition itself.
 
 - **Draft.** The proposed YAML must parse; the definition read from Unity
   Catalog (as the user) at that moment is kept as the request's base, with
@@ -22,14 +22,21 @@ asset. Ontos proposes; it never applies a definition itself in this phase.
 - **Delivery** after an approval, through the active delivery modes:
   Indirect writes the YAML and its ``ALTER VIEW`` DDL to the Git working copy
   (``DeliveryService``, change type ``METRIC_VIEW_UPDATE``; the pull request
-  is #1106's); Manual notifies the owners with the DDL. Direct is phase 4: it
-  is not used here, and when it is the only active mode the owners get the
-  Manual notification. A failed delivery leaves the request ``failed`` with a
-  coded error and the baseline untouched.
-- **Baseline.** Ontos applies nothing, so an approval doesn't move the
-  baseline: the proposed definition becomes the baseline when Unity Catalog
-  is read back with it (``MetricViewBaselinesManager.check``, see
-  ``adopt_applied_request``). Until then the view is reported as it is.
+  is #1106's); Manual notifies the owners with the DDL; Direct runs the DDL
+  on the SQL warehouse as the app (``DeliveryService`` Direct mode, so
+  ``DELIVERY_MODE_DIRECT`` and ``DELIVERY_DIRECT_DRY_RUN`` apply), reads the
+  definition back and makes it the baseline when it matches. Direct runs
+  first; a dry run applies nothing and, alone, leaves the request ``approved``.
+  A failed delivery leaves the request ``failed`` with a coded error and the
+  baseline untouched. Unity Catalog documents ownership as the way to replace
+  a view's definition and doesn't say what ``ALTER VIEW ... AS`` needs on a
+  metric view, so the submit pre-check warns when the app is not the owner
+  nor in the owning group.
+- **Baseline.** An approval doesn't move the baseline: the proposed definition
+  becomes the baseline when Unity Catalog is read back with it
+  (``MetricViewBaselinesManager.check``, see ``adopt_applied_request``), which
+  Direct delivery does right after its statement. Until then the view is
+  reported as it is.
 - **Audit.** Every step is written to the audit log with the request id, the
   view's FQN and the digests of the base and proposed definitions.
 """
@@ -379,6 +386,7 @@ class MetricViewChangeRequestsManager:
             )
         warnings = self._check_materialization(ws_client, table, row, current, spec)
         warnings += self._removed_linked_fields(fqn, current, spec)
+        warnings += self._check_direct_owner(getattr(table, 'owner', None))
 
         now = _now()
         row.warnings = warnings
@@ -406,6 +414,33 @@ class MetricViewChangeRequestsManager:
         row.workflow_execution_id = execution_id
         self._db.commit()
         return to_read(row)
+
+    def _check_direct_owner(self, owner: Optional[str]) -> List[Dict[str, Any]]:
+        """A warning when Direct delivery is on and the app can't be shown to own the view."""
+        modes = self._delivery_modes()
+        if 'direct' not in modes:
+            return []
+        from src.common.config import get_settings
+        if get_settings().DELIVERY_DIRECT_DRY_RUN or not owner:
+            return []
+        try:
+            from src.controller.delivery_service import get_delivery_service
+            grant_manager = get_delivery_service().grant_manager
+            me = grant_manager.workspace_client.current_user.me() if grant_manager else None
+            if me is None:
+                return []
+            principals = {(me.user_name or '').lower()}
+            principals |= {(g.display or '').lower() for g in me.groups or []}
+        except Exception:
+            logger.warning("Could not read the identity of the app to check ownership",
+                           exc_info=True)
+            return []
+        if owner.lower() in principals:
+            return []
+        return [_note('metric_view_direct_not_owner',
+                      'Direct delivery runs as the app, which does not own this metric view '
+                      'and is not in its owning group, so the statement may be refused.',
+                      owner=owner)]
 
     def _check_materialization(
         self, ws_client: WorkspaceClient, table: Any, row: MetricViewChangeRequestDb,
@@ -634,24 +669,38 @@ class MetricViewChangeRequestsManager:
     # --------------------------------------------------------------- delivery
 
     def _delivery_modes(self) -> List[str]:
-        """The active modes this phase delivers with (Indirect, Manual); Manual when none is."""
+        """The active delivery modes (Direct, Indirect, Manual); Manual when none is."""
         from src.common.config import get_settings
         settings = get_settings()
-        modes = [m for m, on in (('indirect', settings.DELIVERY_MODE_INDIRECT),
+        modes = [m for m, on in (('direct', settings.DELIVERY_MODE_DIRECT),
+                                 ('indirect', settings.DELIVERY_MODE_INDIRECT),
                                  ('manual', settings.DELIVERY_MODE_MANUAL)) if on]
         return modes or ['manual']
 
     def deliver(self, row: MetricViewChangeRequestDb) -> None:
-        """Deliver an approved request; ``delivered`` or ``failed`` with a coded error."""
+        """Deliver an approved request; ``delivered`` or ``failed`` with a coded error.
+
+        Direct runs first: it is the step that can't be undone, so nothing is
+        written or notified when it fails. A dry run (``DELIVERY_DIRECT_DRY_RUN``)
+        applies nothing; when it is the only effective mode the request stays
+        ``approved`` with the statement logged.
+        """
         modes = self._delivery_modes()
         ddl = build_ddl(row.metric_view_fqn, row.proposed_definition)
         details: Dict[str, Any] = {}
         references: List[str] = []
+        read_back: Optional[str] = None
         try:
             # A savepoint: a failed delivery drops the notifications it created. The
             # files of Indirect come last (it puts them back itself when a write
             # fails), so no later step can fail and leave them behind.
             with self._db.begin_nested():
+                if 'direct' in modes:
+                    direct = self._deliver_direct(row, ddl)
+                    read_back = direct.pop('read_back_definition', None)
+                    details['direct'] = direct
+                    if not direct['dry_run']:
+                        references.append(row.metric_view_fqn)
                 if 'manual' in modes:
                     recipients = self._deliver_manual(row, ddl)
                     details['manual'] = {'recipients': recipients}
@@ -668,26 +717,131 @@ class MetricViewChangeRequestsManager:
                              exc_info=True)
             if not self._db.is_active:
                 self._db.rollback()
+            applied = bool(details.get('direct')) and not details['direct']['dry_run']
             row.status = 'failed'
             row.delivery_mode = ','.join(modes)
+            if applied:
+                # The view has the definition: the drift check adopts it as the baseline
+                row.delivered_at = _now()
             # Undone: the savepoint dropped the notifications and Indirect put its
-            # files back (its error names any it could not)
-            row.delivery_details = None
+            # files back (its error names any it could not). A statement Direct
+            # already ran can't be: it stays on record, and the next drift check
+            # sees it.
+            row.delivery_details = {'direct': details['direct']} if applied else None
             row.error_code = e.code
-            row.error_params = {'message': e.message, **e.params}
+            row.error_params = {'message': e.message, **e.params,
+                                **({'applied_directly': True} if applied else {})}
             self._db.commit()
             _audit('METRIC_VIEW_CHANGE_REQUEST_DELIVERY_FAILED', row, row.decided_by,
-                   success=False, delivery_mode=row.delivery_mode, error_code=e.code)
+                   success=False, delivery_mode=row.delivery_mode, error_code=e.code,
+                   applied_directly=applied)
+            if applied:
+                self._record_baseline(row, read_back)
             self._notify_failed(row)
+            return
+        dry_run = bool(details.get('direct', {}).get('dry_run'))
+        row.delivery_mode = ','.join(modes)
+        row.delivery_details = details
+        if dry_run and modes == ['direct']:
+            self._db.commit()
+            _audit('METRIC_VIEW_CHANGE_REQUEST_DIRECT_DRY_RUN', row, row.decided_by,
+                   delivery_mode=row.delivery_mode)
             return
         row.status = 'delivered'
         row.delivered_at = _now()
-        row.delivery_mode = ','.join(modes)
         row.delivery_reference = ', '.join(references)[:1000] or None
-        row.delivery_details = details
+        if 'direct' in details and not dry_run:
+            details['direct']['read_back'] = self._read_back_state(row, read_back)
+            row.delivery_details = {**details}
         self._db.commit()
         _audit('METRIC_VIEW_CHANGE_REQUEST_DELIVERED', row, row.decided_by,
                delivery_mode=row.delivery_mode, delivery_reference=row.delivery_reference)
+        if 'direct' in details and not dry_run and details['direct']['read_back'] != 'unreadable':
+            self._record_baseline(row, read_back)
+
+    def _read_back_state(self, row: MetricViewChangeRequestDb, read_back: Optional[str]) -> str:
+        """Whether the definition read after Direct delivery is the proposed one."""
+        spec = parse_metric_view_definition(read_back or '')
+        if spec is None:
+            return 'unreadable'
+        return 'matches' if _digest(spec) == row.proposed_digest else 'differs'
+
+    def _record_baseline(self, row: MetricViewChangeRequestDb, read_back: Optional[str]) -> None:
+        """Check the view with the definition just read: a match becomes the baseline.
+
+        The drift check adopts a delivered request whose digest it reads back; a
+        definition that differs is reported as drift like any other change.
+        """
+        from src.controller.metric_view_baselines_manager import MetricViewBaselinesManager
+        try:
+            MetricViewBaselinesManager(self._db).check(
+                row.metric_view_fqn, parse_metric_view_definition(read_back or ''),
+                asset_id=row.asset_id, user_email=row.decided_by,
+            )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            logger.warning("Could not record the baseline of %s after Direct delivery",
+                           row.metric_view_fqn, exc_info=True)
+
+    def _check_base_unchanged(self, service: Any, row: MetricViewChangeRequestDb) -> None:
+        """Refuse to replace a definition other than the one the reviewers approved against.
+
+        Read as the app, which applies the statement, right before it. Fails closed:
+        a definition that can't be read is no reason to apply. A dry run applies
+        nothing, so it reads nothing.
+        """
+        from src.common.config import get_settings
+        if get_settings().DELIVERY_DIRECT_DRY_RUN:
+            return
+        grant_manager = service.grant_manager
+        ws = grant_manager.workspace_client if grant_manager else None
+        current = None
+        if ws is not None:
+            try:
+                table = ws.tables.get(full_name=row.metric_view_fqn)
+                definition = getattr(table, 'view_definition', None) or ''
+                current = parse_metric_view_definition(definition)
+            except Exception:
+                logger.warning("Could not read %s before Direct delivery", row.metric_view_fqn,
+                               exc_info=True)
+        if current is None:
+            raise _DeliveryError(
+                'metric_view_delivery_base_unreadable',
+                'The current definition could not be read, so nothing was applied.')
+        if _digest(current) != row.base_digest:
+            raise _DeliveryError(
+                'metric_view_base_stale',
+                'The metric view changed in Unity Catalog since this change was written, '
+                'so nothing was applied. Write a new draft.')
+
+    def _deliver_direct(self, row: MetricViewChangeRequestDb, ddl: str) -> Dict[str, Any]:
+        """The ``ALTER VIEW`` run on a SQL warehouse (``DeliveryService`` Direct mode)."""
+        from src.controller.delivery_service import (
+            DeliveryChangeType, DeliveryMode, DeliveryPayload, get_delivery_service,
+        )
+        try:
+            service = get_delivery_service()
+        except RuntimeError:
+            raise _DeliveryError('metric_view_delivery_direct_unavailable',
+                                 'Direct delivery is not available.')
+        self._check_base_unchanged(service, row)
+        results = service.deliver(DeliveryPayload(
+            change_type=DeliveryChangeType.METRIC_VIEW_UPDATE, entity_type='MetricView',
+            entity_id=row.metric_view_fqn, user=row.requested_by,
+            data={'request_id': str(row.id), 'fqn': row.metric_view_fqn, 'ddl': ddl,
+                  'definition': row.proposed_definition},
+        ), modes=[DeliveryMode.DIRECT]).results
+        result = results[0] if results else None
+        if result is None or not result.success:
+            details = result.details if result else {}
+            raise _DeliveryError(
+                details.get('error_code') or 'metric_view_delivery_direct_unavailable',
+                'The statement could not be run on the SQL warehouse.',
+                **(details.get('error_params') or {}),
+            )
+        return {'dry_run': bool(result.details.get('dry_run')),
+                'read_back_definition': result.details.get('read_back_definition')}
 
     def _deliver_indirect(self, row: MetricViewChangeRequestDb, ddl: str) -> List[str]:
         """The YAML and the DDL in the Git working copy (``DeliveryService``)."""

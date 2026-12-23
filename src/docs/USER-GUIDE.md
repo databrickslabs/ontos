@@ -3590,6 +3590,8 @@ Multiple modes can be active simultaneously. For example, you might use Direct m
 
 **Dry Run Mode**: When enabled, Direct mode will log what changes *would* be applied without actually executing them. Useful for testing and validation.
 
+**Metric view definition changes**: an approved definition change request of a Unity Catalog metric view is delivered in Direct mode by running `ALTER VIEW ... AS` with the full YAML on the SQL warehouse configured for the app (`DATABRICKS_WAREHOUSE_ID`), as the app's service principal. The app must own the metric view or belong to its owning group; the request shows a warning at submit when it does not. After the statement Ontos reads the definition back: when it matches the proposal it becomes the view's baseline, otherwise the request is delivered but the difference is reported as drift. With **Dry Run** the statement is only logged and a request that has no other delivery mode stays Approved. A failed statement leaves the request Delivery failed, with no baseline change.
+
 **Example Scenario**:
 ```text
 User creates a Data Product with output port:

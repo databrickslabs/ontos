@@ -329,6 +329,7 @@
           "cancelled": "Cancelada"
         },
         "deliveryModes": {
+          "direct": "executada no SQL warehouse",
           "indirect": "arquivos no Git",
           "manual": "notificação aos proprietários"
         },
@@ -339,7 +340,7 @@
         },
         "dialog": {
           "title": "Propor uma alteração na definição",
-          "description": "Edite a definição YAML da metric view. A alteração é revisada e aprovada antes de ser entregue; o Ontos não a aplica no Unity Catalog.",
+          "description": "Edite a definição YAML da metric view. A mudança é revisada e aprovada antes de ser entregue; o Ontos só a aplica no Unity Catalog quando a entrega direta está ativa.",
           "definition": "Definição YAML",
           "justification": "Justificativa",
           "justificationPlaceholder": "Por que esta alteração é necessária?",
@@ -377,7 +378,12 @@
           "metric_view_delivery_no_recipient": "Ninguém pôde ser notificado para executar o comando.",
           "metric_view_delivery_failed": "Não foi possível entregar a alteração.",
           "metric_view_linked_field_removed": "O campo {{field}} tem vínculos com conceitos ({{links}}) e é removido.",
-          "metric_view_source_not_checked": "Não foi possível verificar filtros de linhas, máscaras de coluna e políticas ABAC na source {{source}}."
+          "metric_view_source_not_checked": "Não foi possível verificar filtros de linhas, máscaras de coluna e políticas ABAC na source {{source}}.",
+          "metric_view_delivery_direct_unavailable": "A entrega direta não está disponível.",
+          "metric_view_delivery_no_warehouse": "Nenhum SQL warehouse está configurado para a entrega direta.",
+          "metric_view_delivery_statement_failed": "Não foi possível executar a instrução no SQL warehouse.",
+          "metric_view_direct_not_owner": "A entrega direta roda como o app, que não é dono desta metric view ({{owner}}) nem está no grupo dono, então a instrução pode ser recusada.",
+          "metric_view_delivery_base_unreadable": "Não foi possível ler a definição atual, então nada foi aplicado."
         }
       }
     }

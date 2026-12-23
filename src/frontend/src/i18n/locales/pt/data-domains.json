@@ -153,7 +153,7 @@
   },
   "sync": {
     "title": "Sincronizar domínios",
-    "description": "Importe domínios do Unity Catalog para o Ontos ou exporte seus domínios para o Unity Catalog. O UC suporta dois níveis (domínios e subdomínios); domínios mais profundos são ignorados.",
+    "description": "Importe domínios do Unity Catalog para o Ontos, ou exporte seus domínios para o Unity Catalog. O UC aceita até cinco níveis (um domínio e quatro níveis de subdomínios); domínios mais profundos são ignorados. A exportação cria uma política de tag para cada domínio, e cada uma conta para o limite de políticas de tag da sua conta.",
     "direction": {
       "title": "Direção",
       "description": "Em que sentido sincronizar",
@@ -166,7 +166,7 @@
       "importTitle": "Colocar em",
       "exportTitle": "Âncora",
       "importHint": "Domínio do Ontos sob o qual colocar as raízes importadas do UC.",
-      "exportHint": "Seus filhos viram raízes no UC; os netos viram subdomínios.",
+      "exportHint": "Seus filhos viram raízes no UC; os filhos deles viram subdomínios, até cinco níveis.",
       "importTopLevel": "Nível superior (sem pai)",
       "exportTopLevel": "Domínios de nível superior"
     },
@@ -215,6 +215,26 @@
       "skipped_other": "{{count}} ignorados",
       "errors_one": "{{count}} erro",
       "errors_other": "{{count}} erros"
+    },
+    "reasons": {
+      "too_deep": "O Unity Catalog aceita até {{max}} níveis; este domínio está no nível {{level}}.",
+      "too_deep_summary": "{{total}} domínio(s) abaixo de {{max}} níveis foram ignorados.",
+      "general_domain": "O domínio geral padrão é gerenciado pelo Unity Catalog e não é alterado.",
+      "general_domain_parent": "O domínio geral não pode ter subdomínios.",
+      "name_has_separator": "O nome de um domínio não pode conter \"/\": ele separa os níveis da tag do Unity Catalog.",
+      "parent_skipped": "O domínio pai foi ignorado, então este também foi.",
+      "parent_unavailable": "O domínio pai não está disponível no Unity Catalog; não é possível criar o subdomínio.",
+      "parent_unreachable": "O pai do domínio não está na lista de domínios do Unity Catalog.",
+      "name_in_use": "Já existe um domínio do Ontos chamado \"{{name}}\" vinculado a outro domínio do Unity Catalog.",
+      "rename_not_propagated": "Renomeações não são propagadas: o domínio do Unity Catalog mantém o nome \"{{uc_name}}\" porque a chave da tag não pode mudar.",
+      "tag_policy_limit_reached": "A conta atingiu o limite de políticas de tag; a política de tag \"{{tag_key}}\" não foi criada.",
+      "tag_policy_missing": "A política de tag \"{{tag_key}}\" não existe no Unity Catalog.",
+      "tag_pattern_rejected": "O Unity Catalog rejeitou a chave de tag \"{{tag_key}}\": a chave de um subdomínio deve ser \"<tag do pai>/<nome>\".",
+      "tag_key_immutable": "A chave de tag de um domínio do Unity Catalog não pode ser alterada.",
+      "uc_domain_failed": "O Unity Catalog rejeitou o domínio; veja o log do servidor para detalhes.",
+      "anchor_not_found": "O domínio âncora não foi encontrado.",
+      "domain_permission_denied": "O acesso aos domínios do Unity Catalog foi negado. Quem executa precisa da permissão MANAGE DISCOVER (os domínios do UC são da conta).",
+      "domain_sync_failed": "A sincronização de domínios falhou; veja o log do servidor para detalhes."
     }
   }
 }

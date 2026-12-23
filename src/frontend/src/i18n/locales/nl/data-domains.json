@@ -153,7 +153,7 @@
   },
   "sync": {
     "title": "Domeinen synchroniseren",
-    "description": "Importeer Unity Catalog-domeinen in Ontos, of exporteer uw domeinen naar Unity Catalog. UC ondersteunt twee niveaus (domeinen en subdomeinen); diepere domeinen worden overgeslagen.",
+    "description": "Importeer Unity Catalog-domeinen in Ontos, of exporteer je domeinen naar Unity Catalog. UC ondersteunt tot vijf niveaus (een domein en vier niveaus subdomeinen); diepere domeinen worden overgeslagen. Bij het exporteren wordt voor elk domein een tagbeleid aangemaakt, en elk telt mee voor de limiet voor tagbeleid van je account.",
     "direction": {
       "title": "Richting",
       "description": "In welke richting synchroniseren",
@@ -166,7 +166,7 @@
       "importTitle": "Plaatsen onder",
       "exportTitle": "Anker",
       "importHint": "Ontos-domein waaronder de geïmporteerde UC-roots worden geplaatst.",
-      "exportHint": "De kinderen worden UC-roots; de kleinkinderen worden subdomeinen.",
+      "exportHint": "De kinderen worden UC-roots; hun kinderen worden subdomeinen, tot vijf niveaus.",
       "importTopLevel": "Hoogste niveau (geen ouder)",
       "exportTopLevel": "Domeinen op het hoogste niveau"
     },
@@ -215,6 +215,26 @@
       "skipped_other": "{{count}} overgeslagen",
       "errors_one": "{{count}} fout",
       "errors_other": "{{count}} fouten"
+    },
+    "reasons": {
+      "too_deep": "Unity Catalog ondersteunt tot {{max}} niveaus; dit domein staat op niveau {{level}}.",
+      "too_deep_summary": "{{total}} domein(en) dieper dan {{max}} niveaus zijn overgeslagen.",
+      "general_domain": "Het standaard algemene domein wordt door Unity Catalog beheerd en blijft ongewijzigd.",
+      "general_domain_parent": "Het algemene domein kan geen subdomeinen hebben.",
+      "name_has_separator": "Een domeinnaam mag geen \"/\" bevatten: het scheidt de niveaus van de Unity Catalog-tag.",
+      "parent_skipped": "Het bovenliggende domein is overgeslagen, dus dit domein ook.",
+      "parent_unavailable": "Het bovenliggende domein is niet beschikbaar in Unity Catalog; het subdomein kan niet worden aangemaakt.",
+      "parent_unreachable": "Het bovenliggende domein staat niet in de domeinlijst van Unity Catalog.",
+      "name_in_use": "Er bestaat al een Ontos-domein met de naam \"{{name}}\" dat aan een ander Unity Catalog-domein is gekoppeld.",
+      "rename_not_propagated": "Hernoemen wordt niet doorgevoerd: het Unity Catalog-domein behoudt de naam \"{{uc_name}}\" omdat de tagsleutel niet kan veranderen.",
+      "tag_policy_limit_reached": "Het account heeft de limiet voor tagbeleid bereikt; het tagbeleid \"{{tag_key}}\" is niet aangemaakt.",
+      "tag_policy_missing": "Het tagbeleid \"{{tag_key}}\" bestaat niet in Unity Catalog.",
+      "tag_pattern_rejected": "Unity Catalog heeft de tagsleutel \"{{tag_key}}\" geweigerd: de tagsleutel van een subdomein moet \"<tag van het bovenliggende domein>/<naam>\" zijn.",
+      "tag_key_immutable": "De tagsleutel van een Unity Catalog-domein kan niet worden gewijzigd.",
+      "uc_domain_failed": "Unity Catalog heeft het domein geweigerd; zie het serverlogboek voor details.",
+      "anchor_not_found": "Het ankerdomein is niet gevonden.",
+      "domain_permission_denied": "Toegang tot Unity Catalog-domeinen is geweigerd. De aanroeper heeft de machtiging MANAGE DISCOVER nodig (UC-domeinen gelden voor het account).",
+      "domain_sync_failed": "Het synchroniseren van domeinen is mislukt; zie het serverlogboek voor details."
     }
   }
 }

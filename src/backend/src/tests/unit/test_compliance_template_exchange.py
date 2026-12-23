@@ -89,8 +89,12 @@ def _entry(props, name: str = PROP) -> dict | None:
     return cte.read_entry(props, name)
 
 
-def _importer(values: bool = True) -> cte.ComplianceImport:
-    return cte.ComplianceImport(user_email=IMPORTER, can_write_values=values)
+def _importer(values: bool = True, admin: bool = False) -> cte.ComplianceImport:
+    """The importer: values read/write; owns the products it imports unless they name
+    an owner team (it is then their draft owner)."""
+    return cte.ComplianceImport(
+        user_email=IMPORTER, can_write_values=values, is_product_admin=admin,
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -113,12 +117,37 @@ def _product_doc(values: dict | None, unmatched: dict | None = None) -> dict:
 
 
 def _upload(db: Session, doc: dict, imp):
+    """Import ``doc`` as the importer (its draft owner unless it names an owner team)."""
     manager = DataProductsManager(db=db)
-    created, errors = manager.upload_products_batch(
-        yaml.safe_dump(doc).encode(), "product.yaml", compliance_import=imp,
+    result = manager.create_products_from_files(
+        [("product.yaml", yaml.safe_dump(doc).encode())], user=IMPORTER, compliance_import=imp,
     )
-    assert errors == []
-    return manager, created[0].id
+    assert result.created == 1, result
+    return manager, result.created_ids[0]
+
+
+def _team_of_others(db: Session):
+    """A team the importer isn't a member of."""
+    from src.db_models.teams import TeamDb, TeamMemberDb
+
+    team = TeamDb(
+        id=str(uuid.uuid4()), name=f"Admin Team {uuid.uuid4().hex[:6]}",
+        created_by="admin@example.com", updated_by="admin@example.com",
+    )
+    db.add(team)
+    db.flush()
+    db.add(TeamMemberDb(
+        team_id=team.id, member_type="user", member_identifier="admin@example.com",
+        added_by="admin@example.com",
+    ))
+    db.flush()
+    return team
+
+
+def _owned_by(team, values: dict) -> dict:
+    doc = _product_doc(values)
+    doc["customProperties"].append({"property": "ontosOwnerTeam", "value": team.name})
+    return doc
 
 
 def _export_product(
@@ -168,7 +197,7 @@ class TestOdps:
         manager = DataProductsManager(db=db_session)
         doc = _product_doc({"limitacoes": "Só PF", "unknown": 1})
         result = manager.create_products_from_files(
-            [("product.yaml", yaml.safe_dump(doc).encode())], user="u", compliance_import=imp,
+            [("product.yaml", yaml.safe_dump(doc).encode())], user=IMPORTER, compliance_import=imp,
         )
         assert result.created == 1, result
         product_id = result.created_ids[0]
@@ -286,7 +315,7 @@ class TestOdps:
                 patch.object(DataProductsManager, "create_product", create):
             result = manager.create_products_from_files(
                 [("products.yaml", yaml.safe_dump([first, second]).encode())],
-                user="u", compliance_import=imp,
+                user=IMPORTER, compliance_import=imp,
             )
         for row in db_session.query(ComplianceTemplateValueDb).all():
             if row.id in discarded:
@@ -308,6 +337,48 @@ class TestOdps:
         )
         assert _stored(db_session, template, "data_product", product_id) == {}
         assert list(_product_props(db_session, product_id)) == ["tier"]
+
+    def test_values_of_a_product_the_importer_does_not_own_are_kept_apart(self, db_session):
+        """The values route's rule (#731): a Producer whose import names another team as
+        the owner writes none of its values (the same Producer's PUT gets 403)."""
+        template = _template(db_session, "data_product")
+        team = _team_of_others(db_session)
+        imp = _importer()
+        _, product_id = _upload(db_session, _owned_by(team, {"limitacoes": "x"}), imp)
+        assert str(db_session.get(DataProductDb, product_id).owner_team_id) == str(team.id)
+        assert _stored(db_session, template, "data_product", product_id) == {}
+        assert imp.written == []
+        assert json.loads(_product_props(db_session, product_id)[UNMATCHED]) == {"limitacoes": "x"}
+
+    def test_an_admin_writes_the_values_of_another_teams_product(self, db_session):
+        template = _template(db_session, "data_product")
+        team = _team_of_others(db_session)
+        imp = _importer(admin=True)
+        _, product_id = _upload(db_session, _owned_by(team, {"limitacoes": "x"}), imp)
+        assert _stored(db_session, template, "data_product", product_id) == {"limitacoes": "x"}
+        assert [w["referenceIds"] for w in imp.written] == [["limitacoes"]]
+
+    def test_an_ownership_check_that_fails_writes_nothing(self, db_session):
+        template = _template(db_session, "data_product")
+        imp = _importer()
+        with patch(
+            "src.common.product_read_rule.caller_owns_product", side_effect=RuntimeError("db"),
+        ):
+            _, product_id = _upload(db_session, _product_doc({"limitacoes": "x"}), imp)
+        assert _stored(db_session, template, "data_product", product_id) == {}
+        assert imp.written == []
+
+    def test_the_audit_lists_only_committed_values(self, db_session):
+        template = _template(db_session, "data_product")
+        imp = _importer()
+        manager, product_id = _upload(db_session, _product_doc(None), imp)
+        with patch.object(db_session, "commit", side_effect=RuntimeError("commit")), \
+                patch.object(db_session, "rollback", lambda: None):
+            manager._import_compliance_values(product_id, {"limitacoes": "x"}, None, imp)
+        assert imp.written == []
+        manager._import_compliance_values(product_id, {"limitacoes": "x"}, None, imp)
+        assert _stored(db_session, template, "data_product", product_id) == {"limitacoes": "x"}
+        assert [w["referenceIds"] for w in imp.written] == [["limitacoes"]]
 
     def test_without_an_active_template_the_values_are_kept_apart(self, db_session):
         _drop_templates(db_session, "data_product")
@@ -442,6 +513,16 @@ class TestAccess:
             access = asyncio.run(cte.read_access(None, _USER, None))
         assert log == [("compliance-template-values", "Read-only")]
         assert access.may_read_product() is values
+
+    @pytest.mark.parametrize("admin", [True, False])
+    def test_import_knows_the_importer_for_the_owner_rule(self, admin):
+        user = SimpleNamespace(email="u@example.com", username="u", groups=["data-producers"])
+        with patch("src.common.authorization.PermissionChecker", side_effect=_checker([], {})), \
+                patch("src.common.product_read_rule.is_product_read_admin", return_value=admin):
+            imp = asyncio.run(cte.import_access(None, user, None))
+        assert (imp.is_product_admin, imp.username, imp.groups) == (
+            admin, "u", ["data-producers"],
+        )
 
     def test_other_errors_propagate(self):
         with patch(

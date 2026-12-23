@@ -6,11 +6,14 @@ maps each field's reference id to its value. The entry is only exported to a use
 who may read the values (the read rule of the values routes).
 
 Import: the entry is written to the fields of the active template whose
-reference id it names, when the importer has the values feature at read/write.
-Nulls are skipped. The rest (no active template, an unknown reference id, a value
-that doesn't fit the field) is kept apart in ``ontosComplianceValuesUnmatched``
-when the importer has the values feature at read/write, and dropped otherwise.
-That entry is exported as it is and never written as values on a later import.
+reference id it names, when the importer has the values feature at read/write
+and may edit the created product's values (the rule of the values route, #731:
+admin, or owner of the product). Nulls are skipped. The rest (no active
+template, an unknown reference id, a value that doesn't fit the field, or every
+value when the importer doesn't own the product) is kept apart in
+``ontosComplianceValuesUnmatched`` when the importer has the values feature at
+read/write, and dropped otherwise. That entry is exported as it is and never
+written as values on a later import.
 
 Compliance templates are bound to data products only for now; ODCS files carry no
 values until contracts get templates of their own.
@@ -23,10 +26,11 @@ from fastapi import HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from src.common.compliance_value_types import ValueTypeError, coerce_value
+from src.common import product_read_rule
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.db_models.compliance_templates import ComplianceTemplateValueDb
-from src.db_models.data_products import CustomPropertyDb
+from src.db_models.data_products import CustomPropertyDb, DataProductDb
 from src.models.data_products import COMPLIANCE_UNMATCHED_PROPERTY
 from src.models.users import UserInfo
 from src.repositories.compliance_templates_repository import compliance_templates_repo
@@ -57,10 +61,25 @@ class ValuesReadAccess:
 
 @dataclass
 class ComplianceImport:
-    """What an import may do with template values, and what it wrote (for the audit)."""
+    """What an import may do with template values, and what it wrote (for the audit).
+
+    ``can_write_values``: the values feature at read/write. The importer's
+    identity and ``is_product_admin`` decide, per created product, whether they
+    may edit its values (``may_edit``).
+    """
     user_email: Optional[str]
     can_write_values: bool = False
+    is_product_admin: bool = False
+    username: Optional[str] = None
+    groups: List[str] = field(default_factory=list)
     written: List[Dict[str, Any]] = field(default_factory=list)
+
+    def may_edit(self, db: Session, product: Any) -> bool:
+        """The values route's rule (#731) for ``product``: admin, or owner of it."""
+        return product_read_rule.can_edit_product_values(
+            db, product, is_admin=self.is_product_admin, caller_email=self.user_email,
+            caller_groups=self.groups, caller_username=self.username,
+        )
 
     def record(self, entity_type: str, entity_id: str, reference_ids: List[str]) -> None:
         if reference_ids:
@@ -242,11 +261,12 @@ def apply_imported_values(
 def _write_in_savepoint(
     db: Session, imp: ComplianceImport, *, entity_type: str, entity_id: str,
     values: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Write ``values`` in a savepoint; returns what wasn't written (all of it on failure)."""
+) -> Tuple[List[str], Dict[str, Any]]:
+    """Write ``values`` in a savepoint; returns the reference ids written and what
+    wasn't written (all of it on failure)."""
     try:
         with db.begin_nested():
-            written, rest = apply_imported_values(
+            return apply_imported_values(
                 db, entity_type=entity_type, entity_id=entity_id, values=values,
                 user_email=imp.user_email,
             )
@@ -255,9 +275,7 @@ def _write_in_savepoint(
             "Imported compliance values of %s %s not stored", entity_type, entity_id,
             exc_info=True,
         )
-        return dict(values)
-    imp.record(entity_type, entity_id, written)
-    return rest
+        return [], dict(values)
 
 
 def _leftovers(
@@ -283,6 +301,12 @@ def take_product_entries(
     return values, carried
 
 
+def _may_edit_product(db: Session, imp: ComplianceImport, product_id: str) -> bool:
+    """Whether the importer may edit the values of the created product (its stored row)."""
+    product = db.get(DataProductDb, str(product_id))
+    return product is not None and imp.may_edit(db, product)
+
+
 def import_product_values(
     db: Session,
     *,
@@ -290,11 +314,19 @@ def import_product_values(
     values: Optional[Dict[str, Any]],
     carried: Optional[Dict[str, Any]],
     imp: ComplianceImport,
-) -> None:
-    """Import: write a stored product's values; keep what wasn't written (see the module)."""
+) -> List[str]:
+    """Import: write a stored product's values; keep what wasn't written (see the module).
+
+    Returns the reference ids written. Flushes; the caller commits, then records
+    them on ``imp`` (the audit lists only committed values).
+    """
     rest = {k: v for k, v in (values or {}).items() if v is not None}
-    if rest and imp.can_write_values and has_active_template(db, DATA_PRODUCT_ENTITY_TYPE):
-        rest = _write_in_savepoint(
+    written: List[str] = []
+    if (
+        rest and imp.can_write_values and _may_edit_product(db, imp, product_id)
+        and has_active_template(db, DATA_PRODUCT_ENTITY_TYPE)
+    ):
+        written, rest = _write_in_savepoint(
             db, imp, entity_type=DATA_PRODUCT_ENTITY_TYPE, entity_id=str(product_id),
             values=rest,
         )
@@ -305,6 +337,7 @@ def import_product_values(
             value=json.dumps(leftovers, default=str),
         ))
     db.flush()
+    return written
 
 
 # ----- Permissions ----------------------------------------------------------
@@ -329,11 +362,17 @@ async def import_access(
     request: Request, user: UserInfo, auth_manager: "AuthorizationManager"
 ) -> ComplianceImport:
     """The importer's rights: the values feature at READ_WRITE (write product values,
-    and keep what can't be written)."""
+    and keep what can't be written), and who they are for the owner rule of each
+    created product (admin, or owner of it)."""
     values_rw = await _has(
         request, user, auth_manager, VALUES_FEATURE_ID, FeatureAccessLevel.READ_WRITE
     )
-    return ComplianceImport(user_email=user.email or user.username, can_write_values=values_rw)
+    return ComplianceImport(
+        user_email=user.email or user.username, can_write_values=values_rw,
+        is_product_admin=product_read_rule.is_product_admin_or_denies(request, user),
+        username=getattr(user, "username", None),
+        groups=list(getattr(user, "groups", None) or []),
+    )
 
 
 async def read_access(

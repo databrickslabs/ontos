@@ -2618,15 +2618,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         product's rollback in the same import can't discard them. What isn't
         written is kept as the product's ``ontosComplianceValuesUnmatched``
         custom property when the importer may write values. A failure here rolls
-        back only the savepoint and leaves the committed product as it is.
+        back only the savepoint and leaves the committed product as it is. The
+        values written are recorded for the audit once committed.
         """
+        written: List[str] = []
         try:
             with self._db.begin_nested():
-                compliance_template_exchange.import_product_values(
+                written = compliance_template_exchange.import_product_values(
                     self._db, product_id=str(product_id), values=values, carried=carried,
                     imp=compliance_import,
                 )
         except Exception:
+            written = []
             logger.warning(
                 "Compliance values of imported product %s not stored", product_id, exc_info=True
             )
@@ -2639,6 +2642,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 "Compliance values of imported product %s not committed", product_id,
                 exc_info=True,
             )
+            return
+        compliance_import.record(
+            compliance_template_exchange.DATA_PRODUCT_ENTITY_TYPE, str(product_id), written
+        )
 
     @staticmethod
     def _parse_products_content(file_content: bytes, filename: str) -> List[Dict[str, Any]]:

@@ -99,22 +99,8 @@ def _assert_can_edit_values(request: Request, db, current_user, entity_type: str
     product = data_product_repo.get(db=db, id=entity_id)
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Data product not found")
-    try:
-        if product_read_rule.is_product_read_admin(request, current_user):
-            return
-        owns = product_read_rule.caller_owns_product(
-            db,
-            product,
-            caller_email=current_user.email if current_user else None,
-            caller_groups=(current_user.groups if current_user else None) or [],
-            # The draft owner is the caller's email or username (#2083), as on the product routes
-            caller_username=getattr(current_user, "username", None),
-        )
-    except Exception:
-        # Fail closed: an ownership lookup that errors denies the write
-        logger.exception("Ownership check failed for compliance values of product %s", entity_id)
-        owns = False
-    if not owns:
+    # The rule the ODPS import applies too (product_read_rule.can_edit_product_values)
+    if not product_read_rule.caller_can_edit_product_values(request, db, current_user, product):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only fill compliance values for products you own",

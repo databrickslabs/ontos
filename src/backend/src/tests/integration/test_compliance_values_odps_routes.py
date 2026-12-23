@@ -3,17 +3,24 @@
 - The ODPS export of a product answers the 404 of ``GET /api/data-products/{id}``
   to a caller who can't read the product, so its body and its compliance values
   (``ontosComplianceValues``) don't leak through the export.
+- The ODPS import writes the values of a created product only for an importer
+  who may edit them in the UI (#731): admin, or owner of the product. The values
+  of another team's product are kept apart (``ontosComplianceValuesUnmatched``).
 """
+import json
 import uuid
 
 import pytest
+import yaml
 
 from src.app import app
 from src.common import authorization
 from src.common.authorization import get_user_details_from_sdk
 from src.common.features import APP_FEATURES, FeatureAccessLevel
 from src.controller.compliance_templates_manager import compliance_templates_manager
+from src.db_models.compliance_templates import ComplianceTemplateValueDb
 from src.db_models.data_products import DataProductDb
+from src.db_models.teams import TeamDb, TeamMemberDb
 from src.models.compliance_templates import (
     ComplianceFieldCreate,
     ComplianceTemplateCreate,
@@ -33,6 +40,7 @@ PERSONAS = {
 }
 MISSING = {"detail": "Data product not found"}
 VALUES = "ontosComplianceValues"
+UNMATCHED = "ontosComplianceValuesUnmatched"
 
 
 @pytest.fixture
@@ -131,3 +139,86 @@ def test_a_consumer_cannot_export_an_admins_draft(as_persona, savepoint, templat
 def test_an_unknown_product_answers_the_same_404(as_persona, savepoint):
     response = as_persona("consumer").get(f"/api/data-products/{uuid.uuid4()}/odps/export")
     assert (response.status_code, response.json()) == (404, MISSING)
+
+
+@pytest.fixture
+def admin_team(savepoint):
+    """The default ``Admin Team`` (seeded at startup), the admin its only member here."""
+    db_session = savepoint
+    team = db_session.query(TeamDb).filter_by(name="Admin Team").one_or_none()
+    if team is None:
+        team = TeamDb(id=str(uuid.uuid4()), name="Admin Team", created_by=ADMIN, updated_by=ADMIN)
+        db_session.add(team)
+        db_session.flush()
+    assert not any(m.member_identifier == PRODUCER for m in team.members)
+    db_session.add(TeamMemberDb(
+        team_id=team.id, member_type="user", member_identifier=ADMIN, added_by=ADMIN,
+    ))
+    db_session.flush()
+    return team
+
+
+def _upload(client, document):
+    response = client.post(
+        "/api/data-products/upload",
+        files={"files": ("p.yaml", yaml.safe_dump(document).encode(), "application/x-yaml")},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["created"] == 1, response.text
+    return response.json()
+
+
+def _document(*extra_props):
+    return {
+        "apiVersion": "v1.0.0", "kind": "DataProduct", "id": str(uuid.uuid4()),
+        "name": f"Orders {uuid.uuid4().hex[:6]}", "version": "1.0.0", "status": "draft",
+        "customProperties": [{"property": VALUES, "value": {"tier": "gold"}}, *extra_props],
+    }
+
+
+def _values(db_session, product_id):
+    db_session.expire_all()
+    return [
+        r.value for r in db_session.query(ComplianceTemplateValueDb).filter_by(
+            entity_type="data_product", entity_id=product_id,
+        )
+    ]
+
+
+def _unmatched(db_session, product_id):
+    db_session.expire_all()
+    props = db_session.get(DataProductDb, product_id).custom_properties
+    return next((json.loads(p.value) for p in props if p.property == UNMATCHED), None)
+
+
+def test_a_producer_import_of_an_admin_team_product_writes_no_values(
+        as_persona, savepoint, template, admin_team):
+    """The same Producer's PUT of the values of that product answers 403."""
+    result = _upload(as_persona("producer"), _document(
+        {"property": "ontosOwnerTeam", "value": "Admin Team"},
+    ))
+    product_id = result["created_ids"][0]
+    assert str(savepoint.get(DataProductDb, product_id).owner_team_id) == str(admin_team.id)
+    assert _values(savepoint, product_id) == []
+    assert _unmatched(savepoint, product_id) == {"tier": "gold"}
+
+    refused = as_persona("producer").put(
+        f"/api/compliance-templates/entities/data_product/{product_id}/values",
+        json={"values": [{"field_id": str(template.fields[0].id), "value": "gold"}]},
+    )
+    assert refused.status_code == 403, refused.text
+
+
+def test_a_producer_import_of_its_own_product_writes_the_values(as_persona, savepoint, template):
+    result = _upload(as_persona("producer"), _document())
+    product_id = result["created_ids"][0]
+    assert _values(savepoint, product_id) == ["gold"]
+    assert _unmatched(savepoint, product_id) is None
+
+
+def test_an_admin_import_of_an_admin_team_product_writes_the_values(
+        as_persona, savepoint, template, admin_team):
+    result = _upload(as_persona("admin"), _document(
+        {"property": "ontosOwnerTeam", "value": "Admin Team"},
+    ))
+    assert _values(savepoint, result["created_ids"][0]) == ["gold"]

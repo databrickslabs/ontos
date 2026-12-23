@@ -55,7 +55,7 @@ describe('the import notes of compliance values', () => {
         code: 'compliance_values_not_owner', params: { count: 1 }, message: 'Imported, but ...',
       }],
     }, i18n.t)).toContain(
-      'Importado, mas o seu valor de conformidade não foi escrito: só os proprietários do '
-      + 'produto ou um administrador o podem preencher. Fica guardado com o produto.');
+      'Importado, mas seu valor de conformidade não foi gravado: só os proprietários do '
+      + 'produto ou um administrador podem preenchê-lo. Ele é mantido com o produto.');
   });
 });

@@ -3,6 +3,7 @@ import type { OntologyConcept } from '@/types/ontology';
 import {
   buildRelationshipElements,
   selectRelationshipProperties,
+  visibleNodeIris,
 } from './knowledge-graph-relationships';
 
 const node = (
@@ -32,6 +33,38 @@ const customer = node('urn:customer');
 const location = node('urn:location');
 const bookedBy = prop('urn:booked-by', 'urn:booking', 'urn:customer');
 const locatedIn = prop('urn:located-in', 'urn:location', 'urn:location');
+
+describe('visibleNodeIris', () => {
+  const child = (iri: string, parent: OntologyConcept): OntologyConcept => {
+    parent.child_concepts.push(iri);
+    return { ...node(iri), parent_concepts: [parent.iri] };
+  };
+
+  it('keeps every root and its descendants when nothing is hidden', () => {
+    const vehicle = node('urn:vehicle');
+    const car = child('urn:car', vehicle);
+    const person = node('urn:person');
+    expect(visibleNodeIris([vehicle, car, person], new Set())).toEqual(
+      new Set(['urn:vehicle', 'urn:car', 'urn:person'])
+    );
+  });
+
+  it('drops a hidden root together with its descendants', () => {
+    const vehicle = node('urn:vehicle');
+    const car = child('urn:car', vehicle);
+    const sportsCar = child('urn:sports-car', car);
+    const person = node('urn:person');
+    expect(visibleNodeIris([vehicle, car, sportsCar, person], new Set(['urn:vehicle']))).toEqual(
+      new Set(['urn:person'])
+    );
+  });
+
+  it('treats a node whose parents are all outside the given set as a root', () => {
+    const orphan = { ...node('urn:orphan'), parent_concepts: ['urn:not-loaded'] };
+    expect(visibleNodeIris([orphan], new Set())).toEqual(new Set(['urn:orphan']));
+    expect(visibleNodeIris([orphan], new Set(['urn:orphan']))).toEqual(new Set());
+  });
+});
 
 describe('selectRelationshipProperties', () => {
   it('keeps object properties whose domain and range are both shown classes', () => {
@@ -68,6 +101,30 @@ describe('selectRelationshipProperties', () => {
       domains: ['urn:review', 'urn:booking'],
     };
     expect(selectRelationshipProperties([booking, customer], [submittedBy])).toEqual([submittedBy]);
+  });
+
+  it('leaves a property as a node when the user has hidden its domain or range class', () => {
+    const concepts = [booking, customer, location, bookedBy, locatedIn];
+    const result = selectRelationshipProperties(
+      concepts,
+      [],
+      new Set(['urn:booking', 'urn:location', 'urn:booked-by', 'urn:located-in'])
+    );
+    expect(result.map((p) => p.iri)).toEqual(['urn:located-in']);
+  });
+
+  it('keeps a union property while one domain and one range class are still shown', () => {
+    const submittedBy = {
+      ...prop('urn:submitted-by', undefined, 'urn:customer'),
+      domains: ['urn:booking', 'urn:location'],
+    };
+    expect(
+      selectRelationshipProperties(
+        [booking, customer, location],
+        [submittedBy],
+        new Set(['urn:location', 'urn:customer'])
+      )
+    ).toEqual([submittedBy]);
   });
 
   it('does not treat individuals as class ends', () => {
@@ -193,5 +250,93 @@ describe('buildRelationshipElements', () => {
       label
     );
     expect(els.map((e) => e.data.source)).toEqual(['urn:booking', 'urn:customer']);
+  });
+
+  describe('a relationship between many classes', () => {
+    const iris = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => `urn:${prefix}${i + 1}`);
+    const wide = (domains: string[], ranges: string[]) => ({
+      ...prop('urn:wide', undefined, undefined),
+      domains,
+      ranges,
+    });
+    const ends = (els: ReturnType<typeof buildRelationshipElements>) =>
+      els.filter((e) => e.data.source).map((e) => [e.data.source, e.data.target]);
+
+    it('is drawn as one arrow per pair up to the limit', () => {
+      const p = wide(iris('d', 3), iris('r', 4));
+      const els = buildRelationshipElements([p], [], new Set([...p.domains, ...p.ranges]), label);
+      expect(els).toHaveLength(12);
+      expect(els.every((e) => e.classes === 'relationship-edge' && e.data.label)).toBe(true);
+    });
+
+    it('is collapsed into one node linked to each class above the limit', () => {
+      const p = wide(iris('d', 4), iris('r', 4));
+      const els = buildRelationshipElements([p], [], new Set([...p.domains, ...p.ranges]), label);
+      expect(els.filter((e) => !e.data.source)).toEqual([
+        {
+          data: {
+            id: 'urn:wide',
+            label: 'label:urn:wide',
+            type: 'concept',
+            conceptType: 'property',
+            color: '#6366f1',
+            conceptData: p,
+          },
+          classes: 'concept-node property-node relationship-node',
+        },
+      ]);
+      expect(ends(els)).toEqual([
+        ...p.domains.map((d) => [d, 'urn:wide']),
+        ...p.ranges.map((r) => ['urn:wide', r]),
+      ]);
+      expect(new Set(els.map((e) => e.data.id)).size).toBe(9);
+    });
+
+    it('grows with the number of classes, not the number of pairs', () => {
+      const p = wide(iris('d', 10), iris('r', 10));
+      const els = buildRelationshipElements([p], [], new Set([...p.domains, ...p.ranges]), label);
+      expect(els).toHaveLength(1 + 10 + 10);
+    });
+
+    it('collapses sooner when the caller lowers the limit', () => {
+      const p = wide(iris('d', 2), iris('r', 3));
+      const shown = new Set([...p.domains, ...p.ranges]);
+      expect(buildRelationshipElements([p], [], shown, label, 6)).toHaveLength(6);
+      const collapsed = buildRelationshipElements([p], [], shown, label, 5);
+      expect(collapsed.filter((e) => !e.data.source)).toHaveLength(1);
+      expect(ends(collapsed)).toHaveLength(2 + 3);
+    });
+
+    it('draws every pair when the caller raises the limit', () => {
+      const p = wide(iris('d', 4), iris('r', 4));
+      const els = buildRelationshipElements(
+        [p],
+        [],
+        new Set([...p.domains, ...p.ranges]),
+        label,
+        16
+      );
+      expect(els).toHaveLength(16);
+      expect(els.every((e) => e.classes === 'relationship-edge' && e.data.label)).toBe(true);
+    });
+
+    it('counts only the shown classes towards the limit', () => {
+      const p = wide(iris('d', 4), iris('r', 4));
+      const shown = new Set([...p.domains.slice(0, 2), ...p.ranges]);
+      const els = buildRelationshipElements([p], [], shown, label);
+      expect(els).toHaveLength(8);
+      expect(els.every((e) => e.classes === 'relationship-edge')).toBe(true);
+    });
+
+    it('keeps a class that is both domain and range linked in both directions when collapsed', () => {
+      const classes = iris('c', 4);
+      const p = wide(classes, classes);
+      const els = buildRelationshipElements([p], [], new Set(classes), label);
+      expect(ends(els)).toEqual([
+        ...classes.map((c) => [c, 'urn:wide']),
+        ...classes.map((c) => ['urn:wide', c]),
+      ]);
+    });
   });
 });

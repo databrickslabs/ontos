@@ -194,6 +194,7 @@ describe('glossary preferences store', () => {
       expect(s.graphShowNodeLabels).toBe(false);
       expect(s.graphShowEdgeLabels).toBe(false);
       expect(s.graphShowRelationships).toBe(true);
+      expect(s.graphMaxRelationshipArrows).toBe(12);
       expect(s.graphNodeSize).toBe(24);
       expect(s.graphSpacing).toBe(80);
     });
@@ -208,6 +209,7 @@ describe('glossary preferences store', () => {
         s.setGraphOption('graphNodeSize', 40);
         s.setGraphOption('graphSpacing', 120);
         s.setGraphOption('graphShowRelationships', false);
+        s.setGraphOption('graphMaxRelationshipArrows', 30);
       });
       const persisted = options.partialize!(useGlossaryPreferencesStore.getState()) as Record<string, unknown>;
       expect(persisted).toMatchObject({
@@ -219,6 +221,7 @@ describe('glossary preferences store', () => {
         graphNodeSize: 40,
         graphSpacing: 120,
         graphShowRelationships: false,
+        graphMaxRelationshipArrows: 30,
       });
       // Session-only fields remain excluded.
       expect(persisted).not.toHaveProperty('conceptListSearch');
@@ -235,6 +238,11 @@ describe('glossary preferences store', () => {
       expect(migrated.graphNodeSize).toBe(24);
       expect(migrated.graphLayout).toBe('cose');
       expect(migrated.graphShowDomainBoxes).toBe(true);
+    });
+
+    it('back-fills the relationship arrow limit when migrating a v2 state', () => {
+      const migrated = options.migrate!({ groupByDimension: 'none' }, 2) as Record<string, unknown>;
+      expect(migrated.graphMaxRelationshipArrows).toBe(12);
     });
 
     it('preserves valid v2-era values on migrate', () => {

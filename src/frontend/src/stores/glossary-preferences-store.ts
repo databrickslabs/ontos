@@ -23,6 +23,9 @@ export interface GraphOptions {
   graphShowEdgeLabels: boolean;
   // Draw object properties as arrows between classes in the Graph view
   graphShowRelationships: boolean;
+  // Most arrows one relationship may be drawn as before it is collapsed into
+  // a single node linked to its classes
+  graphMaxRelationshipArrows: number;
   graphNodeSize: number;
   graphSpacing: number;
 }
@@ -33,6 +36,7 @@ export const DEFAULT_GRAPH_OPTIONS: GraphOptions = {
   graphShowNodeLabels: false,
   graphShowEdgeLabels: false,
   graphShowRelationships: true,
+  graphMaxRelationshipArrows: 12,
   graphNodeSize: 24,
   graphSpacing: 80,
 };
@@ -306,6 +310,7 @@ export const useGlossaryPreferencesStore = create<GlossaryPreferencesState>()(
         graphShowNodeLabels: state.graphShowNodeLabels,
         graphShowEdgeLabels: state.graphShowEdgeLabels,
         graphShowRelationships: state.graphShowRelationships,
+        graphMaxRelationshipArrows: state.graphMaxRelationshipArrows,
         graphNodeSize: state.graphNodeSize,
         graphSpacing: state.graphSpacing,
         // Scroll position and the Explore search text (`conceptListSearch`)

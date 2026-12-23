@@ -21,14 +21,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { ZoomIn, ZoomOut, Maximize, RotateCcw, Expand, Group, Ungroup, ChevronDown, Tag, Workflow, CircleDot, MoveHorizontal, Waypoints } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize, RotateCcw, Expand, Group, Ungroup, ChevronDown, Tag, Workflow, CircleDot, MoveHorizontal, Waypoints, Merge } from 'lucide-react';
 import {
   buildRelationshipElements,
   selectRelationshipProperties,
+  visibleNodeIris as visibleIrisAfterHiding,
 } from './knowledge-graph-relationships';
 import { Slider } from '@/components/ui/slider';
 import { cn } from '@/lib/utils';
-import { useGlossaryPreferencesStore } from '@/stores/glossary-preferences-store';
+import { DEFAULT_GRAPH_OPTIONS, useGlossaryPreferencesStore } from '@/stores/glossary-preferences-store';
 import {
   Dialog,
   DialogContent,
@@ -266,6 +267,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const showNodeLabels = useGlossaryPreferencesStore((s) => s.graphShowNodeLabels);
   const showEdgeLabels = useGlossaryPreferencesStore((s) => s.graphShowEdgeLabels);
   const showRelationships = useGlossaryPreferencesStore((s) => s.graphShowRelationships);
+  const maxRelationshipArrows = useGlossaryPreferencesStore((s) => s.graphMaxRelationshipArrows);
   const nodeSize = useGlossaryPreferencesStore((s) => s.graphNodeSize);
   const spacing = useGlossaryPreferencesStore((s) => s.graphSpacing);
   const setGraphOption = useGlossaryPreferencesStore((s) => s.setGraphOption);
@@ -284,6 +286,10 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   );
   const setShowRelationships = useCallback(
     (v: boolean | ((prev: boolean) => boolean)) => setGraphOption('graphShowRelationships', v),
+    [setGraphOption],
+  );
+  const setMaxRelationshipArrows = useCallback(
+    (v: number) => setGraphOption('graphMaxRelationshipArrows', v),
     [setGraphOption],
   );
   const setNodeSize = useCallback((v: number) => setGraphOption('graphNodeSize', v), [setGraphOption]);
@@ -330,21 +336,77 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     };
   }, []);
 
+  const relationshipsTitle = `${
+    showRelationships
+      ? t('semantic-models:knowledgeGraph.toolbar.hideRelationships')
+      : t('semantic-models:knowledgeGraph.toolbar.showRelationships')
+  }\n${t('semantic-models:knowledgeGraph.toolbar.relationshipsHint')}`;
+
+  // Rendered in both the inline and the fullscreen toolbar
+  const arrowLimitControl = (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1.5"
+          disabled={!showRelationships}
+          title={t('semantic-models:knowledgeGraph.toolbar.arrowLimitTitle')}
+        >
+          <Merge className="h-4 w-4" />
+          <span>{t('semantic-models:knowledgeGraph.toolbar.arrowLimit')}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-3" align="start">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-sm font-medium">{t('semantic-models:knowledgeGraph.toolbar.arrowLimitTitle')}</span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground tabular-nums w-6 text-right">{maxRelationshipArrows}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => setMaxRelationshipArrows(DEFAULT_GRAPH_OPTIONS.graphMaxRelationshipArrows)}
+            >
+              {t('common:actions.reset')}
+            </Button>
+          </div>
+        </div>
+        <Slider
+          value={[maxRelationshipArrows]}
+          onValueChange={(v) => setMaxRelationshipArrows(v[0])}
+          min={1}
+          max={50}
+          step={1}
+          aria-label={t('semantic-models:knowledgeGraph.toolbar.arrowLimitTitle')}
+        />
+        <p className="text-[10px] text-muted-foreground mt-2">
+          {t('semantic-models:knowledgeGraph.toolbar.arrowLimitHint')}
+        </p>
+      </PopoverContent>
+    </Popover>
+  );
+
   // Transform concepts to Cytoscape elements
   const graphData = useMemo((): GraphData => {
+    // Include classes, concepts, and properties (matching the tree view)
+    const nodeConcepts = concepts.filter(
+      (c) => c.concept_type === 'class' || c.concept_type === 'concept' || c.concept_type === 'property'
+    );
+
     // Object properties linking two shown classes are drawn as arrows between
-    // them instead of as free-standing nodes.
+    // them instead of as free-standing nodes. Classes under a hidden root do
+    // not count: a property with no arrow to draw has to stay a node.
     const relationshipProps = showRelationships
-      ? selectRelationshipProperties(concepts, relationships)
+      ? selectRelationshipProperties(
+          concepts,
+          relationships,
+          visibleIrisAfterHiding(nodeConcepts, hiddenRoots)
+        )
       : [];
     const relationshipIris = new Set(relationshipProps.map((p) => p.iri));
 
-    // Include classes, concepts, and properties (matching the tree view)
-    const visibleConcepts = concepts.filter(
-      (c) =>
-        (c.concept_type === 'class' || c.concept_type === 'concept' || c.concept_type === 'property') &&
-        !relationshipIris.has(c.iri)
-    );
+    const visibleConcepts = nodeConcepts.filter((c) => !relationshipIris.has(c.iri));
 
     // Build concept map for fast lookups
     const conceptMap = new Map(visibleConcepts.map(c => [c.iri, c]));
@@ -417,13 +479,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     };
 
     // Filter nodes based on hidden roots
-    const visibleNodeIris = new Set<string>();
-    rootNodes.forEach(root => {
-      if (!hiddenRoots.has(root.iri)) {
-        const descendants = getRootDescendants(root.iri);
-        descendants.forEach(iri => visibleNodeIris.add(iri));
-      }
-    });
+    const visibleNodeIris = visibleIrisAfterHiding(visibleConcepts, hiddenRoots);
 
     const filteredConcepts = visibleConcepts.filter(c => visibleNodeIris.has(c.iri));
 
@@ -502,12 +558,13 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
           filteredConcepts.filter((c) => c.concept_type === 'property'),
           visibleNodeIris,
           (c) => resolveLabel(c, selectedLanguage),
+          maxRelationshipArrows,
         ),
       );
     }
 
     return { elements, rootNodes, rootColors, getRootDescendants };
-  }, [concepts, relationships, hiddenRoots, showDomainBoxes, showRelationships, selectedLanguage]);
+  }, [concepts, relationships, hiddenRoots, showDomainBoxes, showRelationships, maxRelationshipArrows, selectedLanguage]);
 
   // Create stylesheet based on dark mode
   // Cytoscape stylesheet - using any[] due to complex type definitions
@@ -594,6 +651,13 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
         style: {
           'width': nodeSize * 1.5,
           'height': nodeSize * 1.5,
+        },
+      },
+      // A relationship between too many classes to draw as separate arrows
+      {
+        selector: '.relationship-node',
+        style: {
+          'background-color': relationshipColor,
         },
       },
       // Domain compound nodes (no label to avoid redundancy with contained nodes)
@@ -914,11 +978,13 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
             className="h-8 gap-1.5"
             onClick={() => setShowRelationships(prev => !prev)}
             aria-pressed={showRelationships}
-            title={showRelationships ? t('semantic-models:knowledgeGraph.toolbar.hideRelationships') : t('semantic-models:knowledgeGraph.toolbar.showRelationships')}
+            title={relationshipsTitle}
           >
             <Waypoints className="h-4 w-4" />
             <span>{t('semantic-models:knowledgeGraph.toolbar.relationships')}</span>
           </Button>
+
+          {arrowLimitControl}
 
           <Popover>
             <PopoverTrigger asChild>
@@ -1101,11 +1167,12 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
                   className="h-8 gap-1.5"
                   onClick={() => setShowRelationships(prev => !prev)}
                   aria-pressed={showRelationships}
-                  title={showRelationships ? t('semantic-models:knowledgeGraph.toolbar.hideRelationships') : t('semantic-models:knowledgeGraph.toolbar.showRelationships')}
+                  title={relationshipsTitle}
                 >
                   <Waypoints className="h-4 w-4" />
                   <span>{t('semantic-models:knowledgeGraph.toolbar.relationships')}</span>
                 </Button>
+                {arrowLimitControl}
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" size="sm" className="h-8 gap-1.5" title={t('semantic-models:knowledgeGraph.toolbar.nodeSize')}>

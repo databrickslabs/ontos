@@ -936,6 +936,14 @@
     "exampleTitle": "Voorbeeld van een resolve_authority-aanroep",
     "copy": "Kopiëren",
     "copied": "Naar het klembord gekopieerd.",
-    "copyFailed": "Kopiëren naar het klembord is mislukt."
+    "copyFailed": "Kopiëren naar het klembord is mislukt.",
+    "warningCodes": {
+      "ar_not_active": "De AR is '{{status}}', niet actief: resolve_authority antwoordt no_authority tot hij actief is.",
+      "rule_malformed": "De regel van de AR is ongeldig ({{detail}}): resolve_authority antwoordt conflict.",
+      "no_enabled_checks": "De AR heeft geen ingeschakelde controles en geen regel: resolve_authority antwoordt no_authority (er valt niets te beslissen).",
+      "no_concept_linked": "Aan deze AR is geen bedrijfsconcept gekoppeld: find_authority_for_concept kan hem niet vinden.",
+      "no_action": "De AR stelt geen actie in; het promptfragment gebruikt een tijdelijke aanduiding.",
+      "ctx_param_missing": "De regels lezen ctx.{{name}}, dat de AR niet instelt: resolve_authority antwoordt conflict."
+    }
   }
 }

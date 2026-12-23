@@ -123,6 +123,7 @@ Returns what an agent needs to call this AR, generated from the AR's current def
 - `duties`: the duties a `conditional` verdict can carry.
 - `policy`: the cited policy reference and which verdicts its validity can return.
 - `prompt`: a system-prompt fragment that says how to act on each verdict.
+- `warnings`: what to check before wiring an agent, as readable sentences. `warning_details` has the same warnings as `{code, message, params}`, so a UI can translate them by `code`.
 
 It records nothing. A caller with Read-only on the feature gets the same answer, except for the concept links and the `find_authority_for_concept` stanza. Those need Read-only on Semantic Models too (as `/api/semantic-links` does), so a caller without it gets neither. For an AR whose chain resolves as the app SP, only an Admin gets them (as `find_authority_for_concept` leaves that AR out for others). The REST route is `GET /api/authority/relations/{relation_id}/agent-contract`.
 

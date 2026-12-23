@@ -936,6 +936,14 @@
     "exampleTitle": "Esempio di chiamata resolve_authority",
     "copy": "Copia",
     "copied": "Copiato negli appunti.",
-    "copyFailed": "Impossibile copiare negli appunti."
+    "copyFailed": "Impossibile copiare negli appunti.",
+    "warningCodes": {
+      "ar_not_active": "L'AR è '{{status}}', non attiva: resolve_authority risponde no_authority finché non è attiva.",
+      "rule_malformed": "La regola dell'AR non è valida ({{detail}}): resolve_authority risponde conflict.",
+      "no_enabled_checks": "L'AR non ha né controlli attivi né regole: resolve_authority risponde no_authority (non c'è nulla da decidere).",
+      "no_concept_linked": "A quest'AR non è collegato alcun concetto di business: find_authority_for_concept non riesce a trovarla.",
+      "no_action": "L'AR non imposta alcuna azione; il frammento di prompt usa un segnaposto.",
+      "ctx_param_missing": "Le regole leggono ctx.{{name}}, che l'AR non imposta: resolve_authority risponde conflict."
+    }
   }
 }

@@ -936,6 +936,14 @@
     "exampleTitle": "Example resolve_authority call",
     "copy": "Copy",
     "copied": "Copied to the clipboard.",
-    "copyFailed": "Could not copy to the clipboard."
+    "copyFailed": "Could not copy to the clipboard.",
+    "warningCodes": {
+      "ar_not_active": "The AR is '{{status}}', not active: resolve_authority answers no_authority until it is active.",
+      "rule_malformed": "The AR's rule is malformed ({{detail}}): resolve_authority answers conflict.",
+      "no_enabled_checks": "The AR has no enabled checks and no rule: resolve_authority answers no_authority (nothing to decide with).",
+      "no_concept_linked": "No business concept is linked to this AR: find_authority_for_concept cannot find it.",
+      "no_action": "The AR sets no action; the prompt fragment uses a placeholder.",
+      "ctx_param_missing": "The rules read ctx.{{name}}, which the AR does not set: resolve_authority answers conflict."
+    }
   }
 }

@@ -351,6 +351,64 @@ def test_a_malformed_rule_is_a_warning_not_an_exception():
     assert contract["verdicts"]
 
 
+def _coded(contract):
+    return {w["code"]: w for w in contract["warning_details"]}
+
+
+def test_a_warning_carries_its_code_params_and_the_english_message():
+    """Review (lower b): the UI translates by code and params. The readable message stays, and
+    ``warnings`` is the same messages in the same order (the MCP answer)."""
+    contract = build_agent_contract(_demo_ar(status="draft", action=""))
+    assert _coded(contract) == {
+        "ar_not_active": {
+            "code": "ar_not_active",
+            "message": "The AR is 'draft', not active: resolve_authority answers no_authority until it is active.",
+            "params": {"status": "draft"},
+        },
+        "no_concept_linked": {
+            "code": "no_concept_linked",
+            "message": "No business concept is linked to this AR: find_authority_for_concept cannot find it.",
+            "params": {},
+        },
+        "no_action": {
+            "code": "no_action",
+            "message": "The AR sets no action; the prompt fragment uses a placeholder.",
+            "params": {},
+        },
+    }
+    assert contract["warnings"] == [w["message"] for w in contract["warning_details"]]
+
+
+def test_a_malformed_rule_and_a_missing_parameter_carry_their_params():
+    malformed = build_agent_contract(
+        _demo_ar(
+            rule={"permission": {"constraint": [{"leftOperand": "x", "operator": "nope", "rightOperand": 1}]}}
+        ),
+        concepts=[CONCEPT],
+    )
+    detail = _coded(malformed)["rule_malformed"]
+    assert detail["params"]["detail"]
+    assert detail["message"] == (
+        f"The AR's rule is malformed ({detail['params']['detail']}): resolve_authority answers conflict."
+    )
+
+    missing = build_agent_contract(_demo_ar(domain_context={"scope": [], "params": {}}), concepts=[CONCEPT])
+    assert _coded(missing)["ctx_param_missing"] == {
+        "code": "ctx_param_missing",
+        "message": "The rules read ctx.threshold, which the AR does not set: resolve_authority answers conflict.",
+        "params": {"name": "threshold"},
+    }
+
+
+def test_an_ar_with_no_checks_and_no_rule_has_the_no_enabled_checks_code():
+    contract = build_agent_contract(_demo_ar(criteria=[], rule=None), concepts=[CONCEPT])
+    assert _coded(contract)["no_enabled_checks"] == {
+        "code": "no_enabled_checks",
+        "message": "The AR has no enabled checks and no rule: resolve_authority answers no_authority (nothing to decide with).",
+        "params": {},
+    }
+
+
 def test_a_prerequisite_is_listed_and_named_in_the_prompt():
     contract = build_agent_contract(_demo_ar())
     assert contract["prerequisites"] == [{"slug": "budget-owner", "required": True}]

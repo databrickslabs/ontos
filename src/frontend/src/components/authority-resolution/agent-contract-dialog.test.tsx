@@ -17,6 +17,14 @@ vi.mock('@/hooks/use-api', () => ({
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mockToast }) }));
 
 const PROMPT = '## Authority check: Discount approval (discount-approval, version 1.0.0)\n\nBefore you approve a deal, call `resolve_authority`.\n';
+// The six codes the backend can send (authority_agent_contract._warnings).
+const WARNING_CODES = [
+  'ar_not_active', 'rule_malformed', 'no_enabled_checks', 'no_concept_linked', 'no_action', 'ctx_param_missing',
+];
+const LOCALES = import.meta.glob('../../i18n/locales/*/authority-resolution.json', { eager: true, import: 'default' }) as Record<
+  string,
+  { agentContract: { warningCodes: Record<string, string> } }
+>;
 const RELOADED_PROMPT = '## Authority check: Discount approval (discount-approval, version 1.0.1)\n\nAfter the reload.\n';
 const contract = {
   ar_id: 'discount-approval',
@@ -26,6 +34,11 @@ const contract = {
     example: { ar_id: 'discount-approval', action: 'approve', context: { market: 'DE' } },
   }],
   warnings: ['No business concept is linked to this AR: find_authority_for_concept cannot find it.'],
+  warning_details: [{
+    code: 'no_concept_linked',
+    message: 'No business concept is linked to this AR: find_authority_for_concept cannot find it.',
+    params: {},
+  }],
   prompt: PROMPT,
 };
 
@@ -101,6 +114,55 @@ describe('AgentContractDialog', () => {
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(PROMPT));
     await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Copied to the clipboard.' })));
+  });
+
+  it('shows each warning in the UI language, from its code and params', async () => {
+    await i18n.changeLanguage('de');
+    mockGet.mockResolvedValue({
+      data: {
+        ...contract,
+        warnings: ["The AR is 'draft', not active: resolve_authority answers no_authority until it is active."],
+        warning_details: [{
+          code: 'ar_not_active',
+          message: "The AR is 'draft', not active: resolve_authority answers no_authority until it is active.",
+          params: { status: 'draft' },
+        }],
+      },
+    });
+    renderWithProviders(<AgentContractDialog relationId="ar-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /agent-vertrag/i }));
+
+    expect(await screen.findByText(
+      "Die AR ist 'draft', nicht aktiv: resolve_authority antwortet mit no_authority, bis sie aktiv ist.",
+    )).toBeInTheDocument();
+    expect(screen.queryByText(/The AR is 'draft'/)).not.toBeInTheDocument();
+  });
+
+  it('falls back to the English message for a warning code this UI does not know', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        ...contract,
+        warnings: ['Something new.'],
+        warning_details: [{ code: 'future_code', message: 'Something new.', params: {} }],
+      },
+    });
+    renderWithProviders(<AgentContractDialog relationId="ar-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /agent contract/i }));
+
+    expect(await screen.findByText('Something new.')).toBeInTheDocument();
+  });
+
+  it('has a translation for every warning code in all eight locales', () => {
+    expect(Object.keys(LOCALES)).toHaveLength(8);
+    for (const [path, file] of Object.entries(LOCALES)) {
+      for (const code of WARNING_CODES) {
+        const text = file.agentContract.warningCodes[code] ?? '';
+        expect(text, `${path} ${code}`).not.toBe('');
+        expect(text.startsWith('__TODO__'), `${path} ${code}`).toBe(false);
+      }
+    }
   });
 
   it('says so when the contract cannot be loaded', async () => {

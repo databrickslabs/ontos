@@ -407,6 +407,12 @@ def _example_resolve(
     return example
 
 
+def _warning(code: str, message: str, **params: Any) -> dict[str, Any]:
+    """A warning: a stable ``code`` and its ``params`` for the UI to translate, and the English
+    ``message`` (the MCP answer, and the UI's fallback)."""
+    return {"code": code, "message": message, "params": params}
+
+
 def _warnings(
     ar: dict[str, Any],
     texts: list[tuple[str, str]],
@@ -415,30 +421,43 @@ def _warnings(
     concepts_hidden: bool,
     missing_params: list[str],
     ready: bool,
-) -> list[str]:
+) -> list[dict[str, Any]]:
     out = []
     if not ready:
-        out.append(
+        status = ar.get("status")
+        out.append(_warning(
+            "ar_not_active",
             "The AR is '{}', not active: resolve_authority answers no_authority until it is active.".format(
-                ar.get("status")
-            )
-        )
+                status
+            ),
+            status=status,
+        ))
     if malformed:
-        out.append(f"The AR's rule is malformed ({malformed}): resolve_authority answers conflict.")
+        out.append(_warning(
+            "rule_malformed",
+            f"The AR's rule is malformed ({malformed}): resolve_authority answers conflict.",
+            detail=malformed,
+        ))
     if not texts:
-        out.append(
-            "The AR has no enabled checks and no rule: resolve_authority answers no_authority (nothing to decide with)."
-        )
+        out.append(_warning(
+            "no_enabled_checks",
+            "The AR has no enabled checks and no rule: resolve_authority answers no_authority (nothing to decide with).",
+        ))
     if not concepts and not concepts_hidden:
-        out.append(
-            "No business concept is linked to this AR: find_authority_for_concept cannot find it."
-        )
+        out.append(_warning(
+            "no_concept_linked",
+            "No business concept is linked to this AR: find_authority_for_concept cannot find it.",
+        ))
     if not ar.get("action"):
-        out.append("The AR sets no action; the prompt fragment uses a placeholder.")
+        out.append(_warning(
+            "no_action", "The AR sets no action; the prompt fragment uses a placeholder."
+        ))
     for name in missing_params:
-        out.append(
-            f"The rules read ctx.{name}, which the AR does not set: resolve_authority answers conflict."
-        )
+        out.append(_warning(
+            "ctx_param_missing",
+            f"The rules read ctx.{name}, which the AR does not set: resolve_authority answers conflict.",
+            name=name,
+        ))
     return out
 
 
@@ -464,6 +483,9 @@ def build_agent_contract(
     the row id otherwise. The default, the row id, always resolves to this row. ``ready`` and
     every rule and scope in the contract come from ``ar`` alone. ``concepts_hidden`` says the
     caller may not see the linked concepts (they are left out and not reported missing).
+
+    ``warnings`` are the readable messages (the MCP answer); ``warning_details`` are the same,
+    each as ``{code, message, params}``, for a UI that translates by ``code``.
     """
     if basis_mode not in (BASIS_OFF, BASIS_CONDITIONAL, BASIS_STRICT):
         raise ValueError(f"basis_mode must be off, conditional or strict, not {basis_mode!r}")
@@ -508,6 +530,9 @@ def build_agent_contract(
             )
         )
 
+    warnings = _warnings(
+        ar, texts, malformed, concept_rows, concepts_hidden, missing_params, ready
+    )
     contract: dict[str, Any] = {
         "relation": {
             "id": ar.get("id"),
@@ -530,9 +555,8 @@ def build_agent_contract(
         "prerequisites": prerequisites,
         "duties": _duties(ar, basis_mode),
         "policy": _policy(ar, clauses, basis_mode),
-        "warnings": _warnings(
-            ar, texts, malformed, concept_rows, concepts_hidden, missing_params, ready
-        ),
+        "warnings": [w["message"] for w in warnings],
+        "warning_details": warnings,
     }
     contract["prompt"] = render_prompt(contract)
     return contract

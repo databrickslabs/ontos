@@ -936,6 +936,14 @@
     "exampleTitle": "Exemplo de chamada resolve_authority",
     "copy": "Copiar",
     "copied": "Copiado para a área de transferência.",
-    "copyFailed": "Não foi possível copiar para a área de transferência."
+    "copyFailed": "Não foi possível copiar para a área de transferência.",
+    "warningCodes": {
+      "ar_not_active": "A AR está '{{status}}', não ativa: resolve_authority responde no_authority até que ela esteja ativa.",
+      "rule_malformed": "A regra da AR está malformada ({{detail}}): resolve_authority responde conflict.",
+      "no_enabled_checks": "A AR não tem verificações ativas nem regra: resolve_authority responde no_authority (não há o que decidir).",
+      "no_concept_linked": "Nenhum conceito de negócio está vinculado a esta AR: find_authority_for_concept não consegue encontrá-la.",
+      "no_action": "A AR não define nenhuma ação; o trecho do prompt usa um marcador.",
+      "ctx_param_missing": "As regras leem ctx.{{name}}, que a AR não define: resolve_authority responde conflict."
+    }
   }
 }

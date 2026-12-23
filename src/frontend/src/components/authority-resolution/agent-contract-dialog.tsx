@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
-import type { AgentContract } from '@/types/authority-resolution';
+import type { AgentContract, AgentContractWarning } from '@/types/authority-resolution';
 
 interface Props {
   relationId: string;
@@ -55,6 +55,10 @@ export default function AgentContractDialog({ relationId }: Props) {
   };
 
   const example = contract?.tools[0]?.example;
+  // The warning's code is translated with its params; the English message is the fallback for a
+  // code this UI does not know (an older or newer backend).
+  const warningText = (w: AgentContractWarning) =>
+    t(`agentContract.warningCodes.${w.code}`, { ...w.params, defaultValue: w.message });
 
   return (
     <>
@@ -71,11 +75,13 @@ export default function AgentContractDialog({ relationId }: Props) {
           {failed && <p className="text-sm text-destructive">{t('agentContract.loadFailed')}</p>}
           {contract && (
             <div className="space-y-4">
-              {contract.warnings.length > 0 && (
+              {contract.warning_details.length > 0 && (
                 <div>
                   <h3 className="text-sm font-medium mb-1">{t('agentContract.warnings')}</h3>
                   <ul className="list-disc pl-5 text-sm space-y-1">
-                    {contract.warnings.map((w) => <li key={w}>{w}</li>)}
+                    {contract.warning_details.map((w) => (
+                      <li key={`${w.code}:${JSON.stringify(w.params)}`}>{warningText(w)}</li>
+                    ))}
                   </ul>
                 </div>
               )}

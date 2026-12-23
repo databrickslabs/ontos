@@ -936,6 +936,14 @@
     "exampleTitle": "resolve_authority 呼び出しの例",
     "copy": "コピー",
     "copied": "クリップボードにコピーしました。",
-    "copyFailed": "クリップボードにコピーできませんでした。"
+    "copyFailed": "クリップボードにコピーできませんでした。",
+    "warningCodes": {
+      "ar_not_active": "AR は '{{status}}' で有効ではありません。有効になるまで resolve_authority は no_authority を返します。",
+      "rule_malformed": "AR のルールが正しくありません ({{detail}})。resolve_authority は conflict を返します。",
+      "no_enabled_checks": "AR に有効なチェックもルールもありません。resolve_authority は no_authority を返します(判断材料がないため)。",
+      "no_concept_linked": "この AR には業務概念が紐づいていないため、find_authority_for_concept では見つけられません。",
+      "no_action": "AR にアクションが設定されていないため、プロンプトの断片ではプレースホルダーを使います。",
+      "ctx_param_missing": "ルールは ctx.{{name}} を読みますが、AR はこの値を設定していません。resolve_authority は conflict を返します。"
+    }
   }
 }

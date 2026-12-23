@@ -207,7 +207,8 @@
   "decisionSource": {
     "mcp": "MCP",
     "evidence": "Preuve",
-    "ui": "UI"
+    "ui": "UI",
+    "rest": "REST"
   },
   "direction": {
     "actual-exceeds-documented": "Le réel dépasse le documenté",

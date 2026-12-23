@@ -5,7 +5,8 @@
   (``ontosComplianceValues``) don't leak through the export.
 - The ODPS import writes the values of a created product only for an importer
   who may edit them in the UI (#731): admin, or owner of the product. The values
-  of another team's product are kept apart (``ontosComplianceValuesUnmatched``).
+  of another team's product are kept apart (``ontosComplianceValuesUnmatched``),
+  and the import item says so with a coded note.
 """
 import json
 import uuid
@@ -201,6 +202,9 @@ def test_a_producer_import_of_an_admin_team_product_writes_no_values(
     assert str(savepoint.get(DataProductDb, product_id).owner_team_id) == str(admin_team.id)
     assert _values(savepoint, product_id) == []
     assert _unmatched(savepoint, product_id) == {"tier": "gold"}
+    # The import dialog tells why (a coded note, translated by the UI)
+    [item] = result["items"]
+    assert (item["code"], item["params"]) == ("compliance_values_not_owner", {"count": 1})
 
     refused = as_persona("producer").put(
         f"/api/compliance-templates/entities/data_product/{product_id}/values",

@@ -116,14 +116,28 @@ def _product_doc(values: dict | None, unmatched: dict | None = None) -> dict:
     return doc
 
 
-def _upload(db: Session, doc: dict, imp):
+def _import(db: Session, doc: dict, imp):
     """Import ``doc`` as the importer (its draft owner unless it names an owner team)."""
     manager = DataProductsManager(db=db)
     result = manager.create_products_from_files(
         [("product.yaml", yaml.safe_dump(doc).encode())], user=IMPORTER, compliance_import=imp,
     )
     assert result.created == 1, result
+    return manager, result
+
+
+def _upload(db: Session, doc: dict, imp):
+    manager, result = _import(db, doc, imp)
     return manager, result.created_ids[0]
+
+
+def _notes(result) -> list:
+    """The coded notes of the import's only item, as (code, params)."""
+    [item] = result.items
+    notes = ([{"code": item.code, "params": item.params}] if item.code else []) + (
+        item.notes or []
+    )
+    return [(n["code"], n["params"]) for n in notes]
 
 
 def _team_of_others(db: Session):
@@ -207,6 +221,23 @@ class TestOdps:
             "referenceIds": ["limitacoes"],
         }]
         assert json.loads(_product_props(db_session, product_id)[UNMATCHED]) == {"unknown": 1}
+        assert _notes(result) == [
+            ("compliance_values_unmatched", {"count": 1, "referenceIds": "unknown"}),
+        ]
+        assert result.items[0].message.startswith(
+            "Imported, but 1 compliance value was not written (unknown): "
+        )
+
+    def test_a_values_note_follows_a_lifecycle_note(self, db_session):
+        _template(db_session, "data_product")
+        doc = {**_product_doc({"unknown": 1, "other": 2}), "status": "production"}
+        _, result = _import(db_session, doc, _importer())
+        [item] = result.items
+        assert item.code == "imported_status_mapped"
+        assert _notes(result)[1:] == [
+            # In the file's order (the YAML dump sorts the keys)
+            ("compliance_values_unmatched", {"count": 2, "referenceIds": "other, unknown"}),
+        ]
 
     @pytest.mark.parametrize("access", [None, cte.ValuesReadAccess()])
     def test_export_omits_them_without_the_values_read_right(self, db_session, access):
@@ -273,9 +304,11 @@ class TestOdps:
     def test_a_failure_after_the_product_is_stored_keeps_the_product(self, db_session):
         template = _template(db_session, "data_product")
         with patch.object(cte, "import_product_values", side_effect=RuntimeError("boom")):
-            _, product_id = _upload(db_session, _product_doc({"limitacoes": "x"}), _importer())
+            _, result = _import(db_session, _product_doc({"limitacoes": "x"}), _importer())
+        product_id = result.created_ids[0]
         assert list(_product_props(db_session, product_id)) == ["tier"]
         assert _stored(db_session, template, "data_product", product_id) == {}
+        assert _notes(result) == [("compliance_values_not_stored", {"count": 1})]
 
     def test_a_later_product_that_rolls_back_keeps_the_earlier_values(self, db_session):
         """A repository's error path rolls the whole session back: what the import
@@ -331,12 +364,34 @@ class TestOdps:
 
     def test_without_values_rw_nothing_is_written_or_kept(self, db_session):
         template = _template(db_session, "data_product")
-        _, product_id = _upload(
+        _, result = _import(
             db_session, _product_doc({"limitacoes": "x"}, unmatched={"a": 1}),
             _importer(values=False),
         )
+        product_id = result.created_ids[0]
         assert _stored(db_session, template, "data_product", product_id) == {}
         assert list(_product_props(db_session, product_id)) == ["tier"]
+        assert _notes(result) == [("compliance_values_no_permission", {"count": 2})]
+
+    @pytest.mark.parametrize("entry", [PROP, UNMATCHED])
+    def test_an_entry_over_the_size_cap_is_ignored_with_a_note(self, db_session, entry):
+        template = _template(db_session, "data_product")
+        too_many = {f"k{i}": i for i in range(cte.MAX_ENTRY_KEYS + 1)}
+        doc = _product_doc(None)
+        doc["customProperties"].append({"property": entry, "value": too_many})
+        _, result = _import(db_session, doc, _importer())
+        product_id = result.created_ids[0]
+        assert _stored(db_session, template, "data_product", product_id) == {}
+        assert list(_product_props(db_session, product_id)) == ["tier"]
+        assert _notes(result) == [
+            ("compliance_values_too_large", {"maxKeys": 200, "maxKb": 64}),
+        ]
+
+    def test_values_all_written_leave_no_note(self, db_session):
+        _template(db_session, "data_product")
+        _, result = _import(db_session, _product_doc({"limitacoes": "x"}), _importer())
+        assert _notes(result) == []
+        assert result.items[0].message is None
 
     def test_values_of_a_product_the_importer_does_not_own_are_kept_apart(self, db_session):
         """The values route's rule (#731): a Producer whose import names another team as
@@ -344,11 +399,13 @@ class TestOdps:
         template = _template(db_session, "data_product")
         team = _team_of_others(db_session)
         imp = _importer()
-        _, product_id = _upload(db_session, _owned_by(team, {"limitacoes": "x"}), imp)
+        _, result = _import(db_session, _owned_by(team, {"limitacoes": "x"}), imp)
+        product_id = result.created_ids[0]
         assert str(db_session.get(DataProductDb, product_id).owner_team_id) == str(team.id)
         assert _stored(db_session, template, "data_product", product_id) == {}
         assert imp.written == []
         assert json.loads(_product_props(db_session, product_id)[UNMATCHED]) == {"limitacoes": "x"}
+        assert _notes(result) == [("compliance_values_not_owner", {"count": 1})]
 
     def test_an_admin_writes_the_values_of_another_teams_product(self, db_session):
         template = _template(db_session, "data_product")
@@ -372,11 +429,13 @@ class TestOdps:
         template = _template(db_session, "data_product")
         imp = _importer()
         manager, product_id = _upload(db_session, _product_doc(None), imp)
+        entries = cte.ProductEntries(values={"limitacoes": "x"})
         with patch.object(db_session, "commit", side_effect=RuntimeError("commit")), \
                 patch.object(db_session, "rollback", lambda: None):
-            manager._import_compliance_values(product_id, {"limitacoes": "x"}, None, imp)
+            notes = manager._import_compliance_values(product_id, entries, imp)
         assert imp.written == []
-        manager._import_compliance_values(product_id, {"limitacoes": "x"}, None, imp)
+        assert [n["code"] for n in notes] == ["compliance_values_not_stored"]
+        assert manager._import_compliance_values(product_id, entries, imp) == []
         assert _stored(db_session, template, "data_product", product_id) == {"limitacoes": "x"}
         assert [w["referenceIds"] for w in imp.written] == [["limitacoes"]]
 

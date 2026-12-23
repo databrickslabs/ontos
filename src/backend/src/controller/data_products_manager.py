@@ -2589,7 +2589,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 )
                 if compliance_entries is not None:
                     self._import_compliance_values(
-                        created_product.id, *compliance_entries, compliance_import
+                        created_product.id, compliance_entries, compliance_import
                     )
                 created_products.append(created_product)
                 logger.info(f"Successfully created product {created_product.id} from batch upload")
@@ -2610,8 +2610,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         return created_products, errors
 
     def _import_compliance_values(
-        self, product_id: str, values, carried, compliance_import
-    ) -> None:
+        self, product_id: str, entries, compliance_import
+    ) -> List[Dict[str, Any]]:
         """Store an imported product's template values, after the product is committed.
 
         The values are written in a savepoint and then committed, so a later
@@ -2620,18 +2620,23 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         custom property when the importer may write values. A failure here rolls
         back only the savepoint and leaves the committed product as it is. The
         values written are recorded for the audit once committed.
+
+        Returns the coded notes of the values not written, for the product's
+        import item (``compliance_values_*``).
         """
-        written: List[str] = []
+        exchange = compliance_template_exchange
         try:
             with self._db.begin_nested():
-                written = compliance_template_exchange.import_product_values(
-                    self._db, product_id=str(product_id), values=values, carried=carried,
+                outcome = exchange.import_product_values(
+                    self._db, product_id=str(product_id), entries=entries,
                     imp=compliance_import,
                 )
         except Exception:
-            written = []
             logger.warning(
                 "Compliance values of imported product %s not stored", product_id, exc_info=True
+            )
+            outcome = exchange.ProductValuesResult(
+                notes=[exchange.not_stored_note(entries.count())] if entries.count() else [],
             )
         try:
             self._db.commit()
@@ -2642,10 +2647,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 "Compliance values of imported product %s not committed", product_id,
                 exc_info=True,
             )
-            return
+            return [exchange.not_stored_note(entries.count())] if entries.count() else []
         compliance_import.record(
-            compliance_template_exchange.DATA_PRODUCT_ENTITY_TYPE, str(product_id), written
+            exchange.DATA_PRODUCT_ENTITY_TYPE, str(product_id), outcome.written
         )
+        return outcome.notes
 
     @staticmethod
     def _parse_products_content(file_content: bytes, filename: str) -> List[Dict[str, Any]]:
@@ -2870,16 +2876,20 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     # Only a product that was created can be a replacement of
                     # the import: one that failed leaves no link
                     links.record(source_id, created.id)
+                    compliance_notes = []
                     if compliance_entries is not None:
-                        self._import_compliance_values(
-                            created.id, *compliance_entries, compliance_import
+                        compliance_notes = self._import_compliance_values(
+                            created.id, compliance_entries, compliance_import
                         )
-                    result.add(ImportItemResult(
+                    item = ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         entity_id=created.id, name=created.name, status="created",
                         delivery=deliveries[-1] if deliveries else None,
                         **(status_note or {}),
-                    ))
+                    )
+                    for note in compliance_notes:
+                        item.add_note(**note)
+                    result.add(item)
                 except ImportedLifecycleError as e:
                     # The app's own message, naming the lifecycle property
                     logger.warning(

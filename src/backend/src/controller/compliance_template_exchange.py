@@ -115,12 +115,8 @@ def _is_prop(prop: Any, name: str) -> bool:
     return isinstance(prop, dict) and prop.get("property") == name
 
 
-def read_entry(
-    custom_props: Any, name: str = COMPLIANCE_VALUES_PROPERTY
-) -> Optional[Dict[str, Any]]:
-    """The entry's reference id -> value mapping, or ``None`` (absent, not a mapping
-    or over the size cap). A JSON text is read too: data products store custom
-    property values as text."""
+def _entry(custom_props: Any, name: str) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """The entry's mapping (or ``None``), and whether it was ignored for its size."""
     if isinstance(custom_props, dict):
         value = custom_props.get(name)
     elif isinstance(custom_props, list):
@@ -130,17 +126,26 @@ def read_entry(
     if isinstance(value, str):
         if len(value) > MAX_ENTRY_BYTES:
             logger.warning("Compliance values entry %s over the size cap; ignored", name)
-            return None
+            return None, True
         try:
             value = json.loads(value)
         except ValueError:
-            return None
+            return None, False
     if not isinstance(value, dict):
-        return None
+        return None, False
     if len(value) > MAX_ENTRY_KEYS or len(json.dumps(value, default=str)) > MAX_ENTRY_BYTES:
         logger.warning("Compliance values entry %s over the size cap; ignored", name)
-        return None
-    return value
+        return None, True
+    return value, False
+
+
+def read_entry(
+    custom_props: Any, name: str = COMPLIANCE_VALUES_PROPERTY
+) -> Optional[Dict[str, Any]]:
+    """The entry's reference id -> value mapping, or ``None`` (absent, not a mapping
+    or over the size cap). A JSON text is read too: data products store custom
+    property values as text."""
+    return _entry(custom_props, name)[0]
 
 
 def without_entries(custom_props: Any) -> Any:
@@ -278,27 +283,101 @@ def _write_in_savepoint(
         return [], dict(values)
 
 
-def _leftovers(
-    imp: ComplianceImport, carried: Optional[Dict[str, Any]], rest: Dict[str, Any]
-) -> Dict[str, Any]:
-    """The unmatched values to keep: none unless the importer may write values."""
-    leftovers = {**(carried or {}), **rest}
-    if leftovers and not imp.can_write_values:
-        logger.debug("%d unmatched imported compliance value(s) dropped", len(leftovers))
-        return {}
-    return leftovers
+@dataclass(frozen=True)
+class ProductEntries:
+    """A product's compliance entries, detached from its document before it's stored.
+
+    ``too_large``: an entry was ignored for its size (``MAX_ENTRY_KEYS`` /
+    ``MAX_ENTRY_BYTES``).
+    """
+    values: Optional[Dict[str, Any]] = None
+    carried: Optional[Dict[str, Any]] = None
+    too_large: bool = False
+
+    def present_values(self) -> Dict[str, Any]:
+        return {k: v for k, v in (self.values or {}).items() if v is not None}
+
+    def count(self) -> int:
+        """How many values the entries hold (nulls aside)."""
+        return len(self.present_values()) + len(self.carried or {})
 
 
-def take_product_entries(
-    product_data: Dict[str, Any],
-) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+@dataclass
+class ProductValuesResult:
+    """What an import did with a product's values: the reference ids written, and the
+    coded notes ({code, params, message}) of the values it didn't write."""
+    written: List[str] = field(default_factory=list)
+    notes: List[Dict[str, Any]] = field(default_factory=list)
+
+
+def _note(code: str, message: str, **params: Any) -> Dict[str, Any]:
+    return {"code": code, "params": params, "message": message}
+
+
+def _values(count: int, singular: str = "", plural: str = "") -> str:
+    """``1 compliance value<singular>`` / ``N compliance values<plural>``."""
+    return f"{count} compliance value{singular}" if count == 1 else (
+        f"{count} compliance values{plural}"
+    )
+
+
+def unmatched_note(rest: Dict[str, Any]) -> Dict[str, Any]:
+    """Values kept apart: no active template, an unknown reference id, or a value that
+    doesn't fit its field."""
+    ids = ", ".join(rest)
+    return _note(
+        "compliance_values_unmatched",
+        f"Imported, but {_values(len(rest), ' was', ' were')} not written ({ids}): no "
+        "field of the active template takes them. They're kept with the product.",
+        count=len(rest), referenceIds=ids,
+    )
+
+
+def not_owner_note(count: int) -> Dict[str, Any]:
+    return _note(
+        "compliance_values_not_owner",
+        f"Imported, but its {_values(count, ' was', ' were')} not written: only the "
+        "product's owners or an admin can fill them. They're kept with the product.",
+        count=count,
+    )
+
+
+def no_permission_note(count: int) -> Dict[str, Any]:
+    return _note(
+        "compliance_values_no_permission",
+        f"Imported without its {_values(count)}: you can't edit compliance values.",
+        count=count,
+    )
+
+
+def too_large_note() -> Dict[str, Any]:
+    return _note(
+        "compliance_values_too_large",
+        f"Imported without its compliance values: the entry is over the limit of "
+        f"{MAX_ENTRY_KEYS} fields or {MAX_ENTRY_BYTES // 1024} KB.",
+        maxKeys=MAX_ENTRY_KEYS, maxKb=MAX_ENTRY_BYTES // 1024,
+    )
+
+
+def not_stored_note(count: int) -> Dict[str, Any]:
+    return _note(
+        "compliance_values_not_stored",
+        f"Imported, but its {_values(count)} could not be stored. "
+        "The server logs have the details.",
+        count=count,
+    )
+
+
+def take_product_entries(product_data: Dict[str, Any]) -> ProductEntries:
     """Import: detach a product's values and unmatched-values entries before it's stored."""
     props = product_data.get("customProperties")
-    values = read_entry(props)
-    carried = read_entry(props, UNMATCHED_VALUES_PROPERTY)
+    values, values_too_large = _entry(props, COMPLIANCE_VALUES_PROPERTY)
+    carried, carried_too_large = _entry(props, UNMATCHED_VALUES_PROPERTY)
     if props is not None:
         product_data["customProperties"] = without_entries(props)
-    return values, carried
+    return ProductEntries(
+        values=values, carried=carried, too_large=values_too_large or carried_too_large,
+    )
 
 
 def _may_edit_product(db: Session, imp: ComplianceImport, product_id: str) -> bool:
@@ -308,36 +387,41 @@ def _may_edit_product(db: Session, imp: ComplianceImport, product_id: str) -> bo
 
 
 def import_product_values(
-    db: Session,
-    *,
-    product_id: str,
-    values: Optional[Dict[str, Any]],
-    carried: Optional[Dict[str, Any]],
-    imp: ComplianceImport,
-) -> List[str]:
+    db: Session, *, product_id: str, entries: ProductEntries, imp: ComplianceImport,
+) -> ProductValuesResult:
     """Import: write a stored product's values; keep what wasn't written (see the module).
 
-    Returns the reference ids written. Flushes; the caller commits, then records
-    them on ``imp`` (the audit lists only committed values).
+    Returns the reference ids written and a note for each kind of value not
+    written. Flushes; the caller commits, then records the ids on ``imp`` (the
+    audit lists only committed values).
     """
-    rest = {k: v for k, v in (values or {}).items() if v is not None}
-    written: List[str] = []
-    if (
-        rest and imp.can_write_values and _may_edit_product(db, imp, product_id)
-        and has_active_template(db, DATA_PRODUCT_ENTITY_TYPE)
-    ):
-        written, rest = _write_in_savepoint(
-            db, imp, entity_type=DATA_PRODUCT_ENTITY_TYPE, entity_id=str(product_id),
-            values=rest,
-        )
-    leftovers = _leftovers(imp, carried, rest)
+    result = ProductValuesResult()
+    if entries.too_large:
+        result.notes.append(too_large_note())
+    if not imp.can_write_values:
+        # Nothing is written or kept for an importer without the values right
+        if entries.count():
+            result.notes.append(no_permission_note(entries.count()))
+        return result
+    rest = entries.present_values()
+    if rest and not _may_edit_product(db, imp, product_id):
+        result.notes.append(not_owner_note(len(rest)))
+    elif rest:
+        if has_active_template(db, DATA_PRODUCT_ENTITY_TYPE):
+            result.written, rest = _write_in_savepoint(
+                db, imp, entity_type=DATA_PRODUCT_ENTITY_TYPE, entity_id=str(product_id),
+                values=rest,
+            )
+        if rest:
+            result.notes.append(unmatched_note(rest))
+    leftovers = {**(entries.carried or {}), **rest}
     if leftovers:
         db.add(CustomPropertyDb(
             product_id=str(product_id), property=UNMATCHED_VALUES_PROPERTY,
             value=json.dumps(leftovers, default=str),
         ))
     db.flush()
-    return written
+    return result
 
 
 # ----- Permissions ----------------------------------------------------------

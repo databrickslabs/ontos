@@ -92,3 +92,15 @@ describe('buildConnectionConfig', () => {
     expect(buildConnectionConfig('unknown', { foo: 'bar' })).toEqual({});
   });
 });
+
+describe('Open Data Fabric connector (experimental)', () => {
+  it('persists only the repository URL', () => {
+    expect(CONNECTOR_CONFIG_FIELDS.odf).toEqual(['repository_url']);
+    expect(
+      buildConnectionConfig('odf', {
+        repository_url: 'https://odf.example.org/ds',
+        project_id: 'ignored',
+      }),
+    ).toEqual({ repository_url: 'https://odf.example.org/ds' });
+  });
+});

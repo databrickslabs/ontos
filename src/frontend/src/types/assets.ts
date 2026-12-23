@@ -116,6 +116,11 @@ export enum UnifiedAssetType {
     GCS_OBJECT = "gcs_object",
     
     // -------------------------------------------------------------------------
+    // Open Data Fabric (experimental)
+    // -------------------------------------------------------------------------
+    ODF_DATASET = "odf_dataset",
+
+    // -------------------------------------------------------------------------
     // API & External - Other Assets
     // -------------------------------------------------------------------------
     EXTERNAL_API = "external_api",
@@ -185,6 +190,8 @@ export const ASSET_TYPE_CATEGORIES: Record<UnifiedAssetType, AssetCategory> = {
     [UnifiedAssetType.ADLS_PATH]: AssetCategory.STORAGE,
     [UnifiedAssetType.GCS_BUCKET]: AssetCategory.STORAGE,
     [UnifiedAssetType.GCS_OBJECT]: AssetCategory.STORAGE,
+    // Open Data Fabric
+    [UnifiedAssetType.ODF_DATASET]: AssetCategory.DATA,
     // External
     [UnifiedAssetType.EXTERNAL_API]: AssetCategory.OTHER,
     [UnifiedAssetType.EXTERNAL_DATABASE]: AssetCategory.DATA,
@@ -216,7 +223,8 @@ export const SCHEMA_SUPPORTING_TYPES = new Set<UnifiedAssetType>([
 /**
  * Connector types for different platforms.
  */
-export type ConnectorType = "databricks" | "bigquery" | "snowflake" | "kafka" | "powerbi" | "s3" | "custom";
+export type ConnectorType =
+    | "databricks" | "bigquery" | "snowflake" | "kafka" | "powerbi" | "s3" | "odf" | "custom";
 
 /**
  * Mapping of connector types to their supported asset types.
@@ -268,6 +276,9 @@ export const CONNECTOR_ASSET_TYPES: Record<ConnectorType, UnifiedAssetType[]> = 
     s3: [
         UnifiedAssetType.S3_BUCKET,
         UnifiedAssetType.S3_OBJECT,
+    ],
+    odf: [
+        UnifiedAssetType.ODF_DATASET,
     ],
     custom: [
         UnifiedAssetType.GENERIC,
@@ -356,6 +367,8 @@ export function getAssetTypeDisplayName(assetType: UnifiedAssetType): string {
         [UnifiedAssetType.ADLS_PATH]: "ADLS Path",
         [UnifiedAssetType.GCS_BUCKET]: "GCS Bucket",
         [UnifiedAssetType.GCS_OBJECT]: "GCS Object",
+        // Open Data Fabric
+        [UnifiedAssetType.ODF_DATASET]: "ODF Dataset",
         // External
         [UnifiedAssetType.EXTERNAL_API]: "External API",
         [UnifiedAssetType.EXTERNAL_DATABASE]: "External Database",

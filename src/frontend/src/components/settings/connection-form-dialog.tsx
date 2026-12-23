@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/select';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { connectorErrorText } from '@/lib/connector-error-text';
 import { Connection, ConnectorTypeInfo } from '@/types/connections';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
@@ -57,6 +58,8 @@ const formSchema = z.object({
   database: z.string().optional(),
   default_schema: z.string().optional(),
   role: z.string().optional(),
+  // Open Data Fabric config fields (experimental)
+  repository_url: z.string().optional(),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -70,11 +73,14 @@ const SNOWFLAKE_CONFIG_FIELDS = [
   'account', 'user', 'warehouse', 'database', 'default_schema', 'role',
 ] as const;
 
+const ODF_CONFIG_FIELDS = ['repository_url'] as const;
+
 // Maps a connector type to the set of config field names the form persists.
 // Kept as a pure lookup so it can be unit-tested without rendering the dialog.
 export const CONNECTOR_CONFIG_FIELDS: Record<string, readonly string[]> = {
   bigquery: BQ_CONFIG_FIELDS,
   snowflake: SNOWFLAKE_CONFIG_FIELDS,
+  odf: ODF_CONFIG_FIELDS,
 };
 
 /**
@@ -167,6 +173,7 @@ export function ConnectionFormDialog({
         is_default: initialConnection?.is_default ?? false,
         system_asset_id: initialConnection?.system_asset_id || null,
         project_id: cfg.project_id || '',
+        repository_url: cfg.repository_url || '',
         location: cfg.location || '',
         uc_connection_name: cfg.uc_connection_name || '',
         credentials_secret_scope: cfg.credentials_secret_scope || '',
@@ -207,7 +214,11 @@ export function ConnectionFormDialog({
         response = await api.post('/api/connections', payload);
       }
       if (response.error) {
-        toast({ title: t('common:status.error'), description: response.error, variant: 'destructive' });
+        toast({
+          title: t('common:status.error'),
+          description: connectorErrorText(response.errorCode) ?? response.error,
+          variant: 'destructive',
+        });
       } else {
         toast({ title: t('settings:connectors.messages.saveSuccess', 'Connection saved') });
         onSubmitSuccess();
@@ -234,7 +245,7 @@ export function ConnectionFormDialog({
       } else {
         toast({
           title: t('settings:connectors.messages.testFailed', 'Connection failed'),
-          description: result.error || t('common:errors.unknownError'),
+          description: connectorErrorText(result.error) || t('common:errors.unknownError'),
           variant: 'destructive',
         });
       }
@@ -284,7 +295,10 @@ export function ConnectionFormDialog({
                       <SelectContent>
                         {availableTypes.map(ct => (
                           <SelectItem key={ct.connector_type} value={ct.connector_type}>
-                            {ct.display_name}
+                            {ct.connector_type === 'odf'
+                              ? `${t('settings:connectors.odf.name', 'Open Data Fabric')} ` +
+                                `(${t('settings:connectors.odf.experimental', 'experimental')})`
+                              : ct.display_name}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -504,6 +518,50 @@ export function ConnectionFormDialog({
                       </FormControl>
                       <FormDescription>
                         {t('settings:connectors.bigquery.credentialsPathHelp', 'Dev fallback: local path to a service account key JSON file.')}
+                      </FormDescription>
+                    </FormItem>
+                  )}
+                />
+              </>
+            )}
+
+            {/* Open Data Fabric config (experimental) */}
+            {selectedType === 'odf' && (
+              <>
+                <Separator />
+                <p className="text-sm font-medium">
+                  {t('settings:connectors.odf.configTitle', 'Open Data Fabric Configuration')}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    'settings:connectors.odf.experimentalNotice',
+                    'Experimental and read-only. Registers one dataset and validates ' +
+                      'its metadata chain hashes; it does not prove who wrote the data.',
+                  )}
+                </p>
+                <FormField
+                  control={form.control}
+                  name="repository_url"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('settings:connectors.odf.repositoryUrl', 'Dataset repository URL')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder={t(
+                            'settings:connectors.odf.repositoryUrlPlaceholder',
+                            'https://example.org/odf/my-dataset',
+                          )}
+                          {...field}
+                          value={field.value || ''}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'settings:connectors.odf.repositoryUrlHelp',
+                          'HTTP(S) location serving refs/head and blocks/ of one dataset.',
+                        )}
                       </FormDescription>
                     </FormItem>
                   )}

@@ -350,6 +350,10 @@ class Settings(BaseSettings):
     # whether its comment is written, kept or skipped), so it caps attempts, not writes
     UC_DESCRIPTION_IMPORT_WRITE_LIMIT: int = Field(100, env='UC_DESCRIPTION_IMPORT_WRITE_LIMIT')
 
+    # EXPERIMENTAL: offer the read-only Open Data Fabric (ODF/Kamu) connector, which
+    # registers did:odf datasets as "ODF Dataset" assets and validates their chain hashes.
+    ODF_ADAPTER_ENABLED: bool = Field(False, env='ODF_ADAPTER_ENABLED')
+
     # Delivery Mode settings
     # Controls how governance changes (GRANTs, tag assignments, etc.) are propagated
     DELIVERY_MODE_DIRECT: bool = Field(False, env='DELIVERY_MODE_DIRECT')  # Apply changes directly to Unity Catalog via SDK

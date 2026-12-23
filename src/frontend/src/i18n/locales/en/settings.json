@@ -907,6 +907,37 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "errors": {
+      "odf_repository_url_missing": "Enter the dataset repository URL.",
+      "odf_repository_url_invalid": "The repository URL must be http(s), without credentials, query or fragment, and not a link-local address.",
+      "odf_repository_unreachable": "The repository could not be reached.",
+      "odf_object_not_found": "A required object was not found in the repository.",
+      "odf_object_too_large": "A repository object is larger than the allowed size.",
+      "odf_block_hash_invalid": "The head hash of the repository is not a valid hash.",
+      "odf_block_hash_mismatch": "A block does not match its hash: the chain was altered or is corrupt.",
+      "odf_hash_algorithm_unsupported": "The chain uses a hash algorithm other than SHA3-256.",
+      "odf_block_undecodable": "A block could not be decoded.",
+      "odf_block_malformed": "A block is malformed.",
+      "odf_sequence_mismatch": "The block sequence numbers are not consecutive.",
+      "odf_seed_missing": "The chain does not start with a Seed block.",
+      "odf_seed_repeated": "The chain has more than one Seed block.",
+      "odf_seed_missing_id": "The Seed block has no valid dataset id (did:odf).",
+      "odf_dataset_kind_invalid": "The dataset kind in the Seed block is not Root or Derivative.",
+      "odf_event_kind_mismatch": "A block has an event that its dataset kind does not allow.",
+      "odf_chain_cycle": "The chain links back to itself.",
+      "odf_chain_too_long": "The chain has more blocks than the configured limit.",
+      "odf_chain_limit_invalid": "The block limit is invalid.",
+      "odf_dataset_id_mismatch": "The dataset id differs from the one in the repository."
+    },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "experimental",
+      "configTitle": "Open Data Fabric Configuration",
+      "experimentalNotice": "Experimental and read-only. Registers one dataset and validates its metadata chain hashes; it does not prove who wrote the data.",
+      "repositoryUrl": "Dataset repository URL",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "HTTP(S) location serving refs/head and blocks/ of one dataset."
+    },
     "snowflake": {
       "configTitle": "Snowflake Configuration",
       "account": "Account Identifier",

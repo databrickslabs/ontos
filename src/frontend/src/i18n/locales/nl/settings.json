@@ -907,6 +907,37 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "errors": {
+      "odf_repository_url_missing": "Voer de repository-URL van de dataset in.",
+      "odf_repository_url_invalid": "De repository-URL moet http(s) zijn, zonder inloggegevens, query of fragment, en geen link-local-adres.",
+      "odf_repository_unreachable": "De repository is niet bereikbaar.",
+      "odf_object_not_found": "Een vereist object is niet gevonden in de repository.",
+      "odf_object_too_large": "Een object in de repository is groter dan toegestaan.",
+      "odf_block_hash_invalid": "De head-hash van de repository is geen geldige hash.",
+      "odf_block_hash_mismatch": "Een blok komt niet overeen met zijn hash: de keten is gewijzigd of beschadigd.",
+      "odf_hash_algorithm_unsupported": "De keten gebruikt een ander hash-algoritme dan SHA3-256.",
+      "odf_block_undecodable": "Een blok kon niet worden gedecodeerd.",
+      "odf_block_malformed": "Een blok is onjuist opgebouwd.",
+      "odf_sequence_mismatch": "De volgnummers van de blokken zijn niet opeenvolgend.",
+      "odf_seed_missing": "De keten begint niet met een Seed-blok.",
+      "odf_seed_repeated": "De keten heeft meer dan één Seed-blok.",
+      "odf_seed_missing_id": "Het Seed-blok heeft geen geldige dataset-id (did:odf).",
+      "odf_dataset_kind_invalid": "Het datasettype in het Seed-blok is niet Root of Derivative.",
+      "odf_event_kind_mismatch": "Een blok bevat een gebeurtenis die zijn datasettype niet toestaat.",
+      "odf_chain_cycle": "De keten verwijst naar zichzelf.",
+      "odf_chain_too_long": "De keten heeft meer blokken dan de ingestelde limiet.",
+      "odf_chain_limit_invalid": "De blokkenlimiet is ongeldig.",
+      "odf_dataset_id_mismatch": "De dataset-id wijkt af van die in de repository."
+    },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "experimenteel",
+      "configTitle": "Open Data Fabric-configuratie",
+      "experimentalNotice": "Experimenteel en alleen-lezen. Registreert één dataset en valideert de hashes van de metadataketen; het bewijst niet wie de data heeft geschreven.",
+      "repositoryUrl": "Repository-URL van de dataset",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "HTTP(S)-locatie die refs/head en blocks/ van één dataset aanbiedt."
+    },
     "snowflake": {
       "configTitle": "Snowflake-configuratie",
       "account": "Account-identifier",

@@ -17,6 +17,7 @@ import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
+import { connectorErrorText } from '@/lib/connector-error-text';
 import { Connection } from '@/types/connections';
 import { RelativeDate } from '@/components/common/relative-date';
 import { ConnectionFormDialog } from './connection-form-dialog';
@@ -71,7 +72,7 @@ export default function ConnectorsSettings() {
       } else {
         toast({
           title: t('settings:connectors.messages.testFailed', 'Connection failed'),
-          description: result.error || t('common:errors.unknownError'),
+          description: connectorErrorText(result.error) || t('common:errors.unknownError'),
           variant: 'destructive',
         });
       }

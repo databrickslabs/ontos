@@ -143,6 +143,11 @@ class UnifiedAssetType(str, Enum):
     GCS_OBJECT = "gcs_object"
     
     # -------------------------------------------------------------------------
+    # Open Data Fabric (experimental, read-only)
+    # -------------------------------------------------------------------------
+    ODF_DATASET = "odf_dataset"
+
+    # -------------------------------------------------------------------------
     # API & External - Other Assets
     # -------------------------------------------------------------------------
     EXTERNAL_API = "external_api"
@@ -210,6 +215,8 @@ ASSET_TYPE_CATEGORIES: Dict[UnifiedAssetType, AssetCategory] = {
     UnifiedAssetType.ADLS_PATH: AssetCategory.STORAGE,
     UnifiedAssetType.GCS_BUCKET: AssetCategory.STORAGE,
     UnifiedAssetType.GCS_OBJECT: AssetCategory.STORAGE,
+    # Open Data Fabric
+    UnifiedAssetType.ODF_DATASET: AssetCategory.DATA,
     # External
     UnifiedAssetType.EXTERNAL_API: AssetCategory.OTHER,
     UnifiedAssetType.EXTERNAL_DATABASE: AssetCategory.DATA,
@@ -284,6 +291,9 @@ CONNECTOR_ASSET_TYPES: Dict[str, List[UnifiedAssetType]] = {
     "s3": [
         UnifiedAssetType.S3_BUCKET,
         UnifiedAssetType.S3_OBJECT,
+    ],
+    "odf": [
+        UnifiedAssetType.ODF_DATASET,
     ],
 }
 

@@ -75,31 +75,41 @@ ON CONFLICT (id) DO NOTHING;
 -- owned by their AR version (ARF 1.2.0) and carry their own rule text.
 
 INSERT INTO compliance_policies (id, name, description, failure_message, rule, category, severity, is_active, created_at, updated_at) VALUES
-('01100009-0005-4000-8000-000000000009', 'ARF Maturity — Authored',
- 'An Authority Relation row exists (L1). Trivially true for anything that reaches the evaluator.',
- 'Authority Relation entity type mismatch.',
- 'MATCH (ar:AuthorityRelation) ASSERT ar.entity_type = ''AuthorityRelation''',
- 'Governance', 'low', true, NOW(), NOW()),
-('0110000a-0005-4000-8000-000000000010', 'ARF Maturity — Fully Attested',
- 'Every required N-functional approver has affirmed the AR (L2).',
- 'One or more required approvers have not yet affirmed.',
- 'MATCH (ar:AuthorityRelation) ASSERT ar.fully_affirmed = true',
- 'Governance', 'high', true, NOW(), NOW()),
-('0110000b-0005-4000-8000-000000000011', 'ARF Maturity — DNA Measured',
- 'A DNA-Coefficient has been computed from bound evidence at least once (L3).',
- 'DNA-Coefficient has not yet been measured for this AR.',
+('01100009-0005-4000-8000-000000000009', 'ARF Maturity — Name Defined',
+ 'The AR has a name (L1 Documented).',
+ 'The Authority Relation has no name.',
+ 'MATCH (ar:AuthorityRelation) ASSERT ar.name != ''''',
+ 'Authority Maturity', 'high', true, NOW(), NOW()),
+('0110000a-0005-4000-8000-000000000010', 'ARF Maturity — Object Resolved',
+ 'The relation names the object it governs (L2 Object-Resolved).',
+ 'The Authority Relation does not name an object.',
+ 'MATCH (ar:AuthorityRelation) ASSERT ar.has_object = true',
+ 'Authority Maturity', 'high', true, NOW(), NOW()),
+('0110000b-0005-4000-8000-000000000011', 'ARF Maturity — Evidence Bound',
+ 'Evidence is bound to the AR (L3 DNA-Measured).',
+ 'No evidence slice is bound to the Authority Relation.',
+ 'MATCH (ar:AuthorityRelation) ASSERT ar.has_evidence = true',
+ 'Authority Maturity', 'high', true, NOW(), NOW()),
+('0110000c-0005-4000-8000-000000000012', 'ARF Maturity — DNA-Coefficient Measured',
+ 'The DNA-Coefficient (decision-log only) has been measured (L3 DNA-Measured).',
+ 'The DNA-Coefficient has not been measured for this Authority Relation.',
  'MATCH (ar:AuthorityRelation) ASSERT ar.dna_measured = true',
- 'Data Quality', 'medium', true, NOW(), NOW()),
-('0110000c-0005-4000-8000-000000000012', 'ARF Maturity — DNA Within Ceiling',
- 'The measured DNA-Coefficient is at or below the AR''s activation ceiling (L4).',
- 'DNA-Coefficient exceeds the configured activation ceiling.',
+ 'Authority Maturity', 'high', true, NOW(), NOW()),
+('0110000d-0005-4000-8000-000000000013', 'ARF Maturity — Within Divergence Ceiling',
+ 'The DNA-Coefficient is within its activation ceiling (L4 N-Functionally-Affirmed).',
+ 'The DNA-Coefficient exceeds the activation ceiling.',
  'MATCH (ar:AuthorityRelation) ASSERT ar.dna_within_ceiling = true',
- 'Data Quality', 'high', true, NOW(), NOW()),
-('0110000d-0005-4000-8000-000000000013', 'ARF Maturity — Agent-Called',
- 'The AR has been invoked by agents (via MCP) more than 10 times — deterministic autonomous use (L5).',
- 'The AR has not yet been called by agents in volume.',
- 'MATCH (ar:AuthorityRelation) ASSERT ar.usage_count > 10',
- 'Governance', 'medium', true, NOW(), NOW())
+ 'Authority Maturity', 'high', true, NOW(), NOW()),
+('0110000e-0005-4000-8000-000000000014', 'ARF Maturity — Fully Affirmed',
+ 'Every required approver has affirmed the current definition (L4 N-Functionally-Affirmed).',
+ 'One or more required approvers have not affirmed the current definition.',
+ 'MATCH (ar:AuthorityRelation) ASSERT ar.fully_affirmed = true',
+ 'Authority Maturity', 'high', true, NOW(), NOW()),
+('0110000f-0005-4000-8000-000000000015', 'ARF Maturity — Affirmed by Each Function',
+ 'Each function (business, technical, governance) has an affirmer (L4 N-Functionally-Affirmed).',
+ 'An affirmer for each function is missing.',
+ 'MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true',
+ 'Authority Maturity', 'high', true, NOW(), NOW())
 ON CONFLICT (id) DO NOTHING;
 
 
@@ -133,44 +143,32 @@ ON CONFLICT (id) DO NOTHING;
 -- row caches its achieved level_order; the gates (level → policy) are left
 -- unseeded for the demo — the manager treats the cache as source-of-truth.
 
+-- The four levels and their gates match the ladder the code seeds
+-- (maturity_repository.seed_authority_defaults). A gate is a maturity_gates row
+-- to a policy above; a level needs all of its gates (cumulative).
 INSERT INTO maturity_levels (id, level_order, name, description, entity_type, created_at, updated_at) VALUES
-('0ff00001-0005-4000-8000-000000000001', 1, 'Drafted',    'Authority is authored but has no participant sign-off yet.',               'AuthorityRelation', NOW(), NOW()),
-('0ff00002-0005-4000-8000-000000000002', 2, 'Attested',   'All required N-functional affirmations have been collected.',             'AuthorityRelation', NOW(), NOW()),
-('0ff00003-0005-4000-8000-000000000003', 3, 'Measured',   'A DNA-Coefficient has been computed from bound evidence at least once.',  'AuthorityRelation', NOW(), NOW()),
-('0ff00004-0005-4000-8000-000000000004', 4, 'Converged',  'DNA-Coefficient is within threshold and stable across recent runs.',      'AuthorityRelation', NOW(), NOW()),
-('0ff00005-0005-4000-8000-000000000005', 5, 'Autonomous', 'Agents call this authority deterministically via MCP; no human in loop.', 'AuthorityRelation', NOW(), NOW())
+('0ff00001-0005-4000-8000-000000000001', 1, 'Documented',              'The authority rule is captured with a name.', 'AuthorityRelation', NOW(), NOW()),
+('0ff00002-0005-4000-8000-000000000002', 2, 'Object-Resolved',         'The relation names a concrete object it governs.', 'AuthorityRelation', NOW(), NOW()),
+('0ff00003-0005-4000-8000-000000000003', 3, 'DNA-Measured',            'Evidence is bound and the DNA-Coefficient has been computed.', 'AuthorityRelation', NOW(), NOW()),
+('0ff00004-0005-4000-8000-000000000004', 4, 'N-Functionally-Affirmed', 'Divergence is within its ceiling, every required approver has affirmed, and each function has an affirmer.', 'AuthorityRelation', NOW(), NOW())
 ON CONFLICT (id) DO NOTHING;
 
 
 -- ============================================================================
--- 4b. MATURITY GATES (level → compliance_policy)
+-- 4b. MATURITY GATES (level -> compliance_policy)
 -- ============================================================================
 -- Without these, every level has zero required gates and the evaluator
--- vacuously passes every level — stamping every AR at the highest level
--- regardless of actual state. Wiring each level to a dedicated AR-level
--- policy makes the ladder meaningful: evaluation stops at the first failed
--- required gate (cumulative semantics).
+-- vacuously passes every level. Evaluation stops at the first failed required
+-- gate (cumulative semantics).
 
 INSERT INTO maturity_gates (id, maturity_level_id, compliance_policy_id, required, display_order, created_at) VALUES
 ('0fe00001-0005-4000-8000-000000000001', '0ff00001-0005-4000-8000-000000000001', '01100009-0005-4000-8000-000000000009', true, 0, NOW()),
 ('0fe00002-0005-4000-8000-000000000002', '0ff00002-0005-4000-8000-000000000002', '0110000a-0005-4000-8000-000000000010', true, 0, NOW()),
 ('0fe00003-0005-4000-8000-000000000003', '0ff00003-0005-4000-8000-000000000003', '0110000b-0005-4000-8000-000000000011', true, 0, NOW()),
-('0fe00004-0005-4000-8000-000000000004', '0ff00004-0005-4000-8000-000000000004', '0110000c-0005-4000-8000-000000000012', true, 0, NOW()),
-('0fe00005-0005-4000-8000-000000000005', '0ff00005-0005-4000-8000-000000000005', '0110000d-0005-4000-8000-000000000013', true, 0, NOW())
-ON CONFLICT (id) DO NOTHING;
-
-
--- Level 4 (Converged) also needs an approver for each function (business, technical, governance).
-INSERT INTO compliance_policies (id, name, description, failure_message, rule, category, severity, is_active, created_at, updated_at) VALUES
-('0110000e-0005-4000-8000-000000000014', 'ARF Maturity — Functions Covered',
- 'Each function (business, technical, governance) has an approver who affirmed the AR (L4).',
- 'An approver for each function is missing.',
- 'MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true',
- 'Governance', 'high', true, NOW(), NOW())
-ON CONFLICT (id) DO NOTHING;
-
-INSERT INTO maturity_gates (id, maturity_level_id, compliance_policy_id, required, display_order, created_at) VALUES
-('0fe00006-0005-4000-8000-000000000006', '0ff00004-0005-4000-8000-000000000004', '0110000e-0005-4000-8000-000000000014', true, 1, NOW())
+('0fe00004-0005-4000-8000-000000000004', '0ff00003-0005-4000-8000-000000000003', '0110000c-0005-4000-8000-000000000012', true, 1, NOW()),
+('0fe00005-0005-4000-8000-000000000005', '0ff00004-0005-4000-8000-000000000004', '0110000d-0005-4000-8000-000000000013', true, 0, NOW()),
+('0fe00006-0005-4000-8000-000000000006', '0ff00004-0005-4000-8000-000000000004', '0110000e-0005-4000-8000-000000000014', true, 1, NOW()),
+('0fe00007-0005-4000-8000-000000000007', '0ff00004-0005-4000-8000-000000000004', '0110000f-0005-4000-8000-000000000015', true, 2, NOW())
 ON CONFLICT (id) DO NOTHING;
 
 

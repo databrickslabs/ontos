@@ -31,12 +31,12 @@ evaluate it exactly like the AR's checks. Rules read the request as
 
 Rules evaluate strictly (ARF, #1491-1): an absent operand is UNKNOWN and combines
 with Kleene logic (``or: [a, b]`` holds when ``b`` does, even if ``a`` is absent).
-An UNKNOWN top level fails closed. A constraint or check is not satisfied. A
-prohibition is not known to be inapplicable, so it denies: this is a deliberate
-deviation from ODRL, where a prohibition that cannot be shown to apply does not
-block. An authority gate must not approve on an undecidable prohibition, and the
-denial names the field to send. A duty stays unfulfilled. A ``ctx.<param>`` that is
-absent is an AR configuration fault (a conflict), not a request fault.
+An UNKNOWN gating constraint, check or prohibition is neither approved nor refused:
+the verdict is ``indeterminate`` and names the request fields to supply. A
+prohibition is not known to be inapplicable, so it is not approved: this is a
+deliberate deviation from ODRL, where a prohibition that cannot be shown to apply
+does not block. A duty stays unfulfilled. A ``ctx.<param>`` that is absent is an AR
+configuration fault (a conflict), not a request fault.
 """
 from __future__ import annotations
 
@@ -460,7 +460,8 @@ def constraint_expression(c: Dict[str, Any]) -> str:
 
     ``isAnyOf`` / ``isNoneOf`` are membership tests: against a literal list they compile to ``IN
     [...]``, and against a parameter reference (``ctx.cleared_markets``) to ``IN ctx.cleared_markets``.
-    Under strict evaluation a missing operand or parameter is UNKNOWN, so the test fails closed.
+    Under strict evaluation a missing operand or parameter is UNKNOWN, so the test is undecided
+    (the verdict is indeterminate, or conflict for a missing ctx parameter), never approved.
     An operator with no Compliance form is a coded refusal, not a KeyError.
     """
     for logical in ("or", "and"):

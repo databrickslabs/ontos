@@ -1016,9 +1016,11 @@ def evaluate_rule_strict(rule: str, obj: Dict[str, Any]) -> RuleOutcome:
     A comparison on an absent operand is UNKNOWN; the connectives combine it with
     Kleene logic, so ``or: [region eq 'EU', cosign eq true]`` holds when the cosign is
     present even without a region. An UNKNOWN result is returned as ``passed=None``
-    for the caller to decide: a constraint or check is not satisfied, a prohibition
-    ``NOT(when)`` denies (an authority gate can't approve on an undecidable prohibition,
-    unlike ODRL's "a prohibition that doesn't apply"), and a duty stays unfulfilled.
+    for the caller to decide, and is neither a pass nor a refusal: the authority manager
+    reports it as ``indeterminate`` (or ``conflict`` for a missing ``ctx`` parameter). A
+    prohibition ``NOT(when)`` on an absent operand is therefore not approved either (an
+    authority gate can't approve on an undecidable prohibition, unlike ODRL's "a prohibition
+    that doesn't apply"). A duty stays unfulfilled.
     Input after the expression fails the rule (``parse_rule`` with ``strict``): it would
     otherwise check only the leading part.
     """

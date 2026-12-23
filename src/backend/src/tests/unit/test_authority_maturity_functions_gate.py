@@ -103,3 +103,14 @@ def test_the_demo_links_the_functions_gate_to_level_four():
     demo = (Path(__file__).resolve().parents[2] / "data" / "demo_data_arf.sql").read_text()
     assert "ASSERT ar.functions_covered = true" in demo
     assert "'0fe00006-0005-4000-8000-000000000006', '0ff00004-0005-4000-8000-000000000004'" in demo
+
+
+def test_demo_seed_ladder_matches_the_four_code_levels():
+    """The ARF demo seed (demo_data_arf.sql) seeds the same four AR levels the code seeds."""
+    import re
+    from pathlib import Path
+    seed = (Path(__file__).resolve().parents[2] / "data" / "demo_data_arf.sql").read_text()
+    rows = re.findall(r"\('0ff\w+-[^']+',\s*(\d+),\s*'([^']+)',\s*'[^']*',\s*'AuthorityRelation'", seed)
+    assert [(int(order), name) for order, name in rows] == [
+        (1, "Documented"), (2, "Object-Resolved"), (3, "DNA-Measured"), (4, "N-Functionally-Affirmed"),
+    ]

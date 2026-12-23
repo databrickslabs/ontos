@@ -18,7 +18,7 @@ import { useApi } from '@/hooks/use-api';
 import { useApprovalWizardTrigger } from '@/hooks/use-approval-wizard-trigger';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Loader2, Pencil, Trash2, AlertCircle, Sparkles, CopyPlus, ArrowLeft, Package, KeyRound, Plus, FileText, Download, Bell, BellOff, Users, ShieldCheck, Globe, ClipboardCheck } from 'lucide-react';
+import { Pencil, Trash2, AlertCircle, Sparkles, CopyPlus, ArrowLeft, Package, KeyRound, Plus, FileText, Download, Bell, BellOff, Users, ShieldCheck, Globe, ClipboardCheck } from 'lucide-react';
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
@@ -73,6 +73,8 @@ import { userHasApprovalPrivilege } from '@/lib/permissions';
 import { productActionVisibility } from '@/lib/action-visibility';
 import { omitTags } from '@/lib/tag-payload';
 import { ApprovalEntity } from '@/types/settings';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import ComplianceModal from '@/components/compliance/compliance-modal';
 
 interface ComplianceCompleteness {
@@ -410,12 +412,14 @@ export function PortLinkedAssets(
     }
   };
 
-  if (isLoading) return null;
-
-  const linkedAssets = relationships.filter(r => r.source_id === portId);
+  // While loading, a sample asset badge stands in (see ContentSkeleton)
+  const linkedAssets = isLoading
+    ? [{ id: 'sample', source_id: portId, target_name: 'sample_catalog.sample_schema.sample_table' }]
+    : relationships.filter(r => r.source_id === portId);
 
   return (
-    <div className="mt-2 space-y-1">
+    // One per output port: aria-busy, but no status each (see ContentSkeleton announce)
+    <ContentSkeleton loading={isLoading} announce={false} contentClassName="mt-2 space-y-1">
       {linkedAssets.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {linkedAssets.map((rel) => (
@@ -478,7 +482,7 @@ export function PortLinkedAssets(
           )}
         </>
       )}
-    </div>
+    </ContentSkeleton>
   );
 }
 
@@ -1580,7 +1584,7 @@ export default function DataProductDetails() {
           {isReadOnly && canWrite && (
             <Button variant="outline" onClick={handleCloneForEditing} disabled={isCloning} size="sm">
               {isCloning ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <ActionSpinner className="mr-2" />
               ) : (
                 <CopyPlus className="mr-2 h-4 w-4" />
               )}
@@ -1597,7 +1601,7 @@ export default function DataProductDetails() {
           {isPersonalDraft && canWrite && (
             <Button variant="outline" onClick={handleDiscardDraft} disabled={isDiscarding} size="sm">
               {isDiscarding ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <ActionSpinner className="mr-2" />
               ) : (
                 <Trash2 className="mr-2 h-4 w-4" />
               )}
@@ -1634,7 +1638,7 @@ export default function DataProductDetails() {
                 size="sm"
               >
                 {subscriptionLoading ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <ActionSpinner className="mr-2" />
                 ) : (
                   <BellOff className="mr-2 h-4 w-4" />
                 )}
@@ -1648,7 +1652,7 @@ export default function DataProductDetails() {
                 size="sm"
               >
                 {subscriptionLoading ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <ActionSpinner className="mr-2" />
                 ) : (
                   <Bell className="mr-2 h-4 w-4" />
                 )}

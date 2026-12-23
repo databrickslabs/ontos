@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { History, Loader2 } from 'lucide-react';
+import { History } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,6 +11,7 @@ import { descriptionSyncText } from '@/components/assets/description-sync-notice
 import type {
   AssetDescriptionHistory, AssetDescriptionHistoryEntry, AssetUpdateResult,
 } from '@/types/asset';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 const PREFIX = 'assets:descriptionHistory';
 const PAGE_SIZE = 5;
@@ -163,7 +164,7 @@ export function DescriptionHistoryPanel({
                   onClick={() => restore(entry, 'after')}
                 >
                   {restoring === `${entry.id}:after` && (
-                    <Loader2 className="mr-2 h-3 w-3 animate-spin" />
+                    <ActionSpinner className="mr-2 h-3 w-3" />
                   )}
                   {t(`${PREFIX}.restoreAfter`)}
                 </Button>
@@ -175,7 +176,7 @@ export function DescriptionHistoryPanel({
                   onClick={() => restore(entry, 'before')}
                 >
                   {restoring === `${entry.id}:before` && (
-                    <Loader2 className="mr-2 h-3 w-3 animate-spin" />
+                    <ActionSpinner className="mr-2 h-3 w-3" />
                   )}
                   {t(`${PREFIX}.restoreBefore`)}
                 </Button>
@@ -190,7 +191,7 @@ export function DescriptionHistoryPanel({
         ))}
         {loading && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-            <Loader2 className="h-4 w-4 animate-spin" /> {t(`${PREFIX}.loading`)}
+            <ActionSpinner /> {t(`${PREFIX}.loading`)}
           </div>
         )}
         {!loading && items.length < total && (

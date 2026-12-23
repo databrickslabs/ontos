@@ -785,5 +785,92 @@
   },
   "collection": {
     "typeTooltip": "用語集、タクソノミー、オントロジーは別々のツールではなく、成熟度の段階を表します。用語集 = 合意された用語と定義のフラットなリスト。タクソノミー = 上位/下位の階層に整理された用語。オントロジー = 機械が推論できる形式的なクラスとプロパティ。現在の段階を選んでください。構造は後から追加できます。"
+  },
+  "lint": {
+    "title": "品質チェック",
+    "description": "このモデルの宣言に対する構造チェックです (ラベル、ドメインとレンジ、循環、データ型など)。レポートのみで、検出事項が保存・公開・承認を妨げることはありません。",
+    "run": "チェックを実行",
+    "rerun": "再実行",
+    "running": "チェックを実行中...",
+    "notRun": "チェックを実行すると、このモデルの検出事項が表示されます。",
+    "noFindings": "検出事項はありません。このモデルの宣言はすべてのチェックに合格しました。",
+    "noMatch": "このフィルターに一致する検出事項はありません。",
+    "summary": "未対応 {{open}} 件、承認済み {{accepted}} 件、却下済み {{dismissed}} 件",
+    "showDismissed": "却下済みを表示",
+    "includeThirdParty": "サードパーティの語彙を含める",
+    "thirdPartyExcluded": "インポートされた業界または標準の語彙です。検出が多くなりすぎるため、既定ではチェックしません。",
+    "runAnyway": "それでもチェックする",
+    "suggestedFix": "推奨される修正",
+    "filters": {
+      "label": "重大度",
+      "all": "すべて",
+      "error": "エラー",
+      "warning": "警告",
+      "info": "情報"
+    },
+    "actions": {
+      "accept": "承認",
+      "dismiss": "却下",
+      "reopen": "再オープン"
+    },
+    "states": {
+      "accepted": "承認済み",
+      "dismissed": "却下済み"
+    },
+    "toast": {
+      "accepted": "検出事項を承認しました",
+      "dismissed": "検出事項を却下しました",
+      "reopened": "検出事項を再オープンしました"
+    },
+    "errors": {
+      "collection_not_found": "このコレクションは存在しません。",
+      "semantic_model_not_found": "このセマンティックモデルは存在しません。",
+      "unknown_lint_rule": "このチェックは不明です。",
+      "unknown_lint_action": "このアクションは不明です。",
+      "ontology_lint_failed": "チェックを実行できませんでした。もう一度お試しください。",
+      "generic": "問題が発生しました。もう一度お試しください。"
+    },
+    "rules": {
+      "missing_label": "ラベルなし",
+      "missing_comment": "コメントなし",
+      "property_missing_domain": "ドメインのないプロパティ",
+      "property_missing_range": "レンジのないプロパティ",
+      "property_unknown_domain": "不明なドメイン",
+      "property_unknown_range": "不明なレンジ",
+      "subclass_cycle": "サブクラスの循環",
+      "unconnected_class": "接続のないクラス",
+      "invalid_datatype": "無効なデータ型",
+      "contradictory_characteristics": "矛盾する特性",
+      "disjoint_subclass": "非互換の落とし穴",
+      "duplicate_label": "重複するラベル"
+    },
+    "messages": {
+      "missing_label": "この用語にはラベルがありません。",
+      "missing_comment": "この用語にはコメントも定義もありません。",
+      "property_missing_domain": "このプロパティにはドメインがありません。",
+      "property_missing_range": "このプロパティにはレンジがありません。",
+      "property_unknown_domain": "ドメイン {{target}} は宣言されたクラスではありません。",
+      "property_unknown_range": "レンジ {{target}} は宣言されたクラスでもデータ型でもありません。",
+      "subclass_cycle": "このクラスはサブクラスのリンクをたどると自分自身の祖先になっています: {{cycle}}。",
+      "unconnected_class": "このクラスは他のクラスやプロパティと関連していません。",
+      "invalid_datatype": "不明または不正な XSD データ型・値です: {{datatype}} {{value}}",
+      "contradictory_characteristics": "これらの特性は同時に成立しません: {{characteristics}}。",
+      "disjoint_subclass": "このクラスは、互いに素と宣言されている {{other}} のサブクラスです。",
+      "duplicate_label": "ラベル「{{label}}」は {{total}} 個の用語で共有されています。"
+    },
+    "fixes": {
+      "add_label": "ラベル (rdfs:label または skos:prefLabel) を追加してください。",
+      "add_comment": "コメントまたは定義 (rdfs:comment または skos:definition) を追加してください。",
+      "add_domain": "プロパティが適用されるクラス (rdfs:domain) を指定してください。",
+      "add_range": "値のクラスまたはデータ型 (rdfs:range) を指定してください。",
+      "declare_or_fix_domain": "クラスをモデルで宣言するか、ドメインを宣言済みのクラスに向けてください。",
+      "declare_or_fix_range": "クラスまたはデータ型を宣言するか、レンジを存在するものに向けてください。",
+      "break_cycle": "階層にループができないよう、サブクラスのリンクを 1 つ削除してください。",
+      "connect_class": "クラスを親または子クラスにリンクするか、プロパティで使用してください。",
+      "fix_datatype": "有効な XSD データ型と、その形式の値を使用してください。",
+      "drop_characteristic": "競合する特性のうち 1 つを削除してください。",
+      "remove_disjointness_or_subclass": "サブクラスのリンクか、互いに素の宣言のどちらかを削除してください。",
+      "rename_or_merge": "用語に異なるラベルを付けるか、同じ意味なら統合してください。"
+    }
   }
 }

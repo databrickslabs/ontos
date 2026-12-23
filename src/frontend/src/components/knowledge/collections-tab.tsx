@@ -37,6 +37,7 @@ import {
 import { ColumnDef, Column } from "@tanstack/react-table";
 import { DataTable } from '@/components/ui/data-table';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
+import { OntologyLintPanel } from './ontology-lint-panel';
 import type { KnowledgeCollection, CollectionType, ScopeLevel } from '@/types/ontology';
 
 interface CollectionsTabProps {
@@ -391,6 +392,15 @@ export const CollectionsTab: React.FC<CollectionsTabProps> = ({
                   <p>Created: {new Date(selectedCollection.created_at).toLocaleDateString()}</p>
                 </div>
               )}
+
+              {/* Quality checks (report only) */}
+              <div className="border-t pt-4">
+                <OntologyLintPanel
+                  key={selectedCollection.iri}
+                  collectionIri={selectedCollection.iri}
+                  canDecide={canEdit}
+                />
+              </div>
 
               {/* Metadata Panel */}
               <EntityMetadataPanel 

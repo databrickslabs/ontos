@@ -37,7 +37,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
-import { toReferenceSlug } from '@/lib/compliance-reference-id';
+import { editorFieldIds } from '@/lib/compliance-reference-id';
 
 interface ComplianceField {
   id?: string;
@@ -77,6 +77,12 @@ interface DraftField {
   default_value: string; // raw text; backend coerces to the field type
   is_mandatory: boolean;
 }
+
+// Coded field errors of the backend, translated as settings:complianceTemplates.dialog.<code>
+const FIELD_ERROR_CODES = new Set([
+  'compliance_field_duplicate_reference_id',
+  'compliance_field_duplicate_key',
+]);
 
 // Labels are translated in the component (settings:complianceTemplates.valueTypes.*)
 const VALUE_TYPE_OPTIONS = [
@@ -209,16 +215,38 @@ export default function ComplianceTemplatesSettings() {
     ]);
   };
 
-  /** Map an editor draft field to the API field payload. */
+  // The fields saved (those with a label) and their ids: an existing field keeps its
+  // stored key and reference id; a reference id two fields share is refused before saving.
+  const keptRows = draftFields.flatMap((f, row) => (f.label.trim() ? [row] : []));
+  const storedById = new Map(originalFields.map((f) => [f.id, f]));
+  const fieldIds = editorFieldIds(keptRows.map((row) => {
+    const f = draftFields[row];
+    const stored = f.id ? storedById.get(f.id) : undefined;
+    return {
+      label: f.label,
+      referenceId: f.reference_id,
+      stored: stored ? { key: stored.key, referenceId: stored.reference_id } : undefined,
+    };
+  }));
+  const idsByRow = new Map(keptRows.map((row, idx) => [row, fieldIds.ids[idx]]));
+  const duplicateRows = new Set(
+    [...fieldIds.duplicateReferenceIds].map((idx) => keptRows[idx]),
+  );
+
+  /** A failed save's error, translated when the backend sent a known field code. */
+  const fieldErrorText = (
+    error: string, code?: string | null, params?: Record<string, unknown> | null,
+  ) => (code && FIELD_ERROR_CODES.has(code)
+    ? t(`complianceTemplates.dialog.${code}`, { ...(params ?? {}), defaultValue: error })
+    : error);
+
+  /** Map an editor draft field (``idx`` among the fields saved) to the API field payload. */
   const draftToPayload = (f: DraftField, idx: number) => ({
     group_title: f.group_title.trim(),
     group_order: 0,
-    key: toReferenceSlug(f.label) || `field-${idx + 1}`,
+    key: fieldIds.ids[idx].key,
     label: f.label.trim(),
-    reference_id:
-      (f.reference_id.trim() && toReferenceSlug(f.reference_id)) ||
-      toReferenceSlug(f.label) ||
-      `field-${idx + 1}`,
+    reference_id: fieldIds.ids[idx].referenceId,
     value_type: f.value_type,
     possible_values: VOCAB_TYPES.has(f.value_type)
       ? f.possible_values.split(',').map((s) => s.trim()).filter(Boolean)
@@ -230,20 +258,20 @@ export default function ComplianceTemplatesSettings() {
   });
 
   const handleSave = async () => {
-    if (!formData.name.trim()) return;
+    if (!formData.name.trim() || duplicateRows.size > 0) return;
     setSaving(true);
     try {
       if (editingTemplate) {
         await saveEdits(editingTemplate);
       } else {
         const fields = draftFields.filter((f) => f.label.trim()).map(draftToPayload);
-        const { error } = await post('/api/compliance-templates', {
+        const { error, errorCode, errorParams } = await post('/api/compliance-templates', {
           name: formData.name,
           description: formData.description || null,
           entity_type: formData.entity_type,
           fields,
         });
-        if (error) throw new Error(error);
+        if (error) throw new Error(fieldErrorText(error, errorCode, errorParams));
         toast({
         title: t('complianceTemplates.toast.created'),
         description: t('complianceTemplates.toast.createdDescription', { name: formData.name }),
@@ -293,8 +321,12 @@ export default function ComplianceTemplatesSettings() {
       const f = kept[idx];
       const payload = draftToPayload(f, idx);
       if (!f.id) {
-        const { error } = await post(`${base}/fields`, payload);
-        if (error) throw new Error(t('complianceTemplates.toast.cannotAdd', { label: f.label, error }));
+        const { error, errorCode, errorParams } = await post(`${base}/fields`, payload);
+        if (error) {
+          throw new Error(t('complianceTemplates.toast.cannotAdd', {
+            label: f.label, error: fieldErrorText(error, errorCode, errorParams),
+          }));
+        }
       } else {
         const { error } = await put(`${base}/fields/${f.id}`, payload);
         if (error) throw new Error(t('complianceTemplates.toast.cannotUpdate', { label: f.label, error }));
@@ -572,8 +604,16 @@ export default function ComplianceTemplatesSettings() {
                         setDraftFields((prev) => prev.map((f, i) => (i === idx ? { ...f, reference_id: e.target.value } : f)))
                       }
                       placeholder={t('complianceTemplates.dialog.referencePlaceholder')}
+                      aria-invalid={duplicateRows.has(idx) || undefined}
                     />
                   </div>
+                  {duplicateRows.has(idx) && (
+                    <p className="text-xs text-destructive" role="alert">
+                      {t('complianceTemplates.dialog.duplicateReferenceId', {
+                        id: idsByRow.get(idx)?.referenceId,
+                      })}
+                    </p>
+                  )}
                   <div className="flex items-center gap-2">
                     <Checkbox
                       id={`mandatory-${idx}`}
@@ -595,7 +635,10 @@ export default function ComplianceTemplatesSettings() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('complianceTemplates.dialog.cancel')}</Button>
-            <Button onClick={handleSave} disabled={saving || !formData.name.trim()}>
+            <Button
+              onClick={handleSave}
+              disabled={saving || !formData.name.trim() || duplicateRows.size > 0}
+            >
               {saving ? <ActionSpinner className="mr-1" /> : null}
               {editingTemplate ? t('complianceTemplates.dialog.saveChanges') : t('complianceTemplates.dialog.create')}
             </Button>

@@ -127,6 +127,28 @@ def _assert_vocabulary_fits_type(value_type: str, vocabulary: list[str] | None, 
         )
 
 
+class ComplianceDuplicateReferenceIdError(ComplianceTemplateError, CodedValueError):
+    """Two fields of a template with the same reference id (HTTP 400)."""
+
+    code = 'compliance_field_duplicate_reference_id'
+
+
+class ComplianceDuplicateKeyError(ComplianceTemplateError, CodedValueError):
+    """Two fields of a template with the same key (HTTP 400)."""
+
+    code = 'compliance_field_duplicate_key'
+
+
+def _duplicate_reference_id(reference_id: str) -> ComplianceDuplicateReferenceIdError:
+    return ComplianceDuplicateReferenceIdError(
+        f"Duplicate reference id '{reference_id}' within template.", referenceId=reference_id,
+    )
+
+
+def _duplicate_key(key: str) -> ComplianceDuplicateKeyError:
+    return ComplianceDuplicateKeyError(f"Duplicate field key '{key}' within template.", key=key)
+
+
 def _validate_reference_id(reference_id: str) -> None:
     if not _REFERENCE_ID_RE.match(reference_id):
         raise ComplianceTemplateError(
@@ -140,9 +162,9 @@ def _assert_unique_reference_ids(fields: list[ComplianceFieldCreate]) -> None:
     for f in fields:
         _validate_reference_id(f.reference_id)
         if f.reference_id in seen_refs:
-            raise ComplianceTemplateError(f"Duplicate reference id '{f.reference_id}' within template.")
+            raise _duplicate_reference_id(f.reference_id)
         if f.key in seen_keys:
-            raise ComplianceTemplateError(f"Duplicate field key '{f.key}' within template.")
+            raise _duplicate_key(f.key)
         seen_refs.add(f.reference_id)
         seen_keys.add(f.key)
 
@@ -245,9 +267,9 @@ class ComplianceTemplatesManager:
         existing_fields = compliance_templates_repo.list_fields(db, template_id=template_id)
         for f in existing_fields:
             if f.reference_id == payload.reference_id:
-                raise ComplianceTemplateError(f"Duplicate reference id '{payload.reference_id}' within template.")
+                raise _duplicate_reference_id(payload.reference_id)
             if f.key == payload.key:
-                raise ComplianceTemplateError(f"Duplicate field key '{payload.key}' within template.")
+                raise _duplicate_key(payload.key)
         _assert_vocabulary_fits_type(payload.value_type, payload.possible_values, payload.label)
 
         # Coerce default against type + vocabulary

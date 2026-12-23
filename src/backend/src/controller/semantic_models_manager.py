@@ -2509,7 +2509,8 @@ class SemanticModelsManager(SearchableAsset):
             List of result dictionaries
             
         Raises:
-            ValueError: If query validation fails or execution times out
+            ValueError: If query validation fails or execution times out;
+                a coded ``SparqlQueryRefusedError`` for SERVICE and dataset clauses
         """
         # Validate query first
         validation_error = SPARQLQueryValidator.validate(sparql)
@@ -2521,11 +2522,14 @@ class SemanticModelsManager(SearchableAsset):
         sanitized = SPARQLQueryValidator.sanitize_for_logging(sparql)
         logger.info(f"Executing validated SPARQL query: {sanitized}")
         
+        # Refuse SERVICE and dataset clauses, then run the parsed query that was checked.
+        prepared = SPARQLQueryValidator.prepare(sparql, dict(self._graph.namespaces()))
+
         results = []
         try:
             # Execute with timeout (Unix-like systems only)
             with timeout(timeout_seconds):
-                qres = self._graph.query(sparql, initBindings=bindings or {})
+                qres = self._graph.query(prepared, initBindings=bindings or {})
                 
                 # Limit results to prevent memory exhaustion
                 for idx, row in enumerate(qres):

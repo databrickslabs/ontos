@@ -5,7 +5,7 @@ Revises: ap1_merge_ao4_o6
 Create Date: 2026-12-16
 
 An agent's decision was not linked to its case, to the decision it follows, or to its trace.
-The four optional columns on ``authority_decisions`` make that link:
+The five optional columns on ``authority_decisions`` make that link:
 
 * ``case_id`` (indexed): the agent's case, so a chain of decisions can be listed together.
 * ``parent_decision_id`` (indexed, self-referencing, ON DELETE SET NULL): the decision that

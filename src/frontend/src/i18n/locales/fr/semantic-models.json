@@ -785,5 +785,92 @@
   },
   "collection": {
     "typeTooltip": "Glossaire, taxonomie et ontologie sont des étapes sur une échelle de maturité, pas des outils différents. Glossaire = une liste plate de termes et de définitions convenus. Taxonomie = des termes organisés en une hiérarchie générique/spécifique. Ontologie = des classes et propriétés formelles sur lesquelles une machine peut raisonner. Choisissez votre niveau actuel ; vous pourrez ajouter de la structure plus tard."
+  },
+  "lint": {
+    "title": "Contrôles de qualité",
+    "description": "Contrôles structurels des déclarations de ce modèle : libellés, domaines et plages, cycles, types de données et plus. Simple rapport : les constats ne bloquent jamais l’enregistrement, la publication ni l’approbation.",
+    "run": "Lancer les contrôles",
+    "rerun": "Relancer",
+    "running": "Contrôles en cours...",
+    "notRun": "Lancez les contrôles pour voir les constats de ce modèle.",
+    "noFindings": "Aucun constat. Les déclarations de ce modèle passent tous les contrôles.",
+    "noMatch": "Aucun constat ne correspond à ce filtre.",
+    "summary": "{{open}} ouverts, {{accepted}} acceptés, {{dismissed}} écartés",
+    "showDismissed": "Afficher les écartés",
+    "includeThirdParty": "Inclure les vocabulaires tiers",
+    "thirdPartyExcluded": "Il s’agit d’un vocabulaire sectoriel ou standard importé. Il n’est pas contrôlé par défaut car il génèrerait trop de bruit.",
+    "runAnyway": "Contrôler quand même",
+    "suggestedFix": "Correction suggérée",
+    "filters": {
+      "label": "Gravité",
+      "all": "Tous",
+      "error": "Erreurs",
+      "warning": "Avertissements",
+      "info": "Info"
+    },
+    "actions": {
+      "accept": "Accepter",
+      "dismiss": "Écarter",
+      "reopen": "Rouvrir"
+    },
+    "states": {
+      "accepted": "Accepté",
+      "dismissed": "Écarté"
+    },
+    "toast": {
+      "accepted": "Constat accepté",
+      "dismissed": "Constat écarté",
+      "reopened": "Constat rouvert"
+    },
+    "errors": {
+      "collection_not_found": "Cette collection n’existe plus.",
+      "semantic_model_not_found": "Ce modèle sémantique n’existe plus.",
+      "unknown_lint_rule": "Ce contrôle est inconnu.",
+      "unknown_lint_action": "Cette action est inconnue.",
+      "ontology_lint_failed": "Les contrôles n’ont pas pu être lancés. Réessayez.",
+      "generic": "Une erreur s’est produite. Réessayez."
+    },
+    "rules": {
+      "missing_label": "Libellé manquant",
+      "missing_comment": "Commentaire manquant",
+      "property_missing_domain": "Propriété sans domaine",
+      "property_missing_range": "Propriété sans plage",
+      "property_unknown_domain": "Domaine inconnu",
+      "property_unknown_range": "Plage inconnue",
+      "subclass_cycle": "Cycle de sous-classes",
+      "unconnected_class": "Classe non reliée",
+      "invalid_datatype": "Type de données invalide",
+      "contradictory_characteristics": "Caractéristiques contradictoires",
+      "disjoint_subclass": "Piège de disjonction",
+      "duplicate_label": "Libellé en double"
+    },
+    "messages": {
+      "missing_label": "Ce terme n’a pas de libellé.",
+      "missing_comment": "Ce terme n’a ni commentaire ni définition.",
+      "property_missing_domain": "Cette propriété n’a pas de domaine.",
+      "property_missing_range": "Cette propriété n’a pas de plage.",
+      "property_unknown_domain": "Le domaine {{target}} n’est pas une classe déclarée.",
+      "property_unknown_range": "La plage {{target}} n’est ni une classe ni un type de données déclaré.",
+      "subclass_cycle": "Cette classe est son propre ancêtre par des liens de sous-classe : {{cycle}}.",
+      "unconnected_class": "Cette classe n’est liée à aucune autre classe ni propriété.",
+      "invalid_datatype": "Type de données ou valeur XSD inconnu ou mal formé : {{datatype}} {{value}}",
+      "contradictory_characteristics": "Ces caractéristiques sont incompatibles : {{characteristics}}.",
+      "disjoint_subclass": "Cette classe est une sous-classe de {{other}}, dont elle est déclarée disjointe.",
+      "duplicate_label": "Le libellé « {{label}} » est partagé par {{total}} termes."
+    },
+    "fixes": {
+      "add_label": "Ajoutez un libellé (rdfs:label ou skos:prefLabel).",
+      "add_comment": "Ajoutez un commentaire ou une définition (rdfs:comment ou skos:definition).",
+      "add_domain": "Indiquez la classe à laquelle la propriété s’applique (rdfs:domain).",
+      "add_range": "Indiquez la classe ou le type de données de ses valeurs (rdfs:range).",
+      "declare_or_fix_domain": "Déclarez la classe dans un modèle, ou faites pointer le domaine vers une classe déclarée.",
+      "declare_or_fix_range": "Déclarez la classe ou le type de données, ou faites pointer la plage vers un type existant.",
+      "break_cycle": "Supprimez l’un des liens de sous-classe pour que la hiérarchie n’ait pas de boucle.",
+      "connect_class": "Reliez la classe à une classe parente ou enfant, ou utilisez-la dans une propriété.",
+      "fix_datatype": "Utilisez un type de données XSD valide et une valeur écrite dans son format.",
+      "drop_characteristic": "Supprimez l’une des caractéristiques en conflit.",
+      "remove_disjointness_or_subclass": "Supprimez le lien de sous-classe ou la déclaration de disjonction.",
+      "rename_or_merge": "Donnez des libellés distincts aux termes, ou fusionnez-les s’ils ont le même sens."
+    }
   }
 }

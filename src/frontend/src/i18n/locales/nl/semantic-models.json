@@ -785,5 +785,92 @@
   },
   "collection": {
     "typeTooltip": "Glossary, taxonomie en ontologie zijn stappen op een volwassenheidsladder, geen verschillende tools. Glossary = een platte lijst met afgesproken termen en definities. Taxonomie = termen geordend in een hiërarchie van ruimere en engere termen. Ontologie = formele klassen en eigenschappen waarmee een machine kan redeneren. Kies waar u nu staat; u kunt later structuur toevoegen."
+  },
+  "lint": {
+    "title": "Kwaliteitscontroles",
+    "description": "Structurele controles van de declaraties van dit model: labels, domeinen en bereiken, cycli, datatypen en meer. Alleen een rapport: bevindingen blokkeren opslaan, publiceren of goedkeuren nooit.",
+    "run": "Controles uitvoeren",
+    "rerun": "Opnieuw uitvoeren",
+    "running": "Controles worden uitgevoerd...",
+    "notRun": "Voer de controles uit om de bevindingen voor dit model te zien.",
+    "noFindings": "Geen bevindingen. De declaraties van dit model doorstaan alle controles.",
+    "noMatch": "Geen bevindingen komen overeen met dit filter.",
+    "summary": "{{open}} open, {{accepted}} geaccepteerd, {{dismissed}} afgewezen",
+    "showDismissed": "Afgewezen tonen",
+    "includeThirdParty": "Vocabulaires van derden opnemen",
+    "thirdPartyExcluded": "Dit is een geïmporteerd branche- of standaardvocabulaire. Het wordt standaard niet gecontroleerd omdat het veel ruis zou geven.",
+    "runAnyway": "Toch controleren",
+    "suggestedFix": "Voorgestelde oplossing",
+    "filters": {
+      "label": "Ernst",
+      "all": "Alle",
+      "error": "Fouten",
+      "warning": "Waarschuwingen",
+      "info": "Info"
+    },
+    "actions": {
+      "accept": "Accepteren",
+      "dismiss": "Afwijzen",
+      "reopen": "Heropenen"
+    },
+    "states": {
+      "accepted": "Geaccepteerd",
+      "dismissed": "Afgewezen"
+    },
+    "toast": {
+      "accepted": "Bevinding geaccepteerd",
+      "dismissed": "Bevinding afgewezen",
+      "reopened": "Bevinding heropend"
+    },
+    "errors": {
+      "collection_not_found": "Deze collectie bestaat niet meer.",
+      "semantic_model_not_found": "Dit semantische model bestaat niet meer.",
+      "unknown_lint_rule": "Deze controle is onbekend.",
+      "unknown_lint_action": "Deze actie is onbekend.",
+      "ontology_lint_failed": "De controles konden niet worden uitgevoerd. Probeer het opnieuw.",
+      "generic": "Er is iets misgegaan. Probeer het opnieuw."
+    },
+    "rules": {
+      "missing_label": "Ontbrekend label",
+      "missing_comment": "Ontbrekende opmerking",
+      "property_missing_domain": "Property zonder domein",
+      "property_missing_range": "Property zonder bereik",
+      "property_unknown_domain": "Onbekend domein",
+      "property_unknown_range": "Onbekend bereik",
+      "subclass_cycle": "Subklasse-cyclus",
+      "unconnected_class": "Niet-verbonden klasse",
+      "invalid_datatype": "Ongeldig datatype",
+      "contradictory_characteristics": "Tegenstrijdige kenmerken",
+      "disjoint_subclass": "Disjunctie-valkuil",
+      "duplicate_label": "Dubbel label"
+    },
+    "messages": {
+      "missing_label": "Deze term heeft geen label.",
+      "missing_comment": "Deze term heeft geen opmerking of definitie.",
+      "property_missing_domain": "Deze property heeft geen domein.",
+      "property_missing_range": "Deze property heeft geen bereik.",
+      "property_unknown_domain": "Het domein {{target}} is geen gedeclareerde klasse.",
+      "property_unknown_range": "Het bereik {{target}} is geen gedeclareerde klasse of datatype.",
+      "subclass_cycle": "Deze klasse is via subklasse-koppelingen haar eigen voorouder: {{cycle}}.",
+      "unconnected_class": "Deze klasse heeft geen relatie met een andere klasse of property.",
+      "invalid_datatype": "Onbekend of onjuist XSD-datatype of -waarde: {{datatype}} {{value}}",
+      "contradictory_characteristics": "Deze kenmerken kunnen niet samengaan: {{characteristics}}.",
+      "disjoint_subclass": "Deze klasse is een subklasse van {{other}}, waarmee ze als disjunct is gedeclareerd.",
+      "duplicate_label": "Het label \"{{label}}\" wordt door {{total}} termen gedeeld."
+    },
+    "fixes": {
+      "add_label": "Voeg een label toe (rdfs:label of skos:prefLabel).",
+      "add_comment": "Voeg een opmerking of definitie toe (rdfs:comment of skos:definition).",
+      "add_domain": "Geef de klasse op waarop de property van toepassing is (rdfs:domain).",
+      "add_range": "Geef de klasse of het datatype van de waarden op (rdfs:range).",
+      "declare_or_fix_domain": "Declareer de klasse in een model, of laat het domein naar een gedeclareerde klasse wijzen.",
+      "declare_or_fix_range": "Declareer de klasse of het datatype, of laat het bereik naar een bestaand exemplaar wijzen.",
+      "break_cycle": "Verwijder een van de subklasse-koppelingen zodat de hiërarchie geen lus heeft.",
+      "connect_class": "Koppel de klasse aan een bovenliggende of onderliggende klasse, of gebruik haar in een property.",
+      "fix_datatype": "Gebruik een geldig XSD-datatype en een waarde in het juiste formaat.",
+      "drop_characteristic": "Verwijder een van de conflicterende kenmerken.",
+      "remove_disjointness_or_subclass": "Verwijder de subklasse-koppeling of de disjunctie-declaratie.",
+      "rename_or_merge": "Geef de termen verschillende labels, of voeg ze samen als ze hetzelfde betekenen."
+    }
   }
 }

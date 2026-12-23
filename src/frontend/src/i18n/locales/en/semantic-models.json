@@ -785,5 +785,92 @@
   },
   "collection": {
     "typeTooltip": "Glossary, taxonomy, and ontology are points on a maturity ladder, not different tools. Glossary = a flat list of agreed terms and definitions. Taxonomy = terms arranged in a broader/narrower hierarchy. Ontology = formal classes and properties a machine can reason over. Pick where you are today; you can add structure later."
+  },
+  "lint": {
+    "title": "Quality checks",
+    "description": "Structural checks on the declarations of this model: labels, domains and ranges, cycles, datatypes and more. Report only: findings never block saving, publishing or approving.",
+    "run": "Run checks",
+    "rerun": "Run again",
+    "running": "Running checks...",
+    "notRun": "Run the checks to see findings for this model.",
+    "noFindings": "No findings. The declarations of this model pass every check.",
+    "noMatch": "No findings match this filter.",
+    "summary": "{{open}} open, {{accepted}} accepted, {{dismissed}} dismissed",
+    "showDismissed": "Show dismissed",
+    "includeThirdParty": "Include third-party vocabularies",
+    "thirdPartyExcluded": "This is an imported industry or standard vocabulary. It is not checked by default because it would be noisy.",
+    "runAnyway": "Check it anyway",
+    "suggestedFix": "Suggested fix",
+    "filters": {
+      "label": "Severity",
+      "all": "All",
+      "error": "Errors",
+      "warning": "Warnings",
+      "info": "Info"
+    },
+    "actions": {
+      "accept": "Accept",
+      "dismiss": "Dismiss",
+      "reopen": "Reopen"
+    },
+    "states": {
+      "accepted": "Accepted",
+      "dismissed": "Dismissed"
+    },
+    "toast": {
+      "accepted": "Finding accepted",
+      "dismissed": "Finding dismissed",
+      "reopened": "Finding reopened"
+    },
+    "errors": {
+      "collection_not_found": "This collection no longer exists.",
+      "semantic_model_not_found": "This semantic model no longer exists.",
+      "unknown_lint_rule": "This check is not known.",
+      "unknown_lint_action": "This action is not known.",
+      "ontology_lint_failed": "The checks could not run. Try again.",
+      "generic": "Something went wrong. Try again."
+    },
+    "rules": {
+      "missing_label": "Missing label",
+      "missing_comment": "Missing comment",
+      "property_missing_domain": "Property without domain",
+      "property_missing_range": "Property without range",
+      "property_unknown_domain": "Unknown domain",
+      "property_unknown_range": "Unknown range",
+      "subclass_cycle": "Subclass cycle",
+      "unconnected_class": "Unconnected class",
+      "invalid_datatype": "Invalid datatype",
+      "contradictory_characteristics": "Contradictory characteristics",
+      "disjoint_subclass": "Disjointness trap",
+      "duplicate_label": "Duplicate label"
+    },
+    "messages": {
+      "missing_label": "This term has no label.",
+      "missing_comment": "This term has no comment or definition.",
+      "property_missing_domain": "This property has no domain.",
+      "property_missing_range": "This property has no range.",
+      "property_unknown_domain": "The domain {{target}} is not a declared class.",
+      "property_unknown_range": "The range {{target}} is not a declared class or datatype.",
+      "subclass_cycle": "This class is its own ancestor through subclass links: {{cycle}}.",
+      "unconnected_class": "This class is not related to any other class or property.",
+      "invalid_datatype": "Unknown or malformed XSD datatype or value: {{datatype}} {{value}}",
+      "contradictory_characteristics": "These characteristics cannot hold together: {{characteristics}}.",
+      "disjoint_subclass": "This class is a subclass of {{other}}, which it is declared disjoint with.",
+      "duplicate_label": "The label \"{{label}}\" is shared by {{total}} terms."
+    },
+    "fixes": {
+      "add_label": "Add a label (rdfs:label or skos:prefLabel).",
+      "add_comment": "Add a comment or definition (rdfs:comment or skos:definition).",
+      "add_domain": "Set the class the property applies to (rdfs:domain).",
+      "add_range": "Set the class or datatype of its values (rdfs:range).",
+      "declare_or_fix_domain": "Declare the class in a model, or point the domain at a declared class.",
+      "declare_or_fix_range": "Declare the class or datatype, or point the range at one that exists.",
+      "break_cycle": "Remove one of the subclass links so the hierarchy has no loop.",
+      "connect_class": "Link the class to a parent or child, or use it in a property.",
+      "fix_datatype": "Use a valid XSD datatype and a value written in its format.",
+      "drop_characteristic": "Remove one of the conflicting characteristics.",
+      "remove_disjointness_or_subclass": "Remove either the subclass link or the disjointness declaration.",
+      "rename_or_merge": "Give the terms distinct labels, or merge them if they mean the same."
+    }
   }
 }

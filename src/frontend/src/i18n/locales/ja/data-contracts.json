@@ -270,7 +270,8 @@
       "cloneForEditing": "編集用にクローン",
       "createNewVersion": "新しいバージョンを作成",
       "editMetadata": "メタデータを編集",
-      "exportOdcs": "ODCS をエクスポート"
+      "exportOdcs": "ODCS をエクスポート",
+      "compliance": "コンプライアンス"
     },
     "banners": {
       "personalDraftTitle": "個人用ドラフト",
@@ -497,6 +498,8 @@
       "certifyFailedGeneric": "認定に失敗しました",
       "publishScopeUpdateFailed": "公開範囲の更新に失敗しました",
       "publishScopeFailed": "公開範囲の設定に失敗しました",
+      "complianceIncomplete": "公開できません: 必須のコンプライアンス項目が不足しています: {{missing}}。",
+      "complianceIncompleteReactivate": "契約を再有効化できません: 必須のコンプライアンス項目が不足しています: {{missing}}。",
       "deleteFailed": "削除に失敗しました",
       "failedToDelete": "削除に失敗しました",
       "failedToUpdate": "更新に失敗しました",

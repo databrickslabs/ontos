@@ -3828,7 +3828,7 @@ class EntityActionStepHandler(StepHandler):
             try:
                 raise_if_incomplete(compliance_templates_manager.check_completeness(
                     self._db, entity_type=resolved_type, entity_id=entity_id,
-                ))
+                ), entity_type=resolved_type)
             except CodedValueError as e:
                 return _rule_step_error(e)
         if scope != 'none' and resolved_type == 'data_product':

@@ -59,6 +59,10 @@ from src.models.data_contracts_api import (
 )
 from src.common.api_errors import CodedValueError, InvalidStatusTransitionError, PersonalDraftNotInDraftError
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
+from src.controller import contract_compliance_exchange
+from src.controller.compliance_templates_manager import (
+    ComplianceIncompleteError, compliance_templates_manager,
+)
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import has_feature_permission, can_waive_separation_of_duties
 from src.common.manager_dependencies import get_auth_manager
@@ -99,6 +103,30 @@ def get_data_contracts_manager(request: Request) -> DataContractsManager:
 def get_jobs_manager(request: Request):
     """Retrieves the JobsManager instance from app.state."""
     return getattr(request.app.state, 'jobs_manager', None)
+
+
+COMPLIANCE_VALUES_FEATURE_ID = "compliance-template-values"
+
+
+async def _may_read_compliance_values(request: Request, current_user) -> bool:
+    """Whether the caller may read compliance template values (read-only on the values feature)."""
+    return bool(current_user) and await has_feature_permission(
+        COMPLIANCE_VALUES_FEATURE_ID, FeatureAccessLevel.READ_ONLY, current_user, request
+    )
+
+
+async def _compliance_import(
+    request: Request, current_user
+) -> "contract_compliance_exchange.ComplianceImport":
+    """The importer's rights over compliance template values: read/write on the values feature."""
+    can_write = bool(current_user) and await has_feature_permission(
+        COMPLIANCE_VALUES_FEATURE_ID, FeatureAccessLevel.READ_WRITE, current_user, request
+    )
+    return contract_compliance_exchange.ComplianceImport(
+        user_email=(current_user.email or current_user.username) if current_user else None,
+        can_write_values=can_write,
+    )
+
 
 
 async def contract_read_scope(
@@ -260,7 +288,9 @@ async def get_my_personal_drafts(
 @router.get('/data-contracts/{contract_id}', response_model=DataContractRead)
 async def get_contract(
     contract_id: str,
+    request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
     _contract: DataContractDb = Depends(readable_contract),
@@ -270,7 +300,10 @@ async def get_contract(
     if not contract:
         raise HTTPException(status_code=404, detail="Contract not found")
 
-    return manager._build_contract_api_model(db, contract)
+    return manager._build_contract_api_model(
+        db, contract,
+        show_compliance_unmatched=await _may_read_compliance_values(request, current_user),
+    )
 
 
 # --- Lifecycle Transition Endpoints (minimal) ---
@@ -546,6 +579,10 @@ async def change_contract_status(
             details=audit_details,
         )
         return {'status': updated.status, 'from': from_status, 'to': updated.status}
+    except ComplianceIncompleteError as e:
+        # Re-activating a published contract: refused like a publish (409, coded)
+        logger.info("Refused status change for contract %s: %s", contract_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
@@ -924,6 +961,10 @@ async def handle_publish_request_response(
         result["publication_scope"] = publication_scope
         return result
         
+    except ComplianceIncompleteError as e:
+        # An approval of a publish with mandatory compliance fields unset (409, coded)
+        logger.info("Refused publish approval for contract %s: %s", contract_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         logger.error("Handle publish validation error for contract_id=%s: %s", contract_id, e)
         from src.common.workflow_triggers import PublishBlockedError, PublishGateEvaluationError
@@ -1269,7 +1310,8 @@ async def set_contract_publication_scope(
                 db, contract_id, scope, current_user.username if current_user else None
             )
         except ValueError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            # A coded refusal (mandatory compliance fields unset) keeps its code
+            raise HTTPException(status_code=409, detail=str(e)) from e
 
         audit_manager.log_action(
             db=db,
@@ -1479,6 +1521,10 @@ async def handle_status_change_response(
         
         return result
         
+    except ComplianceIncompleteError as e:
+        # An approved re-activation of a published contract: refused like a publish (409, coded)
+        logger.info("Refused status change decision for contract_id=%s: %s", contract_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except LifecycleFieldError as e:
         # The requested deprecation no longer holds (e.g. its replacement is
         # gone): 400 with the code, never the 404 of a missing contract
@@ -1701,6 +1747,13 @@ async def update_contract(
 
         success = True
 
+        # Compliance template values (#2157): materialize defaults for fields without rows, as
+        # a product update does. A failure is logged and never breaks the update.
+        compliance_templates_manager.reconcile_entity(
+            db, entity_type="data_contract", entity_id=contract_id,
+            user_email=current_user.email if current_user else None,
+        )
+
         # Fire on_update workflow trigger (shared with the assistant tools)
         manager.fire_update_trigger(
             db, contract_id, updated, contract_data.model_dump(exclude_unset=True),
@@ -1709,7 +1762,10 @@ async def update_contract(
 
         # Load with relationships for full response
         updated_with_relations = data_contract_repo.get_with_all(db, id=contract_id)
-        return manager._build_contract_api_model(db, updated_with_relations)
+        return manager._build_contract_api_model(
+            db, updated_with_relations,
+            show_compliance_unmatched=await _may_read_compliance_values(request, current_user),
+        )
 
     except CodedValueError as e:
         # A status change sent with the update (src.common.lifecycle_status)
@@ -1896,6 +1952,7 @@ async def upload_contract(
                 continue
             file_inputs.append((safe_filename, contract_text, content_type or 'application/json'))
 
+        compliance_import = await _compliance_import(request, current_user)
         result = manager.create_contracts_from_files(
             db=db,
             files=file_inputs,
@@ -1905,6 +1962,7 @@ async def upload_contract(
             on_duplicate=on_duplicate,
             reveal_dup_detail=reveal_dup_detail,
             owner_restorer=_owner_restorer(request, audit_manager, auth_manager, current_user),
+            compliance_import=compliance_import,
         )
         for safe_filename in decode_failures:
             result.add(ImportItemResult(
@@ -1918,6 +1976,8 @@ async def upload_contract(
         details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
         if result.created_ids:
             details_for_audit["created_resource_ids"] = result.created_ids
+        if compliance_import.written:
+            details_for_audit["compliance_values_written"] = compliance_import.written
         return result
 
     except HTTPException as http_exc:
@@ -1998,6 +2058,7 @@ async def import_odcs_json(
             auth_manager, current_user, 'data-contracts', FeatureAccessLevel.ADMIN, request
         )
         contract_text = json.dumps(body)
+        compliance_import = await _compliance_import(request, current_user)
         result = manager.create_contracts_from_files(
             db=db,
             files=[("paste.json", contract_text, "application/json")],
@@ -2007,12 +2068,15 @@ async def import_odcs_json(
             on_duplicate=on_duplicate,
             reveal_dup_detail=reveal_dup_detail,
             owner_restorer=_owner_restorer(request, audit_manager, auth_manager, current_user),
+            compliance_import=compliance_import,
         )
 
         success = result.created > 0
         details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
         if result.created_ids:
             details_for_audit["created_resource_ids"] = result.created_ids
+        if compliance_import.written:
+            details_for_audit["compliance_values_written"] = compliance_import.written
         return result
 
     except HTTPException:
@@ -2243,7 +2307,9 @@ async def get_schema_properties(
 @router.get('/data-contracts/{contract_id}/odcs/export')
 async def export_odcs(
     contract_id: str,
+    request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
     _contract: DataContractDb = Depends(readable_contract),
@@ -2255,6 +2321,11 @@ async def export_odcs(
         if not db_obj:
             raise HTTPException(status_code=404, detail="Contract not found")
         odcs = manager.build_odcs_from_db(db_obj, db, for_export=True)
+        # The compliance template values, only for a user who may read them (#2157)
+        contract_compliance_exchange.apply_contract_export(
+            db, odcs, contract_id=contract_id,
+            readable=await _may_read_compliance_values(request, current_user),
+        )
 
         # Convert to YAML format for ODCS compliance
         yaml_content = yaml.dump(odcs, default_flow_style=False, allow_unicode=True, sort_keys=False)
@@ -2684,7 +2755,9 @@ async def reject_suggestions(
 @router.get('/data-contracts/{contract_id}/custom-properties', response_model=List[dict])
 async def get_custom_properties(
     contract_id: str,
+    request: Request,
     db: DBSessionDep,
+    current_user: CurrentUserDep,
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
     _contract: DataContractDb = Depends(readable_contract),
 ):
@@ -2698,7 +2771,11 @@ async def get_custom_properties(
 
     try:
         properties = custom_property_repo.get_by_contract(db=db, contract_id=contract_id)
-        return [CustomPropertyRead.model_validate(prop).model_dump() for prop in properties]
+        shown = await _may_read_compliance_values(request, current_user)
+        return [
+            CustomPropertyRead.model_validate(prop).model_dump() for prop in properties
+            if shown or prop.property != contract_compliance_exchange.UNMATCHED_VALUES_PROPERTY
+        ]
     except Exception as e:
         logger.error("Error fetching custom properties for contract %s", contract_id, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch custom properties")

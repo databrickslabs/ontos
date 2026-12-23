@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
-  AlertCircle, Download, Pencil, Trash2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus,
+  AlertCircle, ClipboardCheck, Download, Pencil, Trash2, ArrowLeft, FileText, KeyRound, CopyPlus,
+  Plus,
   Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2, ArrowUpCircle,
 } from 'lucide-react'
 import {
@@ -52,6 +53,7 @@ import { useJobCapabilitiesStore } from '@/stores/job-capabilities-store'
 import RequestContractActionDialog from '@/components/data-contracts/request-contract-action-dialog'
 import CreateVersionDialog from '@/components/data-products/create-version-dialog'
 import DataContractBasicFormDialog from '@/components/data-contracts/data-contract-basic-form-dialog'
+import ComplianceModal from '@/components/compliance/compliance-modal'
 import SchemaFormDialog from '@/components/data-contracts/schema-form-dialog'
 import QualityRuleFormDialog from '@/components/data-contracts/quality-rule-form-dialog'
 import TeamMemberFormDialog from '@/components/data-contracts/team-member-form-dialog'
@@ -346,6 +348,15 @@ export default function DataContractDetails() {
     !permissionsLoading && hasPermission('data-contracts', FeatureAccessLevel.READ_WRITE)
   const canRead =
     !permissionsLoading && hasPermission('data-contracts', FeatureAccessLevel.READ_ONLY)
+  // Compliance template (#2157): the form opens when a template is active for contracts. Writing
+  // needs the values feature at read/write and the contract's edit rights; the server decides.
+  const [complianceModalOpen, setComplianceModalOpen] = useState(false)
+  const [hasActiveComplianceTemplate, setHasActiveComplianceTemplate] = useState(false)
+  const [complianceMissingCount, setComplianceMissingCount] = useState(0)
+  const canWriteCompliance =
+    canWriteContracts &&
+    !permissionsLoading &&
+    hasPermission('compliance-template-values', FeatureAccessLevel.READ_WRITE)
   const canApproveContractLifecycle = userHasApprovalPrivilege(
     ApprovalEntity.CONTRACTS,
     userInfo?.groups,
@@ -608,6 +619,22 @@ export default function DataContractDetails() {
     return []
   }, [contractId])
 
+  // Whether a template is active for contracts, and how many mandatory fields are missing
+  const refreshComplianceStatus = async () => {
+    if (!contractId) return
+    try {
+      const resp = await get<{ applicable: boolean; passed: boolean; missing?: string[] }>(
+        `/api/compliance-templates/entities/data_contract/${contractId}/completeness`,
+      )
+      const c = resp.data
+      setHasActiveComplianceTemplate(!!c?.applicable)
+      setComplianceMissingCount(c?.applicable && !c.passed ? (c.missing?.length ?? 0) : 0)
+    } catch {
+      setHasActiveComplianceTemplate(false)
+      setComplianceMissingCount(0)
+    }
+  }
+
   const fetchDetails = async () => {
     if (!contractId) return
     setLoading(true)
@@ -643,6 +670,8 @@ export default function DataContractDetails() {
           setTeamMetaDesc(tm?.description || '')
         }
       } catch { /* ignore */ }
+
+      await refreshComplianceStatus()
 
       // Schema and property semantic links are now fetched on-demand
       // when the user selects a schema (see fetchSchemaSemanticLinks)
@@ -1894,6 +1923,18 @@ export default function DataContractDetails() {
           {contractActions.editMetadata && (
             <Button variant="outline" onClick={() => setIsBasicFormOpen(true)} size="sm">
               <Pencil className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.editMetadata', 'Edit Metadata')}
+            </Button>
+          )}
+          {/* Compliance: only when a template is active for contracts */}
+          {hasActiveComplianceTemplate && (
+            <Button variant="outline" onClick={() => setComplianceModalOpen(true)} size="sm">
+              <ClipboardCheck className="mr-2 h-4 w-4" />
+              {t('data-contracts:detailsView.header.compliance', 'Compliance')}
+              {complianceMissingCount > 0 && (
+                <Badge variant="destructive" className="ml-2 px-1.5 py-0 text-[10px]">
+                  {complianceMissingCount}
+                </Badge>
+              )}
             </Button>
           )}
           <Button variant="outline" onClick={exportOdcs} size="sm"><Download className="mr-2 h-4 w-4" /> {t('data-contracts:detailsView.header.exportOdcs', 'Export ODCS')}</Button>
@@ -3566,6 +3607,17 @@ export default function DataContractDetails() {
         isSubmitting={lifecycleActionSubmitting}
         onConfirm={handleDirectPublish}
       />
+
+      {contractId && hasActiveComplianceTemplate && (
+        <ComplianceModal
+          open={complianceModalOpen}
+          onOpenChange={setComplianceModalOpen}
+          entityType="data_contract"
+          entityId={contractId}
+          canWrite={canWriteCompliance}
+          onSaved={refreshComplianceStatus}
+        />
+      )}
     </div>
   )
 }

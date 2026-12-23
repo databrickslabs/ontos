@@ -63,6 +63,11 @@ import yaml
 from sqlalchemy.orm import Session
 
 from src.controller.entity_data_cleanup import remove_entity_data
+from src.controller.compliance_templates_manager import (
+    compliance_templates_manager, raise_if_incomplete,
+)
+from src.controller import contract_compliance_exchange
+from src.controller.contract_compliance_exchange import ComplianceImport
 from src.common.timestamps import utc_now
 from src.common.ontology_type_names import canonical_type_name
 from src.models.import_results import BatchImportResult, ImportItemResult, UnparseableImportFile
@@ -3788,6 +3793,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     self._create_custom_properties(
                         db, contract_id, data_dict['customProperties'],
                         previous=previous)
+                # The page may not have been shown the compliance values an import couldn't
+                # write (no values access): an edit doesn't drop the stored entry
+                contract_compliance_exchange.keep_unmatched(
+                    db, contract_id, previous, data_dict['customProperties'])
             
             # The tag changes of the before_update gates' tag steps, on top of the
             # update's tags (as the gates saw them) and in its commit; a failed
@@ -4031,6 +4040,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         import_links: Optional[ImportLinks] = None,
         lifecycle_stage_group_id: Optional[str] = None,
         owner_restorer: Optional[OwnerRestorer] = None,
+        compliance_import: Optional[ComplianceImport] = None,
     ) -> DataContractDb:
         """
         Create a contract from uploaded ODCS file. Manages transaction.
@@ -4047,6 +4057,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             import_links: Replacement links of the batch import
                 (``create_contracts_from_files``, which links a replacement
                 imported later and notes one that isn't in the target).
+            compliance_import: the importer's rights over compliance template values
+                (``ComplianceImport``): the file's ``ontosComplianceValues`` are written
+                to the contract's template values, and what can't be written is kept
+                as the ``ontosComplianceValuesUnmatched`` custom property; both only for
+                an importer who may write values. Without it the entries are dropped.
 
         Returns:
             Created DataContractDb instance
@@ -4056,6 +4071,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             Exception: If creation fails
         """
         audits_before = len(owner_restorer.restored) if owner_restorer else 0
+        # The template values the file carries are never stored as custom properties
+        compliance_values, compliance_carried = contract_compliance_exchange.take_entries(
+            parsed_odcs
+        )
         try:
             # Extract core contract fields with robust fallbacks
             name_val = (
@@ -4234,6 +4253,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     db, created.id, custom_props, apply_lifecycle=True,
                     import_links=import_links, source_id=original_id,
                 )
+            # Compliance template values of the file, in the contract's own transaction
+            contract_compliance_exchange.import_contract_values(
+                db, contract_id=created.id, values=compliance_values,
+                carried=compliance_carried, imp=compliance_import,
+            )
             
             # Create SLA properties if present
             sla_properties_data = parsed_odcs.get('slaProperties', [])
@@ -4409,6 +4433,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         on_duplicate: str = "skip",
         reveal_dup_detail: bool = False,
         owner_restorer: Optional[OwnerRestorer] = None,
+        compliance_import: Optional[ComplianceImport] = None,
     ) -> BatchImportResult:
         """Import ODCS contracts from one or more uploaded files.
 
@@ -4552,6 +4577,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         import_links=links,
                         lifecycle_stage_group_id=group_id,
                         owner_restorer=owner_restorer,
+                        compliance_import=compliance_import,
                     )
                     item = ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
@@ -5526,7 +5552,28 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         current_status, new_status = lifecycle_service.check_transition(
             db, 'data_contract', contract, new_status
         )
+        # A contract deprecated while published keeps its scope, so making it active again
+        # re-publishes it: the publish paths' compliance check applies (as for a product, #731)
+        if ((contract.publication_scope or 'none').lower() != 'none'
+                and lifecycle_service.category_of(db, 'data_contract', contract) != 'active'
+                and lifecycle_service.group_for(db, 'data_contract', contract)
+                .category(new_status) == 'active'):
+            DataContractsManager._raise_if_compliance_incomplete(
+                db, str(contract.id), action="reactivate"
+            )
         return contract, current_status, new_status
+
+    @staticmethod
+    def _raise_if_compliance_incomplete(db, contract_id: str, action: str = "publish") -> None:
+        """The compliance gate of every publish path of a contract (no-op without an active
+        data_contract template): ``ComplianceIncompleteError`` (coded, answered 409) when
+        mandatory fields are unset."""
+        raise_if_incomplete(
+            compliance_templates_manager.check_completeness(
+                db, entity_type="data_contract", entity_id=contract_id
+            ),
+            action=action, entity_type="data_contract",
+        )
 
     @staticmethod
     def _run_transition_gates(
@@ -7123,6 +7170,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     "Contract must be active or approved to publish. "
                     f"Current status: {contract_db.status}"
                 )
+            # Mandatory compliance template fields (#2157), before the gates
+            self._raise_if_compliance_incomplete(db, str(contract_id))
             if not was_published:
                 # The before_publish gates (#996), before anything is written
                 from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
@@ -7640,6 +7689,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if decision == 'approve':
             if not lifecycle_service.contract_publishable(db, contract):
                 raise ValueError("Contract must be approved or active to publish")
+            # Mandatory compliance template fields (#2157), before the gates
+            self._raise_if_compliance_incomplete(db, str(contract_id))
             was_effectively_published = (contract.publication_scope or "none").lower() != "none"
             if not was_effectively_published:
                 # The before_publish gates (#996), before anything is written
@@ -8856,8 +8907,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             ))
         return results
     
-    def _build_contract_api_model(self, db, db_contract) -> 'DataContractRead':
+    def _build_contract_api_model(
+        self, db, db_contract, *, show_compliance_unmatched: bool = False,
+    ) -> 'DataContractRead':
         """Build DataContractRead API model from normalized database models.
+
+        ``show_compliance_unmatched``: include the custom property of the compliance values
+        an import couldn't write; only for a caller who may read compliance values.
         
         Args:
             db: Database session
@@ -9014,6 +9070,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         custom_properties = {}
         if getattr(db_contract, 'custom_properties', None):
             for cp in db_contract.custom_properties:
+                if (cp.property == contract_compliance_exchange.UNMATCHED_VALUES_PROPERTY
+                        and not show_compliance_unmatched):
+                    continue
                 # Text without its JSON quoting; other values as JSON text
                 custom_properties[cp.property] = page_text(cp.value)
         

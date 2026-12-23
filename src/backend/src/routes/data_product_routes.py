@@ -1314,6 +1314,13 @@ async def export_odps(
     success = False
     details = {"product_id": product_id, "action": "export_odps"}
     try:
+        # The product page's read gate: a product the caller can't read answers
+        # the same 404 as a missing one (its body and compliance values included)
+        product = manager.get_product(product_id)
+        if product is None or not _caller_can_read_product(
+            request, db, current_user, manager, product
+        ):
+            raise HTTPException(status_code=404, detail="Data product not found")
         # The product's compliance template values only for a user who may read them
         compliance_read = await compliance_template_exchange.read_access(
             request, user, auth_manager
@@ -1332,6 +1339,8 @@ async def export_odps(
                 "Content-Type": "application/x-yaml; charset=utf-8",
             },
         )
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:

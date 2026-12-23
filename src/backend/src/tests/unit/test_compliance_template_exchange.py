@@ -467,12 +467,15 @@ class TestRoutes:
             seen["access"] = compliance_read
             return {"name": "Orders"}
 
-        manager = SimpleNamespace(build_odps_export=_build)
+        manager = SimpleNamespace(
+            build_odps_export=_build, get_product=lambda product_id: SimpleNamespace(id=product_id),
+        )
 
         async def _read(request, user, auth_manager):
             return access
 
-        with patch.object(cte, "read_access", side_effect=_read):
+        with patch.object(cte, "read_access", side_effect=_read), \
+                patch.object(routes, "_caller_can_read_product", return_value=True):
             resp = asyncio.run(routes.export_odps(
                 "p-1", request=SimpleNamespace(client=None), db=None,
                 audit_manager=SimpleNamespace(log_action_background=lambda **kw: None),
@@ -481,6 +484,27 @@ class TestRoutes:
             ))
         assert seen["access"] is access
         assert yaml.safe_load(resp.body) == {"name": "Orders"}
+
+    @pytest.mark.parametrize("product", [None, SimpleNamespace(id="p-1")])
+    def test_export_of_a_product_the_caller_cannot_read_answers_404(self, product):
+        """The product page's read gate: an unreadable product is a missing one."""
+        from fastapi import BackgroundTasks
+
+        from src.routes import data_product_routes as routes
+
+        def _build(*args, **kwargs):
+            raise AssertionError("an unreadable product is never exported")
+
+        manager = SimpleNamespace(build_odps_export=_build, get_product=lambda product_id: product)
+        with patch.object(routes, "_caller_can_read_product", return_value=False):
+            with pytest.raises(HTTPException) as caught:
+                asyncio.run(routes.export_odps(
+                    "p-1", request=SimpleNamespace(client=None), db=None,
+                    audit_manager=SimpleNamespace(log_action_background=lambda **kw: None),
+                    current_user=_USER, background_tasks=BackgroundTasks(), manager=manager,
+                    _=True, user=_USER, auth_manager=None,
+                ))
+        assert (caught.value.status_code, caught.value.detail) == (404, "Data product not found")
 
     def test_upload_audits_the_values_written(self):
         from src.models.import_results import BatchImportResult

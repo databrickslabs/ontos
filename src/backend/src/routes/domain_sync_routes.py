@@ -17,14 +17,19 @@ from src.common.dependencies import (
 )
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
-from src.common.uc_domains_client import DomainPermissionError, UcDomainsClient
+from src.common.uc_domains_client import (
+    DomainPermissionError,
+    UcDomainError,
+    UcDomainsClient,
+)
 from src.common.workspace_client import get_workspace_client
-from src.controller.domain_sync_manager import DomainSyncManager
+from src.controller.domain_sync_manager import DomainSyncError, DomainSyncManager
 from src.models.domain_sync import (
     DomainSyncPreview,
     DomainSyncResult,
     ExportRequest,
     ImportRequest,
+    sync_message,
 )
 
 logger = get_logger(__name__)
@@ -50,13 +55,22 @@ def _get_manager() -> DomainSyncManager:
     return DomainSyncManager(uc_client=UcDomainsClient(ws))
 
 
+def _detail(code: str, **params) -> dict:
+    """``detail`` of an error response: the code and params the UI translates, plus the
+    English text as a fallback."""
+    _code, message, out = sync_message(code, **params)
+    return {"code": code, "message": message, "params": out}
+
+
 def _handle(exc: Exception):
     if isinstance(exc, DomainPermissionError):
-        raise HTTPException(status_code=403, detail=str(exc))
-    if isinstance(exc, ValueError):
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=403, detail=_detail("domain_permission_denied"))
+    if isinstance(exc, DomainSyncError):
+        raise HTTPException(status_code=exc.status_code, detail=_detail(exc.code, **exc.params))
+    if isinstance(exc, UcDomainError):
+        raise HTTPException(status_code=502, detail=_detail(exc.code, **exc.params))
     logger.error("Domain sync failed: %s", exc, exc_info=True)
-    raise HTTPException(status_code=500, detail=str(exc))
+    raise HTTPException(status_code=500, detail=_detail("domain_sync_failed"))
 
 
 # ------------------------------------------------------------------

@@ -153,7 +153,7 @@
   },
   "sync": {
     "title": "Domänen synchronisieren",
-    "description": "Importieren Sie Unity-Catalog-Domänen in Ontos oder exportieren Sie Ihre Domänen nach Unity Catalog. UC unterstützt zwei Ebenen (Domänen und Subdomänen); tiefere Domänen werden übersprungen.",
+    "description": "Importiere Unity-Catalog-Domänen in Ontos oder exportiere deine Domänen nach Unity Catalog. UC unterstützt bis zu fünf Ebenen (eine Domäne und vier Ebenen von Subdomänen); tiefere Domänen werden übersprungen. Der Export erstellt für jede Domäne eine Tag-Richtlinie, und jede zählt zum Limit für Tag-Richtlinien deines Kontos.",
     "direction": {
       "title": "Richtung",
       "description": "In welche Richtung synchronisiert wird",
@@ -166,7 +166,7 @@
       "importTitle": "Einordnen unter",
       "exportTitle": "Anker",
       "importHint": "Ontos-Domäne, unter der die importierten UC-Wurzeln eingeordnet werden.",
-      "exportHint": "Ihre Kinder werden zu UC-Wurzeln, ihre Enkel zu Subdomänen.",
+      "exportHint": "Seine Kinder werden zu UC-Wurzeln; deren Kinder werden zu Subdomänen, bis zu fünf Ebenen.",
       "importTopLevel": "Oberste Ebene (ohne übergeordnete Domäne)",
       "exportTopLevel": "Domänen der obersten Ebene"
     },
@@ -215,6 +215,26 @@
       "skipped_other": "{{count}} übersprungen",
       "errors_one": "{{count}} Fehler",
       "errors_other": "{{count}} Fehler"
+    },
+    "reasons": {
+      "too_deep": "Unity Catalog unterstützt bis zu {{max}} Ebenen; diese Domäne liegt auf Ebene {{level}}.",
+      "too_deep_summary": "{{total}} Domäne(n) unterhalb von {{max}} Ebenen wurden übersprungen.",
+      "general_domain": "Die allgemeine Standard-Domäne wird von Unity Catalog verwaltet und bleibt unverändert.",
+      "general_domain_parent": "Die allgemeine Domäne kann keine Subdomänen haben.",
+      "name_has_separator": "Ein Domänenname darf kein \"/\" enthalten: Es trennt die Ebenen des Unity-Catalog-Tags.",
+      "parent_skipped": "Die übergeordnete Domäne wurde übersprungen, daher auch diese.",
+      "parent_unavailable": "Die übergeordnete Domäne ist in Unity Catalog nicht verfügbar; die Subdomäne kann nicht erstellt werden.",
+      "parent_unreachable": "Die übergeordnete Domäne steht nicht in der Domänenliste von Unity Catalog.",
+      "name_in_use": "Eine Ontos-Domäne namens \"{{name}}\" existiert bereits und ist mit einer anderen Unity-Catalog-Domäne verknüpft.",
+      "rename_not_propagated": "Umbenennungen werden nicht übertragen: Die Unity-Catalog-Domäne behält den Namen \"{{uc_name}}\", weil sich ihr Tag-Schlüssel nicht ändern lässt.",
+      "tag_policy_limit_reached": "Das Konto hat sein Limit für Tag-Richtlinien erreicht; die Tag-Richtlinie \"{{tag_key}}\" wurde nicht erstellt.",
+      "tag_policy_missing": "Die Tag-Richtlinie \"{{tag_key}}\" existiert in Unity Catalog nicht.",
+      "tag_pattern_rejected": "Unity Catalog hat den Tag-Schlüssel \"{{tag_key}}\" abgelehnt: Der Tag-Schlüssel einer Subdomäne muss \"<Tag des Elternteils>/<Name>\" lauten.",
+      "tag_key_immutable": "Der Tag-Schlüssel einer Unity-Catalog-Domäne kann nicht geändert werden.",
+      "uc_domain_failed": "Unity Catalog hat die Domäne abgelehnt; Details stehen im Serverprotokoll.",
+      "anchor_not_found": "Die Ankerdomäne wurde nicht gefunden.",
+      "domain_permission_denied": "Der Zugriff auf Unity-Catalog-Domänen wurde verweigert. Der Aufrufer braucht die Berechtigung MANAGE DISCOVER (UC-Domänen gelten für das Konto).",
+      "domain_sync_failed": "Die Domänensynchronisierung ist fehlgeschlagen; Details stehen im Serverprotokoll."
     }
   }
 }

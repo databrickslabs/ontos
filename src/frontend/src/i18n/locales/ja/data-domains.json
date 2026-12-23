@@ -153,7 +153,7 @@
   },
   "sync": {
     "title": "ドメインを同期",
-    "description": "Unity Catalog のドメインを Ontos にインポートするか、ドメインを Unity Catalog にエクスポートします。UC がサポートするのは 2 階層(ドメインとサブドメイン)までで、それより深いドメインはスキップされます。",
+    "description": "Unity Catalog のドメインを Ontos にインポートするか、Ontos のドメインを Unity Catalog にエクスポートします。UC は最大 5 階層(ドメイン 1 階層とサブドメイン 4 階層)に対応しており、それより深いドメインはスキップされます。エクスポートではドメインごとにタグポリシーが作成され、それぞれがアカウントのタグポリシー上限に数えられます。",
     "direction": {
       "title": "方向",
       "description": "同期の方向",
@@ -166,7 +166,7 @@
       "importTitle": "配置先",
       "exportTitle": "アンカー",
       "importHint": "インポートした UC のルートを配置する Ontos ドメイン。",
-      "exportHint": "その子は UC のルートに、孫はサブドメインになります。",
+      "exportHint": "その子は UC のルートになり、さらにその子はサブドメインになります(最大 5 階層)。",
       "importTopLevel": "最上位(親なし)",
       "exportTopLevel": "最上位のドメイン"
     },
@@ -215,6 +215,26 @@
       "skipped_other": "スキップ: {{count}} 件",
       "errors_one": "エラー: {{count}} 件",
       "errors_other": "エラー: {{count}} 件"
+    },
+    "reasons": {
+      "too_deep": "Unity Catalog は最大 {{max}} 階層に対応しています。このドメインは階層 {{level}} です。",
+      "too_deep_summary": "{{max}} 階層より深い {{total}} 件のドメインをスキップしました。",
+      "general_domain": "既定の一般ドメインは Unity Catalog が管理しているため、変更されません。",
+      "general_domain_parent": "一般ドメインにはサブドメインを作成できません。",
+      "name_has_separator": "ドメイン名に「/」は使えません。Unity Catalog のタグの階層の区切りになるためです。",
+      "parent_skipped": "親ドメインがスキップされたため、このドメインもスキップされました。",
+      "parent_unavailable": "親ドメインが Unity Catalog にないため、サブドメインを作成できません。",
+      "parent_unreachable": "このドメインの親が Unity Catalog のドメイン一覧にありません。",
+      "name_in_use": "「{{name}}」という名前の Ontos ドメインが既に存在し、別の Unity Catalog ドメインにリンクされています。",
+      "rename_not_propagated": "名前の変更は反映されません。タグキーは変更できないため、Unity Catalog のドメインは名前「{{uc_name}}」のままです。",
+      "tag_policy_limit_reached": "アカウントのタグポリシー上限に達したため、タグポリシー「{{tag_key}}」は作成されませんでした。",
+      "tag_policy_missing": "タグポリシー「{{tag_key}}」は Unity Catalog に存在しません。",
+      "tag_pattern_rejected": "Unity Catalog がタグキー「{{tag_key}}」を拒否しました。サブドメインのタグキーは「<親のタグ>/<名前>」にする必要があります。",
+      "tag_key_immutable": "Unity Catalog ドメインのタグキーは変更できません。",
+      "uc_domain_failed": "Unity Catalog がドメインを拒否しました。詳細はサーバーログを確認してください。",
+      "anchor_not_found": "アンカーのドメインが見つかりません。",
+      "domain_permission_denied": "Unity Catalog のドメインへのアクセスが拒否されました。実行者には MANAGE DISCOVER 権限が必要です(UC のドメインはアカウント単位です)。",
+      "domain_sync_failed": "ドメインの同期に失敗しました。詳細はサーバーログを確認してください。"
     }
   }
 }

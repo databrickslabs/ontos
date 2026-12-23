@@ -66,6 +66,29 @@ export function syncSummaryText(
     : t('data-domains:sync.summary', counts);
 }
 
+type ApiError = {
+  error?: string | null;
+  errorCode?: string | null;
+  errorParams?: Record<string, unknown> | null;
+};
+
+/**
+ * A sync reason, warning or API error in the user's language: the backend sends a
+ * code plus params, its English text is only the fallback. Pure.
+ */
+export function syncMessageText(
+  t: TFunction,
+  code: string | null | undefined,
+  params: Record<string, unknown> | null | undefined,
+  fallback: string | null | undefined,
+): string {
+  if (!code) return fallback ?? '';
+  return t(`data-domains:sync.reasons.${code}`, {
+    ...(params ?? {}),
+    defaultValue: fallback ?? code,
+  });
+}
+
 function NodeRow({ node }: { node: DomainSyncNode }) {
   const { t } = useTranslation('data-domains');
   const meta = actionMeta[node.action];
@@ -75,8 +98,13 @@ function NodeRow({ node }: { node: DomainSyncNode }) {
       <div style={{ paddingLeft: indent }} className="flex-1 flex items-center gap-2 min-w-0">
         <span className="truncate font-medium">{node.name}</span>
         <span className="text-xs text-muted-foreground shrink-0">{t('sync.level', { level: node.level })}</span>
+        {node.tag_key && node.tag_key !== node.name && (
+          <span className="text-xs text-muted-foreground font-mono shrink-0">{node.tag_key}</span>
+        )}
         {node.reason && (
-          <span className="text-xs text-muted-foreground truncate">— {node.reason}</span>
+          <span className="text-xs text-muted-foreground truncate">
+            — {syncMessageText(t, node.reason_code, node.reason_params, node.reason)}
+          </span>
         )}
       </div>
       <Badge variant="outline" className={`gap-1 border-0 ${meta.className}`}>
@@ -89,6 +117,8 @@ function NodeRow({ node }: { node: DomainSyncNode }) {
 
 export default function SyncDomainsView() {
   const { t } = useTranslation(['data-domains', 'common']);
+  const apiErrorText = (resp: ApiError) =>
+    syncMessageText(t, resp.errorCode, resp.errorParams, resp.error);
   const { get: apiGet, post: apiPost } = useApi();
   const { toast } = useToast();
   const setStaticSegments = useBreadcrumbStore((s) => s.setStaticSegments);
@@ -144,7 +174,11 @@ export default function SyncDomainsView() {
       const body = isImport ? { target_root_id: selectedId } : { anchor_domain_id: selectedId };
       const resp = await apiPost<DomainSyncPreview>(url, body);
       if (resp.error) {
-        toast({ title: t('data-domains:sync.toasts.previewFailed'), description: resp.error, variant: 'destructive' });
+        toast({
+          title: t('data-domains:sync.toasts.previewFailed'),
+          description: apiErrorText(resp),
+          variant: 'destructive',
+        });
       } else if (resp.data) {
         setPreview(resp.data);
       }
@@ -162,7 +196,11 @@ export default function SyncDomainsView() {
       const body = isImport ? { target_root_id: selectedId } : { anchor_domain_id: selectedId };
       const resp = await apiPost<DomainSyncResult>(url, body);
       if (resp.error) {
-        toast({ title: t('data-domains:sync.toasts.syncFailed'), description: resp.error, variant: 'destructive' });
+        toast({
+          title: t('data-domains:sync.toasts.syncFailed'),
+          description: apiErrorText(resp),
+          variant: 'destructive',
+        });
       } else if (resp.data) {
         setResult(resp.data);
         setPreview(null);
@@ -326,7 +364,9 @@ export default function SyncDomainsView() {
                     <AlertTitle className="text-sm">{t('data-domains:sync.warnings')}</AlertTitle>
                     <AlertDescription className="text-xs">
                       <ul className="list-disc pl-4">
-                        {preview.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                        {preview.warnings.map((w, i) => (
+                          <li key={i}>{syncMessageText(t, w.code, w.params, w.message)}</li>
+                        ))}
                       </ul>
                     </AlertDescription>
                   </Alert>
@@ -361,13 +401,17 @@ export default function SyncDomainsView() {
                     </Badge>
                   )}
                 </div>
-                {result.error_messages.length > 0 && (
+                {result.errors > 0 && (
                   <Alert variant="destructive">
                     <AlertTriangle className="h-4 w-4" />
                     <AlertTitle className="text-sm">{t('data-domains:sync.errorsTitle')}</AlertTitle>
                     <AlertDescription className="text-xs">
                       <ul className="list-disc pl-4">
-                        {result.error_messages.map((m, i) => <li key={i}>{m}</li>)}
+                        {result.nodes.filter((n) => n.action === 'error').map((n, i) => (
+                          <li key={i}>
+                            {n.name}: {syncMessageText(t, n.reason_code, n.reason_params, n.reason)}
+                          </li>
+                        ))}
                       </ul>
                     </AlertDescription>
                   </Alert>

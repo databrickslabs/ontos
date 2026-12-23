@@ -7,6 +7,8 @@
   who may edit them in the UI (#731): admin, or owner of the product. The values
   of another team's product are kept apart (``ontosComplianceValuesUnmatched``),
   and the import item says so with a coded note.
+- The Git file of a product (its system export) carries both entries, so
+  importing it back keeps the values and the values kept apart.
 """
 import json
 import uuid
@@ -22,6 +24,7 @@ from src.controller.compliance_templates_manager import compliance_templates_man
 from src.db_models.compliance_templates import ComplianceTemplateValueDb
 from src.db_models.data_products import DataProductDb
 from src.db_models.teams import TeamDb, TeamMemberDb
+from src.file_models.data_products import DataProductFileModel
 from src.models.compliance_templates import (
     ComplianceFieldCreate,
     ComplianceTemplateCreate,
@@ -159,10 +162,11 @@ def admin_team(savepoint):
     return team
 
 
-def _upload(client, document):
+def _upload(client, document, **form):
     response = client.post(
         "/api/data-products/upload",
         files={"files": ("p.yaml", yaml.safe_dump(document).encode(), "application/x-yaml")},
+        data=form,
     )
     assert response.status_code == 200, response.text
     assert response.json()["created"] == 1, response.text
@@ -226,3 +230,20 @@ def test_an_admin_import_of_an_admin_team_product_writes_the_values(
         {"property": "ontosOwnerTeam", "value": "Admin Team"},
     ))
     assert _values(savepoint, result["created_ids"][0]) == ["gold"]
+
+
+def test_the_git_file_imports_back_with_the_values_and_the_rest(as_persona, savepoint, template):
+    client = as_persona("admin")
+    document = _document()
+    document["customProperties"][0]["value"]["unknown"] = 1
+    source_id = _upload(client, document)["created_ids"][0]
+    assert _unmatched(savepoint, source_id) == {"unknown": 1}
+
+    product = savepoint.get(DataProductDb, source_id)
+    file_document = DataProductFileModel.wrap_as_resource(
+        product, DataProductFileModel.to_yaml_dict(product))
+    copy_id = _upload(client, file_document, on_duplicate="new")["created_ids"][0]
+
+    assert copy_id != source_id
+    assert _values(savepoint, copy_id) == ["gold"]
+    assert _unmatched(savepoint, copy_id) == {"unknown": 1}

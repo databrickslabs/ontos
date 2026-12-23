@@ -3773,11 +3773,15 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     def save_to_yaml(self, yaml_path: str) -> bool:
         """Save current ODPS v1.0.0 data products to a YAML file.
 
-        System-level export — bypasses per-user ownership scope.
+        System-level export — bypasses per-user ownership scope, and keeps the
+        compliance values an import kept apart (``ontosComplianceValuesUnmatched``).
         """
         try:
             all_products_api = self.list_products(is_admin=True)
-            products_list = [p.model_dump(by_alias=True) for p in all_products_api]
+            products_list = [
+                p.model_dump(by_alias=True, context={SHOW_COMPLIANCE_UNMATCHED: True})
+                for p in all_products_api
+            ]
 
             with open(yaml_path, 'w') as file:
                 yaml.dump(products_list, file, default_flow_style=False, sort_keys=False)

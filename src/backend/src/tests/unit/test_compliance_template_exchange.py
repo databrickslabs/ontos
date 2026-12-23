@@ -449,6 +449,43 @@ class TestOdps:
         assert _entry(exported["customProperties"]) is None
 
 
+class TestFileSync:
+    """Git (Indirect) delivery and ``save_to_yaml`` are the system's exports: their files
+    carry the values and the values kept apart, so a round trip or a restore keeps both."""
+
+    def test_the_git_file_and_its_reimport_keep_the_values_and_the_rest(self, db_session):
+        from src.file_models.data_products import DataProductFileModel
+
+        template = _template(db_session, "data_product")
+        _, product_id = _upload(
+            db_session, _product_doc({"limitacoes": "x", "unknown": 1}), _importer(),
+        )
+        db_session.expire_all()
+        document = DataProductFileModel.to_yaml_dict(db_session.get(DataProductDb, product_id))
+        assert _entry(document["customProperties"]) == {"limitacoes": "x"}
+        assert _entry(document["customProperties"], UNMATCHED) == {"unknown": 1}
+
+        manager = DataProductsManager(db=db_session)
+        result = manager.create_products_from_files(
+            [("orders.yaml", yaml.safe_dump(document).encode())], user=IMPORTER,
+            compliance_import=_importer(), on_duplicate="new",
+        )
+        assert result.created == 1, result
+        copy_id = result.created_ids[0]
+        assert copy_id != product_id
+        assert _stored(db_session, template, "data_product", copy_id) == {"limitacoes": "x"}
+        assert json.loads(_product_props(db_session, copy_id)[UNMATCHED]) == {"unknown": 1}
+
+    def test_save_to_yaml_keeps_the_rest(self, db_session, tmp_path):
+        _template(db_session, "data_product")
+        manager, product_id = _upload(db_session, _product_doc({"unknown": 1}), _importer())
+        path = tmp_path / "products.yaml"
+        assert manager.save_to_yaml(str(path)) is True
+        [saved] = [p for p in yaml.safe_load(path.read_text()) if p["id"] == product_id]
+        props = saved.get("customProperties") or saved.get("custom_properties")
+        assert _entry(props, UNMATCHED) == {"unknown": 1}
+
+
 class TestDocumentHelpers:
 
     def test_apply_to_document(self):

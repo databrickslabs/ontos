@@ -403,3 +403,21 @@ class TestDirection:
         assert set(ctx) == {(URIRef(A), URIRef(LINK_TYPE_IRIS["skos:closeMatch"]), URIRef(B))}
         m.remove_accepted(B, A)
         assert len(ctx) == 0
+
+
+def test_alignments_do_not_touch_the_caches(db_session, smm):
+    concepts = smm._cached_concepts
+    smm._cache["x"] = "kept"
+    smm.learn_concept_alignment(A, LINK_TYPE_IRIS["skos:closeMatch"], B)
+    smm.forget_concept_alignment(A, LINK_TYPE_IRIS["skos:closeMatch"], B)
+    assert smm._cached_concepts is concepts and smm._cache["x"] == "kept"
+
+
+def test_concept_details_ignore_the_alignment_graph(db_session, tmp_path):
+    with patch.object(SemanticModelsManager, "rebuild_graph_from_enabled", lambda self: None):
+        m = SemanticModelsManager(db_session, data_dir=tmp_path)
+    # the alignment graph exists before the concept's own graph
+    m.learn_concept_alignment(A, LINK_TYPE_IRIS["skos:closeMatch"], B)
+    m._graph.get_context(URIRef(MINE)).parse(data=TTL_MINE, format="turtle")
+    detail = m.get_concept_details(A)
+    assert detail.label == "Customer" and detail.source_context == "mine"

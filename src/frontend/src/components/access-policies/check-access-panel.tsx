@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldCheck, ShieldAlert, ShieldQuestion, ShieldX } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { ActionSpinner } from '@/components/ui/action-spinner';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';

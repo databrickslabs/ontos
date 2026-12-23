@@ -1,0 +1,1334 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Access Policies in Ontos · W3C ODRL</title>
+  <script src="assets/d3.v7.min.js"></script>
+  <style>
+    /* THEME:START — swap this block to rebrand. JS reads these variables at boot (references/theming.md). */
+    :root {
+      --font-display: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --canvas: #F5F4F0;
+      --canvas-2: #EAE8E2;
+      --panel: #FFFFFF;
+      --line: #DEDBD3;
+      --ink: #1C2330;
+      --body-ink: #353B47;
+      --muted: #5B6270;
+      --dim: #858B96;
+      --accent: #2F6FDF;
+      --accent-soft: rgba(47, 111, 223, .14);
+      --ok: #138A5E;
+      --warn: #B7791F;
+      --bad: #C2413A;
+      --focus: rgba(47, 111, 223, .75);
+      --hover: #9AA1AD;
+      --stage: #161C27;
+      --stage-ink: #E9EDF3;
+      --stage-muted: #9AA5B6;
+      --stage-faint: rgba(233, 237, 243, .16);
+      --stage-grid: rgba(233, 237, 243, .08);
+      --viz-1: #7CC0F5;
+      --viz-2: #F2C14E;
+      --viz-3: #8FDDB0;
+      --viz-4: #C3A6F2;
+      --viz-5: #F59E8B;
+      --viz-hot: #FF8A5C;
+      --viz-ok: #6FD3A0;
+      --viz-bad: #FF7A6B;
+      --illus: #E3A93B;
+      --shadow: 0 2px 6px rgba(28, 35, 48, .07), 0 8px 20px rgba(28, 35, 48, .07);
+      --radius: 14px;
+    }
+    /* THEME:END */
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--canvas); color: var(--body-ink); }
+    body { font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+    .deck { position: relative; width: 100%; height: 100%; }
+    .slide {
+      position: absolute; inset: 0;
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+      padding: clamp(24px, 3.2vw, 56px) clamp(36px, 4.8vw, 88px) 22px;
+      opacity: 0; visibility: hidden; transform: translateX(28px);
+      transition: opacity .32s ease, transform .42s cubic-bezier(.2, .75, .2, 1), visibility .32s;
+    }
+    .slide.active { opacity: 1; visibility: visible; transform: none; z-index: 2; }
+    .slide.past { transform: translateX(-28px); }
+    .eyebrow {
+      display: flex; align-items: center; gap: 14px; height: 34px;
+      color: var(--accent); text-transform: uppercase; letter-spacing: .16em; font: 700 13px/1 var(--font-display);
+    }
+    .eyebrow .num {
+      width: 34px; height: 34px; display: grid; place-items: center; flex: none;
+      border: 1px solid var(--accent-soft); border-radius: 50%; letter-spacing: 0; color: var(--ink);
+    }
+    .content { align-self: center; width: 100%; max-width: 1760px; min-height: 0; }
+    .content.fill { align-self: stretch; height: 100%; padding-top: 12px; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+    h1, h2, h3, p { margin-top: 0; }
+    h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.02em; color: var(--ink); }
+    h1 { font-size: clamp(38px, 4.4vw, 62px); line-height: 1.05; max-width: 980px; margin-bottom: 16px; font-weight: 700; }
+    h2 { font-size: clamp(24px, 2.2vw, 38px); line-height: 1.1; margin-bottom: 8px; max-width: 1320px; font-weight: 700; }
+    .lead { font-size: clamp(14px, 1.1vw, 17px); line-height: 1.4; color: var(--muted); max-width: 1180px; margin-bottom: 10px; }
+    .accent { color: var(--accent); }
+    .mono { font-family: var(--font-mono); }
+    .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 8px; color: var(--dim); font-size: 13px; letter-spacing: .04em; }
+    .footer .brand { color: var(--ink); font-weight: 700; }
+    .counter { font-variant-numeric: tabular-nums; }
+    .progress { position: fixed; left: 0; bottom: 0; height: 3px; background: var(--accent); z-index: 20; transition: width .3s ease; }
+    .nav-hint { position: fixed; right: calc(clamp(36px, 4.8vw, 88px) + 78px); bottom: 15px; z-index: 21; color: var(--dim); font-size: 11px; letter-spacing: .08em; display: flex; gap: 14px; align-items: center; }
+    .home-link { text-decoration: none; display: inline-flex; align-items: center; }
+    .home-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) { .home-link:hover { border-color: var(--hover); } }
+    .notes-link { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 700 11px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+
+    /* ── Cover ── */
+    .title-slide .content { align-self: center; }
+    .cover-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(28px, 4vw, 72px); align-items: center; }
+    .overline { color: var(--accent); font: 700 13px/1 var(--font-display); letter-spacing: .16em; text-transform: uppercase; margin-bottom: 18px; }
+    .accent-bar { width: 64px; height: 6px; background: var(--accent); border-radius: 3px; margin: 16px 0 26px; }
+    .subtitle { max-width: 720px; color: var(--muted); font-size: clamp(16px, 1.5vw, 20px); line-height: 1.45; }
+    .meta { margin-top: 30px; display: flex; gap: 28px; color: var(--dim); letter-spacing: .04em; font-size: 13px; }
+    .cover-art { position: relative; background: var(--stage); border-radius: 18px; aspect-ratio: 1.6; box-shadow: var(--shadow); overflow: hidden; }
+    .cover-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    /* ── Shared figure chrome ── */
+    .fig { display: grid; min-height: 0; min-width: 0; gap: 10px; }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; height: 38px; min-width: 0; }
+    .ctrl-label { color: var(--dim); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; margin-right: 6px; }
+    .state-btn {
+      appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; white-space: nowrap;
+      height: 34px; padding: 0 13px 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font: 500 14px/1 var(--font-body);
+      transition: background .2s ease, color .2s ease, border-color .2s ease;
+    }
+    .state-btn i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--canvas-2); color: var(--ink); font: 700 11px/1 var(--font-display); }
+    .state-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .state-btn.active i { background: var(--accent); color: #fff; }
+    .illus-tag { margin-left: auto; color: var(--dim); font: 500 12px/1 var(--font-mono); white-space: nowrap; }
+    .illus-tag::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--illus); margin-right: 7px; }
+    .stage { position: relative; background: var(--stage); border-radius: var(--radius); overflow: hidden; min-height: 0; min-width: 0; box-shadow: var(--shadow); }
+    .stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .stage svg text, .cover-art svg text { font-family: var(--font-body); }
+    .stage svg .mono, .cover-art svg .mono { font-family: var(--font-mono); }
+    .caption-band {
+      background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); padding: 8px 18px; min-width: 0;
+      display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: center; overflow: hidden;
+    }
+    .cb-what { color: var(--ink); font-size: 13.5px; line-height: 1.34; height: calc(2 * 1.34em); overflow: hidden; display: flex; align-items: center; }
+    .cb-num { color: var(--muted); font: 400 12px/1.38 var(--font-mono); border-left: 2px solid var(--accent); padding-left: 12px; height: calc(2 * 1.38em); overflow: hidden; display: flex; align-items: center; }
+    .cb-what > span, .cb-num > span { display: block; }
+    .cb-num b { color: var(--accent); font-weight: 600; }
+    .side-panel { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
+    .sp-kicker { color: var(--accent); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .side-panel h3 { margin: 0; font: 700 16px/1.25 var(--font-display); color: var(--ink); letter-spacing: -.01em; height: 2.5em; flex: none; overflow: hidden; }
+    .side-panel p { margin: 0; color: var(--body-ink); font-size: 13px; line-height: 1.4; }
+    .sp-label { color: var(--dim); font: 700 9.5px/1.2 var(--font-display); letter-spacing: .13em; text-transform: uppercase; margin-top: 2px; }
+    .sp-foot { margin-top: auto; color: var(--dim); font-size: 12px; line-height: 1.4; border-top: 1px solid var(--line); padding-top: 8px; }
+    .kv { width: 100%; border-collapse: collapse; font: 400 12.5px/1.25 var(--font-mono); table-layout: fixed; }
+    .kv td { padding: 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow: hidden; white-space: nowrap; text-overflow: clip; }
+    .kv td:first-child { color: var(--dim); padding-right: 10px; width: 44%; }
+    .kv td:last-child { color: var(--ink); text-align: right; }
+    .kv tr.hot td:last-child { color: var(--accent); font-weight: 600; }
+    .prov { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 8px; border-radius: 999px; font: 600 10.5px/1 var(--font-mono); letter-spacing: .02em; white-space: nowrap; }
+    .prov.stated { background: var(--ink); color: #fff; border: 1px solid var(--ink); }
+    .prov.suggested { background: transparent; color: var(--muted); border: 1px dashed var(--muted); }
+    .prov.computed { background: var(--accent-soft); color: var(--accent); border: 1px solid transparent; }
+
+    /* Mouse clicks never leave a ring; only keyboard focus draws one. Hover is neutral so a stale :hover never reads as a selection. */
+    .deck button:focus, .rail button:focus { outline: none; }
+    .deck button:focus-visible, .rail button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) {
+      .state-btn:not(.active):hover, .mx-cell:not(.active):hover, .notes-link:hover { border-color: var(--hover); }
+    }
+
+    /* ── 01 facsimile: the JSON-LD of one policy beside a fixed-slot panel ── */
+    .fac-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .fac-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 23vw, 360px); gap: 14px; min-height: 0; min-width: 0; }
+    .fac-side p { height: calc(5 * 1.4em); flex: none; overflow: hidden; }
+    .fac-side ol { margin: 0; padding: 0; list-style: none; display: grid; grid-auto-rows: 2.6em; gap: 5px; font-size: 12.5px; height: calc(3 * 2.6em + 2 * 5px); flex: none; overflow: hidden; }
+    /* Each reference gets two lines; the badge is centred on them and never clipped. */
+    .fac-side li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: center; line-height: 1.3; color: var(--body-ink); min-height: 0; }
+    .fac-side li > span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .fac-side li .badge { flex: none; align-self: center; }
+    .fac-side li[hidden] { display: grid; visibility: hidden; }
+    .badge { width: 22px; height: 22px; border-radius: 50%; background: var(--viz-hot); color: var(--stage); font: 700 11.5px/22px var(--font-display); text-align: center; }
+
+    /* ── 02 network with lenses ── */
+    .net-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .net-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 21vw, 340px); gap: 14px; min-height: 0; min-width: 0; }
+    .net-side p { height: calc(5 * 1.4em); flex: none; overflow: hidden; }
+
+    /* ── 03 matrix + drawer ── */
+    .matrix-fig { grid-template-columns: minmax(0, 1fr) clamp(320px, 25vw, 400px); gap: 16px; }
+    .mx-wrap { background: var(--stage); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px 16px; display: grid; grid-template-rows: 20px minmax(0, 1fr); gap: 10px; min-height: 0; min-width: 0; }
+    .mx-legend { display: flex; align-items: center; gap: 14px; color: var(--stage-muted); font: 500 11.5px/1 var(--font-mono); white-space: nowrap; min-width: 0; }
+    .mx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .mx-legend i { width: 12px; height: 12px; border-radius: 3px; }
+    .mx-legend .illus-tag { color: var(--stage-muted); }
+    .mx-grid { display: grid; grid-template-columns: clamp(96px, 8vw, 132px) repeat(7, minmax(0, 1fr)); grid-template-rows: 36px repeat(6, minmax(0, 1fr)); gap: 6px; min-height: 0; }
+    .mx-th { color: var(--stage-ink); font: 700 10px/1.2 var(--font-display); letter-spacing: .08em; text-transform: uppercase; align-self: end; padding: 0 2px 6px; border-bottom: 1px solid var(--stage-faint); white-space: nowrap; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
+    .mx-th span { font: 500 10px/1.2 var(--font-mono); letter-spacing: 0; text-transform: none; color: var(--stage-muted); overflow: hidden; }
+    .mx-rh { color: var(--stage-ink); font: 700 13px/1.2 var(--font-display); display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 8px; border-radius: 9px; background: rgba(255, 255, 255, .05); min-height: 0; overflow: hidden; }
+    .mx-rh span { font: 500 10px/1.15 var(--font-mono); color: var(--stage-muted); white-space: nowrap; overflow: hidden; }
+    .mx-cell {
+      appearance: none; cursor: pointer; border: 1px solid var(--stage-faint); border-radius: 9px; color: var(--stage-ink); min-height: 0; min-width: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-family: var(--font-mono); overflow: hidden;
+      transition: border-color .2s ease, box-shadow .2s ease;
+    }
+    .mx-cell b { font: 600 13px/1 var(--font-mono); }
+    .mx-cell span { font: 500 10px/1 var(--font-mono); color: var(--stage-muted); }
+    .mx-cell.active { border-color: var(--stage-ink); box-shadow: inset 0 0 0 2px var(--stage-ink); }
+    .drawer .dr-chips { display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; height: 53px; overflow: hidden; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--canvas-2); color: var(--ink); font: 500 11px/1 var(--font-mono); white-space: nowrap; max-width: 100%; overflow: hidden; }
+    .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+    .chip.prohibit { background: rgba(194, 65, 58, .1); color: var(--bad); }
+    .chip.prohibit i { background: var(--bad); }
+    .chip.pending { background: rgba(183, 121, 31, .12); color: var(--warn); }
+    .chip.pending i { background: var(--warn); }
+    .prov-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 12.5px; line-height: 1.38; color: var(--body-ink); height: calc(3 * 1.38em); overflow: hidden; }
+
+    /* ── 04 pipeline rows, 05 ledger ── */
+    .pipe-fig, .ledger-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+
+    /* ── 06 discussion ── */
+    .discuss { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(20px, 2.4vw, 40px); margin-top: 6px; align-self: start; }
+    .discuss .col { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: clamp(18px, 1.8vw, 26px) clamp(20px, 2vw, 30px); }
+    .discuss .col.q { background: var(--stage); }
+    .discuss .kicker { color: var(--accent); font: 700 12px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .discuss .col.q .kicker { color: var(--viz-hot); }
+    .discuss ol { margin: 14px 0 0; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 10px; }
+    .discuss li { counter-increment: n; display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: baseline; font-size: clamp(14.5px, 1.2vw, 17px); line-height: 1.4; color: var(--body-ink); }
+    .discuss li::before { content: counter(n, decimal-leading-zero); color: var(--accent); font: 700 14px/1 var(--font-display); }
+    .discuss .col.q li { color: var(--stage-ink); }
+    .discuss .col.q li::before { color: var(--viz-hot); }
+
+    /* ── Position rail: one OUTLINE renders sections › subsections › pips. The box is pinned; contents grow inside it. ── */
+    .rail {
+      --rail-w: 1060px; --rail-gutter: clamp(36px, 4.8vw, 88px);
+      position: fixed; z-index: 15; top: clamp(24px, 3.2vw, 56px);
+      left: calc(100vw - var(--rail-gutter) - var(--rail-w)); right: var(--rail-gutter);
+      height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 13px; overflow: hidden;
+    }
+    .rail.is-hidden { visibility: hidden; }
+    .rail-sec { display: flex; align-items: center; gap: 9px; flex: none; }
+    .rail-sname { position: relative; appearance: none; background: none; cursor: pointer; border: 0; border-radius: 2px; padding: 0 0 7px; white-space: nowrap; flex: none; font: 700 9.5px/1 var(--font-display); letter-spacing: .13em; text-transform: uppercase; color: var(--dim); transition: color .22s ease; }
+    .rail-sname::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(28, 35, 48, .09); border-radius: 2px; }
+    .rail-fill { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; z-index: 1; background: var(--hover); border-radius: 2px; transition: width .3s ease, background .22s ease; }
+    .rail-sec.is-past .rail-sname { color: var(--muted); }
+    .rail-sec.is-open .rail-sname { color: var(--accent); }
+    .rail-sec.is-open .rail-fill { background: var(--accent); }
+    .rail-subs { display: none; }
+    .rail-sec.is-open .rail-subs { display: flex; align-items: center; gap: 8px; flex: none; }
+    .rail-sec.is-open .rail-subs::before { content: "\203a"; flex: none; font: 400 13px/1 var(--font-display); color: var(--accent); opacity: .6; }
+    .rail-sub { display: flex; align-items: center; gap: 6px; flex: none; padding: 3px 0; border: 1px solid transparent; border-radius: 999px; }
+    .rail-sub.is-open { background: rgba(255, 255, 255, .75); border-color: var(--line); padding: 3px 7px 3px 10px; }
+    .rail-uname { appearance: none; border: 0; background: none; cursor: pointer; flex: none; padding: 0; white-space: nowrap; border-radius: 2px; font: 500 11.5px/1 var(--font-body); color: var(--dim); }
+    .rail-sub.is-past .rail-uname { color: var(--muted); }
+    .rail-sub.is-open .rail-uname { color: var(--ink); font-weight: 600; }
+    .rail-pips { display: none; }
+    .rail-sub.is-open .rail-pips { display: flex; align-items: center; }
+    .rail-pip { appearance: none; border: 0; background: none; cursor: pointer; width: 12px; height: 18px; padding: 0; border-radius: 4px; display: grid; place-items: center; }
+    .rail-pip i { width: 5px; height: 5px; border-radius: 50%; background: rgba(28, 35, 48, .22); }
+    .rail-pip.is-past i { background: var(--hover); }
+    .rail-pip.is-here i { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .rail-sec.is-appendix .rail-sname { padding-bottom: 0; font-size: 8.5px; letter-spacing: .1em; }
+    .rail-sec.is-appendix .rail-sname::after, .rail-sec.is-appendix .rail-fill { display: none; }
+    @media (max-width: 1480px) { .rail { left: auto; gap: 10px; } .rail-sec.is-open .rail-subs { display: none; } }
+
+    /* Compact presenting size (1280x720 and similar): tighten type inside fixed tracks, never the tracks' existence. */
+    @media (max-height: 800px) {
+      .side-panel { padding: 11px 14px; gap: 6px; }
+      .side-panel h3 { font-size: 14.5px; }
+      .side-panel p, .prov-row { font-size: 12px; line-height: 1.34; }
+      .fac-side ol { font-size: 11.5px; }
+      .kv { font-size: 11.5px; }
+      .kv td { padding: 3px 0; }
+      .mx-cell b { font-size: 12px; }
+      .mx-rh { font-size: 12px; }
+      .chip { height: 22px; font-size: 10.5px; }
+      .drawer .dr-chips { height: 49px; }
+    }
+    @media (max-width: 900px) { .slide { padding: 28px 30px 24px; } .rail { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .slide, .rail-fill, .progress, .state-btn { transition: none; } }
+    @media print {
+      html, body { overflow: visible; height: auto; }
+      .slide { position: relative; opacity: 1; visibility: visible; transform: none; page-break-after: always; height: 100vh; }
+      .rail, .nav-hint, .progress { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- retired-slide-ids: (none yet) — append ids here when a slide is deleted; they are never reused -->
+  <main class="deck">
+
+    <!-- 00 · Opening · layout: cover — title, subtitle and a quiet motif of the wiring graph the deck builds toward -->
+    <section class="slide title-slide active" data-slide-id="cover" aria-label="Title">
+      <div></div>
+      <div class="content">
+        <div class="cover-grid">
+          <div>
+            <div class="overline">Ontos · Access Policies · W3C ODRL 2.2</div>
+            <h1>Who may do what on which data, <span class="accent">authored once and compiled to grants</span></h1>
+            <div class="accent-bar" aria-hidden="true"></div>
+            <p class="subtitle">How ODRL policies, audiences and asset collections fit together in Ontos, and how they become reviewed, delivered and tracked Unity Catalog grants. Every verdict and count in this deck is computed by Ontos itself from its retail demo example.</p>
+            <div class="meta"><span>Ontos demo example</span><span><span data-fact="cover.policies"></span> policies · <span data-fact="cover.audiences"></span> audiences · <span data-fact="cover.collections"></span> asset collections</span></div>
+          </div>
+          <div class="cover-art" id="cover-art" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 01 · ODRL · layout: facsimile — the real JSON-LD export of one policy, its parts highlighted in four steps -->
+    <section class="slide viz" data-slide-id="odrl-rule" data-sample="illustrative" aria-label="Anatomy of an ODRL policy">
+      <div class="eyebrow"><span class="num"></span> ODRL in one policy</div>
+      <div class="content fill">
+        <h2>An ODRL rule says who may do what on which asset, and names its groups by IRI</h2>
+        <p class="lead">This is the JSON-LD Ontos exports for <span data-fact="rule.name"></span>. Step through its parts: the policy, a permission, a prohibition, and the references that point at an audience and two asset collections.</p>
+        <div class="fig fac-fig">
+          <div class="controls" role="group" aria-label="Part of the policy">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Policy</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Permission</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Prohibition</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>References</button>
+            <span class="illus-tag">Illustrative · Ontos demo example</span>
+          </div>
+          <div class="fac-main">
+            <div class="stage" id="stage-fac"></div>
+            <div class="side-panel fac-side" aria-live="polite">
+              <div class="sp-kicker" id="fac-kicker"></div>
+              <h3 id="fac-head"></h3>
+              <p id="fac-body"></p>
+              <ol id="fac-refs"></ol>
+              <table class="kv" id="fac-kv"></table>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="fac-what"></div><div class="cb-num" id="fac-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 02 · Ontos · layout: network-lens — principals → audiences → policies → assets → target, re-read through four lenses -->
+    <section class="slide viz" data-slide-id="wiring" data-sample="illustrative" aria-label="How policies, audiences and asset collections are wired">
+      <div class="eyebrow"><span class="num"></span> How the parts are wired</div>
+      <div class="content fill">
+        <h2>Policies hold the rules; audiences and asset collections are the reusable who and what they point at</h2>
+        <p class="lead">Every node is an entity of the demo example; every line is a reference stored in a policy body or a collection. The lenses re-read the same graph: who resolves to which principals, what expands to which assets, and what compiles for the target.</p>
+        <div class="fig net-fig">
+          <div class="controls" role="group" aria-label="Lens">
+            <span class="ctrl-label">Lens</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>References</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Who · audiences</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>What · assets</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Compiles for the target</button>
+            <span class="illus-tag">Illustrative · Ontos demo example</span>
+          </div>
+          <div class="net-main">
+            <div class="stage" id="stage-net"></div>
+            <div class="side-panel net-side" aria-live="polite">
+              <div class="sp-kicker" id="net-kicker"></div>
+              <h3 id="net-head"></h3>
+              <p id="net-body"></p>
+              <table class="kv" id="net-kv"></table>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="net-what"></div><div class="cb-num" id="net-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 03 · Ontos · layout: matrix-drawer — persona × request verdicts from the evaluator, each cell explained in a drawer -->
+    <section class="slide viz" data-slide-id="verdicts" data-sample="illustrative" aria-label="Check-access verdicts per persona and request">
+      <div class="eyebrow"><span class="num"></span> Check access</div>
+      <div class="content fill">
+        <h2>Only <span data-fact="mx.applies"></span> of <span data-fact="mx.cells"></span> requests meet a rule, and a prohibition beats a permission for the same person</h2>
+        <p class="lead">Six personas ask for seven things. Each cell is the verdict Ontos's evaluator returns for that request. Click a cell: the drawer lists the rules that matched and the evaluator's own explanation.</p>
+        <div class="fig matrix-fig">
+          <div class="mx-wrap">
+            <div class="mx-legend">
+              <span><i id="lg-allow"></i>allow</span>
+              <span><i id="lg-pending"></i>pending duties</span>
+              <span><i id="lg-deny"></i>deny</span>
+              <span><i id="lg-none"></i>no rule</span>
+              <span class="illus-tag">Illustrative · Ontos demo example</span>
+            </div>
+            <div class="mx-grid" id="mx-grid" role="group" aria-label="Verdicts by persona and request"></div>
+          </div>
+          <div class="side-panel drawer" id="mx-drawer" aria-live="polite">
+            <div class="sp-kicker" id="dr-kicker"></div>
+            <h3 id="dr-head"></h3>
+            <table class="kv" id="dr-kv"></table>
+            <div class="sp-label">Rules that matched · color = effect</div>
+            <div class="dr-chips" id="dr-chips"></div>
+            <div class="prov-row"><span class="prov computed">Computed</span><span id="dr-why"></span></div>
+            <div class="prov-row"><span class="prov stated">Stated</span><span id="dr-who"></span></div>
+            <div class="sp-foot">Verdicts from <span class="mono">check_access</span> on the active policies; drafts are not evaluated.</div>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 04 · Delivery · layout: pipeline-rows — one release token moves compile → review → deliver → ledger → reconcile -->
+    <section class="slide viz" data-slide-id="release-pipeline" data-sample="illustrative" aria-label="From active policies to tracked grants">
+      <div class="eyebrow"><span class="num"></span> Compile and deliver</div>
+      <div class="content fill">
+        <h2>Active policies compile to <span data-fact="pipe.grants"></span> grants that ship as a reviewed release and stay tracked</h2>
+        <p class="lead">One Policy Release for the demo's Unity Catalog target, followed stage by stage. Each readout is the output of that stage in Ontos.</p>
+        <div class="fig pipe-fig">
+          <div class="controls" role="group" aria-label="Stage">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Compile</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Review</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Deliver</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Ledger</button>
+            <button type="button" class="state-btn" data-state="4" aria-pressed="false"><i>5</i>Reconcile</button>
+            <span class="illus-tag">Illustrative · Ontos demo example</span>
+          </div>
+          <div class="stage" id="stage-pipe"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="pipe-what"></div><div class="cb-num" id="pipe-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 05 · Delivery · layout: ledger — the Grant Ledger's rows; one highlight per state, drift marked in place -->
+    <section class="slide viz" data-slide-id="grant-ledger" data-sample="illustrative" aria-label="The Grant Ledger and drift">
+      <div class="eyebrow"><span class="num"></span> Grant Ledger</div>
+      <div class="content fill">
+        <h2>The ledger knows every grant Ontos made, so drift on the platform shows up as a diff, not a surprise</h2>
+        <p class="lead">The <span data-fact="led.rows"></span> statements of the release, grouped as the runbook ships them. Implied parent grants, time-bound grants and a reconcile against a live state are highlighted in turn.</p>
+        <div class="fig ledger-fig">
+          <div class="controls" role="group" aria-label="Highlight">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>As compiled</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Implied USE</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Time-bound</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Drift</button>
+            <span class="illus-tag">Illustrative · live state for the drift step</span>
+          </div>
+          <div class="stage" id="stage-led"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="led-what"></div><div class="cb-num" id="led-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 06 · Close · layout: discussion — what the wiring buys beside the questions still open -->
+    <section class="slide" data-slide-id="next-steps" aria-label="What it buys and what is open">
+      <div class="eyebrow"><span class="num"></span> Discussion</div>
+      <div class="content fill">
+        <h2>One rule model drives the verdict, the grant and the drift report, and a few gaps remain open</h2>
+        <p class="lead">Three findings from the demo example, each computed on an earlier slide, and the questions that decide what comes next.</p>
+        <div class="discuss">
+          <div class="col">
+            <div class="kicker">What the example shows</div>
+            <ol>
+              <li><span>Audiences and asset collections are referenced by IRI, so <b data-fact="net.audRefs"></b> rules reuse <span data-fact="cover.audiences"></span> audiences instead of repeating principals.</span></li>
+              <li><span>The evaluator answers <b data-fact="mx.applies"></b> of <span data-fact="mx.cells"></span> requests; the Offer alone makes <b data-fact="mx.offerOnly"></b> of them conditional.</span></li>
+              <li><span>The release ships <b data-fact="pipe.grants"></b> tracked grants, and reconcile finds <b data-fact="drift.summary"></b>.</span></li>
+            </ol>
+          </div>
+          <div class="col q">
+            <div class="kicker">Questions to answer next</div>
+            <ol>
+              <li>Should dynamic audiences resolve from IdP attributes as well as Ontos business roles?</li>
+              <li>Which data products should publish an Offer, so consumers agree to terms before they get access?</li>
+              <li>Should drift stay report-only, or may a target revert unmanaged grants on its own?</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+  </main>
+
+  <div class="progress" aria-hidden="true"></div>
+  <nav class="rail" aria-label="Where you are in the deck"></nav>
+  <div class="nav-hint">
+    <a class="notes-link home-link" href="../" aria-label="Back to all decks">← All decks</a>
+    <button type="button" class="notes-link" id="open-notes">Open speaker notes</button>
+    <span>← → slides · ↑ ↓ or 1–9 steps</span>
+  </div>
+
+  <script>
+  /* ───────── Core runtime: config, theme, shared helpers. No slide-specific code here. ───────── */
+  // Must match speaker-notes.html (static_checks.py compares them).
+  window.DECK_CFG = {
+    channel: 'ontos-access-policies-odrl',
+    storageKey: 'ontos-access-policies-odrl-slide',
+    notesFile: 'speaker-notes.html',
+    notesWindow: 'ontos-access-policies-odrl-notes',
+  };
+
+  // Theme: every color the SVG code uses is read from the THEME block's CSS variables.
+  const COL = (() => {
+    const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+    return {
+      stage: v('--stage'), ink: v('--stage-ink'), muted: v('--stage-muted'), faint: v('--stage-faint'), grid: v('--stage-grid'),
+      accent: v('--accent'), hot: v('--viz-hot'), ok: v('--viz-ok'), bad: v('--viz-bad'), illus: v('--illus'),
+      cat: [v('--viz-1'), v('--viz-2'), v('--viz-3'), v('--viz-4'), v('--viz-5')],
+      fontBody: v('--font-body'), fontMono: v('--font-mono'),
+    };
+  })();
+
+  // Seeded PRNG: every "random" placement is identical on every load. Never call Math.random in a figure.
+  function mulberry32(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  const RM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EASE = d3.easeCubicInOut;
+  const DUR = { move: 750, fade: 380, stagger: 24 };
+  // Animated → eased transition; otherwise (re-entry, reduced motion) stop anything in flight and set the end state.
+  function T(sel, animate, dur = DUR.move, delay = 0) {
+    sel.interrupt();
+    if (!animate || RM) return sel;
+    return sel.transition().duration(dur).delay(delay).ease(EASE);
+  }
+
+  const fmtPct = x => `${Math.round(x * 100)}%`;
+  const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  const word = n => WORDS[n] ?? String(n);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const list = a => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
+
+  function svgIn(host, w, h) {
+    host.querySelectorAll('svg').forEach(s => s.remove());
+    return d3.select(host).append('svg').attr('viewBox', `0 0 ${w} ${h}`).attr('preserveAspectRatio', 'xMidYMid meet');
+  }
+  // State buttons: one handler, aria-pressed kept in sync. Mouse presses never take focus (engine), keyboard focus is kept.
+  function bindButtons(slide, selector, onPick, attr = 'state') {
+    const btns = [...slide.querySelectorAll(selector)];
+    btns.forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); onPick(b.dataset[attr]); }));
+    return (value) => {
+      btns.forEach(b => {
+        const on = b.dataset[attr] === String(value);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    };
+  }
+  function arrowMarker(svg, id, color, size = 7) {
+    let defs = svg.select('defs');
+    if (defs.empty()) defs = svg.append('defs');
+    defs.append('marker').attr('id', id).attr('viewBox', '0 0 10 10').attr('refX', 9).attr('refY', 5)
+      .attr('markerWidth', size).attr('markerHeight', size).attr('orient', 'auto-start-reverse')
+      .append('path').attr('d', 'M0,0 L10,5 L0,10 z').attr('fill', color);
+  }
+  const halo = sel => sel.attr('paint-order', 'stroke').attr('stroke', COL.stage).attr('stroke-width', 4).attr('stroke-linejoin', 'round');
+
+  // Real SVG text measurement (viewBox units, so the result is the same at every viewport). Fonts must be loaded first.
+  const textW = (() => {
+    const cache = new Map();
+    let node = null;
+    return (s, size = 12, { weight = 400, mono = false } = {}) => {
+      const key = `${size}|${weight}|${mono}|${s}`;
+      if (cache.has(key)) return cache.get(key);
+      if (!node) {
+        const svg = d3.select(document.body).append('svg').attr('aria-hidden', 'true').attr('width', 10).attr('height', 10)
+          .style('position', 'absolute').style('left', '-10000px').style('top', '0').style('visibility', 'hidden');
+        node = svg.append('text').node();
+      }
+      node.setAttribute('font-size', size);
+      node.setAttribute('font-weight', weight);
+      node.setAttribute('font-family', mono ? COL.fontMono : COL.fontBody);
+      node.textContent = String(s);
+      const w = node.getComputedTextLength();
+      cache.set(key, w);
+      return w;
+    };
+  })();
+  function wrapLines(text, maxW, size = 12, o = {}) {
+    const lines = [];
+    let cur = '';
+    String(text).split(/\s+/).forEach(w => {
+      const next = cur ? `${cur} ${w}` : w;
+      if (cur && textW(next, size, o) > maxW) { lines.push(cur); cur = w; } else cur = next;
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  // Auto-fit: shrink until the text fits maxLines × maxW; if it never fits, truncate and report (the harness fails on console errors).
+  function fillText(t, text, { size = 13, minSize = 10, lineH = 1.3, maxW = 300, maxLines = 2, weight = 400, mono = false } = {}) {
+    let s = size, lines = wrapLines(text, maxW, s, { weight, mono });
+    while (lines.length > maxLines && s > minSize) { s -= 0.5; lines = wrapLines(text, maxW, s, { weight, mono }); }
+    if (lines.length > maxLines) {
+      console.error(`fillText: "${text.slice(0, 40)}…" needs ${lines.length} lines at ${s}px, has ${maxLines}`);
+      lines = lines.slice(0, maxLines);
+    }
+    const x = t.attr('x');
+    t.attr('font-size', s).attr('font-weight', weight).selectAll('tspan').remove();
+    lines.forEach((l, i) => t.append('tspan').attr('x', x).attr('dy', i ? s * lineH : 0).text(l));
+    return t;
+  }
+  function textBlock(g, x, y, text, o = {}) {
+    const t = g.append('text').attr('x', x).attr('y', y).attr('fill', o.fill || COL.ink).attr('text-anchor', o.anchor || 'start');
+    if (o.mono) t.attr('class', 'mono');
+    return fillText(t, text, o);
+  }
+  function illusTag(svg, x, y, text = 'Illustrative') {
+    const g = svg.append('g').attr('class', 'illus').attr('pointer-events', 'none');
+    g.append('text').attr('x', x).attr('y', y).attr('text-anchor', 'end').attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.muted).text(text);
+    g.append('rect').attr('x', x - textW(text, 11.5, { mono: true }) - 15).attr('y', y - 9).attr('width', 8).attr('height', 8).attr('rx', 2).attr('fill', COL.illus);
+    return g;
+  }
+
+  // Honest numbers: a slide asserts the claims its title and captions make; a failed claim is a console error.
+  const CLAIMS = [];
+  function claim(ok, msg) {
+    CLAIMS.push({ ok: !!ok, msg });
+    if (!ok) console.error(`claim failed: ${msg}`);
+    return !!ok;
+  }
+  // Facts: numbers and names in markup come from data via <span data-fact="key">, never typed by hand.
+  const FACTS = {};
+  const fact = (k, v) => { FACTS[k] = v; return v; };
+  function bindFacts(root = document) {
+    root.querySelectorAll('[data-fact]').forEach(el => {
+      const k = el.dataset.fact;
+      if (!(k in FACTS)) { console.error(`fact missing: ${k}`); return; }
+      el.textContent = FACTS[k];
+    });
+  }
+  </script>
+
+  <script>
+  /* ───────── Slide engine: OUTLINE rail, navigation, notes sync, viz lifecycle ───────── */
+  (() => {
+    const CFG = window.DECK_CFG;
+    const slides = [...document.querySelectorAll('.deck > .slide')];
+    const progress = document.querySelector('.progress');
+    const rail = document.querySelector('.rail');
+    // One hierarchy declaration, mirrored verbatim in speaker-notes.html. Every 0-based slide index appears once, in order.
+    const OUTLINE = [
+      ['Opening',  [['Cover', [0]]]],
+      ['ODRL',     [['Rule', [1]]]],
+      ['Ontos',    [['Wiring', [2]], ['Verdicts', [3]]]],
+      ['Delivery', [['Release', [4]], ['Ledger', [5]]]],
+      ['Close',    [['Next', [6]]]],
+    ];
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CFG.channel) : null;
+    let index = 0, touchStartX = null, lastNavAt = 0, applyingRemote = false;
+
+    // Per-slide visuals: setups queue here and run at boot, after fonts load, so text measurement is real.
+    const VIZ = {}, QUEUE = [];
+    const byId = id => slides.findIndex(s => s.dataset.slideId === id);
+    window.registerViz = (id, setup) => QUEUE.push([id, setup]);
+
+    function buildRail() {
+      const seen = new Set(), order = [], failures = [];
+      let html = '';
+      for (const [section, subs] of OUTLINE) {
+        if (!subs.length) failures.push(`section "${section}" has no subsections`);
+        const all = subs.flatMap(([, ix]) => ix);
+        for (const i of all) {
+          if (seen.has(i)) failures.push(`slide ${i} is listed twice`);
+          if (!slides[i]) failures.push(`slide ${i} does not exist`);
+          seen.add(i); order.push(i);
+        }
+        const appendix = /^appendix$/i.test(section) ? ' is-appendix' : '';
+        html += `<div class="rail-sec${appendix}" data-from="${all[0]}" data-to="${all.at(-1)}">`
+          + `<button type="button" class="rail-sname" data-slide="${all[0]}">${section}<i class="rail-fill"></i></button><div class="rail-subs">`;
+        for (const [sub, ix] of subs) {
+          if (!ix.length) failures.push(`subsection "${section} / ${sub}" has no slides`);
+          if (!ix.every((n, k) => !k || n === ix[k - 1] + 1)) failures.push(`subsection "${section} / ${sub}" is not contiguous`);
+          html += `<div class="rail-sub" data-from="${ix[0]}" data-to="${ix.at(-1)}"><button type="button" class="rail-uname" data-slide="${ix[0]}">${sub}</button><div class="rail-pips">`
+            + ix.map(i => {
+              const label = slides[i]?.querySelector('h1, h2')?.textContent.trim().replace(/\s+/g, ' ') || sub;
+              return `<button type="button" class="rail-pip" data-slide="${i}" title="${String(i + 1).padStart(2, '0')} · ${label}" aria-label="Slide ${i + 1} of ${slides.length}: ${label}"><i></i></button>`;
+            }).join('') + '</div></div>';
+        }
+        html += '</div></div>';
+      }
+      slides.forEach((_, i) => { if (!seen.has(i)) failures.push(`slide ${i} is not in OUTLINE`); });
+      if (order.some((n, k) => k && n !== order[k - 1] + 1)) failures.push('OUTLINE is not in deck order');
+      const ids = slides.map(s => s.dataset.slideId);
+      ids.forEach((id, i) => { if (!id) failures.push(`slide ${i} has no data-slide-id`); else if (ids.indexOf(id) !== i) failures.push(`data-slide-id "${id}" is used twice`); });
+      if (failures.length) {
+        const message = `deck: invalid structure\n- ${failures.join('\n- ')}`;
+        console.error(message);
+        throw new Error(message);
+      }
+      rail.innerHTML = html;
+    }
+
+    function paintRail(current) {
+      rail.classList.toggle('is-hidden', !slides[current]?.querySelector('.eyebrow'));
+      const mark = el => {
+        const from = Number(el.dataset.from), to = Number(el.dataset.to), open = current >= from && current <= to;
+        el.classList.toggle('is-open', open);
+        el.classList.toggle('is-past', current > to);
+        return { from, to, open };
+      };
+      rail.querySelectorAll('.rail-sec').forEach(sec => {
+        const { from, to, open } = mark(sec);
+        const done = open ? (current - from + 1) / (to - from + 1) : current > to ? 1 : 0;
+        sec.querySelector('.rail-fill').style.width = `${done * 100}%`;
+        sec.querySelector('.rail-sname').setAttribute('aria-current', open ? 'step' : 'false');
+      });
+      rail.querySelectorAll('.rail-sub').forEach(mark);
+      rail.querySelectorAll('.rail-pip').forEach(pip => {
+        const n = Number(pip.dataset.slide);
+        pip.classList.toggle('is-here', n === current);
+        pip.classList.toggle('is-past', n < current);
+        pip.setAttribute('aria-current', n === current ? 'true' : 'false');
+      });
+    }
+
+    function broadcastSlide(i) {
+      try { localStorage.setItem(CFG.storageKey, String(i)); } catch (_) {}
+      bc?.postMessage({ slideIndex: i, source: 'deck' });
+    }
+    function publishFacts() {
+      try { localStorage.setItem(`${CFG.storageKey}:facts`, JSON.stringify(FACTS)); } catch (_) {}
+      bc?.postMessage({ source: 'deck', facts: FACTS });
+    }
+
+    function show(next, opts = {}) {
+      VIZ[index]?.teardown?.(slides[index]);
+      if (document.activeElement?.closest?.('.deck, .rail')) document.activeElement.blur();
+      index = Math.max(0, Math.min(slides.length - 1, next));
+      slides.forEach((slide, i) => {
+        slide.classList.toggle('active', i === index);
+        slide.classList.toggle('past', i < index);
+        slide.setAttribute('aria-hidden', i === index ? 'false' : 'true');
+      });
+      progress.style.width = `${((index + 1) / slides.length) * 100}%`;
+      paintRail(index);
+      history.replaceState(null, '', `#${index + 1}`);
+      if (!opts.silent && !applyingRemote) broadcastSlide(index);
+      const shown = index;
+      requestAnimationFrame(() => { if (index === shown) VIZ[shown]?.enter?.(slides[shown]); });
+    }
+    function applyRemote(i) {
+      if (!Number.isFinite(i) || i === index) return;
+      applyingRemote = true;
+      show(i, { silent: true });
+      applyingRemote = false;
+    }
+
+    bc?.addEventListener('message', ev => {
+      const d = ev.data;
+      if (d?.source === 'notes' && d.hello) { publishFacts(); broadcastSlide(index); }
+      if (typeof d?.slideIndex === 'number') applyRemote(d.slideIndex);
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === CFG.storageKey && ev.newValue != null) applyRemote(Number(ev.newValue));
+    });
+    // A hash edit after load navigates too (replaceState in show() never fires hashchange, so no loop).
+    window.addEventListener('hashchange', () => {
+      const i = Number(location.hash.slice(1)) - 1;
+      if (Number.isFinite(i) && i >= 0 && i !== index) show(i);
+    });
+
+    document.querySelector('#open-notes')?.addEventListener('click', () => {
+      const url = new URL(CFG.notesFile, window.location.href);
+      url.hash = String(index + 1);
+      window.open(url.toString(), CFG.notesWindow, 'width=520,height=900,menubar=no,toolbar=no,location=no,status=no');
+      broadcastSlide(index);
+      publishFacts();
+    });
+
+    const swallowsKey = (target, key) => target.closest('input, textarea, select') || (key === ' ' && target.closest('button'));
+    // A mouse press never moves focus onto a deck control, so no focus ring outlives the click; keyboard focus still shows :focus-visible.
+    document.addEventListener('mousedown', ev => { if (ev.target.closest('.deck button, .rail button')) ev.preventDefault(); }, true);
+    document.addEventListener('click', ev => {
+      const btn = ev.target.closest('.deck button, .rail button');
+      if (btn && ev.detail > 0) setTimeout(() => btn.blur(), 0);
+    }, true);
+    rail.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-slide]');
+      if (t) show(Number(t.dataset.slide));
+    });
+    // Sub-steps: ↓ and ↑ move through the active slide's step buttons, 1–9 jump to one; ← and → still change slides.
+    // A synthetic click runs the same handler as a mouse click, so captions, aria-pressed and motion stay identical.
+    const stepButtons = () => [...slides[index].querySelectorAll('button[aria-pressed]')];
+    function stepBy(d) {
+      const b = stepButtons(), i = b.findIndex(x => x.getAttribute('aria-pressed') === 'true');
+      if (b.length && i + d >= 0 && i + d < b.length) b[i + d].click();
+    }
+    document.addEventListener('keydown', ev => {
+      if (swallowsKey(ev.target, ev.key)) return;
+      if (['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp', 'Home', 'End', 'ArrowDown', 'ArrowUp'].includes(ev.key)) ev.preventDefault();
+    });
+    document.addEventListener('keyup', ev => {
+      if (swallowsKey(ev.target, ev.key) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      const isStep = ['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp', 'ArrowDown', 'ArrowUp'].includes(ev.key), now = Date.now();
+      if (isStep && (ev.repeat || now - lastNavAt < 180)) return;
+      if (isStep) lastNavAt = now;
+      if (ev.key === 'ArrowDown') stepBy(1);
+      else if (ev.key === 'ArrowUp') stepBy(-1);
+      else if (/^[1-9]$/.test(ev.key)) stepButtons()[Number(ev.key) - 1]?.click();
+      else if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) show(index + 1);
+      else if (['ArrowLeft', 'PageUp'].includes(ev.key)) show(index - 1);
+      else if (ev.key === 'Home') show(0);
+      else if (ev.key === 'End') show(slides.length - 1);
+    });
+    document.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].clientX; }, { passive: true });
+    document.addEventListener('touchend', e => {
+      if (touchStartX === null) return;
+      const delta = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(delta) > 55) show(index + (delta < 0 ? 1 : -1));
+      touchStartX = null;
+    }, { passive: true });
+
+    window.__deckBoot = async () => {
+      const pad = n => String(n).padStart(2, '0');
+      slides.forEach((slide, i) => {
+        const num = slide.querySelector('.eyebrow .num');
+        if (num) num.textContent = pad(i);
+        const counter = slide.querySelector('.footer .counter');
+        if (counter) counter.textContent = `${pad(i + 1)} / ${pad(slides.length)}`;
+      });
+      await document.fonts.ready;
+      for (const [id, setup] of QUEUE) {
+        const i = byId(id);
+        if (i < 0) { console.error(`registerViz: no slide "${id}"`); continue; }
+        VIZ[i] = setup(slides[i]) || {};
+      }
+      bindFacts();
+      buildRail();
+      publishFacts();
+      let start = Number(location.hash.slice(1)) - 1;
+      if (!Number.isFinite(start) || start < 0) {
+        try { start = Number(localStorage.getItem(CFG.storageKey)); } catch (_) { start = 0; }
+      }
+      show(Number.isFinite(start) && start >= 0 ? start : 0);
+      window.__deckReady = true;
+    };
+    window.__deckShow = i => show(i);
+    window.__deckIndex = () => index;
+  })();
+  </script>
+
+
+  <script>
+  /* ───────── Data: written by build_data.py (Ontos computes it from its demo example), never by hand ───────── */
+  const VIZ_DATA = /* VIZ-DATA:BEGIN */{"audiences":[{"id":"1a000001-0000-4000-8000-000000000001","members":["group:sales-analysts","user:alice.chen@example.com"],"name":"Sales Analysts","refinement":[],"uid":"urn:ontos:audience:1a000001-0000-4000-8000-000000000001"},{"id":"1a000002-0000-4000-8000-000000000002","members":["group:finance"],"name":"Finance Team","refinement":[],"uid":"urn:ontos:audience:1a000002-0000-4000-8000-000000000002"},{"id":"1a000003-0000-4000-8000-000000000003","members":["group:hr-partners"],"name":"HR Partners","refinement":[],"uid":"urn:ontos:audience:1a000003-0000-4000-8000-000000000003"},{"id":"1a000004-0000-4000-8000-000000000004","members":["group:data-science"],"name":"Data Science","refinement":[],"uid":"urn:ontos:audience:1a000004-0000-4000-8000-000000000004"},{"id":"1a000005-0000-4000-8000-000000000005","members":[],"name":"Data Stewards","refinement":[{"leftOperand":"ontos:businessRole","operator":"eq","rightOperand":"Data Steward"}],"uid":"urn:ontos:audience:1a000005-0000-4000-8000-000000000005"}],"collections":[{"id":"1a100001-0000-4000-8000-000000000001","members":["uc:demo_enterprise.sales","uc:demo_analytics.reporting.v_sales_summary"],"name":"Sales data","uid":"urn:ontos:asset-collection:1a100001-0000-4000-8000-000000000001"},{"id":"1a100002-0000-4000-8000-000000000002","members":["uc:demo_enterprise.finance"],"name":"Finance ledger","uid":"urn:ontos:asset-collection:1a100002-0000-4000-8000-000000000002"},{"id":"1a100003-0000-4000-8000-000000000003","members":["uc:demo_enterprise.hr"],"name":"HR records","uid":"urn:ontos:asset-collection:1a100003-0000-4000-8000-000000000003"}],"compile":{"errors":0,"gated":["HR records read","Prepared sales — terms of use"],"grants":[{"expires":"","implied":true,"name":"demo_analytics","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"USE_CATALOG","type":"catalog"},{"expires":"","implied":true,"name":"demo_analytics.reporting","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"USE_SCHEMA","type":"schema"},{"expires":"","implied":false,"name":"demo_analytics.reporting.v_sales_summary","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"SELECT","type":"table"},{"expires":"","implied":true,"name":"demo_enterprise","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"USE_CATALOG","type":"catalog"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"EXECUTE","type":"schema"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"READ_VOLUME","type":"schema"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"SELECT","type":"schema"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"alice.chen@example.com","privilege":"USE_SCHEMA","type":"schema"},{"expires":"2027-12-31","implied":true,"name":"demo_enterprise","policies":["Finance ledger maintenance"],"principal":"finance","privilege":"USE_CATALOG","type":"catalog"},{"expires":"2027-12-31","implied":false,"name":"demo_enterprise.finance","policies":["Finance ledger maintenance"],"principal":"finance","privilege":"EXECUTE","type":"schema"},{"expires":"2027-12-31","implied":false,"name":"demo_enterprise.finance","policies":["Finance ledger maintenance"],"principal":"finance","privilege":"MODIFY","type":"schema"},{"expires":"2027-12-31","implied":false,"name":"demo_enterprise.finance","policies":["Finance ledger maintenance"],"principal":"finance","privilege":"READ_VOLUME","type":"schema"},{"expires":"2027-12-31","implied":false,"name":"demo_enterprise.finance","policies":["Finance ledger maintenance"],"principal":"finance","privilege":"SELECT","type":"schema"},{"expires":"2027-12-31","implied":false,"name":"demo_enterprise.finance","policies":["Finance ledger maintenance"],"principal":"finance","privilege":"USE_SCHEMA","type":"schema"},{"expires":"2027-12-31","implied":false,"name":"demo_enterprise.finance","policies":["Finance ledger maintenance"],"principal":"finance","privilege":"WRITE_VOLUME","type":"schema"},{"expires":"","implied":true,"name":"demo_analytics","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"USE_CATALOG","type":"catalog"},{"expires":"","implied":true,"name":"demo_analytics.reporting","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"USE_SCHEMA","type":"schema"},{"expires":"","implied":false,"name":"demo_analytics.reporting.v_sales_summary","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"SELECT","type":"table"},{"expires":"","implied":true,"name":"demo_enterprise","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"USE_CATALOG","type":"catalog"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"EXECUTE","type":"schema"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"READ_VOLUME","type":"schema"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"SELECT","type":"schema"},{"expires":"","implied":false,"name":"demo_enterprise.sales","policies":["Sales analytics read"],"principal":"sales-analysts","privilege":"USE_SCHEMA","type":"schema"}],"issues":["no_principals","offer_term"]},"drift":{"added":["schema","demo_enterprise.sales","sales-analysts","MODIFY"],"counts":{"errors":0,"missing":1,"tracked":23,"unmanaged":1},"dropped":["schema","demo_enterprise.sales","sales-analysts","SELECT"],"missing":[{"principal":"sales-analysts","privilege":"SELECT","securable_name":"demo_enterprise.sales","securable_type":"schema"}],"status":"drift","unmanaged":[{"principal":"sales-analysts","privilege":"MODIFY","securable_name":"demo_enterprise.sales","securable_type":"schema"}]},"jsonld":{"@type":"Set","conflict":"prohibit","permission":[{"action":"read","assignee":"urn:ontos:audience:1a000001-0000-4000-8000-000000000001","target":"urn:ontos:asset-collection:1a100001-0000-4000-8000-000000000001"}],"profile":"http://ontos.app/odrl/profile/v1","prohibition":[{"action":"read","assignee":"urn:ontos:audience:1a000001-0000-4000-8000-000000000001","target":"urn:ontos:asset-collection:1a100003-0000-4000-8000-000000000003"}],"uid":"urn:ontos:policy:1a200001-0000-4000-8000-000000000001"},"matrix":[{"explanation":["Policy 'Sales analytics read v1.0.0' permits 'read'.","Policy 'Prepared sales — terms of use v1.0.0' permits 'read' once duties are fulfilled: ontos:acknowledgeTerms, ontos:obtainApproval."],"matches":[{"effect":"permit","kind":"permission","policy":"Sales analytics read v1.0.0","reasons":["in asset collection 'Sales data'","member of audience 'Sales Analysts'"]},{"effect":"pending_duties","kind":"permission","policy":"Prepared sales — terms of use v1.0.0","reasons":["offered by 'Prepared sales — terms of use v1.0.0' — access needs an Agreement (request access)"]}],"pending_duties":["ontos:acknowledgeTerms","ontos:obtainApproval"],"persona":"alice","request":"orders","verdict":"allow"},{"explanation":["Policy 'Sales analytics read v1.0.0' permits 'read'."],"matches":[{"effect":"permit","kind":"permission","policy":"Sales analytics read v1.0.0","reasons":["in asset collection 'Sales data'","member of audience 'Sales Analysts'"]}],"pending_duties":[],"persona":"alice","request":"summary","verdict":"allow"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"alice","request":"inv-read","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"alice","request":"inv-mod","verdict":"not_applicable"},{"explanation":["Policy 'Sales analytics read v1.0.0' prohibits 'read'."],"matches":[{"effect":"prohibit","kind":"prohibition","policy":"Sales analytics read v1.0.0","reasons":["in asset collection 'HR records'","member of audience 'Sales Analysts'"]}],"pending_duties":[],"persona":"alice","request":"hr","verdict":"deny"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"alice","request":"browse","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"alice","request":"features","verdict":"not_applicable"},{"explanation":["Policy 'Sales analytics read v1.0.0' permits 'read'.","Policy 'Prepared sales — terms of use v1.0.0' permits 'read' once duties are fulfilled: ontos:acknowledgeTerms, ontos:obtainApproval."],"matches":[{"effect":"permit","kind":"permission","policy":"Sales analytics read v1.0.0","reasons":["in asset collection 'Sales data'","member of audience 'Sales Analysts'"]},{"effect":"pending_duties","kind":"permission","policy":"Prepared sales — terms of use v1.0.0","reasons":["offered by 'Prepared sales — terms of use v1.0.0' — access needs an Agreement (request access)"]}],"pending_duties":["ontos:acknowledgeTerms","ontos:obtainApproval"],"persona":"bob","request":"orders","verdict":"allow"},{"explanation":["Policy 'Sales analytics read v1.0.0' permits 'read'."],"matches":[{"effect":"permit","kind":"permission","policy":"Sales analytics read v1.0.0","reasons":["in asset collection 'Sales data'","member of audience 'Sales Analysts'"]}],"pending_duties":[],"persona":"bob","request":"summary","verdict":"allow"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"bob","request":"inv-read","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"bob","request":"inv-mod","verdict":"not_applicable"},{"explanation":["Policy 'Sales analytics read v1.0.0' prohibits 'read'."],"matches":[{"effect":"prohibit","kind":"prohibition","policy":"Sales analytics read v1.0.0","reasons":["in asset collection 'HR records'","member of audience 'Sales Analysts'"]}],"pending_duties":[],"persona":"bob","request":"hr","verdict":"deny"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"bob","request":"browse","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"bob","request":"features","verdict":"not_applicable"},{"explanation":["Policy 'Prepared sales — terms of use v1.0.0' permits 'read' once duties are fulfilled: ontos:acknowledgeTerms, ontos:obtainApproval."],"matches":[{"effect":"pending_duties","kind":"permission","policy":"Prepared sales — terms of use v1.0.0","reasons":["offered by 'Prepared sales — terms of use v1.0.0' — access needs an Agreement (request access)"]}],"pending_duties":["ontos:acknowledgeTerms","ontos:obtainApproval"],"persona":"fin","request":"orders","verdict":"conditional"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"fin","request":"summary","verdict":"not_applicable"},{"explanation":["Policy 'Finance ledger maintenance v1.0.0' permits 'read'."],"matches":[{"effect":"permit","kind":"permission","policy":"Finance ledger maintenance v1.0.0","reasons":["in asset collection 'Finance ledger'","member of audience 'Finance Team'","dateTime lteq '2027-12-31T23:59:59Z': satisfied (value: now)"]}],"pending_duties":[],"persona":"fin","request":"inv-read","verdict":"allow"},{"explanation":["Policy 'Finance ledger maintenance v1.0.0' permits 'modify'."],"matches":[{"effect":"permit","kind":"permission","policy":"Finance ledger maintenance v1.0.0","reasons":["in asset collection 'Finance ledger'","member of audience 'Finance Team'","dateTime lteq '2027-12-31T23:59:59Z': satisfied (value: now)"]}],"pending_duties":[],"persona":"fin","request":"inv-mod","verdict":"allow"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"fin","request":"hr","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"fin","request":"browse","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"fin","request":"features","verdict":"not_applicable"},{"explanation":["Policy 'Prepared sales — terms of use v1.0.0' permits 'read' once duties are fulfilled: ontos:acknowledgeTerms, ontos:obtainApproval."],"matches":[{"effect":"pending_duties","kind":"permission","policy":"Prepared sales — terms of use v1.0.0","reasons":["offered by 'Prepared sales — terms of use v1.0.0' — access needs an Agreement (request access)"]}],"pending_duties":["ontos:acknowledgeTerms","ontos:obtainApproval"],"persona":"hr","request":"orders","verdict":"conditional"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"hr","request":"summary","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"hr","request":"inv-read","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"hr","request":"inv-mod","verdict":"not_applicable"},{"explanation":["Policy 'HR records read v1.0.0' permits 'read' once duties are fulfilled: ontos:acknowledgeTerms."],"matches":[{"effect":"pending_duties","kind":"permission","policy":"HR records read v1.0.0","reasons":["in asset collection 'HR records'","member of audience 'HR Partners'"]}],"pending_duties":["ontos:acknowledgeTerms"],"persona":"hr","request":"hr","verdict":"conditional"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"hr","request":"browse","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"hr","request":"features","verdict":"not_applicable"},{"explanation":["Policy 'Prepared sales — terms of use v1.0.0' permits 'read' once duties are fulfilled: ontos:acknowledgeTerms, ontos:obtainApproval."],"matches":[{"effect":"pending_duties","kind":"permission","policy":"Prepared sales — terms of use v1.0.0","reasons":["offered by 'Prepared sales — terms of use v1.0.0' — access needs an Agreement (request access)"]}],"pending_duties":["ontos:acknowledgeTerms","ontos:obtainApproval"],"persona":"iris","request":"orders","verdict":"conditional"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"iris","request":"summary","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"iris","request":"inv-read","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"iris","request":"inv-mod","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"iris","request":"hr","verdict":"not_applicable"},{"explanation":["Policy 'Steward catalog browse v1.0.0' permits 'ontos:browse'."],"matches":[{"effect":"permit","kind":"permission","policy":"Steward catalog browse v1.0.0","reasons":["audience 'Data Stewards' refinement: ontos:businessRole eq 'Data Steward': satisfied (value ['Data Steward'])","member of audience 'Data Stewards'"]}],"pending_duties":[],"persona":"iris","request":"browse","verdict":"allow"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"iris","request":"features","verdict":"not_applicable"},{"explanation":["Policy 'Prepared sales — terms of use v1.0.0' permits 'read' once duties are fulfilled: ontos:acknowledgeTerms, ontos:obtainApproval."],"matches":[{"effect":"pending_duties","kind":"permission","policy":"Prepared sales — terms of use v1.0.0","reasons":["offered by 'Prepared sales — terms of use v1.0.0' — access needs an Agreement (request access)"]}],"pending_duties":["ontos:acknowledgeTerms","ontos:obtainApproval"],"persona":"dan","request":"orders","verdict":"conditional"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"dan","request":"summary","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"dan","request":"inv-read","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"dan","request":"inv-mod","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"dan","request":"hr","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"dan","request":"browse","verdict":"not_applicable"},{"explanation":["No applicable permission — denied by default."],"matches":[],"pending_duties":[],"persona":"dan","request":"features","verdict":"not_applicable"}],"personas":[{"groups":[],"id":"alice","label":"Alice","principal":"alice.chen@example.com","role":"Sales analyst (named user)"},{"groups":["group:sales-analysts"],"id":"bob","label":"Bob","principal":"bob@example.com","role":"member of sales-analysts"},{"groups":["group:finance"],"id":"fin","label":"Farah","principal":"farah@example.com","role":"member of finance"},{"groups":["group:hr-partners"],"id":"hr","label":"Hugo","principal":"hugo@example.com","role":"member of hr-partners"},{"attributes":{"ontos:businessRole":["Data Steward"]},"groups":[],"id":"iris","label":"Iris","principal":"iris.steward@example.com","role":"holds Data Steward role"},{"groups":["group:data-science"],"id":"dan","label":"Dan","principal":"dan@example.com","role":"member of data-science"}],"policies":[{"conflict":"prohibit","id":"1a200001-0000-4000-8000-000000000001","name":"Sales analytics read","rules":[{"action":"read","assignee":"urn:ontos:audience:1a000001-0000-4000-8000-000000000001","assigner":"","constraint":[],"duty":[],"kind":"permission","target":"urn:ontos:asset-collection:1a100001-0000-4000-8000-000000000001"},{"action":"read","assignee":"urn:ontos:audience:1a000001-0000-4000-8000-000000000001","assigner":"","constraint":[],"duty":[],"kind":"prohibition","target":"urn:ontos:asset-collection:1a100003-0000-4000-8000-000000000003"}],"status":"active","type":"Set","uid":"urn:ontos:policy:1a200001-0000-4000-8000-000000000001"},{"conflict":"prohibit","id":"1a200002-0000-4000-8000-000000000002","name":"Finance ledger maintenance","rules":[{"action":"read","assignee":"urn:ontos:audience:1a000002-0000-4000-8000-000000000002","assigner":"","constraint":["dateTime lteq 2027-12-31T23:59:59Z"],"duty":[],"kind":"permission","target":"urn:ontos:asset-collection:1a100002-0000-4000-8000-000000000002"},{"action":"modify","assignee":"urn:ontos:audience:1a000002-0000-4000-8000-000000000002","assigner":"","constraint":["dateTime lteq 2027-12-31T23:59:59Z"],"duty":[],"kind":"permission","target":"urn:ontos:asset-collection:1a100002-0000-4000-8000-000000000002"}],"status":"active","type":"Set","uid":"urn:ontos:policy:1a200002-0000-4000-8000-000000000002"},{"conflict":"prohibit","id":"1a200003-0000-4000-8000-000000000003","name":"Steward catalog browse","rules":[{"action":"ontos:browse","assignee":"urn:ontos:audience:1a000005-0000-4000-8000-000000000005","assigner":"","constraint":[],"duty":[],"kind":"permission","target":"uc:demo_enterprise"}],"status":"active","type":"Set","uid":"urn:ontos:policy:1a200003-0000-4000-8000-000000000003"},{"conflict":"prohibit","id":"1a200004-0000-4000-8000-000000000004","name":"HR records read","rules":[{"action":"read","assignee":"urn:ontos:audience:1a000003-0000-4000-8000-000000000003","assigner":"","constraint":[],"duty":["ontos:acknowledgeTerms"],"kind":"permission","target":"urn:ontos:asset-collection:1a100003-0000-4000-8000-000000000003"}],"status":"active","type":"Set","uid":"urn:ontos:policy:1a200004-0000-4000-8000-000000000004"},{"conflict":"prohibit","id":"1a200005-0000-4000-8000-000000000005","name":"Prepared sales — terms of use","rules":[{"action":"read","assignee":"","assigner":"user:john.doe@company.com","constraint":[],"duty":["ontos:acknowledgeTerms"],"kind":"permission","target":"uc:demo_enterprise.sales.orders"},{"action":"modify","assignee":"","assigner":"user:john.doe@company.com","constraint":[],"duty":[],"kind":"prohibition","target":"uc:demo_enterprise.sales.orders"}],"status":"active","type":"Offer","uid":"urn:ontos:policy:1a200005-0000-4000-8000-000000000005"},{"conflict":"prohibit","id":"1a200006-0000-4000-8000-000000000006","name":"Customer features for data science","rules":[{"action":"read","assignee":"urn:ontos:audience:1a000004-0000-4000-8000-000000000004","assigner":"","constraint":[],"duty":[],"kind":"permission","target":"uc:demo_analytics.data_science.v_customer_features"}],"status":"draft","type":"Set","uid":"urn:ontos:policy:1a200006-0000-4000-8000-000000000006"}],"release":{"direct_refused":"AccessPolicyError","ledger":23,"modes":["manual"],"sql":["GRANT USE CATALOG ON CATALOG `demo_analytics` TO `alice.chen@example.com`;","GRANT USE CATALOG ON CATALOG `demo_enterprise` TO `alice.chen@example.com`;","GRANT USE SCHEMA ON SCHEMA `demo_analytics`.`reporting` TO `alice.chen@example.com`;","GRANT EXECUTE, READ VOLUME, SELECT, USE SCHEMA ON SCHEMA `demo_enterprise`.`sales` TO `alice.chen@example.com`;","GRANT SELECT ON TABLE `demo_analytics`.`reporting`.`v_sales_summary` TO `alice.chen@example.com`;","GRANT USE CATALOG ON CATALOG `demo_enterprise` TO `finance`;","GRANT EXECUTE, MODIFY, READ VOLUME, SELECT, USE SCHEMA, WRITE VOLUME ON SCHEMA `demo_enterprise`.`finance` TO `finance`;","GRANT USE CATALOG ON CATALOG `demo_analytics` TO `sales-analysts`;","GRANT USE CATALOG ON CATALOG `demo_enterprise` TO `sales-analysts`;","GRANT USE SCHEMA ON SCHEMA `demo_analytics`.`reporting` TO `sales-analysts`;","GRANT EXECUTE, READ VOLUME, SELECT, USE SCHEMA ON SCHEMA `demo_enterprise`.`sales` TO `sales-analysts`;","GRANT SELECT ON TABLE `demo_analytics`.`reporting`.`v_sales_summary` TO `sales-analysts`;"],"status":"applied"},"requests":[{"action":"read","asset":"uc:demo_enterprise.sales.orders","id":"orders","label":"read sales.orders"},{"action":"read","asset":"uc:demo_analytics.reporting.v_sales_summary","id":"summary","label":"read v_sales_summary"},{"action":"read","asset":"uc:demo_enterprise.finance.invoices","id":"inv-read","label":"read finance.invoices"},{"action":"modify","asset":"uc:demo_enterprise.finance.invoices","id":"inv-mod","label":"modify finance.invoices"},{"action":"read","asset":"uc:demo_enterprise.hr.employees","id":"hr","label":"read hr.employees"},{"action":"ontos:browse","asset":"uc:demo_enterprise.finance","id":"browse","label":"browse finance"},{"action":"read","asset":"uc:demo_analytics.data_science.v_customer_features","id":"features","label":"read v_customer_features"}],"source":"src/backend/src/data/demo_access_policies.yaml (Ontos retail demo)","target":{"key":"uc","modes":["manual","indirect"],"name":"Unity Catalog — demo catalogs","schedule":"0 0 6 * * ?","scope":["demo_enterprise","demo_analytics"],"system":"uc"}}/* VIZ-DATA:END */;
+
+  // Everything below is derived; titles, captions and notes quote these values, never retyped numbers.
+  const AP = (() => {
+    const d = VIZ_DATA;
+    const aud = Object.fromEntries((d.audiences || []).map(a => [a.uid, a]));
+    const coll = Object.fromEntries((d.collections || []).map(c => [c.uid, c]));
+    const nameOf = ref => aud[ref]?.name || coll[ref]?.name || String(ref || '').replace(/^uc:/, '');
+    const kindOf = ref => (aud[ref] ? 'audience' : coll[ref] ? 'collection' : String(ref || '').startsWith('uc:') ? 'asset' : 'party');
+    const rules = (d.policies || []).flatMap(p => p.rules.map((r, k) => ({ ...r, policy: p, k })));
+    const persona = Object.fromEntries((d.personas || []).map(p => [p.id, p]));
+    const request = Object.fromEntries((d.requests || []).map(r => [r.id, r]));
+    const compiledBy = new Set((d.compile?.grants || []).flatMap(g => g.policies));
+    const gated = new Set(d.compile?.gated || []);
+    const outcome = p => (p.status !== 'active' ? 'draft' : compiledBy.has(p.name) ? 'compiled' : gated.has(p.name) ? 'gated' : 'none');
+    // The runbook ships one statement per (principal, securable): the ledger slide shows those rows.
+    const groups = d3.groups(d.compile?.grants || [], g => `${g.principal}|${g.type}|${g.name}`).map(([key, gs]) => {
+      const [principal, type, name] = key.split('|');
+      return { key, principal, type, name, grants: gs, expires: gs.find(g => g.expires)?.expires || '' };
+    });
+    return { d, aud, coll, nameOf, kindOf, rules, persona, request, outcome, groups, compiledBy, gated };
+  })();
+
+  (() => {
+    const d = AP.d, m = d.matrix || [];
+    const applies = m.filter(c => c.verdict !== 'not_applicable');
+    const offerName = (d.policies.find(p => p.type === 'Offer') || {}).name;
+    const offerOnly = applies.filter(c => c.matches.length && c.matches.every(x => x.policy.startsWith(offerName)));
+    const audRefs = AP.rules.filter(r => AP.kindOf(r.assignee) === 'audience').length;
+    const rule = d.policies.find(p => p.uid === d.jsonld.uid) || {};
+    fact('cover.policies', d.policies.length);
+    fact('cover.audiences', d.audiences.length);
+    fact('cover.collections', d.collections.length);
+    fact('rule.name', rule.name);
+    fact('net.audRefs', audRefs);
+    fact('mx.applies', applies.length);
+    fact('mx.cells', m.length);
+    fact('mx.offerOnly', offerOnly.length);
+    fact('mx.deny', m.filter(c => c.verdict === 'deny').length);
+    fact('mx.allow', m.filter(c => c.verdict === 'allow').length);
+    fact('mx.pending', m.filter(c => c.verdict === 'conditional').length);
+    fact('pipe.grants', d.compile.grants.length);
+    fact('pipe.policies', AP.compiledBy.size);
+    fact('pipe.gated', list([...AP.gated]));
+    fact('pipe.sql', d.release.sql.length);
+    fact('pipe.modes', list(d.target.modes));
+    fact('led.rows', AP.groups.length);
+    fact('led.timebound', d.compile.grants.filter(g => g.expires).length);
+    fact('led.expiry', (d.compile.grants.find(g => g.expires) || {}).expires || '');
+    fact('drift.summary', `${plural(d.drift.counts.missing, 'missing grant')} and ${d.drift.counts.unmanaged} unmanaged`);
+    fact('target.name', d.target.name);
+    fact('offer.name', offerName);
+
+    // The claims each title makes, checked against the data the slides draw.
+    claim(d.jsonld.permission?.length && d.jsonld.prohibition?.length && AP.aud[d.jsonld.permission[0].assignee] && AP.coll[d.jsonld.permission[0].target],
+      'odrl-rule: the policy has a permission and a prohibition whose assignee is an audience and whose target is a collection');
+    claim(AP.rules.every(r => AP.kindOf(r.assignee) !== 'party' || !r.assignee), 'wiring: every assignee is an audience IRI (no inline principals)');
+    claim(applies.length < m.length, 'verdicts: not every request meets a rule');
+    claim(m.some(c => c.verdict === 'deny' && c.matches.some(x => x.kind === 'prohibition')
+      && d.policies.some(p => p.rules.some(r => r.kind === 'permission' && r.assignee === p.rules.find(q => q.kind === 'prohibition')?.assignee))),
+    'verdicts: a prohibition denies a person whose audience also holds a permission');
+    claim(!d.compile.errors && d.release.status === 'applied' && d.release.modes.join() === 'manual' && d.release.direct_refused,
+      'release-pipeline: compiles clean, Direct is refused, ships Manual and is confirmed applied');
+    claim(AP.groups.length === d.release.sql.length && d.release.ledger === d.compile.grants.length, 'grant-ledger: one statement per group and one ledger row per grant');
+    claim(d.drift.status === 'drift' && d.drift.counts.missing === 1 && d.drift.counts.unmanaged === 1, 'grant-ledger: reconcile reports the injected drift');
+  })();
+
+  const VERDICT = {
+    allow: { word: 'allow', col: () => COL.ok },
+    conditional: { word: 'pending', col: () => COL.cat[1] },
+    deny: { word: 'deny', col: () => COL.bad },
+    not_applicable: { word: '—', col: () => null },
+  };
+  const OUTCOME = {
+    compiled: { label: 'compiled to grants', short: 'compiled', col: () => COL.ok },
+    gated: { label: 'gated by open duties', short: 'gated', col: () => COL.cat[1] },
+    none: { label: 'no grantable principals', short: 'no principals', col: () => COL.muted },
+    draft: { label: 'draft, not evaluated', short: 'draft', col: () => COL.faint },
+  };
+  const kvRows = rows => rows.map(([k, v, hot]) => `<tr${hot ? ' class="hot"' : ''}><td>${k}</td><td>${v}</td></tr>`).join('');
+  const cap = s => s[0].toUpperCase() + s.slice(1);
+  const shortPolicy = s => String(s).replace(/ v\d+\.\d+\.\d+$/, '');
+  function setCaption(whatEl, numEl, st) {
+    whatEl.innerHTML = '<span></span>';
+    whatEl.firstChild.textContent = st.what;
+    numEl.innerHTML = `<span>${st.num}</span>`;
+  }
+  </script>
+
+  <script>
+  /* ───────── Shared wiring graph (cover motif and slide 02): five fixed columns, computed from the data ───────── */
+  const WIRE = (() => {
+    const d = AP.d, W = 1000, H = 470;
+    const COLS = [
+      { key: 'principal', title: 'Principals', x: 92, w: 164 },
+      { key: 'audience', title: 'Audiences', x: 294, w: 150 },
+      { key: 'policy', title: 'Policies', x: 500, w: 180 },
+      { key: 'asset', title: 'Assets', x: 712, w: 168 },
+      { key: 'target', title: 'Target', x: 912, w: 150 },
+    ];
+    const nodes = [], edges = [], seen = new Set();
+    const add = (id, col, label, extra = {}) => { if (!seen.has(id)) { seen.add(id); nodes.push({ id, col, label, ...extra }); } return id; };
+    const audIx = new Map(d.audiences.map((a, i) => [a.uid, i]));
+    d.audiences.forEach(a => {
+      a.members.forEach(m => {
+        const [t, v] = m.includes(':') ? [m.split(':')[0], m.split(':').slice(1).join(':')] : ['user', m];
+        edges.push({ s: add(`p:${m}`, 'principal', `${t} ${v.replace(/@.*/, '')}`, { ptype: t }), t: add(a.uid, 'audience', a.name, { dynamic: false }), kind: 'member' });
+      });
+      (a.refinement || []).forEach(r => {
+        const label = `role: ${r.rightOperand}`;
+        edges.push({ s: add(`p:role:${r.rightOperand}`, 'principal', label, { ptype: 'role' }), t: add(a.uid, 'audience', a.name, { dynamic: true }), kind: 'refinement' });
+      });
+      add(a.uid, 'audience', a.name);
+    });
+    const policies = [...d.policies].sort((a, b) => {
+      const ia = Math.min(...a.rules.map(r => audIx.get(r.assignee) ?? 99)), ib = Math.min(...b.rules.map(r => audIx.get(r.assignee) ?? 99));
+      return ia - ib || a.id.localeCompare(b.id);
+    });
+    policies.forEach(p => add(p.uid, 'policy', p.name, { policy: p }));
+    const assetUse = new Map();
+    policies.forEach((p, pi) => p.rules.forEach(r => {
+      if (!assetUse.has(r.target)) assetUse.set(r.target, []);
+      assetUse.get(r.target).push(pi);
+      if (r.assignee) edges.push({ s: r.assignee, t: p.uid, kind: 'assignee', rule: r });
+      edges.push({ s: p.uid, t: r.target, kind: r.kind === 'prohibition' ? 'prohibit' : 'target', rule: r });
+    }));
+    [...assetUse.entries()].map(([ref, ix]) => ({ ref, bary: d3.mean(ix) }))
+      .sort((a, b) => a.bary - b.bary || a.ref.localeCompare(b.ref))
+      .forEach(({ ref }) => add(ref, 'asset', AP.coll[ref] ? AP.nameOf(ref) : ref.replace(/^uc:/, '').split('.').slice(-1)[0], { collection: !!AP.coll[ref], ref }));
+    const tgt = add(`target:${d.target.key}`, 'target', d.target.name.split(' — ')[0], {});
+    nodes.filter(n => n.col === 'asset').forEach(n => edges.push({ s: n.id, t: tgt, kind: 'scope' }));
+    // de-duplicate (two rules of one policy can share an assignee)
+    const uniq = [...new Map(edges.map(e => [`${e.s}>${e.t}>${e.kind}`, e])).values()];
+    const colOf = Object.fromEntries(COLS.map(c => [c.key, c]));
+    const byCol = d3.group(nodes, n => n.col);
+    const Y0 = 82, Y1 = 436;
+    nodes.forEach(n => {
+      const list = byCol.get(n.col), i = list.indexOf(n), k = list.length;
+      n.x = colOf[n.col].x;
+      n.y = k === 1 ? (Y0 + Y1) / 2 : Y0 + (i * (Y1 - Y0)) / (k - 1);
+      n.w = colOf[n.col].w;
+    });
+    const node = Object.fromEntries(nodes.map(n => [n.id, n]));
+    return { W, H, COLS, nodes, edges: uniq, node, BH: 30 };
+  })();
+
+  function wirePath(e) {
+    const a = WIRE.node[e.s], b = WIRE.node[e.t], x1 = a.x + a.w / 2, x2 = b.x - b.w / 2, mx = (x1 + x2) / 2;
+    return `M${x1},${a.y}C${mx},${a.y} ${mx},${b.y} ${x2},${b.y}`;
+  }
+
+  /* ───────── 00 · cover: a quiet motif of the wiring graph ───────── */
+  registerViz('cover', slide => {
+    const svg = svgIn(slide.querySelector('#cover-art'), 1000, 625), g = svg.append('g').attr('transform', 'translate(0,70)');
+    const colFill = { principal: COL.cat[0], audience: COL.cat[2], policy: COL.cat[1], asset: COL.cat[3], target: COL.cat[4] };
+    g.selectAll('path').data(WIRE.edges).join('path').attr('d', wirePath).attr('fill', 'none')
+      .attr('stroke', e => (e.kind === 'prohibit' ? COL.bad : COL.faint)).attr('stroke-width', 1.6).attr('opacity', 0.85);
+    g.selectAll('rect').data(WIRE.nodes).join('rect')
+      .attr('x', n => n.x - n.w / 2).attr('y', n => n.y - 9).attr('width', n => n.w).attr('height', 18).attr('rx', 9)
+      .attr('fill', n => colFill[n.col]).attr('opacity', 0.9);
+    return {};
+  });
+
+  /* ───────── 01 · odrl-rule: the JSON-LD as lines; each state highlights one part ───────── */
+  registerViz('odrl-rule', slide => {
+    const W = 800, H = 430, LH = 22.5, X0 = 26, Y0 = 34, FS = 13;
+    const d = AP.d, j = d.jsonld, $ = id => slide.querySelector(`#${id}`);
+    const q = s => `"${s}"`;
+    const lines = [{ t: '{' }];
+    const prop = (k, v, part, ref, last, ind = 1) => lines.push({ t: `${'  '.repeat(ind)}${q(k)}: ${q(v)}${last ? '' : ','}`, part, ref, key: k });
+    prop('uid', j.uid, 'policy');
+    prop('@type', j['@type'], 'policy');
+    prop('profile', j.profile, 'policy');
+    prop('conflict', j.conflict, 'policy');
+    ['permission', 'prohibition'].forEach((kind, ki) => {
+      const r = j[kind][0];
+      lines.push({ t: `  ${q(kind)}: [{`, part: kind });
+      prop('action', r.action, kind, null, false, 2);
+      prop('target', r.target, kind, r.target, false, 2);
+      prop('assignee', r.assignee, kind, r.assignee, true, 2);
+      lines.push({ t: `  }]${ki ? '' : ','}`, part: kind });
+    });
+    lines.push({ t: '}' });
+    const refs = [...new Set(lines.filter(l => l.ref).map(l => l.ref))].sort((a, b) => (AP.kindOf(a) === 'audience' ? -1 : 0) - (AP.kindOf(b) === 'audience' ? -1 : 0) || a.localeCompare(b));
+    const refNo = Object.fromEntries(refs.map((r, i) => [r, i + 1]));
+
+    const svg = svgIn($('stage-fac'), W, H);
+    const rows = svg.append('g').selectAll('g').data(lines).join('g').attr('transform', (_, i) => `translate(0,${Y0 + i * LH})`);
+    const hi = rows.append('rect').attr('y', -15).attr('height', LH - 2).attr('rx', 5).attr('fill', COL.accent).attr('opacity', 0);
+    const txt = rows.append('text').attr('class', 'mono').attr('x', X0).attr('font-size', FS).attr('xml:space', 'preserve').text(l => l.t);
+    // The highlight hugs the rendered line (indent included), measured after fonts are ready.
+    const indentW = textW('MM', FS, { mono: true }) / 2;
+    txt.each(function (l) {
+      const lead = l.t.length - l.t.trimStart().length, w = this.getComputedTextLength();
+      l.hx = X0 + (lead ? lead * indentW : 0) - 8;
+      l.hw = (lead ? w - lead * indentW : w) + 16;
+      if (X0 + w > W - 60) console.error(`odrl-rule: line too wide: ${l.t}`);
+    });
+    hi.attr('x', l => l.hx).attr('width', l => l.hw);
+    const badges = rows.filter(l => !!l.ref).append('g').attr('transform', `translate(${W - 34},-4)`);
+    badges.append('circle').attr('r', 10).attr('fill', COL.hot);
+    badges.append('text').attr('text-anchor', 'middle').attr('y', 4).attr('font-size', 11.5).attr('font-weight', 700).attr('fill', COL.stage).text(l => refNo[l.ref]);
+
+    const audName = AP.nameOf(j.permission[0].assignee), permT = AP.nameOf(j.permission[0].target), proT = AP.nameOf(j.prohibition[0].target);
+    const refItem = r => {
+      if (AP.kindOf(r) === 'audience') {
+        const a = AP.aud[r];
+        return `${a.name} · Audience · ${plural(a.members.length, 'member')}`;
+      }
+      const c = AP.coll[r];
+      return `${c.name} · Asset Collection · ${plural(c.members.length, 'securable')}`;
+    };
+    const STATES = [
+      { on: l => l.part === 'policy', kicker: 'Part 1 · Policy', head: 'A policy is a set of rules with one identity',
+        body: `uid names it; @type is Set, Offer or Agreement; profile pins the Ontos ODRL vocabulary; conflict decides what wins when a permission and a prohibition both match.`,
+        kv: [['@type', j['@type'], true], ['conflict', j.conflict, false], ['profile', 'Ontos v1', false]],
+        what: 'The policy header: an IRI, a type, the Ontos profile and the conflict strategy.',
+        num: `@type <b>${j['@type']}</b> · conflict ${j.conflict} · profile ${j.profile.replace(/^https?:\/\//, '')}` },
+      { on: l => l.part === 'permission', kicker: 'Part 2 · Permission', head: `${audName} may read ${permT}`,
+        body: 'A rule is action + target + assignee, optionally with constraints and duties. Ontos stores rules atomized: one action, one target, one assignee each.',
+        kv: [['action', j.permission[0].action, true], ['target', permT, false], ['assignee', audName, false]],
+        what: 'A permission: who (assignee) may do what (action) on which asset (target).',
+        num: `permission · <b>${j.permission[0].action}</b> · ${permT} · ${audName}` },
+      { on: l => l.part === 'prohibition', kicker: 'Part 3 · Prohibition', head: `${audName} may not read ${proT}`,
+        body: `A prohibition has the same shape. With conflict = ${j.conflict}, it wins over any permission that also matches the request, in this policy or another.`,
+        kv: [['action', j.prohibition[0].action, true], ['target', proT, false], ['wins over', 'permission', true]],
+        what: `A prohibition: the same audience is denied ${proT}, and conflict = ${j.conflict} makes it win.`,
+        num: `prohibition · <b>${j.prohibition[0].action}</b> · ${proT} · conflict ${j.conflict}` },
+      { on: l => !!l.ref, kicker: 'Part 4 · References', head: `${plural(refs.length, 'IRI')}, ${plural(refs.length, 'entity', 'entities')} of their own`,
+        body: 'Targets and assignees are not lists of names: they point at an Audience and at Asset Collections, governed and versioned separately and reused by many policies.',
+        kv: [['audiences', refs.filter(r => AP.kindOf(r) === 'audience').length, true], ['collections', refs.filter(r => AP.kindOf(r) === 'collection').length, true], ['inline names', 0, false]],
+        what: 'The numbered IRIs resolve to the audience and the two asset collections listed beside the code.',
+        num: refs.map(r => `<b>${refNo[r]}</b> ${AP.nameOf(r)}`).join(' · ') },
+    ];
+    $('fac-refs').innerHTML = refs.map(r => `<li><span class="badge">${refNo[r]}</span><span>${refItem(r)}</span></li>`).join('');
+    const refLis = [...$('fac-refs').children];
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const st = STATES[state];
+      setButtons(state);
+      T(hi, animate, DUR.fade).attr('opacity', l => (st.on(l) ? 0.22 : 0));
+      T(txt, animate, DUR.fade).attr('fill', l => (st.on(l) ? COL.ink : COL.muted)).attr('opacity', l => (st.on(l) ? 1 : 0.62));
+      T(badges, animate, DUR.fade).attr('opacity', state === 3 ? 1 : 0);
+      refLis.forEach(li => { li.hidden = state !== 3; });
+      $('fac-kicker').textContent = st.kicker;
+      $('fac-head').textContent = st.head;
+      $('fac-body').textContent = st.body;
+      $('fac-kv').innerHTML = kvRows(st.kv);
+      setCaption($('fac-what'), $('fac-num'), st);
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  /* ───────── 02 · wiring: one persistent graph, four lenses that only restyle ───────── */
+  registerViz('wiring', slide => {
+    const { W, H, COLS, nodes, edges, node, BH } = WIRE, d = AP.d, $ = id => slide.querySelector(`#${id}`);
+    const svg = svgIn($('stage-net'), W, H);
+    svg.append('g').selectAll('text').data(COLS).join('text').attr('x', c => c.x).attr('y', 36).attr('text-anchor', 'middle')
+      .attr('font-size', 11).attr('font-weight', 700).attr('letter-spacing', '.12em').attr('fill', COL.muted).text(c => c.title.toUpperCase());
+    const EDGE_COL = { member: COL.cat[0], refinement: COL.cat[0], assignee: COL.cat[2], target: COL.cat[1], prohibit: COL.bad, scope: COL.faint };
+    const paths = svg.append('g').selectAll('path').data(edges, e => `${e.s}>${e.t}>${e.kind}`).join('path')
+      .attr('d', wirePath).attr('fill', 'none').attr('stroke-width', 1.8)
+      .attr('stroke-dasharray', e => (e.kind === 'prohibit' || e.kind === 'refinement' ? '5 4' : null));
+    const ng = svg.append('g').selectAll('g').data(nodes, n => n.id).join('g').attr('transform', n => `translate(${n.x},${n.y})`);
+    const box = ng.append('rect').attr('x', n => -n.w / 2).attr('y', -BH / 2).attr('width', n => n.w).attr('height', BH).attr('rx', 8)
+      .attr('stroke-width', 1.5).attr('stroke-dasharray', n => (n.policy?.type === 'Offer' || n.policy?.status === 'draft' || n.ptype === 'role' ? '4 3' : null));
+    const lab = ng.append('text').attr('x', 0).attr('y', 4.5).attr('text-anchor', 'middle').attr('fill', COL.ink);
+    lab.each(function (n) { fillText(d3.select(this), n.label, { size: 12, minSize: 9.5, maxW: n.w - 14, maxLines: 1, mono: n.col === 'principal' || (n.col === 'asset' && !n.collection) }); });
+    const colFill = { principal: 'rgba(124,192,245,.14)', audience: 'rgba(143,221,176,.14)', policy: 'rgba(242,193,78,.12)', asset: 'rgba(195,166,242,.14)', target: 'rgba(245,158,139,.14)' };
+    const colStroke = { principal: COL.cat[0], audience: COL.cat[2], policy: COL.cat[1], asset: COL.cat[3], target: COL.cat[4] };
+
+    const audiences = nodes.filter(n => n.col === 'audience'), principals = nodes.filter(n => n.col === 'principal');
+    const assets = nodes.filter(n => n.col === 'asset'), pols = nodes.filter(n => n.col === 'policy');
+    const outcomeOf = n => AP.outcome(n.policy);
+    const nOut = k => pols.filter(n => outcomeOf(n) === k).length;
+    const membersOf = a => edges.filter(e => e.t === a.id && (e.kind === 'member' || e.kind === 'refinement'));
+    const collAssets = assets.filter(n => n.collection), directAssets = assets.filter(n => !n.collection);
+    const grantsBy = name => d.compile.grants.filter(g => g.policies.includes(name)).length;
+    const offer = pols.find(n => n.policy.type === 'Offer');
+    const dyn = audiences.filter(a => membersOf(a).some(e => e.kind === 'refinement'));
+
+    const LENSES = [
+      { on: () => true, edgeOn: () => true,
+        kicker: 'Lens 1 · References', head: `${pols.length} policies point at ${audiences.length} audiences and ${assets.length} assets`,
+        body: `Lines are stored references: members, assignees, targets and the target's scope. Dashed red is a prohibition. The Offer has no assignee: it names terms, not people.`,
+        kv: [['Principals', principals.length], ['Audiences', audiences.length], ['Policies', pols.length], ['Assets', assets.length]],
+        what: 'The whole demo example as references, left to right: principals, audiences, policies, assets, target.',
+        num: `<b>${edges.length}</b> references · ${plural(edges.filter(e => e.kind === 'prohibit').length, 'prohibition')} · 1 Offer without an assignee` },
+      { on: n => n.col === 'principal' || n.col === 'audience', edgeOn: e => e.kind === 'member' || e.kind === 'refinement' || e.kind === 'assignee',
+        kicker: 'Lens 2 · Who', head: `${audiences.length} audiences resolve to ${principals.length} principals; ${word(dyn.length)} by role, not by list`,
+        body: `An audience is an odrl:PartyCollection. Static members are groups and users. ${dyn.map(a => a.label).join(', ')} is dynamic: a refinement on ontos:businessRole, resolved when access is checked or compiled.`,
+        kv: audiences.map(a => [a.label, membersOf(a).some(e => e.kind === 'refinement') ? 'by role' : plural(membersOf(a).length, 'member'), membersOf(a).some(e => e.kind === 'refinement')]),
+        what: 'Who: members flow into audiences, and audiences into the policies that name them as assignee.',
+        num: audiences.map(a => `${a.label.toLowerCase()} ${membersOf(a).length}`).join(' · ') },
+      { on: n => n.col === 'policy' || n.col === 'asset' || n.col === 'target', edgeOn: e => e.kind === 'target' || e.kind === 'prohibit' || e.kind === 'scope',
+        kicker: 'Lens 3 · What', head: `${word(collAssets.length)} asset collections and ${word(directAssets.length)} direct references name the data`,
+        body: 'An asset collection is an odrl:AssetCollection of UC securables. A rule may also name one securable directly. Every asset here sits inside the target\'s scope.',
+        kv: collAssets.map(n => [n.label, plural(AP.coll[n.id].members.length, 'securable')]).concat([['direct refs', directAssets.length, true]]),
+        what: 'What: rules point at collections or single securables; all of them fall inside the target scope.',
+        num: `scope <b>${list(d.target.scope)}</b> · ${collAssets.length} collections · ${directAssets.length} direct` },
+      { on: n => n.col === 'policy' || n.col === 'target', edgeOn: e => e.kind === 'assignee' && AP.outcome(node[e.t].policy) === 'compiled',
+        kicker: 'Lens 4 · Compile', head: `${word(nOut('compiled'))} policies compile to grants; the rest wait or don't apply`,
+        body: 'Only active policies compile. Duties gate a permission until fulfilled, a dynamic audience has no static principals to grant to, and a draft is never evaluated.',
+        kv: Object.keys(OUTCOME).map(k => [OUTCOME[k].short, k === 'compiled' ? `${nOut(k)} · ${plural(d.compile.grants.length, 'grant')}` : nOut(k), k === 'compiled']),
+        what: 'Policies colored by what the compiler did with them for this target.',
+        num: Object.keys(OUTCOME).map(k => `${OUTCOME[k].label} <b>${nOut(k)}</b>`).join(' · ') },
+    ];
+    claim(LENSES[1].kv.length === audiences.length && dyn.length === 1, 'wiring: exactly one audience is dynamic');
+
+    let lens = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { lens = Number(v); paint(true); });
+    function paint(animate) {
+      const L = LENSES[lens];
+      setButtons(lens);
+      T(paths, animate, DUR.fade).attr('stroke', e => EDGE_COL[e.kind]).attr('opacity', e => (L.edgeOn(e) ? 0.95 : 0.12));
+      T(box, animate, DUR.fade)
+        .attr('fill', n => (lens === 3 && n.col === 'policy' ? d3.color(OUTCOME[outcomeOf(n)].col()).copy({ opacity: 0.28 }).formatRgb() : colFill[n.col]))
+        .attr('stroke', n => (lens === 3 && n.col === 'policy' ? OUTCOME[outcomeOf(n)].col() : colStroke[n.col]));
+      T(ng, animate, DUR.fade).attr('opacity', n => (L.on(n) ? 1 : 0.3));
+      $('net-kicker').textContent = L.kicker;
+      $('net-head').textContent = L.head;
+      $('net-body').textContent = L.body;
+      $('net-kv').innerHTML = kvRows(L.kv);
+      setCaption($('net-what'), $('net-num'), L);
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+
+  <script>
+  /* ───────── 03 · verdicts: persona × request cells are buttons; the drawer has fixed-height slots ───────── */
+  registerViz('verdicts', slide => {
+    const d = AP.d, grid = slide.querySelector('#mx-grid'), $ = id => slide.querySelector(`#${id}`);
+    const tint = v => { const c = VERDICT[v].col(); return c ? d3.color(c).copy({ opacity: 0.42 }).formatRgb() : 'rgba(255,255,255,.04)'; };
+    ['allow', 'conditional', 'deny', 'not_applicable'].forEach((v, i) => { $(['lg-allow', 'lg-pending', 'lg-deny', 'lg-none'][i]).style.background = tint(v); });
+    const cell = (p, r) => d.matrix.find(c => c.persona === p && c.request === r);
+    const SHORT = { orders: 'sales.orders', summary: 'sales summary', 'inv-read': 'invoices', 'inv-mod': 'invoices', hr: 'employees', browse: 'finance', features: 'features' };
+    const ROLE = { alice: 'named user', bob: 'sales-analysts', fin: 'finance', hr: 'hr-partners', iris: 'Data Steward', dan: 'data-science' };
+    const DUTY = { 'ontos:acknowledgeTerms': 'terms', 'ontos:obtainApproval': 'approval' };
+    const activeN = d.policies.filter(p => p.status === 'active').length;
+    grid.innerHTML = '<div></div>' + d.requests.map(r => `<div class="mx-th">${r.action.replace('ontos:', '')}<span>${SHORT[r.id] || r.asset}</span></div>`).join('')
+      + d.personas.map(p => `<div class="mx-rh">${p.label}<span>${ROLE[p.id] || p.role}</span></div>`
+        + d.requests.map(r => {
+          const c = cell(p.id, r.id), n = c.matches.length;
+          return `<button type="button" class="mx-cell" data-cell="${p.id}|${r.id}" aria-pressed="false" style="background:${tint(c.verdict)}"
+            aria-label="${p.label}, ${r.label}: ${c.verdict.replace('_', ' ')}"><b>${VERDICT[c.verdict].word}</b><span>${n ? plural(n, 'rule') : 'no rule'}</span></button>`;
+        }).join('')).join('');
+    // Default: the cell the title is about — a prohibition overriding the same person's permission.
+    const first = d.matrix.find(c => c.verdict === 'deny' && c.matches.some(x => x.kind === 'prohibition'));
+    let sel = `${first.persona}|${first.request}`;
+    const setButtons = bindButtons(slide, '.mx-cell', v => { sel = v; paint(); }, 'cell');
+    const HEAD = {
+      allow: c => `Allowed by ${shortPolicy(c.matches.find(x => x.effect === 'permit').policy)}`,
+      conditional: () => 'Allowed once the duties are fulfilled',
+      deny: () => 'Denied: a prohibition matches and wins',
+      not_applicable: () => 'No rule matches: denied by default',
+    };
+    function paint() {
+      const [pid, rid] = sel.split('|'), c = cell(pid, rid), p = AP.persona[pid], r = AP.request[rid];
+      setButtons(sel);
+      $('dr-kicker').textContent = `${p.label} · ${r.label}`;
+      $('dr-head').textContent = HEAD[c.verdict](c);
+      $('dr-kv').innerHTML = kvRows([
+        ['Verdict', c.verdict.replace('_', ' '), c.verdict !== 'not_applicable'],
+        ['Rules matched', c.matches.length, false],
+        ['Pending duties', c.pending_duties.map(x => DUTY[x] || x.replace('ontos:', '')).join(', ') || 'none', c.pending_duties.length > 0],
+        ['Policies checked', activeN, false],
+      ]);
+      $('dr-chips').innerHTML = c.matches.map(x => `<span class="chip ${x.effect === 'prohibit' ? 'prohibit' : x.effect === 'pending_duties' ? 'pending' : ''}"><i></i>${shortPolicy(x.policy)}</span>`).join('');
+      // The evaluator's explanation, without version suffixes and profile prefixes.
+      $('dr-why').textContent = (c.explanation[0] || '').replace(/^Policy /, '').replace(/ v\d+\.\d+\.\d+/g, '')
+        .replace(/ once duties are fulfilled: (.*)\.$/, (_, ds) => ` once ${ds.split(', ').map(x => DUTY[x] || x).join(' and ')} are done.`);
+      // Why the person matched: their audience; for an Offer alone, the Offer itself.
+      const reasons = c.matches.flatMap(x => x.reasons), member = reasons.filter(x => x.startsWith('member of'));
+      const who = member.length ? member : reasons.filter(x => x.startsWith('offered by')).map(x => x.replace(/ v\d+\.\d+\.\d+/g, '').replace(/ — access needs an Agreement \(request access\)/, ': needs an Agreement'));
+      $('dr-who').textContent = c.matches.length ? [...new Set(who)].join('; ') : `No audience that a rule names for this asset includes ${p.label}.`;
+    }
+    paint();
+    return { enter: paint };
+  });
+
+  /* ───────── 04 · release-pipeline: five stages in a row; a token moves, each stage's readout appears ───────── */
+  registerViz('release-pipeline', slide => {
+    const W = 1200, H = 400, BW = 196, BY = 58, BHT = 70, $ = id => slide.querySelector(`#${id}`);
+    const d = AP.d, xs = d3.range(5).map(i => 22 + BW / 2 + i * ((W - 44 - BW) / 4));
+    const svg = svgIn($('stage-pipe'), W, H);
+    const n = k => d.policies.filter(p => AP.outcome(p) === k).length;
+    const timebound = d.compile.grants.filter(g => g.expires).length;
+    const STAGES = [
+      { name: 'Compile', sub: 'policies → grant plan', items: [[d.compile.grants.length, `grants from ${plural(n('compiled'), 'active policy', 'active policies')}`], [n('gated'), 'policies gated by open duties'], [n('none'), 'policy with no grantable principals']],
+        what: 'Compile turns the active policies into a grant plan for the target: privileges, implied parent grants, expiries.',
+        num: `<b>${d.compile.grants.length}</b> grants · gated: ${FACTS['pipe.gated']} · ${d.compile.errors} errors` },
+      { name: 'Review', sub: 'Policy Release', items: [['approved', 'draft → under review → approved'], ['2 people', 'the approver is not the author']],
+        what: 'The plan becomes a Policy Release. It is reviewed like any governed entity, with separation of duties.',
+        num: 'release · draft → under review → <b>approved</b> · author ≠ approver' },
+      { name: 'Deliver', sub: 'Delivery Modes', items: [['Direct', `refused: the target allows ${list(d.target.modes)}`], [d.release.sql.length, 'SQL statements in the Manual runbook']],
+        what: `The target allows ${list(d.target.modes)} only, so Direct is refused and the release ships as a Manual runbook.`,
+        num: `modes <b>${d.release.modes.join(', ')}</b> · ${d.release.sql.length} statements · Direct refused` },
+      { name: 'Ledger', sub: 'Grant Ledger', items: [[d.release.ledger, 'grants tracked once applied'], [timebound, `time-bound, expire ${FACTS['led.expiry']}`]],
+        what: 'An admin confirms the runbook was applied; every grant is now a ledger row, expiring ones included.',
+        num: `<b>${d.release.ledger}</b> tracked · ${timebound} expire ${FACTS['led.expiry']} · revoked on expiry` },
+      { name: 'Reconcile', sub: 'drift report', items: [[d.drift.counts.missing, 'tracked grant missing on the platform'], [d.drift.counts.unmanaged, 'unmanaged grant found'], ['report', 'nothing is changed back']],
+        what: 'Reconcile reads the live grants and diffs them with the ledger. It reports drift and changes nothing.',
+        num: `status <b>${d.drift.status}</b> · ${d.drift.counts.missing} missing · ${d.drift.counts.unmanaged} unmanaged · ${d.drift.counts.tracked} tracked` },
+    ];
+    arrowMarker(svg, 'pipe-arrow', COL.muted);
+    svg.append('g').selectAll('line').data(d3.range(4)).join('line')
+      .attr('x1', i => xs[i] + BW / 2 + 4).attr('x2', i => xs[i + 1] - BW / 2 - 6).attr('y1', BY + BHT / 2).attr('y2', BY + BHT / 2)
+      .attr('stroke', COL.muted).attr('stroke-width', 1.6).attr('marker-end', 'url(#pipe-arrow)');
+    const sg = svg.append('g').selectAll('g').data(STAGES).join('g').attr('transform', (_, i) => `translate(${xs[i]},0)`);
+    const boxes = sg.append('rect').attr('x', -BW / 2).attr('y', BY).attr('width', BW).attr('height', BHT).attr('rx', 12).attr('stroke-width', 1.6);
+    sg.append('text').attr('y', BY + 30).attr('text-anchor', 'middle').attr('font-size', 17).attr('font-weight', 700).attr('fill', COL.ink).text(s => s.name);
+    sg.append('text').attr('class', 'mono').attr('y', BY + 52).attr('text-anchor', 'middle').attr('font-size', 11.5).attr('fill', COL.muted).text(s => s.sub);
+    const reads = sg.append('g').attr('class', 'readout');
+    reads.each(function (s) {
+      const g = d3.select(this);
+      s.items.forEach(([big, label], k) => {
+        const y = BY + BHT + 40 + k * 80;
+        const isNum = typeof big === 'number';
+        g.append('text').attr('x', -BW / 2 + 6).attr('y', y).attr('font-size', isNum ? 30 : 19).attr('font-weight', 700).attr('fill', COL.hot).text(big);
+        textBlock(g, -BW / 2 + 6, y + 22, label, { size: 12.5, minSize: 10.5, maxW: BW - 12, maxLines: 2, fill: COL.ink });
+      });
+    });
+    const token = svg.append('circle').attr('r', 9).attr('cy', BY - 18).attr('fill', COL.hot).attr('stroke', COL.stage).attr('stroke-width', 2);
+    svg.append('text').attr('class', 'mono').attr('x', 22).attr("y", H - 8).attr("font-size", 11.5).attr("fill", COL.muted).text(`target ${d.target.key} · ${d.target.name}`);
+    illusTag(svg, W - 22, H - 8, 'Illustrative · Ontos demo example');
+
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const st = STAGES[state];
+      setButtons(state);
+      T(token, animate).attr('cx', xs[state]);
+      T(boxes, animate, DUR.fade).attr('fill', (_, i) => (i === state ? 'rgba(255,138,92,.18)' : 'rgba(255,255,255,.04)'))
+        .attr('stroke', (_, i) => (i === state ? COL.hot : i < state ? COL.muted : COL.faint));
+      T(reads, animate, DUR.fade).attr('opacity', (_, i) => (i === state ? 1 : i < state ? 0.45 : 0));
+      setCaption($('pipe-what'), $('pipe-num'), st);
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  /* ───────── 05 · grant-ledger: the release's statements as ledger rows; chips per privilege ───────── */
+  registerViz('grant-ledger', slide => {
+    const W = 1200, H = 412, RH = 29, Y0 = 52, $ = id => slide.querySelector(`#${id}`);
+    const d = AP.d, rows = AP.groups, drift = d.drift;
+    const svg = svgIn($('stage-led'), W, H);
+    const COLX = { principal: 22, securable: 236, priv: 596, expires: 1092 };
+    svg.append('g').selectAll('text').data([['principal', 'Principal'], ['securable', 'Securable'], ['priv', 'Privileges'], ['expires', 'Expires']]).join('text')
+      .attr('x', c => COLX[c[0]]).attr('y', 30).attr('font-size', 10.5).attr('font-weight', 700).attr('letter-spacing', '.12em').attr('fill', COL.muted).text(c => c[1].toUpperCase());
+    svg.append('line').attr('x1', 16).attr('x2', W - 16).attr('y1', 40).attr('y2', 40).attr('stroke', COL.faint);
+    const isDriftRow = r => r.principal === drift.dropped[2] && r.name === drift.dropped[1] && r.type === drift.dropped[0];
+    const rg = svg.append('g').selectAll('g').data(rows, r => r.key).join('g').attr('transform', (_, i) => `translate(0,${Y0 + i * RH})`);
+    const band = rg.append('rect').attr('x', 12).attr('y', 0).attr('width', W - 24).attr('height', RH - 3).attr('rx', 6);
+    rg.append('text').attr('x', COLX.principal).attr('y', 18).attr('font-size', 12.5).attr('fill', COL.ink).text(r => r.principal);
+    rg.append('text').attr('class', 'mono').attr('x', COLX.securable).attr('y', 18).attr('font-size', 11).attr('fill', COL.muted).text(r => r.type);
+    rg.append('text').attr('class', 'mono').attr('x', COLX.securable + 52).attr('y', 18).attr('font-size', 11).attr('fill', COL.ink).text(r => r.name);
+    const exp = rg.append('text').attr('class', 'mono').attr('x', COLX.expires).attr('y', 18).attr('font-size', 11).text(r => r.expires || '—');
+    // Chips: one per privilege, plus the unmanaged one on the drift row (space reserved, shown in the drift state).
+    const chipData = [];
+    rows.forEach((r, ri) => {
+      let x = COLX.priv;
+      const items = r.grants.map(g => ({ priv: g.privilege, implied: g.implied, extra: false }));
+      if (isDriftRow(r)) items.push({ priv: drift.added[3], implied: false, extra: true });
+      items.forEach(it => {
+        const label = it.priv.replace(/_/g, ' '), w = textW(label, 10.5, { mono: true }) + 14;
+        chipData.push({ ...it, row: r, ri, x, w, label, key: `${r.key}|${it.priv}|${it.extra}` });
+        x += w + 6;
+      });
+      if (x - 6 > COLX.expires - 12) console.error(`grant-ledger: privileges overflow in ${r.key}`);
+    });
+    const chips = svg.append('g').selectAll('g').data(chipData, c => c.key).join('g').attr('transform', c => `translate(${c.x},${Y0 + c.ri * RH + 4})`);
+    const chipRect = chips.append('rect').attr('width', c => c.w).attr('height', RH - 11).attr('rx', 5).attr('stroke-width', 1.2);
+    const chipText = chips.append('text').attr('class', 'mono').attr('x', 7).attr('y', 13).attr('font-size', 10.5).text(c => c.label);
+    const isMissing = c => isDriftRow(c.row) && c.priv === drift.dropped[3] && !c.extra;
+
+    const implied = d.compile.grants.filter(g => g.implied).length, tb = d.compile.grants.filter(g => g.expires);
+    const STATES = [
+      { rowOn: () => true, chipOn: () => true,
+        what: `Each row is one statement of the runbook: a principal, a securable and its privileges, ${d.compile.grants.length} grants in all.`,
+        num: `<b>${rows.length}</b> statements · ${d.compile.grants.length} grants · ${new Set(rows.map(r => r.principal)).size} principals` },
+      { rowOn: r => r.grants.some(g => g.implied), chipOn: c => c.implied,
+        what: 'Implied grants: to read a schema or table, the principal also needs USE on its parents. The adapter adds them.',
+        num: `<b>${implied}</b> implied USE grants of ${d.compile.grants.length}` },
+      { rowOn: r => !!r.expires, chipOn: c => !!c.row.expires,
+        what: `Time-bound grants carry their expiry from the rule's dateTime constraint; Ontos revokes them when it passes.`,
+        num: `<b>${tb.length}</b> grants expire ${FACTS['led.expiry']} · ${list([...new Set(tb.map(g => g.principal))])}` },
+      { rowOn: r => isDriftRow(r), chipOn: c => isDriftRow(c.row),
+        what: `Against a live state where someone revoked ${drift.dropped[3]} and granted ${drift.added[3]}, reconcile reports both, and changes neither.`,
+        num: `drift · <b>${drift.counts.missing}</b> missing ${drift.dropped[3]} · <b>${drift.counts.unmanaged}</b> unmanaged ${drift.added[3]} · ${drift.dropped[1]}` },
+    ];
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const st = STATES[state], driftOn = state === 3;
+      setButtons(state);
+      T(band, animate, DUR.fade).attr('fill', r => (state > 0 && st.rowOn(r) ? 'rgba(124,192,245,.12)' : 'rgba(255,255,255,.03)'));
+      T(rg, animate, DUR.fade).attr('opacity', r => (st.rowOn(r) ? 1 : 0.4));
+      T(exp, animate, DUR.fade).attr('fill', r => (state === 2 && r.expires ? COL.hot : COL.muted));
+      T(chips, animate, DUR.fade).attr('opacity', c => (c.extra && !driftOn ? 0 : st.chipOn(c) ? 1 : 0.35));
+      T(chipRect, animate, DUR.fade)
+        .attr('fill', c => (driftOn && c.extra ? 'rgba(255,138,92,.16)' : driftOn && isMissing(c) ? 'rgba(255,122,107,.16)' : state === 1 && c.implied ? 'rgba(124,192,245,.28)' : 'rgba(255,255,255,.07)'))
+        .attr('stroke', c => (driftOn && c.extra ? COL.hot : driftOn && isMissing(c) ? COL.bad : 'none'))
+        .attr('stroke-dasharray', c => (driftOn && c.extra ? '4 3' : null));
+      chipText.attr('fill', c => (driftOn && isMissing(c) ? COL.bad : driftOn && c.extra ? COL.hot : COL.ink))
+        .attr('text-decoration', c => (driftOn && isMissing(c) ? 'line-through' : null));
+      setCaption($('led-what'), $('led-num'), st);
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+  <script>window.__deckBoot();</script>
+</body>
+</html>

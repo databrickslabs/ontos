@@ -59,6 +59,8 @@ describe('DeprecationFields', () => {
     );
     await waitFor(() => expect(get).toHaveBeenCalled());
 
+    // The select mounts once the candidates resolved (a skeleton stands in before)
+    await waitFor(() => expect(document.getElementById('deprecation-replacement')).toBeInTheDocument());
     const trigger = document.getElementById('deprecation-replacement')!;
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
     fireEvent.click(trigger);
@@ -144,6 +146,8 @@ describe('deprecationPayload', () => {
     );
     await waitFor(() => expect(get).toHaveBeenCalledWith('/api/data-products/published'));
 
+    // The select mounts once the candidates resolved (a skeleton stands in before)
+    await waitFor(() => expect(document.getElementById('deprecation-replacement')).toBeInTheDocument());
     const trigger = document.getElementById('deprecation-replacement')!;
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
     fireEvent.click(trigger);
@@ -179,5 +183,21 @@ describe('deprecationPayload', () => {
     fireEvent.click(trigger);
 
     await waitFor(() => expect(screen.getByText('Orders v4 (4.0.0)')).toBeInTheDocument());
+  });
+});
+
+describe('DeprecationFields loading', () => {
+  it('shows the select after a failed candidates fetch, with "No replacement"', async () => {
+    get.mockReset();
+    get.mockRejectedValue(new Error('network'));
+    renderWithProviders(
+      <DeprecationFields
+        entityType="data_product"
+        entityId="self"
+        value={EMPTY_DEPRECATION}
+        onChange={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(document.getElementById('deprecation-replacement')).toBeInTheDocument());
   });
 });

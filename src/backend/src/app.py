@@ -339,6 +339,13 @@ async def _startup_event():
     # A working copy of before #255 has one shared file of domains, roles and tags
     from src.file_models.legacy_migration import run_legacy_migration
     run_legacy_migration(getattr(app.state, 'git_service', None))
+
+    # Auto-commit of the Git working copy (#259): runs while GIT_AUTO_COMMIT is on
+    try:
+        from src.controller.git_auto_commit import get_auto_commit_worker
+        get_auto_commit_worker().attach(asyncio.get_running_loop())
+    except Exception as e:
+        logger.warning(f"Failed starting Git auto-commit: {e}", exc_info=True)
     
     # Demo data is loaded on-demand via POST /api/settings/demo-data/load?preset=<retail|hls|fsi|mfg|auto>
     # Each preset is a fully self-contained vertical demo (no implicit content from other packs).
@@ -398,6 +405,8 @@ async def shutdown_event():
     # after a fallback to memory search the Postgres worker may still be running.
     from src.controller.search_backend import PostgresBackend
     await asyncio.to_thread(PostgresBackend.stop_embedding_workers, 10)
+    from src.controller.git_auto_commit import get_auto_commit_worker
+    await get_auto_commit_worker().shutdown()
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---

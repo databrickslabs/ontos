@@ -346,9 +346,65 @@
     "systemNamespaces": {
       "metaSources": "ソースレジストリのメタデータ",
       "semanticLinks": "セマンティックリンク",
+      "conceptAlignments": "概念アラインメント",
       "rdflibDefault": "デフォルトグラフ",
       "appEntities": "アプリエンティティ",
       "demoGraph": "デモ用ビジネスコンセプト"
+    }
+  },
+  "conceptAlignment": {
+    "title": "提案されたアラインメント",
+    "basisWithEmbeddings": "名称、同義語、上位概念、定義、埋め込みで比較しています。承認するまで何もリンクされません。",
+    "basisLexical": "名称、同義語、上位概念、定義で比較しています(埋め込みは利用できません)。承認するまで何もリンクされません。",
+    "none": "この概念にアラインメントの提案はありません。",
+    "unavailable": "アラインメントの提案を利用できません。",
+    "bundled": "同梱オントロジー",
+    "score": "スコア {{score}}",
+    "coverage": "根拠 {{coverage}}",
+    "thinEvidence": "根拠が不十分です。このペアに当てはまるシグナルは {{coverage}} のみで、スコアは強い根拠ではありません。",
+    "evidence": "根拠",
+    "accept": "承認",
+    "reject": "却下",
+    "remove": "リンクを削除",
+    "reset": "リセット",
+    "rejectedCount": "{{rejected}} 件を却下済み(再提案されません)",
+    "linkTypeLabel": "リンクの種類",
+    "accepted": "アラインメントを保存しました",
+    "actionFailed": "判断を保存できませんでした",
+    "linkType": {
+      "exactMatch": "完全一致",
+      "closeMatch": "近い一致",
+      "broadMatch": "広い一致"
+    },
+    "signal": {
+      "label": "ラベル",
+      "synonym": "同義語",
+      "parent": "上位概念",
+      "definition": "定義",
+      "embedding": "埋め込み"
+    },
+    "notInformative": {
+      "no_synonyms": "判断材料なし: どちらの概念にも同義語がありません",
+      "no_parents": "判断材料なし: 上位概念を持たない概念があります",
+      "no_definition": "判断材料なし: 定義を持たない概念があります",
+      "no_embedding": "判断材料なし: 埋め込みがありません",
+      "unknown": "このペアには当てはまりません"
+    },
+    "demotion": {
+      "same_name_different_definition": "名称は同じですが定義が異なります。意味が違う可能性があるため、順位を下げています。",
+      "same_name_different_parents": "名称は同じですが上位概念が異なります。意味が違う可能性があるため、順位を下げています。",
+      "low_evidence_coverage": "このペアには根拠の一部しか当てはまりません。"
+    },
+    "errors": {
+      "concept_not_found": "概念が見つかりません",
+      "same_concept": "概念を自分自身にアラインすることはできません",
+      "invalid_link_type": "不明なリンクの種類です",
+      "link_type_required": "このペアはどの区分にも届きません。リンクの種類を選択してください",
+      "already_accepted": "このペアは承認済みです。先にリンクを削除してください",
+      "collection_not_found": "コレクションが見つかりません",
+      "alignment_not_found": "このペアに承認済みのアラインメントはありません",
+      "concept_alignment_failed": "リクエストに失敗しました",
+      "semantic_models_unavailable": "セマンティックモデルを利用できません"
     }
   },
   "versionHistory": {

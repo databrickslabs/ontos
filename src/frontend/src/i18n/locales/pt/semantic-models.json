@@ -272,6 +272,7 @@
     "systemNamespaces": {
       "metaSources": "Metadados do registro de fontes",
       "semanticLinks": "Vínculos semânticos",
+      "conceptAlignments": "Alinhamentos de conceitos",
       "rdflibDefault": "Grafo padrão",
       "appEntities": "Entidades do app",
       "demoGraph": "Conceitos de negócio de demonstração"
@@ -737,6 +738,61 @@
   },
   "versionDiff": {
     "compare": "Comparar"
+  },
+  "conceptAlignment": {
+    "title": "Alinhamentos sugeridos",
+    "basisWithEmbeddings": "Comparado por nomes, sinônimos, conceitos pais, definições e embeddings. Nada é vinculado até que você aceite.",
+    "basisLexical": "Comparado por nomes, sinônimos, conceitos pais e definições (os embeddings não estão disponíveis). Nada é vinculado até que você aceite.",
+    "none": "Não há sugestões de alinhamento para este conceito.",
+    "unavailable": "As sugestões de alinhamento não estão disponíveis.",
+    "bundled": "Ontologia incluída",
+    "score": "Pontuação {{score}}",
+    "coverage": "Evidências {{coverage}}",
+    "thinEvidence": "Evidências escassas: apenas {{coverage}} dos sinais se aplicam a este par, então a pontuação não é uma evidência forte.",
+    "evidence": "Evidências",
+    "accept": "Aceitar",
+    "reject": "Rejeitar",
+    "remove": "Remover vínculo",
+    "reset": "Redefinir",
+    "rejectedCount": "{{rejected}} rejeitadas, não serão sugeridas novamente",
+    "linkTypeLabel": "Tipo de vínculo",
+    "accepted": "Alinhamento salvo",
+    "actionFailed": "Não foi possível salvar a decisão",
+    "linkType": {
+      "exactMatch": "Correspondência exata",
+      "closeMatch": "Correspondência próxima",
+      "broadMatch": "Correspondência mais ampla"
+    },
+    "signal": {
+      "label": "Rótulo",
+      "synonym": "Sinônimos",
+      "parent": "Conceitos pais",
+      "definition": "Definição",
+      "embedding": "Embedding"
+    },
+    "notInformative": {
+      "no_synonyms": "Não informativo: nenhum conceito tem sinônimos",
+      "no_parents": "Não informativo: um conceito não tem conceitos pais",
+      "no_definition": "Não informativo: um conceito não tem definição",
+      "no_embedding": "Não informativo: nenhum embedding disponível",
+      "unknown": "Não se aplica a este par"
+    },
+    "demotion": {
+      "same_name_different_definition": "Mesmo nome, definição diferente: o significado pode divergir, por isso esta correspondência fica mais abaixo.",
+      "same_name_different_parents": "Mesmo nome, conceitos pais diferentes: o significado pode divergir, por isso esta correspondência fica mais abaixo.",
+      "low_evidence_coverage": "Apenas parte das evidências se aplica a este par."
+    },
+    "errors": {
+      "concept_not_found": "Conceito não encontrado",
+      "same_concept": "Um conceito não pode ser alinhado a si mesmo",
+      "invalid_link_type": "Tipo de vínculo desconhecido",
+      "link_type_required": "Este par está abaixo de todas as faixas: escolha um tipo de vínculo",
+      "already_accepted": "Este par já foi aceito: remova primeiro o vínculo",
+      "collection_not_found": "Coleção não encontrada",
+      "alignment_not_found": "Não há alinhamento aceito para este par",
+      "concept_alignment_failed": "A solicitação falhou",
+      "semantic_models_unavailable": "Os modelos semânticos não estão disponíveis"
+    }
   },
   "versionHistory": {
     "title": "Histórico de versões",

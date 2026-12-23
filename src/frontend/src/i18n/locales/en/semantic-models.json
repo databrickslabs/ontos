@@ -346,9 +346,65 @@
     "systemNamespaces": {
       "metaSources": "Source registry metadata",
       "semanticLinks": "Semantic links",
+      "conceptAlignments": "Concept alignments",
       "rdflibDefault": "Default graph",
       "appEntities": "App Entities",
       "demoGraph": "Demo business concepts"
+    }
+  },
+  "conceptAlignment": {
+    "title": "Suggested alignments",
+    "basisWithEmbeddings": "Compared by names, synonyms, parents, definitions and embeddings. Nothing is linked until you accept.",
+    "basisLexical": "Compared by names, synonyms, parents and definitions (embeddings are not available). Nothing is linked until you accept.",
+    "none": "No alignment suggestions for this concept.",
+    "unavailable": "Alignment suggestions are unavailable.",
+    "bundled": "Bundled ontology",
+    "score": "Score {{score}}",
+    "coverage": "Evidence {{coverage}}",
+    "thinEvidence": "Thin evidence: only {{coverage}} of the signals apply to this pair, so the score is not strong evidence.",
+    "evidence": "Evidence",
+    "accept": "Accept",
+    "reject": "Reject",
+    "remove": "Remove link",
+    "reset": "Reset",
+    "rejectedCount": "{{rejected}} rejected, not suggested again",
+    "linkTypeLabel": "Link type",
+    "accepted": "Alignment saved",
+    "actionFailed": "Could not save the decision",
+    "linkType": {
+      "exactMatch": "Exact match",
+      "closeMatch": "Close match",
+      "broadMatch": "Broad match"
+    },
+    "signal": {
+      "label": "Label",
+      "synonym": "Synonyms",
+      "parent": "Parents",
+      "definition": "Definition",
+      "embedding": "Embedding"
+    },
+    "notInformative": {
+      "no_synonyms": "Not informative: neither concept has synonyms",
+      "no_parents": "Not informative: a concept has no parents",
+      "no_definition": "Not informative: a concept has no definition",
+      "no_embedding": "Not informative: no embedding available",
+      "unknown": "Does not apply to this pair"
+    },
+    "demotion": {
+      "same_name_different_definition": "Same name, different definition: the meaning may differ, so this match is ranked lower.",
+      "same_name_different_parents": "Same name, different parents: the meaning may differ, so this match is ranked lower.",
+      "low_evidence_coverage": "Only part of the evidence applies to this pair."
+    },
+    "errors": {
+      "concept_not_found": "Concept not found",
+      "same_concept": "A concept cannot be aligned to itself",
+      "invalid_link_type": "Unknown link type",
+      "link_type_required": "This pair is below every band: choose a link type",
+      "already_accepted": "This pair was accepted: remove the link first",
+      "collection_not_found": "Collection not found",
+      "alignment_not_found": "No accepted alignment for this pair",
+      "concept_alignment_failed": "The request failed",
+      "semantic_models_unavailable": "Semantic models are not available"
     }
   },
   "versionHistory": {

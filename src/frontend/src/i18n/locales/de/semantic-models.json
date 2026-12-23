@@ -346,9 +346,65 @@
     "systemNamespaces": {
       "metaSources": "Metadaten der Quellenregistrierung",
       "semanticLinks": "Semantische Verknüpfungen",
+      "conceptAlignments": "Konzeptzuordnungen",
       "rdflibDefault": "Standardgraph",
       "appEntities": "App-Entitäten",
       "demoGraph": "Demo-Geschäftskonzepte"
+    }
+  },
+  "conceptAlignment": {
+    "title": "Vorgeschlagene Zuordnungen",
+    "basisWithEmbeddings": "Verglichen nach Namen, Synonymen, übergeordneten Konzepten, Definitionen und Embeddings. Nichts wird verknüpft, bevor Sie es akzeptieren.",
+    "basisLexical": "Verglichen nach Namen, Synonymen, übergeordneten Konzepten und Definitionen (Embeddings sind nicht verfügbar). Nichts wird verknüpft, bevor Sie es akzeptieren.",
+    "none": "Keine Zuordnungsvorschläge für dieses Konzept.",
+    "unavailable": "Zuordnungsvorschläge sind nicht verfügbar.",
+    "bundled": "Mitgelieferte Ontologie",
+    "score": "Wert {{score}}",
+    "coverage": "Belege {{coverage}}",
+    "thinEvidence": "Dünne Belegbasis: Nur {{coverage}} der Signale treffen auf dieses Paar zu, der Wert ist daher kein starker Beleg.",
+    "evidence": "Belege",
+    "accept": "Akzeptieren",
+    "reject": "Ablehnen",
+    "remove": "Verknüpfung entfernen",
+    "reset": "Zurücksetzen",
+    "rejectedCount": "{{rejected}} abgelehnt, werden nicht erneut vorgeschlagen",
+    "linkTypeLabel": "Verknüpfungstyp",
+    "accepted": "Zuordnung gespeichert",
+    "actionFailed": "Die Entscheidung konnte nicht gespeichert werden",
+    "linkType": {
+      "exactMatch": "Exakte Übereinstimmung",
+      "closeMatch": "Enge Übereinstimmung",
+      "broadMatch": "Weitere Übereinstimmung"
+    },
+    "signal": {
+      "label": "Bezeichnung",
+      "synonym": "Synonyme",
+      "parent": "Übergeordnete",
+      "definition": "Definition",
+      "embedding": "Embedding"
+    },
+    "notInformative": {
+      "no_synonyms": "Nicht aussagekräftig: Kein Konzept hat Synonyme",
+      "no_parents": "Nicht aussagekräftig: Ein Konzept hat keine übergeordneten Konzepte",
+      "no_definition": "Nicht aussagekräftig: Ein Konzept hat keine Definition",
+      "no_embedding": "Nicht aussagekräftig: Kein Embedding verfügbar",
+      "unknown": "Trifft auf dieses Paar nicht zu"
+    },
+    "demotion": {
+      "same_name_different_definition": "Gleicher Name, andere Definition: Die Bedeutung kann abweichen, daher wird diese Übereinstimmung niedriger eingestuft.",
+      "same_name_different_parents": "Gleicher Name, andere übergeordnete Konzepte: Die Bedeutung kann abweichen, daher wird diese Übereinstimmung niedriger eingestuft.",
+      "low_evidence_coverage": "Nur ein Teil der Belege trifft auf dieses Paar zu."
+    },
+    "errors": {
+      "concept_not_found": "Konzept nicht gefunden",
+      "same_concept": "Ein Konzept kann nicht sich selbst zugeordnet werden",
+      "invalid_link_type": "Unbekannter Verknüpfungstyp",
+      "link_type_required": "Dieses Paar liegt unter allen Bereichen: Wählen Sie einen Verknüpfungstyp",
+      "already_accepted": "Dieses Paar wurde akzeptiert: Entfernen Sie zuerst die Verknüpfung",
+      "collection_not_found": "Sammlung nicht gefunden",
+      "alignment_not_found": "Keine akzeptierte Zuordnung für dieses Paar",
+      "concept_alignment_failed": "Die Anfrage ist fehlgeschlagen",
+      "semantic_models_unavailable": "Semantische Modelle sind nicht verfügbar"
     }
   },
   "versionHistory": {

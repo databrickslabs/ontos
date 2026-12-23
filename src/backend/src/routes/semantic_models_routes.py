@@ -11,6 +11,7 @@ from src.models.ontology import (
     TaxonomyStats,
     ConceptSearchResult
 )
+from src.models.ontology_lint import LintDecisionRequest, LintDecisionResponse, LintResult
 from src.models.semantic_models import SemanticModelCreate, SemanticModelUpdate, CoverageResponse, TagDeliveryStats, SchemePendingSuggestion
 from src.utils.semantic_model_title_candidates import (
     extract_title_candidates,
@@ -736,6 +737,45 @@ async def get_semantic_model_content(
     except Exception as e:
         logger.error(f"Error retrieving semantic model content for {model_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to retrieve semantic model content")
+
+
+def _lint_error(status_code: int, code: str, message: str, **params) -> HTTPException:
+    """A coded error: the UI translates ``code`` with ``params``."""
+    return HTTPException(
+        status_code=status_code, detail={"code": code, "message": message, "params": params}
+    )
+
+
+@router.get('/semantic-models/{model_id}/lint', response_model=LintResult)
+async def lint_semantic_model(
+    model_id: str,
+    include_third_party: bool = Query(
+        False, description="Also lint an imported industry or standard vocabulary"),
+    include_dismissed: bool = Query(
+        False, description="Also list the findings that were dismissed"),
+    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
+    _: bool = Depends(PermissionChecker("semantic-models", FeatureAccessLevel.READ_ONLY)),
+):
+    """Run the structural quality checks (lint) on an uploaded semantic model.
+
+    Report only: the findings never block a save, publish or approval.
+    """
+    collection_iri = manager.collection_iri_of_model(model_id)
+    if collection_iri is None:
+        raise _lint_error(404, "semantic_model_not_found", "Semantic model not found",
+                          model_id=model_id)
+    try:
+        result = manager.lint_collection(
+            collection_iri, include_third_party=include_third_party,
+            include_dismissed=include_dismissed,
+        )
+    except Exception as e:
+        logger.error(f"Error linting semantic model {model_id}: {e}", exc_info=True)
+        raise _lint_error(500, "ontology_lint_failed", "Failed to run the ontology lint")
+    if result is None:
+        raise _lint_error(404, "collection_not_found", "Collection not found",
+                          collection_iri=collection_iri)
+    return result
 
 
 @router.get('/semantic-models/{model_id}/title-candidates')
@@ -1543,6 +1583,80 @@ async def export_knowledge_collection(
     except Exception as e:
         logger.error(f"Error exporting collection: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to export collection")
+
+
+@router.get('/knowledge/collections/{collection_iri:path}/lint', response_model=LintResult)
+async def lint_knowledge_collection(
+    collection_iri: str,
+    include_third_party: bool = Query(
+        False, description="Also lint an imported industry or standard vocabulary"),
+    include_dismissed: bool = Query(
+        False, description="Also list the findings that were dismissed"),
+    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
+    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_ONLY))
+):
+    """Run the structural quality checks (lint) on a collection.
+
+    Report only: the findings never block a save, publish or approval. An
+    imported industry or standard vocabulary comes back ``excluded`` unless
+    ``include_third_party`` is set. Each finding has a rule id, a severity, the
+    IRI, a message code with params and a suggested-fix code.
+    """
+    try:
+        result = manager.lint_collection(
+            collection_iri, include_third_party=include_third_party,
+            include_dismissed=include_dismissed,
+        )
+    except Exception as e:
+        logger.error(f"Error linting collection {collection_iri}: {e}", exc_info=True)
+        raise _lint_error(500, "ontology_lint_failed", "Failed to run the ontology lint")
+    if result is None:
+        raise _lint_error(404, "collection_not_found", "Collection not found",
+                          collection_iri=collection_iri)
+    return result
+
+
+@router.post('/knowledge/lint/decisions', response_model=LintDecisionResponse)
+async def decide_lint_finding(
+    body: LintDecisionRequest,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    manager: SemanticModelsManager = Depends(get_semantic_models_manager),
+    _: bool = Depends(PermissionChecker('semantic-models', FeatureAccessLevel.READ_WRITE))
+):
+    """Accept (acknowledge), dismiss (not a problem here) or reopen a lint finding.
+
+    Decisions are stored per (collection, rule id, IRI): a dismissed finding
+    stays quiet on the next run and after a restart, until it is reopened.
+    """
+    try:
+        decision = manager.set_lint_decision(
+            body.collection_iri, body.rule_id, body.iri, body.action, body.note,
+            current_user.username,
+        )
+    except ValueError as e:
+        code = str(e)
+        if code == "unknown_collection":
+            raise _lint_error(404, "collection_not_found", "Collection not found",
+                              collection_iri=body.collection_iri)
+        if code == "unknown_rule":
+            raise _lint_error(400, "unknown_lint_rule", "Unknown lint rule", rule_id=body.rule_id)
+        raise _lint_error(400, "unknown_lint_action", "Unknown lint action", action=body.action)
+    except Exception as e:
+        logger.error(f"Error saving a lint decision: {e}", exc_info=True)
+        raise _lint_error(500, "ontology_lint_failed", "Failed to save the lint decision")
+    audit_manager.log_action(
+        db=db,
+        username=current_user.username,
+        ip_address=request.client.host if request.client else None,
+        feature="semantic-models",
+        action=f"LINT_{body.action.upper()}",
+        success=True,
+        details={"collection_iri": body.collection_iri, "rule_id": body.rule_id, "iri": body.iri},
+    )
+    return decision
 
 
 @router.post('/knowledge/collections/{collection_iri:path}/import/conflicts')

@@ -740,3 +740,123 @@ class GetConceptNeighborsTool(BaseTool):
                 data={"outgoing": [], "incoming": []}
             )
 
+
+
+class LintOntologyTool(BaseTool):
+    """Run the structural quality checks (lint) on a semantic model; read-only."""
+
+    name = "lint_ontology"
+    category = "semantic"
+    description = (
+        "Check a semantic model (collection) for structural defects without a reasoner: "
+        "missing labels or comments, properties with a missing or unknown domain or range, "
+        "subclass cycles, unconnected classes, invalid XSD datatypes, contradictory property "
+        "characteristics, disjointness traps and duplicate labels. Returns findings with a "
+        "rule id, severity, IRI, message and suggested fix. Read-only: it changes nothing and "
+        "never blocks a save. Imported industry and standard vocabularies are skipped unless "
+        "include_third_party is set; dismissed findings are left out unless include_dismissed "
+        "is set. Use it to check your own output before you propose it."
+    )
+    parameters = {
+        "collection_iri": {
+            "type": "string",
+            "description": (
+                "IRI of the collection / semantic model to check (the 'iri' of a collection). "
+                "Omit to check every user-authored or generated collection."
+            ),
+        },
+        "min_severity": {
+            "type": "string",
+            "enum": ["info", "warning", "error"],
+            "description": "Only findings of this severity or worse (default: info = all).",
+        },
+        "include_third_party": {
+            "type": "boolean",
+            "description": "Also check imported industry and standard vocabularies (noisy).",
+        },
+        "include_dismissed": {
+            "type": "boolean",
+            "description": "Also return the findings a person dismissed.",
+        },
+        "limit": {
+            "type": "integer",
+            "description": "Maximum number of findings returned (default 100, max 500).",
+        },
+    }
+    required_params: list = []
+    required_scope = "semantic:read"
+    required_permission = ("semantic-models", FeatureAccessLevel.READ_ONLY)
+
+    async def execute(
+        self,
+        ctx: ToolContext,
+        collection_iri: Optional[str] = None,
+        min_severity: str = "info",
+        include_third_party: bool = False,
+        include_dismissed: bool = False,
+        limit: int = 100,
+    ) -> ToolResult:
+        """Return the lint findings of one collection, or of every authored one."""
+        manager = ctx.semantic_models_manager
+        if not manager:
+            return ToolResult(success=False, error="Semantic models not available")
+        from src.controller.ontology_lint import SEVERITIES
+
+        if min_severity not in SEVERITIES:
+            return ToolResult(
+                success=False,
+                error=(f"Unknown min_severity '{min_severity}'. "
+                       f"Use one of: {', '.join(SEVERITIES)}."),
+                error_code="invalid_min_severity",
+            )
+        limit = max(1, min(int(limit or 100), 500))
+        keep = set(SEVERITIES[: SEVERITIES.index(min_severity) + 1])
+        try:
+            if collection_iri:
+                iris = [collection_iri]
+            else:
+                iris = [c["iri"] for c in manager.get_collections(include_switched_off=False)]
+            findings: list = []
+            checked: list = []
+            skipped: list = []
+            dropped: list = []
+            totals = {"error": 0, "warning": 0, "info": 0}
+            for iri in iris:
+                result = manager.lint_collection(
+                    iri, include_third_party=include_third_party,
+                    include_dismissed=include_dismissed,
+                )
+                if result is None:
+                    if collection_iri:
+                        return ToolResult(
+                            success=False, error=f"Collection not found: {collection_iri}",
+                            error_code="collection_not_found",
+                        )
+                    continue
+                if result["excluded"]:
+                    skipped.append(iri)
+                    continue
+                checked.append(iri)
+                for finding in result["findings"]:
+                    if finding["severity"] not in keep:
+                        continue
+                    if read_access.iri_is_unreadable(ctx, finding["iri"]):
+                        dropped.append(finding["iri"])
+                        continue
+                    totals[finding["severity"]] += 1
+                    findings.append({"collection_iri": iri, **finding})
+            findings.sort(key=lambda f: (SEVERITIES.index(f["severity"]), f["collection_iri"],
+                                         f["rule_id"], f["iri"]))
+            return read_access.denied(ctx, self.name, ToolResult(
+                success=True,
+                data={
+                    "findings": findings[:limit],
+                    "total_findings": len(findings),
+                    "truncated": len(findings) > limit,
+                    "by_severity": totals,
+                    "collections_checked": checked,
+                    "skipped_third_party": skipped,
+                },
+            ), dropped)
+        except Exception as e:
+            return ToolResult(success=False, **tool_failure("lint_ontology", e))

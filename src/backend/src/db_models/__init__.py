@@ -56,6 +56,7 @@ from . import workflow_configurations
 from . import workflow_installations
 from . import workflow_job_runs
 from . import ontology_generation_runs
+from . import ontology_lint
 from . import schema_import_runs
 from . import term_mappings
 from . import authority_resolution

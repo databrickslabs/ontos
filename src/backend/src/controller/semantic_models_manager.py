@@ -3133,7 +3133,9 @@ class SemanticModelsManager(SearchableAsset):
             context = self._graph.get_context("urn:concept-alignments")
             triple = (URIRef(source_iri), URIRef(predicate_iri), URIRef(target_iri))
             (context.add if add else context.remove)(triple)
-            self._invalidate_cache()
+            # No cache is invalidated: the concept list, taxonomies, stats, glossary search index
+            # and alignment profiles are built from typed concept subjects and per-concept
+            # triples, none of which is in this graph. neighbors() reads the graph live.
         except Exception as e:
             logger.warning("Failed to update the graph for a concept alignment: %s", e)
 
@@ -3494,6 +3496,9 @@ class SemanticModelsManager(SearchableAsset):
                 continue
             context_id = context.identifier
             context_name = str(context_id)
+            # Accepted alignments name concepts as subjects but define none of them.
+            if context_name == "urn:concept-alignments":
+                continue
             
             # Check if concept exists in this context
             concept_uri = URIRef(concept_iri)

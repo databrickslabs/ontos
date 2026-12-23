@@ -1961,6 +1961,17 @@ Click on a concept to see:
 - **Related Concepts**: Parent/child and associated concepts
 - **Linked Assets**: Which contracts, schemas, and tables use this concept
 
+### Quality Checks
+
+Select a scheme (collection) under **Concepts → Schemes** and choose **Run checks** in its
+**Quality checks** panel. Ontos reports missing labels or comments, properties without a
+domain or range (or pointing at an undeclared class), subclass cycles, unconnected
+classes, invalid XSD datatypes, contradictory property characteristics and duplicate
+labels. Filter by severity, and **Accept**, **Dismiss** or **Reopen** a finding; a dismissal
+is kept for that collection and survives a re-run. Findings never block saving,
+publishing or approving. Imported industry and standard vocabularies are skipped unless
+you tick **Include third-party vocabularies**.
+
 ### Custom Semantic Models
 
 To add custom business concepts and properties:
@@ -3331,6 +3342,7 @@ The following tools are available through the MCP endpoint:
 | `find_entities_by_concept` | Find all entities linked to a concept | `semantic:read` |
 | `get_concept_hierarchy` | Navigate concept hierarchies | `semantic:read` |
 | `get_concept_neighbors` | Discover related concepts | `semantic:read` |
+| `lint_ontology` | Check a semantic model for structural defects (read-only) | `semantic:read` |
 | `add_semantic_link` | Link entity to business concept | `semantic:write` |
 | `remove_semantic_link` | Remove semantic link | `semantic:write` |
 | `execute_sparql_query` | Run SPARQL query | `sparql:query` |

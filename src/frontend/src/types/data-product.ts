@@ -87,8 +87,8 @@ export interface InputPort {
 
   // ODPS required fields
   name: string;
-  version: string;
-  contractId: string; // REQUIRED in ODPS!
+  version?: string; // optional since ODPS v1.1.0
+  contractId?: string; // optional since ODPS v1.1.0
   contractName?: string; // Resolved at query time (#854)
 
   // ODPS optional fields

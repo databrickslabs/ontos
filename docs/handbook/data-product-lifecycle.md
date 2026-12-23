@@ -128,8 +128,9 @@ block.
 ### Consumables (input ports) {#input-port}
 
 A **Consumable** describes what the product reads. Unlike Deliverables,
-**a `contract_id` is required** on every Consumable (per ODPS v1.0.0).
-The identifier resolves to the contract version the product was built
+**a `contract_id` is required** on every Consumable in an ODPS v1.0.0
+product (ODPS v1.1.0 requires only the port's name, so a v1.1.0 file may
+leave the contract and version out). The identifier resolves to the contract version the product was built
 against, making upstream changes diffable against the consumed schema.
 
 Databricks extensions: `asset_type`, `asset_identifier`.

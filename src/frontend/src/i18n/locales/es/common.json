@@ -902,6 +902,8 @@
     "file_unparseable": "No se pudo analizar el archivo. Los registros del servidor tienen los detalles.",
     "file_not_utf8": "El archivo no es texto UTF-8 válido (se espera un archivo ODCS .yaml, .yml o .json).",
     "odcs_fields_not_exported": "Importado. Ontos conserva {{fields}}, pero no forman parte de ODCS {{apiVersion}}, por lo que la exportación los omite. Actualice el contrato a {{latestVersion}} para exportarlos.",
+    "odps_api_version_unsupported": "No importado: la apiVersion {{apiVersion}} de ODPS no es compatible (use v1.0.0 o v1.1.0).",
+    "odps_fields_not_exported": "Importado. Ontos conserva {{fields}}, pero no forman parte de ODPS {{apiVersion}}, por lo que la exportación los omite. Establezca apiVersion en {{latestVersion}} en el archivo para exportarlos.",
     "status": {
       "created": "Creado",
       "skipped": "Omitido",

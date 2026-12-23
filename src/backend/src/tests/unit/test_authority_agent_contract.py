@@ -139,6 +139,86 @@ def test_the_resolve_example_is_built_from_the_ar():
     assert "Leave `actor_identity` out: it defaults to the caller." in build_agent_contract(_demo_ar())["prompt"]
 
 
+def _scoped_ar(operand, right):
+    """The demo AR with one ``eq`` scope on ``operand`` (the rules and checks are unchanged)."""
+    return _demo_ar(
+        domain_context={
+            "scope": [{"leftOperand": operand, "operator": "eq", "rightOperand": right}],
+            "params": {"threshold": 0.15},
+        }
+    )
+
+
+# Each typed operand class (number, string, boolean) and a plain context key. ``send`` is where the
+# key goes; ``sent`` is how the scope line names it.
+SCOPE_CASES = [
+    ("arf:value", "value", 1000, "argument", '"value" (argument)'),
+    ("payAmount", "value", 1000, "argument", '"value" (argument)'),
+    ("arf:actor", "actor_identity", "a@example.com", "argument",
+     '"actor_identity" (argument, defaults to the caller)'),
+    ("arf:action", "action", "approve", "argument", '"action" (argument)'),
+    ("arf:objectId", "object_id", "obj-7", "argument", '"object_id" (argument)'),
+    ("arf:cosignPresent", "cosign_present", True, "argument", '"cosign_present" (argument)'),
+    ("arf:escalated", "escalated", False, "argument", '"escalated" (argument)'),
+    ("arf:region", "region", "DE", "context", '"context.region"'),
+]
+
+
+@pytest.mark.parametrize("operand, field, right, send, sent", SCOPE_CASES)
+def test_a_scope_key_is_named_as_resolve_sends_it(operand, field, right, send, sent):
+    contract = build_agent_contract(_scoped_ar(operand, right), handle="tb-promo")
+    row = next(r for r in contract["scope"] if r["key"] == field)
+    assert row["send"] == send
+    assert {f["name"]: f["send"] for f in contract["request_fields"]}[field] == send
+    scope_line = next(
+        line for line in contract["prompt"].splitlines() if line.startswith("Send the scope values")
+    )
+    assert scope_line == (
+        f"Send the scope values with the decision ({sent}). The decision falls inside the AR's "
+        "scope only when these match; a missing key or a value outside the scope is no_authority."
+    )
+    example = contract["tools"][0]["example"]
+    if send == "argument":
+        assert '"context.{}"'.format(field) not in scope_line
+        assert field not in example.get("context", {})
+    else:
+        assert example["context"][field] == right
+
+
+@pytest.mark.parametrize(
+    "operand, field, right",
+    [
+        ("arf:value", "value", 1000),
+        ("arf:cosignPresent", "cosign_present", True),
+        ("arf:escalated", "escalated", False),
+        ("arf:action", "action", "approve"),
+    ],
+)
+def test_a_typed_scope_value_is_a_top_level_example_argument(operand, field, right):
+    example = build_agent_contract(_scoped_ar(operand, right), handle="tb-promo")["tools"][0]["example"]
+    assert example[field] == right
+    assert field not in example.get("context", {})
+
+
+def test_a_plain_context_scope_key_is_sent_under_context_in_the_example():
+    example = build_agent_contract(_scoped_ar("arf:region", "DE"), handle="tb-promo")["tools"][0]["example"]
+    assert example["context"]["region"] == "DE"
+    assert "region" not in example
+
+
+def test_every_typed_name_the_contract_sends_as_an_argument_is_a_resolve_argument():
+    assert set(ac.TYPED_ARGUMENTS) <= set(ac.RESOLVE_ARGUMENTS)
+
+
+def test_the_actor_identity_is_caller_supplied_in_the_request_fields_and_the_prompt():
+    """Review (lower c): a rule that reads obj.actor_identity lists it as a field, and the prompt
+    says to leave it out. The entry says it defaults to the caller, so the two agree."""
+    contract = build_agent_contract(_demo_ar(), handle="tb-promo")
+    assert '- "actor_identity" (argument, string, defaults to the caller)' in contract["prompt"].splitlines()
+    assert "Leave `actor_identity` out: it defaults to the caller." in contract["prompt"].splitlines()
+    assert "actor_identity" not in contract["tools"][0]["example"]
+
+
 def test_a_relation_with_no_id_and_no_handle_is_refused_not_given_a_null_ar_id():
     with pytest.raises(ValueError, match="no ar_id to call"):
         build_agent_contract(_demo_ar(id=None))

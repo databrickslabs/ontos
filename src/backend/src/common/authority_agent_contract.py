@@ -156,6 +156,11 @@ def _type_of(types: set[str]) -> str:
     return "|".join(sorted(types)) if types else "any"
 
 
+def _send_kind(name: str) -> str:
+    """How a request key is sent: a typed field is a resolve argument, any other key is context."""
+    return "argument" if name in TYPED_ARGUMENTS else "context"
+
+
 def _rule_texts(ar: dict[str, Any]) -> tuple[list[tuple[str, str]], str | None]:
     """``[(label, DSL text)]`` of the gating items (rule + enabled checks), and a malformed-rule message."""
     texts: list[tuple[str, str]] = []
@@ -249,10 +254,8 @@ def _collect_request_fields(
 
     out: dict[str, dict[str, Any]] = {}
     for name, entry in fields.items():
-        if name in TYPED_ARGUMENTS:
-            ftype, send = TYPED_ARGUMENTS[name], "argument"
-        else:
-            ftype, send = _type_of(entry["types"]), "context"
+        send = _send_kind(name)
+        ftype = TYPED_ARGUMENTS[name] if send == "argument" else _type_of(entry["types"])
         out[name] = {
             "name": name,
             "send": send,
@@ -342,13 +345,19 @@ def _example_value(name: str, field: dict[str, Any], scope_values: dict[str, Any
 
 
 def _scope_examples(ar: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Example values for scope keys (``eq`` / ``isAnyOf`` only) and the scope rows for the contract."""
+    """Example values for scope keys (``eq`` / ``isAnyOf`` only) and the scope rows for the contract.
+
+    A row's ``send`` says where the key goes: a typed operand (``arf:value``, ``arf:actor``, ...)
+    is a resolve argument under its field name, any other key is ``context.<key>``.
+    """
     values: dict[str, Any] = {}
     rows: list[dict[str, Any]] = []
     for c in _scope_constraints(ar):
         key = arule.scope_key(c["leftOperand"])
         right = c.get("rightOperand")
-        rows.append({"key": key, "operator": c["operator"], "expected": right})
+        rows.append(
+            {"key": key, "send": _send_kind(key), "operator": c["operator"], "expected": right}
+        )
         if c["operator"] in ("eq", "isAnyOf"):
             first = (right[0] if right else None) if isinstance(right, list) else right
             if first not in (None, ""):
@@ -484,6 +493,8 @@ def build_agent_contract(
         )
     ]
     if concept_rows:
+        # find ranks its candidates on the scope values in ``context`` (matched by scope key), and
+        # it has no typed arguments, so the example keeps every scope value there.
         tools.append(
             _tool_stanzas(
                 FIND_TOOL,
@@ -538,10 +549,23 @@ def _data(value: Any) -> str:
     return json.dumps(text, ensure_ascii=False)
 
 
+def _argument_note(name: str) -> str:
+    """actor_identity is left out of the call (the example and the prompt say so): the caller is the default."""
+    return ", defaults to the caller" if name == "actor_identity" else ""
+
+
 def _send_as(field: dict[str, Any]) -> str:
     if field["send"] == "argument":
-        return "{} (argument, {})".format(_data(field["name"]), field["type"])
+        return "{} (argument, {}{})".format(
+            _data(field["name"]), field["type"], _argument_note(field["name"])
+        )
     return "{} ({})".format(_data("context." + field["name"]), field["type"])
+
+
+def _scope_as_sent(row: dict[str, Any]) -> str:
+    if row["send"] == "argument":
+        return "{} (argument{})".format(_data(row["key"]), _argument_note(row["key"]))
+    return _data("context." + row["key"])
 
 
 def render_prompt(contract: dict[str, Any]) -> str:
@@ -585,9 +609,9 @@ def render_prompt(contract: dict[str, Any]) -> str:
         )
     lines.append("")
     if contract["scope"]:
-        keys = ", ".join(_data("context." + s["key"]) for s in contract["scope"])
+        keys = ", ".join(_scope_as_sent(s) for s in contract["scope"])
         lines.append(
-            f"Send the decision context ({keys}). The decision falls inside the AR's scope only when these match; "
+            f"Send the scope values with the decision ({keys}). The decision falls inside the AR's scope only when these match; "
             "a missing key or a value outside the scope is no_authority."
         )
     fields = contract["request_fields"]

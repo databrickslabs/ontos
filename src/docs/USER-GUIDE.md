@@ -2283,6 +2283,26 @@ Column fields come from the Unity Catalog table the asset points to (platform Da
 location `catalog.schema.table`). When the table can't be read they are missing, so the
 gates that use them fail and the page says why.
 
+**Tags and lineage of the table.** A gate can also read the table's governed tags
+(`HAS_TAG('data_classification')`, `TAG('stage')`), its column tags
+(`COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0`, `TAGGED_COLUMN_COUNT('pii')`) and its
+lineage (`obj.upstream_count`, `obj.downstream_count`). For example, a level that needs the
+mandatory governance tags on the table and every column classified:
+
+```
+ASSERT HAS_TAG('data_classification') AND HAS_TAG('stage') AND HAS_TAG('lifecycle')
+  AND HAS_TAG('owning_service')
+ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0
+```
+
+These come from Unity Catalog's system tables, read through the app's SQL warehouse, so an
+administrator turns them on with the `MATURITY_UC_DATA_ENABLED` deployment setting (off by
+default; see `CONFIGURING.md`). With it off, a gate on column tags or lineage is not met,
+and `HAS_TAG` / `TAG` on an asset check only the asset's own tags. With it on, `HAS_TAG` /
+`TAG` also check the table's tags. Without a SQL warehouse such a gate is not met, and the page says why. A gate whose tags or
+lineage can't be read because a system table query failed is not evaluated, and the page says
+so; a level that depends on it keeps its stored result until the read passes. Column tags are not read for a product or contract.
+
 **Publishing the level to Unity Catalog.** The *Unity Catalog Tag Sync* job (Settings →
 Background Jobs) can write the level as a tag on each table, so tools that read Unity
 Catalog see it. In the job's tag configuration, on the **Asset** tab, turn on the

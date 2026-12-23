@@ -1,0 +1,664 @@
+"""Tags, column tags and lineage of an asset's UC table in its maturity gates (#2018).
+
+Compliance rules read these from the system tables through the SQL warehouse (#1387,
+#2015). An asset's gates read them the same way when ``MATURITY_UC_DATA_ENABLED`` is on:
+one statement per group per catalog in a bulk run (its chunk of up to 500 assets), at
+most one per group in a single evaluation. The statements are counted at the SDK
+boundary (``statement_execution.execute_statement``).
+"""
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from databricks.sdk.errors import NotFound
+from databricks.sdk.service.catalog import ColumnInfo, TableInfo
+
+from src.common import uc_table_enrichment as enr
+from src.common.compliance_dsl import parse_rule
+from src.controller import maturity_bulk_evaluator as bulk
+from src.controller import maturity_evaluator as evaluator_module
+from src.controller.maturity_evaluator import MaturityEvaluator, uc_data_groups
+from src.db_models.assets import AssetDb, AssetTypeDb
+from src.db_models.compliance import CompliancePolicyDb
+from src.db_models.maturity import MaturitySnapshotDb
+from src.db_models.maturity import MaturityLevelDb
+from src.repositories.maturity_repository import maturity_repo
+
+CATALOG = 'main'
+FQN = 'main.sales.orders'
+TAG_COLUMNS = ['schema_name', 'table_name', 'tag_name', 'tag_value']
+COLUMN_TAG_COLUMNS = ['schema_name', 'table_name', 'column_name', 'tag_name', 'tag_value']
+LINEAGE_COLUMNS = ['direction', 'table_full_name', 'table_count']
+
+
+def _response(columns, rows):
+    """A SUCCEEDED statement response, as the Statement Execution API returns it."""
+    return SimpleNamespace(
+        statement_id='stmt',
+        status=SimpleNamespace(state=SimpleNamespace(value='SUCCEEDED'), error=None),
+        manifest=SimpleNamespace(schema=SimpleNamespace(
+            columns=[SimpleNamespace(name=c) for c in columns])),
+        result=SimpleNamespace(
+            data_array=[[row.get(c) for c in columns] for row in rows],
+            next_chunk_index=None),
+    )
+
+
+class FakeWorkspace:
+    """A workspace client: ``tables.get`` for the asset tables, and a SQL warehouse whose
+    system tables hold the given rows. Every statement is recorded as (source, params)."""
+
+    def __init__(self, *, tables=(), tags=(), column_tags=(), lineage=(), fail=None,
+                 unreadable=False):
+        self.tables = {t.full_name: t for t in tables}
+        self.tag_rows = list(tags)
+        self.column_tag_rows = list(column_tags)
+        self.lineage_rows = list(lineage)
+        self.fail = fail or {}
+        self.statements = []
+        self.ws = MagicMock()
+        if unreadable:
+            self.ws.tables.get.side_effect = NotFound('gone')
+        else:
+            self.ws.tables.get.side_effect = self._get_table
+        self.ws.statement_execution.execute_statement.side_effect = self._execute
+
+    def _get_table(self, full_name):
+        if full_name not in self.tables:
+            raise NotFound(full_name)
+        return self.tables[full_name]
+
+    def _execute(self, *, statement, warehouse_id, parameters, **_):
+        params = {p.name: p.value for p in parameters}
+        if enr.COLUMN_TAGS_SOURCE in statement:
+            source, columns, rows = enr.COLUMN_TAGS, COLUMN_TAG_COLUMNS, self.column_tag_rows
+        elif enr.LINEAGE_SOURCE in statement:
+            source, columns, rows = enr.LINEAGE, LINEAGE_COLUMNS, self.lineage_rows
+        else:
+            source, columns, rows = enr.TAGS, TAG_COLUMNS, self.tag_rows
+        self.statements.append((source, params))
+        if source in self.fail:
+            raise RuntimeError(self.fail[source])
+        return _response(columns, rows)
+
+    def statements_of(self, source):
+        return [params for src, params in self.statements if src == source]
+
+
+def _orders(columns=('id', 'email')):
+    return TableInfo(
+        name='orders', full_name=FQN, catalog_name=CATALOG, schema_name='sales',
+        columns=[ColumnInfo(name=c, comment='documented', type_text='string') for c in columns],
+    )
+
+
+def _tag(table, tag, value='', *, schema='sales', catalog=CATALOG):
+    return {'schema_name': schema, 'table_name': table, 'tag_name': tag, 'tag_value': value}
+
+
+def _column_tag(table, column, tag, value='', *, schema='sales'):
+    return {'schema_name': schema, 'table_name': table, 'column_name': column,
+            'tag_name': tag, 'tag_value': value}
+
+
+def _lineage(table, upstream, *, schema='sales', catalog=CATALOG):
+    return {'direction': 'upstream', 'table_full_name': f'{catalog}.{schema}.{table}',
+            'table_count': upstream}
+
+
+@pytest.fixture
+def uc_data_on(monkeypatch):
+    """The setting on, with a SQL warehouse (both modules read it)."""
+    config = lambda: (True, 'wh-1')  # noqa: E731
+    monkeypatch.setattr(evaluator_module, 'uc_data_config', config)
+    monkeypatch.setattr(bulk, 'uc_data_config', config)
+
+
+def _set_config(monkeypatch, enabled, warehouse_id):
+    config = lambda: (enabled, warehouse_id)  # noqa: E731
+    monkeypatch.setattr(evaluator_module, 'uc_data_config', config)
+    monkeypatch.setattr(bulk, 'uc_data_config', config)
+
+
+def _asset(db, location=FQN, *, tags=None):
+    asset = AssetDb(
+        id=uuid.uuid4(), name=location.split('.')[-1], asset_type_id=_type(db).id,
+        platform='databricks', location=location, status='active', tags=tags or [],
+    )
+    db.add(asset)
+    db.flush()
+    return str(asset.id)
+
+
+def _type(db):
+    existing = db.query(AssetTypeDb).filter_by(name='Table').first()
+    if existing:
+        return existing
+    asset_type = AssetTypeDb(id=uuid.uuid4(), name='Table')
+    db.add(asset_type)
+    db.flush()
+    return asset_type
+
+
+def _level(db, order, name, rules):
+    level = maturity_repo.create(db, name=name, level_order=order, entity_type='Asset')
+    for idx, rule in enumerate(rules):
+        policy = CompliancePolicyDb(
+            id=str(uuid.uuid4()), name=f'{name} gate {idx}', rule=rule, is_active=True,
+        )
+        db.add(policy)
+        db.flush()
+        maturity_repo.add_gate(db, maturity_level_id=level.id,
+                               compliance_policy_id=policy.id, display_order=idx)
+    db.flush()
+    db.refresh(level)
+    return level
+
+
+def _gate(report, policy_name):
+    for level in report.levels:
+        for gate in level.gates:
+            if gate.policy_name == policy_name:
+                return gate
+    raise AssertionError(f'no gate {policy_name!r} in the report')
+
+
+def _evaluate(db, asset_id, fake):
+    return MaturityEvaluator(fake.ws).evaluate(
+        db, entity_type='Asset', entity_id=asset_id, persist=False,
+    )
+
+
+# --- Which groups a level set reads --------------------------------------------------
+
+def _levels(*rules):
+    gates = [SimpleNamespace(compliance_policy=SimpleNamespace(rule=r)) for r in rules]
+    return [SimpleNamespace(gates=gates)]
+
+
+@pytest.mark.parametrize('rule,groups', [
+    ("ASSERT HAS_TAG('data_classification')", {enr.TAGS}),
+    ("ASSERT TAG('stage') = 'gold'", {enr.TAGS}),
+    ("ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0", {enr.COLUMN_TAGS}),
+    ("ASSERT obj.upstream_count > 0", {enr.LINEAGE}),
+    ("ASSERT obj.column_comment_ratio >= 0.5", set()),
+    # Key columns stay on the table listing's own read, not a system table
+    ("ASSERT obj.primary_key_columns_without_comment_count = 0", set()),
+])
+def test_a_level_loads_only_the_groups_its_gates_read(rule, groups):
+    assert uc_data_groups(_levels(rule)) == groups
+
+
+def test_a_gate_without_a_policy_reads_nothing():
+    levels = [SimpleNamespace(gates=[SimpleNamespace(compliance_policy=None)])]
+
+    assert uc_data_groups(levels) == set()
+
+
+# --- Rows applied to each table ----------------------------------------------------------
+
+class _RecordingRunner:
+    def __init__(self, rows_by_source, fail=None):
+        self.rows_by_source = rows_by_source
+        self.fail = fail or {}
+        self.calls = []
+
+    def rows(self, statement, parameters):
+        if enr.COLUMN_TAGS_SOURCE in statement:
+            source = enr.COLUMN_TAGS
+        elif enr.LINEAGE_SOURCE in statement:
+            source = enr.LINEAGE
+        else:
+            source = enr.TAGS
+        self.calls.append((source, dict(parameters)))
+        if source in self.fail:
+            raise enr.SourceUnavailable(self.fail[source])
+        return self.rows_by_source.get(source, [])
+
+
+def _table_entity(name, schema='sales', columns=('id',)):
+    return {
+        'name': name, 'schema': schema, 'catalog': CATALOG,
+        'full_name': f'{CATALOG}.{schema}.{name}',
+        'columns': [{'name': c, 'comment': 'x'} for c in columns],
+    }
+
+
+def test_catalog_rows_give_each_table_only_its_own_rows():
+    orders = _table_entity('orders', columns=('id', 'email'))
+    gl = _table_entity('gl', schema='finance', columns=('id',))
+    runner = _RecordingRunner({
+        enr.TAGS: [_tag('orders', 'data_classification', 'pii'),
+                   _tag('gl', 'stage', 'gold', schema='finance')],
+        enr.COLUMN_TAGS: [_column_tag('orders', 'email', 'data_classification', 'pii')],
+        enr.LINEAGE: [_lineage('orders', 3), _lineage('gl', 1, schema='finance')],
+    })
+
+    rows = enr.CatalogRows(CATALOG, {'sales', 'finance'}, {enr.TAGS, enr.COLUMN_TAGS,
+                                                          enr.LINEAGE}, runner)
+    rows.apply([orders, gl])
+
+    assert orders['tags'] == {'data_classification': 'pii'}
+    assert gl['tags'] == {'stage': 'gold'}
+    assert orders['column_tags'] == {'id': {}, 'email': {'data_classification': 'pii'}}
+    assert (orders['upstream_count'], gl['upstream_count']) == (3, 1)
+    # One statement per group, however many tables it applies to
+    assert [source for source, _ in runner.calls] == [enr.TAGS, enr.COLUMN_TAGS, enr.LINEAGE]
+    assert runner.calls[0][1] == {'catalog': CATALOG, 's0': 'finance', 's1': 'sales'}
+
+
+def test_a_failed_group_is_unavailable_on_every_table_and_the_others_still_load():
+    orders = _table_entity('orders')
+    runner = _RecordingRunner({enr.TAGS: [_tag('orders', 'stage', 'gold')]},
+                              fail={enr.COLUMN_TAGS: enr.REASON_QUERY_FAILED})
+
+    enr.CatalogRows(CATALOG, {'sales'}, {enr.TAGS, enr.COLUMN_TAGS}, runner).apply([orders])
+
+    assert orders['tags'] == {'stage': 'gold'}
+    assert orders[enr.UNAVAILABLE_KEY]['column_tags'] == {
+        'source': enr.COLUMN_TAGS_SOURCE, 'reason': enr.REASON_QUERY_FAILED,
+    }
+    assert 'column_tags' not in orders
+
+
+def test_catalog_rows_without_a_runner_are_unavailable_with_the_given_reason():
+    orders = _table_entity('orders')
+
+    enr.CatalogRows(CATALOG, {'sales'}, {enr.LINEAGE}, None,
+                    unavailable_reason=enr.REASON_QUERY_FAILED).apply([orders])
+
+    assert orders[enr.UNAVAILABLE_KEY]['upstream_count']['reason'] == enr.REASON_QUERY_FAILED
+
+
+# --- Chunks of a bulk run ------------------------------------------------------------------
+
+def test_a_catalog_is_read_in_chunks_of_up_to_500_assets():
+    main_ids = [f'a-{i:04d}' for i in range(1201)]
+    other_ids = ['b-1', 'b-2', 'b-3']
+    uc = {i: f'main.sales.t{i}' for i in main_ids}
+    uc.update({i: 'other.x.t' for i in other_ids})
+
+    chunks = bulk._uc_chunks(main_ids + other_ids + ['no-uc-1'], uc)
+
+    assert [catalog for catalog, _, _ in chunks] == ['main', 'main', 'main', 'other', None]
+    assert [len(ids) for _, _, ids in chunks] == [500, 500, 201, 3, 1]
+    assert chunks[0][1] == {'sales'}
+    # An asset without a UC table has no catalog, so no statement is sent for it
+    assert chunks[-1][1:] == (set(), ['no-uc-1'])
+
+
+# --- Gates on one asset -----------------------------------------------------------------
+
+def test_a_column_tag_gate_fails_until_every_column_is_tagged(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Documented', ['ASSERT obj.column_count > 0'])
+    _level(db_session, 2, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    partly = FakeWorkspace(tables=[_orders()], column_tags=[
+        _column_tag('orders', 'id', 'data_classification', 'pii'),
+    ])
+    all_tagged = FakeWorkspace(tables=[_orders()], column_tags=[
+        _column_tag('orders', 'id', 'data_classification', 'pii'),
+        _column_tag('orders', 'email', 'data_classification', 'pii'),
+    ])
+
+    failed = _evaluate(db_session, asset, partly)
+    passed = _evaluate(db_session, asset, all_tagged)
+
+    gate = _gate(failed, 'Classified gate 0')
+    assert (gate.passed, gate.evaluated, gate.message_code) == (False, True, None)
+    assert failed.achieved_level_order == 1
+    assert _gate(passed, 'Classified gate 0').passed is True
+    assert passed.achieved_level_order == 2
+
+
+def test_a_table_tag_gate_reads_the_uc_tags_and_keeps_the_asset_tags(db_session, uc_data_on):
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Tagged', [
+        "ASSERT HAS_TAG('data_classification') AND TAG('data_classification') = 'confidential'",
+        "ASSERT HAS_TAG('owned_by_team')",
+    ])
+    fake = FakeWorkspace(tables=[_orders()], tags=[
+        _tag('orders', 'data_classification', 'confidential'),
+    ])
+
+    report = _evaluate(db_session, asset, fake)
+
+    assert _gate(report, 'Tagged gate 0').passed is True
+    assert _gate(report, 'Tagged gate 1').passed is True
+    assert report.achieved_level_order == 1
+
+
+def test_one_asset_reads_each_group_once(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Documented', ['ASSERT obj.column_count > 0'])
+    _level(db_session, 2, 'Governed', [
+        "ASSERT HAS_TAG('data_classification') AND "
+        "COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0 AND obj.upstream_count > 0",
+        "ASSERT TAG('stage') = 'gold'",
+    ])
+    fake = FakeWorkspace(tables=[_orders()], tags=[_tag('orders', 'data_classification')],
+                         column_tags=[_column_tag('orders', 'id', 'data_classification'),
+                                      _column_tag('orders', 'email', 'data_classification')],
+                         lineage=[_lineage('orders', 2)])
+
+    _evaluate(db_session, asset, fake)
+
+    assert len(fake.statements) == 3
+    assert {source for source, _ in fake.statements} == {enr.TAGS, enr.COLUMN_TAGS, enr.LINEAGE}
+    # Only the asset's own schema, in its own catalog
+    assert all(p == {'catalog': CATALOG, 's0': 'sales'} for _, p in fake.statements)
+
+
+def test_a_failed_read_is_not_evaluated_with_a_code(db_session, uc_data_on):
+    asset = _asset(db_session)
+    # The certain failure of the owner gate keeps the level's result (and its gates) in the report
+    _level(db_session, 1, 'Tagged', ["ASSERT HAS_TAG('data_classification')",
+                                     'ASSERT obj.has_owner = True'])
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = _evaluate(db_session, asset, fake)
+
+    gate, owner = report.levels[0].gates
+    assert (gate.passed, gate.evaluated) == (False, False)
+    assert gate.message_code == 'maturity_uc_data_unavailable'
+    assert gate.message_params == {'tableName': FQN}
+    assert (owner.passed, owner.evaluated) == (False, True)
+    assert report.achieved_level_order is None
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable']
+
+
+def test_the_uncertain_level_is_stored_only_as_far_as_it_is_certain(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Documented', ['ASSERT obj.column_count > 0'])
+    _level(db_session, 2, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.COLUMN_TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    # Level 1 is certain, so it is stored; level 2 could be higher, so the report says so
+    assert report.stored is True
+    assert report.achieved_level_order == 1
+    assert [lvl.level_order for lvl in report.levels] == [1]
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable',
+                                                'maturity_level_partial']
+
+
+def test_the_setting_off_keeps_the_asset_tags_and_marks_the_rest(db_session, monkeypatch):
+    _set_config(monkeypatch, False, 'wh-1')
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Tagged', [
+        "ASSERT HAS_TAG('owned_by_team')",
+        "ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0",
+        'ASSERT obj.upstream_count > 0',
+        'ASSERT obj.has_owner = True',
+    ])
+    fake = FakeWorkspace(tables=[_orders()], tags=[_tag('orders', 'owned_by_team')])
+
+    report = _evaluate(db_session, asset, fake)
+
+    assert _gate(report, 'Tagged gate 0').passed is True
+    for name in ('Tagged gate 1', 'Tagged gate 2'):
+        gate = _gate(report, name)
+        assert (gate.passed, gate.evaluated) == (False, True)
+        assert gate.message_code == 'maturity_uc_data_disabled'
+    assert fake.statements == []
+
+
+def test_no_warehouse_is_a_coded_not_evaluated(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Classified', [
+        "ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0",
+        'ASSERT obj.has_owner = True',
+    ])
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = _evaluate(db_session, asset, fake)
+
+    gate = _gate(report, 'Classified gate 0')
+    assert (gate.passed, gate.evaluated) == (False, True)
+    assert gate.message_code == 'maturity_uc_data_no_warehouse'
+    assert fake.statements == []
+
+
+def test_an_unreadable_table_keeps_the_table_code(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Tagged', ["ASSERT HAS_TAG('data_classification')",
+                                     'ASSERT obj.has_owner = True'])
+    fake = FakeWorkspace(unreadable=True)
+
+    report = _evaluate(db_session, asset, fake)
+
+    gate = report.levels[0].gates[0]
+    assert gate.message_code == 'maturity_uc_table_unreadable'
+    assert gate.evaluated is False
+    assert fake.statements == []
+
+
+# --- Bulk run ----------------------------------------------------------------------------
+
+def test_a_bulk_run_reads_each_catalog_once_per_group(db_session, uc_data_on):
+    locations = ['main.sales.orders', 'main.finance.gl', 'main.sales.revenue',
+                 'lake.raw.events', 'lake.raw.clicks', 'edge.x.solo']
+    for location in locations:
+        _asset(db_session, location)
+    _level(db_session, 1, 'Documented', ['ASSERT obj.column_count > 0'])
+    _level(db_session, 2, 'Governed', [
+        "ASSERT HAS_TAG('data_classification') AND "
+        "COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0 AND obj.upstream_count >= 0",
+    ])
+    tables = [TableInfo(name=loc.split('.')[-1], full_name=loc, catalog_name=loc.split('.')[0],
+                        schema_name=loc.split('.')[1],
+                        columns=[ColumnInfo(name='id', comment='x', type_text='int')])
+              for loc in locations]
+    fake = FakeWorkspace(tables=tables)
+    scope = bulk.normalize_scope(None, None, None)
+
+    snapshot = bulk.start_run(scope, started_by='admin@example.com', max_workers=1)
+    final = bulk.execute_run(
+        snapshot['id'], scope, evaluated_by='admin@example.com',
+        session_factory=lambda: _same_session(db_session),
+        evaluator_factory=lambda: MaturityEvaluator(fake.ws),
+    )
+
+    # One statement per group (tags, column tags, lineage) for each of the 3 catalogs
+    assert final['evaluated'] == len(locations)
+    assert len(fake.statements) == 3 * 3
+    for source in (enr.TAGS, enr.COLUMN_TAGS, enr.LINEAGE):
+        assert sorted(p['catalog'] for p in fake.statements_of(source)) == [
+            'edge', 'lake', 'main']
+
+
+def test_a_bulk_run_with_the_setting_off_reads_no_system_table(db_session, monkeypatch):
+    _set_config(monkeypatch, False, 'wh-1')
+    _asset(db_session, 'main.sales.orders')
+    _level(db_session, 1, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    fake = FakeWorkspace(tables=[_orders()])
+    scope = bulk.normalize_scope(None, None, None)
+
+    snapshot = bulk.start_run(scope, started_by='admin@example.com', max_workers=1)
+    bulk.execute_run(snapshot['id'], scope, evaluated_by='admin@example.com',
+                     session_factory=lambda: _same_session(db_session),
+                     evaluator_factory=lambda: MaturityEvaluator(fake.ws))
+
+    assert fake.statements == []
+
+
+@contextmanager
+def _same_session(db):
+    yield db
+
+
+# --- Stored levels: a configuration state is a result, a failed read is not -------------
+
+def _previous_snapshot(db, asset_id, order):
+    db.add(MaturitySnapshotDb(
+        entity_type='Asset', entity_id=asset_id, achieved_level_order=order,
+        achieved_level_name=f'level {order}', total_levels=1,
+        evaluated_at=datetime.now(timezone.utc) - timedelta(days=1),
+    ))
+    db.flush()
+
+
+def test_a_stored_level_drops_while_the_setting_is_off(db_session, monkeypatch):
+    _set_config(monkeypatch, False, 'wh-1')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    # The gate is not met for a reason that stays until an admin changes the setting, so
+    # the drop is a certain result: stored, with no "may reach a higher level" notice
+    assert report.stored is True
+    assert report.achieved_level_order is None
+    assert report.notices == []
+    gate = report.levels[0].gates[0]
+    assert (gate.passed, gate.evaluated) == (False, True)
+    assert gate.message_code == 'maturity_uc_data_disabled'
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order is None
+
+
+def test_a_stored_level_drops_without_a_warehouse(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    assert report.stored is True
+    assert report.achieved_level_order is None
+    assert report.notices == []
+    assert report.levels[0].gates[0].message_code == 'maturity_uc_data_no_warehouse'
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order is None
+
+
+def test_a_query_error_keeps_the_stored_level(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Classified',
+           ["ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.COLUMN_TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    # A failed read may pass on the next try: not stored, and the report says why
+    assert report.stored is False
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable',
+                                                'maturity_level_partial']
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order == 1
+
+
+# --- Table tags that can't be read: the asset's own tags still decide what they can ------
+
+def test_no_warehouse_tag_gate_passes_on_the_asset_own_tag(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    gate = report.levels[0].gates[0]
+    assert (gate.passed, gate.evaluated) == (True, True)
+    assert report.achieved_level_order == 1
+    assert report.stored is True
+    # The table's tags weren't read: a notice says so, the level is not dropped for it
+    assert [n.code for n in report.notices] == ['maturity_uc_data_no_warehouse']
+    assert fake.statements == []
+
+
+def test_no_warehouse_tag_gate_without_the_asset_tag_is_not_met(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    gate = report.levels[0].gates[0]
+    assert (gate.passed, gate.evaluated) == (False, True)
+    assert report.achieved_level_order is None
+    assert report.stored is True
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order is None
+
+
+def test_a_failed_tag_read_passes_a_tag_the_asset_has(db_session, uc_data_on):
+    # Table tags only add to the asset's own tags, so a tag the asset has is certainly there
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    assert report.levels[0].gates[0].passed is True
+    assert report.achieved_level_order == 1
+    assert report.stored is True
+    assert [n.code for n in report.notices] == []
+
+
+def test_a_failed_tag_read_without_the_asset_tag_keeps_the_stored_level(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    # The table might carry the tag: uncertain, so not stored
+    assert report.stored is False
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable',
+                                                'maturity_level_partial']
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order == 1
+
+
+def test_a_failed_tag_read_decides_not_has_tag_on_the_asset_tag(db_session, uc_data_on):
+    # NOT HAS_TAG is false as soon as the asset has the tag, whatever the table holds
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Unowned', ["ASSERT NOT HAS_TAG('owned_by_team')"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = MaturityEvaluator(fake.ws).evaluate(
+        db_session, entity_type='Asset', entity_id=asset, persist=True,
+    )
+
+    assert report.levels[0].gates[0].passed is False
+    assert report.levels[0].gates[0].evaluated is True
+    assert report.achieved_level_order is None
+    assert report.stored is True

@@ -1,9 +1,9 @@
 """POST /api/llm-search/chat asks which reading is meant for an ambiguous term (#2188).
 
 A scripted LLM searches the glossary for "revenue", which two collections define.
-By default the response carries a clarification with the options; with
-``allow_clarification=false`` the model answers as before; replying with an option
-continues with it.
+A client that sends ``allow_clarification=true`` gets a clarification with the options;
+without it, or with the admin setting off, the model answers as before; replying with
+an option continues with it.
 """
 import json
 import uuid
@@ -98,8 +98,8 @@ def chat(client, db_session, test_settings, monkeypatch):
         del app.state.semantic_models_manager
 
 
-def test_an_ambiguous_term_returns_the_options_by_default(chat):
-    body, llm = chat([_search(), _msg('never sent')])
+def test_an_ambiguous_term_returns_the_options_when_the_client_asks(chat):
+    body, llm = chat([_search(), _msg('never sent')], allow_clarification=True)
     clarification = body['message']['clarification']
     assert clarification['code'] == 'ambiguous_term'
     assert [o['id'] for o in clarification['options']] == [FIN, MKT]
@@ -107,15 +107,22 @@ def test_an_ambiguous_term_returns_the_options_by_default(chat):
     assert len(llm.calls) == 1
 
 
-def test_the_flag_off_answers_as_before(chat):
-    body, _ = chat([_search(), _msg('Revenue is income.')], allow_clarification=False)
+def test_a_client_that_sends_no_flag_gets_the_answer_as_before(chat):
+    body, _ = chat([_search(), _msg('Revenue is income.')])
+    assert body['message']['content'] == 'Revenue is income.'
+    assert body['message']['clarification'] is None
+
+
+def test_the_admin_setting_off_ignores_a_true_flag(chat, test_settings):
+    test_settings.LLM_CLARIFICATION_ENABLED = False
+    body, _ = chat([_search(), _msg('Revenue is income.')], allow_clarification=True)
     assert body['message']['content'] == 'Revenue is income.'
     assert body['message']['clarification'] is None
 
 
 def test_the_reply_continues_with_the_chosen_option(chat):
     body, llm = chat([_search(), _msg('Income from sales.')],
-                     clarification_reply={'option_id': MKT})
+                     allow_clarification=True, clarification_reply={'option_id': MKT})
     assert body['message']['content'] == 'Income from sales.'
     tool_result = json.loads(llm.calls[1]['messages'][-1]['content'])
     assert [t['iri'] for t in tool_result['terms']] == [MKT]

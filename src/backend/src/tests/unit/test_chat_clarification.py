@@ -61,8 +61,11 @@ CALLER = ToolCaller(
 )
 
 
-def _manager(db_session, monkeypatch, llm, results):
-    settings = SimpleNamespace(LLM_ENABLED=True, LLM_ENDPOINT="e", LLM_SYSTEM_PROMPT=None)
+def _manager(db_session, monkeypatch, llm, results, clarification_enabled=True):
+    settings = SimpleNamespace(
+        LLM_ENABLED=True, LLM_ENDPOINT="e", LLM_SYSTEM_PROMPT=None,
+        LLM_CLARIFICATION_ENABLED=clarification_enabled,
+    )
     manager = LLMSearchManager(
         db=db_session, settings=settings,
         semantic_models_manager=_Semantic(results),
@@ -79,7 +82,9 @@ async def test_an_ambiguous_term_ends_the_turn_with_options_and_no_guess(db_sess
     llm = _ScriptedLLM([_search_call(), _answer("A guess I must never send")])
     manager = _manager(db_session, monkeypatch, llm, TWO)
 
-    response = await manager.chat("What is revenue?", "u@example.com", caller=CALLER)
+    response = await manager.chat(
+        "What is revenue?", "u@example.com", caller=CALLER, allow_clarification=True
+    )
 
     clarification = response.message.clarification
     assert clarification is not None and clarification.code == "ambiguous_term"
@@ -117,7 +122,9 @@ async def test_an_unambiguous_term_answers_as_before(db_session, monkeypatch):
     llm = _ScriptedLLM([_search_call(), _answer("Revenue is income.")])
     manager = _manager(db_session, monkeypatch, llm, TWO[:1])
 
-    response = await manager.chat("What is revenue?", "u@example.com", caller=CALLER)
+    response = await manager.chat(
+        "What is revenue?", "u@example.com", caller=CALLER, allow_clarification=True
+    )
 
     assert response.message.content == "Revenue is income."
     assert response.message.clarification is None
@@ -130,7 +137,7 @@ async def test_the_reply_continues_with_the_chosen_option(db_session, monkeypatc
 
     response = await manager.chat(
         "What is revenue? (Revenue, finance)", "u@example.com", caller=CALLER,
-        clarification_choice=FIN,
+        allow_clarification=True, clarification_choice=FIN,
     )
 
     assert response.message.content == "Revenue is income from sales."
@@ -151,7 +158,7 @@ async def test_a_second_ambiguity_lists_the_alternatives_and_never_asks(
     # The reply names an option the next search can't narrow to: still ambiguous.
     response = await manager.chat(
         "What is revenue? (Cost, finance)", "u@example.com", caller=CALLER,
-        clarification_choice="urn:fin#Cost",
+        allow_clarification=True, clarification_choice="urn:fin#Cost",
     )
 
     assert response.message.clarification is None
@@ -166,14 +173,59 @@ async def test_a_new_question_after_a_clarification_may_ask_again(db_session, mo
     llm = _ScriptedLLM([_search_call(), _answer("unused")])
     manager = _manager(db_session, monkeypatch, llm, TWO)
 
-    response = await manager.chat("And what is revenue now?", "u@example.com", caller=CALLER)
+    response = await manager.chat(
+        "And what is revenue now?", "u@example.com", caller=CALLER, allow_clarification=True
+    )
 
     assert response.message.clarification is not None
 
 
-def test_the_request_model_defaults_ask_ontos_to_clarify():
+# --- the request flag and the admin setting ----------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_flag, setting, asks", [
+    (None, True, False),    # a client that doesn't send the flag: as before
+    (False, True, False),
+    (True, True, True),
+    (True, False, False),   # an admin turned it off: a true request is ignored
+    (False, False, False),
+])
+async def test_the_chat_asks_only_when_the_request_and_the_setting_allow_it(
+    db_session, monkeypatch, request_flag, setting, asks
+):
+    llm = _ScriptedLLM([_search_call(), _answer("Revenue is income.")])
+    manager = _manager(db_session, monkeypatch, llm, TWO, clarification_enabled=setting)
+    kwargs = {} if request_flag is None else {"allow_clarification": request_flag}
+
+    response = await manager.chat("What is revenue?", "u@example.com", caller=CALLER, **kwargs)
+
+    assert (response.message.clarification is not None) is asks
+    if not asks:
+        assert response.message.content == "Revenue is income."
+        tool_result = json.loads(llm.calls[1]["messages"][-1]["content"])
+        assert "needs_clarification" not in tool_result and "alternatives" not in tool_result
+        assert [t["iri"] for t in tool_result["terms"]] == [FIN, MKT]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_is_ignored_when_the_setting_is_off(db_session, monkeypatch):
+    llm = _ScriptedLLM([_search_call(), _answer("Revenue is income.")])
+    manager = _manager(db_session, monkeypatch, llm, TWO, clarification_enabled=False)
+
+    await manager.chat(
+        "What is revenue? (Revenue, finance)", "u@example.com", caller=CALLER,
+        allow_clarification=True, clarification_choice=FIN,
+    )
+
+    tool_result = json.loads(llm.calls[1]["messages"][-1]["content"])
+    assert [t["iri"] for t in tool_result["terms"]] == [FIN, MKT]
+    assert "clarification_applied" not in tool_result
+    assert "Clarification already answered" not in llm.calls[0]["messages"][0]["content"]
+
+
+def test_the_api_does_not_ask_unless_the_client_sends_the_flag():
     request = ChatMessageCreate(content="What is revenue?")
-    assert request.allow_clarification is True and request.clarification_reply is None
-    reply = ChatMessageCreate(content="x", allow_clarification=False,
+    assert request.allow_clarification is False and request.clarification_reply is None
+    reply = ChatMessageCreate(content="x", allow_clarification=True,
                               clarification_reply={"option_id": FIN})
-    assert reply.allow_clarification is False and reply.clarification_reply.option_id == FIN
+    assert reply.allow_clarification is True and reply.clarification_reply.option_id == FIN

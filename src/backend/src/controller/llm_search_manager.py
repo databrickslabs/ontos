@@ -482,7 +482,7 @@ class LLMSearchManager:
         feature_id: Optional[str] = None,
         selected_entity: Optional[Dict[str, Any]] = None,
         caller: Optional[ToolCaller] = None,
-        allow_clarification: bool = True,
+        allow_clarification: bool = False,
         clarification_choice: Optional[str] = None,
     ) -> ChatResponse:
         """
@@ -507,10 +507,12 @@ class LLMSearchManager:
             caller: Who the tools act for. Without one, tools that change
                 data are refused.
             allow_clarification: When true, an ambiguous search term ends the
-                turn with a clarification (2-5 options) instead of a guess.
+                turn with a clarification (2-5 options) instead of a guess. Ignored
+                while the admin setting ``LLM_CLARIFICATION_ENABLED`` is off.
             clarification_choice: The id of the option the user chose from an
                 earlier clarification. The answer continues with it, and no
-                second clarification is made for this question.
+                second clarification is made for this question. Ignored with
+                the flag.
 
         Returns:
             ChatResponse with the assistant's message
@@ -526,9 +528,14 @@ class LLMSearchManager:
             "selected_entity": selected_entity,
         }
         self._tool_caller = caller
-        choice = (clarification_choice or "").strip() or None
+        # One enforcement point: the admin setting wins over the request, so a stale
+        # tab or an API client can't turn clarification on against it.
+        enabled = bool(allow_clarification) and bool(
+            getattr(self._settings, "LLM_CLARIFICATION_ENABLED", True)
+        )
+        choice = (clarification_choice or "").strip() or None if enabled else None
         self._clarification_policy = clar.ClarificationPolicy(
-            allowed=bool(allow_clarification) or choice is not None,
+            allowed=enabled,
             used=choice is not None,
             choice=choice,
         )

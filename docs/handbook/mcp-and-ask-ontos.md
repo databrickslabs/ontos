@@ -95,8 +95,15 @@ Ask Ontos then shows 2 to 5 choices, each with its context and a
 one-line definition. Picking one sends your question again, reworded
 with that choice, and the answer continues from it. It asks at most once
 per question: if another term is still ambiguous, Ask Ontos answers with
-its best match and lists the alternatives. A request can turn this off
-with `allow_clarification: false` on `POST /api/llm-search/chat`.
+its best match and lists the alternatives.
+
+Asking is on by default and an admin can turn it off under Settings >
+General > AI / LLM Configuration ("Ask clarifying questions in Ask
+Ontos"); Ask Ontos then answers with its best guess as before. The chat
+page and the copilot panel send `allow_clarification: true` on
+`POST /api/llm-search/chat`; a client that omits the field (default
+`false`) never gets a clarification, and the setting wins over a `true`
+request.
 
 ### What it deliberately won't do {#wont-do}
 

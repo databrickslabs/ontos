@@ -166,6 +166,25 @@ Same table, same manager, three narratives. Discovery, governance, and
 agent grounding all benefit from linking at the lowest tier you can
 reasonably justify.
 
+### Suggested alignments {#suggested-alignments}
+
+The concept detail page has a **Suggested alignments** panel. For the concept you
+are looking at, Ontos proposes `skos:exactMatch`, `skos:closeMatch` or
+`skos:broadMatch` links to concepts of your other collections and of the bundled
+and imported industry ontologies. Each suggestion shows the evidence behind it: a
+score per signal (label, synonyms, parents, definition, and the search embedding
+when semantic search is on) and an *evidence coverage* value. A signal that cannot
+apply to the pair (for example no parents on either side) is left out of the score
+and shown as "not informative", so a high score from the name alone is flagged as
+thin evidence and never goes above a close match. Pairs with the same name but
+unrelated definitions or parents are ranked lower, with the reason shown.
+
+Nothing is written until someone with write access on semantic models accepts a
+suggestion; the accepted link is stored with its type. A rejected pair is
+remembered and not suggested again until the rejections of that concept are reset.
+The same list is available to MCP clients and Ask Ontos as the read-only
+`list_concept_alignment_suggestions` tool.
+
 ### Business glossary as a published-ontology view {#glossary-as-view}
 
 When a steward "creates a glossary":

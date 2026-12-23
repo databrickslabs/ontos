@@ -272,6 +272,7 @@
     "systemNamespaces": {
       "metaSources": "Metadata van bronregister",
       "semanticLinks": "Semantische koppelingen",
+      "conceptAlignments": "Conceptafstemmingen",
       "rdflibDefault": "Standaardgrafiek",
       "appEntities": "App-entiteiten",
       "demoGraph": "Demo-businessconcepten"
@@ -727,6 +728,61 @@
   },
   "versionDiff": {
     "compare": "Vergelijken"
+  },
+  "conceptAlignment": {
+    "title": "Voorgestelde afstemmingen",
+    "basisWithEmbeddings": "Vergeleken op namen, synoniemen, bovenliggende concepten, definities en embeddings. Er wordt niets gekoppeld totdat u accepteert.",
+    "basisLexical": "Vergeleken op namen, synoniemen, bovenliggende concepten en definities (embeddings zijn niet beschikbaar). Er wordt niets gekoppeld totdat u accepteert.",
+    "none": "Geen afstemmingsvoorstellen voor dit concept.",
+    "unavailable": "Afstemmingsvoorstellen zijn niet beschikbaar.",
+    "bundled": "Meegeleverde ontologie",
+    "score": "Score {{score}}",
+    "coverage": "Bewijs {{coverage}}",
+    "thinEvidence": "Dun bewijs: slechts {{coverage}} van de signalen is van toepassing op dit paar, dus de score is geen sterk bewijs.",
+    "evidence": "Bewijs",
+    "accept": "Accepteren",
+    "reject": "Afwijzen",
+    "remove": "Koppeling verwijderen",
+    "reset": "Opnieuw instellen",
+    "rejectedCount": "{{rejected}} afgewezen, worden niet opnieuw voorgesteld",
+    "linkTypeLabel": "Type koppeling",
+    "accepted": "Afstemming opgeslagen",
+    "actionFailed": "De beslissing kon niet worden opgeslagen",
+    "linkType": {
+      "exactMatch": "Exacte overeenkomst",
+      "closeMatch": "Nauwe overeenkomst",
+      "broadMatch": "Bredere overeenkomst"
+    },
+    "signal": {
+      "label": "Label",
+      "synonym": "Synoniemen",
+      "parent": "Bovenliggende concepten",
+      "definition": "Definitie",
+      "embedding": "Embedding"
+    },
+    "notInformative": {
+      "no_synonyms": "Niet informatief: geen van beide concepten heeft synoniemen",
+      "no_parents": "Niet informatief: een concept heeft geen bovenliggende concepten",
+      "no_definition": "Niet informatief: een concept heeft geen definitie",
+      "no_embedding": "Niet informatief: geen embedding beschikbaar",
+      "unknown": "Niet van toepassing op dit paar"
+    },
+    "demotion": {
+      "same_name_different_definition": "Dezelfde naam, andere definitie: de betekenis kan verschillen, dus deze overeenkomst staat lager.",
+      "same_name_different_parents": "Dezelfde naam, andere bovenliggende concepten: de betekenis kan verschillen, dus deze overeenkomst staat lager.",
+      "low_evidence_coverage": "Slechts een deel van het bewijs is van toepassing op dit paar."
+    },
+    "errors": {
+      "concept_not_found": "Concept niet gevonden",
+      "same_concept": "Een concept kan niet op zichzelf worden afgestemd",
+      "invalid_link_type": "Onbekend type koppeling",
+      "link_type_required": "Dit paar valt onder alle bereiken: kies een type koppeling",
+      "already_accepted": "Dit paar is geaccepteerd: verwijder eerst de koppeling",
+      "collection_not_found": "Collectie niet gevonden",
+      "alignment_not_found": "Geen geaccepteerde afstemming voor dit paar",
+      "concept_alignment_failed": "Het verzoek is mislukt",
+      "semantic_models_unavailable": "Semantische modellen zijn niet beschikbaar"
+    }
   },
   "versionHistory": {
     "title": "Versiegeschiedenis",

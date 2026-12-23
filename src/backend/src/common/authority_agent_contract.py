@@ -427,9 +427,7 @@ def _warnings(
         status = ar.get("status")
         out.append(_warning(
             "ar_not_active",
-            "The AR is '{}', not active: resolve_authority answers no_authority until it is active.".format(
-                status
-            ),
+            f"The AR is '{status}', not active: resolve_authority answers no_authority until it is active.",
             status=status,
         ))
     if malformed:

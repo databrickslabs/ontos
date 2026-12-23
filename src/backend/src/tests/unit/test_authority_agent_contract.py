@@ -179,7 +179,7 @@ def test_a_scope_key_is_named_as_resolve_sends_it(operand, field, right, send, s
     )
     example = contract["tools"][0]["example"]
     if send == "argument":
-        assert '"context.{}"'.format(field) not in scope_line
+        assert f'"context.{field}"' not in scope_line
         assert field not in example.get("context", {})
     else:
         assert example["context"][field] == right

@@ -67,7 +67,7 @@ describe('Navigation with hidden features', () => {
     expect(navPaths(container).sort()).toEqual(
       [
         '/assets', '/data-catalog', '/data-contracts', '/data-products', '/marketplace',
-        '/my-products',
+        '/maturity-scorecard', '/my-products',
       ],
     );
   });
@@ -75,9 +75,10 @@ describe('Navigation with hidden features', () => {
   it('leaves out a hidden feature at Read-only and one at Read/Write', () => {
     state.hiddenNavFeatures = ['data-contracts', 'data-products'];
     const { container } = renderWithProviders(<Navigation isCollapsed={false} />);
-    // Marketplace and My Products have their own flags: hiding Products leaves them.
+    // Marketplace and My Products have their own flags: hiding Products leaves them. The
+    // scorecard follows the Assets permission.
     expect(navPaths(container).sort()).toEqual(
-      ['/assets', '/data-catalog', '/marketplace', '/my-products'],
+      ['/assets', '/data-catalog', '/marketplace', '/maturity-scorecard', '/my-products'],
     );
   });
 

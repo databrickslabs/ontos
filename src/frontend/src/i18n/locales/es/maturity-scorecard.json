@@ -1,0 +1,73 @@
+{
+  "title": "Scorecard de madurez",
+  "description": "Cuántas tablas y vistas alcanzan cada nivel de madurez, según las últimas evaluaciones guardadas. Al abrir esta página no se evalúa nada.",
+  "filters": {
+    "domain": "Dominio",
+    "allDomains": "Todos los dominios",
+    "catalog": "Catálogo",
+    "schema": "Esquema",
+    "assetType": "Tipo de activo",
+    "allTypes": "Tablas y vistas",
+    "types": {
+      "table": "Tablas",
+      "view": "Vistas",
+      "metric_view": "Vistas de métricas"
+    },
+    "apply": "Aplicar",
+    "reset": "Restablecer",
+    "schemaNeedsCatalog": "Un esquema necesita un catálogo"
+  },
+  "groupBy": {
+    "label": "Agrupar por",
+    "domain": "Dominio",
+    "catalog": "Catálogo",
+    "schema": "Esquema"
+  },
+  "summary": {
+    "total": "Activos en el alcance",
+    "atOrAbove": "En el nivel {{level}} o superior",
+    "atOrAboveFirst": "En el primer nivel o superior",
+    "evaluated": "Evaluados",
+    "neverEvaluated": "Nunca evaluados",
+    "belowFirst": "Por debajo del primer nivel",
+    "ofTotal": "de {{total}} activos"
+  },
+  "distribution": {
+    "title": "Distribución por nivel",
+    "neverEvaluated": "Nunca evaluados",
+    "belowFirst": "Por debajo del primer nivel"
+  },
+  "neverHint": "Los activos nunca evaluados se cuentan aparte. Ejecute la evaluación masiva en Configuración para cubrir la brecha.",
+  "neverHintLink": "Abrir la configuración de niveles de madurez",
+  "breakdown": {
+    "title": "Desglose por {{group}}",
+    "group": "Grupo",
+    "total": "Activos",
+    "never": "Nunca evaluados",
+    "below": "Por debajo del primer nivel",
+    "pct": "Primer nivel o superior",
+    "noDomain": "Sin dominio",
+    "unknown": "Ubicación desconocida",
+    "empty": "Ningún activo coincide con los filtros.",
+    "export": "Exportar CSV",
+    "showing": "Mostrando {{shown}} de {{total}} grupos"
+  },
+  "gates": {
+    "title": "Principales gates que fallan",
+    "description": "Gates obligatorios del siguiente nivel que fallan en más activos. Corregir el primero desbloquea más tablas.",
+    "gate": "Gate",
+    "level": "Nivel",
+    "failing": "Activos que fallan",
+    "notEvaluated": "No evaluado",
+    "empty": "No hay gates fallidos en este alcance."
+  },
+  "states": {
+    "loading": "Cargando el scorecard...",
+    "error": "No se pudo cargar el scorecard.",
+    "retry": "Reintentar",
+    "noLevels": "Aún no hay niveles de madurez definidos para tablas y vistas."
+  },
+  "errors": {
+    "maturity_scorecard_param_invalid": "Uno de los filtros no es válido."
+  }
+}

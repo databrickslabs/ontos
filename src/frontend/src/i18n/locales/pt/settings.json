@@ -189,6 +189,10 @@
       "enabled": {
         "label": "Ativar recursos de IA"
       },
+      "clarification": {
+        "label": "Fazer perguntas de esclarecimento no Ask Ontos",
+        "help": "Quando um termo de busca tem mais de um significado, o Ask Ontos pergunta qual você quer dizer em vez de adivinhar."
+      },
       "endpoint": {
         "label": "Model service do LLM",
         "placeholder": "system.ai.claude-sonnet-4-5",

@@ -182,6 +182,10 @@
       "enabled": {
         "label": "AI機能を有効化"
       },
+      "clarification": {
+        "label": "Ask Ontos で確認の質問をする",
+        "help": "検索語に複数の意味がある場合、推測せずにどの意味かを Ask Ontos が尋ねます。"
+      },
       "endpoint": {
         "label": "LLMモデルサービス",
         "placeholder": "system.ai.claude-sonnet-4-5",

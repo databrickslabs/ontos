@@ -159,6 +159,8 @@ async def update_settings(
             details['sync_repository'] = settings_payload.get('sync_repository')
         if 'enabled_jobs' in settings_payload:
             details['enabled_jobs'] = settings_payload.get('enabled_jobs')
+        if 'llm_clarification_enabled' in settings_payload:
+            details['llm_clarification_enabled'] = settings_payload.get('llm_clarification_enabled')
         if 'allow_job_enablement_requests' in settings_payload:
             details['allow_job_enablement_requests'] = settings_payload.get('allow_job_enablement_requests')
         if 'schema_import_child_limit' in settings_payload:

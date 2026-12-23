@@ -238,11 +238,11 @@ class ChatMessageCreate(BaseModel):
         description="Entity the user is currently viewing in the UI, if any. Rendered as 'Viewing: <type> <name>' in the user-context preamble.",
     )
     allow_clarification: bool = Field(
-        True,
+        False,
         description=(
             "When true, an ambiguous term is answered with a clarification (2-5 options) "
-            "instead of a guess. Send false for agents and benchmarks that need a "
-            "best-effort answer."
+            "instead of a guess, unless an admin turned the setting off. Ask Ontos sends "
+            "true; clients that omit it get the best-effort answer."
         ),
     )
     clarification_reply: Optional[ClarificationReply] = Field(

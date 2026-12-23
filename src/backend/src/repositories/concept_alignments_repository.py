@@ -60,11 +60,17 @@ class ConceptAlignmentsRepository:
         note: Optional[str],
         decided_by: Optional[str],
     ) -> ConceptAlignmentDecisionDb:
-        """Insert or replace the decision on the pair (flushes; the caller commits)."""
+        """Insert or replace the decision on the pair (flushes; the caller commits).
+
+        A decision made the other way round (B -> A, then A -> B) is replaced, and the row
+        takes the new direction: it must always name the direction of the link stored with it.
+        """
         row = self.get_pair(db, source_iri, target_iri)
         if row is None:
-            row = self.model(source_iri=source_iri, target_iri=target_iri)
+            row = self.model()
             db.add(row)
+        row.source_iri = source_iri
+        row.target_iri = target_iri
         row.decision = decision
         row.link_type = link_type
         row.score = score

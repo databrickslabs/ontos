@@ -391,6 +391,7 @@ class ConceptAlignmentManager:
             )
             if same:
                 return self._decision_out(engine, previous)
+            # The triple was written in the direction the row names (``save`` keeps them equal).
             retract = (previous.source_iri, LINK_TYPE_IRIS[previous.link_type], previous.target_iri)
         try:
             if retract:

@@ -342,3 +342,64 @@ def test_the_accepted_link_is_loaded_into_the_graph_and_hidden_from_concept_list
         "http://mine/Customer", LINK_TYPE_IRIS["skos:closeMatch"], "http://fibo/Customer"
     )
     assert len(ctx) == 0
+
+
+def _stored(db_session):
+    """(rows as (source, target, type), triples as (subject, predicate, object))."""
+    rows = {
+        (r.source_iri, r.target_iri, r.link_type, r.decision)
+        for r in db_session.query(ConceptAlignmentDecisionDb).all()
+    }
+    triples = {
+        (t.subject_uri, t.predicate_uri, t.object_value)
+        for t in db_session.query(RdfTripleDb).filter_by(context_name=CONCEPT_ALIGNMENT_CONTEXT)
+    }
+    return rows, triples
+
+
+A, B = "http://mine/Customer", "http://fibo/Customer"
+
+
+class TestDirection:
+    """A pair decided one way and then the other keeps its row and its triple together."""
+
+    def test_reject_then_accept_the_other_way_then_remove(self, db_session, smm):
+        m = _mgr(db_session, smm)
+        m.reject(B, A, None, "ann")
+        m.accept(A, B, "skos:broadMatch", "ann")
+        rows, triples = _stored(db_session)
+        assert rows == {(A, B, "skos:broadMatch", "accepted")}
+        assert triples == {(A, LINK_TYPE_IRIS["skos:broadMatch"], B)}
+        assert m.remove_accepted(A, B) is True
+        assert _stored(db_session) == (set(), set())
+
+    def test_accept_then_accept_the_other_way_then_remove(self, db_session, smm):
+        m = _mgr(db_session, smm)
+        smm.forget_concept_alignment = MagicMock()
+        m.accept(B, A, "skos:closeMatch", "ann")
+        for link_type in ("skos:broadMatch", "skos:closeMatch"):
+            m.accept(A, B, link_type, "ann")
+            rows, triples = _stored(db_session)
+            assert rows == {(A, B, link_type, "accepted")}
+            assert triples == {(A, LINK_TYPE_IRIS[link_type], B)}
+            m.accept(B, A, link_type, "ann")  # and back
+            rows, triples = _stored(db_session)
+            assert rows == {(B, A, link_type, "accepted")}
+            assert triples == {(B, LINK_TYPE_IRIS[link_type], A)}
+        # the graph was told to drop each triple that was replaced
+        assert smm.forget_concept_alignment.call_args_list[0].args == (
+            B,
+            LINK_TYPE_IRIS["skos:closeMatch"],
+            A,
+        )
+        assert m.remove_accepted(A, B) is True  # either direction finds it
+        assert _stored(db_session) == (set(), set())
+
+    def test_accept_the_other_way_leaves_no_old_triple_in_the_graph(self, db_session, smm):
+        m = _mgr(db_session, smm)
+        m.accept(B, A, "skos:closeMatch", "ann")
+        m.accept(A, B, "skos:closeMatch", "ann")
+        ctx = smm._graph.get_context(URIRef(CONCEPT_ALIGNMENT_CONTEXT))
+        assert set(ctx) == {(URIRef(A), URIRef(LINK_TYPE_IRIS["skos:closeMatch"]), URIRef(B))}
+        m.remove_accepted(B, A)
+        assert len(ctx) == 0

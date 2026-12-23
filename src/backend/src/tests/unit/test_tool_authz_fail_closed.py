@@ -150,6 +150,7 @@ class TestAnUndeclaredToolIsRefused:
         )
         tool = _Undeclared()
         handler._tool_registry.register(tool)
+        handler._profile_tools = frozenset({'undeclared_tool'})  # in no real profile
 
         out = _run(handler._handle_tools_call({'name': 'undeclared_tool', 'arguments': {}}))
 

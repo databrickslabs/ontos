@@ -142,6 +142,7 @@ def test_mcp_exception_branch_hides_text(caplog):
 
     handler._tool_registry = MagicMock()
     handler._tool_registry.get.return_value = Boom()
+    handler._profile_tools = frozenset({"boom"})  # a stand-in tool is in no real profile
     handler._create_tool_context = lambda: ToolContext(db=MagicMock(), settings=MagicMock())
     with caplog.at_level(logging.ERROR):
         out = _run(handler._handle_tools_call({"name": "boom", "arguments": {}}))

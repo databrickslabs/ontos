@@ -94,6 +94,7 @@ Authoring rules for citation-ready sections:
 | [delivery-and-propagation.md](delivery-and-propagation.md) | Delivery Method vs Delivery Mode, Direct/Indirect/Manual modes, change-type taxonomy, concept→UC tag flow, integration with grant_permissions, common questions |
 | [mcp-and-ask-ontos.md](mcp-and-ask-ontos.md) | In-product Ask Ontos copilot (grounding, permissions, refusals) vs the external MCP server (tokens, scopes, JSON-RPC), common questions |
 | [genie-one-mcp-setup.md](genie-one-mcp-setup.md) | Step-by-step: connect Genie One (and other Databricks agents) to the Ontos MCP server via a single-credential Unity Catalog HTTP connection + keyless-default MCP token; notebook SDK setup, Genie UI steps, troubleshooting |
+| [unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md) | Register the Ontos `/mcp` endpoint as an external MCP server in Unity Gateway for Genie One and Genie Code: connection fields, auth choice and the identity Ontos sees, grants, gateway vs Ontos controls, smoke test, live verification checks |
 | [data-quality.md](data-quality.md) | ODCS quality definitions, per-entity quality items, DQX end-to-end flow, source enums, surfacing, common questions |
 | [end-to-end-flows.md](end-to-end-flows.md) | Bottom-up flow (UC → product → contract → concept), top-down flow (ontology → assets → tags), where they meet, common questions |
 | [entities-glossary.md](entities-glossary.md) | One-paragraph definitions of every first-class entity |

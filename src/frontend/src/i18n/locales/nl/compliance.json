@@ -205,6 +205,7 @@
       "budget_exceeded": "de uitvoering heeft haar limiet aan query's op het SQL-warehouse bereikt",
       "table_no_access": "geen toegang tot de tabel",
       "table_not_found": "de tabel is niet gevonden",
+      "table_not_in_information_schema": "de tabel staat niet in het information schema, dus de sleutels kunnen niet worden gelezen (geen recht erop, of een externe of gedeelde tabel)",
       "table_read_failed": "de tabel kon niet worden gelezen",
       "table_read_limit": "de uitvoering heeft haar limiet aan tabelleesacties bereikt",
       "transient": "het SQL-warehouse was tijdelijk niet beschikbaar, ook na nieuwe pogingen",

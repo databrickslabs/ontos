@@ -1,16 +1,20 @@
 """
 Domain Sync Manager.
 
-Syncs data domains between Ontos and Unity Catalog in both directions (#761):
+Syncs data domains between Ontos and Unity Catalog in both directions (#761, #2180):
 
-- **Import** (UC -> Ontos): read UC's flat domain list, rebuild its two-level tree
-  (root domains + subdomains via ``parent_domain_id``), and create/link matching
-  Ontos domains — optionally under a chosen target root. Idempotent: matches by
-  ``uc_domain_id`` first, then by name.
-- **Export** (Ontos -> UC): from a configurable anchor, map the anchor's children
-  to UC root domains and its grandchildren to UC subdomains; domains deeper than
-  UC's two-level cap are skipped and reported. Matches by ``uc_domain_id`` first,
-  then by name.
+- **Import** (UC -> Ontos): read UC's flat domain list, rebuild its tree (up to five
+  levels via ``parent_domain_id``), and create/link matching Ontos domains -- optionally
+  under a chosen target root. The Ontos name of a domain is the last segment of its UC
+  tag key (``Finance/Tax`` becomes ``Tax``). Idempotent: matches by ``uc_domain_id``
+  first, then by name. Deeper levels, the default general domain and domains whose
+  parent chain is broken are reported as skipped.
+- **Export** (Ontos -> UC): from a configurable anchor, map the anchor's children to UC
+  root domains, their children to subdomains, and so on up to five levels; deeper
+  domains are skipped and reported. Each domain gets its tag policy first (reused when
+  it exists), then the domain, with tag key ``{parent tag}/{name}`` below the top level.
+  Matches by ``uc_domain_id`` first, then by tag key. A rename in Ontos is not sent: the
+  tag key is immutable, so the node is reported as "rename not propagated".
 
 Both directions offer a dry-run preview that writes nothing.
 
@@ -19,24 +23,45 @@ accounts prove large, the async run pattern from the Schema Importer
 (``schema_import_runs_manager``) can be layered on later.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
-from src.common.uc_domains_client import UcDomainsClient, UcDomain
+from src.common.uc_domains_client import (
+    MAX_DOMAIN_DEPTH,
+    TAG_KEY_SEPARATOR,
+    DomainPermissionError,
+    UcDomain,
+    UcDomainError,
+    UcDomainsClient,
+    child_tag_key,
+)
 from src.db_models.data_domains import DataDomain
 from src.repositories.data_domain_repository import data_domain_repo
 from src.models.domain_sync import (
+    DomainSyncMessage,
     DomainSyncNode,
     DomainSyncPreview,
     DomainSyncResult,
     SyncAction,
     SyncDirection,
+    reason_fields,
+    sync_message,
 )
 
 logger = get_logger(__name__)
+
+
+class DomainSyncError(Exception):
+    """A request the sync refuses, with a code and params the client translates."""
+
+    def __init__(self, code: str, status_code: int = 400, **params):
+        _code, self.message, self.params = sync_message(code, **params)
+        self.code = code
+        self.status_code = status_code
+        super().__init__(code)
 
 
 class DomainSyncManager:
@@ -76,6 +101,30 @@ class DomainSyncManager:
             kids.sort(key=lambda d: (d.name or "").lower())
         return roots, children
 
+    @staticmethod
+    def _result(preview: DomainSyncPreview) -> DomainSyncResult:
+        errors = [n for n in preview.nodes if n.action == SyncAction.ERROR]
+        return DomainSyncResult(
+            direction=preview.direction,
+            created=preview.to_create,
+            matched=preview.to_match,
+            skipped=preview.to_skip,
+            errors=len(errors),
+            error_messages=[n.reason for n in errors if n.reason],
+            nodes=preview.nodes,
+        )
+
+    @staticmethod
+    def _preview(direction, nodes, warnings) -> DomainSyncPreview:
+        return DomainSyncPreview(
+            direction=direction,
+            nodes=nodes,
+            to_create=sum(1 for n in nodes if n.action == SyncAction.CREATE),
+            to_match=sum(1 for n in nodes if n.action == SyncAction.MATCH),
+            to_skip=sum(1 for n in nodes if n.action == SyncAction.SKIP),
+            warnings=warnings,
+        )
+
     # ==================================================================
     # Import: UC -> Ontos
     # ==================================================================
@@ -84,16 +133,7 @@ class DomainSyncManager:
         return self._import(db, target_root_id, apply=False, user_id=None)
 
     def execute_import(self, db: Session, target_root_id: Optional[UUID], user_id: str) -> DomainSyncResult:
-        preview = self._import(db, target_root_id, apply=True, user_id=user_id)
-        return DomainSyncResult(
-            direction=SyncDirection.IMPORT_FROM_UC,
-            created=preview.to_create,
-            matched=preview.to_match,
-            skipped=preview.to_skip,
-            errors=sum(1 for n in preview.nodes if n.action == SyncAction.ERROR),
-            error_messages=[n.reason for n in preview.nodes if n.action == SyncAction.ERROR and n.reason],
-            nodes=preview.nodes,
-        )
+        return self._result(self._import(db, target_root_id, apply=True, user_id=user_id))
 
     def _import(self, db: Session, target_root_id, apply: bool, user_id: Optional[str]) -> DomainSyncPreview:
         uc_domains = self._uc.list_domains()
@@ -105,37 +145,60 @@ class DomainSyncManager:
         ontos = self._load_ontos(db)
         by_uc_id = {d.uc_domain_id: d for d in ontos if d.uc_domain_id}
         by_name = {(d.name or "").lower(): d for d in ontos}
+        # Ontos names are unique: lower-cased name -> UC domain that took it in this run.
+        claimed: Dict[str, str] = {}
 
         target_root_str = str(target_root_id) if target_root_id else None
         nodes: List[DomainSyncNode] = []
-        warnings: List[str] = []
+        warnings: List[DomainSyncMessage] = []
+        visited: Set[str] = set()
+        too_deep = [0]  # domains below the deepest level UC supports
 
-        def resolve(uc: UcDomain, parent_ontos: Optional[DataDomain], level: int) -> Optional[DataDomain]:
-            """Match or create the Ontos domain for a UC domain. Returns the Ontos
-            domain (or None on error/preview-create)."""
-            existing = by_uc_id.get(uc.domain_id) or by_name.get((uc.name or "").lower())
-            parent_id = parent_ontos.id if parent_ontos else target_root_str
+        def skip(uc: UcDomain, level: int, parent_name: Optional[str], code: str, params=None):
+            nodes.append(DomainSyncNode(
+                name=uc.name, level=level, action=SyncAction.SKIP,
+                parent_name=parent_name, uc_domain_id=uc.domain_id, tag_key=uc.tag_key,
+                **reason_fields(code, **(params or {})),
+            ))
+
+        def resolve(uc: UcDomain, parent_ontos: Optional[DataDomain], level: int):
+            """Match or create the Ontos domain for a UC domain. Returns
+            ``(ontos_domain_or_None, ok)``; ``ok`` is False when the domain was skipped."""
+            lower = (uc.name or "").lower()
             parent_name = parent_ontos.name if parent_ontos else None
+            existing = by_uc_id.get(uc.domain_id)
+            if existing is None:
+                candidate = by_name.get(lower)
+                if candidate is not None and candidate.uc_domain_id not in (None, "", uc.domain_id):
+                    skip(uc, level, parent_name, "name_in_use", {"name": uc.name})
+                    return None, False
+                existing = candidate
+            if existing is None and claimed.get(lower, uc.domain_id) != uc.domain_id:
+                skip(uc, level, parent_name, "name_in_use", {"name": uc.name})
+                return None, False
+            claimed[lower] = uc.domain_id
+            parent_id = parent_ontos.id if parent_ontos else target_root_str
 
             if existing is not None:
-                node = DomainSyncNode(
+                nodes.append(DomainSyncNode(
                     name=uc.name, level=level, action=SyncAction.MATCH,
-                    parent_name=parent_name, ontos_id=UUID(existing.id), uc_domain_id=uc.domain_id,
-                )
-                nodes.append(node)
+                    parent_name=parent_name, ontos_id=UUID(existing.id),
+                    uc_domain_id=uc.domain_id, tag_key=uc.tag_key,
+                ))
                 if apply and not existing.uc_domain_id:
                     existing.uc_domain_id = uc.domain_id  # backfill link
                     db.add(existing)
-                return existing
+                by_uc_id[uc.domain_id] = existing
+                return existing, True
 
             # create
             node = DomainSyncNode(
                 name=uc.name, level=level, action=SyncAction.CREATE,
-                parent_name=parent_name, uc_domain_id=uc.domain_id,
+                parent_name=parent_name, uc_domain_id=uc.domain_id, tag_key=uc.tag_key,
             )
             nodes.append(node)
             if not apply:
-                return None
+                return None, True
             created = DataDomain(
                 name=uc.name,
                 description=uc.description,
@@ -147,45 +210,46 @@ class DomainSyncManager:
             db.flush()
             db.refresh(created)
             # keep lookup maps current so a re-used name later in the run matches
-            by_name[(created.name or "").lower()] = created
+            by_name[lower] = created
             by_uc_id[uc.domain_id] = created
             node.ontos_id = UUID(created.id)
-            return created
+            return created, True
+
+        def walk(uc: UcDomain, parent_ontos, parent_name, level: int, parent_skipped: bool):
+            visited.add(uc.domain_id)
+            ontos_dom, ok = None, False
+            if level > MAX_DOMAIN_DEPTH:
+                skip(uc, level, parent_name, "too_deep", {"level": level, "max": MAX_DOMAIN_DEPTH})
+                too_deep[0] += 1
+            elif uc.is_general:
+                skip(uc, level, parent_name, "general_domain")
+            elif parent_skipped:
+                skip(uc, level, parent_name, "parent_skipped")
+            else:
+                ontos_dom, ok = resolve(uc, parent_ontos, level)
+            for child in uc_children.get(uc.domain_id, []):
+                if child.domain_id in visited:
+                    continue
+                walk(child, ontos_dom, uc.name, level + 1, not ok)
 
         for uc_root in roots:
-            ontos_root = resolve(uc_root, None, 1)
-            for uc_sub in uc_children.get(uc_root.domain_id, []):
-                # In preview, ontos_root may be None (not yet created); parent shown by name.
-                sub_parent = ontos_root
-                if sub_parent is None and not apply:
-                    # synthesize a name-only parent reference for preview readability
-                    self._resolve_preview_sub(uc_sub, uc_root, by_uc_id, by_name, nodes)
-                    continue
-                resolve(uc_sub, sub_parent, 2)
+            walk(uc_root, None, None, 1, False)
 
+        # Domains no root reaches (parent missing from the list, or a loop).
+        by_id = {d.domain_id: d for d in uc_domains}
+        for uc in uc_domains:
+            if uc.domain_id in visited:
+                continue
+            parent = by_id.get(uc.parent_domain_id)
+            skip(uc, 2, parent.name if parent else None, "parent_unreachable")
+
+        if too_deep[0]:
+            warnings.append(DomainSyncMessage.of(
+                "too_deep_summary", total=too_deep[0], max=MAX_DOMAIN_DEPTH))
         if apply:
             db.commit()
 
-        return DomainSyncPreview(
-            direction=SyncDirection.IMPORT_FROM_UC,
-            nodes=nodes,
-            to_create=sum(1 for n in nodes if n.action == SyncAction.CREATE),
-            to_match=sum(1 for n in nodes if n.action == SyncAction.MATCH),
-            to_skip=sum(1 for n in nodes if n.action == SyncAction.SKIP),
-            warnings=warnings,
-        )
-
-    @staticmethod
-    def _resolve_preview_sub(uc_sub, uc_root, by_uc_id, by_name, nodes):
-        """Preview-only classification of a UC subdomain whose parent isn't created yet."""
-        existing = by_uc_id.get(uc_sub.domain_id) or by_name.get((uc_sub.name or "").lower())
-        action = SyncAction.MATCH if existing is not None else SyncAction.CREATE
-        nodes.append(DomainSyncNode(
-            name=uc_sub.name, level=2, action=action,
-            parent_name=uc_root.name,
-            ontos_id=UUID(existing.id) if existing is not None else None,
-            uc_domain_id=uc_sub.domain_id,
-        ))
+        return self._preview(SyncDirection.IMPORT_FROM_UC, nodes, warnings)
 
     # ==================================================================
     # Export: Ontos -> UC
@@ -195,16 +259,7 @@ class DomainSyncManager:
         return self._export(db, anchor_domain_id, apply=False)
 
     def execute_export(self, db: Session, anchor_domain_id: Optional[UUID], user_id: str) -> DomainSyncResult:
-        preview = self._export(db, anchor_domain_id, apply=True)
-        return DomainSyncResult(
-            direction=SyncDirection.EXPORT_TO_UC,
-            created=preview.to_create,
-            matched=preview.to_match,
-            skipped=preview.to_skip,
-            errors=sum(1 for n in preview.nodes if n.action == SyncAction.ERROR),
-            error_messages=[n.reason for n in preview.nodes if n.action == SyncAction.ERROR and n.reason],
-            nodes=preview.nodes,
-        )
+        return self._result(self._export(db, anchor_domain_id, apply=True))
 
     def _export(self, db: Session, anchor_domain_id, apply: bool) -> DomainSyncPreview:
         ontos = self._load_ontos(db)
@@ -213,7 +268,7 @@ class DomainSyncManager:
 
         anchor_str = str(anchor_domain_id) if anchor_domain_id else None
         if anchor_str and anchor_str not in by_id:
-            raise ValueError(f"Anchor domain '{anchor_str}' not found")
+            raise DomainSyncError("anchor_not_found", 400)
 
         # Level-1 export set = children of the anchor (or top-level domains if no anchor).
         level1 = children_of.get(anchor_str, [])
@@ -221,11 +276,11 @@ class DomainSyncManager:
         # Existing UC domains for idempotent matching.
         uc_domains = self._uc.list_domains()
         uc_by_id = {d.domain_id: d for d in uc_domains}
-        uc_roots, uc_children = self._uc_trees(uc_domains)
-        uc_root_by_name = {(d.name or "").lower(): d for d in uc_roots}
+        uc_by_tag = {(d.tag_key or "").lower(): d for d in uc_domains if d.tag_key}
 
         nodes: List[DomainSyncNode] = []
-        warnings: List[str] = []
+        warnings: List[DomainSyncMessage] = []
+        too_deep = [0]  # domains below the deepest level UC supports
 
         # Each domain once: a loop stored by an older version ends the walk
         # instead of recursing until the stack runs out.
@@ -239,96 +294,123 @@ class DomainSyncManager:
             for child in children_of.get(dom.id, []):
                 yield from flatten(child, level + 1)
 
-        # Order: all level-1 first (so UC roots exist before subdomains on apply), then level-2.
+        # Order: all level-1 first, then level-2, ... so a UC parent (and its tag policy)
+        # exists before its subdomains on apply.
         planned = []  # (dom, level)
         for l1 in level1:
             planned.extend(list(flatten(l1, 1)))
         planned.sort(key=lambda t: (t[1], (t[0].name or "").lower()))
 
-        # Track UC parent id per Ontos level-1 domain for subdomain creation.
-        uc_parent_for: Dict[str, Optional[str]] = {}
+        # Ontos domain id -> (UC domain id or None while previewing, UC tag key) of every
+        # domain a child can hang under; ``unplaced`` -> the action that kept a domain out.
+        placed: Dict[str, Tuple[Optional[str], str]] = {}
+        unplaced: Dict[str, Tuple[SyncAction, str]] = {}
 
         for dom, level in planned:
-            if level >= 3:
-                nodes.append(DomainSyncNode(
-                    name=dom.name, level=level, action=SyncAction.SKIP,
-                    reason=f"UC supports only 2 levels; this domain is at depth {level} below the anchor.",
-                ))
-                warnings.append(f"Skipped '{dom.name}': deeper than UC's two-level limit.")
+            parent = by_id.get(dom.parent_id) if level > 1 else None
+            parent_name = parent.name if parent else None
+
+            def add(action, code=None, **kw):
+                params = kw.pop("params", {})
+                node = DomainSyncNode(
+                    name=dom.name, level=level, action=action, parent_name=parent_name,
+                    ontos_id=UUID(dom.id),
+                    **(reason_fields(code, **params) if code else {}), **kw,
+                )
+                nodes.append(node)
+                if action in (SyncAction.SKIP, SyncAction.ERROR):
+                    unplaced[dom.id] = (action, code or "")
+                return node
+
+            if level > MAX_DOMAIN_DEPTH:
+                add(SyncAction.SKIP, "too_deep", params={"level": level, "max": MAX_DOMAIN_DEPTH})
+                too_deep[0] += 1
+                continue
+            if TAG_KEY_SEPARATOR in (dom.name or ""):
+                add(SyncAction.SKIP, "name_has_separator", params={"name": dom.name})
                 continue
 
+            parent_tag = None
             parent_uc_id = None
-            parent_name = None
-            if level == 2:
-                parent_uc_id = uc_parent_for.get(dom.parent_id)
-                parent_name = by_id[dom.parent_id].name if dom.parent_id in by_id else None
-                if parent_uc_id is None and apply:
-                    # Parent wasn't created (e.g. errored/skipped) — cannot attach.
-                    nodes.append(DomainSyncNode(
-                        name=dom.name, level=2, action=SyncAction.ERROR,
-                        reason="Parent UC domain unavailable; cannot create subdomain.",
-                        parent_name=parent_name,
-                    ))
+            if level > 1:
+                if parent is None or parent.id not in placed:
+                    p_action, p_code = unplaced.get(
+                        parent.id if parent else "", (SyncAction.ERROR, ""))
+                    if p_code == "general_domain":
+                        add(SyncAction.SKIP, "general_domain_parent")
+                    elif p_action == SyncAction.SKIP:
+                        add(SyncAction.SKIP, "parent_skipped")
+                    else:
+                        # Parent errored (or is not part of this run): cannot attach.
+                        add(SyncAction.ERROR, "parent_unavailable")
                     continue
+                parent_uc_id, parent_tag = placed[parent.id]
 
-            # Match existing UC domain: by stored uc_domain_id, else by name at the right level.
-            match = None
-            if dom.uc_domain_id and dom.uc_domain_id in uc_by_id:
-                match = uc_by_id[dom.uc_domain_id]
-            elif level == 1:
-                match = uc_root_by_name.get((dom.name or "").lower())
-            elif level == 2 and parent_uc_id:
-                for cand in uc_children.get(parent_uc_id, []):
-                    if (cand.name or "").lower() == (dom.name or "").lower():
-                        match = cand
-                        break
+            key = child_tag_key(parent_tag, dom.name)
+
+            # Match an existing UC domain: by stored uc_domain_id, else by full tag key.
+            match = uc_by_id.get(dom.uc_domain_id) if dom.uc_domain_id else None
+            if match is None:
+                match = uc_by_tag.get(key.lower())
 
             if match is not None:
-                nodes.append(DomainSyncNode(
-                    name=dom.name, level=level, action=SyncAction.MATCH,
-                    parent_name=parent_name, ontos_id=UUID(dom.id), uc_domain_id=match.domain_id,
-                ))
-                if level == 1:
-                    uc_parent_for[dom.id] = match.domain_id
+                if match.is_general:
+                    add(SyncAction.SKIP, "general_domain", uc_domain_id=match.domain_id,
+                        tag_key=match.tag_key)
+                    continue
+                node = add(
+                    SyncAction.MATCH,
+                    "rename_not_propagated" if match.name != dom.name else None,
+                    params={"uc_name": match.name, "name": dom.name},
+                    uc_domain_id=match.domain_id, tag_key=match.tag_key,
+                )
+                placed[dom.id] = (match.domain_id, match.tag_key or key)
                 if apply and not dom.uc_domain_id:
                     dom.uc_domain_id = match.domain_id
                     db.add(dom)
                 continue
 
-            # create on UC
-            node = DomainSyncNode(
-                name=dom.name, level=level, action=SyncAction.CREATE,
-                parent_name=parent_name, ontos_id=UUID(dom.id),
-            )
-            nodes.append(node)
+            # create on UC: tag policy first, then the domain
+            node = add(SyncAction.CREATE, tag_key=key)
             if not apply:
-                if level == 1:
-                    uc_parent_for[dom.id] = None  # unknown until applied
+                placed[dom.id] = (None, key)
                 continue
             try:
+                self._uc.ensure_tag_policy(key)
                 created = self._uc.create_domain(
                     dom.name,
-                    parent_domain_id=parent_uc_id if level == 2 else None,
+                    parent_domain_id=parent_uc_id,
                     description=dom.description,
+                    tag_key=key,
                 )
-                node.uc_domain_id = created.domain_id
-                dom.uc_domain_id = created.domain_id
-                db.add(dom)
-                if level == 1:
-                    uc_parent_for[dom.id] = created.domain_id
-            except Exception as exc:  # noqa: BLE001
-                node.action = SyncAction.ERROR
-                node.reason = str(exc)
-                logger.error("Failed to create UC domain '%s': %s", dom.name, exc)
+            except UcDomainError as exc:
+                self._fail(node, dom, exc.code, exc.params, unplaced)
+                logger.error("Failed to create UC domain '%s': %s", key, exc.code)
+                continue
+            except DomainPermissionError:
+                self._fail(node, dom, "domain_permission_denied", {}, unplaced)
+                logger.error("Not allowed to create UC domain '%s'", key)
+                continue
+            except Exception:  # noqa: BLE001
+                self._fail(node, dom, "uc_domain_failed", {}, unplaced)
+                logger.error("Failed to create UC domain '%s'", key, exc_info=True)
+                continue
+            node.uc_domain_id = created.domain_id
+            dom.uc_domain_id = created.domain_id
+            db.add(dom)
+            placed[dom.id] = (created.domain_id, created.tag_key or key)
 
+        if too_deep[0]:
+            warnings.append(DomainSyncMessage.of(
+                "too_deep_summary", total=too_deep[0], max=MAX_DOMAIN_DEPTH))
         if apply:
             db.commit()
 
-        return DomainSyncPreview(
-            direction=SyncDirection.EXPORT_TO_UC,
-            nodes=nodes,
-            to_create=sum(1 for n in nodes if n.action == SyncAction.CREATE),
-            to_match=sum(1 for n in nodes if n.action == SyncAction.MATCH),
-            to_skip=sum(1 for n in nodes if n.action == SyncAction.SKIP),
-            warnings=warnings,
-        )
+        return self._preview(SyncDirection.EXPORT_TO_UC, nodes, warnings)
+
+    @staticmethod
+    def _fail(node: DomainSyncNode, dom, code: str, params, unplaced) -> None:
+        node.action = SyncAction.ERROR
+        for k, v in reason_fields(code, **params).items():
+            setattr(node, k, v)
+        unplaced[dom.id] = (SyncAction.ERROR, code)

@@ -153,7 +153,7 @@
   },
   "sync": {
     "title": "Synchroniser les domaines",
-    "description": "Importez les domaines Unity Catalog dans Ontos, ou exportez vos domaines vers Unity Catalog. UC prend en charge deux niveaux (domaines et sous-domaines) ; les domaines plus profonds sont ignorés.",
+    "description": "Importez des domaines Unity Catalog dans Ontos, ou exportez vos domaines vers Unity Catalog. UC prend en charge jusqu'à cinq niveaux (un domaine et quatre niveaux de sous-domaines) ; les domaines plus profonds sont ignorés. L'export crée une politique de tag pour chaque domaine, et chacune compte dans la limite de politiques de tag de votre compte.",
     "direction": {
       "title": "Direction",
       "description": "Dans quel sens synchroniser",
@@ -166,7 +166,7 @@
       "importTitle": "Placer sous",
       "exportTitle": "Ancre",
       "importHint": "Domaine Ontos sous lequel placer les racines UC importées.",
-      "exportHint": "Ses enfants deviennent des racines UC ; ses petits-enfants deviennent des sous-domaines.",
+      "exportHint": "Ses enfants deviennent des racines UC ; leurs enfants deviennent des sous-domaines, jusqu'à cinq niveaux.",
       "importTopLevel": "Niveau supérieur (sans parent)",
       "exportTopLevel": "Domaines de niveau supérieur"
     },
@@ -215,6 +215,26 @@
       "skipped_other": "{{count}} ignorés",
       "errors_one": "{{count}} erreur",
       "errors_other": "{{count}} erreurs"
+    },
+    "reasons": {
+      "too_deep": "Unity Catalog prend en charge jusqu'à {{max}} niveaux ; ce domaine est au niveau {{level}}.",
+      "too_deep_summary": "{{total}} domaine(s) au-delà de {{max}} niveaux ont été ignorés.",
+      "general_domain": "Le domaine général par défaut est géré par Unity Catalog et reste inchangé.",
+      "general_domain_parent": "Le domaine général ne peut pas avoir de sous-domaines.",
+      "name_has_separator": "Un nom de domaine ne peut pas contenir \"/\" : il sépare les niveaux du tag Unity Catalog.",
+      "parent_skipped": "Le domaine parent a été ignoré, donc celui-ci aussi.",
+      "parent_unavailable": "Le domaine parent n'est pas disponible dans Unity Catalog ; impossible de créer le sous-domaine.",
+      "parent_unreachable": "Le parent du domaine n'est pas dans la liste des domaines Unity Catalog.",
+      "name_in_use": "Un domaine Ontos nommé \"{{name}}\" existe déjà et est lié à un autre domaine Unity Catalog.",
+      "rename_not_propagated": "Les renommages ne sont pas propagés : le domaine Unity Catalog garde le nom \"{{uc_name}}\" car sa clé de tag ne peut pas changer.",
+      "tag_policy_limit_reached": "Le compte a atteint sa limite de politiques de tag ; la politique de tag \"{{tag_key}}\" n'a pas été créée.",
+      "tag_policy_missing": "La politique de tag \"{{tag_key}}\" n'existe pas dans Unity Catalog.",
+      "tag_pattern_rejected": "Unity Catalog a rejeté la clé de tag \"{{tag_key}}\" : la clé d'un sous-domaine doit être \"<tag du parent>/<nom>\".",
+      "tag_key_immutable": "La clé de tag d'un domaine Unity Catalog ne peut pas être modifiée.",
+      "uc_domain_failed": "Unity Catalog a rejeté le domaine ; consultez le journal du serveur pour plus de détails.",
+      "anchor_not_found": "Le domaine d'ancrage est introuvable.",
+      "domain_permission_denied": "L'accès aux domaines Unity Catalog a été refusé. L'appelant a besoin de l'autorisation MANAGE DISCOVER (les domaines UC sont au niveau du compte).",
+      "domain_sync_failed": "La synchronisation des domaines a échoué ; consultez le journal du serveur pour plus de détails."
     }
   }
 }

@@ -1038,9 +1038,11 @@ def sanitize_tag_key(key: str) -> str:
 
 # A native UC domain marks its members with a governed tag whose key is the domain's
 # tag_key and whose value is empty (``SET TAGS ('Sales')``; a value is rejected). Ontos
-# creates and links those domains with ``tag_key = name`` (common/uc_domains_client.py),
-# so the Ontos name of a linked domain is its tag key. The entry that turns this on is a
-# ``data_domain`` entry with this mapping id; it has no key or value format.
+# creates and links those domains with ``tag_key = name`` for a top-level domain, so the
+# Ontos name of a linked top-level domain is its tag key. A subdomain's tag key is
+# ``{parent tag}/{name}`` (common/uc_domains_client.py); this job does not build it yet.
+# The entry that turns this on is a ``data_domain`` entry with this mapping id; it has no
+# key or value format.
 UC_DOMAIN_PRESENCE_MAPPING = "uc_domain_presence"
 UC_TAG_KEY_INVALID_CHARS = (",", ".", ":", "-", "/", "`", "=", "'", "\\")
 UC_TAG_KEY_MAX_LENGTH = 255

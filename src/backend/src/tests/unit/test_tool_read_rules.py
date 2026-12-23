@@ -435,6 +435,12 @@ class _Graph:
                  for i in self._concepts]
         return SimpleNamespace(concept=c, ancestors=[], descendants=nodes, siblings=nodes)
 
+    def get_concept_details(self, iri):
+        return SimpleNamespace(
+            iri=iri, label='Customer', comment='A buyer', concept_type='term',
+            source_context='Sales', synonyms=['Client'], status='approved', version='1.0',
+            parent_concepts=list(self._concepts), child_concepts=[], related_concepts=[])
+
     def search_ontology_concepts(self, term, limit=20):
         return [SimpleNamespace(concept=SimpleNamespace(iri=i, label=i, comment=None,
                                                         source_context='urn:app-entities'),
@@ -516,6 +522,94 @@ class TestGraphNodes:
         res = _run(create_default_registry().execute(
             'search_glossary_terms', _graph_ctx(world, OWNER, graph), {'term': 'p'}))
         assert {t['iri'] for t in res.data['terms']} == {nodes['published'], nodes['own_draft']}
+
+
+class TestGlossaryTerm:
+    def test_linked_entities_follow_the_read_rule(self, world):
+        draft, pub = world.c['other_draft'].id, world.c['published'].id
+        for eid in (draft, pub):
+            world.db.add(EntitySemanticLinkDb(id=uuid.uuid4(), entity_id=eid,
+                                              entity_type='data_contract', iri=IRI,
+                                              label='Customer', created_by='x'))
+        world.db.commit()
+        nodes = {k: _graph_iri('data_product', r.id) for k, r in world.p.items()}
+        graph = _Graph([], concepts=[nodes['published'], nodes['own_draft']])
+
+        def _get(caller, **args):
+            return _run(create_default_registry().execute(
+                'get_glossary_term', _graph_ctx(world, caller, graph), {'iri': IRI, **args}))
+
+        res = _get(CONSUMER)
+        term = res.data['term']
+        assert {e['entity_id'] for e in term['linked_entities']} == {pub}
+        assert [b['iri'] for b in term['broader']] == [nodes['published']]
+        assert term['synonyms'] == ['Client'] and term['status'] == 'approved'
+        assert res.denied_reason == NOT_READABLE
+        res = _get(ADMIN)
+        assert {e['entity_id'] for e in res.data['term']['linked_entities']} == {pub, draft}
+        assert res.denied_reason is None
+        res = _get(ADMIN, fields=['synonyms'])
+        assert set(res.data['term']) == {'iri', 'synonyms'}
+        res = _get(ADMIN, fields=['nope'])
+        assert res.success is False and res.error_code == 'unknown_fields'
+
+    def test_asset_links_follow_the_asset_read_rule(self, world):
+        readable, hidden, legacy = (str(uuid.uuid4()) for _ in range(3))
+        for etype, eid in (('asset', readable), ('asset', hidden), ('dataset', legacy)):
+            world.db.add(EntitySemanticLinkDb(id=uuid.uuid4(), entity_id=eid, entity_type=etype,
+                                              iri=IRI, label='Customer', created_by='x'))
+        world.db.commit()
+
+        class _Search:
+            # The assets of a published product (SearchManager.readable_asset_ids)
+            def readable_asset_ids(self, db, **kwargs):
+                return [readable]
+
+        # assets Read/Write reads every asset, as on GET /api/assets/{id}
+        producer = dataclasses.replace(CONSUMER, permissions={
+            **CONSUMER.permissions, 'assets': FeatureAccessLevel.READ_WRITE})
+        for caller, want in ((CONSUMER, {readable}), (producer, {readable, hidden, legacy})):
+            ctx = _graph_ctx(world, caller, _Graph([]))
+            ctx.search_manager = _Search()
+            res = _run(create_default_registry().execute('get_glossary_term', ctx, {'iri': IRI}))
+            assert {e['entity_id'] for e in res.data['term']['linked_entities']} == want
+            assert res.denied_reason == (NOT_READABLE if caller is CONSUMER else None)
+            ctx = _ctx(world, _with_concepts(caller))
+            ctx.search_manager = _Search()
+            res = _run(create_default_registry().execute(
+                'find_entities_by_concept', ctx, {'concept_iri': IRI}))
+            assert {e['entity_id'] for e in res.data['entities']} == want
+
+    def test_asset_graph_nodes_follow_the_asset_read_rule(self, world):
+        readable, hidden = (str(uuid.uuid4()) for _ in range(2))
+        nodes = {i: f'urn:ontos:asset:{i}' for i in (readable, hidden)}
+
+        class _Search:
+            def readable_asset_ids(self, db, **kwargs):
+                return [readable]
+
+        def _exec(tool, args):
+            ctx = _graph_ctx(world, CONSUMER, _Graph([], concepts=list(nodes.values())))
+            ctx.search_manager = _Search()
+            return _run(create_default_registry().execute(tool, ctx, args))
+
+        # As a related term (the stub lists the nodes as broader) and in a search
+        res = _exec('get_glossary_term', {'iri': IRI})
+        assert [b['iri'] for b in res.data['term']['broader']] == [nodes[readable]]
+        res = _exec('search_glossary_terms', {'term': 'urn'})
+        assert {t['iri'] for t in res.data['terms']} == {nodes[readable]}
+        # Asked for directly: a hidden asset node is answered like a missing term
+        res = _exec('get_glossary_term', {'iri': nodes[hidden]})
+        assert res.success is False and res.error_code == 'glossary_term_not_found'
+        assert res.denied_reason == NOT_READABLE
+        assert _exec('get_glossary_term', {'iri': nodes[readable]}).success is True
+
+    def test_an_unreadable_node_is_answered_like_a_missing_term(self, world):
+        node = _graph_iri('data_product', world.p['other_draft'].id)
+        res = _run(create_default_registry().execute(
+            'get_glossary_term', _graph_ctx(world, CONSUMER, _Graph([])), {'iri': node}))
+        assert res.success is False and res.error_code == 'glossary_term_not_found'
+        assert res.denied_reason == NOT_READABLE
 
 
 class TestDerivedEntities:

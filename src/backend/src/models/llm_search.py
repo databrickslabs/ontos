@@ -63,6 +63,7 @@ class ToolName(str, Enum):
     
     # Discovery
     SEARCH_GLOSSARY_TERMS = "search_glossary_terms"
+    GET_GLOSSARY_TERM = "get_glossary_term"
     EXPLORE_CATALOG_SCHEMA = "explore_catalog_schema"
     
     # Schema & Query
@@ -123,7 +124,9 @@ class SearchDataProductsParams(BaseModel):
 class SearchGlossaryTermsParams(BaseModel):
     """Parameters for search_glossary_terms tool."""
     term: str = Field(..., description="Business term to search for")
-    domain: Optional[str] = Field(None, description="Filter by domain")
+    domain: Optional[str] = Field(None, description="Filter by collection (taxonomy/glossary)")
+    limit: int = Field(15, description="Max terms to return (max 50)")
+    fields: Optional[List[str]] = Field(None, description="Hit keys to keep")
 
 
 class GetDataProductCostsParams(BaseModel):

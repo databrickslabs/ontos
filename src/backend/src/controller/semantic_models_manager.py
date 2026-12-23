@@ -3423,6 +3423,7 @@ class SemanticModelsManager(SearchableAsset):
                             domain=domain_val,
                             range=range_val,
                             related_concepts=related_concepts,
+                            synonyms=[str(s) for s in context.objects(concept_uri, SKOS.altLabel)],
                             status=status_val,
                             source_file=self._get_literal(context, concept_uri, ONTOS.sourceFile),
                         ))
@@ -3674,6 +3675,12 @@ class SemanticModelsManager(SearchableAsset):
                 if concept.label.lower() == query_lower:
                     score += 20.0
             
+            # Check synonym (skos:altLabel) match: below a label match
+            if any(query_lower in syn.lower() for syn in (concept.synonyms or []) if syn):
+                score += 8.0
+                if not match_type:
+                    match_type = 'synonym'
+
             # Check comment/description match
             if concept.comment and query_lower in concept.comment.lower():
                 score += 5.0

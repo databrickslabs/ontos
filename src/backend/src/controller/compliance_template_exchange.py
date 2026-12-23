@@ -159,6 +159,16 @@ def without_entries(custom_props: Any) -> Any:
     return custom_props
 
 
+def without_unmatched(custom_props: Any) -> Any:
+    """``custom_props`` without the unmatched-values entry (a create or an edit by a
+    caller who may not write values can't set it)."""
+    if isinstance(custom_props, dict):
+        return {k: v for k, v in custom_props.items() if k != UNMATCHED_VALUES_PROPERTY}
+    if isinstance(custom_props, list):
+        return [p for p in custom_props if not _is_prop(p, UNMATCHED_VALUES_PROPERTY)]
+    return custom_props
+
+
 def _with_prop(custom_props: Any, name: str, values: Dict[str, Any]) -> Any:
     if isinstance(custom_props, dict):
         return {**custom_props, name: values}
@@ -442,15 +452,22 @@ async def _has(
     return True
 
 
+async def can_write_values(
+    request: Request, user: UserInfo, auth_manager: "AuthorizationManager"
+) -> bool:
+    """Whether the caller has the values feature at READ_WRITE."""
+    return await _has(
+        request, user, auth_manager, VALUES_FEATURE_ID, FeatureAccessLevel.READ_WRITE
+    )
+
+
 async def import_access(
     request: Request, user: UserInfo, auth_manager: "AuthorizationManager"
 ) -> ComplianceImport:
     """The importer's rights: the values feature at READ_WRITE (write product values,
     and keep what can't be written), and who they are for the owner rule of each
     created product (admin, or owner of it)."""
-    values_rw = await _has(
-        request, user, auth_manager, VALUES_FEATURE_ID, FeatureAccessLevel.READ_WRITE
-    )
+    values_rw = await can_write_values(request, user, auth_manager)
     return ComplianceImport(
         user_email=user.email or user.username, can_write_values=values_rw,
         is_product_admin=product_read_rule.is_product_admin_or_denies(request, user),

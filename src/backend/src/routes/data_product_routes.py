@@ -2114,7 +2114,9 @@ async def update_data_product(
     current_user: AuditCurrentUserDep,
     background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ):
     """
     Update a data product with project membership authorization.
@@ -2174,7 +2176,14 @@ async def update_data_product(
         # fields as "set", and the repository's
         # `if 'field' in update_data: db_obj.field = ...` pattern clears every
         # unmodified Optional column (delivery_method_id, contract_id, etc).
-        product_dict = product_update.model_dump(exclude_unset=True)
+        # The compliance values an import kept apart: only a values writer replaces
+        # them (the API model leaves them out of the dump unless asked)
+        values_rw = await compliance_template_exchange.can_write_values(
+            request, user, auth_manager
+        )
+        product_dict = product_update.model_dump(
+            exclude_unset=True, context={SHOW_COMPLIANCE_UNMATCHED: values_rw},
+        )
 
         # Resolve caller's team memberships so the manager can run the
         # team-ownership branch of the cascade. Failure here is non-fatal —
@@ -2235,6 +2244,7 @@ async def update_data_product(
             force_update=force_update,
             user_is_admin=user_is_admin,
             user_username=current_user.username,
+            keep_compliance_unmatched=not values_rw,
         )
 
         if not updated_product_response:

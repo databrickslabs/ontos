@@ -793,3 +793,32 @@ class TestUnmatchedOnProductReads:
 
         new = manager.create_new_version(product_id, NewVersionRequest(new_version="2.0.0"))
         assert json.loads(_product_props(db_session, new.id)[UNMATCHED]) == {"unknown": 1}
+
+    @pytest.mark.parametrize("keep", [True, False])
+    def test_an_edit_that_sends_them_replaces_them_only_when_allowed(self, db_session, keep):
+        """The assistant and MCP tools send raw payloads: only a caller with values
+        read/write (``keep_compliance_unmatched=False``) replaces the stored entry."""
+        from src.repositories.data_products_repository import DataProductRepository
+
+        _template(db_session, "data_product")
+        manager, product_id = _upload(db_session, _product_doc({"unknown": 1}), _importer())
+        manager._repo = DataProductRepository(DataProductDb)
+        forged = {"property": UNMATCHED, "value": {"forged": 1}}
+        manager.update_product(
+            product_id, {"customProperties": [{"property": "tier", "value": "gold"}, forged]},
+            keep_compliance_unmatched=keep,
+        )
+        assert json.loads(_product_props(db_session, product_id)[UNMATCHED]) == (
+            {"unknown": 1} if keep else {"forged": 1}
+        )
+
+    def test_a_create_never_stores_them(self, db_session):
+        manager = DataProductsManager(db=db_session)
+        created = manager.create_product({
+            "name": "Orders", "version": "1.0.0", "status": "draft",
+            "customProperties": [
+                {"property": "tier", "value": "gold"},
+                {"property": UNMATCHED, "value": json.dumps({"forged": 1})},
+            ],
+        })
+        assert list(_product_props(db_session, created.id)) == ["tier"]

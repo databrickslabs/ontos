@@ -9,6 +9,8 @@
   and the import item says so with a coded note.
 - The Git file of a product (its system export) carries both entries, so
   importing it back keeps the values and the values kept apart.
+- Only a caller with the values feature at read/write replaces the values kept
+  apart through a product edit; a create never sets them.
 """
 import json
 import uuid
@@ -35,13 +37,20 @@ from src.models.users import UserInfo
 ADMIN = "admin@example.com"
 CONSUMER = "consumer@example.com"
 PRODUCER = "producer@example.com"
+# Edits products (data-products read/write) but only reads compliance values
+EDITOR = "editor@example.com"
 
 # email, groups (the default roles map these groups to the role in the comment)
 PERSONAS = {
     "admin": (ADMIN, ["admins"]),
     "consumer": (CONSUMER, ["data-consumers"]),  # Data Consumer, read-only compliance values
     "producer": (PRODUCER, ["data-producers"]),  # Data Producer, read/write compliance values
+    "editor": (EDITOR, ["data-producers"]),  # as a Producer, compliance values read-only
 }
+
+
+def _editor_permissions(permissions):
+    return {**permissions, "compliance-template-values": FeatureAccessLevel.READ_ONLY}
 MISSING = {"detail": "Data product not found"}
 VALUES = "ontosComplianceValues"
 UNMATCHED = "ontosComplianceValuesUnmatched"
@@ -56,14 +65,18 @@ def as_persona(client, monkeypatch):
     async def _resolve(user_email, user_groups, request, *args, **kwargs):
         if user_email == ADMIN:
             return {feature: FeatureAccessLevel.ADMIN for feature in APP_FEATURES}
-        return await original_permissions(user_email, user_groups, request, *args, **kwargs)
+        permissions = await original_permissions(
+            user_email, user_groups, request, *args, **kwargs
+        )
+        return _editor_permissions(permissions) if user_email == EDITOR else permissions
 
     def _request_permissions(request, user_email, user_groups, auth_manager, *args, **kwargs):
         if user_email == ADMIN:
             return {feature: FeatureAccessLevel.ADMIN for feature in APP_FEATURES}
-        return original_request_permissions(
+        permissions = original_request_permissions(
             request, user_email, user_groups, auth_manager, *args, **kwargs
         )
+        return _editor_permissions(permissions) if user_email == EDITOR else permissions
 
     monkeypatch.setattr(authorization, "resolve_effective_permissions", _resolve)
     monkeypatch.setattr(authorization, "effective_permissions_for_request", _request_permissions)
@@ -247,3 +260,47 @@ def test_the_git_file_imports_back_with_the_values_and_the_rest(as_persona, save
     assert copy_id != source_id
     assert _values(savepoint, copy_id) == ["gold"]
     assert _unmatched(savepoint, copy_id) == {"unknown": 1}
+
+
+def _with_unmatched(client, product_id, entry):
+    """The product as GET shows it, with ``entry`` as its values kept apart."""
+    body = client.get(f"/api/data-products/{product_id}").json()
+    props = [p for p in body.get("customProperties") or [] if p["property"] != UNMATCHED]
+    body["customProperties"] = [*props, {"property": UNMATCHED, "value": entry}]
+    return body
+
+
+@pytest.mark.parametrize("persona,kept", [("editor", True), ("producer", False)])
+def test_only_a_values_writer_replaces_the_values_kept_apart(
+        as_persona, savepoint, template, persona, kept):
+    client = as_persona(persona)
+    document = _document()
+    document["customProperties"][0]["value"] = {"unknown": 1}
+    product_id = _upload(client, document)["created_ids"][0]
+    stored = _unmatched(savepoint, product_id)
+    # The editor's import couldn't keep them (no values read/write): store some to protect
+    if stored is None:
+        savepoint.add(_custom_property(product_id, UNMATCHED, {"unknown": 1}))
+        savepoint.commit()
+    assert _unmatched(savepoint, product_id) == {"unknown": 1}
+
+    response = client.put(
+        f"/api/data-products/{product_id}", json=_with_unmatched(client, product_id, {"x": 1}),
+    )
+    assert response.status_code == 200, response.text
+    assert _unmatched(savepoint, product_id) == ({"unknown": 1} if kept else {"x": 1})
+
+
+def test_a_create_never_sets_the_values_kept_apart(as_persona, savepoint):
+    response = as_persona("producer").post("/api/data-products", json={
+        "name": f"Orders {uuid.uuid4().hex[:6]}", "version": "1.0.0", "status": "draft",
+        "customProperties": [{"property": UNMATCHED, "value": json.dumps({"forged": 1})}],
+    })
+    assert response.status_code in (200, 201), response.text
+    assert _unmatched(savepoint, response.json()["id"]) is None
+
+
+def _custom_property(product_id, name, value):
+    from src.db_models.data_products import CustomPropertyDb
+
+    return CustomPropertyDb(product_id=product_id, property=name, value=json.dumps(value))

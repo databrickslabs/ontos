@@ -384,7 +384,9 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             # 4. Update Custom Properties (replace all)
             if 'customProperties' in update_data:
                 # The product API hides the compliance values an import couldn't
-                # write, so an edit doesn't send them back: keep the stored ones.
+                # write, so an edit doesn't send them back, and the manager drops
+                # them from an edit by a caller who may not write values: keep the
+                # stored ones unless the payload has them.
                 incoming = {p.get('property') for p in update_data['customProperties'] or []}
                 kept = [
                     p for p in db_obj.custom_properties

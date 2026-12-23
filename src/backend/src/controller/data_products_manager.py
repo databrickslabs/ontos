@@ -519,6 +519,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Use provided session or fall back to instance session
         db_session = db if db is not None else self._db
         try:
+            # Only an import stores the compliance values it couldn't write
+            # (import_product_values, after the product): a payload can't set them
+            if product_data.get('customProperties'):
+                product_data['customProperties'] = compliance_template_exchange.without_unmatched(
+                    product_data['customProperties']
+                )
             # Preserve original external ID (e.g. URN) as a custom property
             # Only when explicitly requested (e.g. during batch upload/import)
             incoming_id = product_data.get('id')
@@ -955,8 +961,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         workflow_user: Optional[str] = None,
         force_update: bool = False,
         user_is_admin: bool = False,
+        keep_compliance_unmatched: bool = True,
     ) -> Optional[DataProductApi]:
         """Update an existing ODPS v1.0.0 data product.
+
+        ``keep_compliance_unmatched``: the stored ``ontosComplianceValuesUnmatched``
+        stays as it is, whatever the payload holds; only a caller with the values
+        feature at read/write (the PUT route checks it) may replace it.
 
         An edit of a product that is not a draft that breaks consumers (removed
         ports, a repointed output port, an unlinked contract) raises
@@ -995,6 +1006,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 )
             # The product type goes onto product_type_id, not into customProperties
             product_type_sent, product_type_value = _pop_product_type(product_data_dict)
+            if keep_compliance_unmatched and product_data_dict.get('customProperties'):
+                # Left out of the payload, the stored entry is kept (the repository)
+                product_data_dict['customProperties'] = (
+                    compliance_template_exchange.without_unmatched(
+                        product_data_dict['customProperties']
+                    )
+                )
 
             # Prepare update payload
             update_payload = product_data_dict.copy()
@@ -1198,6 +1216,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         force_update: bool = False,
         user_is_admin: bool = False,
         user_username: Optional[str] = None,
+        keep_compliance_unmatched: bool = True,
     ) -> Optional[DataProductApi]:
         """
         Update a data product with ownership-scope authorization.
@@ -1271,6 +1290,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 background_tasks=background_tasks,
                 force_update=force_update,
                 user_is_admin=user_is_admin,
+                keep_compliance_unmatched=keep_compliance_unmatched,
             )
         
         except (PermissionError, VersioningRequiredError):

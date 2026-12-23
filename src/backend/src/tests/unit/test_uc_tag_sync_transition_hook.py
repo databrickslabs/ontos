@@ -152,7 +152,7 @@ def test_the_run_gets_the_saved_tag_sync_configuration(db_session, jobs_manager,
     sent = json.loads(params['tag_sync_configs'])
     assert sent[:2] == configs
     assert [(c['mapping'], c['enabled']) for c in sent[2:]] == [
-        ('maturity', False), ('uc_domain_presence', False)]
+        ('maturity', False), ('uc_domain_presence', False), ('certification_status', False)]
 
 
 def test_a_configuration_saved_without_the_mapping_runs_with_it(db_session, jobs_manager,
@@ -175,6 +175,7 @@ def test_a_configuration_saved_without_the_mapping_runs_with_it(db_session, jobs
         ('data_product', True, '{PRODUCT.STATUS}'),
         ('asset', False, '{ASSET.MATURITY}'),
         ('data_domain', False, ''),
+        ('certification', False, '{CERTIFICATION.STATUS}'),
     ]
 
 

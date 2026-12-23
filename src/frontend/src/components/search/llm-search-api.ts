@@ -22,6 +22,8 @@ interface ChatRequestBody {
   page_url?: string;
   feature_id?: string;
   selected_entity?: CopilotEntity;
+  allow_clarification?: boolean;
+  clarification_reply?: { option_id: string };
 }
 
 export async function fetchLLMStatus(): Promise<LLMSearchStatus> {
@@ -36,7 +38,13 @@ export async function fetchSessions(): Promise<SessionSummary[]> {
   return response.json();
 }
 
-export async function sendMessage(content: string, sessionId?: string, debug?: boolean): Promise<ChatResponse> {
+export async function sendMessage(
+  content: string,
+  sessionId?: string,
+  debug?: boolean,
+  /** The option chosen from a clarification this message answers. */
+  clarificationReply?: { option_id: string },
+): Promise<ChatResponse> {
   // Read page context directly from the Zustand store. ``getState()``
   // is the supported escape hatch for non-component callers (this is
   // a plain async function, not a hook). Pulling here keeps both the
@@ -48,7 +56,10 @@ export async function sendMessage(content: string, sessionId?: string, debug?: b
     content,
     session_id: sessionId,
     debug: debug || false,
+    // Ask which reading is meant for an ambiguous term instead of guessing.
+    allow_clarification: true,
   };
+  if (clarificationReply) body.clarification_reply = clarificationReply;
   // When the user flips the chip to "Ontos (general)", strip every
   // page-context field so the backend treats this as a scope-free
   // question — the absence of `page_name`/`feature_id`/etc. matches

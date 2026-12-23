@@ -31,12 +31,14 @@ import type { LLMConfig } from '@/types/llm';
 import type {
   AdoptionMode,
   ChatMessage,
+  ClarificationOption,
   DebugInfo,
   LLMSearchStatus,
   SessionSummary,
 } from '@/types/llm-search';
 import { fetchLLMStatus, fetchSessions, sendMessage, deleteSession } from './llm-search-api';
 import { chatMessageText } from '@/lib/chat-message-text';
+import { ClarificationChoices } from './clarification-choices';
 import { useUICustomizationStore } from '@/stores/ui-customization-store';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
@@ -50,9 +52,15 @@ interface MessageProps {
   debugInfo?: DebugInfo | null;
   onRerun?: (content: string) => void;
   onCopyToInput?: (content: string) => void;
+  /** The user picked an option of the message's clarification. */
+  onChooseClarification?: (option: ClarificationOption) => void;
+  /** The clarification was answered, or a request is running. */
+  clarificationDisabled?: boolean;
 }
 
-function Message({ message, debugInfo, onRerun, onCopyToInput }: MessageProps) {
+function Message({
+  message, debugInfo, onRerun, onCopyToInput, onChooseClarification, clarificationDisabled,
+}: MessageProps) {
   const { t } = useTranslation(['search']);
   const isUser = message.role === 'user';
   const isAssistant = message.role === 'assistant';
@@ -91,6 +99,12 @@ function Message({ message, debugInfo, onRerun, onCopyToInput }: MessageProps) {
         `}>
           {isUser ? (
             <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+          ) : message.clarification && onChooseClarification ? (
+            <ClarificationChoices
+              clarification={message.clarification}
+              onChoose={onChooseClarification}
+              disabled={clarificationDisabled}
+            />
           ) : (
             <div className="prose prose-sm dark:prose-invert max-w-none">
               <ReactMarkdown 
@@ -595,7 +609,10 @@ export default function LLMSearch() {
   };
 
   // Handle re-running a previous message
-  const handleRerun = useCallback(async (content: string) => {
+  const handleRerun = useCallback(async (
+    content: string,
+    clarificationReply?: { option_id: string },
+  ) => {
     if (!content || isLoading) return;
 
     // Show consent dialog on first use if not already consented
@@ -617,7 +634,7 @@ export default function LLMSearch() {
     setError(null);
 
     try {
-      const response = await sendMessage(content, currentSessionId, debugMode);
+      const response = await sendMessage(content, currentSessionId, debugMode, clarificationReply);
       setCurrentSessionId(response.session_id);
       setMessages((prev) => [...prev, response.message]);
       if (response.debug && response.message.id) {
@@ -639,6 +656,12 @@ export default function LLMSearch() {
       inputRef.current?.focus();
     }
   }, [isLoading, llmConfig, currentSessionId, debugMode, toast]);
+
+  // The user picked one reading of an ambiguous term: ask again with it (#2188).
+  const handleChooseClarification = useCallback(
+    (option: ClarificationOption) => handleRerun(option.reworded_query, { option_id: option.id }),
+    [handleRerun],
+  );
 
   // Handle copying a message to the input for editing
   const handleCopyToInput = useCallback((content: string) => {
@@ -796,13 +819,15 @@ export default function LLMSearch() {
             </div>
           ) : (
             <div className="space-y-4">
-              {messages.map((message) => (
+              {messages.map((message, index) => (
                 <Message
                   key={message.id}
                   message={message}
                   debugInfo={debugInfoMap[message.id]}
                   onRerun={handleRerun}
                   onCopyToInput={handleCopyToInput}
+                  onChooseClarification={handleChooseClarification}
+                  clarificationDisabled={isLoading || index < messages.length - 1}
                 />
               ))}
               

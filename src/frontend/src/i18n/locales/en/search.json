@@ -239,5 +239,13 @@
     "chat_connection_failed": "I had trouble connecting to a required service. Please try again in a moment (error id {{errorId}}).",
     "chat_failed": "I encountered an error while processing your request. Please try rephrasing your question or try again. The details are in the server log (error id {{errorId}}).",
     "chat_empty_answer": "The model didn't return an answer to this request. Please try again or rephrase your question (error id {{errorId}})."
+  },
+  "clarification": {
+    "ambiguous_term": "What do you mean by \"{{term}}\"?",
+    "context": {
+      "collection": "Collection",
+      "domain": "Domain",
+      "type": "Type"
+    }
   }
 }

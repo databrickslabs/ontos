@@ -7,6 +7,7 @@ Tools for searching glossary terms and managing semantic links.
 from typing import Any, Dict, Optional
 from src.common.features import FeatureAccessLevel
 from src.tools import read_access
+from src.tools import clarification as clar
 from src.tools import visibility as vis
 
 from src.common.logging import get_logger
@@ -30,7 +31,8 @@ class SearchGlossaryTermsTool(BaseTool):
         "domain": {
             "type": "string",
             "description": "Optional taxonomy/domain filter"
-        }
+        },
+        **clar.CLARIFICATION_PARAMS,
     }
     required_params = ["term"]
     required_scope = "semantic:read"
@@ -40,7 +42,9 @@ class SearchGlossaryTermsTool(BaseTool):
         self,
         ctx: ToolContext,
         term: str,
-        domain: Optional[str] = None
+        domain: Optional[str] = None,
+        allow_clarification: Optional[bool] = None,
+        clarification_choice: Optional[str] = None,
     ) -> ToolResult:
         """Search for business terms/concepts in the knowledge graph."""
         logger.info(f"[search_glossary_terms] Starting - term='{term}', domain={domain}")
@@ -77,15 +81,37 @@ class SearchGlossaryTermsTool(BaseTool):
                     "match_type": result.match_type
                 })
             
+            # A term that names several concepts (same label, other collection or
+            # definition) is not guessed: see src.tools.clarification (#2188).
+            policy = clar.resolve_policy(ctx, allow_clarification, clarification_choice)
+            outcome = clar.evaluate(
+                policy, term, self.name, "term",
+                [
+                    clar.Candidate(
+                        id=r.concept.iri,
+                        label=t["name"],
+                        score=r.relevance_score,
+                        definition=r.concept.comment,
+                        context={k: v for k, v in (
+                            ("collection", r.concept.source_context),
+                            ("type", getattr(r.concept, "concept_type", None)),
+                        ) if v},
+                    )
+                    for r, t in zip(results, terms)
+                ] if policy.allowed else [],
+            )
+            if outcome.kind == "narrow":
+                terms = [t for t in terms if t["iri"] not in outcome.drop_ids]
+                results = [r for r in results if r.concept.iri not in outcome.drop_ids]
+
             logger.info(f"[search_glossary_terms] SUCCESS: Found {len(results)} matching terms")
-            return read_access.denied(ctx, self.name, ToolResult(
-                success=True,
-                data={
-                    "terms": terms[:15],
-                    "total_found": len(results),
-                    "source": "knowledge_graph"
-                }
-            ), dropped)
+            data = {
+                "terms": terms[:15],
+                "total_found": len(results),
+                "source": "knowledge_graph"
+            }
+            clar.annotate(data, outcome)
+            return read_access.denied(ctx, self.name, ToolResult(success=True, data=data), dropped)
             
         except Exception as e:
             return ToolResult(

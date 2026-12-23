@@ -40,6 +40,28 @@ export interface ToolResult {
 // Message Types
 // ============================================================================
 
+/** One reading of an ambiguous term, offered by a clarification. */
+export interface ClarificationOption {
+  id: string;
+  label: string;
+  /** Where it lives: `collection`, `domain` and/or `type`. */
+  context: Record<string, string>;
+  definition?: string | null;
+  source?: string | null;
+  /** The question reworded so that it resolves to this option. */
+  reworded_query: string;
+}
+
+/** An assistant message that asks which reading of an ambiguous term is meant. */
+export interface Clarification {
+  code: string;
+  params: Record<string, unknown>;
+  /** English fallback text; the UI translates `code` with `params`. */
+  message: string;
+  options: ClarificationOption[];
+  reply_field: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: MessageRole;
@@ -50,12 +72,17 @@ export interface ChatMessage {
   /** Set on an assistant message that reports a failure; `content` keeps the English text. */
   error_code?: string | null;
   error_params?: Record<string, unknown> | null;
+  /** Set on an assistant message that asks which reading of an ambiguous term is meant. */
+  clarification?: Clarification | null;
 }
 
 export interface ChatMessageCreate {
   content: string;
   session_id?: string;
   debug?: boolean;
+  allow_clarification?: boolean;
+  /** The option chosen from an earlier clarification. */
+  clarification_reply?: { option_id: string };
 }
 
 

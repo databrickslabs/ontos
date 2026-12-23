@@ -11,6 +11,8 @@ from typing import List, Optional, Dict, Any, Union
 from pydantic import BaseModel, Field
 import uuid
 
+from src.models.clarification import Clarification, ClarificationReply
+
 
 # ============================================================================
 # Enums
@@ -179,6 +181,13 @@ class ChatMessage(BaseModel):
         description="Set on an assistant message that reports a failure, so the UI can show it in the user's language; content keeps the English text",
     )
     error_params: Optional[Dict[str, Any]] = Field(None, description="Parameters of error_code")
+    clarification: Optional[Clarification] = Field(
+        None,
+        description=(
+            "Set on an assistant message that asks which reading of an ambiguous term is "
+            "meant; content keeps the English text. Not stored in the session."
+        ),
+    )
     
     model_config = {"from_attributes": True}
 
@@ -227,6 +236,21 @@ class ChatMessageCreate(BaseModel):
     selected_entity: Optional[SelectedEntity] = Field(
         None,
         description="Entity the user is currently viewing in the UI, if any. Rendered as 'Viewing: <type> <name>' in the user-context preamble.",
+    )
+    allow_clarification: bool = Field(
+        True,
+        description=(
+            "When true, an ambiguous term is answered with a clarification (2-5 options) "
+            "instead of a guess. Send false for agents and benchmarks that need a "
+            "best-effort answer."
+        ),
+    )
+    clarification_reply: Optional[ClarificationReply] = Field(
+        None,
+        description=(
+            "The option chosen from an earlier clarification; the answer continues with it "
+            "and never asks again."
+        ),
     )
 
 

@@ -304,8 +304,9 @@ class TestProductIsolationOnCommit:
     def test_tagged_products_import_without_a_default_namespace(
         self, committing_session, monkeypatch,
     ):
-        """Creating the missing default tag namespace commits: it is done
-        before any product, so the first product's savepoint still undoes it."""
+        """The missing default tag namespace is created without a commit, in the
+        savepoint of the first tagged product: P A failing takes it with it, and
+        P B creates it again."""
         from src.controller.tags_manager import TagsManager
         from src.db_models.tags import EntityTagAssociationDb, TagNamespaceDb
 

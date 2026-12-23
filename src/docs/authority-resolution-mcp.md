@@ -146,7 +146,7 @@ So a recorded resolve needs a token that can record (`authority:use` or `authori
 
 A read-only caller resolves only as itself: `actor_identity` must be the caller (a blank one means the caller, matched by email or username). A read-only caller gets the verdict without a record, and naming anyone else is refused with a 403 that names the required level Use. A caller can also pass `record=false` on the REST route to get a verdict without a row.
 
-The correlation ids (`case_id`, `parent_decision_id`, `trace_id`, `span_id`) are stored only with a recorded decision. Each prerequisite the decision walked is stored as a child row under it, with the same case, trace and span. A read-only caller's ids are checked for shape and then dropped, so the parent is not looked up for them.
+The correlation ids (`case_id`, `parent_decision_id`, `trace_id`, `span_id`) are stored only with a recorded decision. Each prerequisite the decision walked is stored as a child row under it, with the same case, trace, span and requester. A decision with a case or a parent also stores `requested_by`, the calling identity; the server sets it from the caller, and a `requested_by` value in the arguments is ignored. A read-only caller's ids are checked for shape and then dropped, so the parent is not looked up for them.
 
 ## Identity
 

@@ -19,22 +19,46 @@ A comprehensive data governance and management platform built for Databricks Uni
 Group and manage related Databricks assets (tables, views, functions, models, dashboards) as cohesive, consumable products with clear ownership and lifecycle management.
 
 ### 📝 Data Contracts
-Define formal specifications for data assets with schema definitions, quality rules, SLOs, and semantic meaning following the ODCS v3.1.0 standard.
+Define formal specifications for data assets with schema definitions, quality rules, SLOs, and semantic meaning following the ODCS v3.2.0 standard. Contracts written for earlier ODCS versions (v2.2.0 and later) are still imported, and export and upgrade are version-aware.
 
-### 📦 Datasets
-Register and group existing data assets across systems (Unity Catalog, Snowflake) and environments (dev, staging, prod), bridging physical assets to formal contracts.
+### 📦 Assets & Asset Explorer
+Catalog every object (tables, views, dashboards, API endpoints, streams and more) as a typed **Asset**. Asset types, their fields and valid relationships come from an ontology, so forms and relationships (lineage, containment, consumption) follow the model. Browse all types in the **Asset Explorer**.
 
 ### 🏢 Organizational Structure
 Organize data work using **Domains**, **Teams**, and **Projects** aligned with your organizational structure and data mesh architecture.
 
 ### 🧠 Semantic Models
-Link technical data assets to business concepts through a knowledge graph, enabling semantic search and maintaining a shared vocabulary.
+Link technical data assets to business concepts through a knowledge graph, enabling semantic search and maintaining a shared vocabulary. Synonyms of the concepts a data product links are indexed with the product, so a synonym finds it.
 
 ### ✅ Compliance Automation
-Define and enforce governance policies using a declarative DSL (Domain-Specific Language). Run automated compliance checks with configurable actions (tagging, notifications, enforcement).
+Define and enforce governance policies using a declarative DSL (Domain-Specific Language). Run automated compliance checks with configurable actions (tagging, notifications, enforcement). Rules can inspect Unity Catalog table tags, columns, keys and lineage, and the `llm_check` function evaluates a text against a criterion with a model. Compliance templates add typed governance fields to entities.
 
 ### 🔍 Asset Review Workflows
 Enable Data Stewards to formally review and approve assets before production promotion, with AI-assisted analysis and full audit trails.
+
+### 📈 Maturity Levels
+Evaluate tables and views against configurable maturity levels, in bulk or on a schedule. The result is shown on the asset's page and published as Unity Catalog tags, and Home lists your tables and views that reached no level.
+
+### 🔄 Lifecycle
+Configure lifecycle stage groups. Deprecate or retire data products and contracts with a reason, sunset date and optional replacement; owners are notified.
+
+### 📏 Metric Views & KPI Consistency
+Work with Unity Catalog metric views as assets and review the consistency of KPI measures defined across them.
+
+### ✨ Metadata Generation
+Generate description suggestions for assets and review them in Asset Review before they are applied.
+
+### 🔐 Access Policies
+Write access rules as W3C ODRL policies, validated with SHACL and compiled to Unity Catalog grants. A Grant Ledger tracks the grants Ontos has made.
+
+### ⚖️ Authority Resolution (beta)
+Record who may decide what, under which conditions, and answer that question for a pending decision with a deterministic, citable result. Available as a beta in 1.2.0; see the [guide](src/docs/authority-resolution-guide.md).
+
+### 🔎 Search
+Search across all entities with keyword and semantic results (embeddings are built in the background), fused with Reciprocal Rank Fusion in hybrid mode. Optional stemming of query terms is off by default and is set in Settings > Search.
+
+### 🚚 Delivery & Git Sync
+Changes are delivered to Unity Catalog and Git through a durable outbox with retries. **Sync All** writes every entity to the configured Git repository, with optional auto-commit.
 
 ### 🤖 AI Integration (MCP)
 Expose your data governance platform to AI assistants via the Model Context Protocol (MCP), enabling natural language queries and automation.
@@ -53,7 +77,7 @@ Ontos is designed to run as a **Databricks App**:
 ### Prerequisites
 
 - Python 3.11 - 3.12
-- Node.js 18+ (includes npm)
+- Node.js 20.19+ or 22.12+ (24 recommended, see `src/frontend/.nvmrc`; includes npm)
 - Hatch (Python build tool)
 - PostgreSQL (for local development)
 
@@ -85,7 +109,6 @@ npm run dev:frontend
 **Terminal 2 - Backend:**
 ```bash
 cd src
-mkdir backend/static
 hatch -e dev run dev-backend
 ```
 
@@ -95,10 +118,15 @@ hatch -e dev run dev-backend
 
 ### Deploying to Databricks
 
+Run the bundle commands from `src/`, where `databricks.yaml` is. `catalog_name` and `schema_name` default to `app_data` and `app_ontos`.
+
 ```bash
-databricks bundle deploy --var="catalog=app_data" --var="schema=app_ontos"
+cd src
+databricks bundle deploy --var="catalog_name=app_data" --var="schema_name=app_ontos"
 databricks apps deploy <app-name>
 ```
+
+See [Configuring](CONFIGURING.md) for the database setup and the other settings.
 
 ## Documentation
 
@@ -110,6 +138,9 @@ databricks apps deploy <app-name>
 | [API Docs](http://localhost:8000/docs) | Interactive API documentation (when running locally) |
 | [Compliance DSL Guide](src/docs/compliance-dsl-guide.md) | Quick start for writing compliance rules |
 | [Compliance DSL Reference](src/docs/compliance-dsl-reference.md) | Complete DSL syntax reference |
+| [Authority Resolution Guide](src/docs/authority-resolution-guide.md) | Concepts, lifecycle and limits of the Authority Resolution beta |
+| [Glossary](GLOSSARY.md) | Terms used in Ontos |
+| [Documentation site](https://databrickslabs.github.io/ontos/) | Published documentation |
 
 ## User Roles
 
@@ -156,10 +187,12 @@ ontos/
 
 Ontos implements and integrates with these standards:
 
-- **[ODCS](https://github.com/bitol-io/open-data-contract-standard)** - Open Data Contract Standard (v3.1.0)
-- **[ODPS](https://github.com/bitol-io/open-data-product-standard)** - Open Data Product Specification
+- **[ODCS](https://github.com/bitol-io/open-data-contract-standard)** - Open Data Contract Standard (v3.2.0; v2.2.0 and later are imported)
+- **[ODPS](https://github.com/bitol-io/open-data-product-standard)** - Open Data Product Standard (v1.0.0)
 - **[MCP](https://modelcontextprotocol.io/)** - Model Context Protocol for AI integration
 - **[RDF](https://www.w3.org/RDF/)** - Resource Description Framework for ontology-driven asset modeling
+- **[ODRL](https://www.w3.org/TR/odrl-model/)** - W3C Open Digital Rights Language for Access Policies
+- **[SHACL](https://www.w3.org/TR/shacl/)** - Shapes Constraint Language for validating Access Policies
 
 ## Contributing
 

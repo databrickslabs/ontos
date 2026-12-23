@@ -28,8 +28,8 @@ Please be respectful and professional in all interactions. We're building a coll
 
 ### Prerequisites
 
-- **Python 3.10 - 3.12** (as defined in `pyproject.toml`)
-- **Node.js 18+** (includes npm, the frontend package manager)
+- **Python 3.11 - 3.12** (as defined in `pyproject.toml`)
+- **Node.js 20.19+ or 22.12+** (24 recommended, see `src/frontend/.nvmrc`; includes npm, the frontend package manager)
 - **Hatch** (Python build tool):
   ```bash
   pip install hatch

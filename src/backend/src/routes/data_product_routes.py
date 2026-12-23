@@ -2469,7 +2469,7 @@ async def get_data_product(
         return product.model_dump(
             by_alias=False, exclude={'created_at', 'updated_at'}, exclude_none=True,
             exclude_unset=True,
-            context={SHOW_COMPLIANCE_UNMATCHED: compliance_read.may_read_product()},
+            context={SHOW_COMPLIANCE_UNMATCHED: compliance_read.values},
         )
     except ValueError as e:
         logger.error("Validation error fetching product %s: %s", product_id, e)

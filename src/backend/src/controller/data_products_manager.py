@@ -2551,8 +2551,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     def upload_products_batch(
         self,
         file_content: bytes,
-        filename: str,
-        compliance_import=None,
+        filename: str
     ) -> tuple[List[DataProductApi], List[Dict[str, Any]]]:
         """
         Process and create multiple data products from uploaded YAML/JSON file.
@@ -2567,9 +2566,6 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         Args:
             file_content: Raw file bytes
             filename: Original filename (used to detect format)
-            compliance_import: A ``ComplianceImport`` (the importer's rights): each
-                product's ``ontosComplianceValues`` are written to its compliance
-                template values, and what was written is recorded on it
 
         Returns:
             Tuple of (created_products, errors_list)
@@ -2599,18 +2595,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             try:
                 # create_product() always generates a UUID; preserve_source_id=True
                 # stores any non-UUID original id as a sourceId custom property
-                compliance_entries = None
-                if compliance_import is not None:
-                    compliance_entries = compliance_template_exchange.take_product_entries(
-                        product_data
-                    )
                 created_product = self.create_product(
                     product_data, preserve_source_id=True, create_missing_type=True,
                 )
-                if compliance_entries is not None:
-                    self._import_compliance_values(
-                        created_product.id, compliance_entries, compliance_import
-                    )
                 created_products.append(created_product)
                 logger.info(f"Successfully created product {created_product.id} from batch upload")
 

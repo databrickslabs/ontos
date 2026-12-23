@@ -41,8 +41,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 COMPLIANCE_VALUES_PROPERTY = "ontosComplianceValues"
-UNMATCHED_VALUES_PROPERTY = COMPLIANCE_UNMATCHED_PROPERTY
-_ENTRY_PROPERTIES = (COMPLIANCE_VALUES_PROPERTY, UNMATCHED_VALUES_PROPERTY)
+_ENTRY_PROPERTIES = (COMPLIANCE_VALUES_PROPERTY, COMPLIANCE_UNMATCHED_PROPERTY)
 DATA_PRODUCT_ENTITY_TYPE = "data_product"
 VALUES_FEATURE_ID = "compliance-template-values"
 # An entry larger than this is ignored on import (not written, not kept).
@@ -54,9 +53,6 @@ MAX_ENTRY_BYTES = 64 * 1024
 class ValuesReadAccess:
     """Whether the exporting user may read template values (the values routes' rule)."""
     values: bool = False
-
-    def may_read_product(self) -> bool:
-        return self.values
 
 
 @dataclass
@@ -163,9 +159,9 @@ def without_unmatched(custom_props: Any) -> Any:
     """``custom_props`` without the unmatched-values entry (a create or an edit by a
     caller who may not write values can't set it)."""
     if isinstance(custom_props, dict):
-        return {k: v for k, v in custom_props.items() if k != UNMATCHED_VALUES_PROPERTY}
+        return {k: v for k, v in custom_props.items() if k != COMPLIANCE_UNMATCHED_PROPERTY}
     if isinstance(custom_props, list):
-        return [p for p in custom_props if not _is_prop(p, UNMATCHED_VALUES_PROPERTY)]
+        return [p for p in custom_props if not _is_prop(p, COMPLIANCE_UNMATCHED_PROPERTY)]
     return custom_props
 
 
@@ -185,10 +181,10 @@ def apply_to_document(
     may not read the values, neither entry is exported.
     """
     current = doc.get("customProperties")
-    unmatched = read_entry(current, UNMATCHED_VALUES_PROPERTY) if readable else None
+    unmatched = read_entry(current, COMPLIANCE_UNMATCHED_PROPERTY) if readable else None
     props = without_entries(current)
     if unmatched:
-        props = _with_prop(props, UNMATCHED_VALUES_PROPERTY, unmatched)
+        props = _with_prop(props, COMPLIANCE_UNMATCHED_PROPERTY, unmatched)
     if readable and live:
         props = _with_prop(props, COMPLIANCE_VALUES_PROPERTY, dict(live))
     if props:
@@ -203,7 +199,7 @@ def apply_product_export(
     db: Session, odps: Dict[str, Any], *, product_id: str, access: Optional[ValuesReadAccess]
 ) -> None:
     """Export: the values of a data product."""
-    readable = access is not None and access.may_read_product()
+    readable = access is not None and access.values
     live = (
         entity_values(db, entity_type=DATA_PRODUCT_ENTITY_TYPE, entity_id=product_id)
         if readable else None
@@ -382,7 +378,7 @@ def take_product_entries(product_data: Dict[str, Any]) -> ProductEntries:
     """Import: detach a product's values and unmatched-values entries before it's stored."""
     props = product_data.get("customProperties")
     values, values_too_large = _entry(props, COMPLIANCE_VALUES_PROPERTY)
-    carried, carried_too_large = _entry(props, UNMATCHED_VALUES_PROPERTY)
+    carried, carried_too_large = _entry(props, COMPLIANCE_UNMATCHED_PROPERTY)
     if props is not None:
         product_data["customProperties"] = without_entries(props)
     return ProductEntries(
@@ -427,7 +423,7 @@ def import_product_values(
     leftovers = {**(entries.carried or {}), **rest}
     if leftovers:
         db.add(CustomPropertyDb(
-            product_id=str(product_id), property=UNMATCHED_VALUES_PROPERTY,
+            product_id=str(product_id), property=COMPLIANCE_UNMATCHED_PROPERTY,
             value=json.dumps(leftovers, default=str),
         ))
     db.flush()

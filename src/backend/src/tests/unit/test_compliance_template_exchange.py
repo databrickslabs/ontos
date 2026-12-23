@@ -28,7 +28,7 @@ from src.models.compliance_templates import (
 )
 
 PROP = cte.COMPLIANCE_VALUES_PROPERTY
-UNMATCHED = cte.UNMATCHED_VALUES_PROPERTY
+UNMATCHED = cte.COMPLIANCE_UNMATCHED_PROPERTY
 IMPORTER = "importer@example.com"
 CAN_READ_ALL = cte.ValuesReadAccess(values=True)
 
@@ -608,7 +608,7 @@ class TestAccess:
         with patch("src.common.authorization.PermissionChecker", side_effect=_checker(log, denied)):
             access = asyncio.run(cte.read_access(None, _USER, None))
         assert log == [("compliance-template-values", "Read-only")]
-        assert access.may_read_product() is values
+        assert access.values is values
 
     @pytest.mark.parametrize("admin", [True, False])
     def test_import_knows_the_importer_for_the_owner_rule(self, admin):

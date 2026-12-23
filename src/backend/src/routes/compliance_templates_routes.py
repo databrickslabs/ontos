@@ -84,8 +84,8 @@ def _assert_can_edit_values(request: Request, db, current_user, entity_type: str
     not enough.
 
     Any other entity type fails closed: only an admin (ADMIN on compliance-template-values)
-    may write its values. #1512 must add the owner check for tables and views here before it
-    lets Stewards and Producers write them; until then no owner rule exists for them.
+    may write its values. Templates bind to data products only, so no owner rule exists
+    for another type; one that gets templates needs its owner check here first.
     """
     if entity_type != "data_product":
         if not _is_values_admin(request, current_user):

@@ -272,6 +272,33 @@ def test_linked_domain_names_are_read_from_uc_domain_id(tag_sync):
     assert "uc_domain_id IS NOT NULL" in str(conn.execute.call_args.args[0])
 
 
+def test_a_linked_subdomain_gets_no_presence_tag_but_a_linked_root_does(tag_sync):
+    # An imported subdomain is named by its last tag segment ('Tax'), while its UC tag
+    # is 'Finance/Tax'. Tagging 'Tax' would mark tables as members of an unrelated root
+    # domain 'Tax', so only top-level linked domains are read (subdomains: #2033).
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE data_domains (id TEXT, name TEXT, parent_id TEXT, uc_domain_id TEXT)"
+        ))
+        conn.execute(text(
+            "INSERT INTO data_domains VALUES "
+            "('1', 'Finance', NULL, 'uc-1'), ('2', 'Tax', '1', 'uc-2'), "
+            "('3', 'Unlinked', NULL, NULL)"
+        ))
+
+    linked = tag_sync.read_uc_linked_domain_names(engine)
+
+    assert linked == {"Finance"}
+    tables = [
+        _dataset(tag_sync, domain="Finance", additional=("Tax",)),
+    ]
+    tag_sync.mark_uc_linked_domains(tables, linked)
+    assert tag_sync.uc_domain_tag_keys(tables[0]) == ["Finance"]
+
+
 def test_the_yaml_default_is_a_disabled_data_domain_mapping():
     workflow = yaml.safe_load((_JOB_DIR / "uc_tag_sync.yaml").read_text())
     param = next(p for p in workflow["configurable_parameters"]

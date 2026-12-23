@@ -169,7 +169,8 @@ mapping, off by default). A UC domain accepts only a tag with no value, so the
 job writes `SET TAGS ('<domain name>')` (the key alone, stored as an empty
 value) and treats an existing empty value as equal to it. The key is the Ontos
 domain name, unchanged, and only domains linked to UC (`uc_domain_id` set) are
-used, primary and additional. A name that can't be a tag key is skipped and
+used, primary and additional; a linked subdomain gets no tag yet, because its
+UC tag key is `{parent tag}/{name}`. A name that can't be a tag key is skipped and
 named in the run output. The live behavior of the key-only syntax was checked
 in July (#600), not in CI. See the User Guide, *Marking Tables With Their Unity
 Catalog Domains*.

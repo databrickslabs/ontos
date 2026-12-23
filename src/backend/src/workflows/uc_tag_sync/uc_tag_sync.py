@@ -1040,7 +1040,8 @@ def sanitize_tag_key(key: str) -> str:
 # tag_key and whose value is empty (``SET TAGS ('Sales')``; a value is rejected). Ontos
 # creates and links those domains with ``tag_key = name`` for a top-level domain, so the
 # Ontos name of a linked top-level domain is its tag key. A subdomain's tag key is
-# ``{parent tag}/{name}`` (common/uc_domains_client.py); this job does not build it yet.
+# ``{parent tag}/{name}`` (common/uc_domains_client.py); this job tags top-level linked
+# domains only, and subdomain presence tags are #2033.
 # The entry that turns this on is a ``data_domain`` entry with this mapping id; it has no
 # key or value format.
 UC_DOMAIN_PRESENCE_MAPPING = "uc_domain_presence"
@@ -1083,8 +1084,16 @@ def uc_domain_tag_keys(d: DatasetTagInfo) -> List[str]:
 
 
 def read_uc_linked_domain_names(engine: Engine) -> Set[str]:
-    """Names of the Ontos domains that are linked to a native UC domain."""
-    sql = "SELECT name FROM data_domains WHERE uc_domain_id IS NOT NULL AND uc_domain_id <> ''"
+    """Names of the top-level Ontos domains that are linked to a native UC domain.
+
+    A linked subdomain is left out: its Ontos name is the last tag segment (``Tax``) while
+    its UC tag is ``{parent tag}/{name}`` (``Finance/Tax``), so the name would mark tables
+    as members of an unrelated root domain. Subdomain presence tags are #2033.
+    """
+    sql = (
+        "SELECT name FROM data_domains "
+        "WHERE uc_domain_id IS NOT NULL AND uc_domain_id <> '' AND parent_id IS NULL"
+    )
     with engine.connect() as conn:
         return {str(r[0]) for r in conn.execute(text(sql)) if r[0]}
 

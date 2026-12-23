@@ -693,7 +693,7 @@ to set.
   domains alike (a table in *Sales* and *Finance* gets both tags).
 - Only domains linked to a Unity Catalog domain are used. The tag key is the domain name
   exactly as written, which is the Unity Catalog tag key of a top-level domain. A
-  subdomain's tag key is `{parent tag}/{name}`, so this job doesn't tag with subdomains yet.
+  subdomain's tag key is `{parent tag}/{name}`, so this job tags with top-level linked domains only and gives a linked subdomain no tag yet.
 - A linked domain whose name can't be a tag key (it has `, . : - / = '` a backtick or a
   backslash, spaces at either end, or more than 255 characters) gets no tag, and the run output
   warns with the name. Rename the domain to fix it.

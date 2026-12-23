@@ -241,6 +241,10 @@ async def chat(
             feature_id=message.feature_id,
             selected_entity=selected_entity_dict,
             caller=caller,
+            allow_clarification=message.allow_clarification,
+            clarification_choice=(
+                message.clarification_reply.option_id if message.clarification_reply else None
+            ),
         )
 
         success = True

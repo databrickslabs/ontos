@@ -239,5 +239,13 @@
     "chat_connection_failed": "Ich konnte keine Verbindung zu einem benötigten Dienst herstellen. Bitte versuchen Sie es gleich noch einmal (Fehler-ID {{errorId}}).",
     "chat_failed": "Bei der Verarbeitung Ihrer Anfrage ist ein Fehler aufgetreten. Bitte formulieren Sie Ihre Frage um oder versuchen Sie es erneut. Die Details stehen im Serverprotokoll (Fehler-ID {{errorId}}).",
     "chat_empty_answer": "Das Modell hat auf diese Anfrage keine Antwort geliefert. Bitte versuchen Sie es erneut oder formulieren Sie Ihre Frage um (Fehler-ID {{errorId}})."
+  },
+  "clarification": {
+    "ambiguous_term": "Was meinen Sie mit „{{term}}“?",
+    "context": {
+      "collection": "Sammlung",
+      "domain": "Domäne",
+      "type": "Typ"
+    }
   }
 }

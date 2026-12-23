@@ -305,6 +305,9 @@ class Settings(BaseSettings):
         "Review all suggestions carefully before taking action.",
         env='LLM_DISCLAIMER_TEXT'
     )
+    # Ask Ontos asks which reading is meant for an ambiguous term (#2188). A chat request
+    # that sends allow_clarification=true gets the question only while this is on.
+    LLM_CLARIFICATION_ENABLED: bool = Field(True, env='LLM_CLARIFICATION_ENABLED')
     # Security: First-phase injection detection prompt
     # SECURITY WARNING: This setting is locked in production (non-LOCAL environments).
     # It can only be overridden via environment variable when ENV=LOCAL.

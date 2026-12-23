@@ -3195,6 +3195,17 @@ POST /mcp
 > also take `min_certification_level` and `include_history` (default: the newest
 > version of each product or contract). Get-by-id tools are not affected.
 >
+> **Ambiguous terms.** `global_search` and `search_glossary_terms` take
+> `allow_clarification` (default `false`): when the term matches several items with the
+> same name that differ in collection, domain or definition, the result adds
+> `needs_clarification` and a `clarification` with 2 to 5 options (each with a
+> `reworded_query` and a `follow_up` call), and still returns the ranked results. Send
+> the chosen option's `id` as `clarification_choice` to continue with it. Ask Ontos asks
+> the same question in the chat (once per question) when the request sends
+> `allow_clarification: true` (the Ask Ontos page and panel do; the default is `false`) and
+> the admin setting "Ask clarifying questions in Ask Ontos" (Settings > General, on by
+> default) is on.
+>
 > **Keyless MCP** (no `X-API-Key`, keyless default token enabled) is accepted only
 > with a forwarded user token; a request that carries only `X-Forwarded-Email` or
 > `X-Forwarded-User` is refused (`-32001`) and audited as `IDENTITY_REJECTED`.

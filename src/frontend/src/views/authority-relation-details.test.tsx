@@ -240,4 +240,21 @@ describe('AuthorityRelationDetails', () => {
     const signer = await screen.findByPlaceholderText('rsm-east@example.com');
     expect((signer as HTMLInputElement).disabled).toBe(false);
   });
+
+  it('labels a REST-recorded decision with its translated source, not the raw key', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith(`/relations/${RELATION_ID}`)) return { data: relation };
+      if (url.endsWith('/decisions')) return { data: [{
+        id: 'dec-1', source: 'rest', verdict: 'approved', actor_identity: 'alice@example.com',
+        action: 'approve', object_id: 'po-1', reason: null, created_at: null,
+      }] };
+      if (url.includes('review-tracking')) return { data: { relation_id: RELATION_ID, reviews: [], workflows: [] } };
+      return { data: [] };
+    });
+    renderDetails();
+
+    expect(await screen.findByText(tr('decisionSource.rest'))).toBeInTheDocument();
+    expect(tr('decisionSource.rest')).toBe('REST');
+    expect(screen.queryByText('rest')).toBeNull();
+  });
 });

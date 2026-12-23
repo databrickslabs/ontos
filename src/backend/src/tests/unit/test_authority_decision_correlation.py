@@ -355,6 +355,35 @@ def test_the_mcp_tool_records_the_correlation_for_a_use_caller(db_session, monke
     assert row.requested_by == "u@x"
 
 
+@pytest.mark.parametrize("actor", [None, "", "cfo@corp"])
+def test_a_keyless_key_cannot_record_correlation_or_spoof_requested_by(db_session, monkeypatch, actor):
+    """A keyless key (no identity, Read-only) sends correlation ids and a parent, with a context
+    that tries to smuggle one. The resolve is refused before the manager runs, so no row is
+    written and no parent is looked up, whether or not it names an actor."""
+    from types import SimpleNamespace
+    import src.tools.authority_resolution as artools
+    from src.tools.authority_resolution import ResolveAuthorityTool
+    from src.tools.base import ToolContext
+    from src.tools.caller import mcp_api_key_caller
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("resolve ran for a keyless key")
+
+    monkeypatch.setattr(artools._manager, "resolve", must_not_run)
+    caller = mcp_api_key_caller(SimpleNamespace(scopes=["*"]))
+    caller.token_scopes = ("*",)
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+    mgr = AuthorityResolutionManager()
+    rel = _ar(mgr, db_session, "keyless-corr")
+    out = asyncio.run(ResolveAuthorityTool().execute(
+        ctx, ar_id=rel.id, actor_identity=actor, case_id="case-keyless",
+        parent_decision_id="no-such-parent", trace_id="trace-keyless",
+        context={"case_id": "smuggled", "requested_by": "boss@corp"}))
+    assert out.success is False
+    db_session.commit()
+    assert _rows(db_session, rel.id) == []
+
+
 # ----------------------------------------------------------- prerequisite child rows
 
 def test_a_recorded_prerequisite_is_a_child_row_and_counts_no_usage(db_session):

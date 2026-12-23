@@ -8,9 +8,14 @@ For the conceptual split between the in-product Ask Ontos copilot and the MCP se
 (tokens, scopes, JSON-RPC), see [mcp-and-ask-ontos.md](mcp-and-ask-ontos.md). This page is
 the practical setup companion for the Genie connection specifically.
 
+To register Ontos as an external MCP server in **Unity Gateway** instead (UC `EXECUTE`
+grants, gateway audit, tool selection, per-user identity), see
+[unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md). This page remains the legacy
+single-credential recipe.
+
 ## How the auth works (why this is single-credential)
 
-The Ontos MCP endpoint (`/api/mcp`) sits behind two layers:
+The Ontos MCP endpoint (`/mcp`, with `/api/mcp` kept as a legacy alias) sits behind two layers:
 
 1. **Databricks App proxy** — any principal with `CAN_USE` on the app passes (Databricks OAuth).
 2. **Ontos MCP layer** — normally requires an `X-API-Key` (an Ontos-issued MCP token).
@@ -132,7 +137,7 @@ conn = w.api_client.do(
         "options": {
             "host": app_url,                 # full https URL
             "port": "443",
-            "base_path": "/api/mcp",         # NOT /mcp (that returns the SPA)
+            "base_path": "/api/mcp",         # legacy alias; /mcp also works since #937
             "client_id": client_id,
             "client_secret": client_secret,
             "oauth_scope": "all-apis",
@@ -210,7 +215,7 @@ The REST paths above are the source of truth if a typed method differs by versio
   isn't enabled, or the workspace region doesn't support Model Serving.
 - **Tool calls fail with an auth error** → confirm an active **keyless-default** MCP token
   exists in Ontos, and that the SP has `CAN_USE` on the app (Cell 5).
-- **404 / HTML responses** → `base_path` must be `/api/mcp`, not `/mcp`.
+- **404 / HTML responses** → `base_path` must be `/api/mcp` or `/mcp`, with no trailing path.
 
 ---
 
@@ -225,6 +230,7 @@ permission, and delete the service principal.
 
 ## Cross-references {#cross-references}
 
+- [unity-gateway-mcp-setup.md](unity-gateway-mcp-setup.md) — register Ontos as an external MCP server in Unity Gateway: connection fields, grants, identity, verification checks
 - [mcp-and-ask-ontos.md](mcp-and-ask-ontos.md) — Ask Ontos vs the MCP server, tokens, scopes, JSON-RPC surface
 - [roles-and-rbac.md](roles-and-rbac.md#permission-model) — how MCP token scopes relate to Ontos permissions
 

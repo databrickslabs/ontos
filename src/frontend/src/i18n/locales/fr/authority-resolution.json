@@ -925,5 +925,26 @@
     "adminOnly": "Un administrateur peut enregistrer une exception au fondement de politique.",
     "recorded": "Exception au fondement enregistrée.",
     "withdrawn": "Exception au fondement retirée."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Contrat d'agent",
+    "title": "Contrat d'agent",
+    "description": "Ce dont un agent a besoin pour appeler cette Authority Relation : copiez le fragment de prompt dans le prompt système de l'agent.",
+    "loading": "Chargement du contrat d'agent...",
+    "loadFailed": "Le contrat d'agent n'a pas pu être chargé.",
+    "warnings": "À vérifier avant de connecter un agent",
+    "promptTitle": "Fragment de prompt",
+    "exampleTitle": "Exemple d'appel resolve_authority",
+    "copy": "Copier",
+    "copied": "Copié dans le presse-papiers.",
+    "copyFailed": "Impossible de copier dans le presse-papiers.",
+    "warningCodes": {
+      "ar_not_active": "L'AR est « {{status}} », non active : resolve_authority répond no_authority tant qu'elle n'est pas active.",
+      "rule_malformed": "La règle de l'AR est mal formée ({{detail}}) : resolve_authority répond conflict.",
+      "no_enabled_checks": "L'AR n'a ni contrôle activé ni règle : resolve_authority répond no_authority (il n'y a rien à décider).",
+      "no_concept_linked": "Aucun concept métier n'est lié à cette AR : find_authority_for_concept ne peut pas la trouver.",
+      "no_action": "L'AR ne définit aucune action : le fragment de prompt utilise un espace réservé.",
+      "ctx_param_missing": "Les règles lisent ctx.{{name}}, que l'AR ne définit pas : resolve_authority répond conflict."
+    }
   }
 }

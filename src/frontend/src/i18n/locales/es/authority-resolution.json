@@ -925,5 +925,26 @@
     "adminOnly": "Un administrador puede registrar una excepción a la base de política.",
     "recorded": "Excepción a la base registrada.",
     "withdrawn": "Excepción a la base retirada."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Contrato del agente",
+    "title": "Contrato del agente",
+    "description": "Lo que un agente necesita para llamar a esta Authority Relation: copie el fragmento del prompt en el prompt de sistema del agente.",
+    "loading": "Cargando el contrato del agente...",
+    "loadFailed": "No se pudo cargar el contrato del agente.",
+    "warnings": "Revisar antes de conectar un agente",
+    "promptTitle": "Fragmento del prompt",
+    "exampleTitle": "Ejemplo de llamada a resolve_authority",
+    "copy": "Copiar",
+    "copied": "Copiado al portapapeles.",
+    "copyFailed": "No se pudo copiar al portapapeles.",
+    "warningCodes": {
+      "ar_not_active": "La AR está en '{{status}}', no activa: resolve_authority responde no_authority hasta que esté activa.",
+      "rule_malformed": "La regla de la AR está mal formada ({{detail}}): resolve_authority responde conflict.",
+      "no_enabled_checks": "La AR no tiene comprobaciones activas ni regla: resolve_authority responde no_authority (no hay nada que decidir).",
+      "no_concept_linked": "Ningún concepto de negocio está vinculado a esta AR: find_authority_for_concept no puede encontrarla.",
+      "no_action": "La AR no define ninguna acción; el fragmento del prompt usa un marcador de posición.",
+      "ctx_param_missing": "Las reglas leen ctx.{{name}}, que la AR no define: resolve_authority responde conflict."
+    }
   }
 }

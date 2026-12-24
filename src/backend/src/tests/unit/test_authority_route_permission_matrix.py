@@ -52,6 +52,7 @@ MATRIX = {
     ("GET", "/api/authority/relation-slugs"): RO,
     ("GET", "/api/authority/relations/{relation_id}/prerequisites"): RO,
     ("GET", "/api/authority/relations/{relation_id}/resource-refs"): RO,
+    ("GET", "/api/authority/relations/{relation_id}/agent-contract"): RO,
     ("GET", "/api/authority/mcp-services"): RW,
     ("GET", "/api/authority/mcp-services/tools"): RW,
     ("GET", "/api/authority/entity-ref-candidates"): RO,

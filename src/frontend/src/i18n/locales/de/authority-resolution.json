@@ -925,5 +925,26 @@
     "adminOnly": "Ein Administrator kann eine Ausnahme zur Richtlinien-Grundlage erfassen.",
     "recorded": "Ausnahme zur Grundlage erfasst.",
     "withdrawn": "Ausnahme zur Grundlage zurückgezogen."
+  },
+  "agentContract": {
+    "buttonAgentContract": "Agent-Vertrag",
+    "title": "Agent-Vertrag",
+    "description": "Was ein Agent braucht, um diese Authority Relation aufzurufen: Kopieren Sie den Prompt-Abschnitt in den System-Prompt des Agenten.",
+    "loading": "Agent-Vertrag wird geladen...",
+    "loadFailed": "Der Agent-Vertrag konnte nicht geladen werden.",
+    "warnings": "Vor der Anbindung eines Agenten prüfen",
+    "promptTitle": "Prompt-Abschnitt",
+    "exampleTitle": "Beispiel für den Aufruf von resolve_authority",
+    "copy": "Kopieren",
+    "copied": "In die Zwischenablage kopiert.",
+    "copyFailed": "Konnte nicht in die Zwischenablage kopiert werden.",
+    "warningCodes": {
+      "ar_not_active": "Die AR ist '{{status}}', nicht aktiv: resolve_authority antwortet mit no_authority, bis sie aktiv ist.",
+      "rule_malformed": "Die Regel der AR ist fehlerhaft ({{detail}}): resolve_authority antwortet mit conflict.",
+      "no_enabled_checks": "Die AR hat keine aktivierten Prüfungen und keine Regel: resolve_authority antwortet mit no_authority (es gibt nichts zu entscheiden).",
+      "no_concept_linked": "Mit dieser AR ist kein Geschäftsbegriff verknüpft: find_authority_for_concept kann sie nicht finden.",
+      "no_action": "Die AR legt keine Aktion fest; der Prompt-Abschnitt verwendet einen Platzhalter.",
+      "ctx_param_missing": "Die Regeln lesen ctx.{{name}}, das die AR nicht setzt: resolve_authority antwortet mit conflict."
+    }
   }
 }

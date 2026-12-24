@@ -1435,6 +1435,42 @@ class SemanticModelsManager(SearchableAsset):
             current = rests[0] if rests else None
         return members
 
+    def _named_class_members(self, context, node, _seen: Optional[set] = None) -> List[str]:
+        """Named classes that a class expression stands for, in order and deduplicated.
+
+        A named IRI is itself. A blank node (real or skolemized) that is an
+        owl:unionOf yields the named members of its list, recursively, since
+        "A or B" covers both. Other class expressions (intersections,
+        restrictions, complements) yield nothing: they name no single class.
+        """
+        seen = _seen if _seen is not None else set()
+        node_str = str(node)
+        if node_str in seen:
+            return []
+        seen.add(node_str)
+        if not isinstance(node, BNode) and not self._is_skolemized_bnode(node_str):
+            return [node_str]
+        members: List[str] = []
+        for list_head in context.objects(node, OWL.unionOf):
+            for member in self._walk_rdf_list(context, list_head):
+                for named in self._named_class_members(context, member, seen):
+                    if named not in members:
+                        members.append(named)
+        return members
+
+    def _property_class_ends(self, context, concept_uri) -> "Tuple[List[str], List[str]]":
+        """(domains, ranges) of a property: every named class of its rdfs:domain
+        and rdfs:range values, with unions expanded (see _named_class_members)."""
+        ends: List[List[str]] = []
+        for predicate in (RDFS.domain, RDFS.range):
+            collected: List[str] = []
+            for value in context.objects(concept_uri, predicate):
+                for named in self._named_class_members(context, value):
+                    if named not in collected:
+                        collected.append(named)
+            ends.append(collected)
+        return ends[0], ends[1]
+
     def _extract_parents_from_owl_equivalent_class(self, context, concept_uri: URIRef) -> List[str]:
         """Extract implicit parent classes from owl:equivalentClass + owl:intersectionOf.
         
@@ -3379,8 +3415,11 @@ class SemanticModelsManager(SearchableAsset):
                     # icon (object vs datatype vs annotation).
                     domain_val = None
                     range_val = None
+                    domains_val: List[str] = []
+                    ranges_val: List[str] = []
                     property_type_val: Optional[str] = None
                     if concept_type == "property":
+                        domains_val, ranges_val = self._property_class_ends(context, concept_uri)
                         domains = list(context.objects(concept_uri, RDFS.domain))
                         domains = [d for d in domains if not isinstance(d, BNode) and not self._is_skolemized_bnode(str(d))]
                         domain_val = str(domains[0]) if domains else None
@@ -3422,6 +3461,8 @@ class SemanticModelsManager(SearchableAsset):
                             parent_concepts=parent_concepts,
                             domain=domain_val,
                             range=range_val,
+                            domains=domains_val,
+                            ranges=ranges_val,
                             related_concepts=related_concepts,
                             status=status_val,
                             source_file=self._get_literal(context, concept_uri, ONTOS.sourceFile),
@@ -3561,6 +3602,8 @@ class SemanticModelsManager(SearchableAsset):
                 examples=meta["examples"],
                 domain=meta["domain"],
                 range=meta["range"],
+                domains=meta["domains"],
+                ranges=meta["ranges"],
                 status=meta["status"],
                 version=meta["version"],
                 created_at=meta["created_at"],
@@ -4770,6 +4813,7 @@ class SemanticModelsManager(SearchableAsset):
         ]
         domain_val = str(domains[0]) if domains else None
         range_val = str(ranges[0]) if ranges else None
+        domain_members, range_members = self._property_class_ends(context, concept_uri)
 
         # Governance + lifecycle. Missing status in an editable scheme is
         # reported as "draft" (display default only, see _display_status).
@@ -4821,6 +4865,8 @@ class SemanticModelsManager(SearchableAsset):
             "property_type": property_type,
             "domain": domain_val,
             "range": range_val,
+            "domains": domain_members,
+            "ranges": range_members,
             "status": status,
             "version": version,
             "created_at": created_at,
@@ -4957,6 +5003,8 @@ class SemanticModelsManager(SearchableAsset):
                     "property_type": meta["property_type"],
                     "domain": meta["domain"],
                     "range": meta["range"],
+                    "domains": meta["domains"],
+                    "ranges": meta["ranges"],
                     "source_context": context_name,
                     "parent_concepts": broader,
                     "child_concepts": narrower,

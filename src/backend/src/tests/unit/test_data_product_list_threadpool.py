@@ -314,7 +314,7 @@ async def test_admin_bypass_and_role_precedence(world, kind):
             403,
             "Insufficient permissions for feature 'data-products'. Required level: Read-only.",
         ),
-        ("roles", 500, "Error checking user permissions."),
+        ("roles", 500, "permission_check_failed"),
         ("roles_http", 503, "authorization unavailable"),
         ("no_identity", 403, "User has no assigned groups or email, cannot determine permissions."),
         ("no_auth_manager", 503, "Authorization service not configured."),
@@ -338,7 +338,14 @@ async def test_error_contract_and_session_cleanup(world, failure, status, detail
         world.failures[failure] = RuntimeError("database unavailable")
     response = await get(world)
     assert response.status_code == status
-    assert response.json() == {"detail": detail}
+    if failure == "roles":
+        payload = response.json()["detail"]
+        assert payload["code"] == detail
+        assert payload["params"]["feature"] == FEATURE
+        assert payload["params"]["errorId"]
+        assert "database unavailable" not in response.text
+    else:
+        assert response.json() == {"detail": detail}
     if failure in {"denied", "roles", "roles_http", "no_identity", "no_auth_manager"}:
         assert not world.list_calls
         assert "products" not in [c[0] for c in world.calls]

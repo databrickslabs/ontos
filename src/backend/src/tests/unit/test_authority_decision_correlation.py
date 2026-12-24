@@ -161,12 +161,12 @@ def test_the_mcp_tool_refuses_a_bad_id_before_any_resolve(db_session, monkeypatc
     import src.tools.authority_resolution as artools
     from src.tools.authority_resolution import ResolveAuthorityTool
 
-    def must_not_run(*args, **kwargs):
-        raise AssertionError("resolve ran for an invalid id")
-
-    monkeypatch.setattr(artools._manager, "resolve", must_not_run)
+    # The tool turns any exception into a failed result, so the calls are recorded, not inferred.
+    resolve_calls = []
+    monkeypatch.setattr(artools._manager, "resolve", lambda *a, **k: resolve_calls.append((a, k)) or {})
     out = asyncio.run(ResolveAuthorityTool().execute(
         _ctx(db_session, _caller(USE, "u@x")), ar_id="whatever", case_id="no spaces allowed"))
+    assert resolve_calls == []
     assert out.success is False
     assert out.error_code == "authority_invalid"
     assert "case_id" in out.error
@@ -358,18 +358,18 @@ def test_the_mcp_tool_records_the_correlation_for_a_use_caller(db_session, monke
 @pytest.mark.parametrize("actor", [None, "", "cfo@corp"])
 def test_a_keyless_key_cannot_record_correlation_or_spoof_requested_by(db_session, monkeypatch, actor):
     """A keyless key (no identity, Read-only) sends correlation ids and a parent, with a context
-    that tries to smuggle one. The resolve is refused before the manager runs, so no row is
-    written and no parent is looked up, whether or not it names an actor."""
+    that tries to smuggle one. The refusal comes before the manager's resolve: the resolve is never
+    called, so no row is written and no parent is looked up, whether or not it names an actor.
+    The tool turns any exception into a failed result, so the calls are recorded rather than
+    inferred from the result."""
     from types import SimpleNamespace
     import src.tools.authority_resolution as artools
     from src.tools.authority_resolution import ResolveAuthorityTool
     from src.tools.base import ToolContext
     from src.tools.caller import mcp_api_key_caller
 
-    def must_not_run(*args, **kwargs):
-        raise AssertionError("resolve ran for a keyless key")
-
-    monkeypatch.setattr(artools._manager, "resolve", must_not_run)
+    resolve_calls = []
+    monkeypatch.setattr(artools._manager, "resolve", lambda *a, **k: resolve_calls.append((a, k)) or {})
     caller = mcp_api_key_caller(SimpleNamespace(scopes=["*"]))
     caller.token_scopes = ("*",)
     ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
@@ -379,9 +379,29 @@ def test_a_keyless_key_cannot_record_correlation_or_spoof_requested_by(db_sessio
         ctx, ar_id=rel.id, actor_identity=actor, case_id="case-keyless",
         parent_decision_id="no-such-parent", trace_id="trace-keyless",
         context={"case_id": "smuggled", "requested_by": "boss@corp"}))
+    assert resolve_calls == []
     assert out.success is False
+    assert out.error_code == "authority_permission_denied"
+    assert out.error == (
+        "AuthorityPermissionError: Resolving as a caller needs an identity, or the Use level on "
+        "Authority Resolution; this caller has neither."
+    )
     db_session.commit()
     assert _rows(db_session, rel.id) == []
+
+
+def test_a_prerequisite_row_records_the_requester_even_under_an_unlinked_decision(db_session):
+    """The top decision has no case and no parent, so it keeps no requester; the prerequisite row
+    under it has a parent, so it names the caller (the guide's rule for rows with a parent)."""
+    mgr = AuthorityResolutionManager()
+    up = _ar(mgr, db_session, "corr-who-plain-up")
+    _ar(mgr, db_session, "corr-who-plain-down", prerequisites=["corr-who-plain-up"])
+    top = mgr.resolve(db_session, "corr-who-plain-down", {"actor_identity": "a@x"}, record=True,
+                      correlation={"requested_by": "linker@x"})
+    assert db_session.get(AuthorityDecisionDb, top["decision_id"]).requested_by is None
+    child, = _rows(db_session, relation_id=up.id)
+    assert (child.source, child.parent_decision_id, child.case_id) == ("prerequisite", top["decision_id"], None)
+    assert child.requested_by == "linker@x"
 
 
 # ----------------------------------------------------------- prerequisite child rows

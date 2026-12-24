@@ -525,7 +525,8 @@ def resolve_actor(caller: Any, actor: Any, *, may_use: bool) -> Optional[str]:
     me = caller_identity(caller)
     if me is None:
         raise AuthorityPermissionError(
-            "Resolving as a caller needs an identity; this caller has none.",
+            "Resolving as a caller needs an identity, or the Use level on Authority Resolution; "
+            "this caller has neither.",
             required_level=FeatureAccessLevel.USE.value,
         )
     named = (actor or "").strip()
@@ -563,6 +564,8 @@ class _ResolveCtx:
     adm_cache: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
     # The caller's correlation ids (case, parent, trace, span), written on a recorded decision.
     correlation: Dict[str, Optional[str]] = field(default_factory=dict)
+    # The caller's identity for the prerequisite rows of a recorded walk (None when not recording).
+    requester: Optional[str] = None
     # Where the prerequisites walked now go: the children of the resolve in progress (None at the top).
     walk_nodes: Optional[List[Dict[str, Any]]] = None
 
@@ -4150,9 +4153,11 @@ class AuthorityResolutionManager(SearchableAsset):
         ``may_record`` says whether the caller may write a decision (Use); it defaults to ``record``.
         Only then is the parent decision looked up (see :meth:`_checked_correlation`).
         """
-        correlation = self._checked_correlation(
-            db, correlation, may_record=record if may_record is None else may_record,
-        )
+        may_record = record if may_record is None else may_record
+        # A prerequisite row always has its parent, so it records the requester even when the top
+        # row, with no case or parent of its own, doesn't (see _checked_correlation).
+        requester = ((correlation or {}).get(CORRELATION_REQUESTER) or None) if may_record else None
+        correlation = self._checked_correlation(db, correlation, may_record=may_record)
         rctx = _ResolveCtx(
             semantic_models_manager=semantic_models_manager,
             obo_ws_factory=obo_ws_factory,
@@ -4163,6 +4168,7 @@ class AuthorityResolutionManager(SearchableAsset):
             write_cache=record,
             decision_source=source,
             correlation=correlation,
+            requester=requester,
         )
         rctx.now = self._now()
         rctx.settings = asettings.effective(db)
@@ -4305,6 +4311,7 @@ class AuthorityResolutionManager(SearchableAsset):
         if out["decision_id"] is not None:
             self._record_walked_decisions(
                 db, parent_id=out["decision_id"], nodes=nodes, req=req, correlation=rctx.correlation,
+                requester=rctx.requester,
             )
         return out
 
@@ -4320,7 +4327,9 @@ class AuthorityResolutionManager(SearchableAsset):
         case; a child naming a case other than its parent's (any case, when the parent has none) is refused.
 
         ``requested_by`` (the boundary's caller, never the request) is kept on a row that has a case or a
-        parent, so anyone who links a row into a case can be seen; other rows keep it empty.
+        parent, so anyone who links a row into a case can be seen; other rows keep it empty. The
+        prerequisite rows of a walk always have a parent, so they take the caller's identity directly
+        (see :meth:`_record_walked_decisions`).
         """
         ids = {name: (correlation or {}).get(name) or None for name in CORRELATION_FIELDS}
         requester = (correlation or {}).get(CORRELATION_REQUESTER) or None
@@ -4352,11 +4361,14 @@ class AuthorityResolutionManager(SearchableAsset):
         nodes: List[Dict[str, Any]],
         req: Dict[str, Any],
         correlation: Dict[str, Optional[str]],
+        requester: Optional[str] = None,
     ) -> None:
         """Write each walked prerequisite under its parent as a ``prerequisite`` decision row.
 
         A child carries the walk's case, trace and span, and the request: all of them describe the
-        one resolve call that walked it. Its ``parent_decision_id`` is the resolve that walked it
+        one resolve call that walked it. It also carries ``requester``, the caller's identity: a child
+        always has a parent, so it records who linked it even when the top row has no case or parent.
+        Its ``parent_decision_id`` is the resolve that walked it
         (not the caller's own parent id), which gives the tree. A child row does not count in the
         usage counters: a prerequisite walk is not an agent's resolve, as before (``record=False``).
         Parents are written before their children, so the foreign key holds. The walk is iterative
@@ -4375,7 +4387,7 @@ class AuthorityResolutionManager(SearchableAsset):
                 "case_id": correlation.get("case_id"),
                 "trace_id": correlation.get("trace_id"),
                 "span_id": correlation.get("span_id"),
-                "requested_by": correlation.get(CORRELATION_REQUESTER),
+                "requested_by": requester,
                 "actor_identity": req.get("actor_identity"),
                 "action": req.get("action"),
                 "object_id": req.get("object_id"),

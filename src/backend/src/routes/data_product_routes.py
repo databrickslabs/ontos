@@ -53,6 +53,9 @@ from src.models.import_results import BatchImportResult
 from src.common.upload_limits import read_uploads_capped
 from src.common.dependencies import NotificationsManagerDep, CurrentUserDep, DBSessionDep
 from src.controller.compliance_templates_manager import ComplianceIncompleteError, compliance_templates_manager
+from src.controller import compliance_template_exchange
+from src.models.data_products import SHOW_COMPLIANCE_UNMATCHED
+from src.common.authorization import get_user_details_from_sdk
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -1303,13 +1306,26 @@ async def export_odps(
     background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ):
     """Export a Data Product as ODPS v1.0.0 YAML, including entity relationship-based datasets."""
     from fastapi.responses import Response
     success = False
     details = {"product_id": product_id, "action": "export_odps"}
     try:
-        odps = manager.build_odps_export(product_id, db=db)
+        # The product page's read gate: a product the caller can't read answers
+        # the same 404 as a missing one (its body and compliance values included)
+        product = manager.get_product(product_id)
+        if product is None or not _caller_can_read_product(
+            request, db, current_user, manager, product
+        ):
+            raise HTTPException(status_code=404, detail="Data product not found")
+        # The product's compliance template values only for a user who may read them
+        compliance_read = await compliance_template_exchange.read_access(
+            request, user, auth_manager
+        )
+        odps = manager.build_odps_export(product_id, db=db, compliance_read=compliance_read)
         yaml_content = yaml.dump(odps, default_flow_style=False, allow_unicode=True, sort_keys=False)
 
         raw_name = (odps.get("name") or "product").lower().replace(" ", "_")
@@ -1323,6 +1339,8 @@ async def export_odps(
                 "Content-Type": "application/x-yaml; charset=utf-8",
             },
         )
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -1535,7 +1553,8 @@ async def upload_data_products(
     on_duplicate: str = Form("skip"),
     manager: DataProductsManager = Depends(get_data_products_manager),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
 ):
     """Upload one or more ODPS product files (each single-entity or an array).
 
@@ -1586,6 +1605,9 @@ async def upload_data_products(
         # we only need (filename, bytes), so drop the content_type.
         file_inputs: List[tuple] = [(name, raw) for name, raw, _ in capped]
 
+        compliance_import = await compliance_template_exchange.import_access(
+            request, user, auth_manager
+        )
         result = manager.create_products_from_files(
             file_inputs, user=current_user.username if current_user else None,
             create_missing_domains=create_missing_domains,
@@ -1593,7 +1615,9 @@ async def upload_data_products(
             on_duplicate=on_duplicate,
             reveal_dup_detail=reveal_dup_detail,
             workflow_user=current_user.email if current_user else None,
+            compliance_import=compliance_import,
         )
+        details_for_audit["compliance_values_written"] = compliance_import.written
 
         success = result.created > 0
         details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
@@ -2090,7 +2114,9 @@ async def update_data_product(
     current_user: AuditCurrentUserDep,
     background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ):
     """
     Update a data product with project membership authorization.
@@ -2150,7 +2176,14 @@ async def update_data_product(
         # fields as "set", and the repository's
         # `if 'field' in update_data: db_obj.field = ...` pattern clears every
         # unmodified Optional column (delivery_method_id, contract_id, etc).
-        product_dict = product_update.model_dump(exclude_unset=True)
+        # The compliance values an import kept apart: only a values writer replaces
+        # them (the API model leaves them out of the dump unless asked)
+        values_rw = await compliance_template_exchange.can_write_values(
+            request, user, auth_manager
+        )
+        product_dict = product_update.model_dump(
+            exclude_unset=True, context={SHOW_COMPLIANCE_UNMATCHED: values_rw},
+        )
 
         # Resolve caller's team memberships so the manager can run the
         # team-ownership branch of the cascade. Failure here is non-fatal —
@@ -2211,6 +2244,7 @@ async def update_data_product(
             force_update=force_update,
             user_is_admin=user_is_admin,
             user_username=current_user.username,
+            keep_compliance_unmatched=not values_rw,
         )
 
         if not updated_product_response:
@@ -2409,7 +2443,9 @@ async def get_data_product(
     db: DBSessionDep,
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ) -> Any: # Return Any to allow returning a dict
     try:
         product = manager.get_product(product_id)
@@ -2426,7 +2462,15 @@ async def get_data_product(
         if not _caller_can_read_product(request, db, current_user, manager, product):
             raise HTTPException(status_code=404, detail="Data product not found")
 
-        return product.model_dump(by_alias=False, exclude={'created_at', 'updated_at'}, exclude_none=True, exclude_unset=True)
+        # Compliance values an import couldn't write: only for a values reader
+        compliance_read = await compliance_template_exchange.read_access(
+            request, user, auth_manager
+        )
+        return product.model_dump(
+            by_alias=False, exclude={'created_at', 'updated_at'}, exclude_none=True,
+            exclude_unset=True,
+            context={SHOW_COMPLIANCE_UNMATCHED: compliance_read.values},
+        )
     except ValueError as e:
         logger.error("Validation error fetching product %s: %s", product_id, e)
         raise HTTPException(status_code=404, detail="Data product not found")

@@ -36,26 +36,36 @@ export function RatingBadge({
 
   useEffect(() => {
     if (!entityType || !entityId) return;
+    let cancelled = false;
+    // Another entity: drop the previous one's rating until this one arrives
+    setRating(null);
+    setLoaded(false);
 
     const fetchRating = async () => {
       try {
         const response = await get<RatingAggregation>(
           `/api/entities/${entityType}/${entityId}/ratings`
         );
+        if (cancelled) return;
         if (!response.error && response.data) {
           setRating(response.data);
         }
       } catch (error) {
         // Silent fail - ratings are not critical
       } finally {
-        setLoaded(true);
+        if (!cancelled) setLoaded(true);
       }
     };
 
     fetchRating();
+    return () => {
+      cancelled = true;
+    };
   }, [entityType, entityId, get]);
 
-  // Don't show anything until loaded or if no ratings
+  // Nothing while loading, as most entities are unrated: a skeleton pill that
+  // then collapses would shift every card in a list
+
   if (!loaded || !rating || rating.total_ratings === 0) {
     return null;
   }

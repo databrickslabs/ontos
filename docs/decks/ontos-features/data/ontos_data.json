@@ -1,0 +1,3229 @@
+{
+ "endpoints": {
+  "byFeature": {
+   "access": 36,
+   "approvals": 20,
+   "assets": 45,
+   "audit": 3,
+   "comments": 19,
+   "compliance": 11,
+   "contracts": 92,
+   "copilot": 5,
+   "delivery": 8,
+   "domains": 10,
+   "jobs": 14,
+   "lineage": 6,
+   "mcp": 11,
+   "mdm": 18,
+   "metadata": 26,
+   "notify": 4,
+   "other": 14,
+   "products": 54,
+   "projects": 12,
+   "quality": 24,
+   "search": 2,
+   "semantic": 116,
+   "settings": 41,
+   "tags": 21,
+   "teams": 28,
+   "workflows": 30
+  },
+  "byVerb": {
+   "delete": 70,
+   "get": 315,
+   "patch": 5,
+   "post": 225,
+   "put": 55
+  },
+  "total": 670
+ },
+ "featureEdgeMin": 7,
+ "featureEdges": [
+  [
+   "access",
+   "workflows",
+   7
+  ],
+  [
+   "approvals",
+   "comments",
+   2
+  ],
+  [
+   "approvals",
+   "mdm",
+   2
+  ],
+  [
+   "approvals",
+   "products",
+   7
+  ],
+  [
+   "approvals",
+   "workflows",
+   12
+  ],
+  [
+   "assets",
+   "domains",
+   7
+  ],
+  [
+   "assets",
+   "lineage",
+   10
+  ],
+  [
+   "assets",
+   "semantic",
+   13
+  ],
+  [
+   "assets",
+   "workflows",
+   8
+  ],
+  [
+   "audit",
+   "compliance",
+   6
+  ],
+  [
+   "audit",
+   "contracts",
+   14
+  ],
+  [
+   "audit",
+   "metadata",
+   4
+  ],
+  [
+   "audit",
+   "products",
+   7
+  ],
+  [
+   "contracts",
+   "delivery",
+   6
+  ],
+  [
+   "contracts",
+   "lineage",
+   14
+  ],
+  [
+   "contracts",
+   "notify",
+   7
+  ],
+  [
+   "contracts",
+   "products",
+   8
+  ],
+  [
+   "contracts",
+   "quality",
+   9
+  ],
+  [
+   "contracts",
+   "semantic",
+   10
+  ],
+  [
+   "contracts",
+   "teams",
+   7
+  ],
+  [
+   "contracts",
+   "workflows",
+   40
+  ],
+  [
+   "copilot",
+   "mcp",
+   4
+  ],
+  [
+   "domains",
+   "mcp",
+   11
+  ],
+  [
+   "jobs",
+   "settings",
+   6
+  ],
+  [
+   "lineage",
+   "products",
+   12
+  ],
+  [
+   "mcp",
+   "projects",
+   8
+  ],
+  [
+   "mcp",
+   "search",
+   6
+  ],
+  [
+   "mcp",
+   "tags",
+   9
+  ],
+  [
+   "mcp",
+   "teams",
+   8
+  ],
+  [
+   "notify",
+   "products",
+   8
+  ],
+  [
+   "notify",
+   "workflows",
+   15
+  ],
+  [
+   "products",
+   "teams",
+   7
+  ],
+  [
+   "products",
+   "workflows",
+   23
+  ],
+  [
+   "semantic",
+   "workflows",
+   7
+  ],
+  [
+   "settings",
+   "teams",
+   7
+  ],
+  [
+   "settings",
+   "workflows",
+   12
+  ]
+ ],
+ "features": {
+  "access": {
+   "kind": "governance",
+   "label": "Access grants"
+  },
+  "approvals": {
+   "kind": "governance",
+   "label": "Approvals & reviews"
+  },
+  "assets": {
+   "kind": "entity",
+   "label": "Assets & catalog"
+  },
+  "audit": {
+   "kind": "platform",
+   "label": "Audit & change log"
+  },
+  "comments": {
+   "kind": "platform",
+   "label": "Comments"
+  },
+  "compliance": {
+   "kind": "governance",
+   "label": "Compliance"
+  },
+  "contracts": {
+   "kind": "entity",
+   "label": "Data contracts"
+  },
+  "copilot": {
+   "kind": "ai",
+   "label": "Copilot"
+  },
+  "delivery": {
+   "kind": "platform",
+   "label": "Delivery"
+  },
+  "domains": {
+   "kind": "entity",
+   "label": "Domains"
+  },
+  "jobs": {
+   "kind": "platform",
+   "label": "Jobs"
+  },
+  "lineage": {
+   "kind": "governance",
+   "label": "Lineage"
+  },
+  "mcp": {
+   "kind": "ai",
+   "label": "MCP server"
+  },
+  "mdm": {
+   "kind": "governance",
+   "label": "MDM"
+  },
+  "metadata": {
+   "kind": "platform",
+   "label": "Metadata & costs"
+  },
+  "notify": {
+   "kind": "platform",
+   "label": "Notifications"
+  },
+  "products": {
+   "kind": "entity",
+   "label": "Data products"
+  },
+  "projects": {
+   "kind": "entity",
+   "label": "Projects"
+  },
+  "quality": {
+   "kind": "governance",
+   "label": "Quality & maturity"
+  },
+  "search": {
+   "kind": "platform",
+   "label": "Search"
+  },
+  "semantic": {
+   "kind": "entity",
+   "label": "Semantic models"
+  },
+  "settings": {
+   "kind": "platform",
+   "label": "Roles & settings"
+  },
+  "tags": {
+   "kind": "governance",
+   "label": "Tags"
+  },
+  "teams": {
+   "kind": "entity",
+   "label": "Teams & owners"
+  },
+  "workflows": {
+   "kind": "governance",
+   "label": "Workflows"
+  }
+ },
+ "featuresDropped": [],
+ "importsCounted": 602,
+ "lifecycle": {
+  "active": [
+   "deprecated"
+  ],
+  "approved": [
+   "active",
+   "draft",
+   "deprecated"
+  ],
+  "deprecated": [
+   "retired",
+   "active"
+  ],
+  "draft": [
+   "sandbox",
+   "proposed",
+   "deprecated"
+  ],
+  "proposed": [
+   "draft",
+   "under_review",
+   "deprecated"
+  ],
+  "retired": [],
+  "sandbox": [
+   "draft",
+   "proposed",
+   "deprecated"
+  ],
+  "under_review": [
+   "draft",
+   "approved",
+   "deprecated"
+  ]
+ },
+ "matrix": {
+  "capabilities": [
+   "Costs",
+   "Quality",
+   "Comments",
+   "Ratings",
+   "Relationships",
+   "Subscriptions",
+   "Tags",
+   "Semantic Links",
+   "Metadata (rich/link/doc)",
+   "Change Log",
+   "Access Grants",
+   "Agreements / Approvals",
+   "Ownership",
+   "Lineage",
+   "Impact Analysis",
+   "Version History"
+  ],
+  "cells": {
+   "Access Grants": [
+    "-",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Agreements / Approvals": [
+    "-",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "-",
+    "-"
+   ],
+   "Change Log": [
+    "-",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Comments": [
+    "Y",
+    "Y",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Costs": [
+    "S",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "-",
+    "-"
+   ],
+   "Impact Analysis": [
+    "-",
+    "-",
+    "-",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "-"
+   ],
+   "Lineage": [
+    "-",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Metadata (rich/link/doc)": [
+    "Y",
+    "Y",
+    "Y",
+    "Y",
+    "Y",
+    "Y",
+    "Y",
+    "Y"
+   ],
+   "Ownership": [
+    "Y",
+    "Y",
+    "Y",
+    "-",
+    "Y",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Quality": [
+    "S",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Ratings": [
+    "-",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "-",
+    "Y"
+   ],
+   "Relationships": [
+    "Y",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Semantic Links": [
+    "Y",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Subscriptions": [
+    "-",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "-",
+    "Y"
+   ],
+   "Tags": [
+    "-",
+    "Y",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "Y",
+    "Y"
+   ],
+   "Version History": [
+    "-",
+    "-",
+    "Y",
+    "-",
+    "-",
+    "-",
+    "-",
+    "-"
+   ]
+  },
+  "entities": [
+   "DataDomain",
+   "DataProduct",
+   "DataContract",
+   "CompliancePolicy",
+   "Concept",
+   "Collection",
+   "Table",
+   "Dataset"
+  ]
+ },
+ "source": {
+  "branch": "development",
+  "commit": "940b6900"
+ },
+ "timeline": {
+  "commits": [
+   {
+    "id": "06d14f8e2",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "demo"
+   },
+   {
+    "id": "16f7f64cf",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "189699a3b",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "settings"
+   },
+   {
+    "id": "2e09a27be",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "2f3d7dcf5",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "2ff74d850",
+    "lane": "semantic",
+    "month": "2026-01",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "34662cf7f",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "35afddb3c",
+    "lane": "catalog",
+    "month": "2026-01",
+    "scope": "datasets"
+   },
+   {
+    "id": "395d4e93e",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "access-grants"
+   },
+   {
+    "id": "4f380589a",
+    "lane": "ai",
+    "month": "2026-01",
+    "scope": "chat"
+   },
+   {
+    "id": "529287ba1",
+    "lane": "catalog",
+    "month": "2026-01",
+    "scope": "data-catalog"
+   },
+   {
+    "id": "557ec1ed5",
+    "lane": "semantic",
+    "month": "2026-01",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "5eba0379a",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "5efeddb8a",
+    "lane": "semantic",
+    "month": "2026-01",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "64819ba03",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "ui"
+   },
+   {
+    "id": "680c1dcaa",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "707e84ceb",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "i18n"
+   },
+   {
+    "id": "7bd0da468",
+    "lane": "ai",
+    "month": "2026-01",
+    "scope": "llm-search"
+   },
+   {
+    "id": "82da33888",
+    "lane": "catalog",
+    "month": "2026-01",
+    "scope": "datasets"
+   },
+   {
+    "id": "841fe982b",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "896c10722",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "frontend"
+   },
+   {
+    "id": "9cee918a6",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": null
+   },
+   {
+    "id": "aaceafb73",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "aec094fdb",
+    "lane": "catalog",
+    "month": "2026-01",
+    "scope": "jobs"
+   },
+   {
+    "id": "af8476492",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "audit"
+   },
+   {
+    "id": "b09c00e76",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "b11bc41ba",
+    "lane": "catalog",
+    "month": "2026-01",
+    "scope": "datasets"
+   },
+   {
+    "id": "bc73a90d6",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "i18n"
+   },
+   {
+    "id": "c455ad497",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "comments"
+   },
+   {
+    "id": "c5aa8aaba",
+    "lane": "semantic",
+    "month": "2026-01",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "caf012e7e",
+    "lane": "catalog",
+    "month": "2026-01",
+    "scope": "data-catalog"
+   },
+   {
+    "id": "cc00cb572",
+    "lane": "catalog",
+    "month": "2026-01",
+    "scope": "datasets"
+   },
+   {
+    "id": "cc66d4602",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "config"
+   },
+   {
+    "id": "cdd62f8e0",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "comments"
+   },
+   {
+    "id": "e51eb83e3",
+    "lane": "products",
+    "month": "2026-01",
+    "scope": "marketplace"
+   },
+   {
+    "id": "e918c469f",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "workflows"
+   },
+   {
+    "id": "edabeb5cb",
+    "lane": "semantic",
+    "month": "2026-01",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "f1d95b91f",
+    "lane": "semantic",
+    "month": "2026-01",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "f31ab202b",
+    "lane": "platform",
+    "month": "2026-01",
+    "scope": "config"
+   },
+   {
+    "id": "f7977c703",
+    "lane": "governance",
+    "month": "2026-01",
+    "scope": "notifications"
+   },
+   {
+    "id": "031d864a0",
+    "lane": "platform",
+    "month": "2026-02",
+    "scope": "ui"
+   },
+   {
+    "id": "051f4ccbe",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "concepts"
+   },
+   {
+    "id": "0d2a99c9b",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "hierarchy"
+   },
+   {
+    "id": "14e2d7170",
+    "lane": "platform",
+    "month": "2026-02",
+    "scope": "db"
+   },
+   {
+    "id": "1a2cdc947",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "ontology"
+   },
+   {
+    "id": "27b685f43",
+    "lane": "ai",
+    "month": "2026-02",
+    "scope": "llm"
+   },
+   {
+    "id": "3c4a86217",
+    "lane": "catalog",
+    "month": "2026-02",
+    "scope": "schema-import"
+   },
+   {
+    "id": "527f7357e",
+    "lane": "governance",
+    "month": "2026-02",
+    "scope": "workflows"
+   },
+   {
+    "id": "53fce85b1",
+    "lane": "platform",
+    "month": "2026-02",
+    "scope": null
+   },
+   {
+    "id": "55bb4ed08",
+    "lane": "platform",
+    "month": "2026-02",
+    "scope": "ui"
+   },
+   {
+    "id": "580b2b301",
+    "lane": "catalog",
+    "month": "2026-02",
+    "scope": "assets"
+   },
+   {
+    "id": "59b0a1a2d",
+    "lane": "catalog",
+    "month": "2026-02",
+    "scope": "assets"
+   },
+   {
+    "id": "70e35a846",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "kg-search"
+   },
+   {
+    "id": "72fe79579",
+    "lane": "governance",
+    "month": "2026-02",
+    "scope": "approvals"
+   },
+   {
+    "id": "748746fa8",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "relationships"
+   },
+   {
+    "id": "89b11aa45",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "reference-data"
+   },
+   {
+    "id": "8daa70a70",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "ontology"
+   },
+   {
+    "id": "9bfcad7a1",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "a8693d699",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "knowledge"
+   },
+   {
+    "id": "af4861435",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "lineage"
+   },
+   {
+    "id": "b901e606e",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "ba5a5757d",
+    "lane": "catalog",
+    "month": "2026-02",
+    "scope": "assets"
+   },
+   {
+    "id": "bad50bdae",
+    "lane": "governance",
+    "month": "2026-02",
+    "scope": "approvals"
+   },
+   {
+    "id": "bed48b4ea",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "ontology"
+   },
+   {
+    "id": "c2f4fa06c",
+    "lane": "ai",
+    "month": "2026-02",
+    "scope": "search"
+   },
+   {
+    "id": "cc1ac1ed2",
+    "lane": "platform",
+    "month": "2026-02",
+    "scope": null
+   },
+   {
+    "id": "cf6b8e726",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "ontology"
+   },
+   {
+    "id": "d1553f351",
+    "lane": "products",
+    "month": "2026-02",
+    "scope": "data-contracts"
+   },
+   {
+    "id": "d31eb0479",
+    "lane": "semantic",
+    "month": "2026-02",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "d572da519",
+    "lane": "governance",
+    "month": "2026-02",
+    "scope": "ownership"
+   },
+   {
+    "id": "e5b44c9d3",
+    "lane": "catalog",
+    "month": "2026-02",
+    "scope": "connectors"
+   },
+   {
+    "id": "f34f074a8",
+    "lane": "platform",
+    "month": "2026-02",
+    "scope": "nav"
+   },
+   {
+    "id": "f70e12f3d",
+    "lane": "governance",
+    "month": "2026-02",
+    "scope": "requests"
+   },
+   {
+    "id": "071188429",
+    "lane": "ai",
+    "month": "2026-03",
+    "scope": "copilot"
+   },
+   {
+    "id": "085283495",
+    "lane": "governance",
+    "month": "2026-03",
+    "scope": "lifecycle"
+   },
+   {
+    "id": "1facb7550",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": null
+   },
+   {
+    "id": "26d23344d",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "demo"
+   },
+   {
+    "id": "280119583",
+    "lane": "products",
+    "month": "2026-03",
+    "scope": "data-products"
+   },
+   {
+    "id": "2cc9a0857",
+    "lane": "ai",
+    "month": "2026-03",
+    "scope": "copilot"
+   },
+   {
+    "id": "4ae8386e8",
+    "lane": "catalog",
+    "month": "2026-03",
+    "scope": "schema-import"
+   },
+   {
+    "id": "4ceb7cc77",
+    "lane": "catalog",
+    "month": "2026-03",
+    "scope": "assets"
+   },
+   {
+    "id": "5243e94b0",
+    "lane": "semantic",
+    "month": "2026-03",
+    "scope": "ontology"
+   },
+   {
+    "id": "53b460a69",
+    "lane": "catalog",
+    "month": "2026-03",
+    "scope": "assets"
+   },
+   {
+    "id": "71476e42b",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "i18n"
+   },
+   {
+    "id": "7634e051a",
+    "lane": "governance",
+    "month": "2026-03",
+    "scope": "roles"
+   },
+   {
+    "id": "770c915e5",
+    "lane": "products",
+    "month": "2026-03",
+    "scope": "contracts"
+   },
+   {
+    "id": "7b351da3a",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "home"
+   },
+   {
+    "id": "8020996e0",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "database"
+   },
+   {
+    "id": "8e087d6f4",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "demo"
+   },
+   {
+    "id": "94099243a",
+    "lane": "governance",
+    "month": "2026-03",
+    "scope": "lifecycle"
+   },
+   {
+    "id": "94d69bbbb",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "home"
+   },
+   {
+    "id": "a12d88774",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "ui"
+   },
+   {
+    "id": "a3de3b4ea",
+    "lane": "ai",
+    "month": "2026-03",
+    "scope": "search"
+   },
+   {
+    "id": "a7c3e0891",
+    "lane": "catalog",
+    "month": "2026-03",
+    "scope": "assets"
+   },
+   {
+    "id": "aca902fa9",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "home"
+   },
+   {
+    "id": "c7fac5361",
+    "lane": "governance",
+    "month": "2026-03",
+    "scope": "workflows"
+   },
+   {
+    "id": "d59407e12",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "ui"
+   },
+   {
+    "id": "d6a63fedc",
+    "lane": "products",
+    "month": "2026-03",
+    "scope": "data-products"
+   },
+   {
+    "id": "d9b536c41",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "demo-data"
+   },
+   {
+    "id": "e850b84f8",
+    "lane": "ai",
+    "month": "2026-03",
+    "scope": "mcp"
+   },
+   {
+    "id": "f4cd2b650",
+    "lane": "platform",
+    "month": "2026-03",
+    "scope": "home"
+   },
+   {
+    "id": "f5497611d",
+    "lane": "governance",
+    "month": "2026-03",
+    "scope": "quality"
+   },
+   {
+    "id": "03929dcee",
+    "lane": "semantic",
+    "month": "2026-04",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "05349fcbf",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "1addea25d",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "3b203822c",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "465479cc4",
+    "lane": "platform",
+    "month": "2026-04",
+    "scope": "backend"
+   },
+   {
+    "id": "4c6148568",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "501cfa2c2",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "5bd154bb3",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "5f355a094",
+    "lane": "platform",
+    "month": "2026-04",
+    "scope": "startup"
+   },
+   {
+    "id": "62a69cf20",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "6cfa31578",
+    "lane": "products",
+    "month": "2026-04",
+    "scope": "contracts"
+   },
+   {
+    "id": "711455d83",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "894737223",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "927234fd5",
+    "lane": "platform",
+    "month": "2026-04",
+    "scope": "frontend"
+   },
+   {
+    "id": "a0c6838e7",
+    "lane": "semantic",
+    "month": "2026-04",
+    "scope": "knowledge-graph"
+   },
+   {
+    "id": "a9022d1d7",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "aa3bcc112",
+    "lane": "platform",
+    "month": "2026-04",
+    "scope": "frontend"
+   },
+   {
+    "id": "aac4b1484",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "c98217374",
+    "lane": "platform",
+    "month": "2026-04",
+    "scope": "lakebase"
+   },
+   {
+    "id": "d38e0329a",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "d82af3cdc",
+    "lane": "platform",
+    "month": "2026-04",
+    "scope": "backend"
+   },
+   {
+    "id": "daaba5ed1",
+    "lane": "platform",
+    "month": "2026-04",
+    "scope": "frontend"
+   },
+   {
+    "id": "e323fbaf1",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "f3e15590d",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "fc4e885c4",
+    "lane": "governance",
+    "month": "2026-04",
+    "scope": "workflows"
+   },
+   {
+    "id": "0497a0b15",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "settings"
+   },
+   {
+    "id": "04e6058c8",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "0aa2714f8",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "0b794de49",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "0c318f877",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "data-catalog"
+   },
+   {
+    "id": "0ff3d7722",
+    "lane": "products",
+    "month": "2026-05",
+    "scope": "versioning"
+   },
+   {
+    "id": "139ead620",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "16312c6e7",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "directory"
+   },
+   {
+    "id": "1d50c17e8",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "1ecc861a5",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "alembic"
+   },
+   {
+    "id": "1f3332f6c",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "comments"
+   },
+   {
+    "id": "252bc69cb",
+    "lane": "ai",
+    "month": "2026-05",
+    "scope": "copilot"
+   },
+   {
+    "id": "286d89b37",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "settings"
+   },
+   {
+    "id": "3439a0bb4",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "3762718e2",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "37a233e2d",
+    "lane": "products",
+    "month": "2026-05",
+    "scope": "marketplace"
+   },
+   {
+    "id": "395d494c8",
+    "lane": "ai",
+    "month": "2026-05",
+    "scope": "copilot"
+   },
+   {
+    "id": "3d4b98222",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "44d080f4f",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "directory"
+   },
+   {
+    "id": "4d6eeb32c",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "directory"
+   },
+   {
+    "id": "4d94382b3",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "comments"
+   },
+   {
+    "id": "6568378ea",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "demo-data"
+   },
+   {
+    "id": "768e79a81",
+    "lane": "products",
+    "month": "2026-05",
+    "scope": "data-products"
+   },
+   {
+    "id": "798f65558",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "ui"
+   },
+   {
+    "id": "7cb04e098",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "836b75f37",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "8502f1d99",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "directory"
+   },
+   {
+    "id": "8609dd098",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "8fbe966db",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "952cd87a6",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "e2e"
+   },
+   {
+    "id": "9cf2b4b0c",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "9d92d3621",
+    "lane": "semantic",
+    "month": "2026-05",
+    "scope": "knowledge-graph"
+   },
+   {
+    "id": "a919671d5",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "access-grants"
+   },
+   {
+    "id": "af31e99c1",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "settings"
+   },
+   {
+    "id": "b7d39cbfc",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": null
+   },
+   {
+    "id": "bd4d16a51",
+    "lane": "ai",
+    "month": "2026-05",
+    "scope": "copilot"
+   },
+   {
+    "id": "c9a0f3ebe",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "roles"
+   },
+   {
+    "id": "c9a7cd6f6",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "cac08b8ec",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "directory"
+   },
+   {
+    "id": "ce5e877e6",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "assets"
+   },
+   {
+    "id": "d42e705bf",
+    "lane": "products",
+    "month": "2026-05",
+    "scope": "versioning"
+   },
+   {
+    "id": "e1262d4b5",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "e18360457",
+    "lane": "catalog",
+    "month": "2026-05",
+    "scope": "directory"
+   },
+   {
+    "id": "e5ae52c09",
+    "lane": "semantic",
+    "month": "2026-05",
+    "scope": "ontology"
+   },
+   {
+    "id": "e6e5af730",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "e8bd8630b",
+    "lane": "platform",
+    "month": "2026-05",
+    "scope": "testing"
+   },
+   {
+    "id": "eb709acf3",
+    "lane": "products",
+    "month": "2026-05",
+    "scope": "versioning"
+   },
+   {
+    "id": "ee7c44193",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "eeaacbba7",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "f582a7c60",
+    "lane": "governance",
+    "month": "2026-05",
+    "scope": "workflows"
+   },
+   {
+    "id": "f9f4a47f3",
+    "lane": "semantic",
+    "month": "2026-05",
+    "scope": "concepts"
+   },
+   {
+    "id": "0a795d0e0",
+    "lane": "semantic",
+    "month": "2026-06",
+    "scope": "term-mapping"
+   },
+   {
+    "id": "12857a177",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "16481c727",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "265303e9a",
+    "lane": "platform",
+    "month": "2026-06",
+    "scope": "ui"
+   },
+   {
+    "id": "26b969cba",
+    "lane": "governance",
+    "month": "2026-06",
+    "scope": "asset-reviews"
+   },
+   {
+    "id": "31c26dfe9",
+    "lane": "platform",
+    "month": "2026-06",
+    "scope": "ui"
+   },
+   {
+    "id": "3ef716965",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "6343e3195",
+    "lane": "platform",
+    "month": "2026-06",
+    "scope": "auth"
+   },
+   {
+    "id": "67c025c46",
+    "lane": "governance",
+    "month": "2026-06",
+    "scope": "maturity"
+   },
+   {
+    "id": "69b0c52b9",
+    "lane": "governance",
+    "month": "2026-06",
+    "scope": "workflows"
+   },
+   {
+    "id": "7542b942c",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "79ae82e35",
+    "lane": "platform",
+    "month": "2026-06",
+    "scope": "frontend"
+   },
+   {
+    "id": "7eea22c3e",
+    "lane": "products",
+    "month": "2026-06",
+    "scope": "marketplace"
+   },
+   {
+    "id": "823c0535c",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "902dd0126",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "94b710e45",
+    "lane": "governance",
+    "month": "2026-06",
+    "scope": "workflows"
+   },
+   {
+    "id": "9a00e7e19",
+    "lane": "semantic",
+    "month": "2026-06",
+    "scope": "semantic-links"
+   },
+   {
+    "id": "9ce316d42",
+    "lane": "governance",
+    "month": "2026-06",
+    "scope": "workflows"
+   },
+   {
+    "id": "c50abc8f6",
+    "lane": "governance",
+    "month": "2026-06",
+    "scope": "approvals"
+   },
+   {
+    "id": "d17a2c4ea",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "dfde85d23",
+    "lane": "semantic",
+    "month": "2026-06",
+    "scope": "semantic-models"
+   },
+   {
+    "id": "f3205571e",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "f5c2ee600",
+    "lane": "ai",
+    "month": "2026-06",
+    "scope": "copilot"
+   },
+   {
+    "id": "d8a465a99",
+    "lane": "governance",
+    "month": "2026-07",
+    "scope": "workflows"
+   },
+   {
+    "id": "df02b7004",
+    "lane": "platform",
+    "month": "2026-07",
+    "scope": null
+   },
+   {
+    "id": "fe6757989",
+    "lane": "platform",
+    "month": "2026-07",
+    "scope": "#570"
+   },
+   {
+    "id": "01375eefe",
+    "lane": "governance",
+    "month": "2026-08",
+    "scope": "dqx"
+   },
+   {
+    "id": "1688c2993",
+    "lane": "products",
+    "month": "2026-08",
+    "scope": "domains"
+   },
+   {
+    "id": "05d500b1b",
+    "lane": "ai",
+    "month": "2026-09",
+    "scope": "search"
+   },
+   {
+    "id": "2309efdc0",
+    "lane": "catalog",
+    "month": "2026-09",
+    "scope": "schema-importer"
+   },
+   {
+    "id": "6b5828c96",
+    "lane": "products",
+    "month": "2026-09",
+    "scope": "domains"
+   },
+   {
+    "id": "92370f3cd",
+    "lane": "ai",
+    "month": "2026-09",
+    "scope": "search"
+   },
+   {
+    "id": "e052fb320",
+    "lane": "ai",
+    "month": "2026-09",
+    "scope": "mcp"
+   },
+   {
+    "id": "e24595066",
+    "lane": "catalog",
+    "month": "2026-09",
+    "scope": "schema-importer"
+   },
+   {
+    "id": "e63d56ed8",
+    "lane": "catalog",
+    "month": "2026-09",
+    "scope": "schema-importer"
+   },
+   {
+    "id": "f39c3a234",
+    "lane": "platform",
+    "month": "2026-09",
+    "scope": "i18n"
+   },
+   {
+    "id": "05d495208",
+    "lane": "ai",
+    "month": "2026-10",
+    "scope": "mcp"
+   },
+   {
+    "id": "07ee00392",
+    "lane": "catalog",
+    "month": "2026-10",
+    "scope": "uc_tag_sync"
+   },
+   {
+    "id": "1125ecfe8",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "compliance"
+   },
+   {
+    "id": "13cce9d8e",
+    "lane": "catalog",
+    "month": "2026-10",
+    "scope": "import"
+   },
+   {
+    "id": "155bd1d21",
+    "lane": "catalog",
+    "month": "2026-10",
+    "scope": "assets"
+   },
+   {
+    "id": "19427a328",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "workflows"
+   },
+   {
+    "id": "238404d74",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "notifications"
+   },
+   {
+    "id": "3f2e3978a",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "workflows"
+   },
+   {
+    "id": "4780f6614",
+    "lane": "products",
+    "month": "2026-10",
+    "scope": "data-products"
+   },
+   {
+    "id": "48e5e05b0",
+    "lane": "semantic",
+    "month": "2026-10",
+    "scope": "concepts"
+   },
+   {
+    "id": "578d5ba1b",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "lifecycle"
+   },
+   {
+    "id": "5d5e0a794",
+    "lane": "platform",
+    "month": "2026-10",
+    "scope": "settings"
+   },
+   {
+    "id": "6f7f74e79",
+    "lane": "ai",
+    "month": "2026-10",
+    "scope": "search"
+   },
+   {
+    "id": "733e64663",
+    "lane": "ai",
+    "month": "2026-10",
+    "scope": "search"
+   },
+   {
+    "id": "745158c4c",
+    "lane": "ai",
+    "month": "2026-10",
+    "scope": "mcp"
+   },
+   {
+    "id": "7c7ffae7d",
+    "lane": "platform",
+    "month": "2026-10",
+    "scope": "backend"
+   },
+   {
+    "id": "7dfafeea8",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "workflows"
+   },
+   {
+    "id": "92e45bdca",
+    "lane": "ai",
+    "month": "2026-10",
+    "scope": "mcp"
+   },
+   {
+    "id": "940b69002",
+    "lane": "semantic",
+    "month": "2026-10",
+    "scope": "lineage"
+   },
+   {
+    "id": "9913eadaa",
+    "lane": "catalog",
+    "month": "2026-10",
+    "scope": "import"
+   },
+   {
+    "id": "99441869c",
+    "lane": "catalog",
+    "month": "2026-10",
+    "scope": "estates"
+   },
+   {
+    "id": "bd41f94af",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "workflows"
+   },
+   {
+    "id": "c1c043152",
+    "lane": "catalog",
+    "month": "2026-10",
+    "scope": "import"
+   },
+   {
+    "id": "c9710492d",
+    "lane": "catalog",
+    "month": "2026-10",
+    "scope": "import"
+   },
+   {
+    "id": "df2629a83",
+    "lane": "governance",
+    "month": "2026-10",
+    "scope": "compliance"
+   },
+   {
+    "id": "e99e53633",
+    "lane": "platform",
+    "month": "2026-10",
+    "scope": "testing"
+   },
+   {
+    "id": "f5941db7f",
+    "lane": "platform",
+    "month": "2026-10",
+    "scope": "frontend"
+   },
+   {
+    "id": "fea22cc59",
+    "lane": "ai",
+    "month": "2026-10",
+    "scope": "mcp"
+   }
+  ],
+  "lanes": [
+   [
+    "governance",
+    "Workflows & governance"
+   ],
+   [
+    "semantic",
+    "Semantic layer"
+   ],
+   [
+    "ai",
+    "Copilot, MCP & search"
+   ],
+   [
+    "products",
+    "Products & contracts"
+   ],
+   [
+    "catalog",
+    "Catalog & assets"
+   ],
+   [
+    "platform",
+    "Platform & UI"
+   ]
+  ]
+ },
+ "tools": [
+  {
+   "cls": "SearchDataProductsTool",
+   "module": "data_products",
+   "name": "search_data_products"
+  },
+  {
+   "cls": "GetDataProductTool",
+   "module": "data_products",
+   "name": "get_data_product"
+  },
+  {
+   "cls": "GetDataProductsBulkTool",
+   "module": "data_products",
+   "name": "get_data_products"
+  },
+  {
+   "cls": "ListDataProductsTool",
+   "module": "data_products",
+   "name": "list_data_products"
+  },
+  {
+   "cls": "CreateDraftDataProductTool",
+   "module": "data_products",
+   "name": "create_draft_data_product"
+  },
+  {
+   "cls": "UpdateDataProductTool",
+   "module": "data_products",
+   "name": "update_data_product"
+  },
+  {
+   "cls": "DeleteDataProductTool",
+   "module": "data_products",
+   "name": "delete_data_product"
+  },
+  {
+   "cls": "SearchDataContractsTool",
+   "module": "data_contracts",
+   "name": "search_data_contracts"
+  },
+  {
+   "cls": "GetDataContractTool",
+   "module": "data_contracts",
+   "name": "get_data_contract"
+  },
+  {
+   "cls": "GetDataContractsBulkTool",
+   "module": "data_contracts",
+   "name": "get_data_contracts"
+  },
+  {
+   "cls": "ListDataContractsTool",
+   "module": "data_contracts",
+   "name": "list_data_contracts"
+  },
+  {
+   "cls": "CreateDraftDataContractTool",
+   "module": "data_contracts",
+   "name": "create_draft_data_contract"
+  },
+  {
+   "cls": "UpdateDataContractTool",
+   "module": "data_contracts",
+   "name": "update_data_contract"
+  },
+  {
+   "cls": "DeleteDataContractTool",
+   "module": "data_contracts",
+   "name": "delete_data_contract"
+  },
+  {
+   "cls": "SearchDomainsTool",
+   "module": "domains",
+   "name": "search_domains"
+  },
+  {
+   "cls": "GetDomainTool",
+   "module": "domains",
+   "name": "get_domain"
+  },
+  {
+   "cls": "CreateDomainTool",
+   "module": "domains",
+   "name": "create_domain"
+  },
+  {
+   "cls": "UpdateDomainTool",
+   "module": "domains",
+   "name": "update_domain"
+  },
+  {
+   "cls": "DeleteDomainTool",
+   "module": "domains",
+   "name": "delete_domain"
+  },
+  {
+   "cls": "SearchTeamsTool",
+   "module": "teams",
+   "name": "search_teams"
+  },
+  {
+   "cls": "GetTeamTool",
+   "module": "teams",
+   "name": "get_team"
+  },
+  {
+   "cls": "CreateTeamTool",
+   "module": "teams",
+   "name": "create_team"
+  },
+  {
+   "cls": "UpdateTeamTool",
+   "module": "teams",
+   "name": "update_team"
+  },
+  {
+   "cls": "DeleteTeamTool",
+   "module": "teams",
+   "name": "delete_team"
+  },
+  {
+   "cls": "SearchProjectsTool",
+   "module": "projects",
+   "name": "search_projects"
+  },
+  {
+   "cls": "GetProjectTool",
+   "module": "projects",
+   "name": "get_project"
+  },
+  {
+   "cls": "CreateProjectTool",
+   "module": "projects",
+   "name": "create_project"
+  },
+  {
+   "cls": "UpdateProjectTool",
+   "module": "projects",
+   "name": "update_project"
+  },
+  {
+   "cls": "DeleteProjectTool",
+   "module": "projects",
+   "name": "delete_project"
+  },
+  {
+   "cls": "SearchGlossaryTermsTool",
+   "module": "semantic_models",
+   "name": "search_glossary_terms"
+  },
+  {
+   "cls": "AddSemanticLinkTool",
+   "module": "semantic_models",
+   "name": "add_semantic_link"
+  },
+  {
+   "cls": "ListSemanticLinksTool",
+   "module": "semantic_models",
+   "name": "list_semantic_links"
+  },
+  {
+   "cls": "RemoveSemanticLinkTool",
+   "module": "semantic_models",
+   "name": "remove_semantic_link"
+  },
+  {
+   "cls": "FindEntitiesByConceptTool",
+   "module": "semantic_models",
+   "name": "find_entities_by_concept"
+  },
+  {
+   "cls": "ExecuteSparqlQueryTool",
+   "module": "semantic_models",
+   "name": "execute_sparql_query"
+  },
+  {
+   "cls": "GetConceptHierarchyTool",
+   "module": "semantic_models",
+   "name": "get_concept_hierarchy"
+  },
+  {
+   "cls": "GetConceptNeighborsTool",
+   "module": "semantic_models",
+   "name": "get_concept_neighbors"
+  },
+  {
+   "cls": "GlobalSearchTool",
+   "module": "search",
+   "name": "global_search"
+  },
+  {
+   "cls": "SearchOntosHandbookTool",
+   "module": "handbook",
+   "name": "search_ontos_handbook"
+  },
+  {
+   "cls": "GetAppStateTool",
+   "module": "app_state",
+   "name": "get_app_state"
+  },
+  {
+   "cls": "GetTableSchemaTool",
+   "module": "analytics",
+   "name": "get_table_schema"
+  },
+  {
+   "cls": "ExecuteAnalyticsQueryTool",
+   "module": "analytics",
+   "name": "execute_analytics_query"
+  },
+  {
+   "cls": "ExploreCatalogSchemaTool",
+   "module": "analytics",
+   "name": "explore_catalog_schema"
+  },
+  {
+   "cls": "GetDataProductCostsTool",
+   "module": "costs",
+   "name": "get_data_product_costs"
+  },
+  {
+   "cls": "SearchTagsTool",
+   "module": "tags",
+   "name": "search_tags"
+  },
+  {
+   "cls": "GetTagTool",
+   "module": "tags",
+   "name": "get_tag"
+  },
+  {
+   "cls": "CreateTagTool",
+   "module": "tags",
+   "name": "create_tag"
+  },
+  {
+   "cls": "UpdateTagTool",
+   "module": "tags",
+   "name": "update_tag"
+  },
+  {
+   "cls": "DeleteTagTool",
+   "module": "tags",
+   "name": "delete_tag"
+  },
+  {
+   "cls": "ListEntityTagsTool",
+   "module": "tags",
+   "name": "list_entity_tags"
+  },
+  {
+   "cls": "AssignTagToEntityTool",
+   "module": "tags",
+   "name": "assign_tag_to_entity"
+  },
+  {
+   "cls": "RemoveTagFromEntityTool",
+   "module": "tags",
+   "name": "remove_tag_from_entity"
+  },
+  {
+   "cls": "GetCurrentUserTool",
+   "module": "unity_catalog",
+   "name": "get_current_user"
+  },
+  {
+   "cls": "ListCatalogsTool",
+   "module": "unity_catalog",
+   "name": "list_catalogs"
+  },
+  {
+   "cls": "GetCatalogDetailsTool",
+   "module": "unity_catalog",
+   "name": "get_catalog_details"
+  },
+  {
+   "cls": "ListSchemasTool",
+   "module": "unity_catalog",
+   "name": "list_schemas"
+  }
+ ],
+ "workflows": [
+  {
+   "active": true,
+   "entities": [
+    "catalog",
+    "schema",
+    "table"
+   ],
+   "from": null,
+   "id": "naming-convention-check",
+   "name": "Naming Convention Validation",
+   "path": [
+    {
+     "approvers": null,
+     "id": "validate-name",
+     "name": "Validate Naming Convention",
+     "recipients": null,
+     "type": "validation"
+    },
+    {
+     "approvers": null,
+     "id": "check-owner-tag",
+     "name": "Check Owner Tag",
+     "recipients": null,
+     "type": "validation"
+    }
+   ],
+   "to": null,
+   "trigger": "on_create"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_product"
+   ],
+   "from": "approved",
+   "id": "data-product-approval",
+   "name": "Data Product Publish Approval",
+   "path": [
+    {
+     "approvers": null,
+     "id": "check-contract",
+     "name": "Check Data Contract",
+     "recipients": null,
+     "type": "validation"
+    },
+    {
+     "approvers": "domain_owners",
+     "id": "request-approval",
+     "name": "Request Domain Owner Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Approval",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": "active",
+   "trigger": "on_status_change"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_contract"
+   ],
+   "from": null,
+   "id": "data-contract-validation",
+   "name": "Data Contract Schema Validation",
+   "path": [
+    {
+     "approvers": null,
+     "id": "check-schema",
+     "name": "Check Schema Definition",
+     "recipients": null,
+     "type": "validation"
+    },
+    {
+     "approvers": null,
+     "id": "check-owner",
+     "name": "Check Owner",
+     "recipients": null,
+     "type": "validation"
+    }
+   ],
+   "to": null,
+   "trigger": "on_create"
+  },
+  {
+   "active": false,
+   "entities": [
+    "table"
+   ],
+   "from": null,
+   "id": "pii-detection",
+   "name": "PII Detection and Classification",
+   "path": [
+    {
+     "approvers": null,
+     "id": "check-pii-columns",
+     "name": "Check for PII Columns",
+     "recipients": null,
+     "type": "conditional"
+    },
+    {
+     "approvers": null,
+     "id": "tag-pii",
+     "name": "Apply PII Tag",
+     "recipients": null,
+     "type": "assign_tag"
+    },
+    {
+     "approvers": null,
+     "id": "notify-pii-detected",
+     "name": "Notify PII Detection",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_create"
+  },
+  {
+   "active": false,
+   "entities": [
+    "catalog",
+    "schema",
+    "table"
+   ],
+   "from": null,
+   "id": "pre-creation-compliance",
+   "name": "Pre-Creation Compliance Validation",
+   "path": [
+    {
+     "approvers": null,
+     "id": "naming-policy-check",
+     "name": "Check Naming Convention Policy",
+     "recipients": null,
+     "type": "policy_check"
+    },
+    {
+     "approvers": null,
+     "id": "tagging-policy-check",
+     "name": "Check Required Tags Policy",
+     "recipients": null,
+     "type": "policy_check"
+    }
+   ],
+   "to": null,
+   "trigger": "before_create"
+  },
+  {
+   "active": true,
+   "entities": [
+    "table"
+   ],
+   "from": null,
+   "id": "table-pre-creation",
+   "name": "Table Pre-Creation Validation",
+   "path": [
+    {
+     "approvers": null,
+     "id": "validate-table-name",
+     "name": "Validate Table Name",
+     "recipients": null,
+     "type": "validation"
+    },
+    {
+     "approvers": null,
+     "id": "validate-no-reserved-words",
+     "name": "Check Reserved Words",
+     "recipients": null,
+     "type": "validation"
+    }
+   ],
+   "to": null,
+   "trigger": "before_create"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_contract"
+   ],
+   "from": null,
+   "id": "contract-review-request",
+   "name": "Data Contract Review Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Confirm Request Received",
+     "recipients": "requester",
+     "type": "notification"
+    },
+    {
+     "approvers": null,
+     "id": "create-review",
+     "name": "Create Asset Review",
+     "recipients": null,
+     "type": "create_asset_review"
+    },
+    {
+     "approvers": "DataSteward",
+     "id": "request-approval",
+     "name": "Request Data Steward Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Approval",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_review"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_contract"
+   ],
+   "from": null,
+   "id": "contract-deploy-request",
+   "name": "Data Contract Deploy Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Confirm Deploy Request Received",
+     "recipients": "requester",
+     "type": "notification"
+    },
+    {
+     "approvers": "ContractApprover",
+     "id": "request-approval",
+     "name": "Request Contract Approver Authorization",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Deploy Approved",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_deploy"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_product"
+   ],
+   "from": null,
+   "id": "product-review-request",
+   "name": "Data Product Review Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Confirm Request Received",
+     "recipients": "requester",
+     "type": "notification"
+    },
+    {
+     "approvers": null,
+     "id": "create-review",
+     "name": "Create Asset Review",
+     "recipients": null,
+     "type": "create_asset_review"
+    },
+    {
+     "approvers": "DomainOwner",
+     "id": "request-approval",
+     "name": "Request Domain Owner Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Approval",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_review"
+  },
+  {
+   "active": true,
+   "entities": [
+    "access_grant"
+   ],
+   "from": null,
+   "id": "access-grant-request",
+   "name": "Access Grant Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Confirm Access Request Received",
+     "recipients": "requester",
+     "type": "notification"
+    },
+    {
+     "approvers": "Admin",
+     "id": "request-approval",
+     "name": "Request Admin Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Access Approved",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_access"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_product"
+   ],
+   "from": null,
+   "id": "status-change-request",
+   "name": "Status Change Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Confirm Status Change Request",
+     "recipients": "requester",
+     "type": "notification"
+    },
+    {
+     "approvers": "Admin",
+     "id": "request-approval",
+     "name": "Request Admin Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Status Change Approved",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_status_change"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_asset_review"
+   ],
+   "from": null,
+   "id": "data-asset-review-request",
+   "name": "Data Asset Review Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-reviewer",
+     "name": "Notify Reviewer",
+     "recipients": "owner",
+     "type": "notification"
+    },
+    {
+     "approvers": "DataSteward",
+     "id": "request-approval",
+     "name": "Request Reviewer Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Review Approved",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_review"
+  },
+  {
+   "active": true,
+   "entities": [
+    "ontology_concept"
+   ],
+   "from": "draft",
+   "id": "concept-review-approval",
+   "name": "Concept Reviewer Approval (Default)",
+   "path": [
+    {
+     "approvers": "reviewer",
+     "id": "request-approval",
+     "name": "Request Reviewer Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Concept Approved",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": "under_review",
+   "trigger": "on_request_status_change"
+  },
+  {
+   "active": true,
+   "entities": [
+    "project"
+   ],
+   "from": null,
+   "id": "project-access-request",
+   "name": "Project Access Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Confirm Request Received",
+     "recipients": "requester",
+     "type": "notification"
+    },
+    {
+     "approvers": null,
+     "id": "notify-team",
+     "name": "Notify Project Team",
+     "recipients": "owner",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_access"
+  },
+  {
+   "active": true,
+   "entities": [
+    "role"
+   ],
+   "from": null,
+   "id": "role-access-request",
+   "name": "Role Access Request",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Confirm Request Received",
+     "recipients": "requester",
+     "type": "notification"
+    },
+    {
+     "approvers": "Admin",
+     "id": "request-approval",
+     "name": "Request Admin Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Role Granted",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_access"
+  },
+  {
+   "active": true,
+   "entities": [
+    "job"
+   ],
+   "from": null,
+   "id": "job-failure-notification",
+   "name": "Job Failure Notification",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-admins",
+     "name": "Notify Administrators",
+     "recipients": "Admin",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_job_failure"
+  },
+  {
+   "active": false,
+   "entities": [
+    "job"
+   ],
+   "from": null,
+   "id": "job-success-notification",
+   "name": "Job Success Notification",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-requester",
+     "name": "Notify Job Requester",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_job_success"
+  },
+  {
+   "active": true,
+   "entities": [
+    "access_grant"
+   ],
+   "from": null,
+   "id": "access-expiring-warning",
+   "name": "Access Expiring Warning",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-grantee",
+     "name": "Notify Grantee of Expiration",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_expiring"
+  },
+  {
+   "active": true,
+   "entities": [
+    "access_grant"
+   ],
+   "from": null,
+   "id": "access-revoked-notification",
+   "name": "Access Revoked Notification",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-grantee",
+     "name": "Notify of Revocation",
+     "recipients": "requester",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_revoke"
+  },
+  {
+   "active": true,
+   "entities": [],
+   "from": null,
+   "id": "approval-response",
+   "name": "Approval response",
+   "path": [
+    {
+     "approvers": null,
+     "id": "enter-reason",
+     "name": "Enter a reason",
+     "recipients": null,
+     "type": "user_action"
+    }
+   ],
+   "to": null,
+   "trigger": "for_approval_response"
+  },
+  {
+   "active": true,
+   "entities": [],
+   "from": null,
+   "id": "subscription",
+   "name": "Subscription Agreement",
+   "path": [
+    {
+     "approvers": null,
+     "id": "review-terms",
+     "name": "Review Terms",
+     "recipients": null,
+     "type": "legal_document"
+    },
+    {
+     "approvers": null,
+     "id": "accept-terms",
+     "name": "Accept Terms",
+     "recipients": null,
+     "type": "acknowledgement_checklist"
+    },
+    {
+     "approvers": null,
+     "id": "subscription-details",
+     "name": "Subscription Details",
+     "recipients": null,
+     "type": "user_action"
+    },
+    {
+     "approvers": null,
+     "id": "persist",
+     "name": "Save Agreement",
+     "recipients": null,
+     "type": "persist_agreement"
+    },
+    {
+     "approvers": null,
+     "id": "generate-pdf",
+     "name": "Generate PDF",
+     "recipients": null,
+     "type": "generate_pdf"
+    },
+    {
+     "approvers": null,
+     "id": "deliver-agreement",
+     "name": "Deliver Agreement",
+     "recipients": [
+      "signer",
+      "entity_owner"
+     ],
+     "type": "deliver"
+    }
+   ],
+   "to": null,
+   "trigger": "for_subscribe"
+  },
+  {
+   "active": true,
+   "entities": [],
+   "from": null,
+   "id": "request-review",
+   "name": "Request Review",
+   "path": [
+    {
+     "approvers": null,
+     "id": "reason",
+     "name": "Provide a reason",
+     "recipients": null,
+     "type": "user_action"
+    }
+   ],
+   "to": null,
+   "trigger": "for_request_review"
+  },
+  {
+   "active": true,
+   "entities": [],
+   "from": null,
+   "id": "request-access",
+   "name": "Request Access",
+   "path": [
+    {
+     "approvers": null,
+     "id": "reason",
+     "name": "Provide a reason",
+     "recipients": null,
+     "type": "user_action"
+    }
+   ],
+   "to": null,
+   "trigger": "for_request_access"
+  },
+  {
+   "active": true,
+   "entities": [],
+   "from": null,
+   "id": "request-publish",
+   "name": "Request Publish",
+   "path": [
+    {
+     "approvers": null,
+     "id": "reason",
+     "name": "Provide a reason",
+     "recipients": null,
+     "type": "user_action"
+    }
+   ],
+   "to": null,
+   "trigger": "for_request_publish"
+  },
+  {
+   "active": true,
+   "entities": [],
+   "from": null,
+   "id": "request-status-change",
+   "name": "Request Status Change",
+   "path": [
+    {
+     "approvers": null,
+     "id": "reason",
+     "name": "Provide a reason",
+     "recipients": null,
+     "type": "user_action"
+    }
+   ],
+   "to": null,
+   "trigger": "for_request_status_change"
+  },
+  {
+   "active": false,
+   "entities": [
+    "data_product",
+    "data_contract"
+   ],
+   "from": null,
+   "id": "before-status-change-default",
+   "name": "Status Change Gate (Default)",
+   "path": [],
+   "to": null,
+   "trigger": "before_status_change"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_product",
+    "data_contract"
+   ],
+   "from": null,
+   "id": "on-publish-notification",
+   "name": "Publish Notification",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-owner",
+     "name": "Notify Owner",
+     "recipients": "owner",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_publish"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_product",
+    "data_contract"
+   ],
+   "from": null,
+   "id": "on-unpublish-notification",
+   "name": "Unpublish Notification",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-owner",
+     "name": "Notify Owner",
+     "recipients": "owner",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_unpublish"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_product",
+    "data_contract"
+   ],
+   "from": null,
+   "id": "certification-request-review",
+   "name": "Certification Request Review",
+   "path": [
+    {
+     "approvers": null,
+     "id": "notify-owner",
+     "name": "Notify Entity Owner",
+     "recipients": "entity_owner",
+     "type": "notification"
+    },
+    {
+     "approvers": "data_stewards",
+     "id": "approval-gate",
+     "name": "Certification Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "certify-entity",
+     "name": "Apply Certification",
+     "recipients": null,
+     "type": "entity_action"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Requester (Approved)",
+     "recipients": "trigger_user",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_certify"
+  },
+  {
+   "active": true,
+   "entities": [
+    "data_product",
+    "data_contract"
+   ],
+   "from": null,
+   "id": "publication-request-review",
+   "name": "Publication Request Review",
+   "path": [
+    {
+     "approvers": null,
+     "id": "validate-status",
+     "name": "Validate Entity Status",
+     "recipients": null,
+     "type": "validation"
+    },
+    {
+     "approvers": null,
+     "id": "notify-owner",
+     "name": "Notify Entity Owner",
+     "recipients": "entity_owner",
+     "type": "notification"
+    },
+    {
+     "approvers": "data_stewards",
+     "id": "approval-gate",
+     "name": "Publication Approval",
+     "recipients": null,
+     "type": "approval"
+    },
+    {
+     "approvers": null,
+     "id": "publish-entity",
+     "name": "Apply Publication",
+     "recipients": null,
+     "type": "entity_action"
+    },
+    {
+     "approvers": null,
+     "id": "notify-approved",
+     "name": "Notify Requester (Approved)",
+     "recipients": "trigger_user",
+     "type": "notification"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_publish"
+  },
+  {
+   "active": false,
+   "entities": [
+    "user"
+   ],
+   "from": null,
+   "id": "first-access-welcome",
+   "name": "Welcome \u2014 Terms of Use",
+   "path": [
+    {
+     "approvers": null,
+     "id": "tou",
+     "name": "Terms of Use",
+     "recipients": null,
+     "type": "legal_document"
+    },
+    {
+     "approvers": null,
+     "id": "persist",
+     "name": "Record Acceptance",
+     "recipients": null,
+     "type": "persist_agreement"
+    }
+   ],
+   "to": null,
+   "trigger": "on_first_access"
+  },
+  {
+   "active": false,
+   "entities": [
+    "access_grant"
+   ],
+   "from": null,
+   "id": "on-request-access-grant-permissions-reference",
+   "name": "Reference \u2014 Grant UC SELECT to requester (on_request_access)",
+   "path": [
+    {
+     "approvers": null,
+     "id": "grant",
+     "name": "Grant SELECT to requester",
+     "recipients": null,
+     "type": "grant_permissions"
+    }
+   ],
+   "to": null,
+   "trigger": "on_request_access"
+  }
+ ]
+}

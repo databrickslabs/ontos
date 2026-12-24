@@ -1,9 +1,32 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import {
-  Search, Loader2, Check, Database, Table2, Eye, Radio,
-  LayoutDashboard, BookOpen, BrainCircuit, Globe, Zap,
-  Box, Server, Shapes, FolderTree, Columns2, FileCode, Brain,
-  Activity, Shield, FolderOpen, Lightbulb, Users, Briefcase, Package, FileText, Info,
+  Search,
+  Check,
+  Database,
+  Table2,
+  Eye,
+  Radio,
+  LayoutDashboard,
+  BookOpen,
+  BrainCircuit,
+  Globe,
+  Zap,
+  Box,
+  Server,
+  Shapes,
+  FolderTree,
+  Columns2,
+  FileCode,
+  Brain,
+  Activity,
+  Shield,
+  FolderOpen,
+  Lightbulb,
+  Users,
+  Briefcase,
+  Package,
+  FileText,
+  Info,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -28,6 +51,9 @@ import { getTargetTypeName } from '@/lib/relationship-type';
 import { assetTypeLocalName, GENERIC_ASSET_TARGET, relationshipTargetSource } from '@/lib/relationship-target-source';
 import { AssetTypeRead } from '@/types/asset';
 import type { RelationshipDefinition } from '@/types/ontology-schema';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { ListItemSkeleton, LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface AddRelationshipDialogProps {
   isOpen: boolean;
@@ -136,6 +162,13 @@ function TargetResultRow({ entity, isSelected, onSelect }: {
   );
 }
 
+// Stands in for the results while they load (see ContentSkeleton)
+const TARGET_RESULTS_SAMPLE: TargetEntity[] = [
+  { id: 'sample-1', name: 'Sample table', type: 'Table', location: 'sample.schema' },
+  { id: 'sample-2', name: 'Sample view', type: 'View', location: 'sample.schema' },
+  { id: 'sample-3', name: 'Sample dashboard', type: 'Dashboard' },
+];
+
 function TargetResultsList({ results, loading, selectedId, onSelect, emptyMessage }: {
   results: TargetEntity[];
   loading: boolean;
@@ -143,27 +176,23 @@ function TargetResultsList({ results, loading, selectedId, onSelect, emptyMessag
   onSelect: (entity: TargetEntity) => void;
   emptyMessage?: string;
 }) {
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-8">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-  if (results.length === 0 && emptyMessage) {
-    return <p className="text-sm text-muted-foreground text-center py-6">{emptyMessage}</p>;
-  }
   return (
-    <div className="space-y-0.5">
-      {results.map(entity => (
-        <TargetResultRow
-          key={entity.id}
-          entity={entity}
-          isSelected={selectedId === entity.id}
-          onSelect={() => onSelect(entity)}
-        />
-      ))}
-    </div>
+    <ContentSkeleton
+      loading={loading}
+      empty={results.length === 0 && !!emptyMessage}
+      emptyMessage={<p className="text-sm text-muted-foreground text-center py-6">{emptyMessage}</p>}
+    >
+      <div className="space-y-0.5">
+        {(loading ? TARGET_RESULTS_SAMPLE : results).map(entity => (
+          <TargetResultRow
+            key={entity.id}
+            entity={entity}
+            isSelected={selectedId === entity.id}
+            onSelect={() => onSelect(entity)}
+          />
+        ))}
+      </div>
+    </ContentSkeleton>
   );
 }
 
@@ -568,21 +597,27 @@ export function AddRelationshipDialog({
           {/* Relationship type selector */}
           <div className="px-6 pb-3">
             <Label>{t('common:addRelationship.relationshipType')}</Label>
-            <Select value={selectedRelType} onValueChange={handleRelTypeChange}>
-              <SelectTrigger className="mt-1">
-                <SelectValue placeholder={relTypesLoading ? t('common:states.loading') : t('common:addRelationship.selectRelationshipType')} />
-              </SelectTrigger>
-              <SelectContent>
-                {validRelationships.map((r) => (
-                  <SelectItem key={relKey(r)} value={relKey(r)}>
-                    {formatLabel(r.label)} → {r.target_type_label || r.target_type_iri?.split('#')[1] || '?'}
-                  </SelectItem>
-                ))}
-                {validRelationships.length === 0 && !relTypesLoading && (
-                  <SelectItem value="_none" disabled>{t('common:addRelationship.noValidRelationships')}</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
+            {relTypesLoading ? (
+              <LoadingSkeleton className="mt-1">
+                <SkeletonLine height="h-10" width="w-full" />
+              </LoadingSkeleton>
+            ) : (
+              <Select value={selectedRelType} onValueChange={handleRelTypeChange}>
+                <SelectTrigger className="mt-1">
+                  <SelectValue placeholder={t('common:addRelationship.selectRelationshipType')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {validRelationships.map((r) => (
+                    <SelectItem key={relKey(r)} value={relKey(r)}>
+                      {formatLabel(r.label)} → {r.target_type_label || r.target_type_iri?.split('#')[1] || '?'}
+                    </SelectItem>
+                  ))}
+                  {validRelationships.length === 0 && (
+                    <SelectItem value="_none" disabled>{t('common:addRelationship.noValidRelationships')}</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            )}
           </div>
 
           {/* Target selection area -- only shown when a relationship type is selected */}
@@ -646,7 +681,7 @@ export function AddRelationshipDialog({
                         className="pl-9"
                       />
                       {searchLoading && (
-                        <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+                        <ActionSpinner className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                       )}
                     </div>
                     <ScrollArea className="flex-1 min-h-0">
@@ -701,9 +736,7 @@ export function AddRelationshipDialog({
                     <ScrollArea className="w-44 flex-shrink-0 border rounded-md">
                       <div className="p-1">
                         {typesLoading ? (
-                          <div className="flex items-center justify-center py-8">
-                            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                          </div>
+                          <ListItemSkeleton count={6} height="h-7" className="space-y-1.5" />
                         ) : groupedTypes.length === 0 ? (
                           <p className="text-xs text-muted-foreground text-center py-4">{t('common:addRelationship.noMatchingTypes')}</p>
                         ) : (
@@ -817,7 +850,7 @@ export function AddRelationshipDialog({
             <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>{t('common:actions.cancel')}</Button>
               <Button onClick={handleCreate} disabled={!selectedTarget || !selectedRelType || createLoading}>
-                {createLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {createLoading && <ActionSpinner className="mr-2" />}
                 {t('common:addRelationship.createRelationship')}
               </Button>
             </DialogFooter>

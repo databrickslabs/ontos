@@ -4,6 +4,7 @@ from typing import List, Dict, Type
 class FeatureAccessLevel(str, Enum):
     NONE = "None"           # No access
     READ_ONLY = "Read-only" # Can view data, cannot modify
+    USE = "Use"             # Authority Resolution only: resolves and records decisions for others; no authoring
     READ_WRITE = "Read/Write" # Can view and modify data within the feature
     FILTERED = "Filtered"   # Read/Write access, but only to a subset of data (e.g., based on domain) - Requires specific implementation per feature
     FULL = "Full"           # Full access within the feature scope (potentially includes config)
@@ -15,9 +16,13 @@ class FeatureAccessLevel(str, Enum):
 RETIRED_FEATURE_IDS = frozenset({'entitlements', 'entitlements-sync'})
 
 # Define the order of access levels from lowest to highest
-ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, int] = {
+# Use sits between Read-only and Filtered at 1.5, so every other level keeps its value:
+# role matching sums these ranks to break ties (settings_manager), and renumbering would
+# change which role wins for users without Authority Resolution.
+ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, float] = {
     FeatureAccessLevel.NONE: 0,
     FeatureAccessLevel.READ_ONLY: 1,
+    FeatureAccessLevel.USE: 1.5,    # Above read-only, below read/write (Authority Resolution)
     FeatureAccessLevel.FILTERED: 2, # Filtered is higher than read-only
     FeatureAccessLevel.READ_WRITE: 3,
     FeatureAccessLevel.FULL: 4,
@@ -40,6 +45,15 @@ READ_ONLY_FULL_LEVELS = [
 ]
 ADMIN_ONLY_LEVELS = [
     FeatureAccessLevel.NONE,
+    FeatureAccessLevel.ADMIN,
+]
+# Authority Resolution: Use (resolve and record decisions for others) sits between
+# Read-only and Read/Write. No other feature offers it.
+AUTHORITY_RESOLUTION_LEVELS = [
+    FeatureAccessLevel.NONE,
+    FeatureAccessLevel.READ_ONLY,
+    FeatureAccessLevel.USE,
+    FeatureAccessLevel.READ_WRITE,
     FeatureAccessLevel.ADMIN,
 ]
 # Levels for "implicit" cross-cutting features that every authenticated user
@@ -144,6 +158,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     'access-policies': {
         'name': 'Access Policies',
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ODRL policies, audiences, asset collections
+        'group': GROUP_GOVERN,
+    },
+    'authority-resolution': {
+        'name': 'Authority Resolution',
+        'allowed_levels': AUTHORITY_RESOLUTION_LEVELS,  # Stewards author ARs, Use resolves and records for others, admins manage
         'group': GROUP_GOVERN,
     },
     'process-workflows': {
@@ -477,6 +496,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'data-asset-reviews': 'data-asset-reviews',
     'security-features': 'security-features',
     'access-policies': 'access-policies',
+    'authority-resolution': 'authority-resolution',
     'estate-manager': 'estate-manager',
     'catalog-commander': 'catalog-commander',
 }

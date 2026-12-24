@@ -163,6 +163,17 @@ Service modes. The same job can also publish the maturity level of table
 and view assets (`{ASSET.MATURITY}`, `{ASSET.MATURITY_ORDER}`) as a table
 tag; see the User Guide, *Maturity Levels for Tables and Views*.
 
+It can also mark each table with the presence tag of every native Unity Catalog
+domain it belongs to (a `data_domain` entry with the `uc_domain_presence`
+mapping, off by default). A UC domain accepts only a tag with no value, so the
+job writes `SET TAGS ('<domain name>')` (the key alone, stored as an empty
+value) and treats an existing empty value as equal to it. The key is the Ontos
+domain name, unchanged, and only domains linked to UC (`uc_domain_id` set) are
+used, primary and additional. A name that can't be a tag key is skipped and
+named in the run output. The live behavior of the key-only syntax was checked
+in July (#600), not in CI. See the User Guide, *Marking Tables With Their Unity
+Catalog Domains*.
+
 In conversation: yes, semantic links *do* reach UC tags. The mechanism is
 a job (not the Delivery Service direct mode). The Delivery Service path
 for tag assignment is being filled in; the workflow path is what's

@@ -318,7 +318,12 @@ class MCPHandler:
     async def _handle_tools_list(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Handle tools/list request, filtering by token scopes."""
         all_tools = self._tool_registry.get_mcp_definitions()
-        
+        # Tools this caller could only be refused are left out (``BaseTool.listed_for``), e.g.
+        # resolve_authority for a keyless API key. A forwarded user was verified by ``handle``;
+        # every tool still checks again on its call.
+        caller = await self._resolve_caller("tools/list")
+        caller.token_scopes = tuple(self._token_info.scopes or ())
+
         # Filter tools by scope
         filtered_tools = []
         for tool_def in all_tools:
@@ -326,8 +331,11 @@ class MCPHandler:
             if tool:
                 required_scope = getattr(tool, "required_scope", "*")
                 alternatives = getattr(tool, "alternative_scopes", ())
-                if self._has_scope(required_scope, alternatives):
-                    filtered_tools.append(tool_def)
+                if not self._has_scope(required_scope, alternatives):
+                    continue
+                if not tool.listed_for(caller):
+                    continue
+                filtered_tools.append(tool_def)
         
         return {"tools": filtered_tools}
     
@@ -369,6 +377,8 @@ class MCPHandler:
         # self._identity_mode); the identity itself is verified just below.
         ctx = self._create_tool_context()
         ctx.caller = await self._resolve_caller(tool_name)
+        # The token's scopes ride on the caller: a read-scoped token never writes, whoever it acts for.
+        ctx.caller.token_scopes = tuple(self._token_info.scopes or ())
 
         # Execute the tool with audit logging
         success = False
@@ -543,8 +553,16 @@ class MCPHandler:
             data_contracts_manager=getattr(app.state, "data_contracts_manager", None),
             semantic_models_manager=getattr(app.state, "semantic_models_manager", None),
             costs_manager=None,  # Add if needed
-            search_manager=getattr(app.state, "search_manager", None)
+            search_manager=getattr(app.state, "search_manager", None),
+            obo_workspace_client_factory=self._obo_factory(),
         )
+
+    def _obo_factory(self):
+        if not self._request.headers.get("x-forwarded-access-token"):
+            return None
+        from src.common.workspace_client import get_obo_workspace_client
+        request = self._request
+        return lambda: get_obo_workspace_client(request)
 
 
 def _tool_error_result(text: str, structured: Dict[str, Any]) -> Dict[str, Any]:

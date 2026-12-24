@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Loader2 } from 'lucide-react';
+import { LoadingSkeleton, SkeletonLine, skeletonWidth } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -346,9 +347,16 @@ export default function ComplianceModal({
         </DialogHeader>
 
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
+          // Shaped like a group of labelled fields
+          <LoadingSkeleton contentClassName="space-y-4 py-2">
+            <SkeletonLine height="h-5" width="w-40" />
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-1.5">
+                <SkeletonLine height="h-4" width="" style={{ width: `${skeletonWidth(i, 96, 96)}px` }} />
+                <SkeletonLine height="h-9" width="w-full" />
+              </div>
+            ))}
+          </LoadingSkeleton>
         ) : !data?.template ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
             {t('compliance.modal.noTemplate')}
@@ -388,7 +396,7 @@ export default function ComplianceModal({
           </Button>
           {canWrite && data?.template && (
             <Button onClick={handleSave} disabled={saving || loading}>
-              {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+              {saving ? <ActionSpinner className="mr-1" /> : null}
               {t('compliance.modal.save')}
             </Button>
           )}

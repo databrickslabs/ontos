@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Plus, Trash2, Power, PowerOff, Loader2, X, Pencil } from 'lucide-react';
+import { Plus, Trash2, Power, PowerOff, X, Pencil } from 'lucide-react';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -594,7 +595,7 @@ export default function ComplianceTemplatesSettings() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('complianceTemplates.dialog.cancel')}</Button>
             <Button onClick={handleSave} disabled={saving || !formData.name.trim()}>
-              {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+              {saving ? <ActionSpinner className="mr-1" /> : null}
               {editingTemplate ? t('complianceTemplates.dialog.saveChanges') : t('complianceTemplates.dialog.create')}
             </Button>
           </DialogFooter>

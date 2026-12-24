@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, AlertCircle, SparklesIcon } from 'lucide-react';
+import { AlertCircle, SparklesIcon } from 'lucide-react';
 import { useApi } from '@/hooks/use-api';
 import { serverErrorText, USER_TOKEN_REQUIRED_CODE } from '@/lib/server-error-text';
 import { useToast } from "@/hooks/use-toast";
@@ -19,13 +19,15 @@ import {
     MetricViewDefinition,
     TablePreview,
     ReviewedAssetUpdate,
-    AssetAnalysisResponse
+    AssetAnalysisResponse,
+    DataAssetReviewRequest,
 } from '@/types/data-asset-review';
 import { LLMConfig } from '@/types/llm';
 import { DataTable } from "@/components/ui/data-table"; // For table preview
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import { RelativeDate } from '@/components/common/relative-date';
+import { RelativeDate } from '@/components/common/relative-date';import { DialogSkeleton } from '@/components/common/list-view-skeleton';
+
 import { PrismAsyncLight as SyntaxHighlighterBase } from 'react-syntax-highlighter';
 import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql';
 import python from 'react-syntax-highlighter/dist/esm/languages/prism/python';
@@ -36,8 +38,10 @@ import ReactMarkdown from 'react-markdown';
 import LLMConsentDialog, { hasLLMConsent } from '@/components/common/llm-consent-dialog';
 import MdmMatchReview from '@/components/mdm/mdm-match-review';
 import TermMappingSuggestionReview from '@/components/term-mapping/suggestion-review';
+import AuthorityRelationReview from '@/components/authority-resolution/authority-relation-review';
 import MetadataSuggestionReview from '@/components/metadata-generation/suggestion-review';
 import MetricViewDefinitionPanel from '@/components/data-asset-reviews/metric-view-definition';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 // Register languages (using base import which has the static method)
 SyntaxHighlighterBase.registerLanguage('sql', sql);
@@ -53,6 +57,10 @@ const SyntaxHighlighter = SyntaxHighlighterBase as React.ComponentType<any>;
 interface AssetReviewEditorProps {
     requestId: string;
     asset: ReviewedAsset;
+    /** The task's assigned reviewer (from the review request), used by
+     *  reviewer-identity-specific editors (e.g. Authority Relation) so the
+     *  assigned reviewer's context loads regardless of who is viewing. */
+    reviewerEmail?: string | null;
     api: ReturnType<typeof useApi>;
     onReviewSave: (updatedAsset: ReviewedAsset) => void; // Callback after saving
     onNext?: () => void; // Callback to navigate to next asset
@@ -89,10 +97,11 @@ const checkApiResponse = <T,>(
     return response.data as T;
 };
 
-export default function AssetReviewEditor({ 
-    requestId, 
-    asset, 
-    api, 
+export default function AssetReviewEditor({
+    requestId,
+    asset,
+    reviewerEmail,
+    api,
     onReviewSave,
     onNext,
     hasNext = false,
@@ -269,7 +278,7 @@ export default function AssetReviewEditor({
     // --- Render Content --- //
     const renderAssetContent = () => {
         if (isLoadingContent) {
-            return <div className="flex justify-center items-center h-40"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+            return <div aria-busy="true"><span className="sr-only" role="status">{t('common:states.loading')}</span><DialogSkeleton rows={4} className="py-4" /></div>;
         }
         if (contentError && !definition && !preview && !metricView) { 
              return <Alert variant="destructive"><AlertCircle className="h-4 w-4" /><AlertDescription>{contentError}</AlertDescription></Alert>;
@@ -393,6 +402,32 @@ export default function AssetReviewEditor({
         );
     }
 
+    // Handle Authority Relation reviews with the role-specific review editor.
+    // The reviewer is the current user completing their assigned review task;
+    // asset_fqn is authority-relation://{relation_id}.
+    if (asset.asset_type === AssetType.AUTHORITY_RELATION) {
+        const relationId = asset.asset_fqn.replace(/^authority-relation:\/\//, '').split('#')[0];
+        return (
+            <div className="px-1 pb-1">
+                <AuthorityRelationReview
+                    relationId={relationId}
+                    reviewer={reviewerEmail}
+                    onCompleted={async () => {
+                        // The submit closed this Asset Review on the server; the list shows
+                        // what the server stored, not a local guess.
+                        const response = await get<DataAssetReviewRequest>(`/api/data-asset-reviews/${requestId}`);
+                        const stored = response.data?.assets?.find((a) => a.id === asset.id);
+                        onReviewSave(stored ?? {
+                            ...asset,
+                            status: ReviewedAssetStatus.APPROVED,
+                            updated_at: new Date().toISOString(),
+                        });
+                    }}
+                />
+            </div>
+        );
+    }
+
     // Metadata Generation description suggestions: the component posts to the
     // metadata-generation decisions endpoint, which syncs the ReviewedAsset;
     // only the local copy is updated here.
@@ -475,7 +510,7 @@ export default function AssetReviewEditor({
                  {/* Save button is added here, within the form section */}
                  <div className="flex justify-end pt-2">
                      <Button onClick={handleSaveReview} disabled={isSaving}>
-                        {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} {t('data-asset-reviews:editor.saveReview')}
+                        {isSaving && <ActionSpinner className="mr-2" />} {t('data-asset-reviews:editor.saveReview')}
                      </Button>
                  </div>
             </div>
@@ -497,7 +532,7 @@ export default function AssetReviewEditor({
                         disabled={isAnalyzing || isLoadingContent || !definition}
                         title={!definition && !isLoadingContent ? t('data-asset-reviews:editor.aiContentRequired') : ""}
                     >
-                        {isAnalyzing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                        {isAnalyzing && <ActionSpinner className="mr-2" />}
                         {analysisResult ? t('data-asset-reviews:editor.rerunAiAnalysis') : t('data-asset-reviews:editor.runAiAnalysis')}
                     </Button>
                     {analysisError && (

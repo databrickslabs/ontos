@@ -1,7 +1,19 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
-  Plus, Pencil, Trash2, Loader2, ChevronDown, ChevronRight,
-  LockKeyhole, FileText, BookOpen, Activity, ShieldCheck, ExternalLink, Info, Download,
+  Plus,
+  Pencil,
+  Trash2,
+  ChevronDown,
+  ChevronRight,
+  LockKeyhole,
+  FileText,
+  BookOpen,
+  Activity,
+  ShieldCheck,
+  ExternalLink,
+  Info,
+  Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,8 +34,23 @@ import {
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
-import { useTranslation } from 'react-i18next';
 import type { MaturityLevel, MaturityGate } from '@/types/maturity';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+
+// Stands in for the levels while they load (see ContentSkeleton)
+const SAMPLE_LEVELS: MaturityLevel[] = [
+  {
+    id: 'sample-1', level_order: 1, name: 'Bronze', description: 'Basic quality checks passed',
+    icon: 'shield', color: 'blue', entity_type: 'all',
+    gates: [{
+      id: 'sample-gate-1', maturity_level_id: 'sample-1', compliance_policy_id: 'sample-policy-1',
+      compliance_policy_name: 'Owner assigned', compliance_policy_rule: null,
+      required: true, display_order: 1, created_at: null,
+    }],
+    created_at: null, updated_at: null,
+  },
+];
 
 interface CompliancePolicy {
   id: string;
@@ -45,12 +72,31 @@ const ICON_OPTIONS = Object.keys(ICON_MAP);
 
 const COLOR_OPTIONS = ['blue', 'cyan', 'green', 'amber', 'purple', 'red', 'emerald', 'slate'];
 
-const ENTITY_TYPE_OPTIONS: Array<{ value: string }> = [
+// entity_type 'all' is the *default* ladder: it applies to any entity kind that
+// doesn't define its own (data products & contracts today). Kinds with their own
+// ladder (Authority Relations, Assets) ignore it, so it is labelled "Default", not "All".
+const ENTITY_TYPE_OPTIONS = [
   { value: 'all' },
   { value: 'Asset' },
   { value: 'DataProduct' },
   { value: 'DataContract' },
+  { value: 'AuthorityRelation' },
 ];
+
+// Stable display order for the type groups on the list.
+const ENTITY_TYPE_ORDER = ['all', 'Asset', 'DataProduct', 'DataContract', 'AuthorityRelation'];
+
+/** Friendly label for an entity_type value (falls back to the raw value). */
+function getEntityTypeLabel(t: any, value: string | null | undefined): string {
+  const v = value || 'all';
+  // 'all' gets its own "Default" key; entityTypes.all ("All Entity Types") reads
+  // as if it also covered kinds with their own ladder.
+  if (v === 'all') return t('maturityLevels.entityTypes.default');
+  const optionValue = ENTITY_TYPE_OPTIONS.find(o => o.value === v)?.value ?? v;
+  return t(`maturityLevels.entityTypes.${optionValue}`, { defaultValue: optionValue });
+}
+
+const KIND_FILTER_STORAGE_KEY = 'ontos.maturityLevels.kindFilter';
 
 const COLOR_CLASSES: Record<string, string> = {
   blue: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
@@ -64,9 +110,9 @@ const COLOR_CLASSES: Record<string, string> = {
 };
 
 export default function MaturityLevelsSettings() {
+  const { t } = useTranslation(['settings', 'common']);
   const { toast } = useToast();
   const { get, post, put, delete: apiDelete } = useApi();
-  const { t } = useTranslation(['settings', 'common']);
 
   const [levels, setLevels] = useState<MaturityLevel[]>([]);
   const [policies, setPolicies] = useState<CompliancePolicy[]>([]);
@@ -83,9 +129,18 @@ export default function MaturityLevelsSettings() {
     name: '', description: '', icon: 'shield-check', color: 'blue', entity_type: 'all',
   });
   const [saving, setSaving] = useState(false);
+  // Kind filter, remembered across reloads. 'all_kinds' shows every group.
+  const [kindFilter, setKindFilter] = useState<string>(() => {
+    try { return localStorage.getItem(KIND_FILTER_STORAGE_KEY) || 'all_kinds'; }
+    catch { return 'all_kinds'; }
+  });
   const [loadingAssetDefaults, setLoadingAssetDefaults] = useState(false);
   const hasFetched = useRef(false);
   const hasAssetLevels = levels.some(l => l.entity_type === 'Asset');
+
+  useEffect(() => {
+    try { localStorage.setItem(KIND_FILTER_STORAGE_KEY, kindFilter); } catch { /* ignore */ }
+  }, [kindFilter]);
 
   const fetchLevels = useCallback(async () => {
     try {
@@ -212,29 +267,22 @@ export default function MaturityLevelsSettings() {
     setDeleteDialogOpen(false);
   };
 
-  const handleMoveUp = async (index: number) => {
-    if (index <= 0) return;
-    const newLevels = [...levels];
-    const prevOrder = newLevels[index - 1].level_order;
-    const currOrder = newLevels[index].level_order;
-    newLevels[index - 1].level_order = currOrder;
-    newLevels[index].level_order = prevOrder;
-    const { error } = await put('/api/maturity-levels/reorder', {
-      levels: newLevels.map(l => ({ id: l.id, level_order: l.level_order })),
+  // Reorder within a single entity-type group: swap level_order with the
+  // adjacent level *of the same type*. Ordering is per-type, so reordering
+  // never crosses type boundaries. `groupLevels` is the group's rows, sorted
+  // by level_order desc (same as displayed); dir -1 = up (higher order).
+  const handleMoveWithinGroup = async (
+    groupLevels: MaturityLevel[], idxInGroup: number, dir: -1 | 1,
+  ) => {
+    const current = groupLevels[idxInGroup];
+    const target = groupLevels[idxInGroup + dir];
+    if (!current || !target) return;
+    const payload = levels.map(l => {
+      if (l.id === current.id) return { id: l.id, level_order: target.level_order };
+      if (l.id === target.id) return { id: l.id, level_order: current.level_order };
+      return { id: l.id, level_order: l.level_order };
     });
-    if (!error) fetchLevels();
-  };
-
-  const handleMoveDown = async (index: number) => {
-    if (index >= levels.length - 1) return;
-    const newLevels = [...levels];
-    const nextOrder = newLevels[index + 1].level_order;
-    const currOrder = newLevels[index].level_order;
-    newLevels[index + 1].level_order = currOrder;
-    newLevels[index].level_order = nextOrder;
-    const { error } = await put('/api/maturity-levels/reorder', {
-      levels: newLevels.map(l => ({ id: l.id, level_order: l.level_order })),
-    });
+    const { error } = await put('/api/maturity-levels/reorder', { levels: payload });
     if (!error) fetchLevels();
   };
 
@@ -269,25 +317,182 @@ export default function MaturityLevelsSettings() {
   const getColorClass = (color: string | null) => COLOR_CLASSES[color || 'blue'] || COLOR_CLASSES.blue;
   const getIcon = (iconName: string | null) => ICON_MAP[iconName || 'shield-check'] || ShieldCheck;
 
-  if (loading) {
+  // Group levels by entity_type (ordering is per-type, so grouping makes the
+  // within-type ladder — and the reorder arrows — unambiguous). `levels` is
+  // already sorted by level_order desc, so each group's items inherit that order.
+  // A function of the list, so the loading skeleton groups its sample the same way.
+  const groupLevels = (list: MaturityLevel[]) => {
+    const presentTypes = Array.from(new Set(list.map(l => l.entity_type || 'all')));
+    const orderedTypes = [
+      ...ENTITY_TYPE_ORDER.filter(t => presentTypes.includes(t)),
+      ...presentTypes.filter(t => !ENTITY_TYPE_ORDER.includes(t)).sort(),
+    ];
+    return orderedTypes.map(type => ({
+      type,
+      items: list.filter(l => (l.entity_type || 'all') === type),
+    }));
+  };
+  const groups = groupLevels(levels);
+  const kindFilterOptions = [
+    { value: 'all_kinds', label: t('maturityLevels.filter.allKinds') },
+    ...groups.map(g => ({ value: g.type, label: getEntityTypeLabel(t, g.type) })),
+  ];
+
+  const renderLevelRow = (level: MaturityLevel, groupLevels: MaturityLevel[], idxInGroup: number) => {
+    const IconComponent = getIcon(level.icon);
+    const isExpanded = expandedLevel === level.id;
     return (
-      <div className="flex items-center justify-center min-h-[200px]">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div key={level.id} className="border rounded-lg">
+        <div className="flex items-center gap-3 px-4 py-3">
+          <div className="flex flex-col gap-0.5">
+            <button onClick={() => handleMoveWithinGroup(groupLevels, idxInGroup, -1)} disabled={idxInGroup === 0}
+              className="text-muted-foreground hover:text-foreground disabled:opacity-20 text-xs">▲</button>
+            <button onClick={() => handleMoveWithinGroup(groupLevels, idxInGroup, 1)} disabled={idxInGroup === groupLevels.length - 1}
+              className="text-muted-foreground hover:text-foreground disabled:opacity-20 text-xs">▼</button>
+          </div>
+          <button onClick={() => setExpandedLevel(isExpanded ? null : level.id)}
+            className="flex items-center gap-2 flex-1 text-left">
+            {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            <span className="font-mono text-sm text-muted-foreground w-6">{level.level_order}</span>
+            <Badge variant="outline" className={getColorClass(level.color)}>
+              <IconComponent className="h-3 w-3 mr-1" />
+              {level.name}
+            </Badge>
+            <span className="text-sm text-muted-foreground flex-1">{level.description || ''}</span>
+            <Badge variant="secondary" className="text-xs">
+              {getEntityTypeLabel(t, level.entity_type)}
+            </Badge>
+            <span className="text-xs text-muted-foreground">{t('maturityLevels.gateCount', { count: level.gates?.length || 0 })}</span>
+          </button>
+          <div className="flex gap-1">
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(level)}>
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive"
+              onClick={() => { setDeletingLevel(level); setDeleteDialogOpen(true); }}>
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {isExpanded && (
+          <div className="border-t px-4 py-3 bg-muted/30 space-y-2">
+            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              {t('maturityLevels.complianceGates')}
+            </div>
+            {(level.gates || []).map((gate: MaturityGate) => {
+              const policy = policies.find(p => p.id === gate.compliance_policy_id);
+              return (
+                <div key={gate.id} className="flex items-center gap-3 pl-4 py-1.5 border-b last:border-b-0 border-border/40">
+                  <span className={`h-2 w-2 rounded-full shrink-0 ${gate.required ? 'bg-red-500' : 'bg-amber-500'}`} />
+                  <HoverCard openDelay={200}>
+                    <HoverCardTrigger asChild>
+                      <button className="text-sm font-medium flex-1 text-left hover:underline underline-offset-2 decoration-dashed inline-flex items-center gap-1.5">
+                        {gate.compliance_policy_name || gate.compliance_policy_id}
+                        <Info className="h-3 w-3 text-muted-foreground" />
+                      </button>
+                    </HoverCardTrigger>
+                    <HoverCardContent className="w-80" side="right" align="start">
+                      <div className="space-y-2">
+                        <p className="text-sm font-semibold">{gate.compliance_policy_name}</p>
+                        {(policy?.description || gate.compliance_policy_rule) && (
+                          <p className="text-xs text-muted-foreground">
+                            {policy?.description || t('maturityLevels.noDescription')}
+                          </p>
+                        )}
+                        {gate.compliance_policy_rule && (
+                          <code className="block text-xs bg-muted px-2 py-1.5 rounded font-mono whitespace-pre-wrap">
+                            {gate.compliance_policy_rule}
+                          </code>
+                        )}
+                        <div className="flex items-center gap-2 pt-1">
+                          {policy?.severity && (
+                            <Badge variant="outline" className="text-xs capitalize">{policy.severity}</Badge>
+                          )}
+                          <Badge variant="outline" className="text-xs">
+                            {gate.required ? t('maturityLevels.required') : t('maturityLevels.advisory')}
+                          </Badge>
+                        </div>
+                        <a href={`/compliance?policy=${gate.compliance_policy_id}`}
+                          className="inline-flex items-center gap-1 text-xs text-primary hover:underline pt-1">
+                          <ExternalLink className="h-3 w-3" />
+                          {t('maturityLevels.viewInCompliance')}
+                        </a>
+                      </div>
+                    </HoverCardContent>
+                  </HoverCard>
+                  <Badge variant="outline" className="text-xs shrink-0">
+                    {gate.required ? t('maturityLevels.required') : t('maturityLevels.advisory')}
+                  </Badge>
+                  <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive shrink-0"
+                    onClick={() => handleRemoveGate(level.id, gate.id)}>
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </div>
+              );
+            })}
+
+            {addingGateToLevel === level.id ? (
+              <div className="flex items-center gap-2 pl-4 pt-2">
+                <Select value={selectedPolicyId} onValueChange={setSelectedPolicyId}>
+                  <SelectTrigger className="flex-1 h-8 text-sm">
+                    <SelectValue placeholder={t('maturityLevels.selectPolicyPlaceholder')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {policies.length === 0 ? (
+                      <SelectItem value="" disabled>
+                        {t('maturityLevels.noPoliciesAvailable')}
+                      </SelectItem>
+                    ) : (
+                      policies.map(p => (
+                        <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+                <div className="flex items-center gap-1.5">
+                  <Switch checked={gateRequired} onCheckedChange={setGateRequired} id="gate-req" />
+                  <Label htmlFor="gate-req" className="text-xs">{t('maturityLevels.required')}</Label>
+                </div>
+                <Button size="sm" variant="outline" className="h-8"
+                  onClick={() => handleAddGate(level.id)} disabled={!selectedPolicyId}>{t('common:actions.add')}</Button>
+                <Button size="sm" variant="ghost" className="h-8"
+                  onClick={() => { setAddingGateToLevel(null); setSelectedPolicyId(''); }}>{t('common:actions.cancel')}</Button>
+              </div>
+            ) : (
+              <Button variant="ghost" size="sm" className="ml-4 text-xs"
+                onClick={() => { setAddingGateToLevel(level.id); setSelectedPolicyId(''); setGateRequired(true); }}>
+                <Plus className="h-3 w-3 mr-1" /> {t('maturityLevels.addGate')}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     );
-  }
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">{t('maturityLevels.title')}</h2>
           <p className="text-sm text-muted-foreground">
-            {t('maturityLevels.description')}
+            {t('maturityLevels.descriptionPerKind')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {!hasAssetLevels && (
+        <div className="flex items-center gap-2 shrink-0">
+          <Select value={kindFilter} onValueChange={setKindFilter}>
+            <SelectTrigger className="h-9 w-[180px] text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {kindFilterOptions.map(o => (
+                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {/* Hidden until the levels loaded: before, no level looks like an Asset level */}
+          {!loading && !hasAssetLevels && (
             <Button
               variant="outline"
               size="sm"
@@ -296,152 +501,58 @@ export default function MaturityLevelsSettings() {
               title={t('maturityLevels.assetDefaults.hint')}
             >
               {loadingAssetDefaults
-                ? <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                ? <ActionSpinner className="mr-1" />
                 : <Download className="h-4 w-4 mr-1" />}
               {t('maturityLevels.assetDefaults.load')}
             </Button>
           )}
-          <Button onClick={handleOpenCreate} size="sm">
+          <Button onClick={handleOpenCreate} size="sm" disabled={loading}>
             <Plus className="h-4 w-4 mr-1" /> {t('maturityLevels.addLevel')}
           </Button>
         </div>
       </div>
 
-      <div className="space-y-2">
-        {levels.map((level, index) => {
-          const IconComponent = getIcon(level.icon);
-          const isExpanded = expandedLevel === level.id;
-          return (
-            <div key={level.id} className="border rounded-lg">
-              <div className="flex items-center gap-3 px-4 py-3">
-                <div className="flex flex-col gap-0.5">
-                  <button onClick={() => handleMoveUp(index)} disabled={index === 0}
-                    className="text-muted-foreground hover:text-foreground disabled:opacity-20 text-xs">▲</button>
-                  <button onClick={() => handleMoveDown(index)} disabled={index === levels.length - 1}
-                    className="text-muted-foreground hover:text-foreground disabled:opacity-20 text-xs">▼</button>
-                </div>
-                <button onClick={() => setExpandedLevel(isExpanded ? null : level.id)}
-                  className="flex items-center gap-2 flex-1 text-left">
-                  {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                  <span className="font-mono text-sm text-muted-foreground w-6">{level.level_order}</span>
-                  <Badge variant="outline" className={getColorClass(level.color)}>
-                    <IconComponent className="h-3 w-3 mr-1" />
-                    {level.name}
-                  </Badge>
-                  <span className="text-sm text-muted-foreground flex-1">{level.description || ''}</span>
-                  <Badge variant="secondary" className="text-xs">
-                    {level.entity_type === 'all'
-                      ? t('maturityLevels.allTypes')
-                      : t(`maturityLevels.entityTypes.${level.entity_type}`)}
-                  </Badge>
-                  <span className="text-xs text-muted-foreground">{t('maturityLevels.gateCount', { count: level.gates?.length || 0 })}</span>
-                </button>
-                <div className="flex gap-1">
-                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => handleOpenEdit(level)}>
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive"
-                    onClick={() => { setDeletingLevel(level); setDeleteDialogOpen(true); }}>
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
+      {/* Only the first load: a refetch (after a save, reorder or gate change) keeps the list */}
+      <ContentSkeleton data={levels} sample={SAMPLE_LEVELS} loading={loading && levels.length === 0}>
+        {(shownLevels) => {
+          const shownGroups = groupLevels(shownLevels);
+          // The sample is shown whatever the kind filter is
+          const visibleGroups = kindFilter === 'all_kinds' || shownLevels === SAMPLE_LEVELS
+            ? shownGroups
+            : shownGroups.filter(g => g.type === kindFilter);
+          if (shownLevels.length === 0) {
+            return (
+              <div className="text-center text-muted-foreground py-8 border rounded-lg">
+                {t('maturityLevels.emptyState')}
               </div>
-
-              {isExpanded && (
-                <div className="border-t px-4 py-3 bg-muted/30 space-y-2">
-                  <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                    {t('maturityLevels.complianceGates')}
+            );
+          }
+          if (visibleGroups.length === 0) {
+            return (
+              <div className="text-center text-muted-foreground py-8 border rounded-lg">
+                {t('maturityLevels.noLevelsForKind')}
+              </div>
+            );
+          }
+          return (
+            <div className="space-y-6">
+              {visibleGroups.map(group => (
+                <div key={group.type} className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+                      {getEntityTypeLabel(t, group.type)}
+                    </h3>
+                    <span className="text-xs text-muted-foreground">
+                      {t('maturityLevels.levelCount', { count: group.items.length })}
+                    </span>
                   </div>
-                  {(level.gates || []).map((gate: MaturityGate) => {
-                    const policy = policies.find(p => p.id === gate.compliance_policy_id);
-                    return (
-                      <div key={gate.id} className="flex items-center gap-3 pl-4 py-1.5 border-b last:border-b-0 border-border/40">
-                        <span className={`h-2 w-2 rounded-full shrink-0 ${gate.required ? 'bg-red-500' : 'bg-amber-500'}`} />
-                        <HoverCard openDelay={200}>
-                          <HoverCardTrigger asChild>
-                            <button className="text-sm font-medium flex-1 text-left hover:underline underline-offset-2 decoration-dashed inline-flex items-center gap-1.5">
-                              {gate.compliance_policy_name || gate.compliance_policy_id}
-                              <Info className="h-3 w-3 text-muted-foreground" />
-                            </button>
-                          </HoverCardTrigger>
-                          <HoverCardContent className="w-80" side="right" align="start">
-                            <div className="space-y-2">
-                              <p className="text-sm font-semibold">{gate.compliance_policy_name}</p>
-                              {(policy?.description || gate.compliance_policy_rule) && (
-                                <p className="text-xs text-muted-foreground">
-                                  {policy?.description || t('maturityLevels.noDescription')}
-                                </p>
-                              )}
-                              {gate.compliance_policy_rule && (
-                                <code className="block text-xs bg-muted px-2 py-1.5 rounded font-mono whitespace-pre-wrap">
-                                  {gate.compliance_policy_rule}
-                                </code>
-                              )}
-                              <div className="flex items-center gap-2 pt-1">
-                                {policy?.severity && (
-                                  <Badge variant="outline" className="text-xs capitalize">{policy.severity}</Badge>
-                                )}
-                                <Badge variant="outline" className="text-xs">
-                                  {gate.required ? t('maturityLevels.required') : t('maturityLevels.advisory')}
-                                </Badge>
-                              </div>
-                              <a href={`/compliance?policy=${gate.compliance_policy_id}`}
-                                className="inline-flex items-center gap-1 text-xs text-primary hover:underline pt-1">
-                                <ExternalLink className="h-3 w-3" />
-                                {t('maturityLevels.viewInCompliance')}
-                              </a>
-                            </div>
-                          </HoverCardContent>
-                        </HoverCard>
-                        <Badge variant="outline" className="text-xs shrink-0">
-                          {gate.required ? t('maturityLevels.required') : t('maturityLevels.advisory')}
-                        </Badge>
-                        <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive shrink-0"
-                          onClick={() => handleRemoveGate(level.id, gate.id)}>
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    );
-                  })}
-
-                  {addingGateToLevel === level.id ? (
-                    <div className="flex items-center gap-2 pl-4 pt-2">
-                      <Select value={selectedPolicyId} onValueChange={setSelectedPolicyId}>
-                        <SelectTrigger className="flex-1 h-8 text-sm">
-                          <SelectValue placeholder={t('maturityLevels.selectPolicyPlaceholder')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {policies.map(p => (
-                            <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <div className="flex items-center gap-1.5">
-                        <Switch checked={gateRequired} onCheckedChange={setGateRequired} id="gate-req" />
-                        <Label htmlFor="gate-req" className="text-xs">{t('maturityLevels.required')}</Label>
-                      </div>
-                      <Button size="sm" variant="outline" className="h-8"
-                        onClick={() => handleAddGate(level.id)} disabled={!selectedPolicyId}>{t('common:actions.add')}</Button>
-                      <Button size="sm" variant="ghost" className="h-8"
-                        onClick={() => { setAddingGateToLevel(null); setSelectedPolicyId(''); }}>{t('common:actions.cancel')}</Button>
-                    </div>
-                  ) : (
-                    <Button variant="ghost" size="sm" className="ml-4 text-xs"
-                      onClick={() => { setAddingGateToLevel(level.id); setSelectedPolicyId(''); setGateRequired(true); }}>
-                      <Plus className="h-3 w-3 mr-1" /> {t('maturityLevels.addGate')}
-                    </Button>
-                  )}
+                  {group.items.map((level, idxInGroup) => renderLevelRow(level, group.items, idxInGroup))}
                 </div>
-              )}
+              ))}
             </div>
           );
-        })}
-        {levels.length === 0 && (
-          <div className="text-center text-muted-foreground py-8 border rounded-lg">
-            {t('maturityLevels.emptyState')}
-          </div>
-        )}
-      </div>
+        }}
+      </ContentSkeleton>
 
       {/* Create/Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -472,10 +583,13 @@ export default function MaturityLevelsSettings() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {ENTITY_TYPE_OPTIONS.map(o => (
-                    <SelectItem key={o.value} value={o.value}>{t(`maturityLevels.entityTypes.${o.value}`)}</SelectItem>
+                    <SelectItem key={o.value} value={o.value}>{getEntityTypeLabel(t, o.value)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <p className="text-xs text-muted-foreground">
+                {t('maturityLevels.form.entityTypeHelp')}
+              </p>
             </div>
             <div className="space-y-2">
               <Label>{t('maturityLevels.form.iconLabel')}</Label>
@@ -517,7 +631,7 @@ export default function MaturityLevelsSettings() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('common:actions.cancel')}</Button>
             <Button onClick={handleSave} disabled={saving || !formData.name.trim()}>
-              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              {saving ? <ActionSpinner className="mr-1" /> : null}
               {editingLevel ? t('common:actions.update') : t('common:actions.create')}
             </Button>
           </DialogFooter>

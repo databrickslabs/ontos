@@ -16,23 +16,23 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { 
-  Folder, 
-  FolderOpen, 
-  Table, 
-  Layout, 
-  Code, 
-  Brain, 
-  HardDrive, 
+import {
+  Folder,
+  FolderOpen,
+  Table,
+  Layout,
+  Code,
+  Brain,
+  HardDrive,
   BarChart3,
   Layers,
   Radio,
   ChevronDown,
   ChevronRight,
-  Loader2,
-  Columns2
+  Columns2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { HierarchyTreeSkeleton } from '@/components/common/list-view-skeleton'
 import { 
   UCAssetInfo, 
   UCAssetType, 
@@ -44,6 +44,7 @@ import {
   parseSearchQuery, 
   getTypeFilterDisplayName
 } from '@/lib/uc-search-parser'
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 // ============================================================================
 // Props and Types
@@ -173,7 +174,7 @@ export default function UCAssetLookupDialog({
     return isSelectableType(type as UCAssetType)
   }, [selectableTypesProp])
   const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   // Tree state
@@ -827,7 +828,7 @@ export default function UCAssetLookupDialog({
           <div className="w-5 h-5 flex-shrink-0 flex items-center justify-center">
             {hasChildren ? (
               isLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                <ActionSpinner className="text-muted-foreground" />
               ) : (
                 <button
                   className="hover:bg-muted rounded p-0.5"
@@ -933,7 +934,7 @@ export default function UCAssetLookupDialog({
             className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden border rounded p-2"
           >
             {loading ? (
-              <div className="p-3 text-sm text-muted-foreground">{t('data-contracts:ucLookup.loadingCatalogs', 'Loading catalogs...')}</div>
+              <HierarchyTreeSkeleton />
             ) : filteredRootItems.length === 0 ? (
               <div className="p-3 text-sm text-muted-foreground">{t('data-contracts:ucLookup.noMatchingItems', 'No matching items found')}</div>
             ) : (

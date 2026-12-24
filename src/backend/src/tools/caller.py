@@ -119,7 +119,13 @@ SCOPE_FEATURES = {
     "projects": "projects",
     "semantic": "semantic-models",
     "tags": "tags",
+    "authority": "authority-resolution",
 }
+
+# A keyless API-key caller gets Read-only on every feature its scopes name, Authority
+# Resolution included: authority:use / authority:write cap what a user's token may do
+# (tools/authority_resolution.py), but give no identity-less caller Use or Read-write
+# (consumer-only policy, 2026-10-30; #1294 landing review).
 
 
 # ``search:read`` reads the features the search index covers (#1871): products,
@@ -131,9 +137,10 @@ SEARCH_SCOPE_FEATURES = (
 
 
 def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
-    """Read-only on each feature a token scope names (``<prefix>:read``,
-    ``<prefix>:write`` or ``<prefix>:*``); ``*`` names them all, and ``search:read``
-    names the searchable features."""
+    """The level each feature a token scope names gets: Read-only for ``<prefix>:read``,
+    ``<prefix>:write``, ``<prefix>:use`` or ``<prefix>:*``. ``*`` names every feature and
+    ``search:read`` the searchable features, Read-only too. Only keyless API-key callers
+    get their levels from here (``mcp_api_key_caller``), so no scope lets them change data."""
     levels: Dict[str, FeatureAccessLevel] = {}
     for scope in scopes or []:
         scope = str(scope)
@@ -149,6 +156,11 @@ def scope_read_levels(scopes: Any) -> Dict[str, FeatureAccessLevel]:
     return levels
 
 
+# Scopes that also satisfy a required scope. The Authority Resolution use and write scopes
+# read the authority tools too: a token that can resolve must still look a relation up.
+_IMPLIED_SCOPES = {"authority:read": ("authority:use", "authority:write")}
+
+
 def scope_allows(required_scope: Any, alternative_scopes: Any, token_scopes: Any) -> bool:
     """Whether a token's scopes allow a tool: its own ``required_scope`` (or the
     ``*`` / ``<prefix>:*`` wildcards), or one of its ``alternative_scopes``. A tool
@@ -158,7 +170,7 @@ def scope_allows(required_scope: Any, alternative_scopes: Any, token_scopes: Any
     scopes = list(token_scopes or [])
     if "*" in scopes:
         return True
-    for wanted in (required_scope, *(alternative_scopes or ())):
+    for wanted in (required_scope, *(alternative_scopes or ()), *_IMPLIED_SCOPES.get(required_scope, ())):
         if wanted in scopes:
             return True
         if ":" in wanted and f"{wanted.split(':')[0]}:*" in scopes:

@@ -13,13 +13,16 @@ import { TagSyncConfig } from '@/types/workflow-configurations';
 import {
   LIFECYCLE_STATUS_MAPPING,
   MATURITY_MAPPING,
+  UC_DOMAIN_PRESENCE_MAPPING,
   defaultLifecycleEntry,
   defaultMaturityEntry,
+  defaultUcDomainEntry,
   findEntryIndex,
   hasInvalidMaturityThreshold,
   resolveMaturityThresholds,
   supportsLifecycleMapping,
   supportsMaturityMapping,
+  supportsUcDomainMapping,
   upsertEntry,
   usesMaturityVariable,
 } from './tag-sync-configs';
@@ -211,6 +214,16 @@ export default function TagSyncConfigsField({ value, onChange, entityTypes }: Ta
     onChange(upsertEntry(value, index, defaultMaturityEntry(), updates));
   };
 
+  // The Unity Catalog domain presence entry of a data domain (mapping 'uc_domain_presence')
+  const getUcDomainConfig = (): TagSyncConfig =>
+    value[findEntryIndex(value, 'data_domain', UC_DOMAIN_PRESENCE_MAPPING)]
+    ?? defaultUcDomainEntry();
+
+  const updateUcDomainConfig = (updates: Partial<TagSyncConfig>) => {
+    const index = findEntryIndex(value, 'data_domain', UC_DOMAIN_PRESENCE_MAPPING);
+    onChange(upsertEntry(value, index, defaultUcDomainEntry(), updates));
+  };
+
   const formatEntityTypeName = (type: string): string => {
     return type.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
   };
@@ -343,6 +356,9 @@ export default function TagSyncConfigsField({ value, onChange, entityTypes }: Ta
                   config={getLifecycleConfig(entityType)}
                   onChange={(updates) => updateLifecycleConfig(entityType, updates)}
                 />
+              )}
+              {supportsUcDomainMapping(entityType) && (
+                <UcDomainTagCard config={getUcDomainConfig()} onChange={updateUcDomainConfig} />
               )}
               {supportsMaturityMapping(entityType) && (
                 <MaturityTagCard config={getMaturityConfig()} onChange={updateMaturityConfig} />
@@ -509,6 +525,39 @@ function MaturityTagCard({ config, onChange }: MaturityTagCardProps) {
           <div>{t('settings:tags.syncConfigs.maturity.tablesOnlyHint')}</div>
           <div>{t('settings:tags.syncConfigs.maturity.prefixHint')}</div>
         </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+interface UcDomainTagCardProps {
+  config: TagSyncConfig;
+  onChange: (updates: Partial<TagSyncConfig>) => void;
+}
+
+// Only the switch is edited: the key is the domain name and the tag has no value.
+function UcDomainTagCard({ config, onChange }: UcDomainTagCardProps) {
+  const { t } = useTranslation(['settings']);
+
+  return (
+    <Card className="mt-4" data-testid="data-domain-uc-domain-card">
+      <CardHeader>
+        <CardTitle className="flex items-center justify-between">
+          <span>{t('settings:tags.syncConfigs.ucDomain.title')}</span>
+          <div className="flex items-center gap-2">
+            <Label htmlFor="data-domain-uc-domain-enabled">{t('settings:tags.enable')}</Label>
+            <Switch
+              id="data-domain-uc-domain-enabled"
+              checked={config.enabled}
+              onCheckedChange={(enabled) => onChange({ enabled })}
+            />
+          </div>
+        </CardTitle>
+        <CardDescription>{t('settings:tags.syncConfigs.ucDomain.description')}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-1 text-xs text-muted-foreground">
+        <div>{t('settings:tags.syncConfigs.ucDomain.invalidNameHint')}</div>
+        <div>{t('settings:tags.syncConfigs.ucDomain.tablesOnlyHint')}</div>
       </CardContent>
     </Card>
   );

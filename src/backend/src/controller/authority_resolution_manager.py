@@ -4687,7 +4687,9 @@ class AuthorityResolutionManager(SearchableAsset):
 
         ``dry_run=False`` skips the prerequisite dry run: every candidate counts as viable and
         the response says ``prerequisites_checked: false``. For a caller with no identity to
-        resolve as (a keyless MCP API key), whose dry run could only be refused.
+        resolve as (a keyless MCP API key), whose dry run could only be refused. A single
+        survivor then isn't ``resolved``: ``reason`` is ``prerequisites_unchecked``, since a
+        prerequisite might still deny it.
 
         ``caller_is_admin``: a chain that resolves as the app SP is a candidate only for an
         Admin; for anyone else it's left out, as its MCP references would run as the app (#859 review).
@@ -4702,7 +4704,7 @@ class AuthorityResolutionManager(SearchableAsset):
         then highest maturity, then lowest DNA divergence. ``resolved`` is set
         only when exactly one prerequisite-viable AR survives — otherwise the
         agent gets the ranked candidates and ``reason`` (``ambiguous`` /
-        ``prerequisites_unmet`` / ``no_authority``).
+        ``prerequisites_unmet`` / ``no_authority``, or ``prerequisites_unchecked`` without a dry run).
         """
         from src.repositories.semantic_links_repository import entity_semantic_links_repo
 
@@ -4829,6 +4831,9 @@ class AuthorityResolutionManager(SearchableAsset):
             return {"candidates": candidates, "resolved": None, "reason": "prerequisites_unmet", **checked}
         if len(pool) > 1:
             return {"candidates": candidates, "resolved": None, "reason": "ambiguous", **checked}
+        if not dry_run:
+            # One survivor, but its prerequisites weren't checked: not a match to act on.
+            return {"candidates": candidates, "resolved": None, "reason": "prerequisites_unchecked", **checked}
         winner = pool[0]
         return {
             "candidates": candidates,

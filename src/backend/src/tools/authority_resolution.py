@@ -194,7 +194,10 @@ class FindAuthorityForConceptTool(BaseTool):
         "unmet prerequisites. 'resolved' is the AR slug to pass to "
         "resolve_authority — set only when exactly one AR applies; otherwise "
         "'reason' is 'ambiguous', 'prerequisites_unmet' or 'no_authority' and "
-        "you should pick from the candidates or defer to a human."
+        "you should pick from the candidates or defer to a human. When "
+        "'prerequisites_checked' is false (a caller with no identity, such as a "
+        "keyless API key) the prerequisites were not dry-run: a single candidate "
+        "comes back as 'prerequisites_unchecked', not resolved."
     )
     parameters = {
         "concept_iri": {"type": "string", "description": "IRI of the Business Concept the decision is about."},

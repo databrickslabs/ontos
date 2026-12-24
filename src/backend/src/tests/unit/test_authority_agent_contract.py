@@ -114,7 +114,77 @@ def test_a_concept_link_adds_the_find_stanza_and_the_prompt_names_it():
     assert find["required"] == ["concept_iri"]
     assert find["example"]["concept_iri"] == CONCEPT["iri"]
     assert CONCEPT["iri"] in contract["prompt"]
-    assert "`resolved` slug" in contract["prompt"]
+    assert "If its `resolved` is set, resolve against that slug" in contract["prompt"]
+
+
+def test_the_find_step_sends_every_scope_value_in_context_typed_ones_included():
+    """find matches the scope on ``context`` only, so a typed scope value (an argument for resolve)
+    goes in ``context`` for find. The example and the prompt say so."""
+    contract = build_agent_contract(_scoped_ar("arf:value", 1000), concepts=[CONCEPT], handle="tb-promo")
+    assert contract["tools"][1]["example"] == {"concept_iri": CONCEPT["iri"], "context": {"value": 1000}}
+    find_line = next(ln for ln in contract["prompt"].splitlines() if ln.startswith("If you only know"))
+    assert find_line == (
+        f'If you only know the business concept, call `find_authority_for_concept` with `concept_iri` = "{CONCEPT["iri"]}" '
+        "and `context` holding the scope values, typed ones included (find reads the scope from `context` only). "
+        "If its `resolved` is set, resolve against that slug; otherwise pick from its candidates or defer to a human."
+    )
+    assert "the same context" not in contract["prompt"]
+
+
+def _resolve_inputs_ar():
+    """The demo AR plus a check that reads a person's fact, so every resolve-only block has content."""
+    ar = _demo_ar()
+    ar["criteria"] = ar["criteria"] + [
+        {"id": "c4", "name": "Entitled", "rule": "ASSERT fact.entitlement_current = True", "enabled": True}
+    ]
+    return ar
+
+
+RESOLVE_ONLY_BLOCKS = (
+    "Send the scope values with the decision (",
+    "The AR's rules read these request fields:",
+    "The AR sets its own parameters (",
+    "Ontos reads the person's facts itself.",
+    "Prerequisites: ",
+    "Duties a `conditional` verdict can carry",
+    "The decision is recorded only when you hold the Use level",
+)
+
+
+def test_a_caller_that_can_resolve_is_given_every_resolve_input_block():
+    prompt = build_agent_contract(_resolve_inputs_ar(), concepts=[CONCEPT], handle="tb-promo")["prompt"]
+    for block in RESOLVE_ONLY_BLOCKS:
+        assert block in prompt
+    assert "Leave `actor_identity` out: it defaults to the caller." in prompt
+    assert "- \"actor_identity\" (argument, string, defaults to the caller)" in prompt
+
+
+def test_a_keyless_key_is_given_no_resolve_input_block_and_no_actor_identity():
+    contract = build_agent_contract(
+        _resolve_inputs_ar(), concepts=[CONCEPT], handle="tb-promo", caller_can_resolve=False
+    )
+    prompt = contract["prompt"]
+    for block in RESOLVE_ONLY_BLOCKS:
+        assert block not in prompt
+    assert "actor_identity" not in prompt
+    # The contract still reports what the AR reads: only the prompt leaves those blocks out.
+    assert contract["scope"] and contract["request_fields"] and contract["prerequisites"]
+    assert contract["duties"] and contract["ar_parameters"] and contract["server_supplied"]
+    # The verdict guidance and the policy summary stay: they describe the AR, not an input.
+    assert "Act only on the verdict:" in prompt
+    assert "Never act unless the verdict is `approved`." in prompt
+    assert 'Policy: "POL-TP v3" ("Trade policy"). Clauses: "§7.1".' in prompt
+
+
+def test_an_ar_with_nothing_to_send_leaves_one_blank_line_before_the_verdicts():
+    ar = _demo_ar(
+        criteria=[], rule=None, prerequisites=[], policy={}, policy_clause_refs=[],
+        domain_context={"scope": [], "params": {}},
+    )
+    contract = build_agent_contract(ar, handle="tb-promo")
+    assert contract["scope"] == [] and contract["request_fields"] == [] and contract["prerequisites"] == []
+    assert "\n\n\n" not in contract["prompt"]
+    assert "\n\nAct only on the verdict:\n" in contract["prompt"]
 
 
 def test_a_caller_that_cannot_resolve_gets_no_resolve_stanza_and_no_resolve_instruction():
@@ -124,6 +194,11 @@ def test_a_caller_that_cannot_resolve_gets_no_resolve_stanza_and_no_resolve_inst
     assert "Leave `actor_identity` out" not in contract["prompt"]
     assert "This key cannot call `resolve_authority`" in contract["prompt"]
     assert "`prerequisites_checked` is false" in contract["prompt"]
+    assert (
+        "`find_authority_for_concept` still ranks the candidates for \"https://example.com/concepts/promotion\", "
+        "but its `resolved` is never set here: a single candidate comes back as `prerequisites_unchecked`, "
+        "since one of its prerequisites might still deny it (`prerequisites_checked` is false)."
+    ) in contract["prompt"]
     assert "`resolved` slug" not in contract["prompt"]
     assert "Never act unless the verdict is `approved`." in contract["prompt"]
 

@@ -5122,7 +5122,8 @@ class AuthorityResolutionManager(SearchableAsset):
         ``caller_is_admin``: an AR whose chain resolves as the app SP is for an Admin only, as in
         ``find_authority_for_concept``, so its concept links are left out for anyone else.
         ``caller_can_resolve``: False for a caller not offered ``resolve_authority`` (a keyless MCP
-        key); the contract then has no resolve stanza and its prompt says so.
+        key); the contract then has no resolve stanza, its prompt says so and leaves out the
+        resolve inputs (scope values, request fields).
         """
         from src.common.authority_agent_contract import build_agent_contract
         from src.repositories.semantic_links_repository import entity_semantic_links_repo

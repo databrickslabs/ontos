@@ -483,8 +483,9 @@ def build_agent_contract(
     every rule and scope in the contract come from ``ar`` alone. ``concepts_hidden`` says the
     caller may not see the linked concepts (they are left out and not reported missing).
     ``caller_can_resolve`` is False for a caller that is not offered ``resolve_authority`` (a keyless
-    MCP key: no Use and no identity to resolve as). Then the contract has no resolve stanza and the
-    prompt says this key cannot give a verdict.
+    MCP key: no Use and no identity to resolve as). Then the contract has no resolve stanza, the
+    prompt says this key cannot give a verdict, and it leaves out what a resolve is sent with
+    (scope values, request fields, parameters, prerequisites, duties and the recording note).
 
     ``warnings`` are the readable messages (the MCP answer); ``warning_details`` are the same,
     each as ``{code, message, params}``, for a UI that translates by ``code``.
@@ -632,7 +633,9 @@ def render_prompt(contract: dict[str, Any], *, caller_can_resolve: bool = True) 
             iri = contract["concepts"][0]["iri"]
             lines.append(
                 f"If you only know the business concept, call `{FIND_TOOL}` with `concept_iri` = {_data(iri)} "
-                "and the same context, then resolve against its `resolved` slug."
+                "and `context` holding the scope values, typed ones included (find reads the scope from "
+                "`context` only). If its `resolved` is set, resolve against that slug; otherwise pick from "
+                "its candidates or defer to a human."
             )
     else:
         lines.append(
@@ -643,10 +646,49 @@ def render_prompt(contract: dict[str, Any], *, caller_can_resolve: bool = True) 
         if contract["concepts"]:
             iri = contract["concepts"][0]["iri"]
             lines.append(
-                f"`{FIND_TOOL}` still ranks the candidates for {_data(iri)}, but its `resolved` is a lookup, "
-                "not a verdict: it is not checked against the prerequisites here (`prerequisites_checked` is false)."
+                f"`{FIND_TOOL}` still ranks the candidates for {_data(iri)}, but its `resolved` is never set here: "
+                "a single candidate comes back as `prerequisites_unchecked`, since one of its prerequisites "
+                "might still deny it (`prerequisites_checked` is false)."
             )
-    lines.append("")
+    if caller_can_resolve:
+        send = _send_instructions(contract)
+        if send:
+            lines += [""] + send
+    lines += ["", "Act only on the verdict:"]
+    lines += ["- `{}`: {}".format(v["verdict"], v["act"]) for v in contract["verdicts"]]
+    lines.append("Never act unless the verdict is `approved`.")
+    if caller_can_resolve and contract["duties"]:
+        lines += ["", "Duties a `conditional` verdict can carry (pending_duties):"]
+        lines += [
+            "- {}: {}".format(_data(d["duty"]), _data(d.get("message") or d.get("when", "")))
+            for d in contract["duties"]
+        ]
+    policy = contract["policy"]
+    if policy["cited"]:
+        lines += [
+            "",
+            "Policy: {}{}. Clauses: {}.".format(
+                _data(policy["label"]),
+                " ({})".format(_data(policy["title"])) if policy.get("title") else "",
+                ", ".join(_data(c) for c in policy["clause_refs"]) or "none",
+            ),
+        ]
+    for v in policy["verdicts"]:
+        lines.append("- Policy: `{}` when {}.".format(v["verdict"], v["when"]))
+    if caller_can_resolve:
+        lines += [
+            "",
+            "The decision is recorded only when you hold the Use level and your token allows recording "
+            "(`authority:use`, `authority:write`, `authority:*` or `*`, or no token restriction). "
+            "Otherwise you get the verdict without a record.",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _send_instructions(contract: dict[str, Any]) -> list[str]:
+    """What a caller that can resolve sends with the decision: the scope values, the request
+    fields, the AR's own parameters, the facts Ontos reads itself and the prerequisites."""
+    lines = []
     if contract["scope"]:
         keys = ", ".join(_scope_as_sent(s) for s in contract["scope"])
         lines.append(
@@ -673,31 +715,4 @@ def render_prompt(contract: dict[str, Any], *, caller_can_resolve: bool = True) 
             f"Prerequisites: {slugs}. A required prerequisite that is not approved or conditional blocks this "
             "decision; blocked_by names it."
         )
-    lines += ["", "Act only on the verdict:"]
-    lines += ["- `{}`: {}".format(v["verdict"], v["act"]) for v in contract["verdicts"]]
-    lines.append("Never act unless the verdict is `approved`.")
-    if contract["duties"]:
-        lines += ["", "Duties a `conditional` verdict can carry (pending_duties):"]
-        lines += [
-            "- {}: {}".format(_data(d["duty"]), _data(d.get("message") or d.get("when", "")))
-            for d in contract["duties"]
-        ]
-    policy = contract["policy"]
-    if policy["cited"]:
-        lines += [
-            "",
-            "Policy: {}{}. Clauses: {}.".format(
-                _data(policy["label"]),
-                " ({})".format(_data(policy["title"])) if policy.get("title") else "",
-                ", ".join(_data(c) for c in policy["clause_refs"]) or "none",
-            ),
-        ]
-    for v in policy["verdicts"]:
-        lines.append("- Policy: `{}` when {}.".format(v["verdict"], v["when"]))
-    lines += [
-        "",
-        "The decision is recorded only when you hold the Use level and your token allows recording "
-        "(`authority:use`, `authority:write`, `authority:*` or `*`, or no token restriction). "
-        "Otherwise you get the verdict without a record.",
-    ]
-    return "\n".join(lines) + "\n"
+    return lines

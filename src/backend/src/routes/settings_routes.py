@@ -600,6 +600,33 @@ def _rebuild_search_index(request: Request) -> None:
         logger.warning("Search index rebuild after demo data change failed", exc_info=True)
 
 
+def _rebuild_knowledge_graph(request: Request) -> None:
+    """Rebuild the knowledge graph after a demo load/clear (#2212).
+
+    The packs write ``rdf_triples`` directly, but concepts are served from the
+    SemanticModelsManager's in-memory graph, built at startup. Without this a
+    loaded pack's concepts answer 404 (and a cleared pack's are still served)
+    until the next restart. Same rebuild startup runs after it loads demo data.
+    Best-effort: a failed rebuild must not fail the demo operation.
+    """
+    semantic_models_manager = getattr(request.app.state, "semantic_models_manager", None)
+    if semantic_models_manager is None:
+        return
+    try:
+        semantic_models_manager.rebuild_graph_from_enabled()
+    except Exception:
+        logger.warning("Knowledge graph rebuild after demo data change failed", exc_info=True)
+
+
+def _refresh_after_demo_change(request: Request) -> None:
+    """Refresh what startup builds from the data a demo load/clear just changed.
+
+    The graph goes first: the search index takes its glossary terms from it.
+    """
+    _rebuild_knowledge_graph(request)
+    _rebuild_search_index(request)
+
+
 @router.post("/settings/demo-data/load", status_code=status.HTTP_200_OK)
 async def load_demo_data(
     request: Request,
@@ -706,7 +733,7 @@ async def load_demo_data(
                     failures.append({"statement": head, "error": err_short})
 
         db.commit()
-        _rebuild_search_index(request)
+        _refresh_after_demo_change(request)
 
         # A "success" that silently dropped half the statements is a lie that
         # hides schema drift (the packs falling out of sync with migrations).
@@ -906,7 +933,7 @@ async def clear_demo_data(
         # One transaction: if any delete fails, nothing is deleted
         deleted_counts = run_demo_clear(db, plan)
         db.commit()
-        _rebuild_search_index(request)
+        _refresh_after_demo_change(request)
 
         success = True
         details["deleted_counts"] = deleted_counts

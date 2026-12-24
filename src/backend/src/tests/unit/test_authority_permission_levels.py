@@ -388,6 +388,105 @@ def test_a_keyless_api_key_never_resolves_for_others_records_or_recomputes(db_se
     assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=rel.id).count() == 0
 
 
+def _keyless_handler(scopes):
+    from types import SimpleNamespace
+    from src.routes.mcp_routes import MCPHandler
+    app = SimpleNamespace(state=SimpleNamespace(workspace_client=object(), users_manager=MagicMock()))
+    request = SimpleNamespace(headers={}, app=app, state=SimpleNamespace(),
+                              client=SimpleNamespace(host="127.0.0.1"))
+    return MCPHandler(db=None, settings=MagicMock(),
+                      token_info=SimpleNamespace(id="t1", name="tok", created_by="admin@x", scopes=scopes),
+                      request=request, audit_manager=None, session_id="s1")
+
+
+@pytest.mark.parametrize("scopes", [["authority:read"], ["authority:use"], ["*"]])
+def test_tools_list_does_not_offer_a_keyless_key_resolve_authority(scopes):
+    """A keyless key has no one to resolve as: tools/list leaves resolve_authority out and
+    keeps find_authority_for_concept, which still ranks candidates for it (review of #1926)."""
+    names = {t["name"] for t in asyncio.run(_keyless_handler(scopes)._handle_tools_list({}))["tools"]}
+    assert "resolve_authority" not in names
+    assert "find_authority_for_concept" in names
+
+
+def test_resolve_authority_is_listed_for_a_caller_with_an_identity_or_use():
+    from src.tools.authority_resolution import FindAuthorityForConceptTool, ResolveAuthorityTool
+    resolve = ResolveAuthorityTool()
+    assert resolve.listed_for(_caller(RO, email="ro@x")) is True
+    assert resolve.listed_for(_caller(USE)) is True  # Use resolves for a named actor
+    assert resolve.listed_for(_caller(RO)) is False
+    assert resolve.listed_for(None) is False
+    assert FindAuthorityForConceptTool().listed_for(_caller(RO)) is True
+    # A Use level under a read-scoped token is not Use (the same rule as the call).
+    scoped = _caller(USE)
+    scoped.token_scopes = ("authority:read",)
+    assert resolve.listed_for(scoped) is False
+
+
+def test_a_keyless_concept_lookup_ranks_without_a_dry_run(db_session, inline_threadpool, monkeypatch):
+    """With no identity and no actor named, the lookup runs without the dry run; naming an
+    actor is still refused, and a caller with an identity still dry-runs as themselves."""
+    from types import SimpleNamespace
+    import src.tools.authority_resolution as artools
+    from src.tools.base import ToolContext
+    from src.tools.caller import mcp_api_key_caller
+
+    seen = {}
+
+    def spy(db, concept_iri, **kwargs):
+        seen.update(kwargs)
+        return {"candidates": [], "resolved": None, "reason": "no_authority",
+                "prerequisites_checked": kwargs["dry_run"]}
+
+    monkeypatch.setattr(artools._manager, "find_authority_for_concept", spy)
+    caller = mcp_api_key_caller(SimpleNamespace(scopes=["*"]))
+    caller.token_scopes = ("*",)
+    ctx = ToolContext(db=db_session, settings=MagicMock(), caller=caller)
+    tool = artools.FindAuthorityForConceptTool()
+
+    for request in (None, {}, {"actor_identity": "  "}):
+        seen.clear()
+        out = asyncio.run(tool.execute(ctx, concept_iri="urn:c", request=request))
+        assert out.success is True, out.error
+        assert seen["dry_run"] is False and out.data["prerequisites_checked"] is False
+
+    seen.clear()
+    out = asyncio.run(tool.execute(ctx, concept_iri="urn:c", request={"actor_identity": "cfo@corp"}))
+    assert out.success is False and not seen
+
+    ctx_me = ToolContext(db=db_session, settings=MagicMock(), caller=_caller(RO, email="ro@x"))
+    out = asyncio.run(tool.execute(ctx_me, concept_iri="urn:c"))
+    assert out.success is True
+    assert seen["dry_run"] is True and seen["request"]["actor_identity"] == "ro@x"
+
+
+def test_the_test_route_asks_the_fact_gap_rule_instead_of_assuming_it(monkeypatch):
+    """test_resolve discloses fact gaps by may_see_fact_gaps, not a constant (review of #1926)."""
+    import src.routes.authority_resolution_routes as routes
+    from src.models.authority_resolution import ResolveRequest
+
+    seen = {}
+    monkeypatch.setattr(routes.manager, "test_relation",
+                        lambda db, rid, req, **kw: seen.update(kw) or {"verdict": "approved"})
+    asked = []
+
+    def rule(actor, user, can):
+        asked.append((actor, can))
+        return "sentinel"
+
+    monkeypatch.setattr(routes, "may_see_fact_gaps", rule)
+    user = _route_user("ro@x")
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: False)
+    routes.test_resolve("ar", db=None, request=MagicMock(), user=user, auth_manager=None,
+                        payload=ResolveRequest())
+    assert seen["disclose_fact_gaps"] == "sentinel" and asked == [("ro@x", False)]
+
+    monkeypatch.setattr(routes, "_may", lambda *a, **k: True)
+    asked.clear()
+    routes.test_resolve("ar", db=None, request=MagicMock(), user=user, auth_manager=None,
+                        payload=ResolveRequest(actor_identity="other@x"))
+    assert asked == [("other@x", True)]
+
+
 def test_compute_tool_needs_read_write_on_the_feature(db_session):
     from src.tools.authority_resolution import ComputeDnaCoefficientTool, ResolveAuthorityTool
     from src.tools.base import check_tool_permission

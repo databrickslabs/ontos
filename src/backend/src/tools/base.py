@@ -336,6 +336,14 @@ class BaseTool(ABC):
     # True: the tool runs Unity Catalog or SQL as the user (on-behalf-of), so a
     # caller with no user identity (an MCP API key alone) is refused.
     requires_user_identity: bool = False
+
+    def listed_for(self, caller: Optional["ToolCaller"]) -> bool:
+        """Whether MCP ``tools/list`` offers this tool to ``caller`` (after the scope check).
+
+        True by default. A tool that could only refuse this caller overrides it, so an agent
+        isn't offered a tool it can never use. ``tools/call`` still checks on its own.
+        """
+        return True
     
     @abstractmethod
     async def execute(self, ctx: ToolContext, **kwargs) -> ToolResult:

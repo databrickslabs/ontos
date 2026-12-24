@@ -1523,6 +1523,41 @@ def test_find_authority_by_concept_ambiguous_returns_candidates(db_session):
     assert {c["family_slug"] for c in out["candidates"]} == {"amb-a", "amb-b"}
 
 
+def test_concept_lookup_without_a_dry_run_skips_the_prerequisite_walk(db_session, monkeypatch):
+    """dry_run=False (a caller with no identity) ranks without walking prerequisites, and says so."""
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager
+
+    mgr = AuthorityResolutionManager()
+    _concept_ar(mgr, db_session, slug="nodry-a")
+    db_session.commit()
+    assert mgr.find_authority_for_concept(db_session, TP_IRI)["prerequisites_checked"] is True
+
+    def _no_walk(*a, **k):
+        raise AssertionError("the prerequisite walk ran")
+
+    monkeypatch.setattr(mgr, "_walk_prerequisites", _no_walk)
+    out = mgr.find_authority_for_concept(db_session, TP_IRI, dry_run=False)
+    # A single survivor whose prerequisites weren't checked isn't a match to act on (#2171 review).
+    assert out["resolved"] is None
+    assert out["reason"] == "prerequisites_unchecked"
+    assert [c["family_slug"] for c in out["candidates"]] == ["nodry-a"]
+    assert out["prerequisites_checked"] is False
+    assert out["candidates"][0]["unmet_prerequisites"] == []
+
+
+def test_concept_lookup_without_a_dry_run_keeps_the_other_reasons(db_session):
+    """Skipping the dry run changes only the single-survivor case: ties stay ambiguous."""
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager
+
+    mgr = AuthorityResolutionManager()
+    _concept_ar(mgr, db_session, slug="nodry-amb-a", maturity_level_order=3, dna_magnitude=0.1)
+    _concept_ar(mgr, db_session, slug="nodry-amb-b", maturity_level_order=3, dna_magnitude=0.1)
+    db_session.commit()
+    out = mgr.find_authority_for_concept(db_session, TP_IRI, dry_run=False)
+    assert out["reason"] == "ambiguous" and out["resolved"] is None
+    assert mgr.find_authority_for_concept(db_session, "urn:none", dry_run=False)["reason"] == "no_authority"
+
+
 def test_concept_lookup_tiebreaks_on_maturity_then_dna(db_session):
     from src.controller.authority_resolution_manager import AuthorityResolutionManager
 

@@ -9,13 +9,12 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
-  AlertCircle, Download, Pencil, Trash2, Loader2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus,
+  AlertCircle, Download, Pencil, Trash2, ArrowLeft, FileText, KeyRound, CopyPlus, Plus,
   Shapes, Columns2, Database, Sparkles, Package, ShieldCheck, Globe, Link2, ArrowUpCircle,
 } from 'lucide-react'
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
-  SkeletonBlock,
   SkeletonLine,
   TableSkeleton,
 } from '@/components/common/list-view-skeleton'
@@ -77,6 +76,7 @@ import { canUpgradeOdcsVersion } from '@/lib/odcs-versions'
 import VersionNavigator from '@/components/common/version-navigator'
 import { contractActionErrorText } from '@/lib/contract-action-error'
 import type { DataProduct } from '@/types/data-product'
+import { ContentSkeleton } from '@/components/common/content-skeleton'
 import type { DataProfilingRun } from '@/types/data-contract'
 import { useCopilotContext } from '@/hooks/use-copilot-context'
 import { useApi } from '@/hooks/use-api'
@@ -95,6 +95,7 @@ import { contractActionVisibility, isContractPersonalDraft, isDraftOwner } from 
 import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
+import { ActionSpinner } from '@/components/ui/action-spinner'
 
 
 // View mode for filtering contract details sections
@@ -228,6 +229,11 @@ const formatDate = (dateString: string | undefined, fallback: string = 'N/A'): s
   }
 };
 
+// Stands in for the linked products while they load (see ContentSkeleton)
+const LINKED_PRODUCTS_SAMPLE: DataProduct[] = [
+  { apiVersion: 'v1.0.0', kind: 'DataProduct', id: 'sample-1', status: 'active', name: 'Sample data product', version: '1.0.0', description: { purpose: 'A short sample purpose of this data product' } },
+]
+
 export default function DataContractDetails() {
   const { t } = useTranslation(['data-contracts', 'common'])
   const { contractId } = useParams<{ contractId: string }>()
@@ -295,7 +301,22 @@ export default function DataContractDetails() {
 
   // Linked products state
   const [linkedProducts, setLinkedProducts] = useState<DataProduct[]>([])
-  const [loadingProducts, setLoadingProducts] = useState(false)
+  // Fetched on mount, so loading from the start (no "none yet" flash)
+  const [loadingProducts, setLoadingProducts] = useState(true)
+  // Only the first load shows the skeleton; a refetch (after linking or
+  // creating a product) keeps the products already listed in place
+  const linkedProductsFirstLoad = loadingProducts && linkedProducts.length === 0
+  // The contract the last linked-products request was for; a response for
+  // another contract (after switching in place) is dropped
+  const linkedProductsFor = useRef<string | undefined>(undefined)
+  // Another contract on the same page (e.g. from global search): drop the
+  // previous one's products during render, so its skeleton shows at once
+  const [productsContractId, setProductsContractId] = useState(contractId)
+  if (productsContractId !== contractId) {
+    setProductsContractId(contractId)
+    setLinkedProducts([])
+    setLoadingProducts(true)
+  }
   const [isCreateProductDialogOpen, setIsCreateProductDialogOpen] = useState(false)
 
   // Team import state
@@ -428,21 +449,27 @@ export default function DataContractDetails() {
   )
 
   const fetchLinkedProducts = async () => {
-    if (!contractId) return
+    if (!contractId) {
+      setLoadingProducts(false)
+      return
+    }
+    const forContract = contractId
+    linkedProductsFor.current = forContract
+    const isCurrent = () => linkedProductsFor.current === forContract
     setLoadingProducts(true)
     try {
-      const response = await fetch(`/api/data-products/by-contract/${contractId}`)
+      const response = await fetch(`/api/data-products/by-contract/${forContract}`)
       if (response.ok) {
         const data = await response.json()
-        setLinkedProducts(Array.isArray(data) ? data : [])
-      } else {
+        if (isCurrent()) setLinkedProducts(Array.isArray(data) ? data : [])
+      } else if (isCurrent()) {
         setLinkedProducts([])
       }
     } catch (e) {
       console.warn('Failed to fetch linked products:', e)
-      setLinkedProducts([])
+      if (isCurrent()) setLinkedProducts([])
     } finally {
-      setLoadingProducts(false)
+      if (isCurrent()) setLoadingProducts(false)
     }
   }
 
@@ -1716,16 +1743,16 @@ export default function DataContractDetails() {
     const currentPage = schemaPropPage[schemaName] || 0
     const totalPages = Math.ceil(totalProps / PROPS_PAGE_SIZE)
 
-    if (loadingSchemaProps && props.length === 0) {
-      return <SkeletonBlock height="h-32" className="rounded-md" />
-    }
-    if (props.length === 0 && totalProps === 0) return null
+    // First page loading: placeholder rows in the real columns (DataTable isLoading)
+    const firstLoad = loadingSchemaProps && props.length === 0
+    if (!firstLoad && props.length === 0 && totalProps === 0) return null
     return (
       <div className="space-y-2">
         <DataTable
           columns={createSchemaPropertyColumns(contract, selectedSchemaIndex, propertyLinks, t)}
           data={props}
           searchColumn="name"
+          isLoading={firstLoad}
         />
         {totalPages > 1 && (
           <div className="flex items-center justify-between text-sm text-muted-foreground pt-1">
@@ -2215,7 +2242,7 @@ export default function DataContractDetails() {
                             disabled={isRequestingDqxJob}
                             className="mt-1 inline-flex items-center underline underline-offset-2 hover:no-underline disabled:opacity-60"
                           >
-                            {isRequestingDqxJob && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+                            {isRequestingDqxJob && <ActionSpinner className="h-3 w-3 mr-1" />}
                             {isRequestingDqxJob ? t('data-contracts:detailsView.schemas.notifyingAdmin', 'Notifying admin...') : t('data-contracts:detailsView.schemas.notifyAdmin', 'Notify admin')}
                           </button>
                         )}
@@ -2225,7 +2252,7 @@ export default function DataContractDetails() {
                   {canEditInPlace && (
                     <>
                       <Button size="sm" variant="outline" onClick={() => setIsInferFromCatalogOpen(true)} disabled={isInferringSchema}>
-                        {isInferringSchema ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Database className="h-4 w-4 mr-1.5" />}
+                        {isInferringSchema ? <ActionSpinner className="mr-1.5" /> : <Database className="h-4 w-4 mr-1.5" />}
                         {isInferringSchema ? t('data-contracts:detailsView.schemas.inferring', 'Inferring...') : t('data-contracts:detailsView.schemas.inferFromCatalog', 'Infer from Catalog')}
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => setIsInferFromAssetOpen(true)} disabled={isInferringSchema}>
@@ -2244,7 +2271,7 @@ export default function DataContractDetails() {
             <CardContent>
               {isProfilingRunning && (
                 <Alert className="mb-4">
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <ActionSpinner />
                   <AlertDescription className="flex items-center justify-between">
                     <span>
                       {t('data-contracts:detailsView.schemas.profilingInProgress', 'DQX profiling in progress... Results will appear here when complete.')}
@@ -2271,7 +2298,7 @@ export default function DataContractDetails() {
               )}
               {isInferringSchema && (
                 <Alert className="mb-4">
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <ActionSpinner />
                   <AlertDescription>
                     {t('data-contracts:detailsView.schemas.inferringSchemaWait', 'Inferring schema... This may take a moment.')}
                   </AlertDescription>
@@ -2288,7 +2315,7 @@ export default function DataContractDetails() {
                   {canEditInPlace && (
                     <div className="flex gap-3 justify-center flex-wrap">
                       <Button variant="outline" onClick={() => setIsInferFromCatalogOpen(true)} disabled={isInferringSchema}>
-                        {isInferringSchema ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Database className="h-4 w-4 mr-2" />}
+                        {isInferringSchema ? <ActionSpinner className="mr-2" /> : <Database className="h-4 w-4 mr-2" />}
                         {isInferringSchema ? t('data-contracts:detailsView.schemas.inferringSchema', 'Inferring Schema...') : t('data-contracts:detailsView.schemas.inferFromCatalog', 'Infer from Catalog')}
                       </Button>
                       <Button variant="outline" onClick={() => setIsInferFromAssetOpen(true)} disabled={isInferringSchema}>
@@ -2335,7 +2362,7 @@ export default function DataContractDetails() {
                         {canEditInPlace && (
                           <>
                             <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(0)}>
-                              {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                              {loadingEditProperties ? <ActionSpinner /> : <Pencil className="h-4 w-4" />}
                             </Button>
                             <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(0)} className="text-destructive hover:text-destructive">
                               <Trash2 className="h-4 w-4" />
@@ -2470,7 +2497,7 @@ export default function DataContractDetails() {
                           {canEditInPlace && (
                             <>
                               <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(selectedSchemaIndex)}>
-                                {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                                {loadingEditProperties ? <ActionSpinner /> : <Pencil className="h-4 w-4" />}
                               </Button>
                               <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(selectedSchemaIndex)} className="text-destructive hover:text-destructive">
                                 <Trash2 className="h-4 w-4" />
@@ -2611,7 +2638,7 @@ export default function DataContractDetails() {
                           {canEditInPlace && (
                             <>
                               <Button size="sm" variant="ghost" disabled={loadingEditProperties} onClick={() => handleEditSchema(selectedSchemaIndex)}>
-                                {loadingEditProperties ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                                {loadingEditProperties ? <ActionSpinner /> : <Pencil className="h-4 w-4" />}
                               </Button>
                               <Button size="sm" variant="ghost" onClick={() => handleDeleteSchema(selectedSchemaIndex)} className="text-destructive hover:text-destructive">
                                 <Trash2 className="h-4 w-4" />
@@ -2732,65 +2759,65 @@ export default function DataContractDetails() {
               </div>
             </CardHeader>
             <CardContent>
-              {loadingProducts ? (
-                <div className="flex justify-center py-8">
-                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                </div>
-              ) : linkedProducts.length === 0 ? (
-                <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
-                  <Package className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
-                  <div className="text-muted-foreground mb-2">{t('data-contracts:detailsView.linkedProducts.noneYet', 'No linked data products yet')}</div>
-                  <div className="text-sm text-muted-foreground mb-4">
-                    {t('data-contracts:detailsView.linkedProducts.emptyHint', 'Create a data product that uses this contract to govern a deliverable')}
-                  </div>
-                  {contract && isContractPublishable(contract, contractGroups) ? (
-                    <Button onClick={() => setIsCreateProductDialogOpen(true)}>
-                      <Plus className="h-4 w-4 mr-2" />
-                      {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
-                    </Button>
-                  ) : (
-                    <div className="text-sm text-muted-foreground italic">
-                      {t('data-contracts:detailsView.linkedProducts.statusRequirement', "Contract must be in 'active' or 'approved' status")}
+              <ContentSkeleton
+                loading={linkedProductsFirstLoad}
+                empty={linkedProducts.length === 0}
+                emptyMessage={
+                    <div className="text-center py-12 border-2 border-dashed border-muted-foreground/25 rounded-lg">
+                      <Package className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
+                      <div className="text-muted-foreground mb-2">{t('data-contracts:detailsView.linkedProducts.noneYet', 'No linked data products yet')}</div>
+                      <div className="text-sm text-muted-foreground mb-4">
+                        {t('data-contracts:detailsView.linkedProducts.emptyHint', 'Create a data product that uses this contract to govern a deliverable')}
+                      </div>
+                      {contract && isContractPublishable(contract, contractGroups) ? (
+                        <Button onClick={() => setIsCreateProductDialogOpen(true)}>
+                          <Plus className="h-4 w-4 mr-2" />
+                          {t('data-contracts:detailsView.linkedProducts.createProduct', 'Create Data Product')}
+                        </Button>
+                      ) : (
+                        <div className="text-sm text-muted-foreground italic">
+                          {t('data-contracts:detailsView.linkedProducts.statusRequirement', "Contract must be in 'active' or 'approved' status")}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {linkedProducts.map((product) => {
-                    // Find output ports that use this contract
-                    const linkedPorts = product.outputPorts?.filter(port => port.contractId === contractId) || [];
-                    return (
-                      <div
-                        key={product.id}
-                        className="p-4 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer"
-                        onClick={() => navigate(`${productBasePath}/${product.id}`)}
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
-                            <div className="font-medium text-base">{product.name || t('data-contracts:detailsView.linkedProducts.unnamedProduct', 'Unnamed Product')}</div>
-                            {product.description?.purpose && (
-                              <p className="text-sm text-muted-foreground mt-1">{product.description.purpose}</p>
-                            )}
-                            <div className="flex items-center gap-3 mt-2">
-                              <Badge variant="outline" className="text-xs">
-                                v{product.version}
-                              </Badge>
-                              <Badge variant="secondary" className="text-xs">
-                                {product.status}
-                              </Badge>
-                            </div>
-                            {linkedPorts.length > 0 && (
-                              <div className="mt-2 text-xs text-muted-foreground">
-                                {t('data-contracts:detailsView.linkedProducts.deliverables', 'Deliverables: {{ports}}', { count: linkedPorts.length, ports: linkedPorts.map(port => `${port.name} (v${port.version})`).join(', ') })}
-                              </div>
-                            )}
+                }
+              >
+              <div className="space-y-3">
+                {(linkedProductsFirstLoad ? LINKED_PRODUCTS_SAMPLE : linkedProducts).map((product) => {
+                  // Find output ports that use this contract
+                  const linkedPorts = product.outputPorts?.filter(port => port.contractId === contractId) || [];
+                  return (
+                    <div
+                      key={product.id}
+                      className="p-4 border rounded-lg hover:bg-muted/50 transition-colors cursor-pointer"
+                      onClick={() => navigate(`${productBasePath}/${product.id}`)}
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="flex-1">
+                          <div className="font-medium text-base">{product.name || t('data-contracts:detailsView.linkedProducts.unnamedProduct', 'Unnamed Product')}</div>
+                          {product.description?.purpose && (
+                            <p className="text-sm text-muted-foreground mt-1">{product.description.purpose}</p>
+                          )}
+                          <div className="flex items-center gap-3 mt-2">
+                            <Badge variant="outline" className="text-xs">
+                              v{product.version}
+                            </Badge>
+                            <Badge variant="secondary" className="text-xs">
+                              {product.status}
+                            </Badge>
                           </div>
+                          {linkedPorts.length > 0 && (
+                            <div className="mt-2 text-xs text-muted-foreground">
+                              {t('data-contracts:detailsView.linkedProducts.deliverables', 'Deliverables: {{ports}}', { count: linkedPorts.length, ports: linkedPorts.map(port => `${port.name} (v${port.version})`).join(', ') })}
+                            </div>
+                          )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                    </div>
+                  );
+                })}
+              </div>
+              </ContentSkeleton>
             </CardContent>
           </Card>
           )

@@ -28,7 +28,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2 } from 'lucide-react';
+
 import { ConsumerPrincipal, DataProduct, DataProductStatus } from '@/types/data-product';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
 import { useTeams } from '@/hooks/use-teams';
@@ -37,12 +37,14 @@ import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload';
 import { ConsumerGroupsPicker } from '@/components/data-products/consumer-groups-picker';
 import { useProjectContext } from '@/stores/project-store';
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useDataProductTypes } from '@/hooks/use-data-product-types';
 import {
   dataProductTypeLabel,
   defaultDataProductTypeKey,
   pickableDataProductTypes,
 } from '@/lib/data-product-types';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
 import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
 import { stageLabel } from '@/lib/lifecycle-stages';
@@ -523,9 +525,10 @@ export default function DataProductCreateDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {teamsLoading ? (
-                    <SelectItem value="loading" disabled>
-                      {t('data-products:createDialog.loadingTeams')}
-                    </SelectItem>
+                    <LoadingSkeleton label={t('data-products:createDialog.loadingTeams')} className="space-y-2 p-2">
+                      <SkeletonLine height="h-4" width="w-3/4" />
+                      <SkeletonLine height="h-4" width="w-1/2" />
+                    </LoadingSkeleton>
                   ) : (
                     teams.map((team) => (
                       <SelectItem key={team.id} value={team.id}>
@@ -674,7 +677,7 @@ export default function DataProductCreateDialog({
               {t('common:actions.cancel')}
             </Button>
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isSubmitting && <ActionSpinner className="mr-2" />}
               {mode === 'edit' ? t('common:actions.saveChanges') : t('data-products:createDialog.createProductButton')}
             </Button>
           </DialogFooter>

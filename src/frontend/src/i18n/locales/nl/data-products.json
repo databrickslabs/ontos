@@ -270,12 +270,13 @@
       "deleteTitle": "Levering verwijderen",
       "linkAsset": "Asset koppelen",
       "linkAssetsTitle": "Assets koppelen aan \"{{portName}}\"",
-      "linkAssetsDescription": "Alleen leverbare assettypes (Tabel, View, Dataset, API Endpoint, ML Model) kunnen aan een output poort worden gekoppeld.",
+      "linkAssetsDescription": "Alleen assettypes die de ontologie toestaat voor een output poort kunnen worden gekoppeld.",
       "linkedToPort": "gekoppeld aan poort",
       "assetsLinkedTitle": "Assets gekoppeld",
       "assetsLinked": "{{count}} asset(s) gekoppeld aan {{portName}}",
       "assetUnlinked": "Asset ontkoppeld",
       "linkAssetsFailed": "Koppelen van assets mislukt",
+      "linkAssetTypesFailed": "Kon de assettypes die deze poort kan koppelen niet laden. Probeer het opnieuw.",
       "unlinkAssetFailed": "Ontkoppelen van asset mislukt"
     },
     "description": {

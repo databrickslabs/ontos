@@ -55,7 +55,7 @@ GRANT_FEATURE = 'compliance-template-values'
 
 # FeatureAccessLevel values and their order (features.ACCESS_LEVEL_ORDER). A row at or
 # above its grant already has it.
-_LEVEL_RANK = {'None': 0, 'Read-only': 1, 'Filtered': 2, 'Read/Write': 3, 'Full': 4, 'Admin': 5}
+_LEVEL_RANK = {'None': 0, 'Read-only': 1, 'Use': 1.5, 'Filtered': 2, 'Read/Write': 3, 'Full': 4, 'Admin': 5}
 
 # role name -> the level this migration grants (the #731 seed).
 GRANTS: Dict[str, str] = {

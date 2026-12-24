@@ -95,6 +95,10 @@
     "name": "Over",
     "description": "Informatie over de applicatie en zijn functies."
   },
+  "authority-resolution": {
+    "name": "Autoriteitsresolutie",
+    "description": "Stel Authority Relations (ARF) op en los agentbeslissingen ertegen op."
+  },
   "metadata-generation": {
     "name": "Metadatageneratie",
     "description": "Genereer, beoordeel en pas Unity Catalog-beschrijvingen toe met dbxmetagen."

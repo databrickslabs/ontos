@@ -1173,6 +1173,12 @@
         "valueNeedsVariable": "Use {ASSET.MATURITY} ou {ASSET.MATURITY_ORDER} na chave ou no valor.",
         "tablesOnlyHint": "Só tabelas e views com nome no Unity Catalog recebem a tag; schemas e catálogos não. A saída da execução conta os ativos ignorados e o motivo.",
         "prefixHint": "Comece a chave com o mesmo prefixo das outras chaves ativas (ontos_ por padrão), para que o job possa remover a tag quando uma tabela perde o nível."
+      },
+      "ucDomain": {
+        "title": "Tags de domínio do Unity Catalog",
+        "description": "Marca cada tabela com a tag de cada domínio do Unity Catalog a que ela pertence (domínios principal e adicionais vinculados ao Unity Catalog). A chave é o nome do domínio e a tag não tem valor, como os domínios do Unity Catalog exigem. Os formatos de chave e de valor não se aplicam.",
+        "invalidNameHint": "Um domínio cujo nome não pode ser uma chave de tag (por exemplo, tem hífen ou ponto) não recebe tag, e a saída da execução cita o nome. Renomeie o domínio para corrigir.",
+        "tablesOnlyHint": "Só tabelas: schemas e catálogos não recebem tag de domínio deste job."
       }
     },
     "entityPatterns": {
@@ -1403,6 +1409,12 @@
     "indirect": {
       "description": "Persistir alterações como arquivos YAML em um repositório Git para integração com CI/CD.",
       "gitInfo": "Configure o repositório Git na guia Git. As alterações serão exportadas para o UC Volume configurado em /git-export/.",
+      "autoCommit": {
+        "label": "Commit automático",
+        "description": "Fazer commit e push das alterações exportadas periodicamente. Desativado: um administrador as revisa e envia pela aba Git.",
+        "interval": "Intervalo (segundos)",
+        "intervalInvalid": "Informe um número inteiro de segundos entre {{min}} e {{max}}."
+      },
       "label": "Modo indireto"
     },
     "manual": {
@@ -1476,25 +1488,6 @@
       "data_product_type_seeded": "\"{{key}}\" é um tipo integrado e não pode ser excluído. Desative-o em vez disso.",
       "data_product_type_default_inactive": "\"{{key}}\" não pode ser padrão e inativo ao mesmo tempo. Torne outro tipo o padrão primeiro."
     }
-  },
-  "delivery": {
-    "description": "Configure como as alterações de governança são propagadas para sistemas externos. Vários modos podem estar ativos simultaneamente.",
-    "direct": {
-      "description": "Aplicar alterações diretamente no Unity Catalog via SDK (GRANTs, atribuições de tags).",
-      "dryRun": "Modo de simulação (registrar alterações sem aplicar)",
-      "label": "Modo direto"
-    },
-    "indirect": {
-      "description": "Persistir alterações como arquivos YAML em um repositório Git para integração com CI/CD.",
-      "gitInfo": "Configure o repositório Git na guia Git. As alterações serão exportadas para o UC Volume configurado em /git-export/.",
-      "label": "Modo indireto"
-    },
-    "manual": {
-      "description": "Gerar notificações para que administradores apliquem as alterações manualmente em sistemas externos.",
-      "label": "Modo manual"
-    },
-    "saveButton": "Configurações de entrega salvas com sucesso",
-    "title": "Modos de entrega"
   },
   "certificationLevels": {
     "title": "Níveis de certificação",
@@ -1592,13 +1585,16 @@
       "iconLabel": "Ícone",
       "colorLabel": "Cor",
       "previewLabel": "Pré-visualização",
-      "levelNamePreview": "Nome do nível"
+      "levelNamePreview": "Nome do nível",
+      "entityTypeHelp": "O padrão se aplica a qualquer tipo sem escada própria (produtos de dados e contratos). Os tipos que definem seus próprios níveis (p. ex. Relações de Autoridade) ignoram o Padrão."
     },
     "entityTypes": {
       "all": "Produtos e contratos de dados",
       "Asset": "Ativos (tabelas, views e metric views)",
       "DataProduct": "Produtos de dados",
-      "DataContract": "Contratos de dados"
+      "DataContract": "Contratos de dados",
+      "AuthorityRelation": "Relações de Autoridade",
+      "default": "Padrão"
     },
     "delete": {
       "title": "Excluir nível de maturidade?",
@@ -1621,7 +1617,15 @@
       "loaded_other": "{{count}} níveis de ativo criados",
       "alreadyLoaded": "Já existem níveis de ativos: nada foi alterado",
       "loadFailed": "Não foi possível carregar os níveis padrão de ativos"
-    }
+    },
+    "noLevelsForKind": "Nenhum nível de maturidade para este tipo. Altere o filtro ou adicione um.",
+    "filter": {
+      "allKinds": "Todos"
+    },
+    "noPoliciesAvailable": "Nenhuma política disponível",
+    "descriptionPerKind": "Defina a escada de maturidade por tipo de entidade (produtos de dados, contratos, relações de autoridade). Cada nível é controlado por políticas de conformidade; a ordenação é por tipo.",
+    "levelCount_one": "{{count}} nível",
+    "levelCount_other": "{{count}} níveis"
   },
   "directory": {
     "title": "Diretório",
@@ -1832,6 +1836,9 @@
       "hintPlaceholder": "Texto de dica (opcional)",
       "defaultPlaceholder": "Padrão (opcional)",
       "referencePlaceholder": "ID de referência (automático)",
+      "duplicateReferenceId": "Outro campo tem o ID de referência \"{{id}}\". Altere um deles.",
+      "compliance_field_duplicate_reference_id": "Outro campo deste modelo tem o ID de referência \"{{referenceId}}\".",
+      "compliance_field_duplicate_key": "Outro campo deste modelo tem a chave \"{{key}}\". Altere o rótulo dele.",
       "mandatory": "Obrigatório",
       "mandatoryWithDefault": "Este campo é obrigatório, mas tem um padrão: o padrão atende ao requisito, então os responsáveis podem publicar sem alterá-lo.",
       "cancel": "Cancelar",

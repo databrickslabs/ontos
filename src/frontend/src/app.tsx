@@ -39,6 +39,10 @@ import SecurityFeatures from './views/security-features';
 import AccessPolicies from './views/access-policies';
 import AccessPolicyDetails from './views/access-policy-details';
 import AccessPolicyReleaseDetails from './views/access-policy-release-details';
+import AuthorityResolution from './views/authority-resolution';
+import AuthorityRelationDetails from './views/authority-relation-details';
+import AuthorityPolicies from './views/authority-policies';
+import AuthorityPolicyDetails from './views/authority-policy-details';
 import DataAssetReviews from './views/data-asset-reviews';
 import MetadataGenerationView from './views/metadata-generation';
 import MetadataGenerationRunDetails from './views/metadata-generation-run-details';
@@ -79,6 +83,7 @@ import SchemaImporterView from './views/schema-importer';
 import SyncDomainsView from './views/sync-domains';
 import OwnerConsumersView from './views/owner-consumers';
 import OntologyGeneratorView from './views/ontology-generator';
+import { GraphCanvasSkeleton } from '@/components/common/list-view-skeleton';
 
 // Dev/prototype components
 const DevLineageView = lazy(() => import('./components/lineage/dev-lineage-route'));
@@ -268,6 +273,10 @@ export default function App() {
               {/* Retired mockups: Access Policies (audiences, targets) replace them. */}
               <Route path="/entitlements" element={<Navigate to="/access-policies?tab=audiences" replace />} />
               <Route path="/entitlements-sync" element={<Navigate to="/access-policies?tab=targets" replace />} />
+              <Route path="/authority-resolution" element={<AuthorityResolution />} />
+              <Route path="/authority-resolution/policies" element={<AuthorityPolicies />} />
+              <Route path="/authority-resolution/policies/:policyId" element={<AuthorityPolicyDetails />} />
+              <Route path="/authority-resolution/:relationId" element={<AuthorityRelationDetails />} />
 
               {/* Settings - sidebar layout with nested routes */}
               <Route path="/settings" element={<SettingsLayout />}>
@@ -317,7 +326,7 @@ export default function App() {
               <Route path="/user-docs/:docName" element={<DocumentationViewer />} />
 
               {/* Temporary dev route for lineage column view prototype */}
-              <Route path="/dev/lineage" element={<Suspense fallback={<div className="flex items-center justify-center h-96">Loading…</div>}><DevLineageView /></Suspense>} />
+              <Route path="/dev/lineage" element={<Suspense fallback={<div className="p-4"><GraphCanvasSkeleton showFilterPanel /></div>}><DevLineageView /></Suspense>} />
 
               <Route path="*" element={<NotFound />} />
             </Routes>

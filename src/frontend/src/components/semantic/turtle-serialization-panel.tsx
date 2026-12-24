@@ -8,7 +8,7 @@ import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { Copy } from 'lucide-react';
-import { Skeleton } from '@/components/ui/skeleton';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 
 interface TurtleSerializationPanelProps {
   conceptIri: string;
@@ -115,9 +115,9 @@ export function TurtleSerializationPanel({ conceptIri }: TurtleSerializationPane
 
       {loading && (
         <div className="space-y-2 py-2" data-testid="turtle-serialization-loading">
-          <Skeleton className="h-3 w-full" />
-          <Skeleton className="h-3 w-11/12" />
-          <Skeleton className="h-3 w-4/5" />
+          <SkeletonLine height="h-3" width="w-full" />
+          <SkeletonLine height="h-3" width="w-11/12" />
+          <SkeletonLine height="h-3" width="w-4/5" />
         </div>
       )}
 

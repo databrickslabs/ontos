@@ -197,3 +197,54 @@ def can_read_product(
         caller_email=caller_email, caller_groups=caller_groups, caller_team_ids=caller_team_ids,
         caller_project_ids=caller_project_ids, caller_username=caller_username,
     )
+
+
+def can_edit_product_values(
+    db: Any,
+    product: Any,
+    *,
+    is_admin: bool,
+    caller_email: Optional[str],
+    caller_groups: Iterable[str],
+    caller_username: Optional[str] = None,
+) -> bool:
+    """The edit rule of a product's compliance values (#731), with the caller's facts given.
+
+    Admin (data-products Admin), or an owner of the product: its draft owner, a
+    member of its owning team or of its project. Shared by the values route and
+    the ODPS import. Fails closed: an ownership lookup that errors denies.
+    """
+    if is_admin:
+        return True
+    try:
+        return caller_owns_product(
+            db, product, caller_email=caller_email, caller_groups=caller_groups,
+            # The draft owner is the caller's email or username (#2083), as on the product routes
+            caller_username=caller_username,
+        )
+    except Exception:
+        logger.exception(
+            "Ownership check failed for compliance values of product %s",
+            getattr(product, "id", None),
+        )
+        return False
+
+
+def is_product_admin_or_denies(request: Any, user: Any) -> bool:
+    """``is_product_read_admin``, False on error (fail closed)."""
+    try:
+        return is_product_read_admin(request, user)
+    except Exception:
+        logger.exception("Admin check failed for %s; denying", getattr(user, "email", None))
+        return False
+
+
+def caller_can_edit_product_values(request: Any, db: Any, user: Any, product: Any) -> bool:
+    """:func:`can_edit_product_values` for the caller of ``request``."""
+    return can_edit_product_values(
+        db, product,
+        is_admin=is_product_admin_or_denies(request, user),
+        caller_email=getattr(user, "email", None) if user else None,
+        caller_groups=(getattr(user, "groups", None) if user else None) or [],
+        caller_username=getattr(user, "username", None) if user else None,
+    )

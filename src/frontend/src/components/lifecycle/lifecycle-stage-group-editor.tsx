@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, GripVertical, Loader2, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import {
   DndContext,
   KeyboardSensor,
@@ -623,7 +624,7 @@ export default function LifecycleStageGroupEditor({
           </Button>
           {!readOnly && (
             <Button onClick={save} disabled={!canSave}>
-              {saving && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+              {saving && <ActionSpinner className="mr-1" />}
               {t('common:actions.save')}
             </Button>
           )}

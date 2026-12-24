@@ -8973,7 +8973,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 dataGranularityDescription=schema_obj.data_granularity_description,
                 relationships=[_relationship_read(r) for r in schema_obj.relationships] or None,
                 properties=prop_items,
-                propertyCount=len(props_by_object.get(schema_obj.id, [])),
+                propertyCount=len(prop_items),
                 context=self._build_context_dict(getattr(schema_obj, 'context', None)),
             ))
         

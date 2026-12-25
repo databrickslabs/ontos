@@ -1,11 +1,14 @@
 import os
+import asyncio
+import threading
+from functools import wraps
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Body, Depends, Request, BackgroundTasks, Query
-from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError, TypeAdapter
 import json
 import uuid
 from sqlalchemy.orm import Session
@@ -29,6 +32,8 @@ from src.models.data_products import (
 from src.models.users import UserInfo
 from databricks.sdk.errors import PermissionDenied
 
+from src.common.async_work import run_request_worker
+from src.common.database import manager_session_scope
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import effective_permissions_for_request, has_feature_permission
 from src.common.manager_dependencies import get_auth_manager
@@ -1441,7 +1446,8 @@ async def unlink_dataset_from_product(
 # --- Utility Endpoints ---
 
 @router.get('/data-products/statuses', response_model=List[str])
-async def get_data_product_statuses(
+@manager_session_scope(independent=True)
+def get_data_product_statuses(
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
@@ -1455,7 +1461,8 @@ async def get_data_product_statuses(
         raise HTTPException(status_code=500, detail=error_msg)
 
 @router.get('/data-products/types', response_model=List[str])
-async def get_data_product_types(
+@manager_session_scope(independent=True)
+def get_data_product_types(
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
@@ -1648,8 +1655,63 @@ async def upload_data_products(
             details=details_for_audit,
         )
 
-@router.get('/data-products', response_model=Any)
-async def get_data_products(
+_PRODUCT_LIST_ADAPTER = TypeAdapter(List[DataProduct])
+
+
+_PRODUCT_LIST_SLOTS = None
+_PRODUCT_LIST_SLOTS_LOCK = threading.Lock()
+
+
+def _product_list_slots():
+    # lru_cache alone allows simultaneous first misses to create separate gates.
+    # Serialize initialization as well as sharing the gate across ASGI loops.
+    global _PRODUCT_LIST_SLOTS
+    with _PRODUCT_LIST_SLOTS_LOCK:
+        if _PRODUCT_LIST_SLOTS is None:
+            from src.common.config import get_settings
+            settings = get_settings()
+            base = max(1, settings.DB_POOL_SIZE)
+            overflow = settings.DB_MAX_OVERFLOW
+            if settings.DB_POOL_SIZE == 0 or overflow == -1:
+                # SQLAlchemy's unlimited pool/overflow still needs bounded CPU work.
+                slots = 2 * base
+            else:
+                total = base + max(0, overflow)
+                # Reserve two connections where possible (one for a two-slot pool).
+                reserve = min(2, total - 1)
+                slots = max(1, min(base + max(0, overflow // 2), total - reserve))
+            _PRODUCT_LIST_SLOTS = threading.BoundedSemaphore(slots)
+        return _PRODUCT_LIST_SLOTS
+
+
+async def _product_list_read_slot(request: Request):
+    """Wait on the ASGI loop, before auth/DB dependencies consume worker capacity."""
+    gate = _product_list_slots()
+    acquired = False
+    try:
+        while not acquired:
+            if await request.is_disconnected():
+                raise HTTPException(status_code=499, detail="Client disconnected.")
+            acquired = gate.acquire(blocking=False)
+            if not acquired:
+                await asyncio.sleep(0.01)
+        yield
+    finally:
+        if acquired:
+            gate.release()
+
+
+def _product_list_worker(func):
+    @wraps(func)
+    async def offloaded(*args, **kwargs):
+        return await run_request_worker(func, *args, **kwargs)
+    return offloaded
+
+
+@router.get('/data-products', response_model=Any, dependencies=[Depends(_product_list_read_slot, scope="function")])
+@_product_list_worker
+@manager_session_scope(independent=True)
+def get_data_products(
     request: Request,
     project_id: Optional[str] = None,
     domain_id: Optional[str] = None,
@@ -1660,6 +1722,7 @@ async def get_data_products(
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
+    # The async wrapper runs this DB path in a request-context worker thread.
     try:
         logger.info(f"Retrieving data products via get_data_products route (project_id: {project_id})...")
 
@@ -1673,15 +1736,15 @@ async def get_data_products(
         # data-products via their role, but get cascade-restricted and see
         # an empty Products page.
         #
-        # ``is_user_feature_admin`` consults the same auth manager that
+        # ``is_user_feature_admin_sync`` consults the same auth manager that
         # ``/api/user/permissions`` uses, so the bypass aligns with the
         # user's effective permissions. The behavior for workspace-``admins``
         # users is unchanged (the helper short-circuits on workspace-admin
         # membership before doing role resolution).
-        from src.common.authorization import is_user_feature_admin
+        from src.common.authorization import is_user_feature_admin_sync
         user_groups = current_user.groups if current_user else []
         caller_email = current_user.email if current_user else None
-        is_admin = await is_user_feature_admin(
+        is_admin = is_user_feature_admin_sync(
             user_email=caller_email,
             user_groups=user_groups,
             feature_id=DATA_PRODUCTS_FEATURE_ID,
@@ -1724,6 +1787,11 @@ async def get_data_products(
                     f"caller will see only their draft-owned products"
                 )
 
+        # Membership reads are complete. Return their connection before the
+        # manager opens its separate read session; concurrent lists must not
+        # hold one connection while waiting for another from the same pool.
+        db.close()
+
         # Any-of domain filter (#520): a product matches when any of its assigned
         # domains (primary or additional) is in the requested set.
         wanted_domains = {d.strip() for d in (domain_ids.split(",") if domain_ids else []) if d.strip()}
@@ -1750,7 +1818,12 @@ async def get_data_products(
             f"Retrieved {len(products)} data products "
             f"(include_history={include_history})"
         )
-        return [p.model_dump() for p in products]
+        # Serialize the validated models directly in this worker. Avoid building
+        # dictionaries only for FastAPI to walk them again on the event loop.
+        return Response(
+            content=_PRODUCT_LIST_ADAPTER.dump_json(products, by_alias=False),
+            media_type="application/json",
+        )
     except Exception as e:
         error_msg = f"Error retrieving data products: {e!s}"
         logger.exception(error_msg)

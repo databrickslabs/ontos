@@ -644,10 +644,12 @@ class DataProduct(BaseModel):
 
     @model_validator(mode='wrap')
     @classmethod
-    def _fill_status_category(cls, data: Any, handler: Any):
+    def _fill_status_category(cls, data: Any, handler: Any, info: Any):
         # Through the session of the ORM row validated from, when there is one
         from src.controller.lifecycle_service import lifecycle_service
-        return lifecycle_service.fill_status_category(handler(data), data)
+        source = (info.context.get("_data_product_orm_source", data)
+                  if isinstance(info.context, dict) else data)
+        return lifecycle_service.fill_status_category(handler(data), source)
 
     model_config = {
         "from_attributes": True,

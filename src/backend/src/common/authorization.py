@@ -3,6 +3,7 @@ from typing import Any, Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
+from src.common.async_work import run_request_worker
 
 from src.controller.authorization_manager import (
     AuthorizationManager, normalize_email, role_matches,
@@ -16,7 +17,7 @@ from src.models.users import (
 from src.common.features import FeatureAccessLevel
 from src.common.api_errors import permission_check_failure
 from src.common.logging import get_logger
-from src.common.database import get_db
+from src.common.database import get_db, manager_session_scope
 from src.common.team_role_override import team_role_overrides
 # Import dependencies for user info and managers (adjust paths if needed)
 # Import dependencies needed for the moved function
@@ -85,8 +86,11 @@ async def resolve_effective_permissions(
     caller's SCIM userName, matched against ``assigned_users`` like the email (#1842).
     Raises ``RuntimeError`` when no ``AuthorizationManager`` is configured.
     """
-    return effective_permissions_for_request(
-        request, user_email, user_groups, auth_manager, user_username=user_username,
+    # Role and team lookups use synchronous SQLAlchemy sessions. Keep their
+    # request context (including ManagerSession's scope) in the worker thread.
+    return await run_request_worker(
+        _effective_permissions_read, request, user_email, user_groups, auth_manager,
+        user_username=user_username,
     )
 
 
@@ -97,6 +101,21 @@ async def is_user_feature_admin(
     request: Request,
     *,
     user_username: Optional[str] = None,
+) -> bool:
+    """Async form of :func:`is_user_feature_admin_sync`, with DB work off the event loop."""
+    return await run_request_worker(
+        _feature_admin_read, user_email, user_groups, feature_id, request,
+        user_username=user_username,
+    )
+
+
+def is_user_feature_admin_sync(
+    user_email: str | None,
+    user_groups: list[str] | None,
+    feature_id: str,
+    request: Request,
+    *,
+    user_username: str | None = None,
 ) -> bool:
     """Return True if the user has admin-level rights for the given feature.
 
@@ -136,8 +155,8 @@ async def is_user_feature_admin(
     try:
         if getattr(request.app.state, "authorization_manager", None) is None:
             return False
-        effective = await resolve_effective_permissions(
-            user_email, user_groups, request, user_username=user_username,
+        effective = effective_permissions_for_request(
+            request, user_email, user_groups, user_username=user_username,
         )
         return effective.get(feature_id) == FeatureAccessLevel.ADMIN
     except Exception:
@@ -394,8 +413,10 @@ async def get_user_details_from_sdk(
     if obo_token:
         logger.info("Using OBO token with current_user.me() for user lookup (no admin permissions required).")
         try:
-            obo_client = get_obo_workspace_client(request, settings)
-            user_info_response = manager.get_current_user(obo_client=obo_client, real_ip=real_ip)
+            obo_client = await run_request_worker(get_obo_workspace_client, request, settings)
+            user_info_response = await run_request_worker(
+                manager.get_current_user, obo_client=obo_client, real_ip=real_ip,
+            )
             return user_info_response
         except ValueError as e:
             logger.error("Configuration error using OBO client: %s", e)
@@ -429,7 +450,9 @@ async def get_user_details_from_sdk(
 
     try:
         # Call the manager method (fallback, requires admin permissions)
-        user_info_response = manager.get_user_details_by_email(user_email=user_email, real_ip=real_ip)
+        user_info_response = await run_request_worker(
+            manager.get_user_details_by_email, user_email=user_email, real_ip=real_ip,
+        )
         return user_info_response
 
     except ValueError as e:
@@ -678,6 +701,17 @@ def effective_permissions_for_request(
     )
     cache[key] = permissions
     return permissions
+
+
+@manager_session_scope(independent=True)
+def _effective_permissions_read(*args, **kwargs):
+    """Async entry points own a short-lived read scope in their worker thread."""
+    return effective_permissions_for_request(*args, **kwargs)
+
+
+@manager_session_scope(independent=True)
+def _feature_admin_read(*args, **kwargs):
+    return is_user_feature_admin_sync(*args, **kwargs)
 
 
 async def check_user_project_access(user_identifier: str, user_groups: List[str], project_id: str, request: Request) -> bool:

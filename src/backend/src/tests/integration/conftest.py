@@ -583,8 +583,16 @@ def db_session(request, db_session):
         instead: a session the app opened from the factory (the audit log's,
         which commits on its own) nests its SAVEPOINT inside it, and a rollback
         would undo that commit too, which in production stays."""
-        if failed and database._has_uncommitted_work(session):
-            session.rollback()
+        if failed:
+            if database._has_uncommitted_work(session):
+                session.rollback()
+            else:
+                # Releasing a read-only test SAVEPOINT is scope cleanup, not
+                # an application commit. Keep Session.commit spies meaningful
+                # when authorization ends its own scope before a write route.
+                transaction = session.get_transaction()
+                if transaction is not None:
+                    transaction.commit()
         else:
             session.commit()
 

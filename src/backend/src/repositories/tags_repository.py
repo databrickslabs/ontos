@@ -3,7 +3,7 @@ from uuid import UUID
 import json # For converting possible_values to JSON string for DB
 
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import select, func, delete, update
+from sqlalchemy import select, func, delete, update, cast, String
 
 from src.common.repository import CRUDBase
 from src.db_models.tags import TagDb, TagNamespaceDb, TagNamespacePermissionDb, EntityTagAssociationDb
@@ -367,9 +367,9 @@ class EntityTagAssociationRepository(CRUDBase[EntityTagAssociationDb, BaseModel,
         results = (
             db.query(
                 EntityTagAssociationDb.entity_id,
-                TagDb.id,
+                cast(TagDb.id, String).label("id"),
                 TagDb.name,
-                TagDb.namespace_id,
+                cast(TagDb.namespace_id, String).label("namespace_id"),
                 TagNamespaceDb.name.label("namespace_name"),
                 TagDb.status,
                 EntityTagAssociationDb.assigned_value,

@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Save, RefreshCw, Search, Settings2, Layers, ArrowUpDown, Check, AlertCircle } from 'lucide-react';
+import { Save, RefreshCw, Search, Settings2, Layers, ArrowUpDown, Check, AlertCircle, Sparkles, SpellCheck } from 'lucide-react';
 import {
   CardSkeleton,
   SkeletonLine,
@@ -27,6 +27,9 @@ import {
   SortField,
   // DefaultsConfig - unused
   RankingConfig,
+  HybridConfig,
+  SearchMode,
+  StemmingConfig,
 } from '@/types/settings';
 import { ActionSpinner } from '@/components/ui/action-spinner';
 
@@ -55,12 +58,107 @@ const ASSET_TYPE_DISPLAY_NAME_KEYS: Record<string, string> = {
   'data-domain': 'search.assetType.dataDomain',
 };
 
+const HYBRID_NUMBER_FIELDS: {
+  key: keyof HybridConfig; min: number; max: number; step: number; integer: boolean;
+}[] = [
+  { key: 'lexical_weight', min: 0, max: 10, step: 0.1, integer: false },
+  { key: 'bm25_weight', min: 0, max: 10, step: 0.1, integer: false },
+  { key: 'vector_weight', min: 0, max: 10, step: 0.1, integer: false },
+  { key: 'rrf_k', min: 1, max: 1000, step: 1, integer: true },
+  { key: 'candidate_limit', min: 1, max: 500, step: 1, integer: true },
+  { key: 'min_vector_similarity', min: -1, max: 1, step: 0.01, integer: false },
+];
+
+type StemmingChoice = 'inherit' | 'on' | 'off';
+
+/** A per-type / per-field stemming flag as a select value (null = inherit). */
+const toStemmingChoice = (value: boolean | null | undefined): StemmingChoice =>
+  value === true ? 'on' : value === false ? 'off' : 'inherit';
+
+const fromStemmingChoice = (choice: StemmingChoice): boolean | null =>
+  choice === 'on' ? true : choice === 'off' ? false : null;
+
+interface StemmingSelectProps {
+  id: string;
+  value: boolean | null | undefined;
+  onChange: (value: boolean | null) => void;
+  disabled?: boolean;
+}
+
+function StemmingSelect({ id, value, onChange, disabled }: StemmingSelectProps) {
+  const { t } = useTranslation(['settings']);
+  return (
+    <Select
+      value={toStemmingChoice(value)}
+      onValueChange={(choice) => onChange(fromStemmingChoice(choice as StemmingChoice))}
+      disabled={disabled}
+    >
+      <SelectTrigger id={id} data-testid={id}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {(['inherit', 'on', 'off'] as StemmingChoice[]).map((choice) => (
+          <SelectItem key={choice} value={choice}>
+            {t(`settings:search.stemmingOption.${choice}`)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+interface HybridNumberInputProps {
+  id: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  integer: boolean;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+}
+
+/** Number field that keeps the typed text while editing and validates on
+ *  blur/Enter: empty or invalid input reverts, values are clamped, and integer
+ *  settings are rounded (the API rejects fractions for them). */
+function HybridNumberInput({ id, value, min, max, step, integer, disabled, onCommit }: HybridNumberInputProps) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const parsed = Number(draft);
+    if (draft.trim() === '' || Number.isNaN(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, integer ? Math.round(parsed) : parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) onCommit(clamped);
+  };
+  return (
+    <Input
+      id={id}
+      type="number"
+      inputMode={integer ? 'numeric' : 'decimal'}
+      min={min}
+      max={max}
+      step={step}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+      disabled={disabled}
+    />
+  );
+}
+
 interface FieldConfigEditorProps {
   fieldName: string;
   config: FieldConfig;
   onChange: (config: FieldConfig) => void;
   disabled?: boolean;
   showSource?: boolean;
+  /** Makes control ids unique when the same field name appears under several types. */
+  idPrefix?: string;
 }
 
 function FieldConfigEditor({
@@ -69,6 +167,7 @@ function FieldConfigEditor({
   onChange,
   disabled = false,
   showSource = false,
+  idPrefix = '',
 }: FieldConfigEditorProps) {
   const { t } = useTranslation(['settings', 'common']);
   return (
@@ -96,7 +195,7 @@ function FieldConfigEditor({
       </div>
 
       {config.indexed && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="space-y-2">
             <Label className="text-sm">{t('settings:search.fieldEditor.matchType')}</Label>
             <Select
@@ -144,6 +243,18 @@ function FieldConfigEditor({
               className="w-24"
             />
             <p className="text-xs text-muted-foreground">{t('settings:search.fieldEditor.boostHelp')}</p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor={`${idPrefix}${fieldName}-stemming`} className="text-sm">
+              {t('settings:search.fieldEditor.stemming')}
+            </Label>
+            <StemmingSelect
+              id={`${idPrefix}${fieldName}-stemming`}
+              value={config.stemming}
+              onChange={(stemming) => onChange({ ...config, stemming })}
+              disabled={disabled}
+            />
           </div>
         </div>
       )}
@@ -209,6 +320,8 @@ export default function SearchConfigEditor() {
           defaults: config.defaults,
           asset_types: config.asset_types,
           ranking: config.ranking,
+          hybrid: config.hybrid,
+          stemming: config.stemming,
         }),
       });
       
@@ -304,6 +417,16 @@ export default function SearchConfigEditor() {
     updateConfig({ ranking });
   }, [updateConfig]);
 
+  const updateHybrid = useCallback((patch: Partial<HybridConfig>) => {
+    if (!config) return;
+    updateConfig({ hybrid: { ...config.hybrid, ...patch } });
+  }, [config, updateConfig]);
+
+  const updateStemming = useCallback((patch: Partial<StemmingConfig>) => {
+    if (!config) return;
+    updateConfig({ stemming: { ...config.stemming, ...patch } });
+  }, [config, updateConfig]);
+
   if (isLoading) {
     // Tab strip + 2 config sections
     return (
@@ -386,7 +509,7 @@ export default function SearchConfigEditor() {
         )}
 
         <Tabs defaultValue="defaults" className="space-y-4">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="flex h-auto w-full flex-wrap justify-start">
             <TabsTrigger value="defaults" className="flex items-center gap-2">
               <Settings2 className="h-4 w-4" />
               {t('settings:search.tabs.defaultFields')}
@@ -398,6 +521,14 @@ export default function SearchConfigEditor() {
             <TabsTrigger value="ranking" className="flex items-center gap-2">
               <ArrowUpDown className="h-4 w-4" />
               {t('settings:search.tabs.ranking')}
+            </TabsTrigger>
+            <TabsTrigger value="hybrid" className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4" />
+              {t('settings:search.tabs.hybrid')}
+            </TabsTrigger>
+            <TabsTrigger value="stemming" className="flex items-center gap-2">
+              <SpellCheck className="h-4 w-4" />
+              {t('settings:search.tabs.stemming')}
             </TabsTrigger>
           </TabsList>
 
@@ -484,6 +615,17 @@ export default function SearchConfigEditor() {
                         />
                         <Label htmlFor={`${assetType}-inherit`}>{t('settings:search.assetTypesTab.inheritDefaults')}</Label>
                       </div>
+                      <div className="flex items-center gap-2">
+                        <Label htmlFor={`${assetType}-stemming`}>{t('settings:search.assetTypesTab.stemming')}</Label>
+                        <div className="w-36">
+                          <StemmingSelect
+                            id={`${assetType}-stemming`}
+                            value={assetConfig.stemming}
+                            onChange={(stemming) => updateAssetType(assetType, { ...assetConfig, stemming })}
+                            disabled={!hasWriteAccess || !assetConfig.enabled}
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     {assetConfig.enabled && Object.keys(assetConfig.extra_fields).length > 0 && (
@@ -509,6 +651,7 @@ export default function SearchConfigEditor() {
                                 })}
                                 disabled={!hasWriteAccess}
                                 showSource
+                                idPrefix={`${assetType}-`}
                               />
                             ))}
                           </div>
@@ -597,6 +740,90 @@ export default function SearchConfigEditor() {
                 </p>
               </div>
             </div>
+          </TabsContent>
+
+          {/* Hybrid (keyword + semantic) Tab */}
+          <TabsContent value="hybrid" className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {t('settings:search.hybrid.description')}
+            </p>
+            {config.hybrid && (
+              <div className="grid gap-4">
+                <div className="space-y-2">
+                  <Label>{t('settings:search.hybrid.mode')}</Label>
+                  <Select
+                    value={config.hybrid.mode}
+                    onValueChange={(value) => updateHybrid({ mode: value as SearchMode })}
+                    disabled={!hasWriteAccess}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(['auto', 'hybrid', 'lexical', 'semantic'] as SearchMode[]).map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {t(`settings:search.hybrid.modes.${mode}`)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">{t('settings:search.hybrid.modeHelp')}</p>
+                </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  {HYBRID_NUMBER_FIELDS.map(({ key, min, max, step, integer }) => (
+                    <div key={key} className="space-y-2">
+                      <Label htmlFor={`hybrid-${key}`}>{t(`settings:search.hybrid.fields.${key}`)}</Label>
+                      <HybridNumberInput
+                        id={`hybrid-${key}`}
+                        value={config.hybrid[key] as number}
+                        min={min}
+                        max={max}
+                        step={step}
+                        integer={integer}
+                        disabled={!hasWriteAccess}
+                        onCommit={(v) => updateHybrid({ [key]: v } as Partial<HybridConfig>)}
+                      />
+                      <p className="text-xs text-muted-foreground">{t(`settings:search.hybrid.help.${key}`)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </TabsContent>
+
+          {/* Stemming Tab */}
+          <TabsContent value="stemming" className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {t('settings:search.stemming.description')}
+            </p>
+            {config.stemming && (
+              <div className="grid gap-4">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="stemming-enabled"
+                    checked={config.stemming.enabled}
+                    onCheckedChange={(enabled) => updateStemming({ enabled })}
+                    disabled={!hasWriteAccess}
+                  />
+                  <Label htmlFor="stemming-enabled">{t('settings:search.stemming.enabled')}</Label>
+                </div>
+                <p className="text-xs text-muted-foreground">{t('settings:search.stemming.enabledHelp')}</p>
+                <div className="space-y-2 max-w-xs">
+                  <Label htmlFor="stemming-weight">{t('settings:search.stemming.weight')}</Label>
+                  <HybridNumberInput
+                    id="stemming-weight"
+                    value={config.stemming.weight}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    integer={false}
+                    disabled={!hasWriteAccess}
+                    onCommit={(weight) => updateStemming({ weight })}
+                  />
+                  <p className="text-xs text-muted-foreground">{t('settings:search.stemming.weightHelp')}</p>
+                </div>
+              </div>
+            )}
           </TabsContent>
         </Tabs>
         <div className="flex justify-between pt-4">

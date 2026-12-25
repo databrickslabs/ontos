@@ -4,6 +4,7 @@ Data Contracts tools for LLM.
 Tools for searching, creating, updating, and deleting data contracts.
 """
 
+import asyncio
 import json
 from typing import Any, Dict, List, Optional, Tuple
 from src.common.features import FeatureAccessLevel
@@ -683,7 +684,16 @@ class SearchDataContractsTool(BaseTool):
             return vis.invalid_visibility(visibility, **{"contracts": []})
 
         try:
-            data = ctx.search_manager.query_index(
+            # The read rule and the visibility, before pagination and facets.
+            # Both searches run off the event loop: the query may be embedded
+            # by a remote endpoint (#1061, #1097 review).
+            allowed = await vis.allowed_ids_by_type(
+                ctx, "data-contract", visibility=applied,
+                min_certification_level=min_certification_level,
+                include_history=include_history, query=query, filters=search_filters,
+            )
+            data = await asyncio.to_thread(
+                ctx.search_manager.query_index,
                 query,
                 type_filter="data-contract",
                 filters=search_filters,
@@ -691,12 +701,7 @@ class SearchDataContractsTool(BaseTool):
                 offset=offset,
                 include_facets=include_facets,
                 fields=fields,
-                # The read rule and the visibility, before pagination and facets.
-                allowed_ids_by_type=vis.allowed_ids_by_type(
-                    ctx, "data-contract", visibility=applied,
-                    min_certification_level=min_certification_level,
-                    include_history=include_history, query=query, filters=search_filters,
-                ),
+                allowed_ids_by_type=allowed,
             )
             vis.annotate(ctx, data["results"], default_type="data-contract")
             # Tool name already carries the type; `link` is a UI-only route path.

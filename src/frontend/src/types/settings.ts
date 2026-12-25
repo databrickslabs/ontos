@@ -123,6 +123,8 @@ export interface FieldConfig {
     priority: number;
     boost: number;
     source?: string | null;
+    /** Match query stems in this field; null/absent = the type's setting, else the global default. */
+    stemming?: boolean | null;
 }
 
 export interface DefaultFieldsConfig {
@@ -140,6 +142,8 @@ export interface AssetTypeConfig {
     inherit_defaults: boolean;
     fields: Record<string, FieldConfig>;
     extra_fields: Record<string, FieldConfig>;
+    /** Stemming for this type's fields that don't set it; null/absent = the global default. */
+    stemming?: boolean | null;
 }
 
 export interface RankingConfig {
@@ -162,15 +166,38 @@ export interface SearchEngineStatus {
     status?: string;
 }
 
+export type SearchMode = 'auto' | 'lexical' | 'semantic' | 'hybrid';
+
+/** Keyword + semantic fusion (Reciprocal Rank Fusion) on the Postgres backend. */
+export interface HybridConfig {
+    mode: SearchMode;
+    lexical_weight: number;
+    bm25_weight: number;
+    vector_weight: number;
+    rrf_k: number;
+    candidate_limit: number;
+    min_vector_similarity: number;
+}
+
+/** Match query terms by their stem too (#1851); off by default. */
+export interface StemmingConfig {
+    enabled: boolean;
+    weight: number;
+}
+
 export interface SearchConfig {
     version: string;
     defaults: DefaultsConfig;
     asset_types: Record<string, AssetTypeConfig>;
     ranking: RankingConfig;
+    hybrid: HybridConfig;
+    stemming: StemmingConfig;
 }
 
 export interface SearchConfigUpdate {
     defaults?: DefaultsConfig;
     asset_types?: Record<string, AssetTypeConfig>;
     ranking?: RankingConfig;
+    hybrid?: HybridConfig;
+    stemming?: StemmingConfig;
 }

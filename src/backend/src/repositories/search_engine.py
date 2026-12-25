@@ -225,7 +225,15 @@ def prepare_engine(
 
 # Session-level advisory lock: replicas build and drop engine indexes one at a time, so
 # one replica's cleanup of an invalid CONCURRENTLY build can't drop another's in-progress one.
+# Advisory locks are database-wide, so every search lock is the two-key form
+# ``(key, SCHEMA_LOCK_KEY_SQL)``: Ontos instances that share a database, one schema each,
+# don't contend, and the replicas of one instance (same schema) still serialize. The
+# reindex job takes the same pair (workflows/search_index_reindex).
 SEARCH_INDEX_LOCK_KEY = 866002
+# Second advisory-lock key: the schema the session works in. coalesce: current_schema()
+# is NULL when no search_path schema exists, and the lock functions are strict (a NULL
+# key would return NULL without taking any lock).
+SCHEMA_LOCK_KEY_SQL = "hashtext(coalesce(current_schema(), ''))"
 
 
 # How long startup waits for another replica's index DDL before it leaves the
@@ -244,13 +252,15 @@ def _index_lock(session_factory: Callable, wait: Optional[str] = None):
     with _autocommit(session_factory) as conn:
         if wait:
             conn.execute(text("SELECT set_config('lock_timeout', :t, false)"), {"t": wait})
-        conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+        conn.execute(text(f"SELECT pg_advisory_lock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                     {"k": SEARCH_INDEX_LOCK_KEY})
         if wait:
             conn.execute(text("RESET lock_timeout"))
         try:
             yield
         finally:
-            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text(f"SELECT pg_advisory_unlock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                         {"k": SEARCH_INDEX_LOCK_KEY})
 # Added outside Alembic (pgvector is optional); alembic/env.py ignores them.
 # embedding_model (#1096): the model a row was embedded with, so another model of the
 # same size re-embeds it.

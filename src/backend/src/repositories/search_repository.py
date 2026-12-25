@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, Iterable, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -23,7 +24,7 @@ from src.common.search_interfaces import TYPE_PREFIX_WILDCARD, SearchIndexItem
 from src.controller.search_scoring import is_list_query, tokenize
 from src.models.search_config import SearchConfig
 from src.repositories import search_scoring_sql
-from src.repositories.search_engine import SearchEngine
+from src.repositories.search_engine import SCHEMA_LOCK_KEY_SQL, SearchEngine
 
 logger = get_logger(__name__)
 
@@ -280,7 +281,9 @@ def _matches_cte(
     return cte, s.params, s.order_by
 
 
-def _row_to_result(row: Any, with_score: bool, fields: Optional[List[str]] = None) -> Dict[str, Any]:
+def _row_to_result(
+    row: Any, with_score: bool, fields: Optional[List[str]] = None, score: Optional[float] = None,
+) -> Dict[str, Any]:
     """Postgres backend row → MCP result dict (mirror of ``_to_result`` in
     ``search_scoring.py``). ``feature_id`` is intentionally omitted; it
     duplicates ``type`` for MCP consumers."""
@@ -304,7 +307,9 @@ def _row_to_result(row: Any, with_score: bool, fields: Optional[List[str]] = Non
     for f in _RESULT_FIELDS:
         if extra.get(f):
             result[f] = extra[f]
-    if with_score:
+    if score is not None:  # fused RRF score (hybrid): small values, so more digits
+        result["relevance_score"] = round(float(score), 6)
+    elif with_score:
         result["relevance_score"] = round(float(m["score"]), 4)
     if fields:
         allowed = set(fields) | {"id"}
@@ -449,8 +454,15 @@ def match_ids(
     config: Optional[SearchConfig] = None,
     engine: Optional[SearchEngine] = None,
     trgm_threshold: float = 0.45,
+    query_vector: Optional[List[float]] = None,
+    mode: str = "lexical",
 ) -> List[str]:
     """Document ids that ``search`` would match (same scorer, same WHERE), unpaginated.
+
+    When ``hybrid_search`` fuses (hybrid, with or without a query vector, or
+    semantic with one; not a list query) the ids are its fused matches
+    (keyword, BM25, semantic and typo fallback), so the allow-list keeps every
+    id the final search can return.
 
     Used by the visibility resolver to pick the newest matching version without
     building result rows. Applies the same typo fallback as ``search`` when the
@@ -458,6 +470,19 @@ def match_ids(
     still resolves for ``search_data_products`` / ``search_data_contracts``.
     """
     config = config or _default_config()
+    # The same condition as hybrid_search's own fusion (#1097 Isaac review)
+    if (mode != "lexical" and not is_list_query(query)
+            and not (mode == "semantic" and not query_vector)):
+        # Every keyword match (not just a page), so the allow-list is exact.
+        # A semantic-only list that fails falls through to the keyword matches
+        # below, like hybrid_search's own fallback.
+        try:
+            fused = _fuse(db, query, query_vector, mode, need=_ALL_MATCHES, type_filter=type_filter,
+                          filters=filters, allowed_features=None, config=config, engine=engine,
+                          trgm_threshold=trgm_threshold, allowed_ids_by_type=allowed_ids_by_type)
+            return [] if fused is None else [i for i, _ in fused.order]
+        except _SemanticListUnavailable:
+            pass
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
     where, params = _where(type_filter, filters, None, disabled, allowed_ids_by_type)
     params.update(dparams)
@@ -650,6 +675,7 @@ def search_index_items(
 
 
 # Transaction-scoped advisory lock: replicas serialize full rebuilds of search_documents.
+# Keyed on the schema too (search_engine.SCHEMA_LOCK_KEY_SQL), like every search lock.
 SEARCH_REBUILD_LOCK_KEY = 866001
 # Field tsvector -> the Settings field(s) whose boost weights it. aux_text carries
 # tags + domains + owner + concept labels, so it takes the highest of those
@@ -672,6 +698,7 @@ def bm25_rank(
     filters: Optional[Dict[str, Optional[str]]] = None,
     allowed_features: Iterable[str],
     allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
     limit: int = 100,
 ) -> List[tuple[str, float]]:
     """BM25 ranked list ``[(search_documents.id, score)]``, best first (lakebase engine).
@@ -701,7 +728,7 @@ def bm25_rank(
     per_field_k = min(max(limit * 3, 100), 1000)
 
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
-    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type, types)
     params = {**params, **dparams, "bm25_q": q, "bm25_k": per_field_k, "bm25_limit": limit}
     to_query = engine.bm25("to_bm25query")
     op = engine.bm25_op()
@@ -924,7 +951,8 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
     after the other (released at commit).
     """
     if db.get_bind().dialect.name == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEARCH_REBUILD_LOCK_KEY})
+        db.execute(text(f"SELECT pg_advisory_xact_lock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                   {"k": SEARCH_REBUILD_LOCK_KEY})
     rows = list(items)
     db.execute(
         text("DELETE FROM search_documents WHERE NOT (id = ANY(:ids))"),
@@ -934,9 +962,11 @@ def replace_all(db: Session, items: Iterable[SearchIndexItem]) -> int:
 
 # --- background reconcile primitives (SearchManager._reconcile_postgres) ------
 
-# Advisory-lock key so only one app replica reconciles at a time (arbitrary,
-# stable 64-bit value; "ontos-search-reconcile").
-RECONCILE_LOCK_KEY = 0x6F6E746F73535243
+# Advisory-lock key so only one app replica of an instance reconciles at a time. The
+# second key is the schema (search_engine.SCHEMA_LOCK_KEY_SQL), so instances sharing a
+# database reconcile independently. It was the single 64-bit key 0x6F6E746F73535243
+# ("ontos-search-reconcile") before; the two-key form needs a 32-bit first key.
+RECONCILE_LOCK_KEY = 866003
 
 
 def count_documents(db: Session) -> int:
@@ -963,12 +993,270 @@ def try_reconcile_lock(db: Session) -> bool:
     """Session-level advisory lock; held until ``release_reconcile_lock`` or the
     connection closes, so a crashed replica never leaves it stuck."""
     return bool(
-        db.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": RECONCILE_LOCK_KEY}).scalar()
+        db.execute(text(f"SELECT pg_try_advisory_lock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+                   {"k": RECONCILE_LOCK_KEY}).scalar()
     )
 
 
 def release_reconcile_lock(db: Session) -> None:
-    db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": RECONCILE_LOCK_KEY})
+    db.execute(text(f"SELECT pg_advisory_unlock(:k, {SCHEMA_LOCK_KEY_SQL})"),
+               {"k": RECONCILE_LOCK_KEY})
 def indexed_types(db: Session) -> List[str]:
     """Distinct document types currently in the search index."""
     return [r[0] for r in db.execute(text("SELECT DISTINCT type FROM search_documents"))]
+
+
+# --- hybrid fusion (#1061) ---------------------------------------------------
+
+@dataclass
+class _Fused:
+    """A fused ranking: ``order`` is a correct prefix of the full result list
+    (at least the ``need`` best), ``total`` counts the whole list, and
+    ``prefix``/``rel``/``params`` describe the result set for facets."""
+    order: List[tuple[str, float]]
+    total: int
+    prefix: str
+    rel: str
+    params: Dict[str, Any]
+    rows: Dict[str, Any]  # full rows already read (the keyword window)
+
+
+def _rrf(lists: Sequence[tuple[float, Dict[str, int]]], k: int) -> Dict[str, float]:
+    scores: Dict[str, float] = {}
+    for weight, ranks in lists:
+        for doc_id, rank in ranks.items():
+            scores[doc_id] = scores.get(doc_id, 0.0) + weight / (k + rank)
+    return scores
+
+
+def _feature_filter(db: Session, allowed_features: Optional[Iterable[str]]) -> List[str]:
+    """The feature list for the BM25 and semantic lists. A caller that applies no feature
+    filter (None, as keyword search allows) gets every feature in the index, so the
+    fused ranking is unrestricted like the keyword one; the lists themselves refuse None."""
+    if allowed_features is not None:
+        return list(allowed_features)
+    return [r[0] for r in db.execute(text(
+        "SELECT DISTINCT feature_id FROM search_documents WHERE feature_id IS NOT NULL"))]
+
+
+class _SemanticListUnavailable(Exception):
+    """Semantic-only mode lost its only list to a SQL error. Callers answer
+    from keyword search, as they do when the query can't be embedded."""
+
+
+def _optional_list(db: Session, what: str, fn) -> Optional[List[tuple[str, float]]]:
+    """Run an optional ranked list (semantic, BM25) in a savepoint: if its SQL
+    fails (an index or operator missing, a vector of the wrong size), the
+    transaction stays usable and the search answers from the other lists.
+    Returns None on failure, so it isn't mistaken for a list with no hits."""
+    try:
+        with db.begin_nested():
+            return list(fn())
+    except Exception as e:
+        logger.warning(f"Hybrid search: {what} list unavailable, continuing without it: {e}")
+        return None
+
+
+# Rows read from the keyword list for an exact, unpaginated fused id set.
+_ALL_MATCHES = 1_000_000
+
+
+def _fuse(
+    db: Session, query: str, query_vector: Optional[List[float]], mode: str, *, need: int,
+    type_filter, filters, allowed_features, config: SearchConfig, engine: Optional[SearchEngine],
+    trgm_threshold: float, allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    types: Optional[Iterable[str]] = None,
+) -> Optional[_Fused]:
+    """Reciprocal Rank Fusion of the Settings-driven keyword ranking (all its
+    matches), BM25 (lakebase engine) and the semantic list (top
+    ``candidate_limit`` above ``min_vector_similarity``).
+
+    The result set is every keyword match plus the BM25/semantic hits that
+    aren't keyword matches, so ``total`` stays exact. The keyword list is read
+    to ``max(candidate_limit, need)``; any other list's hit beyond that gets its
+    exact keyword rank. Every keyword match not read then scores below at least
+    ``need`` documents that were, so ``order`` is exact for the requested page.
+    Returns None when the query has no terms. Raises ``_SemanticListUnavailable``
+    when ``mode="semantic"`` and the semantic list's SQL fails."""
+    h = config.hybrid
+    tokens = tokenize(query)
+    if not tokens:
+        return None
+    disabled, dparams = search_scoring_sql.disabled_where_only(config)
+    where, params = _where(type_filter, filters, allowed_features, disabled, allowed_ids_by_type, types)
+    params.update(dparams)
+
+    lists: List[tuple[float, Dict[str, int]]] = []
+    prefix, rel, lex_total, lex_ranks, window = "", "", 0, {}, {}
+    rank_sql = ""  # SELECT id, rn over the whole keyword list (for hits past the window)
+    if mode == "hybrid":
+        prefix, sparams, order_by = _matches_cte(config, tokens, where)
+        params.update(sparams)
+        n = max(h.candidate_limit, need)
+        rows = list(db.execute(
+            text(f"{prefix}SELECT *, count(*) OVER() AS total_count FROM matches ORDER BY {order_by} LIMIT :hy_n"),
+            {**params, "hy_n": n},
+        ))
+        rel = "matches"
+        rank_sql = f"{prefix}SELECT id, row_number() OVER (ORDER BY {order_by}) AS rn FROM matches"
+        if not rows and engine is not None and engine.has_trgm:
+            fb = _trgm_fallback(db, query, where, params, trgm_threshold, limit=n, offset=0, engine=engine)
+            if fb is not None:
+                rows, _, rel, params = fb
+                prefix = ""
+                rank_sql = (f"SELECT r.id, row_number() OVER (ORDER BY r.score DESC, "
+                            f"{search_scoring_sql.list_order_sql()}) AS rn FROM {rel} AS r")
+        if rows:
+            lex_total = int(rows[0]._mapping["total_count"])
+            window = {r._mapping["id"]: r for r in rows}
+            lex_ranks = {r._mapping["id"]: i for i, r in enumerate(rows, 1)}
+        lists.append((h.lexical_weight, lex_ranks))
+        if engine is not None and engine.has_bm25 and h.bm25_weight > 0:
+            bm = _optional_list(db, "BM25", lambda: bm25_rank(
+                db, query, config=config, engine=engine, type_filter=type_filter, filters=filters,
+                allowed_features=_feature_filter(db, allowed_features),
+                allowed_ids_by_type=allowed_ids_by_type,
+                types=types, limit=h.candidate_limit)) or []
+            lists.append((h.bm25_weight, {i: r for r, (i, _) in enumerate(bm, 1)}))
+    if query_vector and h.vector_weight > 0:
+        vec = _optional_list(db, "semantic", lambda: vector_rank(
+            db, query_vector, config=config, engine=engine, type_filter=type_filter,
+            filters=filters, allowed_features=_feature_filter(db, allowed_features),
+            allowed_ids_by_type=allowed_ids_by_type, types=types, limit=h.candidate_limit))
+        if vec is None:
+            if mode == "semantic":
+                raise _SemanticListUnavailable()
+            vec = []  # hybrid: the keyword lists still answer
+        lists.append((h.vector_weight, {
+            i: r for r, (i, _) in enumerate((x for x in vec if x[1] >= h.min_vector_similarity), 1)
+        }))
+
+    non_lexical = lists[1:] if mode == "hybrid" else lists
+    others = {i for _, ranks in non_lexical for i in ranks} - set(lex_ranks)
+    if others and lex_total > len(lex_ranks):
+        # Hits from the other lists that are keyword matches past the window:
+        # exact keyword rank, so they're neither under-ranked nor counted twice.
+        beyond = db.execute(text(f"SELECT id, rn FROM ({rank_sql}) m WHERE id = ANY(:hy_ids)"),
+                            {**params, "hy_ids": list(others)})
+        for r in beyond:
+            lex_ranks[r._mapping["id"]] = int(r._mapping["rn"])
+    extras = sorted(others - set(lex_ranks))
+
+    scores = _rrf(lists, h.rrf_k)
+    inf = float("inf")
+    order = sorted(
+        scores.items(),
+        key=lambda kv: (-kv[1], lex_ranks.get(kv[0], inf), kv[0]),
+    )
+    if lex_total and rel:
+        facet_rel = (f"(SELECT id, type, extra_data, tags FROM {rel} AS lx "
+                     "UNION SELECT id, type, extra_data, tags FROM search_documents WHERE id = ANY(:hy_extra))")
+    else:
+        facet_rel = "(SELECT id, type, extra_data, tags FROM search_documents WHERE id = ANY(:hy_extra))"
+    return _Fused(order=order, total=lex_total + len(extras), prefix=prefix, rel=facet_rel,
+                  params={**params, "hy_extra": extras}, rows=window)
+
+
+def _rows_by_id(db: Session, ids: List[str]) -> Dict[str, Any]:
+    if not ids:
+        return {}
+    rows = db.execute(text(f"SELECT {_COLS} FROM search_documents WHERE id = ANY(:ids)"),
+                      {"ids": ids})
+    return {r._mapping["id"]: r for r in rows}
+
+
+def hybrid_search(
+    db: Session,
+    query: str,
+    *,
+    query_vector: Optional[List[float]],
+    mode: str = "hybrid",
+    type_filter: Optional[str] = None,
+    filters: Optional[Dict[str, Optional[str]]] = None,
+    allowed_features: Optional[Iterable[str]] = None,
+    limit: int = 25,
+    offset: int = 0,
+    include_facets: bool = True,
+    fields: Optional[List[str]] = None,
+    config: Optional[SearchConfig] = None,
+    engine: Optional[SearchEngine] = None,
+    trgm_threshold: float = 0.45,
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+) -> Dict[str, Any]:
+    """``search`` with keyword + semantic fusion (``mode="hybrid"``) or the
+    semantic list alone (``"semantic"``). Same result shape; ``relevance_score``
+    is the fused RRF score. List queries and ``"lexical"`` go to ``search``."""
+    config = config or _default_config()
+
+    def keyword():
+        return search(db, query, type_filter=type_filter, filters=filters, allowed_features=allowed_features,
+                      limit=limit, offset=offset, include_facets=include_facets, fields=fields,
+                      allowed_ids_by_type=allowed_ids_by_type,
+                      config=config, engine=engine, trgm_threshold=trgm_threshold)
+
+    if mode == "lexical" or is_list_query(query) or (mode == "semantic" and not query_vector):
+        return keyword()
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    try:
+        fused = _fuse(db, query, query_vector, mode, need=offset + limit, type_filter=type_filter,
+                      filters=filters, allowed_features=allowed_features, config=config, engine=engine,
+                      trgm_threshold=trgm_threshold, allowed_ids_by_type=allowed_ids_by_type)
+    except _SemanticListUnavailable:
+        return keyword()  # same fallback as a failed query embedding
+    if fused is None:
+        return _empty(query, limit, offset)
+    page = fused.order[offset:offset + limit]
+    rows = {**fused.rows, **_rows_by_id(db, [i for i, _ in page if i not in fused.rows])}
+    results = [_row_to_result(rows[i], with_score=True, fields=fields, score=score)
+               for i, score in page if i in rows]
+    return {
+        "results": results,
+        "total_count": fused.total,
+        "returned": len(results),
+        "offset": offset,
+        "limit": limit,
+        "has_more": (offset + len(results)) < fused.total,
+        "facets": _facets(db, fused.prefix, fused.rel, fused.params) if include_facets else {},
+        "query": query,
+    }
+
+
+def hybrid_search_items(
+    db: Session,
+    query: str,
+    *,
+    query_vector: Optional[List[float]],
+    mode: str = "hybrid",
+    allowed_features: Optional[Iterable[str]] = None,
+    allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+    limit: int = 200,
+    types: Optional[Iterable[str]] = None,
+    config: Optional[SearchConfig] = None,
+    engine: Optional[SearchEngine] = None,
+    trgm_threshold: float = 0.45,
+) -> List[SearchIndexItem]:
+    """REST counterpart of ``hybrid_search`` (ranked items; caller applies auth).
+    ``types`` applies in the query, before ``limit``. The permission rules
+    (``allowed_features``, ``allowed_ids_by_type``) apply in every list, before it."""
+    config = config or _default_config()
+    q = (query or "").strip()
+    def keyword():
+        return search_index_items(db, q, allowed_features=allowed_features,
+                                  allowed_ids_by_type=allowed_ids_by_type, limit=limit, types=types,
+                                  config=config, engine=engine, trgm_threshold=trgm_threshold)
+
+    if mode == "lexical" or q.lower().startswith("tag:") or (mode == "semantic" and not query_vector):
+        return keyword()
+    limit = max(1, min(limit, 500))
+    try:
+        fused = _fuse(db, q, query_vector, mode, need=limit, type_filter=None, filters=None,
+                      allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
+                      config=config, engine=engine, trgm_threshold=trgm_threshold, types=types)
+    except _SemanticListUnavailable:
+        return keyword()  # same fallback as a failed query embedding
+    if fused is None:
+        return []
+    ids = [i for i, _ in fused.order[:limit]]
+    rows = {**fused.rows, **_rows_by_id(db, [i for i in ids if i not in fused.rows])}
+    return [_row_to_item(rows[i]) for i in ids if i in rows]

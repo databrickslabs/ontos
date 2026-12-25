@@ -22,7 +22,8 @@ tries. A vector size that doesn't match the column fails the cycle without
 retry; the work waits for the next run.
 
 Rows are pending per embedding model (``embedding_model``): switching
-``SEARCH_EMBEDDING_ENDPOINT`` re-embeds every row, even at the same size.
+``SEARCH_EMBEDDING_ENDPOINT``, or bumping ``SEARCH_EMBEDDING_MODEL_VERSION``,
+re-embeds every row, even at the same size.
 """
 from __future__ import annotations
 
@@ -114,8 +115,10 @@ class EmbeddingWorker:
 
     @property
     def model(self) -> str:
-        """The model rows are embedded with (the endpoint name); keys the pending queue."""
-        return getattr(self._embedder, "endpoint", "") or ""
+        """The model rows are embedded with; keys the pending queue. The endpoint name,
+        plus SEARCH_EMBEDDING_MODEL_VERSION when set (``DatabricksEmbedder.model_key``)."""
+        return (getattr(self._embedder, "model_key", None)
+                or getattr(self._embedder, "endpoint", "") or "")
 
     def notify(self) -> None:
         """Documents changed: embed them soon (debounced)."""

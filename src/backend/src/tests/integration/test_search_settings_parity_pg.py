@@ -97,6 +97,8 @@ QUERIES = [
     "customer", "customer churn", "churn data product", "sales", "Sales Orders",
     "cust", "retention", "finance ops", "growth", "ml", "orders contract",
     "custmer", "1.2.0", "!!!", "zzz-no-match", "customer/retention",
+    # plurals and -y words: their stems differ from the term (#1851)
+    "customers", "orders contracts", "churns analytics", "squads", "finances policy",
 ]
 
 
@@ -138,6 +140,23 @@ def _variants():
         for fc in list(at.fields.values()) + list(at.extra_fields.values()):
             fc.match_type = MatchType.FUZZY
     out["fuzzy_and_exact"] = match_types
+
+    # Stemming (#1851): on everywhere, and mixed per type / per field.
+    stem_all = copy.deepcopy(base)
+    stem_all.stemming.enabled = True
+    out["stemming_on"] = stem_all
+
+    stem_mixed = copy.deepcopy(base)
+    stem_mixed.stemming.weight = 0.75
+    stem_mixed.defaults.fields.description.stemming = True       # inherited default field
+    stem_mixed.asset_types["data-product"].stemming = True        # whole type ...
+    stem_mixed.asset_types["data-product"].extra_fields["owner"].stemming = False  # ... but one field
+    stem_mixed.asset_types["asset"].stemming = False              # type beats the default field
+    out["stemming_mixed"] = stem_mixed
+
+    stem_fuzzy = copy.deepcopy(match_types)                       # stems with fuzzy + exact fields
+    stem_fuzzy.stemming.enabled = True
+    out["stemming_fuzzy_and_exact"] = stem_fuzzy
     return out
 
 

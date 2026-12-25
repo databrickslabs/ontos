@@ -20,7 +20,8 @@ newest version that matches. Get-by-id tools
 use the read rule only.
 """
 
-from typing import Any, Dict, Iterable, List, Optional
+import asyncio
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.common.version_visibility import collapse_by_family
 from src.tools import read_access
@@ -119,7 +120,65 @@ def _newest_per_family(rows: List[Any]) -> List[Any]:
     return collapse_by_family(rows, elevated_family_ids=families, is_admin=True)
 
 
-def allowed_ids_by_type(
+def _visibility_plan(
+    ctx: ToolContext,
+    type_filter: Optional[str],
+    *,
+    visibility: str,
+    min_certification_level: Optional[int],
+    include_history: bool,
+) -> Dict[str, Tuple[str, List[Any], set]]:
+    """Index type -> (id prefix, candidate rows, their index ids), read through
+    ``ctx.db``. A type absent from the plan is not restricted."""
+    plan: Dict[str, Tuple[str, List[Any], set]] = {}
+    for kind, (prefix, _entity_type) in _KINDS.items():
+        if type_filter not in (None, "", kind):
+            continue
+        if (visibility == READABLE and min_certification_level is None and include_history
+                and read_access.reads_all(ctx, kind)):
+            continue
+        rows = _candidate_rows(ctx, kind, visibility=visibility,
+                               min_certification_level=min_certification_level)
+        plan[kind] = (prefix, rows, {f"{prefix}{r.id}" for r in rows})
+    return plan
+
+
+def _needs_match(ctx: ToolContext, plan: Dict[str, Tuple[str, List[Any], set]],
+                 include_history: bool) -> bool:
+    return (not include_history and ctx.search_manager is not None
+            and any(rows for _prefix, rows, _ids in plan.values()))
+
+
+def _match_plan(search_manager: Any, plan: Dict[str, Tuple[str, List[Any], set]],
+                query: str, filters: Optional[Dict[str, Optional[str]]]) -> Dict[str, set]:
+    """Index type -> the candidate ids matching ``query`` and ``filters``.
+
+    The search backend may embed the query here (hybrid/auto, #1061), so the
+    tools run it on a worker thread (#1097 review). It reads only the plan's
+    ids and the search backend (its own sessions), never the request's Session.
+    """
+    return {
+        kind: set(search_manager.match_ids(
+            query, type_filter=kind, filters=filters, allowed_ids_by_type={kind: ids},
+        ))
+        for kind, (_prefix, rows, ids) in plan.items() if rows
+    }
+
+
+def _allowed_from(plan: Dict[str, Tuple[str, List[Any], set]],
+                  matched: Optional[Dict[str, set]]) -> Dict[str, set]:
+    """The allow-list: with ``matched``, the newest matching version of each family."""
+    allowed: Dict[str, set] = {}
+    for kind, (prefix, rows, ids) in plan.items():
+        if matched is not None and rows:
+            by_item = {f"{prefix}{r.id}": r for r in rows}
+            kept = _newest_per_family([by_item[i] for i in matched.get(kind, ()) if i in by_item])
+            ids = {f"{prefix}{r.id}" for r in kept}
+        allowed[kind] = ids
+    return allowed
+
+
+async def allowed_ids_by_type(
     ctx: ToolContext,
     type_filter: Optional[str] = None,
     *,
@@ -137,26 +196,20 @@ def allowed_ids_by_type(
     the newest *matching* version of each family is kept, as the REST lists
     filter first and collapse after. A type absent from the result is not
     restricted (a feature admin reading everything, all versions).
+
+    The match runs on a worker thread (#1097 review): it may embed the query
+    by a remote endpoint (hybrid/auto), which must not stall the event loop.
+    The request's Session stays on the loop thread: the candidate rows are read
+    before the hand-off and collapsed per family after it; the worker uses only
+    the search backend.
     """
-    allowed: Dict[str, set] = {}
-    for kind, (prefix, _entity_type) in _KINDS.items():
-        if type_filter not in (None, "", kind):
-            continue
-        if (visibility == READABLE and min_certification_level is None and include_history
-                and read_access.reads_all(ctx, kind)):
-            continue
-        rows = _candidate_rows(ctx, kind, visibility=visibility,
-                               min_certification_level=min_certification_level)
-        ids = {f"{prefix}{r.id}" for r in rows}
-        if not include_history and ctx.search_manager is not None and rows:
-            matched = set(ctx.search_manager.match_ids(
-                query, type_filter=kind, filters=filters, allowed_ids_by_type={kind: ids},
-            ))
-            by_item = {f"{prefix}{r.id}": r for r in rows}
-            rows = _newest_per_family([by_item[i] for i in matched if i in by_item])
-            ids = {f"{prefix}{r.id}" for r in rows}
-        allowed[kind] = ids
-    return allowed
+    plan = _visibility_plan(ctx, type_filter, visibility=visibility,
+                            min_certification_level=min_certification_level,
+                            include_history=include_history)
+    matched = None
+    if _needs_match(ctx, plan, include_history):
+        matched = await asyncio.to_thread(_match_plan, ctx.search_manager, plan, query, filters)
+    return _allowed_from(plan, matched)
 
 
 def entity_is_hidden(ctx: ToolContext, entity_type: str, entity_id: Any,

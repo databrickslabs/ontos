@@ -43,6 +43,8 @@ ANY_CALLER_TOOLS = {
     # Organisation and tag reads.
     'search_domains', 'get_domain', 'search_teams', 'get_team', 'search_projects',
     'get_project', 'search_tags', 'get_tag', 'list_entity_tags',
+    # Metric views: the asset read rule (src.tools.read_access) applies.
+    'search_metric_views', 'get_metric_view',
     # Cross-cutting.
     'global_search', 'search_ontos_handbook', 'get_app_state', 'get_current_user',
 }

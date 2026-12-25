@@ -40,6 +40,13 @@ from src.models.asset_description import (
 )
 from src.db_models.assets import AssetDb
 from src.models.metric_views import MetricViewRead
+from src.controller.metric_view_context_manager import (
+    MetricViewContextManager, MetricViewContextNotFoundError, MetricViewFieldNotFoundError,
+    MetricViewSpecUnavailableError, TimeGranularityNotAllowedError,
+)
+from src.models.metric_view_context import (
+    MetricViewContext, MetricViewContextWrite, MetricViewFieldContextWrite,
+)
 from src.controller.metric_view_change_requests_manager import (
     ChangeRequestError, MetricViewChangeRequestsManager,
 )
@@ -1164,6 +1171,147 @@ def get_asset_metric_view(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to read the metric view",
         )
+
+
+# ===================== Metric View usage metadata and AI context (#2107) =====================
+
+_CONTEXT_STATUS = {
+    MetricViewContextNotFoundError: status.HTTP_404_NOT_FOUND,
+    MetricViewFieldNotFoundError: status.HTTP_404_NOT_FOUND,
+    MetricViewSpecUnavailableError: status.HTTP_409_CONFLICT,
+    TimeGranularityNotAllowedError: status.HTTP_422_UNPROCESSABLE_ENTITY,
+}
+
+
+def _context_http_error(e: CodedValueError) -> HTTPException:
+    """The coded error of the metadata routes as an HTTP error (the code reaches the UI)."""
+    return HTTPException(
+        status_code=_CONTEXT_STATUS.get(type(e), status.HTTP_400_BAD_REQUEST), detail=str(e),
+    )
+
+
+def _change_context(
+    request: Request, db, audit_manager, current_user, asset_id: UUID, action: str,
+    change, **details,
+) -> MetricViewContext:
+    """Run a change of the metadata and write the audit entry of its outcome."""
+    success = False
+    audit = {"params": {"asset_id": str(asset_id), **details}}
+    try:
+        result = change(MetricViewContextManager(db))
+        success = True
+        return result
+    except CodedValueError as e:
+        audit["exception"] = {"type": type(e).__name__, "code": e.code}
+        raise _context_http_error(e) from e
+    except Exception:
+        logger.exception("Failed to change the context of metric view asset %s", asset_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to save the metric view metadata",
+        )
+    finally:
+        audit_manager.log_action(
+            db=db, username=current_user.username,
+            ip_address=request.client.host if request.client else None,
+            feature=FEATURE_ID, action=action, success=success, details=audit,
+        )
+
+
+@assets_router.get("/{asset_id}/metric-view/context", response_model=MetricViewContext)
+def get_asset_metric_view_context(
+    asset_id: UUID,
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
+    manager=Depends(get_assets_manager),
+):
+    """The usage metadata and AI context of a metric view and of each of its fields (#2107).
+
+    Read from Ontos, not Unity Catalog: the fields are those of the definition stored
+    for the asset (``definition_available`` is false until it has been read once).
+    Metadata of a field no longer in the definition is listed under ``orphaned``. The
+    asset must be readable by the user; 404 ``metric_view_not_found`` when it is not a
+    metric view.
+    """
+    _ensure_asset_readable(request, db, current_user, manager, asset_id)
+    try:
+        return MetricViewContextManager(db).get(asset_id)
+    except CodedValueError as e:
+        raise _context_http_error(e) from e
+
+
+@assets_router.put(
+    "/{asset_id}/metric-view/context/view",
+    response_model=MetricViewContext,
+    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE))],
+)
+def put_asset_metric_view_context(
+    asset_id: UUID,
+    body: MetricViewContextWrite,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+):
+    """Replace the AI context (instructions, examples) of the view itself.
+
+    Needs Read/Write on ``assets``. Sending no instructions and no examples removes it.
+    Values are validated (bounded text and list sizes); 404 ``metric_view_not_found``.
+    """
+    return _change_context(
+        request, db, audit_manager, current_user, asset_id, "UPDATE_METRIC_VIEW_CONTEXT",
+        lambda m: m.put_view(asset_id, body, current_user.email), target="view",
+    )
+
+
+@assets_router.put(
+    "/{asset_id}/metric-view/context/field",
+    response_model=MetricViewContext,
+    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE))],
+)
+def put_asset_metric_view_field_context(
+    asset_id: UUID,
+    body: MetricViewFieldContextWrite,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    name: str = Query(..., min_length=1, max_length=255, description="The field's name"),
+):
+    """Replace the usage metadata and AI context of a dimension or measure (``name``).
+
+    Needs Read/Write on ``assets``. Values are validated (enumerated values, bounded
+    text and list sizes). Coded errors: 404 ``metric_view_not_found`` /
+    ``metric_view_field_not_found``, 409 ``metric_view_spec_unavailable`` (the definition
+    has not been read yet), 422 ``metric_view_time_granularity_not_allowed`` (a time
+    granularity on a measure or a dimension that is not a time dimension).
+    """
+    return _change_context(
+        request, db, audit_manager, current_user, asset_id, "UPDATE_METRIC_VIEW_CONTEXT",
+        lambda m: m.put_field(asset_id, name, body, current_user.email),
+        target="field", field=name,
+    )
+
+
+@assets_router.delete(
+    "/{asset_id}/metric-view/context/field",
+    response_model=MetricViewContext,
+    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE))],
+)
+def delete_asset_metric_view_field_context(
+    asset_id: UUID,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    name: str = Query(..., min_length=1, max_length=255, description="The field's name"),
+):
+    """Delete the metadata of a field, also one that is no longer in the definition."""
+    return _change_context(
+        request, db, audit_manager, current_user, asset_id, "DELETE_METRIC_VIEW_CONTEXT",
+        lambda m: m.delete_field(asset_id, name), target="field", field=name,
+    )
 
 
 # ===================== Metric View Change Requests (#1124) =====================

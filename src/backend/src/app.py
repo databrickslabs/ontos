@@ -85,6 +85,7 @@ from src.routes import (
     maturity_routes,
     directory_routes,
     term_mapping_routes,
+    concept_alignment_routes,
     authority_resolution_routes,
     authority_policy_routes,
     metadata_generation_routes,
@@ -630,6 +631,7 @@ connection_routes.register_routes(app)
 schema_import_routes.register_routes(app)
 domain_sync_routes.register_routes(app)
 term_mapping_routes.register_routes(app)
+concept_alignment_routes.register_routes(app)
 metadata_generation_routes.register_routes(app)
 
 # Define other specific API routes BEFORE the catch-all

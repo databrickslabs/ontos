@@ -23,6 +23,7 @@ vi.mock('@/stores/permissions-store', async (orig) => {
 const { Stub } = vi.hoisted(() => ({ Stub: () => null }));
 vi.mock('@/components/semantic/concept-relations-panel', () => ({ default: Stub }));
 vi.mock('@/components/semantic/linked-objects-panel', () => ({ default: Stub }));
+vi.mock('@/components/semantic/concept-alignment-panel', () => ({ ConceptAlignmentPanel: Stub }));
 vi.mock('@/components/semantic/concept-neighborhood-graph', () => ({ default: Stub }));
 vi.mock('@/components/knowledge/concept-editor-dialog', () => ({ ConceptEditorDialog: Stub }));
 vi.mock('@/components/common/ownership-panel', () => ({ OwnershipPanel: Stub }));
@@ -88,6 +89,7 @@ const EXPECTED_ORDER = [
   'details',
   'hierarchy',
   'linked-assets',
+  'alignments',
   'version-history',
   'relations',
   'turtle',

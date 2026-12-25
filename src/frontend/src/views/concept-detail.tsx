@@ -50,6 +50,7 @@ import { createSchemeLookup } from '@/lib/scheme-lookup';
 import { conceptSubmitErrorText } from '@/lib/concept-submit-error';
 import ConceptRelationsPanel from '@/components/semantic/concept-relations-panel';
 import LinkedObjectsPanel from '@/components/semantic/linked-objects-panel';
+import { ConceptAlignmentPanel } from '@/components/semantic/concept-alignment-panel';
 import ConceptMeasureGroups from '@/components/metric-views/concept-measure-groups';
 import ConceptNeighborhoodGraph from '@/components/semantic/concept-neighborhood-graph';
 import { ConceptEditorDialog } from '@/components/knowledge/concept-editor-dialog';
@@ -1112,6 +1113,16 @@ export default function ConceptDetailView() {
             maxVisibleRows={MAX_VISIBLE_ROWS}
           />
           <ConceptMeasureGroups conceptIri={concept.iri} />
+        </div>
+
+        {/* Suggested alignments to concepts of other collections and bundled ontologies (#2189) */}
+        <div data-panel="alignments">
+          <ConceptAlignmentPanel
+            key={concept.iri}
+            conceptIri={concept.iri}
+            canDecide={canWrite}
+            onOpenConcept={handleNavigateToConcept}
+          />
         </div>
 
         {/* Version history: live, drives versioning

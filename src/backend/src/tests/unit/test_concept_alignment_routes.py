@@ -1,0 +1,183 @@
+"""REST surface of the concept alignment suggestions (#2189) and the read-only MCP tool."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.app import app
+from src.common.features import FeatureAccessLevel
+from src.db_models.concept_alignments import ConceptAlignmentDecisionDb
+from src.tools.base import ToolCaller, ToolContext
+from src.tools.registry import create_default_registry
+
+from .test_concept_alignment_manager import smm, _fresh_engine_cache  # noqa: F401
+
+CUSTOMER = "http://mine/Customer"
+FIBO_CUSTOMER = "http://fibo/Customer"
+BASE = "/api/concept-alignments"
+
+
+@pytest.fixture
+def api(client, smm):  # noqa: F811
+    app.state.semantic_models_manager = smm
+    app.state.search_manager = None
+    audit = MagicMock()
+    app.state.audit_manager = audit
+    client.audit = audit
+    yield client
+    del app.state.semantic_models_manager
+    del app.state.audit_manager
+
+
+def test_list_suggestions_for_a_concept(api):
+    r = api.get(f"{BASE}/concept", params={"iri": CUSTOMER})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    top = body["suggestions"][0]
+    assert top["target_iri"] == FIBO_CUSTOMER and top["link_type"] == "skos:exactMatch"
+    assert top["evidence_coverage"] == pytest.approx(0.7)
+    names = {s["name"]: s for s in top["signals"]}
+    assert (
+        names["parent"]["informative"] is False and names["parent"]["reason_code"] == "no_parents"
+    )
+    assert names["embedding"]["informative"] is False
+    assert body["run"]["embedding_used"] is False
+
+
+def test_unknown_concept_has_a_coded_404(api):
+    r = api.get(f"{BASE}/concept", params={"iri": "http://mine/Nope"})
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "concept_not_found"
+
+
+def test_list_suggestions_for_a_collection(api):
+    r = api.get(f"{BASE}/collection", params={"iri": "urn:glossary:mine"})
+    assert r.status_code == 200, r.text
+    assert any(i["concept_iri"] == CUSTOMER for i in r.json()["items"])
+
+
+def test_accept_stores_the_link_and_reject_is_remembered(api, db_session):
+    r = api.post(f"{BASE}/accept", json={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER})
+    assert r.status_code == 200, r.text
+    assert r.json()["link_type"] == "skos:exactMatch" and r.json()["decision"] == "accepted"
+    again = api.get(f"{BASE}/concept", params={"iri": CUSTOMER}).json()
+    assert FIBO_CUSTOMER not in [s["target_iri"] for s in again["suggestions"]]
+    assert [a["target_iri"] for a in again["accepted"]] == [FIBO_CUSTOMER]
+
+    r = api.delete(f"{BASE}/accepted", params={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER})
+    assert r.status_code == 204
+    r = api.post(
+        f"{BASE}/reject",
+        json={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER, "note": "not the same role"},
+    )
+    assert r.status_code == 200 and r.json()["decision"] == "rejected"
+    gone = api.get(f"{BASE}/concept", params={"iri": CUSTOMER}).json()
+    assert FIBO_CUSTOMER not in [s["target_iri"] for s in gone["suggestions"]]
+    assert gone["rejected_count"] == 1
+
+    r = api.post(f"{BASE}/reset-rejections", json={"concept_iri": CUSTOMER})
+    assert r.status_code == 200 and r.json() == {"removed": 1}
+    back = api.get(f"{BASE}/concept", params={"iri": CUSTOMER}).json()
+    assert back["suggestions"][0]["target_iri"] == FIBO_CUSTOMER
+    assert db_session.query(ConceptAlignmentDecisionDb).count() == 0
+    actions = [
+        (c.kwargs["action"], c.kwargs["success"]) for c in api.audit.log_action.call_args_list
+    ]
+    assert actions == [("ACCEPT", True), ("REMOVE", True), ("REJECT", True), ("RESET", True)]
+    assert all(
+        c.kwargs["feature"] == "concept-alignments" for c in api.audit.log_action.call_args_list
+    )
+
+
+def test_errors_are_coded_and_never_carry_exception_text(api):
+    r = api.post(f"{BASE}/accept", json={"source_iri": CUSTOMER, "target_iri": CUSTOMER})
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "same_concept"
+    r = api.post(
+        f"{BASE}/accept",
+        json={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER, "link_type": "skos:related"},
+    )
+    assert r.status_code == 422  # not one of the three link types
+    r = api.delete(f"{BASE}/accepted", params={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER})
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "alignment_not_found"
+
+
+def test_the_routes_need_the_semantic_models_feature(api):
+    from src.common.authorization import PermissionChecker
+    from src.routes import concept_alignment_routes as routes
+
+    levels = {}
+    for route in routes.router.routes:
+        checkers = [
+            d.call for d in route.dependant.dependencies if isinstance(d.call, PermissionChecker)
+        ]
+        assert len(checkers) == 1, route.path
+        levels[(tuple(sorted(route.methods)), route.path)] = (
+            checkers[0].feature_id,
+            checkers[0].required_level,
+        )
+    for (methods, path), (feature, level) in levels.items():
+        assert feature == "semantic-models"
+        assert level == (
+            FeatureAccessLevel.READ_ONLY if methods == ("GET",) else FeatureAccessLevel.READ_WRITE
+        ), path
+
+
+class TestTool:
+    def _ctx(self, db, smm, level=FeatureAccessLevel.READ_ONLY):  # noqa: F811
+        caller = ToolCaller(
+            email="a@example.com", auth_path="test", permissions={"semantic-models": level}
+        )
+        return ToolContext(
+            db=db,
+            settings=MagicMock(),
+            caller=caller,
+            semantic_models_manager=smm,
+            search_manager=None,
+        )
+
+    def test_lists_suggestions_read_only(self, db_session, smm):  # noqa: F811
+        res = asyncio.run(
+            create_default_registry().execute(
+                "list_concept_alignment_suggestions",
+                self._ctx(db_session, smm),
+                {"concept_iri": CUSTOMER},
+            )
+        )
+        assert res.success is True, res.error
+        top = res.data["suggestions"][0]
+        assert top["target_iri"] == FIBO_CUSTOMER and top["link_type"] == "skos:exactMatch"
+        assert top["evidence_coverage"] == pytest.approx(0.7)
+        assert {s["name"] for s in top["signals"] if not s["informative"]} == {
+            "parent",
+            "embedding",
+        }
+        assert res.data["embedding_used"] is False
+        assert db_session.query(ConceptAlignmentDecisionDb).count() == 0
+
+    def test_unknown_concept_is_a_coded_failure(self, db_session, smm):  # noqa: F811
+        res = asyncio.run(
+            create_default_registry().execute(
+                "list_concept_alignment_suggestions",
+                self._ctx(db_session, smm),
+                {"concept_iri": "http://mine/Nope"},
+            )
+        )
+        assert res.success is False and res.error_code == "concept_not_found"
+
+    def test_needs_the_feature_level(self, db_session, smm):  # noqa: F811
+        res = asyncio.run(
+            create_default_registry().execute(
+                "list_concept_alignment_suggestions",
+                self._ctx(db_session, smm, FeatureAccessLevel.NONE),
+                {"concept_iri": CUSTOMER},
+            )
+        )
+        assert res.success is False
+
+    def test_it_declares_a_read_scope_and_level(self):
+        tool = create_default_registry().get("list_concept_alignment_suggestions")
+        assert tool.required_scope == "semantic:read"
+        assert tool.required_permission == ("semantic-models", FeatureAccessLevel.READ_ONLY)

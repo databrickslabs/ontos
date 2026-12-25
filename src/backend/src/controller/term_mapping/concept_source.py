@@ -33,6 +33,7 @@ logger = get_logger(__name__)
 INTERNAL_BLOCKED_CONTEXTS: Set[str] = {
     "urn:taxonomy:ontos-ontology",
     "urn:semantic-links",
+    "urn:concept-alignments",
     "urn:app-entities",
     "urn:meta:sources",
 }

@@ -272,6 +272,7 @@
     "systemNamespaces": {
       "metaSources": "Metadati del registro delle fonti",
       "semanticLinks": "Collegamenti semantici",
+      "conceptAlignments": "Allineamenti di concetti",
       "rdflibDefault": "Grafo predefinito",
       "appEntities": "Entità dell'App",
       "demoGraph": "Concetti aziendali dimostrativi"
@@ -727,6 +728,61 @@
   },
   "versionDiff": {
     "compare": "Confronta"
+  },
+  "conceptAlignment": {
+    "title": "Allineamenti suggeriti",
+    "basisWithEmbeddings": "Confrontato per nomi, sinonimi, concetti padre, definizioni ed embedding. Nulla viene collegato finché non accetti.",
+    "basisLexical": "Confrontato per nomi, sinonimi, concetti padre e definizioni (gli embedding non sono disponibili). Nulla viene collegato finché non accetti.",
+    "none": "Nessun suggerimento di allineamento per questo concetto.",
+    "unavailable": "I suggerimenti di allineamento non sono disponibili.",
+    "bundled": "Ontologia inclusa",
+    "score": "Punteggio {{score}}",
+    "coverage": "Evidenze {{coverage}}",
+    "thinEvidence": "Evidenze scarse: solo {{coverage}} dei segnali si applica a questa coppia, quindi il punteggio non è una prova solida.",
+    "evidence": "Evidenze",
+    "accept": "Accetta",
+    "reject": "Rifiuta",
+    "remove": "Rimuovi collegamento",
+    "reset": "Reimposta",
+    "rejectedCount": "{{rejected}} rifiutati, non verranno suggeriti di nuovo",
+    "linkTypeLabel": "Tipo di collegamento",
+    "accepted": "Allineamento salvato",
+    "actionFailed": "Impossibile salvare la decisione",
+    "linkType": {
+      "exactMatch": "Corrispondenza esatta",
+      "closeMatch": "Corrispondenza stretta",
+      "broadMatch": "Corrispondenza più ampia"
+    },
+    "signal": {
+      "label": "Etichetta",
+      "synonym": "Sinonimi",
+      "parent": "Concetti padre",
+      "definition": "Definizione",
+      "embedding": "Embedding"
+    },
+    "notInformative": {
+      "no_synonyms": "Non informativo: nessun concetto ha sinonimi",
+      "no_parents": "Non informativo: un concetto non ha concetti padre",
+      "no_definition": "Non informativo: un concetto non ha una definizione",
+      "no_embedding": "Non informativo: nessun embedding disponibile",
+      "unknown": "Non si applica a questa coppia"
+    },
+    "demotion": {
+      "same_name_different_definition": "Stesso nome, definizione diversa: il significato può differire, quindi questa corrispondenza è classificata più in basso.",
+      "same_name_different_parents": "Stesso nome, concetti padre diversi: il significato può differire, quindi questa corrispondenza è classificata più in basso.",
+      "low_evidence_coverage": "Solo una parte delle evidenze si applica a questa coppia."
+    },
+    "errors": {
+      "concept_not_found": "Concetto non trovato",
+      "same_concept": "Un concetto non può essere allineato a se stesso",
+      "invalid_link_type": "Tipo di collegamento sconosciuto",
+      "link_type_required": "Questa coppia è sotto tutte le fasce: scegli un tipo di collegamento",
+      "already_accepted": "Questa coppia è stata accettata: rimuovi prima il collegamento",
+      "collection_not_found": "Raccolta non trovata",
+      "alignment_not_found": "Nessun allineamento accettato per questa coppia",
+      "concept_alignment_failed": "La richiesta non è riuscita",
+      "semantic_models_unavailable": "I modelli semantici non sono disponibili"
+    }
   },
   "versionHistory": {
     "title": "Cronologia versioni",

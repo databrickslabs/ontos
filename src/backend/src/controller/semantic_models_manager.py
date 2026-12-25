@@ -1778,6 +1778,7 @@ class SemanticModelsManager(SearchableAsset):
                 META_CONTEXT,
                 "urn:app-entities",
                 "urn:semantic-links",
+                "urn:concept-alignments",
                 "",
             ):
                 continue
@@ -2252,7 +2253,8 @@ class SemanticModelsManager(SearchableAsset):
 
             # Human title from owl:Ontology / skos:ConceptScheme in this named graph (bundled TTLs, etc.)
             skip_title_contexts = frozenset(
-                ("urn:x-rdflib:default", "", "urn:meta:sources", "urn:semantic-links")
+                ("urn:x-rdflib:default", "", "urn:meta:sources", "urn:semantic-links",
+                 "urn:concept-alignments")
             )
             display_name: Optional[str] = None
             if context_str not in skip_title_contexts:
@@ -3118,6 +3120,29 @@ class SemanticModelsManager(SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to update the in-memory graph for {len(links)} semantic link(s): {e}")
 
+    def learn_concept_alignment(self, source_iri: str, predicate_iri: str, target_iri: str) -> None:
+        """Put an accepted concept alignment (``source`` skos:xMatch ``target``) into the
+        in-memory graph only: the caller wrote and committed its ``rdf_triples`` row (#2189)."""
+        self._apply_concept_alignment(source_iri, predicate_iri, target_iri, add=True)
+
+    def forget_concept_alignment(
+        self, source_iri: str, predicate_iri: str, target_iri: str
+    ) -> None:
+        self._apply_concept_alignment(source_iri, predicate_iri, target_iri, add=False)
+
+    def _apply_concept_alignment(
+        self, source_iri: str, predicate_iri: str, target_iri: str, *, add: bool
+    ) -> None:
+        try:
+            context = self._graph.get_context("urn:concept-alignments")
+            triple = (URIRef(source_iri), URIRef(predicate_iri), URIRef(target_iri))
+            (context.add if add else context.remove)(triple)
+            # No cache is invalidated: the concept list, taxonomies, stats, glossary search index
+            # and alignment profiles are built from typed concept subjects and per-concept
+            # triples, none of which is in this graph. neighbors() reads the graph live.
+        except Exception as e:
+            logger.warning("Failed to update the graph for a concept alignment: %s", e)
+
     def remove_entity_semantic_link_from_graph(self, entity_type: str, entity_id: str, iri: str) -> None:
         """Incrementally remove a single semantic link triple from the graph and database.
         
@@ -3475,6 +3500,9 @@ class SemanticModelsManager(SearchableAsset):
                 continue
             context_id = context.identifier
             context_name = str(context_id)
+            # Accepted alignments name concepts as subjects but define none of them.
+            if context_name == "urn:concept-alignments":
+                continue
             
             # Check if concept exists in this context
             concept_uri = URIRef(concept_iri)

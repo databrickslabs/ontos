@@ -194,11 +194,12 @@ class UsersManager:
             group_names: List[str] = self._resolve_scim_groups(
                 self._ws_client, databricks_user, user_email
             )
-            # Option B: no groups from this read, then the app's own client
-            # (#1789); only if that is empty too, the legacy email-as-group
-            # fallback (#2154).
-            if not group_names:
-                group_names = self._groups_via_app_client(databricks_user.user_name, user_email)
+            # Same order as ``get_current_user``: here there is no user token, and
+            # the read above already is the app's own client (``_ws_client`` and
+            # the lookup client both authenticate as the app), so it is step (2);
+            # asking ``_groups_via_app_client`` again would repeat the same read.
+            # Only if it found no groups and there is an email, the legacy
+            # email-as-implicit-group fallback (#2154).
             identity_issue: Optional[str] = None
             if not group_names and user_email:
                 identity_issue = IDENTITY_ISSUE_GROUPS_UNAVAILABLE

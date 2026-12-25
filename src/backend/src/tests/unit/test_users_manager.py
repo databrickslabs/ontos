@@ -374,9 +374,9 @@ class TestUsersManager:
         assert result.groups == ["test@example.com"]
         assert result.identity_issue == "groups_unavailable"
 
-    def test_get_user_details_by_email_app_client_groups_win_over_email_fallback(self):
-        """Option B in the by-email lookup: the first read has no groups, the
-        app's lookup client has some; the email fallback does not apply."""
+    def test_get_user_details_by_email_reads_the_app_client_once_then_falls_back(self):
+        """The by-email lookup's own read is the app's client (no user token here),
+        so the lookup client isn't asked again; with no groups, the email fallback."""
         listed = Mock()
         listed.id = "1234567890"
         listed.user_name = "test@example.com"
@@ -390,16 +390,15 @@ class TestUsersManager:
         empty_full_user = Mock()
         empty_full_user.groups = []
         ws.users.get.return_value = empty_full_user
-        app_user = Mock()
-        app_user.groups = [self._make_group("approvers")]
         lookup = Mock()
-        lookup.users.list.return_value = iter([app_user])
         manager = UsersManager(ws_client=ws, lookup_client=lookup)
 
         result = manager.get_user_details_by_email("test@example.com", None)
 
-        assert result.groups == ["approvers"]
-        assert result.identity_issue is None
+        ws.users.list.assert_called_once()
+        lookup.users.list.assert_not_called()
+        assert result.groups == ["test@example.com"]
+        assert result.identity_issue == "groups_unavailable"
 
     def test_get_current_user_service_principal_groups(self, manager):
         """me() of a service principal (an M2M caller): users.get(id) doesn't know

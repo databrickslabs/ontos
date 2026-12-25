@@ -1,0 +1,191 @@
+# MCP tool profiles (#2191)
+#
+# A profile is a named set of tools. MCP_TOOL_PROFILE picks the one this server offers
+# (default: full, every tool). The server refuses to start when the name is not defined
+# here. A profile only narrows: tools/list and tools/call apply it first, then the token
+# scopes and the caller's role decide what is left, so a profile never grants anything.
+#
+# Every registered tool must appear in at least one profile (a unit test fails when one
+# does not), so a new tool is classified when it is added. Put it in the smallest profile
+# that should offer it, and in every larger one: read-only < curator < full.
+
+# Always part of every profile, so a profile can never lock out basic discovery.
+floor:
+  - get_app_state
+  - search_ontos_handbook
+  - global_search
+
+profiles:
+  # Research agents: reads only, no tool that changes or records anything.
+  read-only:
+    description: Read and search tools; nothing is created, changed or deleted.
+    tools:
+      - search_data_products
+      - get_data_product
+      - get_data_products
+      - list_data_products
+      - search_data_contracts
+      - get_data_contract
+      - get_data_contracts
+      - list_data_contracts
+      - check_access
+      - list_access_policies
+      - get_access_policy
+      - get_odrl_profile
+      - preview_access_release
+      - list_access_grants
+      - search_domains
+      - get_domain
+      - search_teams
+      - get_team
+      - search_projects
+      - get_project
+      - search_glossary_terms
+      - list_semantic_links
+      - find_entities_by_concept
+      - execute_sparql_query
+      - get_concept_hierarchy
+      - get_concept_neighbors
+      - get_table_schema
+      - execute_analytics_query
+      - explore_catalog_schema
+      - get_data_product_costs
+      - search_tags
+      - get_tag
+      - list_entity_tags
+      - get_current_user
+      - list_catalogs
+      - get_catalog_details
+      - list_schemas
+      - find_authority_for_concept
+      - get_authority_relation
+
+  # Stewards: the read-only set plus creating and changing, but never deleting.
+  curator:
+    description: Read-only plus tools that create or change entities; no deletes.
+    tools:
+      - search_data_products
+      - get_data_product
+      - get_data_products
+      - list_data_products
+      - create_draft_data_product
+      - update_data_product
+      - search_data_contracts
+      - get_data_contract
+      - get_data_contracts
+      - list_data_contracts
+      - create_draft_data_contract
+      - update_data_contract
+      - check_access
+      - list_access_policies
+      - get_access_policy
+      - get_odrl_profile
+      - preview_access_release
+      - list_access_grants
+      - search_domains
+      - get_domain
+      - create_domain
+      - update_domain
+      - search_teams
+      - get_team
+      - create_team
+      - update_team
+      - search_projects
+      - get_project
+      - create_project
+      - update_project
+      - search_glossary_terms
+      - add_semantic_link
+      - list_semantic_links
+      - remove_semantic_link
+      - find_entities_by_concept
+      - execute_sparql_query
+      - get_concept_hierarchy
+      - get_concept_neighbors
+      - get_table_schema
+      - execute_analytics_query
+      - explore_catalog_schema
+      - get_data_product_costs
+      - search_tags
+      - get_tag
+      - create_tag
+      - update_tag
+      - list_entity_tags
+      - assign_tag_to_entity
+      - remove_tag_from_entity
+      - get_current_user
+      - list_catalogs
+      - get_catalog_details
+      - list_schemas
+      - resolve_authority
+      - find_authority_for_concept
+      - get_authority_relation
+      - compute_dna_coefficient
+
+  # Today's exposure: every tool. The default.
+  full:
+    description: Every tool, including deletes.
+    tools:
+      - search_data_products
+      - get_data_product
+      - get_data_products
+      - list_data_products
+      - create_draft_data_product
+      - update_data_product
+      - delete_data_product
+      - search_data_contracts
+      - get_data_contract
+      - get_data_contracts
+      - list_data_contracts
+      - create_draft_data_contract
+      - update_data_contract
+      - delete_data_contract
+      - check_access
+      - list_access_policies
+      - get_access_policy
+      - get_odrl_profile
+      - preview_access_release
+      - list_access_grants
+      - search_domains
+      - get_domain
+      - create_domain
+      - update_domain
+      - delete_domain
+      - search_teams
+      - get_team
+      - create_team
+      - update_team
+      - delete_team
+      - search_projects
+      - get_project
+      - create_project
+      - update_project
+      - delete_project
+      - search_glossary_terms
+      - add_semantic_link
+      - list_semantic_links
+      - remove_semantic_link
+      - find_entities_by_concept
+      - execute_sparql_query
+      - get_concept_hierarchy
+      - get_concept_neighbors
+      - get_table_schema
+      - execute_analytics_query
+      - explore_catalog_schema
+      - get_data_product_costs
+      - search_tags
+      - get_tag
+      - create_tag
+      - update_tag
+      - delete_tag
+      - list_entity_tags
+      - assign_tag_to_entity
+      - remove_tag_from_entity
+      - get_current_user
+      - list_catalogs
+      - get_catalog_details
+      - list_schemas
+      - resolve_authority
+      - find_authority_for_concept
+      - get_authority_relation
+      - compute_dna_coefficient

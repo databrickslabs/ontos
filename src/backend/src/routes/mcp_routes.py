@@ -42,6 +42,11 @@ from src.tools.caller import (
     scope_allows,
 )
 from src.tools.registry import create_default_registry
+from src.common.mcp_tool_profiles import (
+    DEFAULT_MCP_TOOL_PROFILE,
+    normalize_mcp_tool_profile,
+    resolve_mcp_tool_profile,
+)
 
 logger = get_logger(__name__)
 
@@ -72,6 +77,8 @@ JSONRPC_INTERNAL_ERROR = -32603
 # Custom MCP Error Codes
 MCP_AUTH_FAILED = -32001
 MCP_AUTH_MISSING_SCOPE = -32002
+MCP_TOOL_NOT_IN_PROFILE = -32004
+TOOL_NOT_IN_PROFILE_CODE = "mcp_tool_not_in_profile"
 
 # MCP Protocol Version
 # MCP protocol revisions this server is compatible with, newest first. Per the
@@ -184,6 +191,12 @@ class MCPHandler:
         self._audit_manager = audit_manager
         self._session_id = session_id
         self._tool_registry = create_default_registry()
+        # The profile narrows first (MCP_TOOL_PROFILE); scopes and roles gate what is left.
+        configured = getattr(settings, "MCP_TOOL_PROFILE", None)
+        self._profile_name = normalize_mcp_tool_profile(
+            configured if isinstance(configured, str) else DEFAULT_MCP_TOOL_PROFILE
+        )
+        self._profile_tools = resolve_mcp_tool_profile(self._profile_name)
         # Set when the UC workspace client is built, which happens only when a tool
         # reads it: "obo" (ran as the forwarded user) or "service_principal" (app
         # identity). ``None`` while no client was built. Audited so UC data scope
@@ -327,6 +340,8 @@ class MCPHandler:
         # Filter tools by scope
         filtered_tools = []
         for tool_def in all_tools:
+            if tool_def["name"] not in self._profile_tools:
+                continue
             tool = self._tool_registry.get(tool_def["name"])
             if tool:
                 required_scope = getattr(tool, "required_scope", "*")
@@ -351,7 +366,29 @@ class MCPHandler:
         tool = self._tool_registry.get(tool_name)
         if not tool:
             raise MCPError(JSONRPC_METHOD_NOT_FOUND, f"Tool not found: {tool_name}")
-        
+
+        # Check the profile (before the scope: a tool outside it is not offered at all)
+        if tool_name not in self._profile_tools:
+            self._audit(
+                action="PROFILE_VIOLATION",
+                success=False,
+                details={
+                    "tool_name": tool_name,
+                    "profile": self._profile_name,
+                    "token_name": self._token_info.name,
+                    "session_id": self._session_id,
+                },
+            )
+            raise MCPError(
+                MCP_TOOL_NOT_IN_PROFILE,
+                f"Tool not available in the active MCP tool profile: {tool_name}",
+                {
+                    "code": TOOL_NOT_IN_PROFILE_CODE,
+                    "tool_name": tool_name,
+                    "profile": self._profile_name,
+                },
+            )
+
         # Check scope
         required_scope = getattr(tool, "required_scope", "*")
         alternatives = getattr(tool, "alternative_scopes", ())

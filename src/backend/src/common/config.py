@@ -13,6 +13,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .api_errors import CodedValueError
 from .instance_identity import resolve_instance_identity
+from .mcp_tool_profiles import (
+    DEFAULT_MCP_TOOL_PROFILE,
+    McpToolProfileUnknownError,
+    normalize_mcp_tool_profile,
+    resolve_mcp_tool_profile,
+)
 from .sanitization import coerce_branding_url, coerce_hex_color
 from .logging import get_logger
 
@@ -276,6 +282,13 @@ class Settings(BaseSettings):
     # always uses the app's client (no Apps proxy forwards a token locally).
     OBO_ALLOW_SP_FALLBACK: bool = Field(False, env='OBO_ALLOW_SP_FALLBACK')
 
+    # MCP tool profile: which named set of tools the MCP server offers (tools/list and
+    # tools/call), defined in data/mcp_tool_profiles.yaml. Every profile includes the
+    # mandatory floor. The default (full) offers every tool; a profile only narrows, the
+    # token scopes and the caller's role still apply. An unknown name stops the app at
+    # startup (Settings.reject_unknown_mcp_tool_profile).
+    MCP_TOOL_PROFILE: str = Field(DEFAULT_MCP_TOOL_PROFILE, env='MCP_TOOL_PROFILE')
+
     # Testing flag (replaces ad-hoc os.environ.get('TESTING') reads)
     TESTING: bool = Field(False, env='TESTING')
 
@@ -481,6 +494,28 @@ class Settings(BaseSettings):
             raise
         self.ONTOS_INSTANCE_ID = self._instance_id_default
         self.ONTOS_INSTANCE_NAME = self._instance_name_default
+        return self
+
+    @model_validator(mode='after')
+    def reject_unknown_mcp_tool_profile(self) -> 'Settings':
+        """Refuse to start when MCP_TOOL_PROFILE names no defined profile.
+
+        A misspelled profile must not fall back to a wider one, so the app stops at
+        startup with the profile names to choose from. The name is stored trimmed.
+
+        Raises:
+            McpToolProfileUnknownError: (a ``ValueError``, so pydantic reports it as a
+                ``ValidationError``) If the profile is not in data/mcp_tool_profiles.yaml
+        """
+        self.MCP_TOOL_PROFILE = normalize_mcp_tool_profile(self.MCP_TOOL_PROFILE)
+        try:
+            resolve_mcp_tool_profile(self.MCP_TOOL_PROFILE)
+        except McpToolProfileUnknownError as e:
+            logger.critical(
+                "Unknown MCP tool profile, refusing to start (%s): MCP_TOOL_PROFILE=%r, "
+                "available: %s", e.code, self.MCP_TOOL_PROFILE, ", ".join(e.params["available"]),
+            )
+            raise
         return self
 
     @model_validator(mode='after')

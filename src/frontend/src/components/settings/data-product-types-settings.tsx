@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronUp, Loader2, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pencil, Plus, Star, Trash2 } from 'lucide-react';
 import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,6 +41,7 @@ import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import type { DataProductType } from '@/types/data-product-type';
 import { dataProductTypeLabel } from '@/lib/data-product-types';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 export const DATA_PRODUCT_TYPES_PERMISSION = 'settings-data-product-types';
 
@@ -468,7 +469,7 @@ export default function DataProductTypesSettings() {
               {t('common:actions.cancel')}
             </Button>
             <Button onClick={handleSave} disabled={saving || !canSave}>
-              {saving && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
+              {saving && <ActionSpinner className="mr-1" />}
               {editing ? t('common:actions.update') : t('common:actions.create')}
             </Button>
           </DialogFooter>

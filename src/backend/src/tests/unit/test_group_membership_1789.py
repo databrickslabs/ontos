@@ -327,21 +327,25 @@ class TestRecipientMembership:
         assert 'group:approvers' in keys.groups
 
 
-class TestNoEmailGroupFallback:
+class TestGroupReadOrder:
+    """Option B (#1990 x #2154): the user's token, then the app's client, and only
+    when both read no groups the email stands in as the only group."""
+
     def _scim_user(self, groups=None):
         return SimpleNamespace(
             id='u1', user_name='ana@x.com', display_name='Ana',
             emails=[SimpleNamespace(value='ana@x.com')], groups=groups,
         )
 
-    def test_by_email_without_groups_has_no_groups(self):
+    def test_by_email_without_groups_falls_back_to_the_email(self):
         ws = MagicMock()
         ws.users.list.return_value = iter([self._scim_user()])
         ws.users.get.return_value = self._scim_user()
 
         info = UsersManager(ws).get_user_details_by_email('ana@x.com', None)
 
-        assert info.groups == []
+        assert info.groups == ['ana@x.com']
+        assert info.identity_issue == 'groups_unavailable'
 
     def test_the_current_user_gets_the_groups_through_the_apps_client(self):
         obo = MagicMock()
@@ -356,9 +360,10 @@ class TestNoEmailGroupFallback:
         info = UsersManager(app_client).get_current_user(obo)
 
         assert info.groups == ['emea']
+        assert info.identity_issue is None
         assert app_client.users.list.call_args.kwargs['filter'] == 'userName eq "ana@x.com"'
 
-    def test_the_current_user_without_any_groups_has_none(self):
+    def test_the_current_user_without_any_groups_falls_back_to_the_email(self):
         obo = MagicMock()
         obo.current_user.me.return_value = self._scim_user()
         obo.users.get.return_value = self._scim_user()
@@ -367,12 +372,14 @@ class TestNoEmailGroupFallback:
 
         info = UsersManager(app_client).get_current_user(obo)
 
-        assert info.groups == []
+        assert info.groups == ['ana@x.com']
+        assert info.identity_issue == 'groups_unavailable'
 
 
 class TestEmailInRoleGroups:
-    """The email no longer stands in as a group, so an email an admin put in a role's
-    ``assigned_groups`` (the documented first-admin bootstrap) names that user."""
+    """An email an admin put in a role's ``assigned_groups`` (the documented
+    first-admin bootstrap) names that user even when the user has real groups, so
+    the email doesn't have to stand in as a group for it."""
 
     def _role(self, groups):
         return SimpleNamespace(id='r', name='Admin', assigned_groups=groups, assigned_users=[])

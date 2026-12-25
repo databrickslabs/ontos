@@ -779,6 +779,7 @@
       "admin": "管理者アクセス",
       "readWrite": "読み取り／書き込みアクセス",
       "readOnly": "読み取り専用アクセス",
+      "use": "利用アクセス",
       "none": "アクセスなし",
       "unknown": "不明なアクセス"
     }
@@ -802,7 +803,25 @@
     "tabInfo": "情報",
     "tabMemberships": "メンバーシップ",
     "detailsFailed": "ユーザー詳細の取得に失敗しました",
-    "loadFailed": "プロフィールデータの読み込みに失敗しました"
+    "loadFailed": "プロフィールデータの読み込みに失敗しました",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "ワークスペースグループを取得できません",
+        "description": "Databricks からグループが返されなかったため、メールアドレスを唯一のグループとして使用しています。メールアドレスに割り当てられたロールのみが適用されます。"
+      },
+      "scope_missing": {
+        "title": "Ontos がワークスペースグループを読み取れません",
+        "description": "このアプリの Databricks サインインに、Ontos が要求する権限が含まれていません。通常、アプリの権限確認が承認されていないことが原因です。メールアドレスのみでサインインしているため、メールアドレスに割り当てられたロールのみが適用されます。アプリの権限付与について Ontos 管理者にお問い合わせください。"
+      },
+      "user_token_missing": {
+        "title": "Ontos がワークスペースグループを読み取れません",
+        "description": "Databricks からユーザーのサインイン情報が Ontos に渡されず、アプリ側でもユーザーを検索できませんでした。メールアドレスのみでサインインしているため、メールアドレスに割り当てられたロールのみが適用されます。アプリのユーザー認可の確認を Ontos 管理者に依頼してください。"
+      },
+      "lookup_failed": {
+        "title": "Ontos がワークスペースグループを読み取れません",
+        "description": "Databricks からアカウント情報を読み取れませんでした。メールアドレスのみでサインインしているため、メールアドレスに割り当てられたロールのみが適用されます。ページを再読み込みし、問題が続く場合は Ontos 管理者にお問い合わせください。"
+      }
+    }
   },
   "importSummary": {
     "created": "作成: {{created}} 件。",
@@ -883,6 +902,15 @@
     "file_unparseable": "ファイルを解析できませんでした。詳細はサーバーログを確認してください。",
     "file_not_utf8": "ファイルが有効な UTF-8 テキストではありません (ODCS の .yaml、.yml、.json ファイルが必要です)。",
     "odcs_fields_not_exported": "インポートしました。Ontos は {{fields}} を保持しますが、これらは ODCS {{apiVersion}} に含まれないため、エクスポートでは省略されます。エクスポートするには、コントラクトを {{latestVersion}} にアップグレードしてください。",
+    "compliance_values_unmatched_one": "インポートしましたが、{{count}} 件のコンプライアンス値 ({{referenceIds}}) は書き込まれませんでした。アクティブなテンプレートに対応するフィールドがありません。値はプロダクトに保持されます。",
+    "compliance_values_unmatched_other": "インポートしましたが、{{count}} 件のコンプライアンス値 ({{referenceIds}}) は書き込まれませんでした。アクティブなテンプレートに対応するフィールドがありません。値はプロダクトに保持されます。",
+    "compliance_values_not_owner_one": "インポートしましたが、コンプライアンス値は書き込まれませんでした。入力できるのはプロダクトのオーナーか管理者だけです。値はプロダクトに保持されます。",
+    "compliance_values_not_owner_other": "インポートしましたが、{{count}} 件のコンプライアンス値は書き込まれませんでした。入力できるのはプロダクトのオーナーか管理者だけです。値はプロダクトに保持されます。",
+    "compliance_values_no_permission_one": "コンプライアンス値なしでインポートしました。コンプライアンス値を編集する権限がありません。",
+    "compliance_values_no_permission_other": "{{count}} 件のコンプライアンス値なしでインポートしました。コンプライアンス値を編集する権限がありません。",
+    "compliance_values_too_large": "コンプライアンス値なしでインポートしました。エントリが上限 ({{maxKeys}} フィールドまたは {{maxKb}} KB) を超えています。",
+    "compliance_values_not_stored_one": "インポートしましたが、コンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
+    "compliance_values_not_stored_other": "インポートしましたが、{{count}} 件のコンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
     "status": {
       "created": "作成済み",
       "skipped": "スキップ",

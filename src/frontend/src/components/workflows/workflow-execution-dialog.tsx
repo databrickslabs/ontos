@@ -1,3 +1,4 @@
+import { WorkflowCanvasSkeleton } from '@/components/common/list-view-skeleton';
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -121,6 +122,11 @@ export function getStepErrorText(
   });
 }
 
+// A failed step the run went on past (a best-effort step with fail_flow_on_failure off)
+function isNonFatalRun(run: Pick<WorkflowStepExecutionResult, 'result_data'> | undefined): boolean {
+  return run?.result_data?.non_fatal === true;
+}
+
 // The counts of an evaluate_asset_maturity step's bulk run, from its result data
 export function getAssetMaturitySummary(
   run: Pick<WorkflowStepExecutionResult, 'result_data'> | undefined,
@@ -236,6 +242,7 @@ function SimpleWorkflowFlow({
         const lastRun = state === 'failed' || state === 'succeeded' ? getLastStepRun(step, execution) : undefined;
         const errorText = state === 'failed' && lastRun ? getStepErrorText(lastRun, t) : undefined;
         const branch = state === 'succeeded' ? getConditionalBranch(lastRun) : undefined;
+        const nonFatal = state === 'failed' && isNonFatalRun(lastRun);
         const isMaturityRun = state === 'succeeded' && step.step_type === 'evaluate_asset_maturity';
         const maturitySummary = isMaturityRun ? getAssetMaturitySummary(lastRun, t) : undefined;
         const Icon = getStepIcon(step.step_type);
@@ -276,6 +283,11 @@ function SimpleWorkflowFlow({
                 {branch && (
                   <div className="text-xs text-muted-foreground mt-1">
                     {t(`workflows:execution.conditionalBranch.${branch}`)}
+                  </div>
+                )}
+                {nonFatal && (
+                  <div className="text-xs text-muted-foreground mt-1">
+                    {t('workflows:execution.nonFatal')}
                   </div>
                 )}
                 {maturitySummary && (
@@ -504,9 +516,7 @@ export function WorkflowExecutionDialog({
             </div>
             <ScrollArea className="h-[350px]">
               {loading ? (
-                <div className="flex items-center justify-center h-full">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
-                </div>
+                <WorkflowCanvasSkeleton showSidebar={false} height="h-[350px]" />
               ) : workflow ? (
                 <SimpleWorkflowFlow
                   workflow={workflow}

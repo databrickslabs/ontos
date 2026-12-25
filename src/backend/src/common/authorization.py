@@ -3,18 +3,25 @@ from typing import Any, Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
+from src.common.async_work import run_request_worker
 
 from src.controller.authorization_manager import (
     AuthorizationManager, normalize_email, role_matches,
 )
-from src.models.users import UserInfo
+from src.models.users import (
+    UserInfo,
+    IDENTITY_ISSUE_LOOKUP_FAILED,
+    IDENTITY_ISSUE_SCOPE_MISSING,
+    IDENTITY_ISSUE_USER_TOKEN_MISSING,
+)
 from src.common.features import FeatureAccessLevel
+from src.common.api_errors import permission_check_failure
 from src.common.logging import get_logger
-from src.common.database import get_db
+from src.common.database import get_db, manager_session_scope
 from src.common.team_role_override import team_role_overrides
 # Import dependencies for user info and managers (adjust paths if needed)
 # Import dependencies needed for the moved function
-from databricks.sdk.errors import NotFound
+from databricks.sdk.errors import NotFound, PermissionDenied
 from src.controller.users_manager import UsersManager
 from src.common.config import MIN_DEMO_SETUP_TOKEN_LENGTH, get_settings, Settings
 # Import from the new dependencies file
@@ -90,8 +97,11 @@ async def resolve_effective_permissions(
     caller's SCIM userName, matched against ``assigned_users`` like the email (#1842).
     Raises ``RuntimeError`` when no ``AuthorizationManager`` is configured.
     """
-    return effective_permissions_for_request(
-        request, user_email, user_groups, auth_manager, user_username=user_username,
+    # Role and team lookups use synchronous SQLAlchemy sessions. Keep their
+    # request context (including ManagerSession's scope) in the worker thread.
+    return await run_request_worker(
+        _effective_permissions_read, request, user_email, user_groups, auth_manager,
+        user_username=user_username,
     )
 
 
@@ -102,6 +112,21 @@ async def is_user_feature_admin(
     request: Request,
     *,
     user_username: Optional[str] = None,
+) -> bool:
+    """Async form of :func:`is_user_feature_admin_sync`, with DB work off the event loop."""
+    return await run_request_worker(
+        _feature_admin_read, user_email, user_groups, feature_id, request,
+        user_username=user_username,
+    )
+
+
+def is_user_feature_admin_sync(
+    user_email: str | None,
+    user_groups: list[str] | None,
+    feature_id: str,
+    request: Request,
+    *,
+    user_username: str | None = None,
 ) -> bool:
     """Return True if the user has admin-level rights for the given feature.
 
@@ -141,8 +166,8 @@ async def is_user_feature_admin(
     try:
         if getattr(request.app.state, "authorization_manager", None) is None:
             return False
-        effective = await resolve_effective_permissions(
-            user_email, user_groups, request, user_username=user_username,
+        effective = effective_permissions_for_request(
+            request, user_email, user_groups, user_username=user_username,
         )
         return effective.get(feature_id) == FeatureAccessLevel.ADMIN
     except Exception:
@@ -278,6 +303,51 @@ def _try_resolve_test_override(
         groups=groups,
     )
 
+def _classify_obo_lookup_failure(exc: BaseException) -> str:
+    """Map a failed OBO ``current_user.me()`` to an ``IDENTITY_ISSUE_*`` code.
+
+    ``me()`` needs only ``iam.current-user:read``, a default Apps scope, so a
+    refusal of the user's own token almost always means the token was issued
+    without the app's scopes (the consent prompt was not accepted).
+    """
+    seen = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, PermissionDenied) or "scope" in str(current).lower():
+            return IDENTITY_ISSUE_SCOPE_MISSING
+        current = current.__cause__
+    return IDENTITY_ISSUE_LOOKUP_FAILED
+
+
+def _degraded_identity_from_headers(
+    request: Request, real_ip: Optional[str], issue: str,
+) -> Optional[UserInfo]:
+    """Identity asserted by the Databricks Apps proxy, without workspace groups.
+
+    Used when the user can't be read from Databricks, so the app stays usable
+    with the same email-as-implicit-group fallback ``UsersManager`` applies when
+    SCIM returns no groups. ``identity_issue`` tells the UI why. None when the
+    proxy sent no email either.
+    """
+    email = request.headers.get("X-Forwarded-Email") or request.headers.get("X-Forwarded-User")
+    if not email:
+        return None
+    logger.warning(
+        "Using proxy-forwarded identity for %s without workspace groups (identity_issue=%s).",
+        email, issue,
+    )
+    forwarded_user = request.headers.get("X-Forwarded-User") or email
+    return UserInfo(
+        email=email,
+        username=forwarded_user,
+        user=forwarded_user,
+        ip=real_ip,
+        groups=[email],
+        identity_issue=issue,
+    )
+
+
 async def get_user_details_from_sdk(
     request: Request,
     settings: Settings = Depends(get_settings),
@@ -355,18 +425,27 @@ async def get_user_details_from_sdk(
     if obo_token:
         logger.info("Using OBO token with current_user.me() for user lookup (no admin permissions required).")
         try:
-            obo_client = get_obo_workspace_client(request, settings)
-            user_info_response = manager.get_current_user(obo_client=obo_client, real_ip=real_ip)
+            obo_client = await run_request_worker(get_obo_workspace_client, request, settings)
+            user_info_response = await run_request_worker(
+                manager.get_current_user, obo_client=obo_client, real_ip=real_ip,
+            )
             return user_info_response
         except ValueError as e:
             logger.error("Configuration error using OBO client: %s", e)
             raise HTTPException(status_code=500, detail="Server configuration error")
-        except RuntimeError as e:
-            logger.error("Runtime error from get_current_user", exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to retrieve user details")
+        except HTTPException:
+            raise
         except Exception as e:
-            logger.error("Unexpected error in get_current_user: %s", e, exc_info=True)
-            raise HTTPException(status_code=500, detail="An unexpected error occurred")
+            # Reading the user with their own token failed. Degrade to the
+            # proxy-asserted identity instead of failing every request.
+            issue = _classify_obo_lookup_failure(e)
+            logger.error(
+                "OBO current-user lookup failed (identity_issue=%s): %s", issue, e, exc_info=True,
+            )
+            degraded = _degraded_identity_from_headers(request, real_ip, issue)
+            if degraded is not None:
+                return degraded
+            raise HTTPException(status_code=500, detail="Failed to retrieve user details")
 
     # Fallback: Use get_user_details_by_email if no OBO token (requires admin permissions)
     logger.info(
@@ -383,17 +462,23 @@ async def get_user_details_from_sdk(
 
     try:
         # Call the manager method (fallback, requires admin permissions)
-        user_info_response = manager.get_user_details_by_email(user_email=user_email, real_ip=real_ip)
+        user_info_response = await run_request_worker(
+            manager.get_user_details_by_email, user_email=user_email, real_ip=real_ip,
+        )
         return user_info_response
 
-    except NotFound as e:
-        logger.warning("User not found via manager for email %s: %s", user_email, e)
-        raise HTTPException(status_code=404, detail="User not found")
     except ValueError as e:
         logger.error("Configuration error in UsersManager: %s", e)
         raise HTTPException(status_code=500, detail="Server configuration error")
-    except RuntimeError as e:
-        logger.error("Runtime error from UsersManager for %s", user_email, exc_info=True)
+    except (NotFound, RuntimeError) as e:
+        # The service principal couldn't read the user (usually it lacks the
+        # rights to). The proxy did authenticate them, so keep them signed in.
+        logger.error("Service-principal lookup failed for %s: %s", user_email, e, exc_info=True)
+        degraded = _degraded_identity_from_headers(
+            request, real_ip, IDENTITY_ISSUE_USER_TOKEN_MISSING,
+        )
+        if degraded is not None:
+            return degraded
         raise HTTPException(status_code=500, detail="Failed to retrieve user details")
     except HTTPException:
         raise # Re-raise potential 400 from header check above
@@ -631,6 +716,17 @@ def effective_permissions_for_request(
     )
     cache[key] = permissions
     return permissions
+
+
+@manager_session_scope(independent=True)
+def _effective_permissions_read(*args, **kwargs):
+    """Async entry points own a short-lived read scope in their worker thread."""
+    return effective_permissions_for_request(*args, **kwargs)
+
+
+@manager_session_scope(independent=True)
+def _feature_admin_read(*args, **kwargs):
+    return is_user_feature_admin_sync(*args, **kwargs)
 
 
 async def check_user_project_access(user_identifier: str, user_groups: List[str], project_id: str, request: Request) -> bool:
@@ -873,6 +969,7 @@ class PermissionChecker:
                 detail="User has no assigned groups or email, cannot determine permissions."
             )
 
+        failure = None
         try:
             # Applied role override, else team role override + group/email roles.
             effective_permissions = await resolve_effective_permissions(
@@ -903,11 +1000,8 @@ class PermissionChecker:
         except HTTPException:
             raise # Re-raise exceptions from dependencies (like 503 from get_auth_manager)
         except Exception as e:
-            logger.error("Unexpected error during permission check for feature '%s'", self.feature_id, exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Error checking user permissions."
-            )
+            failure = permission_check_failure(self.feature_id, e)
+        raise failure
 
 # --- Pre-configured Dependency Instances (Optional but convenient) ---
 # You can create instances here for common permission levels

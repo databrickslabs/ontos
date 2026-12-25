@@ -1,3 +1,4 @@
+import { DialogSkeleton, LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
@@ -23,12 +24,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Info } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { MdmEntityType, MdmConfigCreate, MatchingRule, SurvivorshipRule, MatchRuleType, SurvivorshipStrategy } from '@/types/mdm';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface DataContract {
   id: string;
@@ -304,10 +306,10 @@ export default function MdmConfigDialog({ isOpen, onClose, onSuccess }: MdmConfi
             >
               <SelectTrigger>
                 {loading ? (
-                  <span className="flex items-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {t('common:states.loading')}
-                  </span>
+                  <>
+                    <span className="sr-only">{t('common:states.loading')}</span>
+                    <span aria-hidden="true"><SkeletonLine height="h-4" width="w-1/2" /></span>
+                  </>
                 ) : (
                   <SelectValue placeholder={t('mdm:config.selectMasterContract')} />
                 )}
@@ -336,10 +338,9 @@ export default function MdmConfigDialog({ isOpen, onClose, onSuccess }: MdmConfi
           {selectedContractId && (
             <div className="space-y-2 pt-2 border-t">
               {loadingContract ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {t('mdm:config.loadingRules')}
-                </div>
+                <LoadingSkeleton label={t('mdm:config.loadingRules')}>
+                  <DialogSkeleton rows={3} />
+                </LoadingSkeleton>
               ) : (
                 <>
                   <Alert>
@@ -378,7 +379,7 @@ export default function MdmConfigDialog({ isOpen, onClose, onSuccess }: MdmConfi
               {t('common:actions.cancel')}
             </Button>
             <Button type="submit" disabled={submitting}>
-              {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {submitting && <ActionSpinner className="mr-2" />}
               {t('mdm:config.createButton')}
             </Button>
           </DialogFooter>

@@ -282,6 +282,29 @@ Two common causes:
   Settings → RBAC manually, or rewrite `Admin.assigned_groups` via
   SQL.
 
+##### "Ontos can't read your workspace groups" {#identity-degraded}
+
+The profile dialog shows this warning when Ontos couldn't read the
+user from Databricks. Ontos then keeps the user signed in with the
+email the Apps proxy forwarded and uses it as the only group, so
+only roles assigned to that email apply. Before this fallback
+existed, every request from such a user failed with a 500. The
+backend log line `identity_issue=<code>` names the cause:
+
+- `scope_missing`: the forwarded user token lacks the scopes needed
+  to read the user. This usually means the user did not accept the
+  app's consent prompt for the current scope set. See
+  [OAuth scope changes](#oauth-scope-changes).
+- `user_token_missing`: the proxy forwarded no
+  `x-forwarded-access-token`, and the app's service principal could
+  not look the user up either. Check that user authorization (OBO) is
+  enabled for the app.
+- `lookup_failed`: the user token was present, but reading the user
+  failed for another reason. The log entry has the SDK error.
+- `groups_unavailable`: the user was read, but SCIM returned no
+  groups. This is the
+  [email-as-implicit-group fallback](#first-admin-bootstrap).
+
 ##### 403 on data products or contracts the user should be able to see {#unexpected-403}
 
 The user has the documented feature-level access but a specific

@@ -214,6 +214,9 @@
         "notify-approved": "Your change to the metric view '{{entity_name}}' has been approved and is being delivered.",
         "notify-rejected": "Your change to the metric view '{{entity_name}}' has been rejected."
       },
+      "authority-relation-review-request": {
+        "notify-reviewer": "You have been asked to review Authority Relation '{{entity_name}}'. Complete your Asset Review to confirm it reflects reality."
+      },
       "metadata-generation-review": {
         "notify-requester": "Your generated descriptions have been submitted for review.",
         "notify-approved": "The reviewer approved your generated descriptions.",

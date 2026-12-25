@@ -2,6 +2,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import '@/i18n/config';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { ContentSkeleton } from './content-skeleton';
 
 const Owners = ({ names }: { names: string[] }) => (
@@ -29,6 +30,23 @@ describe('ContentSkeleton', () => {
     expect(container.firstElementChild).toHaveAttribute('aria-busy', 'true');
     // The sample's controls are out of reach; only the status is announced
     expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(/loading/i);
+  });
+
+  it('mounts the status empty and fills it after mount, so it is announced', () => {
+    // First paint (no effects): the live region exists but is still empty
+    const firstPaint = renderToStaticMarkup(
+      <ContentSkeleton data={null} sample={['Sample Owner']}>
+        {(names: string[]) => <Owners names={names} />}
+      </ContentSkeleton>,
+    );
+    expect(firstPaint).toMatch(/<span class="sr-only" role="status"><\/span>/);
+    // After mount the loading text is set, which screen readers announce
+    render(
+      <ContentSkeleton data={null} sample={['Sample Owner']}>
+        {(names: string[]) => <Owners names={names} />}
+      </ContentSkeleton>,
+    );
     expect(screen.getByRole('status')).toHaveTextContent(/loading/i);
   });
 

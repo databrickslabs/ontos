@@ -36,6 +36,12 @@ const ITEM_CODES = new Set([
   'file_unparseable',
   'file_not_utf8',
   'odcs_fields_not_exported',
+  // Compliance template values an ODPS import didn't write (count / referenceIds / maxKeys, maxKb)
+  'compliance_values_unmatched',
+  'compliance_values_not_owner',
+  'compliance_values_no_permission',
+  'compliance_values_too_large',
+  'compliance_values_not_stored',
 ]);
 
 /**

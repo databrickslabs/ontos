@@ -16,6 +16,7 @@ from pathlib import Path
 
 from src.controller.entity_data_cleanup import remove_entity_data
 from src.common.timestamps import utc_now
+from src.common.read_projection import ReadProjection
 from src.common.api_errors import CodedValueError, VersioningRequiredError
 from src.common.notification_i18n import notification_i18n_data
 from src.common.product_read_rule import caller_identities, owns_draft
@@ -156,6 +157,7 @@ def _upsert_custom_property(data: Dict[str, Any], prop: str, value: Any) -> None
 
 import yaml
 from pydantic import ValidationError
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import ResourceClosedError, SQLAlchemyError
 
@@ -236,7 +238,7 @@ from src.common.search_registry import searchable_asset
 from src.controller.notifications_manager import NotificationsManager
 from src.controller.tags_manager import TagsManager
 from src.repositories.tags_repository import entity_tag_repo
-from src.models.tags import AssignedTagCreate
+from src.models.tags import AssignedTag, AssignedTagCreate
 from src.common.logging import get_logger
 from src.common.database import get_session_factory
 from src.common import genie_client
@@ -249,6 +251,8 @@ from src.repositories.data_product_types_repository import (
     type_label_for,
 )
 from src.controller.compliance_templates_manager import compliance_templates_manager, raise_if_incomplete
+from src.controller import compliance_template_exchange
+from src.models.data_products import SHOW_COMPLIANCE_UNMATCHED
 
 logger = get_logger(__name__)
 
@@ -300,6 +304,12 @@ def _pop_product_type(data: dict[str, Any]) -> tuple[bool, Any]:
             values.append(cprops.pop(PRODUCT_TYPE_PROPERTY))
     value = next((v for v in values if v not in (None, '')), None)
     return sent, value
+
+
+_PRODUCT_API_INPUT_NAMES = frozenset(
+    key for name, field in DataProductApi.model_fields.items()
+    for key in (name, field.alias) if isinstance(key, str)
+)
 
 
 def _apply_product_type(product_api: DataProductApi, db_obj: Any) -> DataProductApi:
@@ -517,6 +527,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Use provided session or fall back to instance session
         db_session = db if db is not None else self._db
         try:
+            # Only an import stores the compliance values it couldn't write
+            # (import_product_values, after the product): a payload can't set them
+            if product_data.get('customProperties'):
+                product_data['customProperties'] = compliance_template_exchange.without_unmatched(
+                    product_data['customProperties']
+                )
             # Preserve original external ID (e.g. URN) as a custom property
             # Only when explicitly requested (e.g. during batch upload/import)
             incoming_id = product_data.get('id')
@@ -778,6 +794,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 caller_team_ids=caller_team_ids,
                 caller_project_ids=caller_project_ids,
                 caller_username=caller_username,
+                read_projection=True,
             )
 
             # Role-aware visibility collapse (PRD #442). Elevation for
@@ -889,6 +906,38 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 except SQLAlchemyError:
                     logger.debug("Could not batch-resolve owner team names", exc_info=True)
 
+            project_names: Optional[dict[str, str]] = {}
+            project_ids = {p.project_id for p in products_db if p.project_id}
+            if project_ids:
+                from src.repositories.projects_repository import project_repo
+
+                try:
+                    with self._db.begin_nested():
+                        project_names = project_repo.get_names_by_ids(self._db, ids=project_ids)
+                except Exception:
+                    project_names = None
+                    logger.debug("Could not batch-resolve project names; using single reads", exc_info=True)
+            # Keep each IN clause below database parameter limits. Only fetch tags
+            # for the visible page, and keep the existing single-read fallback for
+            # a failed chunk (including malformed legacy tag metadata).
+            tags_map: dict[str, list[AssignedTag]] = {}
+            if self._tags_manager:
+                product_ids = [str(p.id) for p in products_db]
+                for start in range(0, len(product_ids), 500):
+                    try:
+                        with self._db.begin_nested():
+                            chunk_tags = self._entity_tag_repo.get_assigned_tags_for_entities(
+                                db=self._db,
+                                entity_ids=product_ids[start : start + 500],
+                                entity_type="data_product",
+                            )
+                        tags_map.update(chunk_tags)
+                    except Exception:
+                        logger.warning(
+                            "Failed to batch-load product tags; falling back to single reads",
+                            exc_info=True,
+                        )
+
             products_with_tags = []
             for product_db in products_db:
                 product_with_tags = self._load_product_with_tags(
@@ -896,6 +945,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     preloaded_domains=domains_map.get(str(product_db.id), []),
                     preloaded_contracts=contracts_map,
                     preloaded_owner_team_names=owner_team_names,
+                    preloaded_project_names=project_names,
+                    preloaded_tags=tags_map.get(str(product_db.id)),
+                    prefer_loaded_values=True,
                 )
                 fid = getattr(product_db, "version_family_id", None) or product_db.id
                 # Only emit a count on the collapsed view; on the expanded
@@ -953,8 +1005,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         workflow_user: Optional[str] = None,
         force_update: bool = False,
         user_is_admin: bool = False,
+        keep_compliance_unmatched: bool = True,
     ) -> Optional[DataProductApi]:
         """Update an existing ODPS v1.0.0 data product.
+
+        ``keep_compliance_unmatched``: the stored ``ontosComplianceValuesUnmatched``
+        stays as it is, whatever the payload holds; only a caller with the values
+        feature at read/write (the PUT route checks it) may replace it.
 
         An edit of a product that is not a draft that breaks consumers (removed
         ports, a repointed output port, an unlinked contract) raises
@@ -993,6 +1050,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 )
             # The product type goes onto product_type_id, not into customProperties
             product_type_sent, product_type_value = _pop_product_type(product_data_dict)
+            if keep_compliance_unmatched and product_data_dict.get('customProperties'):
+                # Left out of the payload, the stored entry is kept (the repository)
+                product_data_dict['customProperties'] = (
+                    compliance_template_exchange.without_unmatched(
+                        product_data_dict['customProperties']
+                    )
+                )
 
             # Prepare update payload
             update_payload = product_data_dict.copy()
@@ -1196,6 +1260,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         force_update: bool = False,
         user_is_admin: bool = False,
         user_username: Optional[str] = None,
+        keep_compliance_unmatched: bool = True,
     ) -> Optional[DataProductApi]:
         """
         Update a data product with ownership-scope authorization.
@@ -1269,6 +1334,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 background_tasks=background_tasks,
                 force_update=force_update,
                 user_is_admin=user_is_admin,
+                keep_compliance_unmatched=keep_compliance_unmatched,
             )
         
         except (PermissionError, VersioningRequiredError):
@@ -2594,6 +2660,50 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         )
         return created_products, errors
 
+    def _import_compliance_values(
+        self, product_id: str, entries, compliance_import
+    ) -> List[Dict[str, Any]]:
+        """Store an imported product's template values, after the product is committed.
+
+        The values are written in a savepoint and then committed, so a later
+        product's rollback in the same import can't discard them. What isn't
+        written is kept as the product's ``ontosComplianceValuesUnmatched``
+        custom property when the importer may write values. A failure here rolls
+        back only the savepoint and leaves the committed product as it is. The
+        values written are recorded for the audit once committed.
+
+        Returns the coded notes of the values not written, for the product's
+        import item (``compliance_values_*``).
+        """
+        exchange = compliance_template_exchange
+        try:
+            with self._db.begin_nested():
+                outcome = exchange.import_product_values(
+                    self._db, product_id=str(product_id), entries=entries,
+                    imp=compliance_import,
+                )
+        except Exception:
+            logger.warning(
+                "Compliance values of imported product %s not stored", product_id, exc_info=True
+            )
+            outcome = exchange.ProductValuesResult(
+                notes=[exchange.not_stored_note(entries.count())] if entries.count() else [],
+            )
+        try:
+            self._db.commit()
+        except Exception:
+            # Only the values are uncommitted: the product is
+            self._db.rollback()
+            logger.warning(
+                "Compliance values of imported product %s not committed", product_id,
+                exc_info=True,
+            )
+            return [exchange.not_stored_note(entries.count())] if entries.count() else []
+        compliance_import.record(
+            exchange.DATA_PRODUCT_ENTITY_TYPE, str(product_id), outcome.written
+        )
+        return outcome.notes
+
     @staticmethod
     def _parse_products_content(file_content: bytes, filename: str) -> List[Dict[str, Any]]:
         """Parse a single uploaded ODPS file into a list of product dicts.
@@ -2646,6 +2756,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         on_duplicate: str = "skip",
         reveal_dup_detail: bool = False,
         workflow_user: Optional[str] = None,
+        compliance_import=None,
     ) -> BatchImportResult:
         """Import ODPS products from one or more uploaded files.
 
@@ -2662,6 +2773,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 copy with a fresh UUID). Import stays create-only either way.
             workflow_user: Who the ``on_create`` workflows of each imported product
                 run for (``create_product``); defaults to ``user``.
+            compliance_import: A ``ComplianceImport`` (the importer's rights): each
+                product's ``ontosComplianceValues`` are written to its compliance
+                template values, and what was written is recorded on it.
 
         Returns:
             A :class:`BatchImportResult`. A file that cannot be parsed at all is
@@ -2797,6 +2911,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     }
                     # Delivered once committed, before the import returns
                     deliveries: List[ImportDeliveryResult] = []
+                    compliance_entries = None
+                    if compliance_import is not None:
+                        compliance_entries = compliance_template_exchange.take_product_entries(
+                            product_data
+                        )
                     created = self._create_imported_product(
                         product_data, user=user, preserve_source_id=True,
                         create_missing_domains=create_missing_domains,
@@ -2808,12 +2927,20 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     # Only a product that was created can be a replacement of
                     # the import: one that failed leaves no link
                     links.record(source_id, created.id)
-                    result.add(ImportItemResult(
+                    compliance_notes = []
+                    if compliance_entries is not None:
+                        compliance_notes = self._import_compliance_values(
+                            created.id, compliance_entries, compliance_import
+                        )
+                    item = ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         entity_id=created.id, name=created.name, status="created",
                         delivery=deliveries[-1] if deliveries else None,
                         **(status_note or {}),
-                    ))
+                    )
+                    for note in compliance_notes:
+                        item.add_note(**note)
+                    result.add(item)
                 except ImportedLifecycleError as e:
                     # The app's own message, naming the lifecycle property
                     logger.warning(
@@ -2872,7 +2999,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Create new product data (exclude id, created_at, updated_at; the new version
         # gets its own creation timestamp)
         new_product_data = original_product.model_dump(
-            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'}
+            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'},
+            # A new version keeps the compliance values an import couldn't write
+            context={SHOW_COMPLIANCE_UNMATCHED: True},
         )
 
         # Generate new ID and set new version
@@ -3695,11 +3824,15 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     def save_to_yaml(self, yaml_path: str) -> bool:
         """Save current ODPS v1.0.0 data products to a YAML file.
 
-        System-level export — bypasses per-user ownership scope.
+        System-level export — bypasses per-user ownership scope, and keeps the
+        compliance values an import kept apart (``ontosComplianceValuesUnmatched``).
         """
         try:
             all_products_api = self.list_products(is_admin=True)
-            products_list = [p.model_dump(by_alias=True) for p in all_products_api]
+            products_list = [
+                p.model_dump(by_alias=True, context={SHOW_COMPLIANCE_UNMATCHED: True})
+                for p in all_products_api
+            ]
 
             with open(yaml_path, 'w') as file:
                 yaml.dump(products_list, file, default_flow_style=False, sort_keys=False)
@@ -4093,6 +4226,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self, db_obj, db: Optional[Session] = None, preloaded_domains=None,
         preloaded_contracts: Optional[Dict[str, Any]] = None,
         preloaded_owner_team_names: Optional[Dict[str, str]] = None,
+        preloaded_project_names: dict[str, str] | None = None,
+        preloaded_tags: list[AssignedTag] | None = None,
+        prefer_loaded_values: bool = False,
     ) -> DataProductApi:
         """Helper to load an ODPS data product with its associated tags.
 
@@ -4105,19 +4241,39 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
         ``preloaded_owner_team_names`` suppresses per-row team/member loads, including
         for missing teams when the supplied map is empty. None retains single reads.
+
+        ``preloaded_project_names`` likewise suppresses per-row project/team loads.
+        None retains single reads; an empty map leaves project names unset.
+
+        ``preloaded_tags`` supplies the list path's complete tag metadata. An empty
+        list skips the tag query; None retains the single-product read and fallback.
         """
         try:
+            validation_source = db_obj
+            if isinstance(db_obj, ReadProjection):
+                validation_source = vars(db_obj)
+            elif prefer_loaded_values:
+                state = sa_inspect(db_obj, raiseerr=False)
+                # Never turn an expired/unloaded ORM value into an API default.
+                if state is not None and not state.unloaded.intersection(_PRODUCT_API_INPUT_NAMES):
+                    validation_source = state.dict
             product_api = self._attach_domains(
-                DataProductApi.model_validate(db_obj), db=db, preloaded_domains=preloaded_domains
+                DataProductApi.model_validate(
+                    validation_source, context={"_data_product_orm_source": db_obj},
+                ), db=db, preloaded_domains=preloaded_domains,
             )
             _apply_product_type(product_api, db_obj)
 
             if self._tags_manager:
                 try:
-                    assigned_tags = self._entity_tag_repo.get_assigned_tags_for_entity(
-                        db=self._db,
-                        entity_id=db_obj.id,
-                        entity_type="data_product"
+                    assigned_tags = (
+                        preloaded_tags
+                        if preloaded_tags is not None
+                        else self._entity_tag_repo.get_assigned_tags_for_entity(
+                            db=self._db,
+                            entity_id=db_obj.id,
+                            entity_type="data_product",
+                        )
                     )
                     product_api.tags = assigned_tags
                 except Exception as e:
@@ -4142,9 +4298,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             # Resolve project name
             if product_api.project_id:
                 try:
-                    from src.repositories.projects_repository import project_repo
-                    project = project_repo.get(self._db, id=product_api.project_id)
-                    product_api.project_name = project.name if project else None
+                    if preloaded_project_names is not None:
+                        product_api.project_name = preloaded_project_names.get(product_api.project_id)
+                    else:
+                        from src.repositories.projects_repository import project_repo
+                        project = project_repo.get(self._db, id=product_api.project_id)
+                        product_api.project_name = project.name if project else None
                 except Exception as e:
                     logger.debug(f"Could not resolve project: {e}")
 
@@ -4707,8 +4866,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         db: Optional[Session] = None,
+        compliance_read=None,
     ) -> Dict[str, Any]:
         """Build a full ODPS v1.0.0-compatible YAML export of a Data Product.
+
+        ``compliance_read`` (a ``ValuesReadAccess``): the exporting user's right to
+        read the product's compliance template values; without it they're omitted.
 
         Includes the standard ODPS structure plus entity relationship-based
         dataset hierarchy as an extension section.
@@ -4835,6 +4998,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             odps["customProperties"] = domain_export_adapter.merge_custom_properties(
                 rebuilt_props, odps.get("customProperties")
             )
+        # Compliance template values of the product (replaces a stored copy)
+        compliance_template_exchange.apply_product_export(
+            session, odps, product_id=product_id, access=compliance_read
+        )
 
         # ontosEntityId (#853): re-derive the current Ontos primary key so a re-import can
         # detect/rebind. ontosOriginalId (provenance) rides along in the rebuilt properties.

@@ -1,0 +1,2210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="assets/ontos-logo.svg" />
+  <title>Ontos · data products, contracts and meaning</title>
+  <script src="assets/d3.v7.min.js"></script>
+  <style>
+    /* THEME:START — swap this block to rebrand. JS reads these variables at boot (references/theming.md). */
+    :root {
+      --font-display: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --canvas: #F5F4F0;
+      --canvas-2: #EAE8E2;
+      --panel: #FFFFFF;
+      --line: #DEDBD3;
+      --ink: #1C2330;
+      --body-ink: #353B47;
+      --muted: #5B6270;
+      --dim: #858B96;
+      --accent: #2F6FDF;
+      --accent-soft: rgba(47, 111, 223, .14);
+      --ok: #138A5E;
+      --warn: #B7791F;
+      --bad: #C2413A;
+      --focus: rgba(47, 111, 223, .75);
+      --hover: #9AA1AD;
+      --stage: #161C27;
+      --stage-ink: #E9EDF3;
+      --stage-muted: #9AA5B6;
+      --stage-faint: rgba(233, 237, 243, .16);
+      --stage-grid: rgba(233, 237, 243, .08);
+      --viz-1: #7CC0F5;
+      --viz-2: #F2C14E;
+      --viz-3: #8FDDB0;
+      --viz-4: #C3A6F2;
+      --viz-5: #F59E8B;
+      --viz-hot: #FF8A5C;
+      --viz-ok: #6FD3A0;
+      --viz-bad: #FF7A6B;
+      --illus: #E3A93B;
+      --shadow: 0 2px 6px rgba(28, 35, 48, .07), 0 8px 20px rgba(28, 35, 48, .07);
+      --radius: 14px;
+    }
+    /* THEME:END */
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--canvas); color: var(--body-ink); }
+    body { font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+    .deck { position: relative; width: 100%; height: 100%; }
+    .slide {
+      position: absolute; inset: 0;
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+      padding: clamp(24px, 3.2vw, 56px) clamp(36px, 4.8vw, 88px) 22px;
+      opacity: 0; visibility: hidden; transform: translateX(28px);
+      transition: opacity .32s ease, transform .42s cubic-bezier(.2, .75, .2, 1), visibility .32s;
+    }
+    .slide.active { opacity: 1; visibility: visible; transform: none; z-index: 2; }
+    .slide.past { transform: translateX(-28px); }
+    .eyebrow {
+      display: flex; align-items: center; gap: 14px; height: 34px;
+      color: var(--accent); text-transform: uppercase; letter-spacing: .16em; font: 700 13px/1 var(--font-display);
+    }
+    .eyebrow .num {
+      width: 34px; height: 34px; display: grid; place-items: center; flex: none;
+      border: 1px solid var(--accent-soft); border-radius: 50%; letter-spacing: 0; color: var(--ink);
+    }
+    .content { align-self: center; width: 100%; max-width: 1760px; min-height: 0; }
+    .content.fill { align-self: stretch; height: 100%; padding-top: 12px; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+    h1, h2, h3, p { margin-top: 0; }
+    h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.02em; color: var(--ink); }
+    h1 { font-size: clamp(38px, 4.4vw, 62px); line-height: 1.05; max-width: 980px; margin-bottom: 16px; font-weight: 700; }
+    h2 { font-size: clamp(24px, 2.2vw, 38px); line-height: 1.1; margin-bottom: 8px; max-width: 1320px; font-weight: 700; }
+    .lead { font-size: clamp(14px, 1.1vw, 17px); line-height: 1.4; color: var(--muted); max-width: 1180px; margin-bottom: 10px; }
+    .accent { color: var(--accent); }
+    .mono { font-family: var(--font-mono); }
+    .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 8px; color: var(--dim); font-size: 13px; letter-spacing: .04em; }
+    .footer .brand { color: var(--ink); font-weight: 700; }
+    .counter { font-variant-numeric: tabular-nums; }
+    .progress { position: fixed; left: 0; bottom: 0; height: 3px; background: var(--accent); z-index: 20; transition: width .3s ease; }
+    .nav-hint { position: fixed; right: calc(clamp(36px, 4.8vw, 88px) + 78px); bottom: 15px; z-index: 21; color: var(--dim); font-size: 11px; letter-spacing: .08em; display: flex; gap: 14px; align-items: center; }
+    .notes-link { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 700 11px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+    .home-link { text-decoration: none; display: inline-flex; align-items: center; }
+    .home-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) { .home-link:hover { border-color: var(--hover); } }
+
+    /* ── Cover ── */
+    .title-slide .content { align-self: center; }
+    .cover-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(28px, 4vw, 72px); align-items: center; }
+    .overline { color: var(--accent); font: 700 13px/1 var(--font-display); letter-spacing: .16em; text-transform: uppercase; margin-bottom: 18px; }
+    .accent-bar { width: 64px; height: 6px; background: var(--accent); border-radius: 3px; margin: 16px 0 26px; }
+    .subtitle { max-width: 720px; color: var(--muted); font-size: clamp(16px, 1.5vw, 20px); line-height: 1.45; }
+    .meta { margin-top: 30px; display: flex; gap: 28px; color: var(--dim); letter-spacing: .04em; font-size: 13px; }
+    .cover-art { position: relative; background: var(--stage); border-radius: 18px; aspect-ratio: 1.6; box-shadow: var(--shadow); overflow: hidden; }
+    .cover-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    /* ── Shared figure chrome ── */
+    .fig { display: grid; min-height: 0; min-width: 0; gap: 10px; }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; height: 38px; min-width: 0; }
+    .ctrl-label { color: var(--dim); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; margin-right: 6px; }
+    .state-btn {
+      appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; white-space: nowrap;
+      height: 34px; padding: 0 13px 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font: 500 14px/1 var(--font-body);
+      transition: background .2s ease, color .2s ease, border-color .2s ease;
+    }
+    .state-btn i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--canvas-2); color: var(--ink); font: 700 11px/1 var(--font-display); }
+    .state-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .state-btn.active i { background: var(--accent); color: #fff; }
+    .illus-tag { margin-left: auto; color: var(--dim); font: 500 12px/1 var(--font-mono); white-space: nowrap; }
+    .illus-tag::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--illus); margin-right: 7px; }
+    .stage { position: relative; background: var(--stage); border-radius: var(--radius); overflow: hidden; min-height: 0; min-width: 0; box-shadow: var(--shadow); }
+    .stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .stage svg text, .cover-art svg text { font-family: var(--font-body); }
+    .stage svg .mono, .cover-art svg .mono { font-family: var(--font-mono); }
+    .caption-band {
+      background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); padding: 8px 18px; min-width: 0;
+      display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: center; overflow: hidden;
+    }
+    .cb-what { color: var(--ink); font-size: 13.5px; line-height: 1.34; max-height: calc(2 * 1.34em); overflow: hidden; }
+    .cb-num { color: var(--muted); font: 400 12px/1.38 var(--font-mono); border-left: 2px solid var(--accent); padding-left: 12px; max-height: calc(2 * 1.38em); overflow: hidden; }
+    .cb-num b { color: var(--accent); font-weight: 600; }
+    .side-panel { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
+    .sp-kicker { color: var(--accent); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .side-panel h3 { margin: 0; font: 700 16px/1.25 var(--font-display); color: var(--ink); letter-spacing: -.01em; height: 2.5em; flex: none; overflow: hidden; }
+    .side-panel p { margin: 0; color: var(--body-ink); font-size: 13px; line-height: 1.4; }
+    .sp-label { color: var(--dim); font: 700 9.5px/1.2 var(--font-display); letter-spacing: .13em; text-transform: uppercase; margin-top: 2px; }
+    .sp-foot { margin-top: auto; color: var(--dim); font-size: 12px; line-height: 1.4; border-top: 1px solid var(--line); padding-top: 8px; }
+    .kv { width: 100%; border-collapse: collapse; font: 400 12.5px/1.25 var(--font-mono); }
+    .kv td { padding: 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .kv td:first-child { color: var(--dim); padding-right: 10px; white-space: nowrap; }
+    .kv td:last-child { color: var(--ink); text-align: right; }
+    .kv tr.hot td:last-child { color: var(--accent); font-weight: 600; }
+    .prov { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 8px; border-radius: 999px; font: 600 10.5px/1 var(--font-mono); letter-spacing: .02em; white-space: nowrap; }
+    .prov.stated { background: var(--ink); color: #fff; border: 1px solid var(--ink); }
+    .prov.suggested { background: transparent; color: var(--muted); border: 1px dashed var(--muted); }
+    .prov.computed { background: var(--accent-soft); color: var(--accent); border: 1px solid transparent; }
+
+    /* step track (overlay beats; reusable for any stepped figure) */
+    .step-track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; position: relative; }
+    .step-track::before { content: ""; position: absolute; left: 10%; right: 10%; top: 17px; height: 2px; background: var(--line); }
+    .step { appearance: none; border: 0; background: none; cursor: pointer; position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0 2px; font-family: var(--font-body); min-width: 0; }
+    .step i { font-style: normal; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--panel); border: 1.5px solid var(--line); color: var(--ink); font: 700 13px/1 var(--font-display); transition: background .2s ease, border-color .2s ease, color .2s ease; }
+    .step span { font: 500 12.5px/1.1 var(--font-body); color: var(--muted); white-space: nowrap; }
+    .step.done i { background: var(--canvas-2); border-color: var(--hover); }
+    .step.active i { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 0 0 4px var(--accent-soft); }
+    .step.active span { color: var(--ink); font-weight: 700; }
+
+    /* Mouse clicks never leave a ring; only keyboard focus draws one. Hover is neutral so a stale :hover never reads as a selection. */
+    .deck button:focus, .rail button:focus { outline: none; }
+    .deck button:focus-visible, .rail button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) {
+      .state-btn:not(.active):hover, .mx-cell:not(.active):hover, .notes-link:hover { border-color: var(--hover); }
+      .step:not(.active):hover i { border-color: var(--hover); }
+    }
+
+    /* ── 02 matrix + drawer ── */
+    .matrix-fig { grid-template-columns: minmax(0, 1fr) clamp(290px, 24vw, 380px); gap: 16px; }
+    .mx-wrap { background: var(--stage); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px 16px; display: grid; grid-template-rows: 20px minmax(0, 1fr); gap: 10px; min-height: 0; min-width: 0; }
+    .mx-legend { display: flex; align-items: center; gap: 16px; color: var(--stage-muted); font: 500 11.5px/1 var(--font-mono); white-space: nowrap; min-width: 0; }
+    .mx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .mx-legend i { width: 12px; height: 12px; border-radius: 3px; }
+    .mx-legend .illus-tag { color: var(--stage-muted); }
+    .mx-grid { display: grid; grid-template-columns: clamp(86px, 7.4vw, 124px) repeat(4, minmax(0, 1fr)) clamp(70px, 5.6vw, 92px); grid-template-rows: 24px repeat(6, minmax(0, 1fr)); gap: 6px; min-height: 0; }
+    .mx-th { color: var(--stage-ink); font: 700 10.5px/1 var(--font-display); letter-spacing: .12em; text-transform: uppercase; align-self: end; padding: 0 4px 6px; border-bottom: 1px solid var(--stage-faint); white-space: nowrap; }
+    .mx-rh { color: var(--stage-ink); font: 700 13px/1.2 var(--font-display); display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 10px; border-radius: 9px; background: rgba(255, 255, 255, .05); min-height: 0; }
+    .mx-rh span, .mx-total span { font: 500 10.5px/1 var(--font-mono); color: var(--stage-muted); }
+    .mx-cell {
+      appearance: none; cursor: pointer; border: 1px solid var(--stage-faint); border-radius: 9px; color: var(--stage-ink); min-height: 0; min-width: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-family: var(--font-mono);
+      transition: border-color .2s ease, box-shadow .2s ease;
+    }
+    .mx-cell b { font: 600 17px/1 var(--font-mono); }
+    .mx-cell span { font: 500 10.5px/1 var(--font-mono); color: var(--stage-muted); }
+    .mx-cell.active { border-color: var(--stage-ink); box-shadow: inset 0 0 0 2px var(--stage-ink); }
+    .mx-total { color: var(--stage-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: 600 14px/1 var(--font-mono); }
+    .drawer .dr-chips { display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; height: 53px; overflow: hidden; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--canvas-2); color: var(--ink); font: 500 11.5px/1 var(--font-mono); white-space: nowrap; }
+    .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .chip.late { background: rgba(194, 65, 58, .1); color: var(--bad); }
+    .chip.late i { background: var(--bad); }
+    .prov-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 12.5px; line-height: 1.38; color: var(--body-ink); height: calc(3 * 1.38em); overflow: hidden; }
+
+    /* ── pitch deck figures: every stepped figure is controls · stage · caption band ── */
+    .wy-fig, .ap-fig, .vc-fig, .lc-fig, .tl-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+
+    /* ── 02 ledger ── */
+    .lg-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .lg-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 22vw, 350px); gap: 14px; min-height: 0; min-width: 0; }
+    .lg-wrap { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 6px 16px; min-height: 0; overflow: hidden; display: flex; }
+    .lg-table { width: 100%; height: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
+    .lg-table th { text-align: center; color: var(--dim); font: 700 10.5px/1.2 var(--font-display); letter-spacing: .12em; text-transform: uppercase; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+    .lg-table th:first-child { text-align: left; width: 38%; }
+    .lg-table th.ontos { color: var(--accent); }
+    .lg-table td { padding: 0 6px; border-bottom: 1px solid var(--line); color: var(--body-ink); transition: opacity .3s ease, background .3s ease; }
+    .lg-table td:not(:first-child) { text-align: center; white-space: nowrap; font: 500 12px/1 var(--font-mono); color: var(--muted); }
+    .lg-table td:first-child { font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lg-table td i { font-style: normal; display: inline-block; width: 14px; margin-right: 6px; color: var(--ink); }
+    .lg-table tr.dim td { opacity: .38; }
+    .lg-table tr.lit td { background: var(--accent-soft); }
+    .lg-table tr.lit td.ontos { color: var(--accent); font-weight: 700; }
+    .lg-table td.ontos i { color: var(--accent); }
+    .lg-side p { height: calc(5 * 1.4em); flex: none; overflow: hidden; }
+    .lg-chips { display: flex; flex-wrap: wrap; gap: 5px; height: 53px; overflow: hidden; align-content: flex-start; }
+    .lg-chips .chip i { background: var(--accent); }
+    .lg-side .prov-row { margin-top: auto; }
+    .lg-key { margin-left: auto; color: var(--dim); font: 500 12px/1 var(--font-mono); white-space: nowrap; }
+    .lg-key i { font-style: normal; color: var(--ink); margin: 0 4px 0 10px; }
+
+    /* ── 03 persona cards + drawer ── */
+    .ps-fig { grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 16px; }
+    .ps-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 10px; min-height: 0; }
+    .ps-card {
+      appearance: none; cursor: pointer; text-align: left; border: 1px solid var(--stage-faint); border-radius: var(--radius); background: var(--stage); color: var(--stage-ink);
+      padding: 12px 14px; display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 12px; row-gap: 4px;
+      min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-body); transition: border-color .2s ease, box-shadow .2s ease;
+    }
+    .ps-card .av { grid-row: 1 / span 2; align-self: start; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font: 700 14px/1 var(--font-display); color: var(--stage); }
+    .ps-card b { font: 700 15px/1.25 var(--font-display); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ps-card span { font-size: 12.5px; line-height: 1.35; color: var(--stage-muted); overflow: hidden; max-height: calc(2 * 1.35em); }
+    .ps-card .flow { grid-column: 1 / -1; align-self: end; font-style: normal; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 5px; min-width: 0; overflow: hidden; white-space: nowrap; max-height: 53px; }
+    .ps-card .flow s { text-decoration: none; font: 500 11px/1 var(--font-mono); color: var(--stage-ink); background: rgba(255, 255, 255, .08); border: 1px solid var(--stage-faint); border-radius: 6px; padding: 6px 8px; }
+    .ps-card .flow u { text-decoration: none; color: var(--stage-muted); }
+    .ps-card.active { border-color: var(--stage-ink); box-shadow: inset 0 0 0 2px var(--stage-ink); }
+    .side-panel.ps-drawer { gap: 7px; }
+    .side-panel.ps-drawer h3 { height: 1.25em; white-space: nowrap; text-overflow: ellipsis; }
+    .side-panel.ps-drawer p.ps-desc { height: calc(3 * 1.4em); flex: none; overflow: hidden; }
+    .ps-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; flex: none; }
+    .ps-list li { position: relative; padding-left: 16px; font-size: 13px; line-height: 1.35; color: var(--body-ink); height: calc(2 * 1.35em); overflow: hidden; }
+    .ps-list li::before { content: ""; position: absolute; left: 2px; top: .5em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+    .side-panel.ps-drawer .dr-chips { display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; height: 53px; flex: none; overflow: hidden; }
+    .ps-drawer .prov-row { height: calc(2 * 1.38em); }
+    .ps-drawer .chip i { background: var(--accent); }
+    .ps-foot { display: flex; align-items: center; gap: 12px; }
+    .ps-launch { display: grid; flex: none; }
+    .ps-launch > .bo-launch { grid-area: 1 / 1; }
+    .ps-drawer .sp-foot .illus-tag { white-space: normal; line-height: 1.4; text-align: right; }
+
+    /* ── 06 marketplace facsimile ── */
+    .mk-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .mk-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 23vw, 360px); gap: 14px; min-height: 0; min-width: 0; }
+    .mk-side p { height: calc(5 * 1.4em); flex: none; overflow: hidden; }
+    .mk-list li { color: var(--dim); }
+    .mk-list li .bo-badge { background: var(--canvas-2); color: var(--muted); }
+    .mk-list li.now { color: var(--ink); font-weight: 600; }
+    .mk-list li.now .bo-badge { background: var(--viz-hot); color: var(--stage); }
+    .controls .state-btn { padding: 0 11px 0 7px; }
+
+    /* ── 07 knowledge graph (network with lenses) ── */
+    .net-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .net-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 21vw, 340px); gap: 14px; min-height: 0; min-width: 0; }
+    .net-side p { height: calc(4 * 1.4em); flex: none; overflow: hidden; }
+    .sp-launch { margin-top: auto; height: 32px; flex: none; display: flex; align-items: center; }
+    .prov-tag { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--dim); font: 500 12px/1 var(--font-mono); white-space: nowrap; }
+
+    /* ── 09 discussion ── */
+    [data-slide-id="start-small"] .content.fill { grid-template-rows: auto auto auto minmax(0, 1fr); }
+    .close-line { margin: clamp(22px, 3vw, 48px) 0 0; font: 700 clamp(20px, 1.9vw, 32px)/1.25 var(--font-display); letter-spacing: -.015em; color: var(--ink); max-width: 1200px; }
+    .discuss { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(20px, 2.4vw, 40px); margin-top: 6px; align-self: start; }
+    .discuss .col { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: clamp(18px, 1.8vw, 26px) clamp(20px, 2vw, 30px); }
+    .discuss .col.q { background: var(--stage); }
+    .discuss .kicker { color: var(--accent); font: 700 12px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .discuss .col.q .kicker { color: var(--viz-hot); }
+    .discuss ol { margin: 14px 0 0; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 10px; }
+    .discuss li { counter-increment: n; display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: baseline; font-size: clamp(14px, 1.15vw, 17px); line-height: 1.4; color: var(--body-ink); }
+    .discuss li::before { content: counter(n, decimal-leading-zero); color: var(--accent); font: 700 14px/1 var(--font-display); }
+    .discuss .col.q li { color: var(--stage-ink); }
+    .discuss .col.q li::before { color: var(--viz-hot); }
+    @media (hover: hover) { .ps-card:not(.active):hover { border-color: var(--hover); } }
+    @media (max-height: 800px) {
+      .lg-table { font-size: 12.5px; }
+      .ps-card { padding: 9px 12px; grid-template-columns: 34px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 10px; }
+      .ps-card .flow s { font-size: 10.5px; padding: 5px 6px; }
+      .ps-card .av { width: 34px; height: 34px; font-size: 12.5px; }
+      .ps-card b { font-size: 14px; }
+      .ps-card span { font-size: 12px; }
+      .ps-list li { font-size: 12px; }
+      .side-panel.ps-drawer p.ps-desc { font-size: 12px; }
+      .lg-chips { height: 76px; }
+    }
+
+    /* ── Position rail: one OUTLINE renders sections › subsections › pips. The box is pinned; contents grow inside it. ── */
+    .rail {
+      --rail-w: 1060px; --rail-gutter: clamp(36px, 4.8vw, 88px);
+      position: fixed; z-index: 15; top: clamp(24px, 3.2vw, 56px);
+      left: calc(100vw - var(--rail-gutter) - var(--rail-w)); right: var(--rail-gutter);
+      height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 13px; overflow: hidden;
+    }
+    .rail.is-hidden { visibility: hidden; }
+    .rail-sec { display: flex; align-items: center; gap: 9px; flex: none; }
+    .rail-sname { position: relative; appearance: none; background: none; cursor: pointer; border: 0; border-radius: 2px; padding: 0 0 7px; white-space: nowrap; flex: none; font: 700 9.5px/1 var(--font-display); letter-spacing: .13em; text-transform: uppercase; color: var(--dim); transition: color .22s ease; }
+    .rail-sname::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(28, 35, 48, .09); border-radius: 2px; }
+    .rail-fill { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; z-index: 1; background: var(--hover); border-radius: 2px; transition: width .3s ease, background .22s ease; }
+    .rail-sec.is-past .rail-sname { color: var(--muted); }
+    .rail-sec.is-open .rail-sname { color: var(--accent); }
+    .rail-sec.is-open .rail-fill { background: var(--accent); }
+    .rail-subs { display: none; }
+    .rail-sec.is-open .rail-subs { display: flex; align-items: center; gap: 8px; flex: none; }
+    .rail-sec.is-open .rail-subs::before { content: "\203a"; flex: none; font: 400 13px/1 var(--font-display); color: var(--accent); opacity: .6; }
+    .rail-sub { display: flex; align-items: center; gap: 6px; flex: none; padding: 3px 0; border: 1px solid transparent; border-radius: 999px; }
+    .rail-sub.is-open { background: rgba(255, 255, 255, .75); border-color: var(--line); padding: 3px 7px 3px 10px; }
+    .rail-uname { appearance: none; border: 0; background: none; cursor: pointer; flex: none; padding: 0; white-space: nowrap; border-radius: 2px; font: 500 11.5px/1 var(--font-body); color: var(--dim); }
+    .rail-sub.is-past .rail-uname { color: var(--muted); }
+    .rail-sub.is-open .rail-uname { color: var(--ink); font-weight: 600; }
+    .rail-pips { display: none; }
+    .rail-sub.is-open .rail-pips { display: flex; align-items: center; }
+    .rail-pip { appearance: none; border: 0; background: none; cursor: pointer; width: 12px; height: 18px; padding: 0; border-radius: 4px; display: grid; place-items: center; }
+    .rail-pip i { width: 5px; height: 5px; border-radius: 50%; background: rgba(28, 35, 48, .22); }
+    .rail-pip.is-past i { background: var(--hover); }
+    .rail-pip.is-here i { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .rail-sec.is-appendix .rail-sname { padding-bottom: 0; font-size: 8.5px; letter-spacing: .1em; }
+    .rail-sec.is-appendix .rail-sname::after, .rail-sec.is-appendix .rail-fill { display: none; }
+    @media (max-width: 1480px) { .rail { left: auto; gap: 10px; } .rail-sec.is-open .rail-subs { display: none; } }
+
+    /* Compact presenting size (1280x720 and similar): tighten type inside fixed tracks, never the tracks' existence. */
+    @media (max-height: 800px) {
+      .side-panel { padding: 11px 14px; gap: 6px; }
+      .side-panel h3 { font-size: 14.5px; }
+      .side-panel p, .prov-row { font-size: 12px; line-height: 1.34; }
+      .kv { font-size: 11.5px; }
+      .kv td { padding: 3px 0; }
+      .mx-cell b { font-size: 15px; }
+      .chip { height: 22px; font-size: 11px; }
+      .drawer .dr-chips { height: 49px; }
+    }
+    @media (max-width: 900px) { .slide { padding: 28px 30px 24px; } .rail { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .slide, .rail-fill, .progress, .state-btn, .step i { transition: none; } }
+    @media print {
+      html, body { overflow: visible; height: auto; }
+      .slide { position: relative; opacity: 1; visibility: visible; transform: none; page-break-after: always; height: 100vh; }
+      .rail, .nav-hint, .progress { display: none; }
+    }
+    /* BO:CSS START — "See how it works" blowouts. Every selector carries bo-; no shared rule changes.
+       Stacking: rail 15 < overlay 19 < progress 20 < nav hint 21, so "Open speaker notes" stays usable. */
+    .bo-overlay {
+      position: fixed; inset: 0; z-index: 19; background: var(--canvas);
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+      padding: clamp(24px, 3.2vw, 56px) clamp(36px, 4.8vw, 88px) 22px;
+      opacity: 0; visibility: hidden; transform: translateY(10px);
+      transition: opacity .26s ease, transform .36s cubic-bezier(.2, .75, .2, 1), visibility 0s linear .36s;
+    }
+    .bo-overlay.is-open { opacity: 1; visibility: visible; transform: none; transition: opacity .26s ease, transform .36s cubic-bezier(.2, .75, .2, 1), visibility 0s; }
+    .bo-overlay.no-anim { transition: none; }
+    .bo-overlay:focus { outline: none; }
+    .bo-overlay button:focus { outline: none; }
+    .bo-overlay button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .bo-eyebrow { min-width: 0; }
+    .bo-eyebrow .bo-crumb { color: var(--dim); letter-spacing: .14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding: 3px 0; margin: -3px 0; }
+    .bo-eyebrow .prov { text-transform: none; letter-spacing: .02em; }
+    .bo-close {
+      appearance: none; flex: none; margin-left: auto; height: 32px; padding: 0 8px 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+      color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font: 500 13.5px/1 var(--font-body); letter-spacing: 0; text-transform: none; white-space: nowrap;
+    }
+    .bo-close kbd { font: 500 11px/1 var(--font-mono); color: var(--muted); background: var(--canvas-2); border-radius: 5px; padding: 4px 6px; }
+    .bo-fig { display: grid; grid-template-rows: 50px minmax(0, 1fr) 58px; gap: 10px; min-height: 0; }
+    .bo-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 21vw, 340px); gap: 14px; min-height: 0; }
+    .bo-body { display: flex; flex-direction: column; gap: 7px; min-height: 0; }
+    .bo-launch {
+      appearance: none; height: 30px; padding: 0 10px 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+      color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+      font: 700 10.5px/1 var(--font-display); letter-spacing: .12em; text-transform: uppercase; transition: border-color .2s ease;
+    }
+    .bo-launch svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .bo-launch[hidden] { display: inline-flex; visibility: hidden; }
+    .bo-body p { margin: 0; }
+    .bo-list { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 7px; }
+    .bo-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 9px; align-items: center; font-size: 13px; line-height: 1.3; color: var(--body-ink); }
+    .bo-badge { width: 22px; height: 22px; border-radius: 50%; background: var(--viz-hot); color: var(--stage); font: 700 11.5px/22px var(--font-display); text-align: center; }
+    @media (hover: hover) { .bo-launch:hover, .bo-close:hover { border-color: var(--hover); } }
+    @media (prefers-reduced-motion: reduce) { .bo-overlay { transition: none; } }
+    @media print { .bo-overlay { display: none; } }
+    /* BO:CSS END */
+  </style>
+</head>
+<body>
+  <!-- retired-slide-ids: (none yet) — append ids here when a slide is deleted; they are never reused -->
+  <main class="deck">
+
+    <!-- 00 · Opening · layout: cover — the promise, and a quiet motif of the knowledge graph the deck builds toward -->
+    <section class="slide title-slide active" data-slide-id="cover" aria-label="Title">
+      <div></div>
+      <div class="content">
+        <div class="cover-grid">
+          <div>
+            <div class="overline">Ontos · data mesh meets knowledge</div>
+            <h1>Data people can find, trust and use, <span class="accent">managed as products</span></h1>
+            <div class="accent-bar" aria-hidden="true"></div>
+            <p class="subtitle">Ontos brings data mesh self-service and a knowledge layer of business concepts to Unity Catalog. Data products, data contracts and semantic links, each with an owner, a lifecycle and a place in the marketplace.</p>
+            <div class="meta"><span>Runs as a Databricks App</span><span>Open source · ODCS · ODPS · RDF</span></div>
+          </div>
+          <div class="cover-art" id="cover-art" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 01 · Why · layout: before-after — the same catalog objects morph from an inventory into a managed, owned, meaningful product -->
+    <section class="slide viz" data-slide-id="why-ontos" data-sample="illustrative" aria-label="From catalog objects to a managed data product">
+      <div class="eyebrow"><span class="num"></span> Why Ontos</div>
+      <div class="content fill">
+        <h2>A catalog lists what exists; Ontos turns it into products people can trust and use</h2>
+        <p class="lead">Every table, view or model in a catalog raises the same three questions: who owns it, what it means, and whether I may use it. Step through what changes when the objects become a data product.</p>
+        <div class="fig wy-fig">
+          <div class="controls" role="group" aria-label="Step">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The inventory</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>A product</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Owned</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Meaningful</button>
+            <button type="button" class="state-btn" data-state="4" aria-pressed="false"><i>5</i>Published</button>
+            <span class="illus-tag">Illustrative example</span>
+          </div>
+          <div class="stage" id="stage-wy"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="wy-what"></div><div class="cb-num" id="wy-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 02 · Why · layout: ledger — what a typical catalog of catalogs, Unity Catalog and Ontos each cover, one row group lit per step -->
+    <section class="slide viz" data-slide-id="where-it-fits" data-sample="real" aria-label="Where Ontos fits among catalogs">
+      <div class="eyebrow"><span class="num"></span> Where it fits</div>
+      <div class="content fill">
+        <h2>Ontos is a catalog of catalogs that also governs products, meaning and access</h2>
+        <p class="lead">Ontos manages Unity Catalog and assets on other platforms, even assets with no physical counterpart. Unlike a typical catalog of catalogs, it also defines how that data is offered, understood and accessed.</p>
+        <div class="fig lg-fig">
+          <div class="controls" role="group" aria-label="Layer">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Every asset</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Access policy</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Products &amp; contracts</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Meaning</button>
+            <button type="button" class="state-btn" data-state="4" aria-pressed="false"><i>5</i>Operations</button>
+            <span class="lg-key" aria-label="Legend"><i>●</i>strong <i>◐</i>partial <i>○</i>not its focus <i>◔</i>next</span>
+          </div>
+          <div class="lg-main">
+            <div class="lg-wrap"><table class="lg-table" id="lg-table"></table></div>
+            <div class="side-panel lg-side" aria-live="polite">
+              <div class="sp-kicker" id="lg-kicker"></div>
+              <h3 id="lg-head"></h3>
+              <p id="lg-body"></p>
+              <div class="sp-label">Exchanged in open formats</div>
+              <div class="lg-chips" id="lg-chips"></div>
+              <div class="prov-row"><span class="prov suggested">Suggested</span><span>Typical strengths, not a product comparison. ODRL policies are next.</span></div>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="lg-what"></div><div class="cb-num" id="lg-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 03 · Users · layout: card-rail — six built-in personas as peer cards; the drawer shows each one's self-service path and opens their workflow -->
+    <section class="slide viz" data-slide-id="personas" data-sample="illustrative" aria-label="Personas and their self-service paths">
+      <div class="eyebrow"><span class="num"></span> Personas</div>
+      <div class="content fill">
+        <h2><span data-fact="ps.n.word"></span> built-in personas each get a self-service path, from first search to final approval</h2>
+        <p class="lead">Ontos ships with these roles. Each one opens the app to its own view, its own actions and its own permissions, so nobody waits in someone else's ticket queue.</p>
+        <div class="fig ps-fig">
+          <div class="ps-cards" id="ps-cards" role="group" aria-label="Persona"></div>
+          <div class="side-panel drawer ps-drawer" aria-live="polite">
+            <div class="sp-kicker" id="ps-kicker"></div>
+            <h3 id="ps-head"></h3>
+            <p class="ps-desc" id="ps-desc"></p>
+            <div class="sp-label">Day to day</div>
+            <ul class="ps-list" id="ps-list"></ul>
+            <div class="sp-label">What they use</div>
+            <div class="dr-chips" id="ps-chips"></div>
+            <div class="prov-row"><span class="prov stated">Built in</span><span id="ps-stated"></span></div>
+            <div class="prov-row"><span class="prov suggested">Example</span><span id="ps-example"></span></div>
+            <div class="sp-foot ps-foot">
+              <span class="ps-launch">
+              <button type="button" class="bo-launch" data-bo-launch="wf-consumer" aria-haspopup="dialog" hidden>See their workflow<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              <button type="button" class="bo-launch" data-bo-launch="wf-producer" aria-haspopup="dialog" hidden>See their workflow<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              <button type="button" class="bo-launch" data-bo-launch="wf-steward" aria-haspopup="dialog" hidden>See their workflow<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              <button type="button" class="bo-launch" data-bo-launch="wf-dgo" aria-haspopup="dialog" hidden>See their workflow<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              <button type="button" class="bo-launch" data-bo-launch="wf-security" aria-haspopup="dialog" hidden>See their workflow<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              <button type="button" class="bo-launch" data-bo-launch="wf-admin" aria-haspopup="dialog" hidden>See their workflow<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              </span>
+              <span class="illus-tag">Illustrative scenarios; roles are the shipped defaults</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 04 · Products · layout: stepped-morph — one dot per asset gathers into contracts, products, then gains subscribers -->
+    <section class="slide viz" data-slide-id="assets-to-products" data-sample="illustrative" aria-label="From raw assets to subscribed products">
+      <div class="eyebrow"><span class="num"></span> Products &amp; contracts</div>
+      <div class="content fill">
+        <h2><span data-fact="ap.assets"></span> raw assets become <span data-fact="ap.products.word"></span> governed products, with <span data-fact="ap.subs"></span> subscribers</h2>
+        <p class="lead">Each dot is one table, view or model in one company's three domains. Producers describe assets with contracts, package contracts into products, and publish them for consumers.</p>
+        <div class="fig ap-fig">
+          <div class="controls" role="group" aria-label="Step">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Assets by domain</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Under contract</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Packaged as products</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Subscribed</button>
+            <span class="illus-tag">Illustrative company</span>
+          </div>
+          <div class="stage" id="stage-ap"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="ap-what"></div><div class="cb-num" id="ap-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 05 · Products · layout: flow — three products along the value chain, joined deliverable → contract → consumable, ending at consumers -->
+    <section class="slide viz" data-slide-id="value-chain" data-sample="illustrative" aria-label="Data products chained along the value chain">
+      <div class="eyebrow"><span class="num"></span> Value chain</div>
+      <div class="content fill">
+        <h2>Products chain like car parts: one product's deliverables become the next one's consumables</h2>
+        <p class="lead">A data product is a set of assets sold together, like a car with its manual and keys. Products sit along a value chain, and a contract on each port states exactly what flows between them.</p>
+        <div class="fig vc-fig">
+          <div class="controls" role="group" aria-label="Step">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Sold together</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Placed in the chain</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Joined by contracts</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Consumed</button>
+            <span class="illus-tag">Illustrative value chain</span>
+          </div>
+          <div class="stage" id="stage-vc"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="vc-what"></div><div class="cb-num" id="vc-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 06 · Products · layout: pipeline-rows — one product token moves along the managed lifecycle; three fixed cards say who acts, what Ontos does, who hears -->
+    <section class="slide viz" data-slide-id="managed-lifecycle" data-sample="real" aria-label="The managed lifecycle of a data product">
+      <div class="eyebrow"><span class="num"></span> Lifecycle</div>
+      <div class="content fill">
+        <h2>Every product moves through one managed lifecycle, with an owner and a reviewer at each gate</h2>
+        <p class="lead">The top row is the lifecycle a data product follows. Step through it: the cards say who acts, what Ontos does on its own, and who hears about it.</p>
+        <div class="fig lc-fig">
+          <div class="controls" role="group" aria-label="Stage">
+            <span class="ctrl-label">Stage</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Build</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Review</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Approve</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Publish &amp; certify</button>
+            <button type="button" class="state-btn" data-state="4" aria-pressed="false"><i>5</i>Retire</button>
+            <span class="prov-tag"><span class="prov stated">Stated</span>default lifecycle and workflows</span>
+          </div>
+          <div class="stage" id="stage-lc"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="lc-what"></div><div class="cb-num" id="lc-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 07 · Products · layout: facsimile — one marketplace listing with numbered call-outs explained in a side list, one per step -->
+    <section class="slide viz" data-slide-id="marketplace" data-sample="illustrative" aria-label="A marketplace listing and the questions it answers">
+      <div class="eyebrow"><span class="num"></span> Marketplace</div>
+      <div class="content fill">
+        <h2>One marketplace listing answers the <span data-fact="mk.n.word"></span> questions a consumer would otherwise email about</h2>
+        <p class="lead">Think of a familiar online store, for data. Step through the call-outs on one published product: each answers a question that usually takes a meeting.</p>
+        <div class="fig mk-fig">
+          <div class="controls" role="group" aria-label="Question">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Who owns it?</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Can I trust it?</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>What does it mean?</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>What's inside?</button>
+            <button type="button" class="state-btn" data-state="4" aria-pressed="false"><i>5</i>What do others say?</button>
+            <button type="button" class="state-btn" data-state="5" aria-pressed="false"><i>6</i>How do I get it?</button>
+            <span class="illus-tag">Illustrative listing</span>
+          </div>
+          <div class="mk-main">
+            <div class="stage" id="stage-mk"></div>
+            <div class="side-panel mk-side" aria-live="polite">
+              <div class="sp-kicker" id="mk-kicker"></div>
+              <h3 id="mk-head"></h3>
+              <p id="mk-body"></p>
+              <ol class="bo-list mk-list" id="mk-list"></ol>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="mk-what"></div><div class="cb-num" id="mk-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 08 · Meaning · layout: network-lens — one knowledge graph of concepts, products, contracts and columns, four lenses, an "ask by meaning" blowout -->
+    <section class="slide viz" data-slide-id="knowledge" data-sample="illustrative" aria-label="Business concepts linked to products, contracts and columns">
+      <div class="eyebrow"><span class="num"></span> Knowledge</div>
+      <div class="content fill">
+        <h2>Semantic links tie concepts to products, contracts and columns, so people search by meaning</h2>
+        <p class="lead">Concepts come from your ontology and glossary; semantic links attach them to the data. Lenses restyle or regroup the same graph; positions were solved offline.</p>
+        <div class="fig net-fig">
+          <div class="controls" role="group" aria-label="Lens">
+            <span class="ctrl-label">Lens</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The graph</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Search a concept</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Meaning gaps</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Domains of meaning</button>
+            <span class="illus-tag">Illustrative knowledge graph</span>
+          </div>
+          <div class="net-main">
+            <div class="stage" id="stage-kg"></div>
+            <div class="side-panel net-side" aria-live="polite">
+              <div class="sp-kicker" id="kg-kicker"></div>
+              <h3 id="kg-head"></h3>
+              <p id="kg-body"></p>
+              <table class="kv" id="kg-kv"></table>
+              <div class="sp-launch">
+                <button type="button" class="bo-launch" data-bo-launch="ask" aria-haspopup="dialog" hidden>Ask by meaning<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              </div>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="kg-what"></div><div class="cb-num" id="kg-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 09 · Next · layout: timeline — six theme lanes across today, next and exploring, revealed one horizon at a time -->
+    <section class="slide viz" data-slide-id="whats-next" data-sample="real" aria-label="Where Ontos is heading">
+      <div class="eyebrow"><span class="num"></span> What's next</div>
+      <div class="content fill">
+        <h2>Next, the same managed model extends to access policies, authority and generated metadata</h2>
+        <p class="lead">Each lane is one theme. Step from what ships today to what comes next and what is being explored; every new kind of object gets the same owners, lifecycle and reviews.</p>
+        <div class="fig tl-fig">
+          <div class="controls" role="group" aria-label="Horizon">
+            <span class="ctrl-label">Horizon</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Today</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Next</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Exploring</button>
+            <span class="prov-tag"><span class="prov suggested">Suggested</span>direction, not a commitment</span>
+          </div>
+          <div class="stage" id="stage-rm"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="rm-what"></div><div class="cb-num" id="rm-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 10 · Close · layout: discussion — why Ontos beside a first pilot plan -->
+    <section class="slide" data-slide-id="start-small" aria-label="Why Ontos and how to start">
+      <div class="eyebrow"><span class="num"></span> Get started</div>
+      <div class="content fill">
+        <h2>Start with one domain: publish its first products, and let the mesh grow from there</h2>
+        <p class="lead">What Ontos gives each team, and a pilot that proves it in one domain before anyone changes how the rest of the company works.</p>
+        <div class="discuss">
+          <div class="col">
+            <div class="kicker">Why Ontos</div>
+            <ol>
+              <li><span><b>Products, not tables:</b> data arrives with an owner, a contract and a lifecycle.</span></li>
+              <li><span><b>Self-service for <span data-fact="ps.n.word.lower"></span> personas:</b> consumers subscribe, producers publish, stewards approve.</span></li>
+              <li><span><b>Meaning built in:</b> concepts link products, contracts and columns into one knowledge graph.</span></li>
+              <li><span><b>Complements what you have:</b> runs next to your catalog, in your workspace, on open standards.</span></li>
+            </ol>
+          </div>
+          <div class="col q">
+            <div class="kicker">A first pilot</div>
+            <ol>
+              <li>Deploy Ontos as a Databricks App in one workspace.</li>
+              <li>Pick one domain, its owners and a steward.</li>
+              <li>Turn its most requested datasets into products with contracts.</li>
+              <li>Link them to the business concepts people search for.</li>
+              <li>Open the marketplace to one consumer team, and measure requests answered without a meeting.</li>
+            </ol>
+          </div>
+        </div>
+        <p class="close-line">Products, contracts and meaning, <span class="accent">managed in your own workspace.</span> Open source, on open standards.</p>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+  </main>
+
+  <!-- BO:MARKUP START -->
+  <div class="bo-overlay" id="bo-overlay" role="dialog" aria-modal="true" aria-labelledby="bo-title" aria-hidden="true" tabindex="-1">
+    <div class="eyebrow bo-eyebrow">
+      <span class="num" id="bo-num"></span><span>See how it works</span><span class="bo-crumb" id="bo-crumb"></span><span class="prov" id="bo-prov"></span>
+      <button type="button" class="bo-close" aria-label="Close and return to the slide">Close<kbd>Esc</kbd></button>
+    </div>
+    <div class="content fill">
+      <h2 id="bo-title"></h2>
+      <p class="lead" id="bo-lead"></p>
+      <div class="bo-fig">
+        <div class="step-track bo-beats" id="bo-beats" role="group" aria-label="Beats"></div>
+        <div class="bo-main">
+          <div class="stage" id="bo-stage"></div>
+          <div class="side-panel bo-side" aria-live="polite">
+            <div class="sp-kicker" id="bo-kicker"></div>
+            <h3 id="bo-head"></h3>
+            <div class="bo-body" id="bo-body"></div>
+          </div>
+        </div>
+        <div class="caption-band" aria-live="polite"><div class="cb-what" id="bo-what"></div><div class="cb-num" id="bo-cnum"></div></div>
+      </div>
+    </div>
+    <div class="footer"><span class="brand">Ontos</span><span class="counter" id="bo-count"></span></div>
+  </div>
+  <!-- BO:MARKUP END -->
+  <div class="progress" aria-hidden="true"></div>
+  <nav class="rail" aria-label="Where you are in the deck"></nav>
+  <div class="nav-hint">
+    <a class="notes-link home-link" href="../" aria-label="Back to all decks">← All decks</a>
+    <button type="button" class="notes-link" id="open-notes">Open speaker notes</button>
+    <span>← → slides · ↑ ↓ or 1–9 steps</span>
+  </div>
+
+  <script>
+  /* ───────── Core runtime: config, theme, shared helpers. No slide-specific code here. ───────── */
+  // Must match speaker-notes.html (static_checks.py compares them).
+  window.DECK_CFG = {
+    channel: 'ontos-pitch-deck',
+    storageKey: 'ontos-pitch-slide',
+    notesFile: 'speaker-notes.html',
+    notesWindow: 'ontos-pitch-notes',
+  };
+
+  // Theme: every color the SVG code uses is read from the THEME block's CSS variables.
+  const COL = (() => {
+    const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+    return {
+      stage: v('--stage'), ink: v('--stage-ink'), muted: v('--stage-muted'), faint: v('--stage-faint'), grid: v('--stage-grid'),
+      accent: v('--accent'), hot: v('--viz-hot'), ok: v('--viz-ok'), bad: v('--viz-bad'), illus: v('--illus'),
+      cat: [v('--viz-1'), v('--viz-2'), v('--viz-3'), v('--viz-4'), v('--viz-5')],
+      fontBody: v('--font-body'), fontMono: v('--font-mono'),
+    };
+  })();
+
+  // Seeded PRNG: every "random" placement is identical on every load. Never call Math.random in a figure.
+  function mulberry32(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  const RM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EASE = d3.easeCubicInOut;
+  const DUR = { move: 750, fade: 380, stagger: 24 };
+  // Animated → eased transition; otherwise (re-entry, reduced motion) stop anything in flight and set the end state.
+  function T(sel, animate, dur = DUR.move, delay = 0) {
+    sel.interrupt();
+    if (!animate || RM) return sel;
+    return sel.transition().duration(dur).delay(delay).ease(EASE);
+  }
+
+  const fmtPct = x => `${Math.round(x * 100)}%`;
+  const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  const word = n => WORDS[n] ?? String(n);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const list = a => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
+
+  function svgIn(host, w, h) {
+    host.querySelectorAll('svg').forEach(s => s.remove());
+    return d3.select(host).append('svg').attr('viewBox', `0 0 ${w} ${h}`).attr('preserveAspectRatio', 'xMidYMid meet');
+  }
+  // State buttons: one handler, aria-pressed kept in sync. Mouse presses never take focus (engine), keyboard focus is kept.
+  function bindButtons(slide, selector, onPick, attr = 'state') {
+    const btns = [...slide.querySelectorAll(selector)];
+    btns.forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); onPick(b.dataset[attr]); }));
+    return (value) => {
+      btns.forEach(b => {
+        const on = b.dataset[attr] === String(value);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    };
+  }
+  function arrowMarker(svg, id, color, size = 7) {
+    let defs = svg.select('defs');
+    if (defs.empty()) defs = svg.append('defs');
+    defs.append('marker').attr('id', id).attr('viewBox', '0 0 10 10').attr('refX', 9).attr('refY', 5)
+      .attr('markerWidth', size).attr('markerHeight', size).attr('orient', 'auto-start-reverse')
+      .append('path').attr('d', 'M0,0 L10,5 L0,10 z').attr('fill', color);
+  }
+  const halo = sel => sel.attr('paint-order', 'stroke').attr('stroke', COL.stage).attr('stroke-width', 4).attr('stroke-linejoin', 'round');
+
+  // Real SVG text measurement (viewBox units, so the result is the same at every viewport). Fonts must be loaded first.
+  const textW = (() => {
+    const cache = new Map();
+    let node = null;
+    return (s, size = 12, { weight = 400, mono = false } = {}) => {
+      const key = `${size}|${weight}|${mono}|${s}`;
+      if (cache.has(key)) return cache.get(key);
+      if (!node) {
+        const svg = d3.select(document.body).append('svg').attr('aria-hidden', 'true').attr('width', 10).attr('height', 10)
+          .style('position', 'absolute').style('left', '-10000px').style('top', '0').style('visibility', 'hidden');
+        node = svg.append('text').node();
+      }
+      node.setAttribute('font-size', size);
+      node.setAttribute('font-weight', weight);
+      node.setAttribute('font-family', mono ? COL.fontMono : COL.fontBody);
+      node.textContent = String(s);
+      const w = node.getComputedTextLength();
+      cache.set(key, w);
+      return w;
+    };
+  })();
+  function wrapLines(text, maxW, size = 12, o = {}) {
+    const lines = [];
+    let cur = '';
+    String(text).split(/\s+/).forEach(w => {
+      const next = cur ? `${cur} ${w}` : w;
+      if (cur && textW(next, size, o) > maxW) { lines.push(cur); cur = w; } else cur = next;
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  // Auto-fit: shrink until the text fits maxLines × maxW; if it never fits, truncate and report (the harness fails on console errors).
+  function fillText(t, text, { size = 13, minSize = 10, lineH = 1.3, maxW = 300, maxLines = 2, weight = 400, mono = false } = {}) {
+    let s = size, lines = wrapLines(text, maxW, s, { weight, mono });
+    while (lines.length > maxLines && s > minSize) { s -= 0.5; lines = wrapLines(text, maxW, s, { weight, mono }); }
+    if (lines.length > maxLines) {
+      console.error(`fillText: "${text.slice(0, 40)}…" needs ${lines.length} lines at ${s}px, has ${maxLines}`);
+      lines = lines.slice(0, maxLines);
+    }
+    const x = t.attr('x');
+    t.attr('font-size', s).attr('font-weight', weight).selectAll('tspan').remove();
+    lines.forEach((l, i) => t.append('tspan').attr('x', x).attr('dy', i ? s * lineH : 0).text(l));
+    return t;
+  }
+  function textBlock(g, x, y, text, o = {}) {
+    const t = g.append('text').attr('x', x).attr('y', y).attr('fill', o.fill || COL.ink).attr('text-anchor', o.anchor || 'start');
+    if (o.mono) t.attr('class', 'mono');
+    return fillText(t, text, o);
+  }
+  function illusTag(svg, x, y, text = 'Illustrative') {
+    const g = svg.append('g').attr('class', 'illus').attr('pointer-events', 'none');
+    g.append('text').attr('x', x).attr('y', y).attr('text-anchor', 'end').attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.muted).text(text);
+    g.append('rect').attr('x', x - textW(text, 11.5, { mono: true }) - 15).attr('y', y - 9).attr('width', 8).attr('height', 8).attr('rx', 2).attr('fill', COL.illus);
+    return g;
+  }
+
+  // Honest numbers: a slide asserts the claims its title and captions make; a failed claim is a console error.
+  const CLAIMS = [];
+  function claim(ok, msg) {
+    CLAIMS.push({ ok: !!ok, msg });
+    if (!ok) console.error(`claim failed: ${msg}`);
+    return !!ok;
+  }
+  // Facts: numbers and names in markup come from data via <span data-fact="key">, never typed by hand.
+  const FACTS = {};
+  const fact = (k, v) => { FACTS[k] = v; return v; };
+  function bindFacts(root = document) {
+    root.querySelectorAll('[data-fact]').forEach(el => {
+      const k = el.dataset.fact;
+      if (!(k in FACTS)) { console.error(`fact missing: ${k}`); return; }
+      el.textContent = FACTS[k];
+    });
+  }
+  </script>
+
+  <script>
+  /* ───────── Slide engine: OUTLINE rail, navigation, notes sync, viz lifecycle ───────── */
+  (() => {
+    const CFG = window.DECK_CFG;
+    const slides = [...document.querySelectorAll('.deck > .slide')];
+    const progress = document.querySelector('.progress');
+    const rail = document.querySelector('.rail');
+    // One hierarchy declaration, mirrored verbatim in speaker-notes.html. Every 0-based slide index appears once, in order.
+    const OUTLINE = [
+      ['Opening',  [['Cover', [0]]]],
+      ['Why',      [['Why Ontos', [1]], ['Where it fits', [2]]]],
+      ['Users',    [['Personas', [3]]]],
+      ['Products', [['Assets to products', [4]], ['Value chain', [5]], ['Lifecycle', [6]], ['Marketplace', [7]]]],
+      ['Meaning',  [['Knowledge', [8]]]],
+      ['Next',     [['Roadmap', [9]]]],
+      ['Close',    [['Get started', [10]]]],
+    ];
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CFG.channel) : null;
+    let index = 0, touchStartX = null, lastNavAt = 0, applyingRemote = false;
+
+    // Per-slide visuals: setups queue here and run at boot, after fonts load, so text measurement is real.
+    const VIZ = {}, QUEUE = [];
+    const byId = id => slides.findIndex(s => s.dataset.slideId === id);
+    window.registerViz = (id, setup) => QUEUE.push([id, setup]);
+
+    function buildRail() {
+      const seen = new Set(), order = [], failures = [];
+      let html = '';
+      for (const [section, subs] of OUTLINE) {
+        if (!subs.length) failures.push(`section "${section}" has no subsections`);
+        const all = subs.flatMap(([, ix]) => ix);
+        for (const i of all) {
+          if (seen.has(i)) failures.push(`slide ${i} is listed twice`);
+          if (!slides[i]) failures.push(`slide ${i} does not exist`);
+          seen.add(i); order.push(i);
+        }
+        const appendix = /^appendix$/i.test(section) ? ' is-appendix' : '';
+        html += `<div class="rail-sec${appendix}" data-from="${all[0]}" data-to="${all.at(-1)}">`
+          + `<button type="button" class="rail-sname" data-slide="${all[0]}">${section}<i class="rail-fill"></i></button><div class="rail-subs">`;
+        for (const [sub, ix] of subs) {
+          if (!ix.length) failures.push(`subsection "${section} / ${sub}" has no slides`);
+          if (!ix.every((n, k) => !k || n === ix[k - 1] + 1)) failures.push(`subsection "${section} / ${sub}" is not contiguous`);
+          html += `<div class="rail-sub" data-from="${ix[0]}" data-to="${ix.at(-1)}"><button type="button" class="rail-uname" data-slide="${ix[0]}">${sub}</button><div class="rail-pips">`
+            + ix.map(i => {
+              const label = slides[i]?.querySelector('h1, h2')?.textContent.trim().replace(/\s+/g, ' ') || sub;
+              return `<button type="button" class="rail-pip" data-slide="${i}" title="${String(i + 1).padStart(2, '0')} · ${label}" aria-label="Slide ${i + 1} of ${slides.length}: ${label}"><i></i></button>`;
+            }).join('') + '</div></div>';
+        }
+        html += '</div></div>';
+      }
+      slides.forEach((_, i) => { if (!seen.has(i)) failures.push(`slide ${i} is not in OUTLINE`); });
+      if (order.some((n, k) => k && n !== order[k - 1] + 1)) failures.push('OUTLINE is not in deck order');
+      const ids = slides.map(s => s.dataset.slideId);
+      ids.forEach((id, i) => { if (!id) failures.push(`slide ${i} has no data-slide-id`); else if (ids.indexOf(id) !== i) failures.push(`data-slide-id "${id}" is used twice`); });
+      if (failures.length) {
+        const message = `deck: invalid structure\n- ${failures.join('\n- ')}`;
+        console.error(message);
+        throw new Error(message);
+      }
+      rail.innerHTML = html;
+    }
+
+    function paintRail(current) {
+      rail.classList.toggle('is-hidden', !slides[current]?.querySelector('.eyebrow'));
+      const mark = el => {
+        const from = Number(el.dataset.from), to = Number(el.dataset.to), open = current >= from && current <= to;
+        el.classList.toggle('is-open', open);
+        el.classList.toggle('is-past', current > to);
+        return { from, to, open };
+      };
+      rail.querySelectorAll('.rail-sec').forEach(sec => {
+        const { from, to, open } = mark(sec);
+        const done = open ? (current - from + 1) / (to - from + 1) : current > to ? 1 : 0;
+        sec.querySelector('.rail-fill').style.width = `${done * 100}%`;
+        sec.querySelector('.rail-sname').setAttribute('aria-current', open ? 'step' : 'false');
+      });
+      rail.querySelectorAll('.rail-sub').forEach(mark);
+      rail.querySelectorAll('.rail-pip').forEach(pip => {
+        const n = Number(pip.dataset.slide);
+        pip.classList.toggle('is-here', n === current);
+        pip.classList.toggle('is-past', n < current);
+        pip.setAttribute('aria-current', n === current ? 'true' : 'false');
+      });
+    }
+
+    function broadcastSlide(i) {
+      try { localStorage.setItem(CFG.storageKey, String(i)); } catch (_) {}
+      bc?.postMessage({ slideIndex: i, source: 'deck' });
+    }
+    function publishFacts() {
+      try { localStorage.setItem(`${CFG.storageKey}:facts`, JSON.stringify(FACTS)); } catch (_) {}
+      bc?.postMessage({ source: 'deck', facts: FACTS });
+    }
+
+    function show(next, opts = {}) {
+      VIZ[index]?.teardown?.(slides[index]);
+      if (document.activeElement?.closest?.('.deck, .rail')) document.activeElement.blur();
+      index = Math.max(0, Math.min(slides.length - 1, next));
+      slides.forEach((slide, i) => {
+        slide.classList.toggle('active', i === index);
+        slide.classList.toggle('past', i < index);
+        slide.setAttribute('aria-hidden', i === index ? 'false' : 'true');
+      });
+      progress.style.width = `${((index + 1) / slides.length) * 100}%`;
+      paintRail(index);
+      history.replaceState(null, '', `#${index + 1}`);
+      if (!opts.silent && !applyingRemote) broadcastSlide(index);
+      const shown = index;
+      requestAnimationFrame(() => { if (index === shown) VIZ[shown]?.enter?.(slides[shown]); });
+    }
+    function applyRemote(i) {
+      if (!Number.isFinite(i) || i === index) return;
+      applyingRemote = true;
+      show(i, { silent: true });
+      applyingRemote = false;
+    }
+
+    bc?.addEventListener('message', ev => {
+      const d = ev.data;
+      if (d?.source === 'notes' && d.hello) { publishFacts(); broadcastSlide(index); }
+      if (typeof d?.slideIndex === 'number') applyRemote(d.slideIndex);
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === CFG.storageKey && ev.newValue != null) applyRemote(Number(ev.newValue));
+    });
+    // A hash edit after load navigates too (replaceState in show() never fires hashchange, so no loop).
+    window.addEventListener('hashchange', () => {
+      const i = Number(location.hash.slice(1)) - 1;
+      if (Number.isFinite(i) && i >= 0 && i !== index) show(i);
+    });
+
+    document.querySelector('#open-notes')?.addEventListener('click', () => {
+      const url = new URL(CFG.notesFile, window.location.href);
+      url.hash = String(index + 1);
+      window.open(url.toString(), CFG.notesWindow, 'width=520,height=900,menubar=no,toolbar=no,location=no,status=no');
+      broadcastSlide(index);
+      publishFacts();
+    });
+
+    const swallowsKey = (target, key) => target.closest('input, textarea, select') || (key === ' ' && target.closest('button'));
+    // A mouse press never moves focus onto a deck control, so no focus ring outlives the click; keyboard focus still shows :focus-visible.
+    document.addEventListener('mousedown', ev => { if (ev.target.closest('.deck button, .rail button')) ev.preventDefault(); }, true);
+    document.addEventListener('click', ev => {
+      const btn = ev.target.closest('.deck button, .rail button');
+      if (btn && ev.detail > 0) setTimeout(() => btn.blur(), 0);
+    }, true);
+    rail.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-slide]');
+      if (t) show(Number(t.dataset.slide));
+    });
+    // Sub-steps: ↓ and ↑ move through the active slide's step buttons, 1–9 jump to one; ← and → still change slides.
+    // A synthetic click runs the same handler as a mouse click, so captions, aria-pressed and motion stay identical.
+    const stepButtons = () => [...slides[index].querySelectorAll('button[aria-pressed]')];
+    function stepBy(d) {
+      const b = stepButtons(), i = b.findIndex(x => x.getAttribute('aria-pressed') === 'true');
+      if (b.length && i + d >= 0 && i + d < b.length) b[i + d].click();
+    }
+    document.addEventListener('keydown', ev => {
+      if (swallowsKey(ev.target, ev.key)) return;
+      if (window.bo?.isOpen()) return;
+      if (['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp', 'Home', 'End', 'ArrowDown', 'ArrowUp'].includes(ev.key)) ev.preventDefault();
+    });
+    document.addEventListener('keyup', ev => {
+      if (swallowsKey(ev.target, ev.key) || window.bo?.isOpen() || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      const isStep = ['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp', 'ArrowDown', 'ArrowUp'].includes(ev.key), now = Date.now();
+      if (isStep && (ev.repeat || now - lastNavAt < 180)) return;
+      if (isStep) lastNavAt = now;
+      if (ev.key === 'ArrowDown') stepBy(1);
+      else if (ev.key === 'ArrowUp') stepBy(-1);
+      else if (/^[1-9]$/.test(ev.key)) stepButtons()[Number(ev.key) - 1]?.click();
+      else if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) show(index + 1);
+      else if (['ArrowLeft', 'PageUp'].includes(ev.key)) show(index - 1);
+      else if (ev.key === 'Home') show(0);
+      else if (ev.key === 'End') show(slides.length - 1);
+    });
+    document.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].clientX; }, { passive: true });
+    document.addEventListener('touchend', e => {
+      if (touchStartX === null) return;
+      const delta = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(delta) > 55) show(index + (delta < 0 ? 1 : -1));
+      touchStartX = null;
+    }, { passive: true });
+
+    window.__deckBoot = async () => {
+      const pad = n => String(n).padStart(2, '0');
+      slides.forEach((slide, i) => {
+        const num = slide.querySelector('.eyebrow .num');
+        if (num) num.textContent = pad(i);
+        const counter = slide.querySelector('.footer .counter');
+        if (counter) counter.textContent = `${pad(i + 1)} / ${pad(slides.length)}`;
+      });
+      await document.fonts.ready;
+      for (const [id, setup] of QUEUE) {
+        const i = byId(id);
+        if (i < 0) { console.error(`registerViz: no slide "${id}"`); continue; }
+        VIZ[i] = setup(slides[i]) || {};
+      }
+      bindFacts();
+      buildRail();
+      publishFacts();
+      let start = Number(location.hash.slice(1)) - 1;
+      if (!Number.isFinite(start) || start < 0) {
+        try { start = Number(localStorage.getItem(CFG.storageKey)); } catch (_) { start = 0; }
+      }
+      show(Number.isFinite(start) && start >= 0 ? start : 0);
+      window.__deckReady = true;
+    };
+    window.__deckShow = i => show(i);
+    window.__deckIndex = () => index;
+  })();
+  </script>
+
+  <script>
+  /* ───────── Data: the solver block (written by scripts/solve_layout.py, never by hand) and the illustrative company ───────── */
+  const VIZ_DATA = /* VIZ-DATA:BEGIN */{"ask":{"concepts":["k_revenue","k_store"],"contracts":["c_revenue"],"products":["p_sales"],"question":"Which data shows revenue by store?","via":{"c_revenue":["net_revenue","store_id"]}},"edges":[["c_deliveries","delivery_date"],["c_deliveries","sku"],["c_deliveries","supplier_id"],["c_orders","order_total"],["c_orders","session_id"],["c_orders","sku"],["c_profile","customer_id"],["c_profile","email"],["c_profile","loyalty_tier"],["c_revenue","net_revenue"],["c_revenue","store_id"],["c_stores","store_id"],["k_customer","c_profile"],["k_customer","customer_id"],["k_customer","email"],["k_order","c_orders"],["k_order","k_customer"],["k_order","k_product"],["k_order","k_store"],["k_order","order_total"],["k_product","sku"],["k_revenue","c_revenue"],["k_revenue","k_order"],["k_revenue","net_revenue"],["k_store","c_stores"],["k_store","store_id"],["k_supplier","c_deliveries"],["k_supplier","k_product"],["k_supplier","supplier_id"],["p_c360","c_profile"],["p_sales","c_orders"],["p_sales","c_revenue"],["p_supply","c_deliveries"],["p_supply","c_stores"]],"layout":{"base":{"c_deliveries":[779,395],"c_orders":[536,300],"c_profile":[564,93],"c_revenue":[171,294],"c_stores":[364,411],"customer_id":[469,153],"delivery_date":[863,434],"email":[618,142],"k_customer":[535,174],"k_order":[497,234],"k_product":[707,296],"k_revenue":[246,228],"k_store":[398,343],"k_supplier":[834,330],"loyalty_tier":[672,64],"net_revenue":[94,278],"order_total":[606,228],"p_c360":[485,68],"p_sales":[328,275],"p_supply":[545,436],"session_id":[513,368],"sku":[678,365],"store_id":[255,348],"supplier_id":[914,374]},"comm":{"c_deliveries":[181,273],"c_orders":[566,222],"c_profile":[372,282],"c_revenue":[729,250],"c_stores":[876,255],"customer_id":[431,124],"delivery_date":[137,427],"email":[347,130],"k_customer":[372,65],"k_order":[566,430],"k_product":[213,78],"k_revenue":[713,157],"k_store":[861,176],"k_supplier":[192,150],"loyalty_tier":[353,408],"net_revenue":[729,62],"order_total":[581,333],"p_c360":[431,420],"p_sales":[724,409],"p_supply":[876,64],"session_id":[581,82],"sku":[145,93],"store_id":[861,399],"supplier_id":[131,212]}},"meaning":{"c_deliveries":["k_product","k_supplier"],"c_orders":["k_order","k_product"],"c_profile":["k_customer"],"c_revenue":["k_revenue","k_store"],"c_stores":["k_store"]},"metrics":{"betweenness":{"c_deliveries":0.162,"c_orders":0.22,"c_profile":0.172,"c_revenue":0.055,"c_stores":0.083,"customer_id":0.0,"delivery_date":0.0,"email":0.0,"k_customer":0.358,"k_order":0.568,"k_product":0.166,"k_revenue":0.096,"k_store":0.121,"k_supplier":0.073,"loyalty_tier":0.0,"net_revenue":0.0,"order_total":0.0,"p_c360":0.0,"p_sales":0.031,"p_supply":0.051,"session_id":0.0,"sku":0.129,"store_id":0.04,"supplier_id":0.0},"communities":[["c_deliveries","delivery_date","k_product","k_supplier","sku","supplier_id"],["c_profile","customer_id","email","k_customer","loyalty_tier","p_c360"],["c_orders","k_order","order_total","session_id"],["c_revenue","k_revenue","net_revenue","p_sales"],["c_stores","k_store","p_supply","store_id"]],"community":{"c_deliveries":0,"c_orders":2,"c_profile":1,"c_revenue":3,"c_stores":4,"customer_id":1,"delivery_date":0,"email":1,"k_customer":1,"k_order":2,"k_product":0,"k_revenue":3,"k_store":4,"k_supplier":0,"loyalty_tier":1,"net_revenue":3,"order_total":2,"p_c360":1,"p_sales":3,"p_supply":4,"session_id":2,"sku":0,"store_id":4,"supplier_id":0},"communityCells":[[62,40,213,426],[283,40,213,426],[504,40,139,426],[651,40,139,426],[799,40,139,426]],"degree":{"c_deliveries":5,"c_orders":5,"c_profile":5,"c_revenue":4,"c_stores":3,"customer_id":2,"delivery_date":1,"email":2,"k_customer":4,"k_order":6,"k_product":3,"k_revenue":3,"k_store":3,"k_supplier":3,"loyalty_tier":1,"net_revenue":2,"order_total":2,"p_c360":1,"p_sales":2,"p_supply":2,"session_id":1,"sku":3,"store_id":3,"supplier_id":2},"modularity":0.559},"nodes":[{"id":"c_deliveries","kind":"contract","label":"Supplier deliveries"},{"id":"c_orders","kind":"contract","label":"Orders"},{"id":"c_profile","kind":"contract","label":"Customer profile"},{"id":"c_revenue","kind":"contract","label":"Daily revenue"},{"id":"c_stores","kind":"contract","label":"Store master"},{"id":"customer_id","kind":"column","label":"customer_id"},{"id":"delivery_date","kind":"column","label":"delivery_date"},{"id":"email","kind":"column","label":"email"},{"id":"k_customer","kind":"concept","label":"Customer"},{"id":"k_order","kind":"concept","label":"Order"},{"id":"k_product","kind":"concept","label":"Product"},{"id":"k_revenue","kind":"concept","label":"Revenue"},{"id":"k_store","kind":"concept","label":"Store"},{"id":"k_supplier","kind":"concept","label":"Supplier"},{"id":"loyalty_tier","kind":"column","label":"loyalty_tier"},{"id":"net_revenue","kind":"column","label":"net_revenue"},{"id":"order_total","kind":"column","label":"order_total"},{"id":"p_c360","kind":"product","label":"Customer 360"},{"id":"p_sales","kind":"product","label":"Sales performance"},{"id":"p_supply","kind":"product","label":"Supply health"},{"id":"session_id","kind":"column","label":"session_id"},{"id":"sku","kind":"column","label":"sku"},{"id":"store_id","kind":"column","label":"store_id"},{"id":"supplier_id","kind":"column","label":"supplier_id"}],"reach2":{"k_customer":["c_orders","c_profile","customer_id","email","k_customer","k_order","k_product","k_revenue","k_store","loyalty_tier","order_total","p_c360"],"k_order":["c_orders","c_profile","c_revenue","c_stores","customer_id","email","k_customer","k_order","k_product","k_revenue","k_store","k_supplier","net_revenue","order_total","p_sales","session_id","sku","store_id"],"k_product":["c_deliveries","c_orders","k_customer","k_order","k_product","k_revenue","k_store","k_supplier","order_total","sku","supplier_id"],"k_revenue":["c_orders","c_revenue","k_customer","k_order","k_product","k_revenue","k_store","net_revenue","order_total","p_sales","store_id"],"k_store":["c_orders","c_revenue","c_stores","k_customer","k_order","k_product","k_revenue","k_store","order_total","p_supply","store_id"],"k_supplier":["c_deliveries","delivery_date","k_order","k_product","k_supplier","p_supply","sku","supplier_id"]},"rel":{"c_deliveries>delivery_date":"schema","c_deliveries>sku":"schema","c_deliveries>supplier_id":"schema","c_orders>order_total":"schema","c_orders>session_id":"schema","c_orders>sku":"schema","c_profile>customer_id":"schema","c_profile>email":"schema","c_profile>loyalty_tier":"schema","c_revenue>net_revenue":"schema","c_revenue>store_id":"schema","c_stores>store_id":"schema","k_customer>c_profile":"link","k_customer>customer_id":"link","k_customer>email":"link","k_order>c_orders":"link","k_order>k_customer":"relates","k_order>k_product":"relates","k_order>k_store":"relates","k_order>order_total":"link","k_product>sku":"link","k_revenue>c_revenue":"link","k_revenue>k_order":"relates","k_revenue>net_revenue":"link","k_store>c_stores":"link","k_store>store_id":"link","k_supplier>c_deliveries":"link","k_supplier>k_product":"relates","k_supplier>supplier_id":"link","p_c360>c_profile":"packages","p_sales>c_orders":"packages","p_sales>c_revenue":"packages","p_supply>c_deliveries":"packages","p_supply>c_stores":"packages"},"solver":{"crossings":{"base":2,"comm":24},"iterations":7000,"labelsOutsidePanels":[],"seed":5,"viewBox":[1000,500]},"unlinkedColumns":["delivery_date","loyalty_tier","session_id"],"unlinkedConcepts":[]}/* VIZ-DATA:END */;
+  const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+  // 01 · catalog objects. "in" objects become the Customer 360 product; each product row carries three open questions.
+  const WY = (() => {
+    const product = { name: 'Customer 360', ucOwner: 'grp_crm_eng', contract: 'Customer profile v2.1', slo: 'refreshed daily by 06:00',
+      roles: [['Data Owner', 'M. Lee'], ['Technical Owner', 'CRM team'], ['Business Sponsor', 'CMO']],
+      checks: 12, status: 'Active', cert: 'Gold', subscribers: 9 };
+    const rows = [
+      { id: 'crm.customers', in: true, concept: 'Customer' }, { id: 'crm.customer_addresses', in: true, concept: 'Customer' },
+      { id: 'loyalty.members', in: true, concept: 'Customer' }, { id: 'web.sessions', in: false },
+      { id: 'sales.orders', in: true, concept: 'Order' }, { id: 'sales.order_lines', in: true, concept: 'Order' },
+      { id: 'finance.revenue_daily', in: false }, { id: 'ops.store_dim', in: false },
+    ];
+    const Q = ['owner', 'meaning', 'access'];
+    const inRows = rows.filter(r => r.in);
+    return { product, rows, inRows, Q, questions: inRows.length * Q.length, concepts: [...new Set(inRows.map(r => r.concept))] };
+  })();
+
+  // 02 · positioning ledger: S strong, P partial, N not its focus, D delegates enforcement, X next on the roadmap. Typical strengths, not a product comparison.
+  const LG = (() => {
+    const COLS = [['catalog', 'Typical catalog of catalogs'], ['uc', 'Unity Catalog'], ['ontos', 'Ontos']];
+    const ROWS = [
+      ['Inventory across platforms', 'S', 'P', 'S'], ['Assets with no physical counterpart', 'P', 'N', 'S'],
+      ['Access enforcement', 'N', 'S', 'D'], ['One access policy, compiled per platform', 'N', 'P', 'X'],
+      ['Data products with owners and a lifecycle', 'P', 'N', 'S'], ['Data contracts with schema, quality and SLAs', 'N', 'N', 'S'],
+      ['Glossary backed by an ontology', 'P', 'N', 'S'],
+      ['Self-service marketplace and access requests', 'P', 'P', 'S'], ['Reviews, approvals and certification', 'P', 'N', 'S'],
+    ];
+    const FORMATS = ['UC tags · grants', 'ODRL', 'ODCS · ODPS', 'RDF · SKOS', 'YAML in Git', 'MCP'];
+    const STEPS = [
+      { rows: [0, 1], formats: [0], kicker: 'Step 1 · Every asset', head: 'One catalog over Unity Catalog and beyond',
+        body: 'Ontos manages Unity Catalog objects and assets on other platforms, such as Snowflake, BigQuery, Kafka or Power BI, and even assets that have no physical counterpart yet.',
+        what: 'Like a catalog of catalogs, Ontos lists assets across platforms, and it also manages ones with no physical counterpart.' },
+      { rows: [2, 3], formats: [0, 1], kicker: 'Step 2 · Access policy', head: 'Define access once, enforce it where the data lives',
+        body: 'Next: access policies written once in W3C ODRL, across systems, then compiled for each platform, such as Unity Catalog grants and masks or Snowflake roles. Each platform keeps enforcing.',
+        what: 'Unity Catalog keeps enforcing; Ontos will compile one cross-system policy per platform, where catalogs of catalogs usually stop.' },
+      { rows: [4, 5], formats: [2], kicker: 'Step 3 · Products and contracts', head: 'Add the unit people actually consume',
+        body: 'Data products and data contracts are first-class objects in Ontos, with owners, versions and SLAs. Both import and export as the open ODPS and ODCS standards.' },
+      { rows: [6], formats: [3], kicker: 'Step 4 · Meaning', head: 'Back the glossary with a real ontology',
+        body: 'Concepts and their relations live in a knowledge graph, and semantic links attach them to products, contracts and columns. The model round-trips as RDF and SKOS.' },
+      { rows: [7, 8], formats: [4, 5], kicker: 'Step 5 · Operations', head: 'Run the mesh day to day',
+        body: 'A marketplace for consumers and review, approval and certification workflows for stewards. Changes can be applied directly, committed to Git, or handed to admins.' },
+    ];
+    return { COLS, ROWS, FORMATS, STEPS, ontosStrong: ROWS.filter(r => r[3] === 'S').length };
+  })();
+
+  // 03 · the six default roles; scenarios are illustrative.
+  const PS = [
+    { id: 'consumer', flow: ['Find', 'Evaluate', 'Request', 'Granted', 'Use', 'Give back'], name: 'Data Consumer', short: 'Finds trusted data and starts using it', av: 'DC', col: 0,
+      goal: 'Find trusted data and start using it',
+      desc: 'Analysts, data scientists and business users who need data for a decision. They find a trustworthy product in minutes, see what it means, and get access without knowing whom to ask.',
+      does: ['Searches the marketplace with facets, or browses from system to catalog to table', 'Asks Ontos in plain language, or follows lineage from concepts down to tables', 'Requests time-bound access through a guided usage agreement', 'Rates products, comments, and suggests quality checks to the owner'],
+      uses: ['Marketplace', 'Search', 'Ask Ontos', 'Lineage', 'Access requests', 'Genie spaces'],
+      stated: 'Reads products, contracts, domains and concepts; can comment and rate everywhere.',
+      example: 'An analyst asks Ontos for churn data, lands on Customer 360, signs its usage agreement, and explores it in a Genie space.' },
+    { id: 'producer', flow: ['Start', 'Contract', 'Link', 'Review', 'Publish', 'Operate'], name: 'Data Producer', short: 'Ships data as a product instead of answering tickets', av: 'DP', col: 1,
+      goal: 'Ship data as a product, not a ticket queue',
+      desc: 'Data engineers and domain teams who build data. Instead of answering one-off requests, they publish a product once, state its guarantees in a contract, and see who depends on it.',
+      does: ['Creates products from a form, imported assets, or bulk ODPS and ODCS files', 'Joins deliverables to consumables with contracts, inside a team project', 'Requests review and publication, and sees every subscriber', 'Ships new versions through the same lifecycle, so consumers are never surprised'],
+      uses: ['Data products', 'Data contracts', 'Schema importer', 'File import', 'Projects', 'Consumers view'],
+      stated: 'Creates and edits products, contracts, teams and projects; reads domains and concepts.',
+      example: 'A data engineer packages three tables as Sales performance, adds a contract, and asks a steward to review it.' },
+    { id: 'steward', flow: ['Queue', 'Inspect', 'Meaning', 'Review', 'Approve', 'Activate'], name: 'Data Steward', short: 'Keeps products and meaning trustworthy', av: 'DS', col: 2,
+      goal: 'Keep products and their meaning trustworthy',
+      desc: 'Domain experts who keep products and their meaning trustworthy. They review what producers publish, curate how columns map to business concepts, and sign off when they are approvers.',
+      does: ['Works the review queue: products, contracts, quality suggestions, master-data matches', 'Sees data only through their own Unity Catalog permissions', 'Reviews, or approves, as the workflow assigns: many reviewers, few approvers', 'Maps columns to business concepts, accepting or rejecting suggestions'],
+      uses: ['Reviews', 'Approvals', 'Concepts', 'Term mapping', 'Domains', 'Asset reviews'],
+      stated: 'Edits domains, products, contracts and concepts; submits concepts for review but does not certify them.',
+      example: 'A reviewer checks a table for personal data; an approving steward then signs off the move to active.' },
+    { id: 'dgo', flow: ['Define', 'Rules', 'Measure', 'Certify', 'Next: policy'], name: 'Data Governance Officer', short: 'Sets the rules once and sees them applied', av: 'GO', col: 3,
+      goal: 'Set the rules once and see them applied everywhere',
+      desc: 'The people who own the governance model. They define the shared vocabulary and the rules once, and Ontos applies, checks and scores them across every domain.',
+      does: ['Defines the domains, tags and certification levels everyone else uses', 'Writes compliance policies and maturity levels, and certifies concepts', 'Oversees reviews and master data across domains', 'Next: writes access policies once in ODRL, compiled for each platform'],
+      uses: ['Compliance', 'Certification', 'Maturity', 'Glossary', 'Master data', 'Reviews'],
+      stated: 'Administers the governance features: domains, products, contracts, concepts and compliance.',
+      example: 'A governance lead requires a named owner and a contract before any product can reach Gold.' },
+    { id: 'security', flow: ['Look up', 'Check', 'Expire', 'Audit', 'Next: drift'], name: 'Security Officer', short: 'Knows who can access what, and why', av: 'SO', col: 4,
+      goal: 'Know who can access what, and why',
+      desc: 'The people accountable for access to sensitive data. At any time they can see who reaches which product, under which agreement, and until when.',
+      does: ['Sees every consumer of a sensitive product, with agreement and expiry', 'Writes and runs access-related compliance checks', 'Follows grants and their expiry across products', 'Audits every request, approval and change in one trail'],
+      uses: ['Access grants', 'Agreements', 'Compliance', 'Security features', 'Audit trail'],
+      stated: 'Administers security features and entitlements; edits compliance policies.',
+      example: 'A security officer sees every consumer of a product with personal data and when their access ends.' },
+    { id: 'admin', flow: ['Roles', 'Teams', 'Workflows', 'Delivery', 'Connect'], name: 'Admin', short: 'Runs Ontos as a platform for everyone else', av: 'AD', col: 1,
+      goal: 'Run Ontos as a platform for everyone else',
+      desc: 'The team that runs Ontos for everyone else. They connect it to your groups, platforms and AI assistants, and shape roles, workflows and delivery without writing code.',
+      does: ['Configures roles, workflows, delivery modes and connectors', 'Creates teams that grant a member a different role inside one project', 'Connects AI assistants through the MCP server', 'Syncs domains and tags with Unity Catalog'],
+      uses: ['Workflows', 'Roles', 'Delivery modes', 'Git sync', 'Domain sync', 'MCP'],
+      stated: 'Full access, including settings, roles and the workflow designer.',
+      example: 'An admin adds a legal sign-off step to publication without writing code.' },
+  ];
+
+  // 04 · one company, three domains; contracts cover some assets, products package contracts.
+  const AP = (() => {
+    const DOMAINS = [['customer', 'Customer', 8], ['sales', 'Sales', 10], ['supply', 'Supply chain', 8]];
+    const CONTRACTS = [['c_profile', 'Customer profile', 'customer', 4], ['c_orders', 'Orders', 'sales', 4], ['c_revenue', 'Daily revenue', 'sales', 3],
+      ['c_deliveries', 'Supplier deliveries', 'supply', 4], ['c_stores', 'Store master', 'supply', 2]];
+    const PRODUCTS = [['p_c360', 'Customer 360', 'customer', ['c_profile'], 9], ['p_sales', 'Sales performance', 'sales', ['c_orders', 'c_revenue'], 6],
+      ['p_supply', 'Supply health', 'supply', ['c_deliveries', 'c_stores'], 3]];
+    const assets = DOMAINS.flatMap(([d, , n]) => {
+      const cs = CONTRACTS.filter(c => c[2] === d);
+      const owner = [];
+      cs.forEach(([cid, , , k]) => { for (let i = 0; i < k; i++) owner.push(cid); });
+      return d3.range(n).map(i => ({ id: `${d}-${String(i + 1).padStart(2, '0')}`, domain: d, contract: owner[i] || null }));
+    });
+    const covered = assets.filter(a => a.contract);
+    return { DOMAINS, CONTRACTS, PRODUCTS, assets, covered, subs: d3.sum(PRODUCTS, p => p[4]) };
+  })();
+
+
+  // 05 · three products along one value chain; contracts sit between a deliverable and a consumable.
+  const VC = (() => {
+    const P = [
+      { name: 'Workday HR', type: 'Source-aligned', layer: 'curated silver tables', items: [['workers', 'table'], ['positions', 'table'], ['org_units', 'table']], consume: null, deliver: 'hr_core' },
+      { name: 'Workforce analytics', type: 'Aggregate', layer: 'joined and enriched', items: [['headcount_monthly', 'table'], ['attrition', 'metric view'], ['skills_match', 'model']], consume: 'hr_core', deliver: 'workforce_facts' },
+      { name: 'Workforce KPIs', type: 'Consumer-aligned', layer: 'gold, ready to use', items: [['HR overview', 'dashboard'], ['KPI definitions', 'metric view'], ['Workforce handbook', 'document']], consume: 'workforce_facts', deliver: null },
+    ];
+    const CONTRACTS = [{ port: 'hr_core', name: 'HR core v1.4', from: 0, to: 1, terms: '3 tables · refreshed daily' }, { port: 'workforce_facts', name: 'Workforce facts v2.0', from: 1, to: 2, terms: '2 tables · 9 quality rules' }];
+    const CONSUMERS = ['SQL', 'Dashboards', 'Genie agent', 'ML models'];
+    return { P, CONTRACTS, CONSUMERS, assets: d3.sum(P, x => x.items.length) };
+  })();
+
+  // 06 · the lifecycle a data product follows (statuses as shipped) and what happens at each stage.
+  const LC = (() => {
+    const ROW = ['draft', 'proposed', 'under_review', 'approved', 'active', 'deprecated', 'retired'];
+    const ALL = [...ROW, 'sandbox'];
+    const name = s => cap(s.replace('_', ' '));
+    const STAGES = [
+      { lit: ['draft', 'sandbox'], at: 'draft', who: ['Data Producer', 'builds the product in a personal draft, then tries it out in a sandbox'],
+        auto: 'Scores readiness and maturity gates as the product fills in', hear: 'Nobody yet: a personal draft is visible only to its owner',
+        what: 'A producer builds the product privately and tries it in a sandbox; readiness and maturity gates fill in as it grows.' },
+      { lit: ['proposed', 'under_review'], at: 'under_review', who: ['Data Producer', 'requests a steward review'],
+        auto: 'Opens a review task and routes it to the right reviewers', hear: 'The owner and the assigned reviewers',
+        what: 'Requesting a review proposes the product and opens a review task; nobody has to chase a reviewer by email.' },
+      { lit: ['approved', 'active'], at: 'active', who: ['Data Stewards', 'review it, and an approving steward signs off'],
+        auto: 'Validates the product and can push governed tags and grants to Unity Catalog', hear: 'The requester, with the decision and the reason',
+        what: 'Reviewers check it and an approving steward signs off; Ontos then activates it and can apply tags and grants in Unity Catalog.' },
+      { lit: ['active'], at: 'active', who: ['Owner', 'requests publication and a certification level'],
+        auto: 'Publishes to the marketplace for a domain, the organization or external consumers', hear: 'Subscribers, and everyone browsing the marketplace',
+        what: 'Publication and certification are their own requests, each approved, so the marketplace only shows what was reviewed.' },
+      { lit: ['deprecated', 'retired'], at: 'retired', who: ['Owner', 'requests deprecation, and later retirement'],
+        auto: 'Keeps a deprecated product readable while consumers move off it', hear: 'Every subscriber, before anything disappears',
+        what: 'Deprecation warns every subscriber first; retirement comes later, so nothing breaks without notice.' },
+    ];
+    return { ROW, ALL, name, STAGES };
+  })();
+
+  // 06 · one illustrative marketplace listing.
+  const MK = {
+    name: WY.product.name, domain: 'Customer', status: WY.product.status, cert: WY.product.cert, owner: WY.product.owner, steward: 'R. Okafor',
+    contract: WY.product.contract, slo: WY.product.slo, checks: WY.product.checks, gates: [5, 6], concepts: ['Customer', 'Loyalty member'], properties: ['customer id', 'email', 'loyalty tier'],
+    ports: [['customer_profile', 'table'], ['customer_segments', 'view'], ['churn_score', 'model']], rating: 4.6, ratings: 23, comments: 8, subscribers: WY.product.subscribers, term: '90-day',
+    Q: [
+      ['Who owns it?', 'A named team and steward', 'The listing names the owning team and the steward who reviewed it. Questions go to them, in comments on the product itself.'],
+      ['Can I trust it?', 'Status, certification and SLA', 'Status and certification come from the lifecycle, freshness and quality checks from the contract, and the maturity level is computed by Ontos.'],
+      ['What does it mean?', 'Business concepts, not column names', 'Semantic links show which business concepts the product carries, so a consumer can tell what is in it before opening a schema.'],
+      ['What\'s inside?', 'Output ports and their contract', 'Each output port is a table, view or model with a contract behind it: schema, quality rules and service levels.'],
+      ['What do others say?', 'Ratings, comments, suggestions', 'Consumers rate the product, ask the owner questions, and even suggest quality checks, all on the listing itself.'],
+      ['How do I get it?', 'A guided usage agreement', 'Request access and a wizard walks through the disclaimers and checkboxes the owner set; access is time-bound, with a reminder before it expires.'],
+    ],
+  };
+
+  // 08 · themes across horizons. Direction, not a commitment.
+  const ROAD = (() => {
+    const LANES = [['access', 'Access'], ['trust', 'Trust & authority'], ['meta', 'Metadata'], ['life', 'Lifecycle'], ['know', 'Knowledge'], ['reach', 'Reach']];
+    const HOR = ['Today', 'Next', 'Exploring'];
+    const ITEMS = [
+      ['access', 0, 'Usage agreements, time-bound access'], ['access', 1, 'Access policies in W3C ODRL'],
+      ['trust', 0, 'Reviews, approvals, certification'], ['trust', 1, 'Compliance templates before publishing'], ['trust', 2, 'Authority Resolution (ARF)'],
+      ['meta', 0, 'Contracts with quality and SLAs'], ['meta', 1, 'Metadata Generation, steward-reviewed'],
+      ['life', 0, 'One lifecycle for every object'], ['life', 1, 'Configurable lifecycles and product types'],
+      ['know', 0, 'Concepts, links, knowledge graph'], ['know', 2, 'Ontology lifecycle management'],
+      ['reach', 0, 'Marketplace and MCP for AI'], ['reach', 2, 'Contracts and assets in the marketplace'],
+    ].map(([lane, h, label], i) => ({ id: `rm${i}`, lane, h, label }));
+    return { LANES, HOR, ITEMS };
+  })();
+
+  (() => {
+    const d = VIZ_DATA;
+    fact('ps.n.word', cap(word(PS.length)));
+    fact('ps.n.word.lower', word(PS.length));
+    fact('wy.questions', WY.questions);
+    fact('lg.strong', LG.ontosStrong);
+    fact('ap.assets', AP.assets.length);
+    fact('ap.covered', AP.covered.length);
+    fact('ap.products.word', word(AP.PRODUCTS.length));
+    fact('ap.contracts', AP.CONTRACTS.length);
+    fact('ap.subs', AP.subs);
+    fact('mk.n.word', word(MK.Q.length));
+    fact('kg.nodes', d.nodes.length);
+    fact('kg.concepts', d.nodes.filter(n => n.kind === 'concept').length);
+    fact('kg.gaps', d.unlinkedColumns.length);
+    fact('kg.ask', d.ask.question);
+    fact('kg.ask.product', d.nodes.find(n => n.id === d.ask.products[0])?.label);
+    fact('rm.next', ROAD.ITEMS.filter(x => x.h === 1).length);
+
+    claim(PS.length === 6, 'personas: the deck shows the six default roles');
+    claim(WY.inRows.every(r => r.concept) && WY.questions === 15, 'why-ontos: every product row gets an owner, a concept and an access path');
+    claim(LG.ROWS.find(r => r[0] === 'Access enforcement')?.[3] === 'D' && LG.ROWS.find(r => r[0].startsWith('One access policy'))?.[3] === 'X', 'where-it-fits: Ontos leaves enforcement to each platform and marks cross-system policy as next');
+    claim(AP.PRODUCTS.every(p => p[3].every(c => AP.CONTRACTS.find(x => x[0] === c)?.[2] === p[2])), 'assets-to-products: each product packages contracts from its own domain');
+    claim(AP.CONTRACTS.every(c => AP.covered.filter(a => a.contract === c[0]).length === c[3]), 'assets-to-products: every contract covers its stated number of assets');
+    claim(AP.PRODUCTS.every(([id, label]) => d.nodes.some(n => n.id === id && n.label === label)), 'assets-to-products: the products are the knowledge graph\'s products');
+    claim(MK.subscribers === AP.PRODUCTS[0][4], 'marketplace: the listing has the subscribers the morph slide gives Customer 360');
+    claim(VC.CONTRACTS.every(c => VC.P[c.from].deliver === c.port && VC.P[c.to].consume === c.port && c.to === c.from + 1), 'value-chain: each contract joins one deliverable to the next product\'s consumable');
+    fact('vc.assets', VC.assets);
+    claim(d.ask.products.length === 1 && d.ask.contracts.length === 1, 'knowledge: asking by meaning lands on one contract and one product');
+  })();
+  </script>
+
+  <script>
+  /* ───────── Shared knowledge-graph drawing (cover, knowledge slide, blowout) ───────── */
+  const NODE_R = { concept: 13, product: 13, contract: 11, column: 8 };   // mirrors R in scripts/solve_layout.py
+  const NODE_EXT = { concept: 1.15, product: 1, contract: 1, column: 1 };
+  const KINDS = ['concept', 'product', 'contract', 'column'];
+  const NET = (() => {
+    const d = VIZ_DATA, node = Object.fromEntries((d.nodes || []).map(n => [n.id, n]));
+    return { d, node, label: id => node[id]?.label ?? id };
+  })();
+  function netShape(kind, r = NODE_R[kind]) {
+    if (kind === 'product') return `M${-r},${-r + 3}Q${-r},${-r} ${-r + 3},${-r}H${r - 3}Q${r},${-r} ${r},${-r + 3}V${r - 3}Q${r},${r} ${r - 3},${r}H${-r + 3}Q${-r},${r} ${-r},${r - 3}Z`;
+    if (kind === 'concept') { const d = r * 1.15; return d3.range(6).map(k => { const a = Math.PI / 6 + k * Math.PI / 3; return `${k ? 'L' : 'M'}${(d * Math.cos(a)).toFixed(2)},${(d * Math.sin(a)).toFixed(2)}`; }).join('') + 'Z'; }
+    return `M${r},0A${r},${r} 0 1 1 ${-r},0A${r},${r} 0 1 1 ${r},0Z`;
+  }
+  const KIND_FILL = () => ({ concept: COL.cat[3], product: COL.cat[1], contract: COL.cat[0], column: COL.cat[2] });
+  const labelY = (n, s = 1) => NODE_R[n.kind] * NODE_EXT[n.kind] * s + 15;
+
+  /* ───────── 00 · cover: a quiet motif of the knowledge graph ───────── */
+  registerViz('cover', slide => {
+    const L = NET.d.layout.base, fill = KIND_FILL();
+    const svg = svgIn(slide.querySelector('#cover-art'), 1000, 625), g = svg.append('g').attr('transform', 'translate(0,62)');
+    g.selectAll('line').data(NET.d.edges).join('line')
+      .attr('x1', e => L[e[0]][0]).attr('y1', e => L[e[0]][1]).attr('x2', e => L[e[1]][0]).attr('y2', e => L[e[1]][1])
+      .attr('stroke', e => (NET.d.rel[e.join('>')] === 'link' ? COL.cat[3] : COL.faint)).attr('stroke-width', 1.6).attr('opacity', 0.75);
+    g.selectAll('path').data(NET.d.nodes).join('path').attr('transform', n => `translate(${L[n.id]})`)
+      .attr('d', n => netShape(n.kind, NODE_R[n.kind] * 1.15)).attr('fill', n => fill[n.kind]).attr('stroke', COL.stage).attr('stroke-width', 2);
+    return {};
+  });
+
+  /* ───────── 01 · why-ontos: the same catalog rows morph from an inventory into a managed product ───────── */
+  registerViz('why-ontos', slide => {
+    const W = 1200, H = 430, RW = 470, RH = 34, LX = 40, PX = 660, CHIP = 82;
+    const svg = svgIn(slide.querySelector('#stage-wy'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const P = WY.product, inIx = Object.fromEntries(WY.inRows.map((r, k) => [r.id, k]));
+    const rowY = i => 74 + i * 42, cardRowY = k => 132 + k * 40;
+    svg.append('text').attr('x', LX).attr('y', 44).attr('font-size', 12).attr('font-weight', 700).attr('letter-spacing', '.12em').attr('fill', COL.muted).text('WHAT A CATALOG SHOWS');
+    // The product card: every part exists from the start and fades in at its step.
+    const card = svg.append('g').attr('transform', `translate(${PX - 18},34)`);
+    const frame = card.append('rect').attr('width', RW + 36).attr('height', 382).attr('rx', 14).attr('fill', d3.color(COL.cat[1]).copy({ opacity: 0.06 })).attr('stroke', COL.cat[1]).attr('stroke-width', 1.5);
+    const head = card.append('g');
+    head.append('text').attr('x', 18).attr('y', 30).attr('font-size', 17).attr('font-weight', 700).attr('fill', COL.ink).text(P.name);
+    head.append('text').attr('class', 'mono').attr('x', RW + 18).attr('y', 30).attr('text-anchor', 'end').attr('font-size', 11.5).attr('fill', COL.cat[1]).text('DATA PRODUCT');
+    // Unity Catalog keeps one owner per object; Ontos adds business owners in named roles.
+    const own = card.append('g');
+    own.append('text').attr('class', 'mono').attr('x', 18).attr('y', 52).attr('font-size', 11.5).attr('fill', COL.muted).text(`UC owner ${P.ucOwner} · contract ${P.contract}`);
+    let rx = 18;
+    P.roles.forEach(([role, who]) => {
+      const w = textW(role, 11, { weight: 700 }) + textW(` · ${who}`, 11) + 18;
+      const g = own.append('g').attr('transform', `translate(${rx},62)`);
+      g.append('rect').attr('width', w).attr('height', 22).attr('rx', 11).attr('fill', d3.color(COL.ok).copy({ opacity: 0.16 })).attr('stroke', COL.ok);
+      const t = g.append('text').attr('x', 9).attr('y', 15).attr('font-size', 11).attr('fill', COL.ink);
+      t.append('tspan').attr('font-weight', 700).text(role);
+      t.append('tspan').attr('fill', COL.muted).text(` · ${who}`);
+      rx += w + 8;
+    });
+    claim(rx - 8 <= RW + 18, 'why-ontos: the business-owner chips fit on one line of the card');
+    const pub = card.append('text').attr('class', 'mono').attr('x', 18).attr('y', 366).attr('font-size', 12).attr('fill', COL.hot)
+      .text(`${P.status} · certified ${P.cert} · in the marketplace · ${P.subscribers} subscribers`);
+    const meanTag = card.append('text').attr('class', 'mono').attr('x', 18).attr('y', 338).attr('font-size', 12).attr('fill', COL.cat[3])
+      .text(`linked to concepts ${list(WY.concepts)}`);
+
+    const rows = svg.append('g').selectAll('g').data(WY.rows, r => r.id).join('g');
+    rows.append('rect').attr('width', RW).attr('height', RH).attr('rx', 8).attr('fill', COL.grid).attr('stroke', COL.faint);
+    rows.append('text').attr('class', 'mono').attr('x', 14).attr('y', 22).attr('font-size', 12.5).attr('fill', COL.ink).text(r => r.id);
+    const chips = rows.selectAll('g.q').data(r => WY.Q.map((q, k) => ({ r, q, k }))).join('g').attr('class', 'q')
+      .attr('transform', c => `translate(${RW - (3 - c.k) * (CHIP + 6)},6)`);
+    const chipRect = chips.append('rect').attr('width', CHIP).attr('height', 22).attr('rx', 6).attr('stroke-width', 1);
+    const chipText = chips.append('text').attr('class', 'mono').attr('x', CHIP / 2).attr('y', 15).attr('text-anchor', 'middle').attr('font-size', 11);
+
+    const answered = (c, s) => c.r.in && ((c.k === 0 && s >= 2) || (c.k === 1 && s >= 3) || (c.k === 2 && s >= 4));
+    const answer = c => ['owners ✓', c.r.concept, 'subscribe'][c.k];
+    const count = s => WY.inRows.length * [0, 0, 1, 2, 3][s];
+    const STATES = [
+      { what: 'A catalog object tells you a table or view exists. It does not say who answers for it, what it means, or whether you may use it.',
+        num: `<b>${WY.rows.length}</b> objects · ${WY.rows.length * WY.Q.length} open questions` },
+      { what: `${cap(word(WY.inRows.length))} of the objects move into one data product, ${P.name}. The rest stay in the inventory.`,
+        num: `<b>${WY.inRows.length}</b> objects in a product · ${WY.rows.length - WY.inRows.length} left in the catalog` },
+      { what: `Unity Catalog records one owner, a user or a group. Ontos adds business owners in named roles, each with its own duties: the catalog starts to become a mesh.`,
+        num: `answered <b>${count(2)}</b> of ${WY.questions} · ${word(P.roles.length)} business roles beside one UC owner` },
+      { what: `Semantic links attach business concepts, so each object says what it means, not just what it is called.`,
+        num: `answered <b>${count(3)}</b> of ${WY.questions} · concepts ${list(WY.concepts)}` },
+      { what: `Approved, certified and published: consumers find it in the marketplace and subscribe instead of asking around.`,
+        num: `answered <b>${count(4)}</b> of ${WY.questions} · ${P.subscribers} subscribers` },
+    ];
+    claim(count(4) === WY.questions, 'why-ontos: the last step answers every question on the product objects');
+
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const s = state, moved = r => s >= 1 && r.in;
+      setButtons(s);
+      T(rows, animate, DUR.move, r => (moved(r) ? inIx[r.id] * 50 : 0))
+        .attr('transform', r => (moved(r) ? `translate(${PX},${cardRowY(inIx[r.id])})` : `translate(${LX},${rowY(WY.rows.indexOf(r))})`))
+        .attr('opacity', r => (s >= 1 && !r.in ? 0.35 : 1));
+      T(frame, animate, DUR.fade).attr('opacity', s >= 1 ? 1 : 0);
+      T(head, animate, DUR.fade).attr('opacity', s >= 1 ? 1 : 0);
+      T(own, animate, DUR.fade).attr('opacity', s >= 2 ? 1 : 0);
+      T(meanTag, animate, DUR.fade).attr('opacity', s >= 3 ? 1 : 0);
+      T(pub, animate, DUR.fade).attr('opacity', s >= 4 ? 1 : 0);
+      T(chipRect, animate, DUR.fade).attr('fill', c => (answered(c, s) ? d3.color(COL.ok).copy({ opacity: 0.2 }) : 'none'))
+        .attr('stroke', c => (answered(c, s) ? COL.ok : COL.faint));
+      chipText.text(c => (answered(c, s) ? answer(c) : `${c.q}?`)).attr('fill', c => (answered(c, s) ? COL.ok : COL.muted));
+      $('wy-what').textContent = STATES[s].what;
+      $('wy-num').innerHTML = STATES[s].num;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  /* ───────── 02 · where-it-fits: a ledger with one row group lit per step ───────── */
+  registerViz('where-it-fits', slide => {
+    const $ = id => slide.querySelector(`#${id}`);
+    const G = { S: ['●', 'strong'], P: ['◐', 'partial'], N: ['○', 'not its focus'], D: ['→', 'each platform'], X: ['◔', 'next · ODRL'] };
+    $('lg-table').innerHTML = `<tr><th>What you need</th>${LG.COLS.map(([k, l]) => `<th class="${k}">${l}</th>`).join('')}</tr>`
+      + LG.ROWS.map((r, i) => `<tr data-row="${i}"><td>${r[0]}</td>${r.slice(1).map((v, k) => `<td class="${LG.COLS[k][0]}"><i>${G[v][0]}</i>${G[v][1]}</td>`).join('')}</tr>`).join('');
+    const trs = [...$('lg-table').querySelectorAll('tr[data-row]')];
+    $('lg-chips').innerHTML = LG.FORMATS.map((f, i) => `<span class="chip" data-f="${i}"><i></i>${f}</span>`).join('');
+    const chips = [...$('lg-chips').querySelectorAll('.chip')];
+    claim(LG.STEPS.flatMap(st => st.rows).sort((x, y) => x - y).join() === LG.ROWS.map((_, i) => i).join(), 'where-it-fits: the steps light every row exactly once');
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(); });
+    function paint() {
+      const st = LG.STEPS[state];
+      setButtons(state);
+      trs.forEach((tr, i) => { tr.classList.toggle('lit', st.rows.includes(i)); tr.classList.toggle('dim', !st.rows.includes(i)); });
+      chips.forEach((c, i) => c.classList.toggle('off', !st.formats.includes(i)));
+      $('lg-kicker').textContent = st.kicker;
+      $('lg-head').textContent = st.head;
+      $('lg-body').textContent = st.body;
+      const lit = st.rows.map(i => LG.ROWS[i]);
+      $('lg-what').textContent = st.what || `Ontos is strongest here: ${list(lit.map(r => r[0][0].toLowerCase() + r[0].slice(1)))}.`;
+      $('lg-num').innerHTML = lit.some(r => r[3] === 'X')
+        ? `enforcement stays on <b>each platform</b> · ODRL policies next`
+        : `Ontos strong in <b>${LG.ontosStrong}</b> of ${LG.ROWS.length} needs · ${lit.filter(r => r[3] === 'S').length} of ${lit.length} lit`;
+    }
+    paint();
+    return { enter: paint };
+  });
+
+  /* ───────── 03 · personas: six peer cards; the drawer has fixed slots ───────── */
+  registerViz('personas', slide => {
+    const $ = id => slide.querySelector(`#${id}`);
+    $('ps-cards').innerHTML = PS.map(p => `<button type="button" class="ps-card" data-persona="${p.id}" aria-pressed="false">
+      <i class="av" style="background:${COL.cat[p.col]}">${p.av}</i><b>${p.name}</b><span>${p.short}</span>
+      <em class="flow">${p.flow.map(f => `<s>${f}</s>`).join('<u>›</u>')}</em></button>`).join('');
+    claim(PS.every(p => p.does.length === 4 && p.uses.length <= 6 && p.flow.length >= 5 && p.desc), 'personas: every card and drawer fills the same slots');
+    const launchers = [...slide.querySelectorAll('[data-bo-launch]')];
+    launchers.forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); window.bo.open(b.dataset.boLaunch, { returnFocus: b }); }));
+    let sel = PS[0].id;
+    const setButtons = bindButtons(slide, '.ps-card', v => { sel = v; paint(); }, 'persona');
+    function paint() {
+      const p = PS.find(x => x.id === sel);
+      setButtons(sel);
+      $('ps-kicker').textContent = `Persona · ${p.name}`;
+      $('ps-head').textContent = p.goal;
+      $('ps-desc').textContent = p.desc;
+      launchers.forEach(b => { b.hidden = !(window.bo?.has(b.dataset.boLaunch) && b.dataset.boLaunch === `wf-${p.id}`); });
+      $('ps-list').innerHTML = p.does.map(t => `<li>${t}</li>`).join('');
+      $('ps-chips').innerHTML = p.uses.map(u => `<span class="chip"><i></i>${u}</span>`).join('');
+      $('ps-stated').textContent = p.stated;
+      $('ps-example').textContent = p.example;
+    }
+    paint();
+    return { enter: paint };
+  });
+  </script>
+
+  <script>
+  /* ───────── 04 · assets-to-products: persistent dots keyed by asset id; contract boxes and product frames fade in at their steps ───────── */
+  registerViz('assets-to-products', slide => {
+    const W = 1200, H = 430, CX = [210, 600, 990], BW = 270, BH = 70, R = 9;
+    const svg = svgIn(slide.querySelector('#stage-ap'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const col = Object.fromEntries(AP.DOMAINS.map(([d], i) => [d, CX[i]]));
+    const byDomain = d => AP.assets.filter(a => a.domain === d);
+    const boxPos = {};
+    AP.DOMAINS.forEach(([d]) => AP.CONTRACTS.filter(c => c[2] === d).forEach((c, j) => { boxPos[c[0]] = [col[d] - BW / 2, 100 + j * 92]; }));
+    claim(AP.DOMAINS.every(([d]) => AP.CONTRACTS.filter(c => c[2] === d).length <= 2), 'assets-to-products: no domain has more contracts than box rows');
+    // Positions for every state, computed up front.
+    const pos0 = {}, pos1 = {};
+    AP.DOMAINS.forEach(([d]) => {
+      byDomain(d).forEach((a, i) => { pos0[a.id] = [col[d] - 88 + (i % 5) * 44, 150 + Math.floor(i / 5) * 46]; });
+      const loose = byDomain(d).filter(a => !a.contract);
+      loose.forEach((a, i) => { pos1[a.id] = [col[d] - (loose.length - 1) * 11 + i * 22, 370]; });
+      AP.CONTRACTS.filter(c => c[2] === d).forEach(c => {
+        const as = byDomain(d).filter(a => a.contract === c[0]), [bx, by] = boxPos[c[0]];
+        as.forEach((a, i) => { pos1[a.id] = [bx + 30 + i * 30, by + 46]; });
+      });
+    });
+
+    const frames = svg.append('g').selectAll('g').data(AP.PRODUCTS, p => p[0]).join('g');
+    frames.append('rect').attr('x', p => col[p[2]] - BW / 2 - 16).attr('y', 46).attr('width', BW + 32).attr('height', 244).attr('rx', 14)
+      .attr('fill', d3.color(COL.cat[1]).copy({ opacity: 0.07 })).attr('stroke', COL.cat[1]).attr('stroke-width', 1.5);
+    frames.append('text').attr('x', p => col[p[2]] - BW / 2).attr('y', 74).attr('font-size', 15).attr('font-weight', 700).attr('fill', COL.ink).text(p => p[1]);
+    frames.append('text').attr('class', 'mono').attr('x', p => col[p[2]] + BW / 2).attr('y', 74).attr('text-anchor', 'end').attr('font-size', 11).attr('fill', COL.cat[1]).text('PRODUCT');
+    const boxes = svg.append('g').selectAll('g').data(AP.CONTRACTS, c => c[0]).join('g').attr('transform', c => `translate(${boxPos[c[0]]})`);
+    boxes.append('rect').attr('width', BW).attr('height', BH).attr('rx', 10).attr('fill', COL.grid).attr('stroke', COL.cat[0]).attr('stroke-width', 1.4);
+    boxes.append('text').attr('x', 14).attr('y', 22).attr('font-size', 13).attr('font-weight', 600).attr('fill', COL.ink).text(c => c[1]);
+    boxes.append('text').attr('class', 'mono').attr('x', BW - 14).attr('y', 22).attr('text-anchor', 'end').attr('font-size', 11).attr('fill', COL.cat[0]).text('contract');
+    const tray = svg.append('g').selectAll('text').data(AP.DOMAINS).join('text').attr('class', 'mono').attr('x', d => col[d[0]]).attr('y', 396)
+      .attr('text-anchor', 'middle').attr('font-size', 11).attr('fill', COL.muted).text('not under contract yet');
+    svg.append('g').selectAll('text').data(AP.DOMAINS).join('text').attr('x', d => col[d[0]]).attr('y', 422).attr('text-anchor', 'middle')
+      .attr('font-size', 13).attr('font-weight', 600).attr('fill', COL.muted).text(d => `${d[1]} domain`);
+    // Subscribers: one small mark per subscriber under each product.
+    const SUBS = AP.PRODUCTS.flatMap(p => d3.range(p[4]).map(i => ({ id: `${p[0]}-s${i}`, p, i })));
+    const subs = svg.append('g').selectAll('path').data(SUBS, s => s.id).join('path').attr('d', 'M0,-6L6,0L0,6L-6,0Z').attr('fill', COL.hot)
+      .attr('transform', s => `translate(${col[s.p[2]] - (s.p[4] - 1) * 8 + s.i * 16},312)`);
+    const subLabel = svg.append('g').selectAll('text').data(AP.PRODUCTS).join('text').attr('class', 'mono').attr('x', p => col[p[2]]).attr('y', 338)
+      .attr('text-anchor', 'middle').attr('font-size', 11.5).attr('fill', COL.hot).text(p => plural(p[4], 'subscriber'));
+    const dots = svg.append('g').selectAll('circle').data(AP.assets, a => a.id).join('circle').attr('r', R).attr('stroke', COL.stage).attr('stroke-width', 1.5);
+
+    const n = AP.assets.length, c = AP.covered.length;
+    const STATES = [
+      { what: `Each dot is one table, view or model, grouped by the domain that produces it. On its own, none of them says what it is for.`,
+        num: `<b>${n}</b> assets · ` + AP.DOMAINS.map(([, l, k]) => `${l.toLowerCase()} ${k}`).join(' · ') },
+      { what: `Producers describe the assets that matter with contracts: schema, quality rules and service levels. The rest wait in the domain.`,
+        num: `<b>${c}</b> of ${n} under ${plural(AP.CONTRACTS.length, 'contract')} · ${n - c} not yet` },
+      { what: `Contracts are packaged into data products, each with an owner, a lifecycle and a place in the marketplace.`,
+        num: `<b>${AP.PRODUCTS.length}</b> products · ` + AP.PRODUCTS.map(p => `${p[1].toLowerCase()} ${p[3].length}`).join(' · ') + ' contracts' },
+      { what: `Consumers subscribe to products, not to tables, and hear about every change from the owner.`,
+        num: `<b>${AP.subs}</b> subscribers · ` + AP.PRODUCTS.map(p => `${p[1].toLowerCase()} ${p[4]}`).join(' · ') },
+    ];
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const s = state;
+      setButtons(s);
+      T(dots, animate, DUR.move, a => (s >= 1 ? (pos1[a.id][0] % 97) * 2 : 0)).attr('cx', a => (s >= 1 ? pos1[a.id] : pos0[a.id])[0]).attr('cy', a => (s >= 1 ? pos1[a.id] : pos0[a.id])[1])
+        .attr('r', a => (s >= 1 && !a.contract ? 7 : R)).attr('fill', a => (s >= 1 && !a.contract ? COL.faint : COL.cat[0]));
+      T(boxes, animate, DUR.fade).attr('opacity', s >= 1 ? 1 : 0);
+      T(tray, animate, DUR.fade).attr('opacity', s >= 1 ? 1 : 0);
+      T(frames, animate, DUR.fade).attr('opacity', s >= 2 ? 1 : 0);
+      T(subs, animate, DUR.fade, x => (s >= 3 ? x.i * 40 : 0)).attr('opacity', s >= 3 ? 1 : 0);
+      T(subLabel, animate, DUR.fade).attr('opacity', s >= 3 ? 1 : 0);
+      $('ap-what').textContent = STATES[s].what;
+      $('ap-num').innerHTML = STATES[s].num;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+
+  /* ───────── 05 · value-chain: three persistent product cards; types, ports, contracts and consumers fade in at their steps ───────── */
+  registerViz('value-chain', slide => {
+    const W = 1200, H = 430, CW = 280, CY = 52, CH = 284, XS = [50, 460, 870];
+    const svg = svgIn(slide.querySelector('#stage-vc'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const TCOL = { 'Source-aligned': COL.cat[2], Aggregate: COL.cat[0], 'Consumer-aligned': COL.cat[1] };
+    const cards = svg.append('g').selectAll('g').data(VC.P).join('g').attr('transform', (_, i) => `translate(${XS[i]},${CY})`);
+    cards.append('rect').attr('width', CW).attr('height', CH).attr('rx', 14).attr('fill', COL.grid).attr('stroke', COL.cat[1]).attr('stroke-width', 1.5);
+    cards.append('text').attr('x', 18).attr('y', 32).attr('font-size', 16).attr('font-weight', 700).attr('fill', COL.ink).text(x => x.name);
+    const typeChip = cards.append('g').attr('transform', 'translate(18,46)');
+    typeChip.append('rect').attr('height', 24).attr('rx', 12).attr('width', x => textW(x.type, 12, { weight: 600 }) + 22).attr('fill', x => d3.color(TCOL[x.type]).copy({ opacity: 0.18 })).attr('stroke', x => TCOL[x.type]);
+    typeChip.append('text').attr('x', 11).attr('y', 16).attr('font-size', 12).attr('font-weight', 600).attr('fill', COL.ink).text(x => x.type);
+    const layer = cards.append('text').attr('class', 'mono').attr('x', 18).attr('y', 92).attr('font-size', 11.5).attr('fill', COL.muted).text(x => x.layer);
+    cards.each(function (x) {
+      const g = d3.select(this);
+      x.items.forEach(([n, k], j) => {
+        g.append('rect').attr('x', 16).attr('y', 106 + j * 40).attr('width', CW - 32).attr('height', 32).attr('rx', 8).attr('fill', COL.stage).attr('stroke', COL.faint);
+        g.append('text').attr('class', 'mono').attr('x', 30).attr('y', 127 + j * 40).attr('font-size', 12).attr('fill', COL.ink).text(n);
+        g.append('text').attr('x', CW - 30).attr('y', 127 + j * 40).attr('text-anchor', 'end').attr('font-size', 11.5).attr('fill', COL.muted).text(k);
+      });
+    });
+    // Ports sit on the card edges; a contract sits in the gap between a deliverable and the next consumable.
+    const PORTS = VC.P.flatMap((x, i) => [x.consume && { i, kind: 'consumable', port: x.consume, x: XS[i] + 12 }, x.deliver && { i, kind: 'deliverable', port: x.deliver, x: XS[i] + CW - 12 }].filter(Boolean));
+    const ports = svg.append('g').selectAll('g').data(PORTS).join('g').attr('transform', q => `translate(${q.x},${CY + 236})`);
+    ports.append('rect').attr('x', q => (q.kind === 'deliverable' ? -122 : 0)).attr('width', 122).attr('height', 36).attr('rx', 8).attr('fill', d3.color(COL.cat[0]).copy({ opacity: 0.14 })).attr('stroke', COL.cat[0]);
+    ports.append('text').attr('x', q => (q.kind === 'deliverable' ? -61 : 61)).attr('y', 14).attr('text-anchor', 'middle').attr('font-size', 10.5).attr('font-weight', 700).attr('letter-spacing', '.08em').attr('fill', COL.cat[0]).text(q => q.kind.toUpperCase());
+    ports.append('text').attr('class', 'mono').attr('x', q => (q.kind === 'deliverable' ? -61 : 61)).attr('y', 29).attr('text-anchor', 'middle').attr('font-size', 11).attr('fill', COL.ink).text(q => q.port);
+    const GAP = (XS[1] - XS[0] - CW);
+    const contracts = svg.append('g').selectAll('g').data(VC.CONTRACTS).join('g').attr('transform', c => `translate(${XS[c.from] + CW + 6},${CY + 228})`);
+    contracts.append('rect').attr('width', GAP - 12).attr('height', 52).attr('rx', 10).attr('fill', COL.stage).attr('stroke', COL.hot).attr('stroke-width', 1.6);
+    contracts.append('text').attr('x', (GAP - 12) / 2).attr('y', 20).attr('text-anchor', 'middle').attr('font-size', 10.5).attr('font-weight', 700).attr('letter-spacing', '.08em').attr('fill', COL.hot).text('CONTRACT');
+    contracts.each(function (c) { fillText(d3.select(this).append('text').attr('x', (GAP - 12) / 2).attr('y', 38).attr('text-anchor', 'middle').attr('fill', COL.ink), c.name, { size: 11.5, minSize: 9.5, maxW: GAP - 22, maxLines: 1 }); });
+    claim(GAP - 12 >= 100, 'value-chain: the contract box fits between two cards');
+    const cons = svg.append('g').attr('transform', `translate(${XS[2] + CW},${CY + CH + 30})`);
+    let cx = 0;
+    [...VC.CONSUMERS].reverse().forEach(n => {
+      const w = textW(n, 12) + 22;
+      cx -= w;
+      cons.append('rect').attr('x', cx).attr('y', 0).attr('width', w).attr('height', 26).attr('rx', 13).attr('fill', d3.color(COL.hot).copy({ opacity: 0.16 })).attr('stroke', COL.hot);
+      cons.append('text').attr('x', cx + w / 2).attr('y', 17).attr('text-anchor', 'middle').attr('font-size', 12).attr('fill', COL.ink).text(n);
+      cx -= 8;
+    });
+    cons.append('text').attr('class', 'mono').attr('x', cx - 6).attr('y', 17).attr('text-anchor', 'end').attr('font-size', 11.5).attr('fill', COL.muted).text('consumed through');
+
+    const mid = VC.P[1];
+    const STATES = [
+      { what: `A product is a bundle sold together, like a car with its manual and keys: ${mid.name} ships ${list(mid.items.map(i => i[1]))} as one product.`,
+        num: `<b>${mid.items.length}</b> assets in one product · ${list(mid.items.map(i => i[0]))}` },
+      { what: 'Each product has a place in the chain, as in the ODPS standard: source-aligned feeds aggregate, which feeds consumer-aligned.',
+        num: VC.P.map((x, i) => (i ? `${x.type.toLowerCase()} ${x.name}` : `<b>${x.type.toLowerCase()}</b> ${x.name}`)).join(' → ') },
+      { what: 'A deliverable is joined to the next product\'s consumable by an ODCS contract: schema, quality rules and service levels it can rely on.',
+        num: VC.CONTRACTS.map((c, i) => (i ? `${c.name} · ${c.terms}` : `<b>${c.name}</b> · ${c.terms}`)).join(' · ') },
+      { what: `The consumer-aligned product is what people use: ${list(VC.CONSUMERS)}. Products can even carry documents.`,
+        num: `<b>${VC.P.length}</b> products · ${VC.assets} assets · ${VC.CONTRACTS.length} contracts · ${VC.CONSUMERS.length} ways to consume` },
+    ];
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const st = state;
+      setButtons(st);
+      T(cards, animate, DUR.fade).attr('opacity', (_, i) => (st >= 1 || i === 1 ? 1 : 0.15));
+      T(typeChip, animate, DUR.fade).attr('opacity', st >= 1 ? 1 : 0);
+      T(layer, animate, DUR.fade).attr('opacity', st >= 1 ? 1 : 0);
+      T(ports, animate, DUR.fade).attr('opacity', st >= 2 ? 1 : 0);
+      T(contracts, animate, DUR.fade).attr('opacity', st >= 2 ? 1 : 0);
+      T(cons, animate, DUR.fade).attr('opacity', st >= 3 ? 1 : 0);
+      $('vc-what').textContent = STATES[st].what;
+      $('vc-num').innerHTML = STATES[st].num;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  /* ───────── 06 · managed-lifecycle: a status row with one token and three fixed cards ───────── */
+  registerViz('managed-lifecycle', slide => {
+    const W = 1200, H = 430, BW = 136, BH = 64, GAP = 26, Y0 = 50;
+    const svg = svgIn(slide.querySelector('#stage-lc'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const X0 = (W - (LC.ROW.length * BW + (LC.ROW.length - 1) * GAP)) / 2;
+    const pos = Object.fromEntries(LC.ROW.map((s, i) => [s, [X0 + i * (BW + GAP), Y0]]));
+    pos.sandbox = [X0, Y0 + BH + 20];
+    arrowMarker(svg, 'lc-arrow', COL.muted, 6);
+    const links = svg.append('g');
+    LC.ROW.slice(1).forEach((s, i) => {
+      const a = pos[LC.ROW[i]], b = pos[s];
+      links.append('line').attr('x1', a[0] + BW + 3).attr('x2', b[0] - 5).attr('y1', Y0 + BH / 2).attr('y2', Y0 + BH / 2)
+        .attr('stroke', COL.faint).attr('stroke-width', 1.6).attr('marker-end', 'url(#lc-arrow)');
+    });
+    links.append('line').attr('x1', X0 + BW / 2).attr('x2', X0 + BW / 2).attr('y1', Y0 + BH + 3).attr('y2', pos.sandbox[1] - 5).attr('stroke', COL.faint).attr('stroke-width', 1.6).attr('stroke-dasharray', '3 4');
+    const boxes = svg.append('g').selectAll('g').data(LC.ALL, s => s).join('g').attr('transform', s => `translate(${pos[s]})`);
+    const rect = boxes.append('rect').attr('width', BW).attr('height', s => (s === 'sandbox' ? 40 : BH)).attr('rx', 10).attr('stroke-width', 1.5);
+    boxes.append('text').attr('x', BW / 2).attr('y', s => (s === 'sandbox' ? 25 : 37)).attr('text-anchor', 'middle').attr('font-size', 15).attr('font-weight', 600).attr('fill', COL.ink).text(s => LC.name(s));
+    const token = svg.append('g');
+    token.append('circle').attr('r', 9).attr('fill', COL.hot).attr('stroke', COL.stage).attr('stroke-width', 2);
+    token.append('text').attr('class', 'mono').attr('x', 16).attr('y', 4).attr('font-size', 11.5).attr('fill', COL.hot).text('one data product').call(halo);
+
+    // Three fixed cards; their text is rewritten per stage, their boxes never move.
+    const CW = 366, CH = 160, CG = 20, CX0 = (W - (3 * CW + 2 * CG)) / 2, CY = 214;
+    const KICK = ['WHO ACTS', 'WHAT ONTOS DOES', 'WHO HEARS ABOUT IT'], TINT = [COL.cat[0], COL.cat[1], COL.hot];
+    const cards = d3.range(3).map(k => {
+      const g = svg.append('g').attr('transform', `translate(${CX0 + k * (CW + CG)},${CY})`);
+      g.append('rect').attr('width', CW).attr('height', CH).attr('rx', 12).attr('fill', COL.grid).attr('stroke', TINT[k]).attr('stroke-width', 1.5);
+      g.append('text').attr('x', 20).attr('y', 30).attr('font-size', 11.5).attr('font-weight', 700).attr('letter-spacing', '.12em').attr('fill', TINT[k]).text(KICK[k]);
+      return { g, t: g.append('text').attr('x', 20).attr('y', 64).attr('fill', COL.ink) };
+    });
+    svg.append('text').attr('x', W / 2).attr('y', 410).attr('text-anchor', 'middle').attr('font-size', 13).attr('fill', COL.muted)
+      .text('The same model governs data contracts and business concepts: owners, versions, reviews and comments on each.');
+
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const st = LC.STAGES[state], lit = new Set(st.lit), at = pos[st.at];
+      setButtons(state);
+      T(rect, animate, DUR.fade).attr('fill', s => (lit.has(s) ? d3.color(COL.cat[0]).copy({ opacity: 0.22 }) : COL.grid))
+        .attr('stroke', s => (s === st.at ? COL.ink : lit.has(s) ? COL.cat[0] : COL.faint));
+      T(token, animate).attr('transform', `translate(${at[0] + 14},${Y0 - 20})`);
+      [`${st.who[0]} ${st.who[1]}.`, `${st.auto}.`, `${st.hear}.`].forEach((txt, k) => fillText(cards[k].t, txt, { size: 16, minSize: 13, maxW: CW - 40, maxLines: 3, lineH: 1.35 }));
+      $('lc-what').textContent = st.what;
+      $('lc-num').innerHTML = `${st.lit.map(s => LC.name(s).toLowerCase()).join(' → ')} · acts: <b>${st.who[0]}</b>`;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  /* ───────── 06 · marketplace: a drawn listing with numbered call-outs, one lit per step ───────── */
+  registerViz('marketplace', slide => {
+    const W = 1000, H = 420;
+    const svg = svgIn(slide.querySelector('#stage-mk'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const chip = (g, x, y, text, c, o = {}) => {
+      const w = textW(text, 12, { mono: !!o.mono }) + 22;
+      g.append('rect').attr('x', x).attr('y', y).attr('width', w).attr('height', 26).attr('rx', o.pill ? 13 : 7).attr('fill', o.solid ? c : d3.color(c).copy({ opacity: 0.16 })).attr('stroke', c);
+      const t = g.append('text').attr('x', x + w / 2).attr('y', y + 17).attr('text-anchor', 'middle').attr('font-size', 12).attr('fill', o.solid ? COL.stage : COL.ink).text(text);
+      if (o.mono) t.attr('class', 'mono');
+      return x + w + 8;
+    };
+    const card = svg.append('g');
+    card.append('rect').attr('x', 14).attr('y', 14).attr('width', W - 28).attr('height', H - 28).attr('rx', 16).attr('fill', COL.grid).attr('stroke', COL.faint);
+    card.append('text').attr('x', 40).attr('y', 58).attr('font-size', 26).attr('font-weight', 700).attr('fill', COL.ink).text(MK.name);
+    let x = 40;
+    x = chip(card, x, 72, `${MK.domain} domain`, COL.cat[0], { pill: true });
+    x = chip(card, x, 72, MK.status, COL.ok, { pill: true });
+    chip(card, x, 72, `Certified · ${MK.cert}`, COL.cat[1], { pill: true });
+    card.append('text').attr('x', W - 40).attr('y', 52).attr('text-anchor', 'end').attr('font-size', 15).attr('fill', COL.cat[1]).text(`★ ${MK.rating}`);
+    card.append('text').attr('class', 'mono').attr('x', W - 40).attr('y', 74).attr('text-anchor', 'end').attr('font-size', 11.5).attr('fill', COL.muted)
+      .text(`${MK.ratings} ratings · ${plural(MK.comments, 'comment')}`);
+    card.append('text').attr('x', 40).attr('y', 136).attr('font-size', 14).attr('fill', COL.ink).text(`Owned by ${MK.owner}`);
+    card.append('text').attr('class', 'mono').attr('x', 40).attr('y', 156).attr('font-size', 11.5).attr('fill', COL.muted).text(`steward ${MK.steward} · reviewed and approved`);
+    let bx = W - 40 - (textW('Request access', 12) + 22) - (textW('Subscribe', 12) + 22) - 8;
+    bx = chip(card, bx, 124, 'Subscribe', COL.hot, { solid: true });
+    chip(card, bx, 124, 'Request access', COL.hot);
+    card.append('text').attr('class', 'mono').attr('x', W - 40).attr('y', 170).attr('text-anchor', 'end').attr('font-size', 11).attr('fill', COL.muted).text(`${MK.subscribers} subscribers · ${MK.term} access with usage agreement`);
+    const trust = [`Contract ${MK.contract}`, `Freshness: ${MK.slo}`, `Quality: ${MK.checks} of ${MK.checks} checks passing`, `Maturity: ${MK.gates[0]} of ${MK.gates[1]} gates passed`];
+    trust.forEach((t, i) => card.append('text').attr('x', 40).attr('y', 212 + i * 22).attr('font-size', 13).attr('fill', i ? COL.muted : COL.ink).text(t));
+    card.append('text').attr('x', 520).attr('y', 212).attr('font-size', 13).attr('fill', COL.ink).text('Business concepts');
+    let cx = 520;
+    MK.concepts.forEach(c => { cx = chip(card, cx, 224, c, COL.cat[3], { pill: true }); });
+    card.append('text').attr('class', 'mono').attr('x', 520).attr('y', 276).attr('font-size', 11.5).attr('fill', COL.muted).text(`properties: ${MK.properties.join(' · ')}`);
+    card.append('text').attr('x', 40).attr('y', 326).attr('font-size', 13).attr('fill', COL.ink).text('Output ports');
+    let px = 40;
+    MK.ports.forEach(([p, t]) => { px = chip(card, px, 340, `${p} · ${t}`, COL.cat[2], { mono: true }); });
+
+    // Call-out regions (x, y, w, h), one per question; badges sit on the top-left corner.
+    const REG = [[28, 112, 470, 56], [28, 192, 470, 100], [508, 192, 464, 100], [28, 308, 944, 72], [700, 30, 272, 54], [600, 116, 372, 64]];
+    claim(REG.length === MK.Q.length, 'marketplace: one call-out region per question');
+    const regs = svg.append('g').selectAll('g').data(REG).join('g');
+    regs.append('rect').attr('x', r => r[0]).attr('y', r => r[1]).attr('width', r => r[2]).attr('height', r => r[3]).attr('rx', 10).attr('fill', 'none').attr('stroke', COL.hot).attr('stroke-width', 2.2).attr('stroke-dasharray', '6 4');
+    const badges = svg.append('g').selectAll('g').data(REG).join('g').attr('transform', r => `translate(${r[0] + 2},${r[1] + 2})`);
+    badges.append('circle').attr('r', 11).attr('fill', COL.hot).attr('stroke', COL.stage).attr('stroke-width', 2);
+    badges.append('text').attr('text-anchor', 'middle').attr('y', 4).attr('font-size', 12).attr('font-weight', 700).attr('fill', COL.stage).text((_, i) => i + 1);
+
+    const NUM = [
+      `owner <b>${MK.owner}</b> · steward ${MK.steward}`, `<b>${MK.status}</b> · ${MK.cert} · ${MK.checks}/${MK.checks} checks · ${MK.gates[0]}/${MK.gates[1]} gates`,
+      `concepts <b>${list(MK.concepts)}</b> · ${MK.properties.length} properties`, `<b>${MK.ports.length}</b> output ports · ${list(MK.ports.map(p => p[1]))}`,
+      `<b>★ ${MK.rating}</b> from ${MK.ratings} ratings · ${MK.comments} comments`, `<b>${MK.term}</b> access · agreement, approval, Unity Catalog grant`,
+    ];
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      const q = MK.Q[state];
+      setButtons(state);
+      T(regs, animate, DUR.fade).attr('opacity', (_, i) => (i === state ? 1 : 0));
+      T(badges, animate, DUR.fade).attr('opacity', (_, i) => (i === state ? 1 : 0.35));
+      $('mk-kicker').textContent = `Question ${state + 1} of ${MK.Q.length}`;
+      $('mk-head').textContent = q[1];
+      $('mk-body').textContent = q[2];
+      $('mk-list').innerHTML = MK.Q.map((x, i) => `<li class="${i === state ? 'now' : ''}"><span class="bo-badge">${i + 1}</span><span>${x[0]}</span></li>`).join('');
+      $('mk-what').textContent = `${q[0]} ${q[1]}: the call-out ${state + 1} on the listing.`;
+      $('mk-num').innerHTML = NUM[state];
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+
+  <script>
+  /* ───────── 07 · knowledge: one persistent graph, four lenses, layouts pre-solved offline ───────── */
+  registerViz('knowledge', slide => {
+    const d = NET.d, W = d.solver.viewBox[0], H = d.solver.viewBox[1], M = d.metrics;
+    const svg = svgIn(slide.querySelector('#stage-kg'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const fill = KIND_FILL(), count = k => d.nodes.filter(x => x.kind === k).length;
+    const KNAME = { concept: 'concept', product: 'product', contract: 'contract', column: 'column' };
+    const SEARCH = 'k_customer', reach = new Set(d.reach2[SEARCH]);
+    const reachOf = k => d.nodes.filter(x => reach.has(x.id) && x.kind === k && x.id !== SEARCH);
+    const gaps = new Set(d.unlinkedColumns);
+    const contractOf = col => d.edges.filter(e => e[1] === col && NET.node[e[0]].kind === 'contract').map(e => NET.label(e[0]));
+    const groupName = c => {
+      const ks = c.filter(id => NET.node[id].kind === 'concept').sort((a, b) => M.degree[b] - M.degree[a] || a.localeCompare(b));
+      return `${NET.label(ks[0] || c[0])} group`;
+    };
+    const key = svg.append('g').attr('transform', 'translate(24,24)');
+    let kx = 0;
+    KINDS.forEach(k => {
+      key.append('path').datum(k).attr('class', 'key-shape').attr('transform', `translate(${kx + 8},0)`).attr('d', netShape(k, 6.5));
+      key.append('text').attr('x', kx + 20).attr('y', 4.5).attr('font-size', 12).attr('fill', COL.muted).text(KNAME[k]);
+      kx += 34 + textW(KNAME[k], 12);
+    });
+    const keyShapes = key.selectAll('.key-shape');
+    const tag = svg.append('text').attr('class', 'mono').attr('x', W - 22).attr('y', 28).attr('text-anchor', 'end').attr('font-size', 11.5).attr('fill', COL.muted);
+    const groups = svg.append('g').attr('opacity', 0).selectAll('g').data(M.communityCells).join('g');
+    groups.append('rect').attr('x', c => c[0]).attr('y', c => c[1]).attr('width', c => c[2]).attr('height', c => c[3]).attr('rx', 12)
+      .attr('fill', (_, k) => COL.cat[k]).attr('fill-opacity', 0.07).attr('stroke', (_, k) => COL.cat[k]).attr('stroke-opacity', 0.3);
+    groups.append('text').attr('x', c => c[0] + c[2] / 2).attr('y', c => c[1] + c[3] + 18).attr('text-anchor', 'middle').attr('font-size', 12)
+      .attr('font-weight', 600).attr('fill', (_, k) => COL.cat[k]).text((_, k) => groupName(M.communities[k]));
+    const groupLayer = d3.select(groups.node().parentNode);
+    const edges = svg.append('g').selectAll('line').data(d.edges, e => e.join('>')).join('line').attr('stroke-width', 1.6);
+    const nodes = svg.append('g').selectAll('g').data(d.nodes, x => x.id).join('g');
+    const shapes = nodes.append('path').attr('d', x => netShape(x.kind)).attr('stroke', COL.stage).attr('stroke-width', 2);
+    const labels = nodes.append('text').attr('text-anchor', 'middle').attr('font-size', 12).attr('fill', COL.ink).attr('y', x => labelY(x))
+      .attr('class', x => (x.kind === 'column' ? 'mono' : null)).text(x => x.label).call(halo);
+
+    const isLink = e => d.rel[e.join('>')] === 'link';
+    const LENSES = [
+      { layout: 'base', tag: 'purple lines = semantic links',
+        kicker: 'Lens 1 · The graph', head: `${count('concept')} concepts give meaning to ${count('product')} products`,
+        body: 'Hexagons are business concepts, squares data products, circles contracts and small circles columns. Purple lines are semantic links; grey lines are structure.',
+        kv: [...KINDS.map(k => [`${cap(KNAME[k])}s`, count(k), false]), ['Semantic links', d.edges.filter(isLink).length, true]],
+        what: 'Concepts and their relations sit on top; semantic links attach them to contracts and columns, which products package.',
+        num: `<b>${d.nodes.length}</b> nodes · ${d.edges.filter(isLink).length} semantic links · ${d.edges.length} links in all` },
+      { layout: 'base', tag: `everything within two links of ${NET.label(SEARCH)}`,
+        kicker: 'Lens 2 · Search a concept', head: `Searching ${NET.label(SEARCH)} finds the data that carries it`,
+        body: `A search for ${NET.label(SEARCH)} follows semantic links, not table names. It reaches columns, contracts and the product that packages them, plus related concepts.`,
+        kv: [['Searched', NET.label(SEARCH), false], ['Products', list(reachOf('product').map(x => x.label)) || '—', true], ['Contracts', reachOf('contract').length, false], ['Columns', reachOf('column').length, false], ['Related concepts', reachOf('concept').length, false]],
+        what: `Search by meaning: everything within two links of ${NET.label(SEARCH)} lights up; the rest fades.`,
+        num: `<b>${reach.size - 1}</b> nodes reached · ${plural(reachOf('product').length, 'product')} · ${plural(reachOf('contract').length, 'contract')}` },
+      { layout: 'base', tag: 'orange = a column with no concept',
+        kicker: 'Lens 3 · Meaning gaps', head: `${cap(word(gaps.size))} columns carry no concept yet`,
+        body: 'Columns without a concept are invisible to search by meaning. Ontos suggests concepts for them, and a steward accepts or rejects each suggestion.',
+        kv: [...gaps].slice(0, 5).map(g => [g, contractOf(g).join(', '), true]).concat(d3.range(Math.max(0, 5 - gaps.size)).map(() => ['', '', false])),
+        what: `Unlinked columns turn orange. Each one is a suggestion waiting for a steward.`,
+        num: `<b>${gaps.size}</b> of ${count('column')} columns unlinked · ${list([...gaps])}` },
+      { layout: 'comm', tag: `grouped offline · seed ${d.solver.seed}`,
+        kicker: 'Lens 4 · Domains of meaning', head: `${cap(word(M.communities.length))} clusters of meaning, each around a concept`,
+        body: 'Grouping the graph by its links recovers the business areas on its own; dashed lines are the links that cross between them.',
+        kv: M.communities.map((c, k) => [groupName(c), plural(c.length, 'node'), false]).slice(0, 5),
+        what: `Nodes move into ${word(M.communities.length)} clusters; dashed lines cross between them.`,
+        num: `modularity Q <b>${M.modularity}</b> · ${M.communities.length} groups · sizes ${M.communities.map(c => c.length).join(', ')}` },
+    ];
+    claim(LENSES.every(L => L.kv.length === 5), 'knowledge: every lens has five panel rows');
+    claim(gaps.size <= 5 && gaps.size > 0 && M.communities.length <= 5, 'knowledge: the gap lens lists every unlinked column');
+
+    let lens = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { lens = Number(v); paint(true); });
+    const nodeFill = x => {
+      if (lens === 3) return COL.cat[M.community[x.id]];
+      if (lens === 2) return gaps.has(x.id) ? COL.hot : x.kind === 'column' ? COL.faint : fill[x.kind];
+      if (lens === 1 && x.id === SEARCH) return COL.hot;
+      return fill[x.kind];
+    };
+    const nodeOpacity = x => (lens === 1 && !reach.has(x.id) ? 0.22 : lens === 2 && x.kind !== 'column' ? 0.55 : 1);
+    const sameComm = e => M.community[e[0]] === M.community[e[1]];
+    const edgeStroke = e => (lens === 0 && isLink(e) ? COL.cat[3] : lens === 1 && reach.has(e[0]) && reach.has(e[1]) ? COL.hot : COL.faint);
+    const edgeOpacity = e => (lens === 3 ? (sameComm(e) ? 0.95 : 0.35) : lens === 1 ? (reach.has(e[0]) && reach.has(e[1]) ? 0.9 : 0.15) : 0.85);
+    function paint(animate) {
+      const L = LENSES[lens], P = d.layout[L.layout];
+      setButtons(lens);
+      T(groupLayer, animate, DUR.fade).attr('opacity', lens === 3 ? 1 : 0);
+      T(keyShapes, animate, DUR.fade).attr('fill', k => (lens === 3 ? COL.muted : fill[k]));
+      T(edges, animate).attr('x1', e => P[e[0]][0]).attr('y1', e => P[e[0]][1]).attr('x2', e => P[e[1]][0]).attr('y2', e => P[e[1]][1])
+        .attr('stroke', edgeStroke).attr('opacity', edgeOpacity);
+      edges.attr('stroke-dasharray', e => (lens === 3 && !sameComm(e) ? '3 5' : null));
+      T(nodes, animate).attr('transform', x => `translate(${P[x.id]})`).attr('opacity', nodeOpacity);
+      T(shapes, animate, DUR.fade).attr('fill', nodeFill);
+      tag.text(L.tag);
+      $('kg-kicker').textContent = L.kicker;
+      $('kg-head').textContent = L.head;
+      $('kg-body').textContent = L.body;
+      $('kg-kv').innerHTML = L.kv.map(([k, v, hot]) => `<tr${hot ? ' class="hot"' : ''}><td>${k || '&nbsp;'}</td><td>${v}</td></tr>`).join('');
+      $('kg-what').textContent = L.what;
+      $('kg-num').innerHTML = L.num;
+    }
+    const launch = slide.querySelector('[data-bo-launch]');
+    if (window.bo?.has(launch.dataset.boLaunch)) {
+      launch.hidden = false;
+      launch.addEventListener('click', ev => { ev.stopPropagation(); window.bo.open(launch.dataset.boLaunch, { returnFocus: launch }); });
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+
+  /* ───────── 08 · whats-next: fixed theme lanes × horizons; items fade in one horizon at a time ───────── */
+  registerViz('whats-next', slide => {
+    const W = 1200, H = 430, LX = 210, X0 = 226, X1 = 1186, Y0 = 58, LH = 58;
+    const svg = svgIn(slide.querySelector('#stage-rm'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const CW = (X1 - X0) / ROAD.HOR.length, laneIx = Object.fromEntries(ROAD.LANES.map(([k], i) => [k, i]));
+    const TINT = [COL.cat[0], COL.hot, COL.cat[3]];
+    ROAD.LANES.forEach((_, i) => svg.append('line').attr('x1', 16).attr('x2', X1).attr('y1', Y0 + i * LH).attr('y2', Y0 + i * LH).attr('stroke', COL.grid));
+    svg.append('line').attr('x1', 16).attr('x2', X1).attr('y1', Y0 + ROAD.LANES.length * LH).attr('y2', Y0 + ROAD.LANES.length * LH).attr('stroke', COL.faint);
+    d3.range(1, ROAD.HOR.length).forEach(h => svg.append('line').attr('x1', X0 + h * CW).attr('x2', X0 + h * CW).attr('y1', Y0 - 30).attr('y2', Y0 + ROAD.LANES.length * LH)
+      .attr('stroke', COL.faint).attr('stroke-dasharray', '3 5'));
+    const heads = svg.append('g').selectAll('text').data(ROAD.HOR).join('text').attr('x', (_, h) => X0 + h * CW + CW / 2).attr('y', Y0 - 16).attr('text-anchor', 'middle')
+      .attr('font-size', 12).attr('font-weight', 700).attr('letter-spacing', '.14em').attr('fill', (_, h) => TINT[h]).text(t => t.toUpperCase());
+    ROAD.LANES.forEach(([, label], i) => svg.append('text').attr('x', 20).attr('y', Y0 + i * LH + 34).attr('font-size', 14).attr('font-weight', 600).attr('fill', COL.ink).text(label));
+    claim(ROAD.LANES.every(([, l]) => textW(l, 14, { weight: 600 }) < LX - 20), 'whats-next: lane labels fit the label column');
+    const items = svg.append('g').selectAll('g').data(ROAD.ITEMS, x => x.id).join('g')
+      .attr('transform', x => `translate(${X0 + x.h * CW + 10},${Y0 + laneIx[x.lane] * LH + 11})`);
+    items.append('rect').attr('width', CW - 20).attr('height', 36).attr('rx', 18).attr('fill', x => d3.color(TINT[x.h]).copy({ opacity: 0.16 }))
+      .attr('stroke', x => TINT[x.h]).attr('stroke-width', 1.4).attr('stroke-dasharray', x => (x.h === 2 ? '5 4' : null));
+    items.each(function (x) { fillText(d3.select(this).append('text').attr('x', 16).attr('y', 23).attr('fill', COL.ink), x.label, { size: 13.5, minSize: 11.5, maxW: CW - 52, maxLines: 1 }); });
+    const n = h => ROAD.ITEMS.filter(x => x.h === h);
+    const STATES = [
+      { what: 'Shipping today: products, contracts, concepts and the marketplace, each with owners, reviews and a lifecycle.',
+        num: `<b>${n(0).length}</b> themes in place · ${ROAD.LANES.length} lanes` },
+      { what: 'Next: ODRL access policies, required shapes before publishing, steward-reviewed generated metadata, configurable lifecycles.',
+        num: `<b>${n(1).length}</b> next · ${n(1).map(x => x.label.replace(/[,(].*/, '').split(' ').slice(0, 2).join(' ').toLowerCase()).join(' · ')}` },
+      { what: 'Exploring: authority resolution for people and agents, ontology lifecycles, and contracts and assets in the marketplace.',
+        num: `<b>${n(2).length}</b> exploring · ${n(2).map(x => x.label.split(/[,(:]/)[0].trim().toLowerCase()).join(' · ')}` },
+    ];
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { state = Number(v); paint(true); });
+    function paint(animate) {
+      setButtons(state);
+      T(items, animate, DUR.fade, x => (x.h === state ? laneIx[x.lane] * 60 : 0)).attr('opacity', x => (x.h <= state ? 1 : 0.1));
+      T(heads, animate, DUR.fade).attr('opacity', (_, h) => (h <= state ? 1 : 0.35));
+      $('rm-what').textContent = STATES[state].what;
+      $('rm-num').innerHTML = STATES[state].num;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+
+  <!-- BO:JS START -->
+  <script>
+  /* "See how it works" blowouts: a full-stage overlay with its own beats, opened from a launch point on a slide.
+     One global (window.bo). Host contract, asserted below: d3, COL, NET, T, DUR, svgIn, halo, illusTag, netShape, NODE_R,
+     KIND_FILL, list, word, plural, window.DECK_CFG. Optional window.BO_CONFIG = { channel } overrides the sync channel (test harnesses). */
+  (() => {
+    const need = { d3: typeof d3, COL: typeof COL, NET: typeof NET, T: typeof T, svgIn: typeof svgIn, netShape: typeof netShape, list: typeof list, illusTag: typeof illusTag };
+    const missing = Object.keys(need).filter(k => need[k] === 'undefined');
+    if (missing.length) { console.error(`bo: host deck is missing ${missing.join(', ')}`); return; }
+
+    const CFG = { channel: window.DECK_CFG?.channel, storageKey: window.DECK_CFG?.storageKey, ...(window.BO_CONFIG || {}) };
+    const $ = id => document.getElementById(id);
+    const overlay = $('bo-overlay'), deck = document.querySelector('.deck'), rail = document.querySelector('.rail');
+    const bc = CFG.channel && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CFG.channel) : null;
+    const SPECS = {};
+    let cur = null;   // { id, spec, beat, painter, slide, returnFocus, keyboard, observer }
+
+    const define = (id, spec) => { SPECS[id] = spec; };
+    const has = id => id in SPECS;
+    const state = () => (cur ? { open: true, id: cur.id, beat: cur.beat, beats: cur.spec.beats.length, name: cur.spec.beats[cur.beat] } : { open: false });
+    function broadcast() {
+      const s = state();
+      try { if (CFG.storageKey) localStorage.setItem(`${CFG.storageKey}:bo`, JSON.stringify(s)); } catch (_) {}
+      bc?.postMessage({ source: 'bo', bo: s });
+    }
+
+    function renderBeat(animate) {
+      const { spec, beat, painter } = cur, n = spec.beats.length;
+      painter.paint(beat, animate);
+      $('bo-beats').querySelectorAll('.step').forEach((b, i) => {
+        b.classList.toggle('active', i === beat);
+        b.classList.toggle('done', i < beat);
+        b.setAttribute('aria-pressed', String(i === beat));
+      });
+      const p = spec.panel(beat), [what, num] = spec.caption(beat);
+      $('bo-kicker').textContent = `Beat ${beat + 1} of ${n} · ${spec.beats[beat]}`;
+      $('bo-head').textContent = p.title;
+      $('bo-body').innerHTML = p.html;
+      $('bo-what').textContent = what;
+      $('bo-cnum').innerHTML = num;
+      $('bo-count').textContent = `${String(beat + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')}`;
+      broadcast();
+    }
+    function step(b, animate = true) {
+      if (!cur) return;
+      cur.beat = Math.max(0, Math.min(cur.spec.beats.length - 1, b));
+      renderBeat(animate);
+    }
+    const next = () => { if (cur) { if (cur.beat >= cur.spec.beats.length - 1) close(); else step(cur.beat + 1); } };
+    const prev = () => { if (cur) step(cur.beat - 1); };
+
+    function open(id, { returnFocus = null, beat = 0 } = {}) {
+      const spec = SPECS[id];
+      if (!spec) { console.error(`bo: no blowout "${id}"`); return false; }
+      if (cur) close();
+      const slide = returnFocus?.closest('.slide') || document.querySelector('.deck > .slide.active');
+      // Keyboard path: the launcher had focus when it fired (a mouse press never focuses deck buttons).
+      const keyboard = !!returnFocus && document.activeElement === returnFocus;
+      $('bo-title').textContent = spec.title;
+      $('bo-lead').textContent = spec.lead;
+      $('bo-crumb').textContent = spec.crumb;
+      $('bo-num').textContent = slide?.querySelector('.eyebrow .num')?.textContent || '';
+      const prov = $('bo-prov');
+      prov.className = `prov ${spec.prov}`;
+      prov.textContent = spec.prov[0].toUpperCase() + spec.prov.slice(1);
+      $('bo-beats').innerHTML = spec.beats.map((name, i) => `<button type="button" class="step" data-beat="${i}" aria-pressed="false"><i>${i + 1}</i><span>${name}</span></button>`).join('');
+      const svg = svgIn($('bo-stage'), spec.viewBox[0], spec.viewBox[1]);
+      const observer = new MutationObserver(() => { if (cur && !cur.slide.classList.contains('active')) close(); });
+      if (slide) observer.observe(slide, { attributes: true, attributeFilter: ['class'] });
+      cur = { id, spec, beat: 0, painter: spec.build(svg), slide, returnFocus, keyboard, observer };
+      deck.inert = true;
+      if (rail) rail.inert = true;
+      overlay.classList.add('is-open');
+      overlay.setAttribute('aria-hidden', 'false');
+      overlay.focus({ preventScroll: true });
+      step(beat, false);
+      return true;
+    }
+    function close() {
+      if (!cur) return;
+      const c = cur;
+      cur = null;
+      c.observer.disconnect();
+      $('bo-stage').querySelectorAll('svg *').forEach(el => d3.select(el).interrupt());
+      overlay.classList.remove('is-open');
+      overlay.setAttribute('aria-hidden', 'true');
+      if (overlay.contains(document.activeElement)) document.activeElement.blur();
+      deck.inert = false;
+      if (rail) rail.inert = false;
+      if (c.keyboard && c.returnFocus?.isConnected) c.returnFocus.focus({ preventScroll: true });
+      broadcast();
+    }
+
+    overlay.querySelector('.bo-close').addEventListener('click', () => close());
+    $('bo-beats').addEventListener('click', ev => { const b = ev.target.closest('[data-beat]'); if (b) step(Number(b.dataset.beat)); });
+    overlay.addEventListener('mousedown', ev => { if (ev.target.closest('button')) ev.preventDefault(); });
+
+    // Keys are captured on window, before the deck's document listeners, and never reach slide navigation while open.
+    const NEXT = ['ArrowRight', 'PageDown', ' ', 'ArrowDown'], PREV = ['ArrowLeft', 'PageUp', 'ArrowUp'], OWN = [...NEXT, ...PREV, 'Home', 'End', 'Escape', 'Tab'];
+    const nativeButtonKey = ev => (ev.key === ' ' || ev.key === 'Enter') && ev.target.closest?.('.bo-overlay button');
+    window.addEventListener('keydown', ev => {
+      if (!cur || !OWN.includes(ev.key)) return;
+      if (nativeButtonKey(ev)) { ev.stopPropagation(); return; }
+      ev.stopPropagation();
+      if (ev.key === 'Tab') {
+        const f = [...overlay.querySelectorAll('button')], i = f.indexOf(document.activeElement);
+        ev.preventDefault();
+        f[ev.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i < 0 || i === f.length - 1 ? 0 : i + 1)].focus();
+        return;
+      }
+      ev.preventDefault();
+      if (ev.key === 'Escape') close();
+    }, true);
+    let last = 0;
+    window.addEventListener('keyup', ev => {
+      if (!cur || !OWN.includes(ev.key) || ev.key === 'Escape' || ev.key === 'Tab') return;
+      ev.stopPropagation();
+      if (nativeButtonKey(ev)) return;
+      const now = Date.now();
+      if (ev.repeat || now - last < 180) return;
+      last = now;
+      if (NEXT.includes(ev.key)) next();
+      else if (PREV.includes(ev.key)) prev();
+      else if (ev.key === 'Home') step(0);
+      else if (ev.key === 'End') step(cur.spec.beats.length - 1);
+    }, true);
+
+    // Speaker-notes commands: { source: 'notes', bo: 'hello' | 'next' | 'prev' | 'close' | { beat }, id }.
+    // The same command arrives twice (BroadcastChannel and the storage fallback); the id makes it run once.
+    let lastCmd = null;
+    function command(cmd, id) {
+      if (id != null) { if (id === lastCmd) return; lastCmd = id; }
+      if (cmd === 'hello') broadcast();
+      else if (cmd === 'next') next();
+      else if (cmd === 'prev') prev();
+      else if (cmd === 'close') close();
+      else if (typeof cmd?.beat === 'number') step(cmd.beat);
+    }
+    bc?.addEventListener('message', ev => { if (ev.data?.source === 'notes' && ev.data.bo != null) command(ev.data.bo, ev.data.id); });
+    window.addEventListener('storage', ev => {
+      if (ev.key === `${CFG.storageKey}:bo-cmd` && ev.newValue) { try { const m = JSON.parse(ev.newValue); command(m.bo, m.id); } catch (_) {} }
+    });
+
+    function selfTest() {
+      const problems = [];
+      for (const [id, s] of Object.entries(SPECS)) {
+        ['name', 'title', 'lead', 'crumb', 'prov'].forEach(k => { if (!s[k]) problems.push(`${id}: missing ${k}`); });
+        if (!['stated', 'suggested', 'computed'].includes(s.prov)) problems.push(`${id}: prov must be stated, suggested or computed`);
+        if (!s.beats?.length) problems.push(`${id}: no beats`);
+        s.beats?.forEach((_, b) => {
+          const p = s.panel(b), c = s.caption(b);
+          if (!p?.title || !p?.html) problems.push(`${id} beat ${b}: empty panel`);
+          if (!Array.isArray(c) || c.length !== 2 || !c[0]) problems.push(`${id} beat ${b}: caption must be [what, num]`);
+        });
+        if (!document.querySelector(`[data-bo-launch="${id}"]`)) problems.push(`${id}: no launch point in the deck`);
+      }
+      return problems;
+    }
+
+    window.bo = {
+      define, has, open, close, next, prev, step, selfTest,
+      isOpen: () => !!cur,
+      ids: () => Object.keys(SPECS),
+      current: () => (cur ? { id: cur.id, beat: cur.beat } : null),
+      meta: id => (SPECS[id] ? { name: SPECS[id].name, title: SPECS[id].title, beats: [...SPECS[id].beats] } : null),
+      launchButton: id => document.querySelector(`[data-bo-launch="${id}"]`),
+    };
+    broadcast();   // clears any "open" state a previous session left in storage
+  })();
+
+  /* Blowout: asking by meaning, beat by beat, on the knowledge slide's own base layout. */
+  window.bo?.define('ask', (() => {
+    const d = NET.d, P = d.layout.base, A = d.ask, contract = A.contracts[0], product = A.products[0];
+    const via = A.via[contract], concepts = A.concepts;
+    const TRUST = { owner: 'Sales Analytics team', status: 'Active', cert: 'Silver', sla: 'refreshed hourly' };
+    const BEATS = ['Ask', 'Match concepts', 'Find the contract', 'Find the product', 'Check trust', 'Request access'];
+    const step = n => {
+      const lit = new Set();
+      if (n >= 1) concepts.forEach(k => lit.add(k));
+      if (n >= 2) { via.forEach(c => lit.add(c)); lit.add(contract); }
+      if (n >= 3) lit.add(product);
+      return lit;
+    };
+    const onPath = (e, lit) => lit.has(e[0]) && lit.has(e[1]);
+    const here = n => (n === 0 ? null : n === 1 ? concepts : n === 2 ? [contract] : [product]);
+    return {
+      name: 'Ask by meaning', prov: 'computed', viewBox: d.solver.viewBox, beats: BEATS,
+      crumb: 'Knowledge · ask by meaning',
+      title: `"${A.question}" ends at one product, found through concepts`,
+      lead: 'A consumer, or an AI assistant through MCP, asks in business terms. Ontos follows the semantic links from concepts to columns, contracts and products.',
+      build(svg) {
+        const fill = KIND_FILL();
+        const edges = svg.append('g').selectAll('line').data(d.edges, e => e.join('>')).join('line').attr('stroke-width', 1.6)
+          .attr('x1', e => P[e[0]][0]).attr('y1', e => P[e[0]][1]).attr('x2', e => P[e[1]][0]).attr('y2', e => P[e[1]][1]);
+        const rings = svg.append('g').selectAll('circle').data(d.nodes, n => n.id).join('circle').attr('cx', n => P[n.id][0]).attr('cy', n => P[n.id][1])
+          .attr('r', 24).attr('fill', 'none').attr('stroke', COL.hot).attr('stroke-width', 2);
+        const nodes = svg.append('g').selectAll('g').data(d.nodes, n => n.id).join('g').attr('transform', n => `translate(${P[n.id]})`);
+        const shapes = nodes.append('path').attr('d', n => netShape(n.kind)).attr('stroke', COL.stage).attr('stroke-width', 2);
+        nodes.append('text').attr('text-anchor', 'middle').attr('font-size', 12).attr('fill', COL.ink).attr('y', n => labelY(n))
+          .attr('class', n => (n.kind === 'column' ? 'mono' : null)).text(n => n.label).call(halo);
+        illusTag(svg, d.solver.viewBox[0] - 22, 30, 'Illustrative knowledge graph');
+        return {
+          paint(b, animate) {
+            const lit = step(b), h = new Set(here(b) || []);
+            T(edges, animate, DUR.fade).attr('stroke', e => (onPath(e, lit) ? COL.hot : COL.faint)).attr('opacity', e => (onPath(e, lit) ? 1 : 0.25));
+            T(nodes, animate, DUR.fade).attr('opacity', n => (b === 0 || lit.has(n.id) ? 1 : 0.25));
+            T(shapes, animate, DUR.fade).attr('fill', n => (lit.has(n.id) ? COL.hot : fill[n.kind]));
+            T(rings, animate, DUR.fade).attr('opacity', n => (h.has(n.id) ? 1 : 0));
+          },
+        };
+      },
+      panel(b) {
+        const rows = [
+          [['Question', A.question]],
+          concepts.map(k => ['Concept', NET.label(k)]),
+          [['Contract', NET.label(contract)], ...via.map(c => ['Column', c])],
+          [['Product', NET.label(product)], ['Packages', plural(d.edges.filter(e => e[0] === product).length, 'contract')]],
+          [['Owner', TRUST.owner], ['Status', TRUST.status], ['Certified', TRUST.cert], ['Freshness', TRUST.sla]],
+          [['Request', 'routed to the owner'], ['Approval', 'by workflow'], ['Delivery', 'Unity Catalog grant']],
+        ][b];
+        const title = [`The question, in business terms`, `${cap(list(concepts.map(NET.label)))} are concepts`, `${NET.label(contract)} carries both`,
+          `${NET.label(product)} packages it`, 'The listing answers the trust questions', 'One request, one approval'][b];
+        return { title, html: `<table class="kv">${rows.map(([k, v], i) => `<tr${i === 0 && b ? ' class="hot"' : ''}><td>${k}</td><td>${v}</td></tr>`).join('')}</table>` };
+      },
+      caption(b) {
+        return [
+          [`The question uses business words. No table name, no schema.`, `asked: <b>${A.question}</b>`],
+          [`Ontos matches the words to concepts in the ontology: ${list(concepts.map(NET.label))}.`, `concepts <b>${concepts.length}</b> · ${list(concepts.map(NET.label))}`],
+          [`Semantic links lead to the columns that carry those concepts, and to the one contract that has them all.`, `contract <b>${NET.label(contract)}</b> · via ${list(via)}`],
+          [`The contract is packaged in a product, which is what a consumer subscribes to.`, `product <b>${NET.label(product)}</b>`],
+          [`Before asking for access, the consumer sees owner, status, certification and freshness.`, `<b>${TRUST.status}</b> · certified ${TRUST.cert} · ${TRUST.sla}`],
+          [`One access request goes to the owner, runs the approval workflow, and lands as a Unity Catalog grant.`, `request → approval → <b>grant</b>`],
+        ][b];
+      },
+    };
+  })());
+  /* WF:BEGIN */
+  /* Blowouts: each persona's workflow as three swimlanes (the persona, Ontos, the platforms), lit beat by beat.
+     A token travels the connected path of the current beat; future steps stay as ghosts so the geometry never moves. */
+  (() => {
+    if (!window.bo || typeof PS === 'undefined') return;
+    const WF = {"consumer":{"title":"A consumer goes from a plain-language question to data in use, without a ticket","beats":[["Find","Ask in business words","The consumer searches the marketplace or simply asks Ontos. Ontos matches the words to concepts, domains and tags."],["Evaluate","The listing answers the trust questions","One page shows the owner, the contract and its service levels, the maturity level and what other consumers say."],["Request","One request, one agreement","A guided wizard walks through the owner's terms and checkboxes. Ontos routes the request through the approval workflow."],["Granted","Access lands where the data lives","Approved access is time-bound and delivered as a Unity Catalog grant, directly, through Git or by an admin."],["Use","Straight into the tools they know","The consumer works with the data in SQL, a dashboard or a Genie space. Nobody exported a copy."],["Give back","Feedback reaches the owner","Ratings, comments and suggested quality checks go to the product owner's review queue, not into a chat thread."]],"edges":[["p0","o0"],["o0","p1"],["p1","p2"],["p2","o2"],["o2","o3"],["o3","u3"],["u3","p4"],["p4","p5"],["p5","o5"]],"nodes":[["p0",0,0,0,"Searches or asks","Marketplace search, or Ask Ontos in plain words",false],["o0",1,0,0,"Matches by meaning","Concepts, domains and tags rank the products",false],["p1",0,1,1,"Opens the listing","Owner, contract, SLA, maturity and ratings",false],["p2",0,2,2,"Requests access","A guided usage agreement set by the owner",false],["o2",1,2,2,"Runs the approval","Routed to the owner, by workflow",false],["o3",1,3,3,"Grants access","Time-bound, for example 90 days, with a reminder",false],["u3",2,3,3,"Grant in Unity Catalog","Applied directly, through Git, or by an admin",false],["p4",0,4,4,"Uses the data","SQL, dashboards or a Genie space",false],["p5",0,5,5,"Gives feedback","Rates, comments, suggests quality checks",false],["o5",1,5,5,"Routes it to the owner","Suggestions land in the review queue",false]]},"producer":{"title":"A producer ships a product with its contract, and Ontos runs review and publication","beats":[["Start","A draft nobody else sees yet","The producer starts from a form, from imported assets, or by uploading standard ODPS files. The draft stays private to them or their team project."],["Contract","The contract states what consumers can rely on","The schema comes straight from Unity Catalog; the producer adds quality rules and service levels in the open ODCS format."],["Link","Meaning is linked, not typed in","Ontos suggests business concepts for the columns. The producer accepts them and joins each deliverable to its contract."],["Review","Review is a request, not a meeting","One click asks for review. Ontos opens tasks for the stewards, keeping reviewers and approvers apart."],["Publish","Approval publishes it, end to end","Once approved, Ontos activates the product, lists it in the marketplace, and can apply governed tags and grants in Unity Catalog."],["Operate","From project to product","The producer sees every subscriber, answers access requests and quality suggestions, and ships new versions through the same lifecycle."]],"edges":[["p0","o0"],["o0","p1"],["p1","u1"],["u1","o2"],["o2","p2"],["p2","p3"],["p3","o3"],["o3","o4"],["o4","u4"],["o4","p5"]],"nodes":[["p0",0,0,0,"Starts a draft","From a form, imported UC assets or ODPS files",false],["o0",1,0,0,"Keeps it private","A personal draft or a team project",false],["p1",0,1,1,"Writes the contract","Schema, quality rules and service levels",false],["u1",2,1,1,"Schema from the catalog","Tables and columns read from Unity Catalog",false],["o2",1,2,2,"Suggests concept links","From column names and the ontology",false],["p2",0,2,2,"Links ports and meaning","Deliverables joined to contracts, concepts accepted",false],["p3",0,3,3,"Requests review","One click from the product page",false],["o3",1,3,3,"Opens review tasks","Stewards notified; reviewers and approvers",false],["o4",1,4,4,"Activates and lists it","Published to the marketplace",false],["u4",2,4,4,"Applies tags and grants","Governed tags and owner grants in UC",false],["p5",0,5,5,"Runs it as a product","Sees subscribers, answers requests, ships versions",false]]},"steward":{"title":"A steward reviews through their own access, maps meaning, and approval stays separate","beats":[["Queue","Work arrives as a queue, not an inbox","Ontos assigns reviews of products, contracts, quality suggestions and master-data matches. The steward sees them all in one list."],["Inspect","They see only what they may see","The steward inspects schema, samples, quality and lineage, and the data is shown through their own Unity Catalog permissions."],["Meaning","Meaning gets curated where it is used","The steward maps columns to business concepts, accepting or rejecting suggestions. The knowledge graph updates at once."],["Review","Many can review","A reviewer checks the product, for example for personal data, and recommends approval or changes."],["Approve","Few can approve","An approving steward signs off. Ontos records both decisions, so review and approval stay separate and auditable."],["Activate","Approval has consequences","Ontos moves the product to active, notifies the producer and subscribers, and can apply domain and certification tags in Unity Catalog."]],"edges":[["o0","p0"],["p0","p1"],["p1","u1"],["p1","p2"],["p2","o2"],["p2","p3"],["p3","p4"],["p4","o4"],["o4","o5"],["o5","u5"]],"nodes":[["o0",1,0,0,"Assigns a review","A product, contract, suggestion or match",false],["p0",0,0,0,"Opens the review queue","Everything waiting on them, in one list",false],["p1",0,1,1,"Inspects the assets","Schema, sample, quality and lineage",false],["u1",2,1,1,"Their own permissions","Data shown only through the steward's UC access",false],["p2",0,2,2,"Maps columns to concepts","Accepts or rejects suggested links",false],["o2",1,2,2,"Updates the graph","New links are searchable at once",false],["p3",0,3,3,"Reviewer recommends","Many people can review",false],["p4",0,4,4,"Approver signs off","Few people can approve",false],["o4",1,4,4,"Records both decisions","Separation of duties, with an audit trail",false],["o5",1,5,5,"Activates the product","Producer and subscribers notified",false],["u5",2,5,5,"Tags applied in UC","Domain and certification tags",false]]},"dgo":{"title":"The governance officer sets the rules once, and Ontos checks and scores them everywhere","beats":[["Define","One vocabulary for everyone","The governance officer defines the domains, tags and certification levels. Ontos uses them in every form, filter and listing."],["Rules","Rules become checks","Compliance rules, such as \"every product needs an owner\", run on a schedule against Ontos and Unity Catalog metadata."],["Measure","Maturity is computed, not claimed","Ontos scores maturity and compliance per product and per domain, and failing products are flagged to their owners."],["Certify","Certification travels with the product","Concepts and products are certified at the levels the officer defined, and the level shows in listings, search and the graph."],["Next: policy","Next: one policy, every platform","Coming next: access policies written once in W3C ODRL, compiled per platform and enforced by Unity Catalog, Snowflake and others."]],"edges":[["p0","o0"],["o0","p1"],["p1","o1"],["o1","u1"],["u1","o2"],["o2","p2"],["p2","p3"],["p3","o3"],["o3","p4"],["p4","o4"],["o4","u4"]],"nodes":[["p0",0,0,0,"Defines the vocabulary","Domains, tags and certification levels",false],["o0",1,0,0,"Uses it everywhere","In every form, filter and listing",false],["p1",0,1,1,"Writes compliance rules","For example: every product needs an owner",false],["o1",1,1,1,"Runs checks on schedule","Across products, contracts and assets",false],["u1",2,1,1,"Reads platform metadata","Tags, grants and columns in UC",false],["o2",1,2,2,"Scores maturity","Per product and per domain",false],["p2",0,2,2,"Reviews the results","Failing products flagged to their owners",false],["p3",0,3,3,"Certifies","Concepts and products, at defined levels",false],["o3",1,3,3,"Shows it everywhere","Listings, search and the knowledge graph",false],["p4",0,4,4,"Writes one access policy","W3C ODRL, across systems",true],["o4",1,4,4,"Compiles it per platform","Grants, masks and roles",true],["u4",2,4,4,"Enforced where data lives","Unity Catalog, Snowflake",true]]},"security":{"title":"The security officer sees who can access sensitive data, why, and until when","beats":[["Look up","Every consumer, with a reason","For any sensitive product, Ontos lists every consumer, the agreement they signed and when their access ends."],["Check","Access rules run as checks","The officer writes checks such as \"no personal data without an agreement\". Ontos runs them against Unity Catalog grants and tags."],["Expire","Access ends on time","Ontos reminds consumers before access expires. Revoking the Unity Catalog grant at expiry is next on the roadmap."],["Audit","Every decision is on record","Each request, approval and change is in the audit trail, so the officer can answer who asked, who approved and what changed."],["Next: drift","Next: drift against the policy","Coming next: Ontos compares live grants in Unity Catalog and Snowflake with the policy and reports drift, without changing anything."]],"edges":[["p0","o0"],["o0","p1"],["p1","o1"],["o1","u1"],["u1","o2"],["o2","u2"],["o2","p3"],["p3","o3"],["o3","o4"],["o4","u4"],["o4","p4"]],"nodes":[["p0",0,0,0,"Picks a sensitive product","For example, tagged as personal data",false],["o0",1,0,0,"Lists every consumer","Who, by which agreement, until when",false],["p1",0,1,1,"Writes access checks","No personal data without an agreement",false],["o1",1,1,1,"Runs them on schedule","Findings go to the owners",false],["u1",2,1,1,"Reads grants and tags","From Unity Catalog",false],["o2",1,2,2,"Reminds before expiry","The consumer renews, or access ends",false],["u2",2,2,2,"Revoked on expiry","The UC grant is removed",true],["p3",0,3,3,"Audits a request","Who asked, who approved, what changed",false],["o3",1,3,3,"Keeps the audit trail","Every request, approval and change",false],["o4",1,4,4,"Reports drift","Policy against live grants, report-only",true],["u4",2,4,4,"Live grants compared","Unity Catalog and Snowflake",true],["p4",0,4,4,"Acts on findings","Fix the policy or the platform",true]]},"admin":{"title":"An admin shapes roles, workflows and delivery for everyone, without writing code","beats":[["Roles","Roles come from the groups you have","The admin maps workspace groups to Ontos roles, and each role opens Ontos to its own views and permissions."],["Teams","Roles can differ per project","Teams give a member a different role inside one project, for example a consumer who reviews metadata for their own domain."],["Workflows","Process without code","The workflow designer defines approvals and notifications. Ontos runs them on every request, review and publication."],["Delivery","The admin decides how changes ship","Each change is applied directly, committed to Git as YAML, or handed to an admin, and lands in Unity Catalog as tags, grants and domains."],["Connect","One catalog, many systems, and AI","Connectors read other platforms, domains sync with Unity Catalog, and the MCP server lets AI assistants search and ask Ontos."]],"edges":[["p0","o0"],["o0","p1"],["p1","p2"],["p2","o2"],["o2","o3"],["p2","p3"],["p3","o3"],["o3","u3"],["p3","p4"],["p4","o4"],["o4","u4"]],"nodes":[["p0",0,0,0,"Maps groups to roles","Workspace groups to Ontos roles",false],["o0",1,0,0,"Applies permissions","Each role gets its own views",false],["p1",0,1,1,"Creates teams","A different role inside one project",false],["p2",0,2,2,"Designs workflows","Approvals and notifications, no code",false],["o2",1,2,2,"Runs them on events","Requests, reviews and publications",false],["p3",0,3,3,"Chooses delivery","Direct, through Git, or manual",false],["o3",1,3,3,"Delivers each change","Applies it, commits YAML, or asks an admin",false],["u3",2,3,3,"Changes land in UC","Tags, grants and domains",false],["p4",0,4,4,"Connects systems and AI","Connectors, domain sync and MCP",false],["o4",1,4,4,"Serves MCP tools","AI assistants search and ask Ontos",false],["u4",2,4,4,"Reads other platforms","Snowflake, BigQuery, Kafka, Power BI",false]]}};
+    const VB = [1000, 500], LANE0 = 92, LY = i => 24 + i * 158, LH = 150, BH = 100, GAP = 28;
+    PS.forEach(p => {
+      const wf = WF[p.id];
+      if (!wf) { console.error(`wf: no workflow for persona ${p.id}`); return; }
+      const ncols = d3.max(wf.nodes, n => n[2]) + 1, cw = (VB[0] - LANE0 - 8) / ncols, bw = cw - GAP;
+      const N = wf.nodes.map(([id, lane, col, beat, label, sub, next]) => ({ id, lane, col, beat, label, sub, next,
+        x: LANE0 + cw * col + GAP / 2, y: LY(lane) + (LH - BH) / 2 }));
+      const byId = Object.fromEntries(N.map(n => [n.id, n]));
+      const LANES = [p.name, 'Ontos', 'UC and other platforms'];
+      const laneCol = () => [COL.cat[p.col], COL.accent, COL.cat[2]];
+      const ABBR = [p.av, 'ON', 'UC'];
+      // Orthogonal routes: straight within a lane or a column; otherwise an elbow through the gap after the source column.
+      const E = wf.edges.map(([a, b]) => {
+        const s = byId[a], t = byId[b], beat = Math.max(s.beat, t.beat);
+        const scy = s.y + BH / 2, tcy = t.y + BH / 2;
+        let pts;
+        if (s.col === t.col) pts = s.lane < t.lane ? [[s.x + bw / 2, s.y + BH], [t.x + bw / 2, t.y]] : [[s.x + bw / 2, s.y], [t.x + bw / 2, t.y + BH]];
+        else if (s.lane === t.lane) pts = [[s.x + bw, scy], [t.x, tcy]];
+        else { const gx = s.x + bw + GAP / 2; pts = [[s.x + bw, scy], [gx, scy], [gx, tcy], [t.x, tcy]]; }
+        return { id: `${a}>${b}`, a, b, beat, pts };
+      });
+      const segHitsBox = (p1, p2, n) => {
+        const x0 = Math.min(p1[0], p2[0]), x1 = Math.max(p1[0], p2[0]), y0 = Math.min(p1[1], p2[1]), y1 = Math.max(p1[1], p2[1]);
+        return x1 > n.x + 1 && x0 < n.x + bw - 1 && y1 > n.y + 1 && y0 < n.y + BH - 1;
+      };
+      claim(E.every(e => N.every(n => n.id === e.a || n.id === e.b || e.pts.slice(1).every((q, i) => !segHitsBox(e.pts[i], q, n)))),
+        `wf-${p.id}: no connector crosses a step box`);
+      claim(wf.beats.every((_, b) => N.some(n => n.beat === b)) && N.every(n => n.beat < wf.beats.length), `wf-${p.id}: every beat lights at least one step`);
+      claim(wf.beats.map(x => x[0]).join() === p.flow.join(), `wf-${p.id}: the persona card previews the same steps as the workflow`);
+      claim(E.every(e => byId[e.a].col <= byId[e.b].col && byId[e.b].col - byId[e.a].col <= 1), `wf-${p.id}: connectors only run forward to the next column`);
+      // The token's path in a beat: the first new connector, then each new connector that continues from where it ended.
+      const chain = b => {
+        const fresh = E.filter(e => e.beat === b), out = [];
+        for (const e of fresh) if (!out.length || out.at(-1).b === e.a) out.push(e);
+        return out;
+      };
+      const counts = b => {
+        const lit = N.filter(n => n.beat <= b);
+        return { k: [0, 1, 2].map(l => lit.filter(n => n.lane === l && !n.next).length), next: lit.filter(n => n.next).length };
+      };
+      window.bo.define(`wf-${p.id}`, {
+        name: `${p.name} workflow`, prov: 'stated', viewBox: VB, beats: wf.beats.map(x => x[0]),
+        crumb: `Personas · ${p.name} workflow`,
+        title: wf.title,
+        lead: `Three lanes: what the ${p.name.toLowerCase()} does, what Ontos does for them, and what lands in Unity Catalog and other platforms. Dashed steps are next on the roadmap.`,
+        build(svg) {
+          const LC = laneCol();
+          const lanes = svg.append('g');
+          LANES.forEach((name, i) => {
+            lanes.append('rect').attr('x', 0).attr('y', LY(i)).attr('width', VB[0]).attr('height', LH).attr('rx', 12).attr('fill', COL.grid).attr('opacity', 0.55);
+            lanes.append('rect').attr('x', 0).attr('y', LY(i)).attr('width', 5).attr('height', LH).attr('rx', 2).attr('fill', LC[i]);
+            const t = lanes.append('text').attr('x', 16).attr('y', LY(i) + LH / 2 - 8).attr('fill', COL.ink);
+            fillText(t, name, { size: 12.5, minSize: 10.5, maxW: LANE0 - 22, maxLines: 3, weight: 700 });
+          });
+          illusTag(svg, VB[0] - 6, 14, 'Illustrative workflow');
+          const ghosts = svg.append('g').selectAll('path').data(E, e => e.id).join('path').attr('fill', 'none')
+            .attr('d', e => d3.line()(e.pts)).attr('stroke', COL.faint).attr('stroke-width', 1.4).attr('stroke-dasharray', '2 4');
+          const ink = svg.append('g').selectAll('path').data(E, e => e.id).join('path').attr('fill', 'none').attr('d', e => d3.line()(e.pts)).attr('stroke-width', 2.2);
+          ink.each(function (e) { e.len = this.getTotalLength(); }).attr('stroke-dasharray', e => `${e.len} ${e.len}`).attr('stroke-dashoffset', e => e.len);
+          const heads = svg.append('g').selectAll('path').data(E, e => e.id).join('path').attr('d', 'M-9,-5 L0,0 L-9,5 z')
+            .attr('transform', e => { const [p1, p2] = e.pts.slice(-2); return `translate(${p2}) rotate(${Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI})`; });
+          const nodes = svg.append('g').selectAll('g').data(N, n => n.id).join('g').attr('transform', n => `translate(${n.x},${n.y})`);
+          nodes.append('rect').attr('width', bw).attr('height', BH).attr('rx', 10).attr('fill', n => d3.color(LC[n.lane]).copy({ opacity: 0.16 }))
+            .attr('stroke', n => LC[n.lane]).attr('stroke-width', 1.4).attr('stroke-dasharray', n => (n.next ? '5 4' : null));
+          const hl = nodes.append('rect').attr('x', -4).attr('y', -4).attr('width', bw + 8).attr('height', BH + 8).attr('rx', 13).attr('fill', 'none')
+            .attr('stroke', COL.hot).attr('stroke-width', 2.4);
+          nodes.each(function (n) {
+            const g = d3.select(this);
+            const lab = fillText(g.append('text').attr('x', 10).attr('y', 21).attr('fill', COL.ink), n.label, { size: 13, minSize: 11, lineH: 1.2, maxW: bw - 20, maxLines: 2, weight: 700 });
+            const ll = lab.selectAll('tspan').size(), ls = Number(lab.attr('font-size'));
+            fillText(g.append('text').attr('x', 10).attr('y', 21 + (ll - 1) * ls * 1.2 + 18).attr('fill', COL.muted), n.sub, { size: 11, minSize: 9.5, lineH: 1.25, maxW: bw - 20, maxLines: 3 });
+            if (n.next) g.append('text').attr('class', 'mono').attr('x', bw).attr('y', -7).attr('text-anchor', 'end').attr('font-size', 10).attr('font-weight', 700)
+              .attr('letter-spacing', '.08em').attr('fill', COL.muted).text('NEXT');
+          });
+          const token = svg.append('circle').attr('r', 6.5).attr('fill', COL.hot).attr('stroke', COL.stage).attr('stroke-width', 2.5);
+          const along = (e, t) => { const q = ink.filter(x => x === e).node().getPointAtLength(t * e.len); return `translate(${q.x},${q.y})`; };
+          return {
+            paint(b, animate) {
+              const ch = chain(b), order = new Map(ch.map((e, i) => [e, i]));
+              const delayOf = e => (animate && order.has(e) ? order.get(e) * DUR.move : 0);
+              T(nodes, animate, DUR.fade).attr('opacity', n => (n.beat <= b ? 1 : 0.16));
+              T(hl, animate, DUR.fade).attr('opacity', n => (n.beat === b ? 1 : 0));
+              ghosts.attr('opacity', e => (e.beat <= b ? 0 : 1));
+              ink.attr('stroke', e => (e.beat === b ? COL.hot : COL.muted));
+              heads.attr('fill', e => (e.beat === b ? COL.hot : COL.muted));
+              ink.each(function (e) { T(d3.select(this), animate, DUR.move, delayOf(e)).attr('stroke-dashoffset', e.beat <= b ? 0 : e.len); });
+              heads.each(function (e) { T(d3.select(this), animate, DUR.fade, delayOf(e) + (e.beat === b && animate ? DUR.move * 0.8 : 0)).attr('opacity', e.beat <= b ? 1 : 0); });
+              token.interrupt();
+              const last = ch.at(-1);
+              if (!last) { const n = N.find(x => x.beat === b); token.attr('transform', `translate(${n.x},${n.y + BH / 2})`); return; }
+              if (!animate || RM) { token.attr('transform', along(last, 1)); return; }
+              token.attr('transform', along(ch[0], 0));
+              let tr = token;
+              ch.forEach(e => { tr = tr.transition().duration(DUR.move).ease(EASE).attrTween('transform', () => t => along(e, t)); });
+            },
+          };
+        },
+        panel(b) {
+          const LC = laneCol(), here = N.filter(n => n.beat === b);
+          return { title: wf.beats[b][1], html: `<ul class="bo-list">${here.map(n => `<li><span class="bo-badge" style="background:${LC[n.lane]}">${ABBR[n.lane]}</span><span><b>${n.label}</b>${n.next ? ' · next' : ''}<br>${n.sub}</span></li>`).join('')}</ul>` };
+        },
+        caption(b) {
+          const c = counts(b), n = wf.beats.length;
+          return [wf.beats[b][2], `step <b>${b + 1}</b> of ${n} · ${plural(c.k[0], 'step')} by them · ${c.k[1]} by Ontos · ${c.k[2]} on the platforms${c.next ? ` · ${c.next} next` : ''}`];
+        },
+      });
+    });
+  })();
+  /* WF:END */
+  </script>
+  <!-- BO:JS END -->
+  <script>window.__deckBoot();</script>
+</body>
+</html>

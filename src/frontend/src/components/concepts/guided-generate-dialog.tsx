@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
   Select,
   SelectContent,
@@ -23,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useDomains } from '@/hooks/use-domains';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 
 // ---------------------------------------------------------------------------
 // Guided "Generate" dialog (Concept Builder v2, Define > Generate).
@@ -172,8 +172,8 @@ export function GuidedGenerateDialog({ open, onOpenChange }: GuidedGenerateDialo
                 <span className="sr-only">
                   {t('semantic-models:define.guided.domainsLoading')}
                 </span>
-                <Skeleton className="h-9 w-full rounded-md" />
-                <Skeleton className="h-3 w-2/3" />
+                <SkeletonLine height="h-9" width="w-full" className="rounded-md" />
+                <SkeletonLine height="h-3" width="w-2/3" />
               </div>
             ) : domains.length > 0 ? (
               <Select value={selectedDomainId} onValueChange={handleDomainSelect}>

@@ -8,7 +8,8 @@ export type OwnerObjectType =
   | 'access_policy'
   | 'access_audience'
   | 'access_asset_collection'
-  | 'access_target';
+  | 'access_target'
+  | 'authority_relation';
 
 export interface BusinessOwnerRead {
   id: string;

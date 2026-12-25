@@ -109,6 +109,7 @@ DEFAULT_ROLES = [
 # These should be validated against allowed_levels in ensure_default_roles_exist
 DEFAULT_ROLE_PERMISSIONS = {
     "Data Governance Officer": {
+        'authority-resolution': FeatureAccessLevel.ADMIN,
         'data-domains': FeatureAccessLevel.ADMIN,
         'data-products': FeatureAccessLevel.ADMIN,
         'data-contracts': FeatureAccessLevel.ADMIN,
@@ -132,6 +133,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Data Steward": {
+        'authority-resolution': FeatureAccessLevel.READ_WRITE,
         'data-domains': FeatureAccessLevel.READ_WRITE,
         'data-products': FeatureAccessLevel.READ_WRITE,
         'data-contracts': FeatureAccessLevel.READ_WRITE,
@@ -155,6 +157,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Data Consumer": {
+        'authority-resolution': FeatureAccessLevel.READ_ONLY,
         'data-domains': FeatureAccessLevel.READ_ONLY,
         'data-products': FeatureAccessLevel.READ_ONLY,
         'data-contracts': FeatureAccessLevel.READ_ONLY,
@@ -171,6 +174,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_ONLY,  # View product compliance (read-only)
     },
     "Data Producer": {
+        'authority-resolution': FeatureAccessLevel.READ_ONLY,
         'data-domains': FeatureAccessLevel.READ_ONLY,
         'data-products': FeatureAccessLevel.READ_WRITE,
         'data-contracts': FeatureAccessLevel.READ_WRITE,
@@ -186,6 +190,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         'compliance-template-values': FeatureAccessLevel.READ_WRITE,  # Fill product compliance fields
     },
     "Security Officer": {
+        'authority-resolution': FeatureAccessLevel.READ_ONLY,
         'security-features': FeatureAccessLevel.ADMIN,
         'compliance': FeatureAccessLevel.READ_WRITE,
         'access-policies': FeatureAccessLevel.ADMIN,
@@ -421,6 +426,17 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 self._settings.DELIVERY_MODE_MANUAL = all_settings['DELIVERY_MODE_MANUAL'].lower() == 'true'
                 logger.debug(f"Loaded DELIVERY_MODE_MANUAL from database: {self._settings.DELIVERY_MODE_MANUAL}")
             
+            if all_settings.get('GIT_AUTO_COMMIT') is not None:
+                self._settings.GIT_AUTO_COMMIT = all_settings['GIT_AUTO_COMMIT'].lower() == 'true'
+            if all_settings.get('GIT_AUTO_COMMIT_INTERVAL') is not None:
+                try:
+                    from src.controller.git_auto_commit import MAX_INTERVAL, MIN_INTERVAL
+                    self._settings.GIT_AUTO_COMMIT_INTERVAL = min(
+                        max(int(all_settings['GIT_AUTO_COMMIT_INTERVAL']), MIN_INTERVAL), MAX_INTERVAL)
+                except (ValueError, TypeError):
+                    logger.warning("Invalid GIT_AUTO_COMMIT_INTERVAL in database: %s",
+                                   all_settings['GIT_AUTO_COMMIT_INTERVAL'])
+
             if 'DELIVERY_DIRECT_DRY_RUN' in all_settings and all_settings['DELIVERY_DIRECT_DRY_RUN'] is not None:
                 self._settings.DELIVERY_DIRECT_DRY_RUN = all_settings['DELIVERY_DIRECT_DRY_RUN'].lower() == 'true'
                 logger.debug(f"Loaded DELIVERY_DIRECT_DRY_RUN from database: {self._settings.DELIVERY_DIRECT_DRY_RUN}")
@@ -1476,6 +1492,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             'delivery_mode_indirect': self._settings.DELIVERY_MODE_INDIRECT,
             'delivery_mode_manual': self._settings.DELIVERY_MODE_MANUAL,
             'delivery_direct_dry_run': self._settings.DELIVERY_DIRECT_DRY_RUN,
+            'git_auto_commit': self._settings.GIT_AUTO_COMMIT,
+            'git_auto_commit_interval': self._settings.GIT_AUTO_COMMIT_INTERVAL,
             # Git settings for indirect mode
             'git_repo_url': self._settings.GIT_REPO_URL,
             'git_branch': self._settings.GIT_BRANCH,
@@ -1862,10 +1880,36 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         with self._save_lock, thread_session(get_session_factory()):
             return self.update_settings_with_warnings(settings)
 
+    @staticmethod
+    def _validate_auto_commit_settings(settings: dict) -> Tuple[Optional[int], Optional[bool]]:
+        """The auto-commit interval and switch of a save, checked (#259): an interval
+        must be a whole number of seconds in range, the switch a boolean (or
+        ``"true"``/``"false"``). ``None`` for what the save doesn't set."""
+        from src.controller.git_auto_commit import MAX_INTERVAL, MIN_INTERVAL
+
+        interval = settings.get('git_auto_commit_interval')
+        if interval is not None:
+            if isinstance(interval, bool) or not (
+                isinstance(interval, int) or (isinstance(interval, str) and interval.strip().isascii() and interval.strip().isdigit())
+            ) or not (MIN_INTERVAL <= int(interval) <= MAX_INTERVAL):
+                raise ValueError(
+                    f"git_auto_commit_interval must be a whole number of seconds from "
+                    f"{MIN_INTERVAL} to {MAX_INTERVAL}")
+            interval = int(interval)
+        value = settings.get('git_auto_commit')
+        if isinstance(value, str):
+            if value.strip().lower() not in ('true', 'false'):
+                raise ValueError("git_auto_commit must be true or false")
+            value = value.strip().lower() == 'true'
+        elif value is not None and not isinstance(value, bool):
+            raise ValueError("git_auto_commit must be true or false")
+        return interval, value
+
     def _update_settings(self, settings: dict, warnings: List[Dict[str, Any]]) -> Settings:
         # Validate every UI customization value first, so a 400 leaves nothing changed.
         ui = self._validate_ui_settings(settings)
         self._validate_volume_settings(settings)
+        auto_commit = self._validate_auto_commit_settings(settings)
         git_values_before = self._git_setting_values()
         # Persist configured cluster ID string; do not scan clusters
         cluster_in_payload = 'job_cluster_id' in settings
@@ -2063,6 +2107,22 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._settings.DELIVERY_DIRECT_DRY_RUN = bool(value) if value is not None else self._settings.DELIVERY_DIRECT_DRY_RUN
             logger.info(f"Updated DELIVERY_DIRECT_DRY_RUN to: {value}")
         
+        # Auto-commit of the Git working copy (#259), validated before anything changed
+        auto_commit_changed = False
+        interval, value = auto_commit
+        if interval is not None:
+            app_settings_repo.set(self._db, 'GIT_AUTO_COMMIT_INTERVAL', str(interval))
+            auto_commit_changed |= interval != self._settings.GIT_AUTO_COMMIT_INTERVAL
+            self._settings.GIT_AUTO_COMMIT_INTERVAL = interval
+        if value is not None:
+            app_settings_repo.set(self._db, 'GIT_AUTO_COMMIT', str(value).lower())
+            auto_commit_changed |= value != self._settings.GIT_AUTO_COMMIT
+            self._settings.GIT_AUTO_COMMIT = value
+            logger.info("Updated GIT_AUTO_COMMIT to: %s", value)
+        if auto_commit_changed:
+            from src.controller.git_auto_commit import get_auto_commit_worker
+            get_auto_commit_worker().apply_settings()
+
         # Handle Git settings for indirect mode
         if 'git_repo_url' in settings:
             value = settings.get('git_repo_url') or None
@@ -2705,6 +2765,12 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
             # Its Git file name, read while the role is there
             delivery_snapshot = self._delivery_snapshot(role_db)
+            # Remove request/approval rules involving this role first. Rows where the
+            # role is the requester have no FK, and SQLite does not enforce the
+            # CASCADE; expire so the role's rule collections reload empty (#1787).
+            role_hierarchy_repo.delete_role_hierarchy_for_role(self._db, role_id)
+            self._db.expire(role_db)
+
             self.app_role_repo.remove(db=self._db, id=role_id)
             # The file goes once the delete is committed
             from src.controller.delivery_service import DeliveryChangeType

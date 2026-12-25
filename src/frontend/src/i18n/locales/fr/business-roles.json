@@ -4,6 +4,12 @@
   "addNew": "Ajouter un rôle",
   "editRole": "Modifier le rôle",
   "deleteRole": "Supprimer le rôle",
+  "deleteInUse": "Ce rôle est encore utilisé par {{usage}} et ne peut donc pas être supprimé. Passez-le plutôt à {{status}} : les rôles dépréciés ne sont plus proposés pour les nouvelles attributions ni pour les approbateurs, et l'historique est conservé.",
+  "deleteInUseOwners_one": "{{count}} attribution de propriétaire",
+  "deleteInUseOwners_other": "{{count}} attributions de propriétaire",
+  "deleteInUseWorkflows_one": "{{count}} workflow",
+  "deleteInUseWorkflows_other": "{{count}} workflows",
+  "deleteInUseAnd": " et ",
   "systemBadge": "Système",
   "openMenu": "Ouvrir le menu",
   "table": {
@@ -42,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "Supprimer le rôle métier ?",
-    "description": "Cette action ne peut pas être annulée. Les attributions de propriétaire existantes utilisant ce rôle peuvent devenir orphelines.",
+    "description": "Cette action est irréversible. Un rôle encore utilisé par des attributions de propriétaire ou des workflows ne peut pas être supprimé ; passez-le plutôt à {{status}}.",
     "cancel": "Annuler",
     "delete": "Supprimer"
   },

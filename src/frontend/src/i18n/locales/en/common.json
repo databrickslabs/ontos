@@ -779,6 +779,7 @@
       "admin": "Admin Access",
       "readWrite": "Read/Write Access",
       "readOnly": "Read-Only Access",
+      "use": "Use Access",
       "none": "No Access",
       "unknown": "Unknown Access"
     }
@@ -802,7 +803,25 @@
     "tabInfo": "Info",
     "tabMemberships": "Memberships",
     "detailsFailed": "Failed to fetch user details",
-    "loadFailed": "Failed to load profile data"
+    "loadFailed": "Failed to load profile data",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Workspace groups unavailable",
+        "description": "Databricks returned no groups for you, so your email is used as your only group. Only roles assigned to your email apply."
+      },
+      "scope_missing": {
+        "title": "Ontos can't read your workspace groups",
+        "description": "Your Databricks sign-in for this app doesn't include the permissions Ontos requests, which usually means the app's permission prompt wasn't accepted. You're signed in by email only, so only roles assigned to your email apply. Ask your Ontos administrator to help you grant the app's permissions."
+      },
+      "user_token_missing": {
+        "title": "Ontos can't read your workspace groups",
+        "description": "Databricks didn't pass your user sign-in to Ontos, and the app couldn't look you up itself. You're signed in by email only, so only roles assigned to your email apply. Ask your Ontos administrator to check the app's user authorization."
+      },
+      "lookup_failed": {
+        "title": "Ontos can't read your workspace groups",
+        "description": "Reading your account from Databricks failed. You're signed in by email only, so only roles assigned to your email apply. Reload the page, and if this persists, contact your Ontos administrator."
+      }
+    }
   },
   "importSummary": {
     "created": "Created: {{created}}.",
@@ -883,6 +902,15 @@
     "file_unparseable": "Could not parse the file. The server logs have the details.",
     "file_not_utf8": "The file is not valid UTF-8 text (expected an ODCS .yaml, .yml or .json file).",
     "odcs_fields_not_exported": "Imported. Ontos keeps its {{fields}}, but they aren't part of ODCS {{apiVersion}}, so its export leaves them out. Upgrade the contract to {{latestVersion}} to export them.",
+    "compliance_values_unmatched_one": "Imported, but {{count}} compliance value was not written ({{referenceIds}}): no field of the active template takes it. It's kept with the product.",
+    "compliance_values_unmatched_other": "Imported, but {{count}} compliance values were not written ({{referenceIds}}): no field of the active template takes them. They're kept with the product.",
+    "compliance_values_not_owner_one": "Imported, but its compliance value was not written: only the product's owners or an admin can fill it. It's kept with the product.",
+    "compliance_values_not_owner_other": "Imported, but its {{count}} compliance values were not written: only the product's owners or an admin can fill them. They're kept with the product.",
+    "compliance_values_no_permission_one": "Imported without its compliance value: you can't edit compliance values.",
+    "compliance_values_no_permission_other": "Imported without its {{count}} compliance values: you can't edit compliance values.",
+    "compliance_values_too_large": "Imported without its compliance values: the entry is over the limit of {{maxKeys}} fields or {{maxKb}} KB.",
+    "compliance_values_not_stored_one": "Imported, but its compliance value could not be stored. The server logs have the details.",
+    "compliance_values_not_stored_other": "Imported, but its {{count}} compliance values could not be stored. The server logs have the details.",
     "status": {
       "created": "Created",
       "skipped": "Skipped",

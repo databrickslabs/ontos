@@ -48,6 +48,7 @@ from src.controller.authority_resolution_manager import (
     AuthorityPermissionError,
     DECISION_SOURCE_REST,
     AuthorityResolutionManager,
+    CORRELATION_REQUESTER,
     canonical_identity_fields,
     may_see_fact_gaps,
     resolve_actor,
@@ -55,6 +56,8 @@ from src.controller.authority_resolution_manager import (
 )
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.authority_resolution import (
+    CORRELATION_FIELDS,
+    CORRELATION_ID_MAX_LENGTH,
     AuthorityRelationCreate,
     AuthorityRelationUpdate,
     NewVersionRequest,
@@ -63,6 +66,7 @@ from src.models.authority_resolution import (
     ResolveRequest,
     FindAuthorityForConceptRequest,
     AdmSchemaUpdate,
+    check_correlation_id,
 )
 from src.models.users import UserInfo
 
@@ -121,10 +125,12 @@ def _resolve_req_dict(req: ResolveRequest) -> dict:
         "cosign_present": req.cosign_present,
         "escalated": req.escalated,
     }
-    base.update(req.params or {})
+    # The correlation ids are not decision inputs: they are read from the top level only and never reach
+    # the rule's request (or the stored request_params), so a rule can't see or set them through params.
+    base.update({k: v for k, v in (req.params or {}).items() if k not in CORRELATION_FIELDS})
     # Context adds keys; it never overrides a typed field the caller set.
     for k, v in (req.context or {}).items():
-        if base.get(k) is None:
+        if k not in CORRELATION_FIELDS and base.get(k) is None:
             base[k] = v
     return base
 
@@ -518,12 +524,17 @@ def resolve(
     except AuthorityPermissionError as e:
         raise _failure("resolve", e)
     obo, app_sp = _ws_factories(request)
-    return manager.resolve(
-        db, relation_id, req, record=record, source=DECISION_SOURCE_REST,
-        semantic_models_manager=_semantic_models_manager(request),
-        obo_ws_factory=obo, app_ws_factory=app_sp,
-        disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),
-    )
+    try:
+        return manager.resolve(
+            db, relation_id, req, record=record, source=DECISION_SOURCE_REST,
+            semantic_models_manager=_semantic_models_manager(request),
+            obo_ws_factory=obo, app_ws_factory=app_sp,
+            disclose_fact_gaps=may_see_fact_gaps(req.get("actor_identity"), user, can_use),
+            # The requester is the caller who authenticated, never a field of the request.
+            correlation={**payload.correlation(), CORRELATION_REQUESTER: user.email}, may_record=can_use,
+        )
+    except CodedValueError as e:
+        raise _failure("resolve", e)
 
 
 @router.post("/authority/relations/{relation_id}/test")
@@ -546,6 +557,7 @@ def test_resolve(
     obo, app_sp = _ws_factories(request)
     req = canonical_identity_fields(_resolve_req_dict(payload), user)
     can_write = _may(request, user, auth_manager, FEATURE_ID, READ_WRITE)
+    can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
     caller_identity = user.email
     if not can_write:
         # Without Read-write a dry run is the caller as the signer (#1780). The signer is the caller's
@@ -569,9 +581,33 @@ def test_resolve(
             caller_identity=caller_identity,
             semantic_models_manager=_semantic_models_manager(request),
             obo_ws_factory=obo, app_ws_factory=app_sp,
+            # The ids are checked as a resolve checks them; a dry run writes nothing, so they only
+            # look up the parent for a caller who may record.
+            correlation=payload.correlation(), may_record=can_use,
         )
-    except AuthorityPermissionError as e:
+    except CodedValueError as e:
         raise _failure("test_relation", e)
+
+
+def _decision_read(d, user, can_use: bool) -> dict:
+    """A decision as the read routes show it: fact details only for a caller with Use or that person."""
+    # What a fact read found about a person: only for a caller with Use or that person (#1659 review).
+    record = {"reason": d.reason, "provenance": d.provenance}
+    if not may_see_fact_gaps(d.actor_identity, user, can_use):
+        record = withhold_fact_gaps(record)
+    return {
+        "id": d.id, "source": d.source, "verdict": d.verdict, "reason": record["reason"],
+        "actor_identity": d.actor_identity, "action": d.action, "object_id": d.object_id,
+        "relation_version": d.relation_version, "divergence_magnitude": d.divergence_magnitude,
+        # The prerequisite chain, resolved refs, scope check and cited policy the verdict rested on.
+        "provenance": record["provenance"],
+        # The decision correlation: the case, the decision this one follows, and the trace and span.
+        "case_id": d.case_id, "parent_decision_id": d.parent_decision_id,
+        "trace_id": d.trace_id, "span_id": d.span_id,
+        # Who linked the row into its case or under its parent (None on a row with neither).
+        "requested_by": d.requested_by,
+        "created_at": d.created_at,
+    }
 
 
 @router.get("/authority/relations/{relation_id}/decisions")
@@ -587,24 +623,47 @@ async def list_decisions(
     from src.repositories.authority_resolution_repository import authority_decision_repo
     rows = authority_decision_repo.list_for_relation(db, relation_id=relation_id, source=source)
     can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
+    return [_decision_read(d, user, can_use) for d in rows]
 
-    def shown(d):
-        # What a fact read found about a person: only for a caller with Use or that person (#1659 review).
-        record = {"reason": d.reason, "provenance": d.provenance}
-        return record if may_see_fact_gaps(d.actor_identity, user, can_use) else withhold_fact_gaps(record)
 
-    out = []
-    for d in rows:
-        record = shown(d)
-        out.append({
-            "id": d.id, "source": d.source, "verdict": d.verdict, "reason": record["reason"],
-            "actor_identity": d.actor_identity, "action": d.action, "object_id": d.object_id,
-            "relation_version": d.relation_version, "divergence_magnitude": d.divergence_magnitude,
-            # The prerequisite chain, resolved refs, scope check and cited policy the verdict rested on.
-            "provenance": record["provenance"],
-            "created_at": d.created_at,
+@router.get("/authority/decisions")
+async def list_case_decisions(
+    db: DBSessionDep,
+    request: Request,
+    case_id: str = Query(..., max_length=CORRELATION_ID_MAX_LENGTH),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+    _: bool = Depends(PermissionChecker(FEATURE_ID, READ_ONLY)),
+):
+    """The decisions of one case across Authority Relations, as a chain: each parent before its
+    children, roots and siblings oldest first.
+
+    Read-only, as the per-relation decision list is: any caller who can read decisions can read
+    the chain. The parent of each row (``parent_decision_id``) gives the tree. ``total`` counts
+    the whole case; ``has_more`` is true while ``offset + limit`` is short of it, so page on.
+    """
+    from src.repositories.authority_resolution_repository import authority_decision_repo
+    try:
+        case = check_correlation_id("case_id", case_id)
+    except CodedValueError as e:
+        raise _failure("list_case_decisions", e)
+    if case is None:
+        raise HTTPException(status_code=400, detail={
+            "code": "authority_invalid", "message": "case_id is required", "params": {"field": "case_id"},
         })
-    return out
+    # The chain's order needs every row's parent, so the case's ids are read first (two columns each);
+    # only the rows of this page are loaded in full.
+    ids = authority_decision_repo.case_chain_ids(db, case_id=case)
+    page_ids = ids[offset:offset + limit]
+    page = authority_decision_repo.list_by_ids(db, ids=page_ids)
+    can_use = _may(request, user, auth_manager, FEATURE_ID, USE)
+    return {
+        "decisions": [_decision_read(d, user, can_use) for d in page],
+        "total": len(ids),
+        "has_more": offset + len(page_ids) < len(ids),
+    }
 
 
 @router.get("/authority/relations/{relation_id}/dna-runs")

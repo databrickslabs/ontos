@@ -21,6 +21,11 @@ export interface GraphOptions {
   graphShowDomainBoxes: boolean;
   graphShowNodeLabels: boolean;
   graphShowEdgeLabels: boolean;
+  // Draw object properties as arrows between classes in the Graph view
+  graphShowRelationships: boolean;
+  // Most arrows one relationship may be drawn as before it is collapsed into
+  // a single node linked to its classes
+  graphMaxRelationshipArrows: number;
   graphNodeSize: number;
   graphSpacing: number;
 }
@@ -30,9 +35,28 @@ export const DEFAULT_GRAPH_OPTIONS: GraphOptions = {
   graphShowDomainBoxes: true,
   graphShowNodeLabels: false,
   graphShowEdgeLabels: false,
+  graphShowRelationships: true,
+  graphMaxRelationshipArrows: 12,
   graphNodeSize: 24,
   graphSpacing: 80,
 };
+
+// Bounds of the relationship arrow limit (the toolbar slider uses the same).
+export const MIN_RELATIONSHIP_ARROWS = 1;
+export const MAX_RELATIONSHIP_ARROWS = 50;
+
+/**
+ * A usable arrow limit from any stored value: a whole number from
+ * MIN_RELATIONSHIP_ARROWS to MAX_RELATIONSHIP_ARROWS. A saved 0 would collapse
+ * every relationship and null or a huge value would turn the cap off, so
+ * anything that is not a finite number falls back to the default.
+ */
+export function clampRelationshipArrows(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_GRAPH_OPTIONS.graphMaxRelationshipArrows;
+  }
+  return Math.min(MAX_RELATIONSHIP_ARROWS, Math.max(MIN_RELATIONSHIP_ARROWS, Math.round(value)));
+}
 
 interface GlossaryPreferencesState extends GraphOptions {
   // Source filtering - stores hidden sources
@@ -288,6 +312,13 @@ export const useGlossaryPreferencesStore = create<GlossaryPreferencesState>()(
         }
         return persisted;
       },
+      // Runs on every load, not only when the version changes: a stored arrow
+      // limit out of range (edited, or saved by a buggy build) is clamped.
+      merge: (persisted, current) => {
+        const state = { ...current, ...(persisted as Partial<GlossaryPreferencesState>) };
+        state.graphMaxRelationshipArrows = clampRelationshipArrows(state.graphMaxRelationshipArrows);
+        return state;
+      },
       partialize: (state) => ({
         hiddenSources: state.hiddenSources,
         groupByDimension: state.groupByDimension,
@@ -302,6 +333,8 @@ export const useGlossaryPreferencesStore = create<GlossaryPreferencesState>()(
         graphShowDomainBoxes: state.graphShowDomainBoxes,
         graphShowNodeLabels: state.graphShowNodeLabels,
         graphShowEdgeLabels: state.graphShowEdgeLabels,
+        graphShowRelationships: state.graphShowRelationships,
+        graphMaxRelationshipArrows: state.graphMaxRelationshipArrows,
         graphNodeSize: state.graphNodeSize,
         graphSpacing: state.graphSpacing,
         // Scroll position and the Explore search text (`conceptListSearch`)

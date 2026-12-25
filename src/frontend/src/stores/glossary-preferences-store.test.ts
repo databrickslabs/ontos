@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useGlossaryPreferencesStore, DEFAULT_GRAPH_OPTIONS } from './glossary-preferences-store';
+import {
+  useGlossaryPreferencesStore,
+  DEFAULT_GRAPH_OPTIONS,
+  clampRelationshipArrows,
+} from './glossary-preferences-store';
 
 // Reset to the store's documented initial state before each test so cases do
 // not leak grouping/filter state into one another.
@@ -66,8 +70,8 @@ describe('glossary preferences store', () => {
           exactlyOne(
             result.current.groupBySource,
             result.current.groupByFile,
-            result.current.groupByDomain,
-          ),
+            result.current.groupByDomain
+          )
         ).toBe(true);
       });
     });
@@ -104,7 +108,7 @@ describe('glossary preferences store', () => {
       act(() => result.current.selectNoneSources(ALL_SOURCES));
       act(() => {
         result.current.toggleSource('Finance'); // un-hide
-        result.current.toggleSource('FIBO');    // un-hide
+        result.current.toggleSource('FIBO'); // un-hide
       });
 
       const hidden = result.current.hiddenSources;
@@ -123,9 +127,7 @@ describe('glossary preferences store', () => {
       act(() => result.current.selectAllSources());
 
       expect(result.current.hiddenSources).toEqual([]);
-      ALL_SOURCES.forEach((s) =>
-        expect(result.current.isSourceVisible(s)).toBe(true),
-      );
+      ALL_SOURCES.forEach((s) => expect(result.current.isSourceVisible(s)).toBe(true));
     });
   });
 
@@ -149,9 +151,15 @@ describe('glossary preferences store', () => {
         return persisted;
       };
 
-      expect(migrate({ groupBySource: true, groupByDomain: false }, 0).groupByDimension).toBe('scheme');
-      expect(migrate({ groupBySource: false, groupByDomain: true }, 0).groupByDimension).toBe('domain');
-      expect(migrate({ groupBySource: false, groupByDomain: false }, 0).groupByDimension).toBe('none');
+      expect(migrate({ groupBySource: true, groupByDomain: false }, 0).groupByDimension).toBe(
+        'scheme'
+      );
+      expect(migrate({ groupBySource: false, groupByDomain: true }, 0).groupByDimension).toBe(
+        'domain'
+      );
+      expect(migrate({ groupBySource: false, groupByDomain: false }, 0).groupByDimension).toBe(
+        'none'
+      );
       // 'source' dimension back-fills groupByFile.
       expect(migrate({ groupByDimension: 'source' }, 1).groupByFile).toBe(true);
       expect(migrate({ groupByDimension: 'scheme' }, 1).groupByFile).toBe(false);
@@ -166,7 +174,10 @@ describe('glossary preferences store', () => {
 
     it('is not included in the persisted slice', () => {
       act(() => useGlossaryPreferencesStore.getState().setConceptListSearch('Assetype'));
-      const persisted = options.partialize!(useGlossaryPreferencesStore.getState()) as Record<string, unknown>;
+      const persisted = options.partialize!(useGlossaryPreferencesStore.getState()) as Record<
+        string,
+        unknown
+      >;
       expect(persisted).not.toHaveProperty('conceptListSearch');
       // Still kept in memory for in-app navigation.
       expect(useGlossaryPreferencesStore.getState().conceptListSearch).toBe('Assetype');
@@ -176,7 +187,7 @@ describe('glossary preferences store', () => {
       expect(options.version).toBe(3);
       const migrated = options.migrate!(
         { groupByDimension: 'scheme', groupByFile: false, conceptListSearch: 'Assetype' },
-        1,
+        1
       ) as Record<string, unknown>;
       expect(migrated).not.toHaveProperty('conceptListSearch');
       expect(migrated.groupByDimension).toBe('scheme');
@@ -193,6 +204,8 @@ describe('glossary preferences store', () => {
       expect(s.graphShowDomainBoxes).toBe(true);
       expect(s.graphShowNodeLabels).toBe(false);
       expect(s.graphShowEdgeLabels).toBe(false);
+      expect(s.graphShowRelationships).toBe(true);
+      expect(s.graphMaxRelationshipArrows).toBe(12);
       expect(s.graphNodeSize).toBe(24);
       expect(s.graphSpacing).toBe(80);
     });
@@ -206,8 +219,13 @@ describe('glossary preferences store', () => {
         s.setGraphOption('graphShowDomainBoxes', false);
         s.setGraphOption('graphNodeSize', 40);
         s.setGraphOption('graphSpacing', 120);
+        s.setGraphOption('graphShowRelationships', false);
+        s.setGraphOption('graphMaxRelationshipArrows', 30);
       });
-      const persisted = options.partialize!(useGlossaryPreferencesStore.getState()) as Record<string, unknown>;
+      const persisted = options.partialize!(useGlossaryPreferencesStore.getState()) as Record<
+        string,
+        unknown
+      >;
       expect(persisted).toMatchObject({
         sourceSortMode: 'size',
         graphLayout: 'grid',
@@ -216,6 +234,8 @@ describe('glossary preferences store', () => {
         graphShowDomainBoxes: false,
         graphNodeSize: 40,
         graphSpacing: 120,
+        graphShowRelationships: false,
+        graphMaxRelationshipArrows: 30,
       });
       // Session-only fields remain excluded.
       expect(persisted).not.toHaveProperty('conceptListSearch');
@@ -224,8 +244,13 @@ describe('glossary preferences store', () => {
 
     it('back-fills defaults when migrating a v2 state and keeps existing fields', () => {
       const migrated = options.migrate!(
-        { groupByDimension: 'domain', groupByFile: false, sourceSortMode: 'bogus', graphNodeSize: 'x' },
-        2,
+        {
+          groupByDimension: 'domain',
+          groupByFile: false,
+          sourceSortMode: 'bogus',
+          graphNodeSize: 'x',
+        },
+        2
       ) as Record<string, unknown>;
       expect(migrated.groupByDimension).toBe('domain');
       expect(migrated.sourceSortMode).toBe('name');
@@ -234,13 +259,51 @@ describe('glossary preferences store', () => {
       expect(migrated.graphShowDomainBoxes).toBe(true);
     });
 
+    it('back-fills the relationship arrow limit when migrating a v2 state', () => {
+      const migrated = options.migrate!({ groupByDimension: 'none' }, 2) as Record<string, unknown>;
+      expect(migrated.graphMaxRelationshipArrows).toBe(12);
+    });
+
     it('preserves valid v2-era values on migrate', () => {
       const migrated = options.migrate!(
         { groupByDimension: 'none', sourceSortMode: 'size', graphSpacing: 150 },
-        2,
+        2
       ) as Record<string, unknown>;
       expect(migrated.sourceSortMode).toBe('size');
       expect(migrated.graphSpacing).toBe(150);
+    });
+  });
+
+  describe('relationship arrow limit is range-checked on load', () => {
+    const options = useGlossaryPreferencesStore.persist.getOptions();
+    const load = (graphMaxRelationshipArrows: unknown) =>
+      options.merge!({ graphMaxRelationshipArrows }, useGlossaryPreferencesStore.getState())
+        .graphMaxRelationshipArrows;
+
+    it('keeps a stored value inside 1-50', () => {
+      expect(load(1)).toBe(1);
+      expect(load(30)).toBe(30);
+      expect(load(50)).toBe(50);
+    });
+
+    it('clamps a stored value outside 1-50', () => {
+      expect(load(0)).toBe(1);
+      expect(load(-5)).toBe(1);
+      expect(load(1000)).toBe(50);
+    });
+
+    it('falls back to the default for a missing or non-finite value', () => {
+      expect(load(null)).toBe(12);
+      expect(load('20')).toBe(12);
+      expect(load(Infinity)).toBe(12);
+      expect(load(NaN)).toBe(12);
+      expect(
+        options.merge!({}, useGlossaryPreferencesStore.getState()).graphMaxRelationshipArrows
+      ).toBe(12);
+    });
+
+    it('rounds a fractional value', () => {
+      expect(clampRelationshipArrows(7.6)).toBe(8);
     });
   });
 });

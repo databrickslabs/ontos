@@ -142,6 +142,11 @@ class OntologyConcept(BaseModel):
     related_concepts: List[str] = [] # skos:related IRIs
     domain: Optional[str] = None     # For properties: rdfs:domain
     range: Optional[str] = None      # For properties: rdfs:range
+    # For properties: every named class of rdfs:domain / rdfs:range, with
+    # owl:unionOf expanded ("Review or Complaint" -> both). ``domain`` / ``range``
+    # above stay the single named value (None for a union).
+    domains: list[str] = []
+    ranges: list[str] = []
     properties: List[OntologyProperty] = []
     tagged_assets: List[Dict[str, Any]] = []  # Linked data assets
     synonyms: List[str] = []

@@ -107,6 +107,9 @@ export interface OntologyConcept {
   property_type?: 'datatype' | 'object' | 'annotation';
   domain?: string;
   range?: string;
+  // Every named class of the domain / range, unions expanded ("A or B" -> both)
+  domains?: string[];
+  ranges?: string[];
   
   // Governance fields (for custom concepts)
   status?: ConceptStatus;

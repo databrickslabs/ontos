@@ -662,6 +662,66 @@ Remove a tag assignment from an entity.
 
 ---
 
+## Write safety over MCP (opt-in tools and preview-then-apply)
+
+Every tool is classed in `src/backend/src/tools/classification.py`:
+
+| Class | Tools |
+|-------|-------|
+| `read` | the `search_*`, `get_*`, `list_*` tools, `check_access`, `execute_sparql_query`, `execute_analytics_query`, `find_authority_for_concept` and the other tools that change nothing |
+| `write` | `create_*` and `update_*` tools, `assign_tag_to_entity`, `add_semantic_link`, `compute_dna_coefficient`, and `resolve_authority` (it records a decision for a caller with the Use level) |
+| `destructive` | `delete_data_product`, `delete_data_contract`, `delete_domain`, `delete_team`, `delete_project`, `delete_tag`, `remove_tag_from_entity`, `remove_semantic_link` |
+
+Two server settings (environment variables), both **off by default**, so nothing changes for
+existing tokens until an admin turns them on. They apply to the MCP endpoint (`/api/mcp`);
+Ask Ontos is not changed by them.
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| `MCP_ALLOWED_WRITE_TOOLS` | unset | A comma-separated list of tool names. When set, `tools/list` offers only the write and destructive tools it names, and `tools/call` refuses any other with the error code `write_tool_not_enabled` (audited as `TOOL_NOT_ENABLED`). Read tools are not affected. Set but empty: no write tool at all. |
+| `MCP_CONFIRM_DESTRUCTIVE` | `false` | A destructive tool takes two calls (below). |
+| `MCP_CONFIRMATION_TTL_SECONDS` | `300` | How long a confirmation token is valid (10 to 3600). |
+
+**Migration path.** Existing tokens keep working while both settings are unset. To tighten:
+1. Read the `TOOL_CALL` entries of the `mcp` feature in the audit log to see which write tools
+   your agents call.
+2. Set `MCP_ALLOWED_WRITE_TOOLS` to those names (the token scopes and the user's feature
+   levels still apply on top), and turn `MCP_CONFIRM_DESTRUCTIVE` on once your agents handle the
+   two calls.
+3. An agent that calls a tool that is not named gets `write_tool_not_enabled`: add the name, or
+   leave it out on purpose.
+
+**Two calls for a destructive tool** (with `MCP_CONFIRM_DESTRUCTIVE` on):
+
+1. Call the tool as usual. It changes nothing and returns `status: "confirmation_required"`, a
+   `preview` (what it would remove: the entity's id and name, and its dependents, such as
+   subscribers, semantic links, tag assignments, members, child domains), a `confirmation_token`
+   and `expires_in_seconds`. The preview is a snapshot: the apply acts on what exists when it runs.
+2. Call the tool again with the **same arguments** and `confirmation_token`. The token is single
+   use, short lived and bound to the caller (the verified user behind the MCP token), the tool and
+   the exact arguments. Anything else is refused and nothing runs:
+
+| `error_code` | Meaning |
+|--------------|---------|
+| `confirmation_token_invalid` | Unknown, already used, or issued to another caller |
+| `confirmation_token_expired` | Older than the TTL |
+| `confirmation_token_mismatch` | Issued for another tool or other arguments; the token is void |
+| `entity_not_found` | (preview) the target doesn't exist or isn't readable by the caller; no token is issued |
+| `invalid_arguments` | (preview) a required argument is missing or one is unknown; no token is issued |
+
+The preview is only answered to a caller who could apply it (scope and feature level are checked
+first). Tokens live in the memory of the app process (the app runs a single worker): a restart
+voids them and the agent asks for a new preview. A token is never written to the audit log.
+
+**Audit.** Both calls are written to the `mcp` audit feature with the tool name, token name,
+session and auth path: the preview as `TOOL_PREVIEW` (with the target and `confirmation_id`, a
+short fingerprint of the token), the apply as `TOOL_CALL` (with the same `confirmation_id`
+and `arguments_sha256`, which ties the two). A refused apply is a failed `TOOL_CALL` with its
+`error_code`. The tool's own audit entry (for example `data-products` `DELETE`) is written on
+the apply, as before.
+
+---
+
 ## Security Notes
 
 - All Unity Catalog operations use **OBO (On-Behalf-Of) credentials** for proper access control
@@ -669,6 +729,8 @@ Remove a tag assignment from an entity.
 - Query results are **capped at 1000 rows** to prevent abuse
 - Created assets are always in **draft status** for user review before activation
 - Delete operations require appropriate permissions
+- Over MCP, write tools can be limited to a named list and destructive tools can require a
+  preview and a confirmation token (see above)
 
 ---
 

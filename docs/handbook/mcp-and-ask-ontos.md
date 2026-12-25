@@ -148,6 +148,31 @@ endpoint also implements the protocol's `initialize`, `ping`, and
 notification semantics; SSE transport is available for streaming agent
 sessions.
 
+#### Limiting what agents can change {#mcp-write-safety}
+
+Scopes decide which *features* a token reaches; two server settings, both off by default,
+decide which *changes* an agent can make through `/api/mcp` and how:
+
+- **Opt-in write tools.** With `MCP_ALLOWED_WRITE_TOOLS` set to a list of tool names (for
+  example `update_data_product,assign_tag_to_entity`), `tools/list` shows only those write
+  tools and a call to any other is refused with `write_tool_not_enabled`. Read tools are
+  never affected. Unset, every write tool the token's scopes and the user's role allow stays
+  available, as before.
+- **Preview, then apply, for deletions.** With `MCP_CONFIRM_DESTRUCTIVE` on, the tools that
+  delete or remove something (`delete_data_product`, `delete_data_contract`, `delete_domain`,
+  `delete_team`, `delete_project`, `delete_tag`, `remove_tag_from_entity`,
+  `remove_semantic_link`) take two calls. The first changes nothing and returns a preview of
+  what would go (the entity and what hangs off it) and a confirmation token. The second repeats
+  the same arguments with the token. The token works once, expires after
+  `MCP_CONFIRMATION_TTL_SECONDS` (5 minutes by default), and belongs to the user, the tool and
+  the exact arguments: another user, a changed argument, a second use or a late call is
+  refused with a coded error and nothing is deleted.
+
+Both the preview and the apply are in the audit log under the `mcp` feature. Releasing a
+product or contract (publishing) stays in the UI whatever these settings say. Ask Ontos is
+not changed by them. Reference and migration steps:
+`docs/notes/llm-tools-reference.md`.
+
 #### What MCP isn't {#mcp-isnt}
 
 The Ontos MCP server is a *server* (it exposes Ontos's tools so
@@ -235,4 +260,4 @@ every change.
 The token's scopes are an *additional* restriction — they narrow what the token
 can do, never widen it.
 
-_Last verified against codebase: 2026-10-31_
+_Last verified against codebase: 2026-12-23_

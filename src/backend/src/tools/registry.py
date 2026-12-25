@@ -234,7 +234,8 @@ def create_default_registry() -> ToolRegistry:
         FindEntitiesByConceptTool,
         ExecuteSparqlQueryTool,
         GetConceptHierarchyTool,
-        GetConceptNeighborsTool
+        GetConceptNeighborsTool,
+        LintOntologyTool,
     )
     from src.tools.search import GlobalSearchTool
     from src.tools.handbook import SearchOntosHandbookTool
@@ -355,6 +356,7 @@ def create_default_registry() -> ToolRegistry:
     registry.register(ExecuteSparqlQueryTool())
     registry.register(GetConceptHierarchyTool())
     registry.register(GetConceptNeighborsTool())
+    registry.register(LintOntologyTool())
     
     # Search tools
     registry.register(GlobalSearchTool())

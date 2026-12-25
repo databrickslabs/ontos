@@ -98,6 +98,7 @@ class ToolName(str, Enum):
     EXECUTE_SPARQL_QUERY = "execute_sparql_query"
     GET_CONCEPT_HIERARCHY = "get_concept_hierarchy"
     GET_CONCEPT_NEIGHBORS = "get_concept_neighbors"
+    LINT_ONTOLOGY = "lint_ontology"
     
     # Global search
     GLOBAL_SEARCH = "global_search"

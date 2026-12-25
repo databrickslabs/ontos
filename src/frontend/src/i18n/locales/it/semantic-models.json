@@ -785,5 +785,92 @@
   },
   "collection": {
     "typeTooltip": "Glossario, tassonomia e ontologia sono livelli di una scala di maturità, non strumenti diversi. Glossario = un elenco piatto di termini e definizioni condivisi. Tassonomia = termini organizzati in una gerarchia più ampia/più specifica. Ontologia = classi e proprietà formali su cui una macchina può ragionare. Scegli il livello in cui ti trovi oggi; potrai aggiungere struttura in seguito."
+  },
+  "lint": {
+    "title": "Controlli di qualità",
+    "description": "Controlli strutturali sulle dichiarazioni di questo modello: etichette, domini e range, cicli, tipi di dato e altro. Solo un report: i risultati non bloccano mai il salvataggio, la pubblicazione o l’approvazione.",
+    "run": "Esegui i controlli",
+    "rerun": "Esegui di nuovo",
+    "running": "Controlli in corso...",
+    "notRun": "Esegui i controlli per vedere i risultati di questo modello.",
+    "noFindings": "Nessun risultato. Le dichiarazioni di questo modello superano tutti i controlli.",
+    "noMatch": "Nessun risultato corrisponde a questo filtro.",
+    "summary": "{{open}} aperti, {{accepted}} accettati, {{dismissed}} scartati",
+    "showDismissed": "Mostra scartati",
+    "includeThirdParty": "Includi vocabolari di terze parti",
+    "thirdPartyExcluded": "È un vocabolario di settore o standard importato. Non viene controllato per impostazione predefinita perché genererebbe troppo rumore.",
+    "runAnyway": "Controlla comunque",
+    "suggestedFix": "Correzione suggerita",
+    "filters": {
+      "label": "Gravità",
+      "all": "Tutti",
+      "error": "Errori",
+      "warning": "Avvisi",
+      "info": "Info"
+    },
+    "actions": {
+      "accept": "Accetta",
+      "dismiss": "Scarta",
+      "reopen": "Riapri"
+    },
+    "states": {
+      "accepted": "Accettato",
+      "dismissed": "Scartato"
+    },
+    "toast": {
+      "accepted": "Risultato accettato",
+      "dismissed": "Risultato scartato",
+      "reopened": "Risultato riaperto"
+    },
+    "errors": {
+      "collection_not_found": "Questa raccolta non esiste più.",
+      "semantic_model_not_found": "Questo modello semantico non esiste più.",
+      "unknown_lint_rule": "Questo controllo non è noto.",
+      "unknown_lint_action": "Questa azione non è nota.",
+      "ontology_lint_failed": "Non è stato possibile eseguire i controlli. Riprova.",
+      "generic": "Qualcosa è andato storto. Riprova."
+    },
+    "rules": {
+      "missing_label": "Etichetta mancante",
+      "missing_comment": "Commento mancante",
+      "property_missing_domain": "Proprietà senza dominio",
+      "property_missing_range": "Proprietà senza range",
+      "property_unknown_domain": "Dominio sconosciuto",
+      "property_unknown_range": "Range sconosciuto",
+      "subclass_cycle": "Ciclo di sottoclassi",
+      "unconnected_class": "Classe non collegata",
+      "invalid_datatype": "Tipo di dato non valido",
+      "contradictory_characteristics": "Caratteristiche contraddittorie",
+      "disjoint_subclass": "Trappola di disgiunzione",
+      "duplicate_label": "Etichetta duplicata"
+    },
+    "messages": {
+      "missing_label": "Questo termine non ha un’etichetta.",
+      "missing_comment": "Questo termine non ha commento né definizione.",
+      "property_missing_domain": "Questa proprietà non ha un dominio.",
+      "property_missing_range": "Questa proprietà non ha un range.",
+      "property_unknown_domain": "Il dominio {{target}} non è una classe dichiarata.",
+      "property_unknown_range": "Il range {{target}} non è una classe né un tipo di dato dichiarato.",
+      "subclass_cycle": "Questa classe è antenata di se stessa tramite collegamenti di sottoclasse: {{cycle}}.",
+      "unconnected_class": "Questa classe non è collegata a nessun’altra classe o proprietà.",
+      "invalid_datatype": "Tipo di dato o valore XSD sconosciuto o malformato: {{datatype}} {{value}}",
+      "contradictory_characteristics": "Queste caratteristiche non possono coesistere: {{characteristics}}.",
+      "disjoint_subclass": "Questa classe è una sottoclasse di {{other}}, con cui è dichiarata disgiunta.",
+      "duplicate_label": "L’etichetta \"{{label}}\" è condivisa da {{total}} termini."
+    },
+    "fixes": {
+      "add_label": "Aggiungi un’etichetta (rdfs:label o skos:prefLabel).",
+      "add_comment": "Aggiungi un commento o una definizione (rdfs:comment o skos:definition).",
+      "add_domain": "Indica la classe a cui si applica la proprietà (rdfs:domain).",
+      "add_range": "Indica la classe o il tipo di dato dei suoi valori (rdfs:range).",
+      "declare_or_fix_domain": "Dichiara la classe in un modello oppure fai puntare il dominio a una classe dichiarata.",
+      "declare_or_fix_range": "Dichiara la classe o il tipo di dato, oppure fai puntare il range a uno esistente.",
+      "break_cycle": "Rimuovi uno dei collegamenti di sottoclasse perché la gerarchia non abbia cicli.",
+      "connect_class": "Collega la classe a una superclasse o sottoclasse, oppure usala in una proprietà.",
+      "fix_datatype": "Usa un tipo di dato XSD valido e un valore scritto nel suo formato.",
+      "drop_characteristic": "Rimuovi una delle caratteristiche in conflitto.",
+      "remove_disjointness_or_subclass": "Rimuovi il collegamento di sottoclasse o la dichiarazione di disgiunzione.",
+      "rename_or_merge": "Assegna etichette distinte ai termini, oppure uniscili se hanno lo stesso significato."
+    }
   }
 }

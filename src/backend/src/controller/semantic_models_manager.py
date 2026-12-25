@@ -1244,6 +1244,15 @@ class SemanticModelsManager(SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to delete concept_version rows for semantic model '{model.name}': {e}")
 
+        # The lint decisions made on the model's findings go with it.
+        try:
+            from src.repositories.ontology_lint_repository import ontology_lint_repo
+            ontology_lint_repo.delete_for_model(self._db, context_name)
+        except Exception as e:
+            logger.warning(
+                f"Failed to delete lint decisions for semantic model '{model.name}': {e}"
+            )
+
         # Delete from database
         obj = semantic_models_repo.remove(self._db, id=model_id)
         self._db.commit()  # Persist changes immediately since manager uses singleton session
@@ -4113,6 +4122,172 @@ class SemanticModelsManager(SearchableAsset):
                 return coll
         return None
 
+    # ========================================================================
+    # ONTOLOGY LINT (structural quality checks, see ontology_lint.py)
+    # ========================================================================
+
+    def _is_third_party_collection(self, collection: Dict[str, Any]) -> bool:
+        """An imported industry or standard vocabulary, as opposed to a model a
+        person authored, uploaded or generated.
+
+        Third party: the bundled taxonomies, models of the industry library
+        (``<id>_import.ttl`` or created by a ``system@`` user) and the file
+        contexts registered as imported. A custom collection, and a model a
+        user uploaded, are not.
+        """
+        if collection.get("source_key") in self.get_system_source_names():
+            return True
+        if collection.get("source_type") == "custom":
+            return False
+        iri = collection["iri"]
+        if iri.startswith("urn:semantic-model:"):
+            for model in semantic_models_repo.get_multi(self._db, skip=0, limit=10_000):
+                if f"urn:semantic-model:{_sanitize_context_name(model.name)}" != iri:
+                    continue
+                return (model.created_by or "").startswith("system@") or (
+                    (model.original_filename or "").endswith("_import.ttl")
+                )
+        return True
+
+    def _lint_names(self, graph: Graph, iris: List[str]) -> Dict[str, str]:
+        names: Dict[str, str] = {}
+        for iri in iris:
+            label = next(
+                (str(o) for o in graph.objects(URIRef(iri), RDFS.label) if str(o).strip()), None
+            ) or next(
+                (str(o) for o in graph.objects(URIRef(iri), SKOS.prefLabel) if str(o).strip()),
+                None,
+            )
+            names[iri] = label or re.split(r"[#/:]", iri.rstrip("/#"))[-1] or iri
+        return names
+
+    def lint_collection(
+        self,
+        collection_iri: str,
+        include_third_party: bool = False,
+        include_dismissed: bool = False,
+        rules: Optional[List[str]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Lint one collection / semantic model; None when it does not exist.
+
+        An imported industry or standard vocabulary is skipped (``excluded``)
+        unless ``include_third_party``. Dismissed findings are left out unless
+        ``include_dismissed``; accepted ones stay listed with their state.
+        """
+        from src.controller import ontology_lint
+        from src.models.ontology_lint import LintFindingApi, LintResult, LintSummary
+        from src.repositories.ontology_lint_repository import (
+            DECISION_ACCEPTED, DECISION_DISMISSED, ontology_lint_repo,
+        )
+
+        collection = self.get_collection(collection_iri)
+        if not collection:
+            return None
+        third_party = self._is_third_party_collection(collection)
+        result = LintResult(
+            collection_iri=collection_iri,
+            collection_label=collection.get("label"),
+            third_party=third_party,
+            excluded=third_party and not include_third_party,
+        )
+        if result.excluded:
+            return result.model_dump(mode="json")
+
+        graph = self._graph.get_context(URIRef(collection_iri))
+        known = ontology_lint.declared_iris(self._graph)
+        findings = ontology_lint.run_lint(graph, known_iris=known, rules=rules)
+        decisions = ontology_lint_repo.decisions_for_model(self._db, collection_iri)
+        names = self._lint_names(graph, sorted({f.iri for f in findings}))
+
+        summary = LintSummary()
+        for finding in findings:
+            decision = decisions.get((finding.rule_id, finding.iri))
+            state = decision.status if decision else "open"
+            if state == DECISION_DISMISSED:
+                summary.dismissed += 1
+                if not include_dismissed:
+                    continue
+            elif state == DECISION_ACCEPTED:
+                summary.accepted += 1
+            else:
+                summary.open += 1
+                by_sev, by_rule = summary.by_severity, summary.by_rule
+                by_sev[finding.severity] = by_sev.get(finding.severity, 0) + 1
+                by_rule[finding.rule_id] = by_rule.get(finding.rule_id, 0) + 1
+            result.findings.append(LintFindingApi(
+                rule_id=finding.rule_id,
+                severity=finding.severity,
+                iri=finding.iri,
+                name=names.get(finding.iri, finding.iri),
+                message_code=finding.message_code,
+                message=finding.message,
+                params=finding.params,
+                fix_code=finding.fix_code,
+                state=state,
+                note=decision.note if decision else None,
+                decided_by=decision.decided_by if decision else None,
+                decided_at=decision.decided_at if decision else None,
+            ))
+        result.summary = summary
+        return result.model_dump(mode="json")
+
+    def collection_iri_of_model(self, model_id: str) -> Optional[str]:
+        """The collection (context) IRI of an uploaded semantic model, None if unknown."""
+        model = semantic_models_repo.get(self._db, id=model_id)
+        if not model:
+            return None
+        return f"urn:semantic-model:{_sanitize_context_name(model.name)}"
+
+    def set_lint_decision(
+        self,
+        collection_iri: str,
+        rule_id: str,
+        iri: str,
+        action: str,
+        note: Optional[str],
+        decided_by: Optional[str],
+    ) -> Dict[str, Any]:
+        """Accept, dismiss or reopen a finding; the decision survives re-runs and restarts.
+
+        Raises ValueError("unknown_collection" | "unknown_rule" | "unknown_action").
+        """
+        from src.controller.ontology_lint import RULES
+        from src.repositories.ontology_lint_repository import (
+            DECISION_ACCEPTED, DECISION_DISMISSED, ontology_lint_repo,
+        )
+
+        if not self.get_collection(collection_iri):
+            raise ValueError("unknown_collection")
+        if rule_id not in RULES:
+            raise ValueError("unknown_rule")
+        if action not in ("accept", "dismiss", "reopen"):
+            raise ValueError("unknown_action")
+        try:
+            if action == "reopen":
+                ontology_lint_repo.reopen(
+                    self._db, model_iri=collection_iri, rule_id=rule_id, iri=iri
+                )
+                row = None
+            else:
+                row = ontology_lint_repo.set_decision(
+                    self._db, model_iri=collection_iri, rule_id=rule_id, iri=iri,
+                    status=DECISION_ACCEPTED if action == "accept" else DECISION_DISMISSED,
+                    note=(note or "").strip() or None, decided_by=decided_by,
+                )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
+        return {
+            "collection_iri": collection_iri,
+            "rule_id": rule_id,
+            "iri": iri,
+            "state": row.status if row else "open",
+            "note": row.note if row else None,
+            "decided_by": row.decided_by if row else None,
+            "decided_at": row.decided_at if row else None,
+        }
+
     def create_collection(
         self,
         label: str,
@@ -4365,6 +4540,9 @@ class SemanticModelsManager(SearchableAsset):
         except Exception:
             pass
         
+        from src.repositories.ontology_lint_repository import ontology_lint_repo
+        ontology_lint_repo.delete_for_model(self._db, collection_iri)
+
         self._db.commit()
         self._invalidate_cache()
         

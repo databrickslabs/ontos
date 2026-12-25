@@ -34,7 +34,7 @@ def _viewer(ctx: ToolContext) -> Tuple[Optional[str], bool]:
         return None, False
     # Acting as a lower applied role: not an admin, even for a workspace admin (as the REST routes).
     is_admin = not caller.acts_as_lower_role and (
-        caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN) or is_user_admin(caller.groups, get_settings()))
+        caller.has_level(FEATURE_ID, FeatureAccessLevel.ADMIN) or is_user_admin(caller.groups, get_settings(), user_email=caller.email))
     return caller.email, bool(is_admin)
 
 

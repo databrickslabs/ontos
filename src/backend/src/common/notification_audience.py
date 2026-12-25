@@ -25,6 +25,7 @@ from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from src.common.features import FeatureAccessLevel
+from src.common.group_principals import assigned_groups_name_user
 from src.common.logging import get_logger
 from src.db_models.settings import AppRoleDb
 from src.repositories.notification_recipient_repository import json_list, notification_recipient_repo
@@ -156,7 +157,12 @@ def audience_for(
         id_by_name[str(role.name).strip().lower()] = str(role.id)
         role_groups = {g.lower() for g in json_list(role.assigned_groups)}
         role_users = {u.lower() for u in json_list(role.assigned_users)}
-        if group_set & role_groups or (email_norm and email_norm in role_users):
+        # The user's email in ``assigned_groups`` names the user (#1789, as ``role_matches``)
+        if (
+            group_set & role_groups
+            or (email_norm and email_norm in role_users)
+            or assigned_groups_name_user(role_groups, email_norm, ())
+        ):
             role_ids.add(str(role.id))
     # The roles a team entry gives the user count too, as for their permissions. Recipients
     # allow role ids; a team override stored by name (before #1453) is mapped to its id,

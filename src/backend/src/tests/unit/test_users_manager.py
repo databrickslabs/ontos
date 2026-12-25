@@ -78,12 +78,11 @@ class TestUsersManager:
     def test_get_user_details_by_email_no_groups_falls_back_to_email(
         self, manager, mock_ws_client, mock_databricks_user
     ):
-        """When SCIM returns no groups (and users.get also returns none) the
-        fallback should be email-as-implicit-group, preserving FEVM-style
-        compatibility."""
+        """When SCIM returns no groups (users.get and the app's client neither)
+        the email stands in as the only group (#2154)."""
         mock_databricks_user.groups = []
         mock_ws_client.users.list.return_value = iter([mock_databricks_user])
-        # users.get(id) also returns no groups -> trigger fallback
+        # users.get(id) also returns no groups
         empty_user = Mock()
         empty_user.groups = []
         mock_ws_client.users.get.return_value = empty_user
@@ -91,6 +90,7 @@ class TestUsersManager:
         result = manager.get_user_details_by_email("test@example.com", "192.168.1.1")
 
         assert result.groups == ["test@example.com"]
+        assert result.identity_issue == "groups_unavailable"
 
     def test_get_user_details_by_email_none_groups_falls_back_to_email(
         self, manager, mock_ws_client, mock_databricks_user
@@ -105,6 +105,7 @@ class TestUsersManager:
         result = manager.get_user_details_by_email("test@example.com", "192.168.1.1")
 
         assert result.groups == ["test@example.com"]
+        assert result.identity_issue == "groups_unavailable"
 
     def test_get_user_details_by_email_no_email(
         self, manager, mock_ws_client, mock_databricks_user
@@ -272,8 +273,8 @@ class TestUsersManager:
     def test_get_current_user_email_fallback_when_scim_unavailable(
         self, manager, mock_databricks_user
     ):
-        """When both me() and users.get(id) return no groups (FEVM-style
-        workspaces), preserve legacy email-as-implicit-group fallback."""
+        """When me(), users.get(id) and the app's client return no groups (FEVM-style
+        workspaces), the email stands in as the only group (#2154)."""
         me_user = Mock()
         me_user.id = "1234567890"
         me_user.user_name = "test@example.com"
@@ -298,8 +299,8 @@ class TestUsersManager:
     def test_get_current_user_email_fallback_when_users_get_raises(
         self, manager, mock_databricks_user
     ):
-        """If users.get(id) raises (403/timeout/etc), don't blow up — fall
-        back to email-as-implicit-group."""
+        """If users.get(id) raises (403/timeout/etc), don't blow up: with the app's
+        client empty too, fall back to email-as-implicit-group (#2154)."""
         me_user = Mock()
         me_user.id = "1234567890"
         me_user.user_name = "test@example.com"
@@ -316,6 +317,88 @@ class TestUsersManager:
         result = manager.get_current_user(obo_client=obo, real_ip="10.0.0.1")
 
         assert result.groups == ["test@example.com"]
+        assert result.identity_issue == "groups_unavailable"
+
+    @staticmethod
+    def _me_user_without_groups():
+        me_user = Mock()
+        me_user.id = "1234567890"
+        me_user.user_name = "test@example.com"
+        me_user.display_name = "Test User"
+        email = Mock()
+        email.value = "test@example.com"
+        me_user.emails = [email]
+        me_user.groups = []
+        return me_user
+
+    def test_get_current_user_app_client_groups_win_over_email_fallback(self):
+        """Option B: the token reads no groups, the app's client does; those
+        groups are used and the email fallback does not apply (#1789/#2154)."""
+        app_user = Mock()
+        app_user.groups = [self._make_group("approvers")]
+        lookup = Mock()
+        lookup.users.list.return_value = iter([app_user])
+        manager = UsersManager(ws_client=Mock(), lookup_client=lookup)
+
+        obo = Mock()
+        obo.current_user.me.return_value = self._me_user_without_groups()
+        empty_full_user = Mock()
+        empty_full_user.groups = []
+        obo.users.get.return_value = empty_full_user
+
+        result = manager.get_current_user(obo_client=obo, real_ip=None)
+
+        lookup.users.list.assert_called_once()
+        assert result.groups == ["approvers"]
+        assert "test@example.com" not in result.groups
+        assert result.identity_issue is None
+
+    def test_get_current_user_email_fallback_when_token_and_app_client_empty(self):
+        """Option B: neither the token nor the app's client reads any groups, so
+        the email stands in as the only group (#2154)."""
+        app_user = Mock()
+        app_user.groups = []
+        lookup = Mock()
+        lookup.users.list.return_value = iter([app_user])
+        manager = UsersManager(ws_client=Mock(), lookup_client=lookup)
+
+        obo = Mock()
+        obo.current_user.me.return_value = self._me_user_without_groups()
+        empty_full_user = Mock()
+        empty_full_user.groups = []
+        obo.users.get.return_value = empty_full_user
+
+        result = manager.get_current_user(obo_client=obo, real_ip=None)
+
+        lookup.users.list.assert_called_once()
+        assert result.groups == ["test@example.com"]
+        assert result.identity_issue == "groups_unavailable"
+
+    def test_get_user_details_by_email_reads_the_app_client_once_then_falls_back(self):
+        """The by-email lookup's own read is the app's client (no user token here),
+        so the lookup client isn't asked again; with no groups, the email fallback."""
+        listed = Mock()
+        listed.id = "1234567890"
+        listed.user_name = "test@example.com"
+        listed.display_name = "Test User"
+        email = Mock()
+        email.value = "test@example.com"
+        listed.emails = [email]
+        listed.groups = []
+        ws = Mock()
+        ws.users.list.return_value = iter([listed])
+        empty_full_user = Mock()
+        empty_full_user.groups = []
+        ws.users.get.return_value = empty_full_user
+        lookup = Mock()
+        manager = UsersManager(ws_client=ws, lookup_client=lookup)
+
+        result = manager.get_user_details_by_email("test@example.com", None)
+
+        ws.users.list.assert_called_once()
+        lookup.users.list.assert_not_called()
+        assert result.groups == ["test@example.com"]
+        assert result.identity_issue == "groups_unavailable"
 
     def test_get_current_user_service_principal_groups(self, manager):
         """me() of a service principal (an M2M caller): users.get(id) doesn't know

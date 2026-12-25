@@ -184,6 +184,21 @@ class TestAudience:
         assert violations(db_session, 'self', audience) == []  # nobody to resolve to; the run has no recipient
         assert violations(db_session, STEWARD_EMAIL, audience)
 
+    def test_an_email_in_assigned_groups_names_the_user(self, db_session, roles):
+        """#1990 (Isaac review): the email is no longer one of the user's groups (#1789),
+        so an email entry in ``assigned_groups`` (the first-admin bootstrap) is matched
+        as the user, as in ``role_matches``; a group named like it is not the user."""
+        role = AppRoleDb(
+            name=f'NR By Email {uuid.uuid4().hex[:8]}',
+            assigned_groups=json.dumps(['Bootstrap@Example.com', 'bootstrap']),
+            feature_permissions=json.dumps({'compliance': 'Read/Write'}),
+        )
+        db_session.add(role)
+        db_session.flush()
+
+        assert str(role.id) in audience_for(db_session, 'bootstrap@example.com', []).role_ids
+        assert str(role.id) not in audience_for(db_session, 'other@example.com', []).role_ids
+
     def test_a_workspace_admin_group_alone_is_not_a_notify_admin(self, db_session, roles):
         # Admin is the compliance feature level only: no workspace-group shortcut. A workspace admin
         # is an admin when their roles grant compliance ADMIN (the admin role in the fixture does)

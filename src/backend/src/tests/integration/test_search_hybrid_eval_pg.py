@@ -325,6 +325,48 @@ def test_a_failing_semantic_list_degrades_to_keyword_results(pg_eval):
     assert [r["id"] for r in res["results"]] == [r["id"] for r in lexical["results"]]
 
 
+def test_a_failing_semantic_list_in_semantic_mode_falls_back_to_keyword_results(pg_eval):
+    """Semantic-only mode has no keyword list to fuse with. A SQL error in the
+    semantic list must answer like an embedding failure does (keyword search),
+    not as a successful empty result (#1097 review)."""
+    backend, config = pg_eval
+    bad = [0.1, 0.2, 0.3]  # wrong size: the vector SQL fails
+    q = "inventory levels"
+    with backend._session_factory() as db:
+        res = repo.hybrid_search(db, q, query_vector=bad, mode="semantic", config=config,
+                                 engine=backend.engine)
+        lexical = repo.search(db, q, config=config, engine=backend.engine)
+        items = repo.hybrid_search_items(db, q, query_vector=bad, mode="semantic", config=config,
+                                         engine=backend.engine)
+        lexical_items = repo.search_index_items(db, q, config=config, engine=backend.engine)
+        ids = repo.match_ids(db, q, query_vector=bad, mode="semantic", config=config,
+                             engine=backend.engine)
+        lexical_ids = repo.match_ids(db, q, config=config, engine=backend.engine)
+    assert res["total_count"] == lexical["total_count"] > 0
+    assert [r["id"] for r in res["results"]] == [r["id"] for r in lexical["results"]]
+    assert [i.id for i in items] == [i.id for i in lexical_items] != []
+    assert sorted(ids) == sorted(lexical_ids) != []
+
+
+def test_a_semantic_query_with_no_hits_stays_empty(pg_eval):
+    """A semantic list that ran and found nothing above the similarity floor is
+    a real answer, not a failure: no keyword fallback."""
+    backend, config = pg_eval
+    saved = config.hybrid.min_vector_similarity
+    config.hybrid.min_vector_similarity = 1.01  # nothing can reach it
+    try:
+        vec = [ev.DIM ** -0.5] * ev.DIM  # a valid unit vector
+        with backend._session_factory() as db:
+            res = repo.hybrid_search(db, "inventory levels", query_vector=vec, mode="semantic",
+                                     config=config, engine=backend.engine)
+            items = repo.hybrid_search_items(db, "inventory levels", query_vector=vec, mode="semantic",
+                                             config=config, engine=backend.engine)
+        assert res["total_count"] == 0 and res["results"] == []
+        assert items == []
+    finally:
+        config.hybrid.min_vector_similarity = saved
+
+
 def test_typo_fallback_paging_is_exact_too(pg_eval):
     backend, _ = pg_eval
     query = "demmand forcast"  # no keyword match: trigram list + semantic list

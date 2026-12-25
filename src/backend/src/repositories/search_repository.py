@@ -474,10 +474,15 @@ def match_ids(
     if (mode != "lexical" and not is_list_query(query)
             and not (mode == "semantic" and not query_vector)):
         # Every keyword match (not just a page), so the allow-list is exact.
-        fused = _fuse(db, query, query_vector, mode, need=_ALL_MATCHES, type_filter=type_filter,
-                      filters=filters, allowed_features=None, config=config, engine=engine,
-                      trgm_threshold=trgm_threshold, allowed_ids_by_type=allowed_ids_by_type)
-        return [] if fused is None else [i for i, _ in fused.order]
+        # A semantic-only list that fails falls through to the keyword matches
+        # below, like hybrid_search's own fallback.
+        try:
+            fused = _fuse(db, query, query_vector, mode, need=_ALL_MATCHES, type_filter=type_filter,
+                          filters=filters, allowed_features=None, config=config, engine=engine,
+                          trgm_threshold=trgm_threshold, allowed_ids_by_type=allowed_ids_by_type)
+            return [] if fused is None else [i for i, _ in fused.order]
+        except _SemanticListUnavailable:
+            pass
     disabled, dparams = search_scoring_sql.disabled_where_only(config)
     where, params = _where(type_filter, filters, None, disabled, allowed_ids_by_type)
     params.update(dparams)
@@ -1034,16 +1039,22 @@ def _feature_filter(db: Session, allowed_features: Optional[Iterable[str]]) -> L
         "SELECT DISTINCT feature_id FROM search_documents WHERE feature_id IS NOT NULL"))]
 
 
-def _optional_list(db: Session, what: str, fn) -> List[tuple[str, float]]:
+class _SemanticListUnavailable(Exception):
+    """Semantic-only mode lost its only list to a SQL error. Callers answer
+    from keyword search, as they do when the query can't be embedded."""
+
+
+def _optional_list(db: Session, what: str, fn) -> Optional[List[tuple[str, float]]]:
     """Run an optional ranked list (semantic, BM25) in a savepoint: if its SQL
     fails (an index or operator missing, a vector of the wrong size), the
-    transaction stays usable and the search answers from the other lists."""
+    transaction stays usable and the search answers from the other lists.
+    Returns None on failure, so it isn't mistaken for a list with no hits."""
     try:
         with db.begin_nested():
             return list(fn())
     except Exception as e:
         logger.warning(f"Hybrid search: {what} list unavailable, continuing without it: {e}")
-        return []
+        return None
 
 
 # Rows read from the keyword list for an exact, unpaginated fused id set.
@@ -1065,7 +1076,8 @@ def _fuse(
     to ``max(candidate_limit, need)``; any other list's hit beyond that gets its
     exact keyword rank. Every keyword match not read then scores below at least
     ``need`` documents that were, so ``order`` is exact for the requested page.
-    Returns None when the query has no terms."""
+    Returns None when the query has no terms. Raises ``_SemanticListUnavailable``
+    when ``mode="semantic"`` and the semantic list's SQL fails."""
     h = config.hybrid
     tokens = tokenize(query)
     if not tokens:
@@ -1104,13 +1116,17 @@ def _fuse(
                 db, query, config=config, engine=engine, type_filter=type_filter, filters=filters,
                 allowed_features=_feature_filter(db, allowed_features),
                 allowed_ids_by_type=allowed_ids_by_type,
-                types=types, limit=h.candidate_limit))
+                types=types, limit=h.candidate_limit)) or []
             lists.append((h.bm25_weight, {i: r for r, (i, _) in enumerate(bm, 1)}))
     if query_vector and h.vector_weight > 0:
         vec = _optional_list(db, "semantic", lambda: vector_rank(
             db, query_vector, config=config, engine=engine, type_filter=type_filter,
             filters=filters, allowed_features=_feature_filter(db, allowed_features),
             allowed_ids_by_type=allowed_ids_by_type, types=types, limit=h.candidate_limit))
+        if vec is None:
+            if mode == "semantic":
+                raise _SemanticListUnavailable()
+            vec = []  # hybrid: the keyword lists still answer
         lists.append((h.vector_weight, {
             i: r for r, (i, _) in enumerate((x for x in vec if x[1] >= h.min_vector_similarity), 1)
         }))
@@ -1171,16 +1187,23 @@ def hybrid_search(
     semantic list alone (``"semantic"``). Same result shape; ``relevance_score``
     is the fused RRF score. List queries and ``"lexical"`` go to ``search``."""
     config = config or _default_config()
-    if mode == "lexical" or is_list_query(query) or (mode == "semantic" and not query_vector):
+
+    def keyword():
         return search(db, query, type_filter=type_filter, filters=filters, allowed_features=allowed_features,
                       limit=limit, offset=offset, include_facets=include_facets, fields=fields,
                       allowed_ids_by_type=allowed_ids_by_type,
                       config=config, engine=engine, trgm_threshold=trgm_threshold)
+
+    if mode == "lexical" or is_list_query(query) or (mode == "semantic" and not query_vector):
+        return keyword()
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
-    fused = _fuse(db, query, query_vector, mode, need=offset + limit, type_filter=type_filter,
-                  filters=filters, allowed_features=allowed_features, config=config, engine=engine,
-                  trgm_threshold=trgm_threshold, allowed_ids_by_type=allowed_ids_by_type)
+    try:
+        fused = _fuse(db, query, query_vector, mode, need=offset + limit, type_filter=type_filter,
+                      filters=filters, allowed_features=allowed_features, config=config, engine=engine,
+                      trgm_threshold=trgm_threshold, allowed_ids_by_type=allowed_ids_by_type)
+    except _SemanticListUnavailable:
+        return keyword()  # same fallback as a failed query embedding
     if fused is None:
         return _empty(query, limit, offset)
     page = fused.order[offset:offset + limit]
@@ -1218,14 +1241,20 @@ def hybrid_search_items(
     (``allowed_features``, ``allowed_ids_by_type``) apply in every list, before it."""
     config = config or _default_config()
     q = (query or "").strip()
-    if mode == "lexical" or q.lower().startswith("tag:") or (mode == "semantic" and not query_vector):
+    def keyword():
         return search_index_items(db, q, allowed_features=allowed_features,
                                   allowed_ids_by_type=allowed_ids_by_type, limit=limit, types=types,
                                   config=config, engine=engine, trgm_threshold=trgm_threshold)
+
+    if mode == "lexical" or q.lower().startswith("tag:") or (mode == "semantic" and not query_vector):
+        return keyword()
     limit = max(1, min(limit, 500))
-    fused = _fuse(db, q, query_vector, mode, need=limit, type_filter=None, filters=None,
-                  allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
-                  config=config, engine=engine, trgm_threshold=trgm_threshold, types=types)
+    try:
+        fused = _fuse(db, q, query_vector, mode, need=limit, type_filter=None, filters=None,
+                      allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
+                      config=config, engine=engine, trgm_threshold=trgm_threshold, types=types)
+    except _SemanticListUnavailable:
+        return keyword()  # same fallback as a failed query embedding
     if fused is None:
         return []
     ids = [i for i, _ in fused.order[:limit]]

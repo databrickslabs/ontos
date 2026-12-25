@@ -62,3 +62,4 @@ licenses.csv
 docs/research/
 .isaac/
 .idea/
+src/frontend/dist-e2e/

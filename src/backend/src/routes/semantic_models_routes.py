@@ -1447,9 +1447,13 @@ async def sparql_query(
                 feature="semantic-models",
                 action="SPARQL_QUERY_FAILED",
                 success=False,
-                details={"error": str(ve), "query_length": len(sparql)}
+                details={
+                    "error": str(ve),
+                    "code": getattr(ve, "code", None),
+                    "query_length": len(sparql),
+                }
             )
-            raise HTTPException(status_code=400, detail=str(ve))
+            raise HTTPException(status_code=400, detail=str(ve)) from ve
         
         # Audit log successful execution
         audit_manager.log_action(

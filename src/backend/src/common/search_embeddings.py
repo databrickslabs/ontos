@@ -226,15 +226,19 @@ class QueryEmbeddingCache:
         try:
             vec = self._embedder.embed([key])[0]
         except Exception as e:
+            # The TTL starts when the attempt finishes: a slow failure (timeout
+            # plus retry) can outlast the TTL itself, and a memo stamped with
+            # the start time would already be expired (#1097 review).
+            finished = time.monotonic()
             with self._lock:
-                self._failures[key] = (now, e)
+                self._failures[key] = (finished, e)
                 self._failures.move_to_end(key)
                 while len(self._failures) > self._max:
                     self._failures.popitem(last=False)
             raise
         with self._lock:
             self._failures.pop(key, None)
-            self._data[key] = (now, vec)
+            self._data[key] = (time.monotonic(), vec)
             self._data.move_to_end(key)
             while len(self._data) > self._max:
                 self._data.popitem(last=False)

@@ -39,6 +39,28 @@ def test_a_failure_is_not_retried_within_the_memo(monkeypatch):
     assert embedder.calls == 2
 
 
+def test_a_slow_failure_is_memoized_from_when_the_attempt_finishes(monkeypatch):
+    """The endpoint timeout (30 s, one retry) can outlast the failure TTL. The
+    memo must count from the end of the attempt, or a slow failure stores an
+    already-expired entry and every later call waits out the timeout again."""
+    clock = [100.0]
+    monkeypatch.setattr(search_embeddings.time, "monotonic", lambda: clock[0])
+
+    class _Slow(_Flaky):
+        def embed(self, texts):
+            clock[0] += 61  # two 30 s timeouts plus a little
+            return super().embed(texts)
+
+    embedder = _Slow()
+    cache = QueryEmbeddingCache(embedder, failure_ttl_seconds=30)
+    with pytest.raises(TimeoutError):
+        cache.get("orders")
+    clock[0] += 5  # the next type's lookup in the same search
+    with pytest.raises(TimeoutError):
+        cache.get("orders")
+    assert embedder.calls == 1
+
+
 def test_the_endpoint_is_asked_again_once_the_memo_lapses(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(search_embeddings.time, "monotonic", lambda: clock[0])

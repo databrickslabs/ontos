@@ -8,6 +8,7 @@ in SQL:
 - per-type effective field configs (``SearchConfig.get_all_field_configs``),
 - the four match types with the same quality values,
 - per-term best field (first field wins ties) × boost, summed, × term coverage,
+- optional stemming: a field that stems scores ``GREATEST(term, weight × stem)``,
 - ranking by the configured primary/secondary/tertiary sort.
 
 Arithmetic is ``float8`` in the same operation order as Python, so scores are
@@ -25,6 +26,7 @@ from dataclasses import dataclass, field
 from collections.abc import Sequence
 from typing import Any, Union
 
+from src.common.search_stemming import stem_variant
 from src.models.search_config import FieldConfig, MatchType, SearchConfig, SortField
 
 # Fields resolved from base columns; anything else comes from extra_data
@@ -147,20 +149,28 @@ class ScoringSql:
     quality_select: str = ""
 
 
-def _branches(config: SearchConfig) -> list[tuple[str, dict[str, FieldConfig]]]:
-    """(type-match SQL template, effective field configs) in CASE order.
+# Settings name for the catch-all branch: no asset_types entry, so get_all_field_configs
+# and get_stemmed_fields fall back to the defaults.
+_DEFAULT_BRANCH = "__default__"
+
+
+def _branch_specs(config: SearchConfig) -> list[tuple[str, str]]:
+    """(type-match SQL template, type name its settings come from) in CASE order.
 
     Order mirrors get_all_field_configs: an explicitly configured type first,
     then ``asset-*`` falling back to the ``asset`` config, then the defaults.
     Templates use ``{ty}`` placeholders filled with bound names by the caller.
     """
-    out: list[tuple[str, dict[str, FieldConfig]]] = []
-    for name in config.asset_types:
-        out.append((f"type = {{ty:{name}}}", config.get_all_field_configs(name)))
+    out = [(f"type = {{ty:{name}}}", name) for name in config.asset_types]
     if "asset" in config.asset_types:
-        out.append(("type LIKE 'asset-%'", config.get_all_field_configs("asset")))
-    out.append(("TRUE", config.get_all_field_configs("__default__")))
+        out.append(("type LIKE 'asset-%'", "asset"))
+    out.append(("TRUE", _DEFAULT_BRANCH))
     return out
+
+
+def _branches(config: SearchConfig) -> list[tuple[str, dict[str, FieldConfig]]]:
+    """(type-match SQL template, effective field configs) in CASE order."""
+    return [(cond, config.get_all_field_configs(name)) for cond, name in _branch_specs(config)]
 
 
 def disabled_types_sql(config: SearchConfig, b: _Binder) -> str:
@@ -207,7 +217,8 @@ def _fill_types(template: str, config: SearchConfig, b: _Binder, ty_names: dict[
 def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
     """Compile the config scorer for ``tokens`` (already lower-cased by tokenize)."""
     b = _Binder()
-    branches = _branches(config)
+    specs = _branch_specs(config)
+    branches = [(cond, config.get_all_field_configs(name)) for cond, name in specs]
 
     # One bound name per configured type name.
     ty_names: dict[str, str] = {}
@@ -245,14 +256,28 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
     base_select = ", ".join([f"{branch_case} AS br"] + value_cols)
 
     toks = [_bind_token(t, b) for t in tokens]
+    # Stemming (#1851): mirrors search_scoring.stem_variants / score_item.
+    stem_words = [stem_variant(t) for t in tokens] if config.uses_stemming() else [None] * len(tokens)
+    stems = [_bind_token(w, b) if w is not None else None for w in stem_words]
+    stemmed = [config.get_stemmed_fields(name) for _, name in specs] if any(stems) else []
+    stem_w = _f8(config.stemming.weight)
     laterals: list[str] = []
     qexprs: dict[str, str] = {}  # quality column -> SQL over the base columns (b0)
 
-    def qcol(i: int, alias: str, fc: FieldConfig) -> str:
-        name = f"q{i}_{alias}_{fc.match_type.value}"
+    def qcol(i: int, alias: str, fc: FieldConfig, stem: bool = False) -> str:
+        # ``stem``: the quality of the token's stem variant (#1851)
+        name = f"q{'s' if stem else ''}{i}_{alias}_{fc.match_type.value}"
         if name not in qexprs:
-            qexprs[name] = _quality(f"b0.{alias}", toks[i], fc.match_type)
+            qexprs[name] = _quality(f"b0.{alias}", stems[i] if stem else toks[i], fc.match_type)
         return f"b.{name}"
+
+    def field_quality(i: int, bi: int, fname: str, fc: FieldConfig) -> str:
+        """The token's quality in one field; a stemmed field also takes its stem's,
+        weighted: ``GREATEST(term, weight x stem)``."""
+        q = qcol(i, value_alias[fname], fc)
+        if stems[i] is not None and fname in stemmed[bi]:
+            q = f"GREATEST({q}, {stem_w} * ({qcol(i, value_alias[fname], fc, stem=True)}))"
+        return q
 
     # Per token, the best field of the row's branch: the highest boost x quality
     # (a field with score 0 doesn't count), and the priority of the first field in
@@ -266,7 +291,7 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
         p_arms: list[str] = []
         for bi, (_, fcs) in enumerate(branches):
             fields = [
-                (f"({_f8(fc.boost)} * ({qcol(i, value_alias[fname], fc)}))", int(fc.priority))
+                (f"({_f8(fc.boost)} * ({field_quality(i, bi, fname, fc)}))", int(fc.priority))
                 for fname, fc in fcs.items()
             ]
             if not fields:
@@ -291,7 +316,8 @@ def build_scoring_sql(config: SearchConfig, tokens: list[str]) -> ScoringSql:
     prefilter = ""
     if toks and not _has_fuzzy(config):
         hay = "lower(concat_ws(' ', title, description, id, type, tags::text, extra_data::text))"
-        prefilter = "(" + " OR ".join(f"strpos({hay}, {tok.t}) > 0" for tok in toks) + ")"
+        terms = toks + [st for st in stems if st is not None]
+        prefilter = "(" + " OR ".join(f"strpos({hay}, {tok.t}) > 0" for tok in terms) + ")"
 
     n = len(toks)
     raw = " + ".join([_Q0] + [f"coalesce({token_score[i]}, {_Q0})" for i in range(n)])

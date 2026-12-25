@@ -7,6 +7,7 @@ Defines the schema for search_config.yaml which controls:
 - Field priorities for ranking
 - Boost values for scoring
 - Hybrid (keyword + semantic) fusion on the Postgres backend
+- Optional stemming of query terms (global default, per type, per field)
 """
 from enum import Enum
 from typing import Any, Dict, List, Optional
@@ -54,6 +55,11 @@ class FieldConfig(BaseModel):
     source: Optional[str] = Field(
         default=None,
         description="Source field path in extra_data (for extra_fields only)"
+    )
+    stemming: Optional[bool] = Field(
+        default=None,
+        description="Also match query terms by their stem in this field; "
+                    "unset = the asset type's setting, else the global default"
     )
 
 
@@ -107,6 +113,11 @@ class AssetTypeConfig(BaseModel):
     extra_fields: Dict[str, FieldConfig] = Field(
         default_factory=dict,
         description="Additional custom fields to index for this asset type"
+    )
+    stemming: Optional[bool] = Field(
+        default=None,
+        description="Stemming for this type's fields that don't set it themselves; "
+                    "unset = the global default"
     )
 
 
@@ -165,6 +176,24 @@ class HybridConfig(BaseModel):
     )
 
 
+class StemmingConfig(BaseModel):
+    """Match query terms by their stem too (#1851): "customers" also finds
+    "Customer", "policy" also finds "Policies".
+
+    Query-side only (``common.search_stemming``), so no reindex is needed. Off by
+    default: it finds more, but the extra matches are looser ("polic" also finds
+    "police") and can push the best answer down. On the labeled evaluation
+    (tests/eval) it lowers recall@5 slightly (one plain-language query), so it
+    is a choice for catalogs where plural queries matter. ``weight`` scales a
+    match that only the stem makes, so exact-form matches still rank first;
+    0.5 and 0.75 score the same there, 1.0 scores lower.
+    Per-type and per-field ``stemming: true|false`` override ``enabled``.
+    """
+    enabled: bool = Field(default=False, description="Global default for fields and types that don't set stemming")
+    weight: float = Field(default=0.5, ge=0.0, le=1.0,
+                          description="Score factor of a match made only through the stem (1 = as the term itself)")
+
+
 class SearchConfig(BaseModel):
     """
     Root configuration model for search indexing and ranking.
@@ -191,6 +220,10 @@ class SearchConfig(BaseModel):
     hybrid: HybridConfig = Field(
         default_factory=HybridConfig,
         description="Keyword + semantic fusion (Postgres backend)"
+    )
+    stemming: StemmingConfig = Field(
+        default_factory=StemmingConfig,
+        description="Match query terms by their stem too (off by default)"
     )
 
     def get_effective_field_config(
@@ -273,6 +306,47 @@ class SearchConfig(BaseModel):
         # Filter to only indexed fields
         return {k: v for k, v in result.items() if v.indexed}
 
+    def uses_stemming(self) -> bool:
+        """Whether any field anywhere can stem (False = scoring exactly as without stemming)."""
+        if self.stemming.enabled:
+            return True
+        d = self.defaults.fields
+        if any(fc.stemming for fc in (d.title, d.description, d.tags)):
+            return True
+        return any(
+            a.stemming or any(fc.stemming for fc in (*a.fields.values(), *a.extra_fields.values()))
+            for a in self.asset_types.values()
+        )
+
+    def get_stemmed_fields(self, asset_type: str) -> frozenset:
+        """Names of the indexed fields of ``asset_type`` that match query stems.
+
+        Most specific setting wins: the type's own field (``fields`` /
+        ``extra_fields``), then the type's ``stemming``, then an inherited default
+        field's ``stemming``, then ``stemming.enabled``. Type lookup mirrors
+        :meth:`get_all_field_configs` (``asset-*`` falls back to ``asset``).
+        """
+        asset_config = self.asset_types.get(asset_type)
+        if not asset_config and asset_type.startswith("asset-"):
+            asset_config = self.asset_types.get("asset")
+        own: set = set()
+        if asset_config:
+            own = set(asset_config.fields) | set(asset_config.extra_fields)
+        type_flag = asset_config.stemming if asset_config else None
+        out = set()
+        for name, fc in self.get_all_field_configs(asset_type).items():
+            if name in own and fc.stemming is not None:
+                on = fc.stemming
+            elif type_flag is not None:
+                on = type_flag
+            elif fc.stemming is not None:
+                on = fc.stemming
+            else:
+                on = self.stemming.enabled
+            if on:
+                out.add(name)
+        return frozenset(out)
+
 
 # API models for exposing configuration via REST endpoints
 
@@ -282,6 +356,7 @@ class SearchConfigUpdate(BaseModel):
     asset_types: Optional[Dict[str, AssetTypeConfig]] = None
     ranking: Optional[RankingConfig] = None
     hybrid: Optional[HybridConfig] = None
+    stemming: Optional[StemmingConfig] = None
 
 
 class SearchConfigResponse(BaseModel):
@@ -294,7 +369,8 @@ class SearchConfigResponse(BaseModel):
     # not part of the saved YAML). None when no search manager is running.
     search_status: Optional[Dict[str, Any]] = None
     hybrid: HybridConfig = Field(default_factory=HybridConfig)
-    
+    stemming: StemmingConfig = Field(default_factory=StemmingConfig)
+
     @classmethod
     def from_config(cls, config: SearchConfig) -> "SearchConfigResponse":
         """Create response from SearchConfig."""
@@ -304,5 +380,6 @@ class SearchConfigResponse(BaseModel):
             asset_types=config.asset_types,
             ranking=config.ranking,
             hybrid=config.hybrid,
+            stemming=config.stemming,
         )
 

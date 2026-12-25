@@ -1,0 +1,94 @@
+{
+  "title": "KPI-Konsistenz",
+  "description": "Kennzahlen in Metric Views, die dieselbe KPI berechnen, oder denselben Namen unterschiedlich. Prüfen Sie jedes Paar und markieren Sie es als verschieden, verknüpfen Sie es mit einem kanonischen Konzept oder veralten Sie das Duplikat.",
+  "lastRun": "Letzte Erkennung über {{measures}} Kennzahlen,",
+  "runDetection": "Erkennung starten",
+  "linkedTo": "verknüpft mit {{concepts}}",
+  "definitionHidden": "Sie können eine dieser Metric Views im Unity Catalog nicht lesen, daher werden die Definitionen nicht angezeigt.",
+  "decidedBy": "{{action}} von {{user}}",
+  "noLongerDetected": "Dieses Paar wird nicht mehr erkannt: Eine Definition hat sich geändert.",
+  "filter": {
+    "status": "Status",
+    "allStatuses": "Alle Status",
+    "verdict": "Urteil",
+    "allVerdicts": "Alle Urteile",
+    "search": "Kennzahlen suchen"
+  },
+  "status": {
+    "pending": "Offen",
+    "distinct": "Verschieden",
+    "dismissed": "Verworfen",
+    "resolved": "Gelöst"
+  },
+  "action": {
+    "mark_distinct": "Als verschieden markieren",
+    "dismiss": "Verwerfen",
+    "link_concept": "Mit Konzept verknüpfen",
+    "deprecate": "Duplikat als veraltet markieren",
+    "reopen": "Wieder öffnen"
+  },
+  "reason": {
+    "environment_copy": "Umgebungskopie",
+    "regional_variant": "Regionale Variante",
+    "intentional_variant": "Beabsichtigte Variante",
+    "other": "Sonstiges"
+  },
+  "batch": {
+    "label": "Stapelprüfung",
+    "selectAll": "Alle auswählen",
+    "select": "{{a}} und {{b}} auswählen",
+    "selected_one": "{{count}} ausgewählt",
+    "selected_other": "{{count}} ausgewählt"
+  },
+  "column": {
+    "verdict": "Urteil",
+    "measures": "Kennzahlen",
+    "similarity": "Ähnlichkeit",
+    "status": "Status"
+  },
+  "empty": "Keine Kandidaten. Starten Sie die Erkennung, um doppelte und widersprüchliche Kennzahlen zu finden.",
+  "toggleDetails": "Details anzeigen",
+  "paging": "{{from}}-{{to}} von {{total}}",
+  "toast": {
+    "runFailed": "Die Erkennung ist fehlgeschlagen",
+    "runDone_one": "Erkennung abgeschlossen: {{count}} neuer Kandidat",
+    "runDone_other": "Erkennung abgeschlossen: {{count}} neue Kandidaten",
+    "decided_one": "{{count}} entschieden",
+    "decided_other": "{{count}} entschieden",
+    "failed_one": "{{count}} konnte nicht entschieden werden",
+    "failed_other": "{{count}} konnten nicht entschieden werden"
+  },
+  "dialog": {
+    "reasonRequired": "Grund (erforderlich)",
+    "reasonOptional": "Grund (optional)",
+    "mark_distinct": {
+      "description": "Sie bleiben aus der Liste, bis sich eine Definition ändert.",
+      "confirm": "Als verschieden markieren",
+      "reasonCode": "Warum sind sie verschieden?",
+      "reasonPlaceholder": "Grund wählen",
+      "title_one": "{{count}} als verschieden markieren",
+      "title_other": "{{count}} als verschieden markieren"
+    },
+    "link_concept": {
+      "description": "Beide Kennzahlen jedes Paars werden mit dem kanonischen Konzept verknüpft.",
+      "confirm": "Verknüpfen",
+      "iri": "IRI des kanonischen Konzepts",
+      "title_one": "{{count}} mit einem Konzept verknüpfen",
+      "title_other": "{{count}} mit einem Konzept verknüpfen"
+    },
+    "deprecate": {
+      "title": "Duplikat als veraltet markieren",
+      "description": "Das Metric-View-Asset wird als veraltet markiert.",
+      "confirm": "Als veraltet markieren",
+      "target": "Welche Metric View ist das Duplikat?"
+    }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Diese Entscheidung hat ein Metric-View-Asset als veraltet markiert. Machen Sie das zuerst rückgängig und öffnen Sie den Kandidaten dann wieder.",
+    "overlap_reopen_has_side_effects_link_concept": "Diese Entscheidung hat die Kennzahlen mit einem Konzept verknüpft. Entfernen Sie diese Verknüpfungen zuerst und öffnen Sie den Kandidaten dann wieder.",
+    "overlap_decision_failed": "Die Entscheidung konnte nicht angewendet werden. Sie wurde nicht gespeichert.",
+    "overlap_decision_not_allowed": "Der Kandidat ist in einem Zustand, der diese Entscheidung nicht erlaubt.",
+    "overlap_decision_invalid": "Der Entscheidung fehlen erforderliche Angaben.",
+    "overlap_candidate_not_found": "Der Kandidat existiert nicht mehr."
+  }
+}

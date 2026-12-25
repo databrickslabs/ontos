@@ -206,6 +206,14 @@ class Settings(BaseSettings):
     # default; when off, the BM25 path is never called and search results don't change.
     SEARCH_BM25_ENABLED: bool = Field(False, env='SEARCH_BM25_ENABLED')
 
+    # KPI consistency (#1263): when a metric view's stored definition changes (import, refresh),
+    # re-check that view's measure pairs and update the worklist. Off by default: each check
+    # reads every stored metric view, which adds up on a bulk import. The run endpoint
+    # (POST /api/semantic-overlap/runs) always works.
+    KPI_CONSISTENCY_INCREMENTAL_CHECK: bool = Field(
+        False, env='KPI_CONSISTENCY_INCREMENTAL_CHECK',
+    )
+
     # Workflow scheduler (#941): runs active workflows with a `scheduled` trigger.
     # No fixed polling: the thread sleeps until the next known slot and reads the
     # database only when a slot is due or a workflow changed, so Lakebase can idle.

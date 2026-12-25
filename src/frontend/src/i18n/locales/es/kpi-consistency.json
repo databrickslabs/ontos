@@ -1,0 +1,94 @@
+{
+  "title": "Consistencia de KPI",
+  "description": "Medidas de metric views que calculan el mismo KPI, o el mismo nombre de forma distinta. Revise cada par y márquelo como distinto, vincúlelo a un concepto canónico o deprecie el duplicado.",
+  "lastRun": "Última detección sobre {{measures}} medidas,",
+  "runDetection": "Ejecutar detección",
+  "linkedTo": "vinculada a {{concepts}}",
+  "definitionHidden": "No puede leer una de estas metric views en Unity Catalog, por lo que no se muestran las definiciones.",
+  "decidedBy": "{{action}} por {{user}}",
+  "noLongerDetected": "Este par ya no se detecta: cambió una definición.",
+  "filter": {
+    "status": "Estado",
+    "allStatuses": "Todos los estados",
+    "verdict": "Veredicto",
+    "allVerdicts": "Todos los veredictos",
+    "search": "Buscar medidas"
+  },
+  "status": {
+    "pending": "Pendiente",
+    "distinct": "Distinto",
+    "dismissed": "Descartado",
+    "resolved": "Resuelto"
+  },
+  "action": {
+    "mark_distinct": "Marcar como distinto",
+    "dismiss": "Descartar",
+    "link_concept": "Vincular a concepto",
+    "deprecate": "Deprecar duplicado",
+    "reopen": "Reabrir"
+  },
+  "reason": {
+    "environment_copy": "Copia de entorno",
+    "regional_variant": "Variante regional",
+    "intentional_variant": "Variante intencional",
+    "other": "Otro"
+  },
+  "batch": {
+    "label": "Revisión por lotes",
+    "selectAll": "Seleccionar todo",
+    "select": "Seleccionar {{a}} y {{b}}",
+    "selected_one": "{{count}} seleccionado",
+    "selected_other": "{{count}} seleccionados"
+  },
+  "column": {
+    "verdict": "Veredicto",
+    "measures": "Medidas",
+    "similarity": "Similitud",
+    "status": "Estado"
+  },
+  "empty": "Sin candidatos. Ejecute la detección para buscar medidas duplicadas o en conflicto.",
+  "toggleDetails": "Mostrar detalles",
+  "paging": "{{from}}-{{to}} de {{total}}",
+  "toast": {
+    "runFailed": "La detección falló",
+    "runDone_one": "Detección terminada: {{count}} candidato nuevo",
+    "runDone_other": "Detección terminada: {{count}} candidatos nuevos",
+    "decided_one": "{{count}} decidido",
+    "decided_other": "{{count}} decididos",
+    "failed_one": "{{count}} no se pudo decidir",
+    "failed_other": "{{count}} no se pudieron decidir"
+  },
+  "dialog": {
+    "reasonRequired": "Motivo (obligatorio)",
+    "reasonOptional": "Motivo (opcional)",
+    "mark_distinct": {
+      "description": "Quedan fuera de la lista hasta que cambie una definición.",
+      "confirm": "Marcar como distinto",
+      "reasonCode": "¿Por qué son distintos?",
+      "reasonPlaceholder": "Elija un motivo",
+      "title_one": "Marcar {{count}} como distinto",
+      "title_other": "Marcar {{count}} como distintos"
+    },
+    "link_concept": {
+      "description": "Las dos medidas de cada par se vinculan al concepto canónico.",
+      "confirm": "Vincular",
+      "iri": "IRI del concepto canónico",
+      "title_one": "Vincular {{count}} a un concepto",
+      "title_other": "Vincular {{count}} a un concepto"
+    },
+    "deprecate": {
+      "title": "Deprecar un duplicado",
+      "description": "El activo metric view se marca como obsoleto.",
+      "confirm": "Deprecar",
+      "target": "¿Qué metric view es el duplicado?"
+    }
+  },
+  "error": {
+    "overlap_reopen_has_side_effects_deprecate": "Esta decisión deprecó un activo metric view. Revierta la deprecación primero y luego reabra el candidato.",
+    "overlap_reopen_has_side_effects_link_concept": "Esta decisión vinculó las medidas a un concepto. Elimine esos vínculos primero y luego reabra el candidato.",
+    "overlap_decision_failed": "No se pudo aplicar la decisión. No se guardó.",
+    "overlap_decision_not_allowed": "El candidato no está en un estado que permita esta decisión.",
+    "overlap_decision_invalid": "A la decisión le falta información necesaria.",
+    "overlap_candidate_not_found": "El candidato ya no existe."
+  }
+}

@@ -103,6 +103,7 @@ Exact fingerprints only catch copies. Two measures over the same data whose quer
   - `semantic_overlap_candidates`: id, run id, kind (`concept_concept`, `measure_measure`, `measure_concept_link`), subject A and B (entity type + id), fingerprints of A and B, signals (JSON), score, verdict, status (`pending`, `resolved`, `distinct`, `dismissed`), decision (action, reason, canonical IRI), decided by and at, `review_request_id`, `reviewed_asset_id`.
   - A `distinct` decision is keyed on the pair and both fingerprints: it suppresses the pair until either definition changes.
 - Whether #914 shares these tables is an open question; the `kind` column keeps the option.
+- **As implemented (phase 2).** Revision `ad3_semantic_overlap`. One candidate row per pair (unique on kind and the two lowercased entity ids, `a` sorting before `b`), updated in place. The decision is kept on the row; a decided pair is left alone while both full fingerprints are the same and reopens as pending when either changes. A pending pair the detection no longer finds is closed as `resolved` (`no_longer_detected`). Measures of deprecated assets are not compared. Only `measure_measure` is produced; `concept_concept` and `measure_concept_link` are reserved.
 
 ### Detection
 

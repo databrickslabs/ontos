@@ -1990,6 +1990,26 @@ ontos:subscriptionId a rdf:Property ;
 
 ---
 
+### KPI Consistency Across Metric Views
+
+**Concepts > Enrich > KPI consistency** lists pairs of metric view measures that compute the same
+KPI twice (duplicates), compute a same-named KPI differently (conflicts), or differ only in a filter,
+window or parameter (variants). Click **Run detection** to look for pairs now; it compares the stored
+fingerprints of the measures and needs no warehouse.
+
+- **Review.** Filter by status or verdict, open a row to see the components that differ, and select
+  rows to decide them in one batch.
+- **Mark as distinct** needs a reason (environment copy, regional variant, intentional variant, other;
+  a text for *other*). The pair stays out of the worklist until the definition of either measure
+  changes, then it comes back as pending.
+- **Link to concept** links both measures to a canonical concept. **Deprecate duplicate** marks one
+  metric view asset deprecated (needs write access to assets). **Dismiss** and **Reopen** change only
+  the worklist.
+- **Visibility.** A definition is shown only if you can read that metric view in Unity Catalog;
+  otherwise you see the asset names, linked concepts and the verdict.
+- Admins can also set `KPI_CONSISTENCY_INCREMENTAL_CHECK=true` to re-check a view's pairs whenever its
+  stored definition changes (off by default; it reads every stored metric view on each change).
+
 ## Compliance Checks
 
 Compliance Policies automate governance by checking data assets against defined rules.

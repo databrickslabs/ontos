@@ -38,6 +38,8 @@ from src.models.process_workflows import (
     TemplateVarGroup,
     TemplateVarsResponse,
     ends_process_run,
+    coerce_flag,
+    is_best_effort_step_type,
     is_conditional_step_type,
 )
 from src.repositories.process_workflows_repository import process_workflow_repo
@@ -158,6 +160,31 @@ def _update_gate_step_errors(workflow: ProcessWorkflowCreate) -> List[str]:
     return errors
 
 
+def _publish_gate_step_errors(workflow: ProcessWorkflowCreate) -> List[CodedMessage]:
+    """A ``before_publish`` gate can't publish or unpublish (#996).
+
+    Its publish step would run the gates of the same publication, find the
+    gate's own run still running, and never let it succeed.
+    """
+    from src.common.workflow_executor import (
+        PUBLICATION_ENTITY_ACTIONS, PUBLISH_GATE_STEP_NOT_ALLOWED,
+    )
+
+    if workflow.trigger is None or workflow.trigger.type != TriggerType.BEFORE_PUBLISH:
+        return []
+    errors = []
+    for step in workflow.steps:
+        step_type = getattr(step.step_type, 'value', step.step_type)
+        action = (step.config or {}).get('action')
+        if step_type == 'entity_action' and action in PUBLICATION_ENTITY_ACTIONS:
+            errors.append(CodedMessage(
+                f"Step '{step.step_id}': a before_publish gate can't {action}, "
+                "since that would wait for the gate's own run",
+                PUBLISH_GATE_STEP_NOT_ALLOWED, step=step.step_id, action=action,
+            ))
+    return errors
+
+
 def _missing(step: WorkflowStepCreate, text: str, fields: List[str]) -> CodedMessage:
     """A step config error for required settings, with the step and fields as params."""
     return CodedMessage(f"Step '{step.step_id}': {text}", 'step_config_missing',
@@ -169,6 +196,16 @@ def _schedules_changed() -> None:
     from src.controller.workflow_scheduler import notify_schedules_changed
 
     notify_schedules_changed()
+
+
+def _fail_flow_ignored(step: WorkflowStepCreate) -> CodedMessage:
+    """``fail_flow_on_failure: false`` on a step that always fails the run (B9): a warning, the flag is ignored."""
+    step_type = getattr(step.step_type, 'value', step.step_type)
+    return CodedMessage(
+        f"Step '{step.step_id}': fail_flow_on_failure: false is ignored; a failure of this step fails the run. "
+        "It applies only to notification and webhook steps",
+        'fail_flow_on_failure_ignored', step=step.step_id, step_type=step_type,
+    )
 
 
 def _step_issue(step: WorkflowStepCreate, issue: Dict[str, Any]) -> CodedMessage:
@@ -403,6 +440,8 @@ class WorkflowsManager:
                 
             except Exception as e:
                 logger.exception(f"Failed to load workflow from YAML: {e}")
+                # Drop what this workflow left uncommitted (a refused save, say), so the next one starts clean
+                self._db.rollback()
                 continue
         
         return result
@@ -817,6 +856,7 @@ class WorkflowsManager:
         if len(step_ids) != len(set(step_ids)):
             errors.append(CodedMessage("Duplicate step IDs found", 'duplicate_step_ids'))
         errors.extend(_update_gate_step_errors(workflow))
+        errors.extend(_publish_gate_step_errors(workflow))
 
         # Check step references
         step_id_set = set(step_ids)
@@ -852,6 +892,16 @@ class WorkflowsManager:
                         f"a {branch} condition ends the workflow as succeeded",
                         'conditional_branch_missing', step=step.step_id, branch=branch,
                     ))
+
+        # fail_flow_on_failure: false on a step that always fails the run is ignored at run time (B9)
+        for step in workflow.steps:
+            config = step.config or {}
+            if (
+                'fail_flow_on_failure' in config
+                and not is_best_effort_step_type(step.step_type)
+                and not coerce_flag(config['fail_flow_on_failure'], default=True)
+            ):
+                warnings.append(_fail_flow_ignored(step))
 
         # Check for unreachable steps (warning only)
         reachable = set()

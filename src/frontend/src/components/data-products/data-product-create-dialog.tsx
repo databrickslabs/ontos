@@ -28,7 +28,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2 } from 'lucide-react';
+
 import { ConsumerPrincipal, DataProduct, DataProductStatus } from '@/types/data-product';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
 import { useTeams } from '@/hooks/use-teams';
@@ -37,12 +37,17 @@ import { tagsForCreate, tagsForUpdate } from '@/lib/tag-payload';
 import { ConsumerGroupsPicker } from '@/components/data-products/consumer-groups-picker';
 import { useProjectContext } from '@/stores/project-store';
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error';
+import { LoadingSkeleton, SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useDataProductTypes } from '@/hooks/use-data-product-types';
 import {
   dataProductTypeLabel,
   defaultDataProductTypeKey,
   pickableDataProductTypes,
 } from '@/lib/data-product-types';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
+import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
+import { stageLabel } from '@/lib/lifecycle-stages';
 
 /**
  * ODPS v1.0.0 Data Product Creation Dialog
@@ -113,6 +118,15 @@ export default function DataProductCreateDialog({
   defaultProductTypeKey.current = defaultDataProductTypeKey(productTypeList);
 
   const dataProductCreateSchema = useMemo(() => buildDataProductCreateSchema(t), [t]);
+  // The lifecycle stage group of a new product; the status picker offers its
+  // stages (create) or the product's current stage and allowed next ones (edit)
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const isEditing = mode === 'edit' && Boolean(product);
+  const statusOptions = useStatusOptions('data_product', {
+    entityId: isEditing ? product?.id : null, groupId: isEditing ? null : groupId, enabled: open,
+    currentStatus: isEditing ? product?.status : null,
+  });
+  const initialKey = statusOptions.initial?.key;
 
   const form = useForm<FormData>({
     resolver: zodResolver(dataProductCreateSchema),
@@ -165,6 +179,7 @@ export default function DataProductCreateDialog({
         });
       } else {
         // Reset to defaults for create mode, default to current project
+        setGroupId(null);
         form.reset({
           name: '',
           version: '0.0.1',
@@ -197,6 +212,12 @@ export default function DataProductCreateDialog({
 
   const selectedProductType = form.watch('productType');
   const productTypeOptions = pickableDataProductTypes(productTypeList, selectedProductType);
+  // A new product starts in its group's first stage
+  useEffect(() => {
+    if (open && !isEditing && initialKey) {
+      form.setValue('status', initialKey, { shouldDirty: false });
+    }
+  }, [open, isEditing, initialKey, groupId, form]);
 
   const handleCloseAttempt = () => {
     // Check if form has been modified
@@ -292,6 +313,7 @@ export default function DataProductCreateDialog({
           name: data.name,
           version: data.version,
           status: data.status,
+          ...(groupId ? { lifecycleStageGroupId: groupId } : {}),
           domain_ids: data.domain_ids || [],
           primary_domain_id: data.primary_domain_id ?? null,
           tenant: data.tenant || undefined,
@@ -399,6 +421,14 @@ export default function DataProductCreateDialog({
             )}
           </div>
 
+          {!isEditing && (
+            <LifecycleGroupPicker
+              groups={statusOptions.groups}
+              value={groupId}
+              onChange={setGroupId}
+              id="product-lifecycle-group"
+            />
+          )}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="version">
@@ -427,9 +457,9 @@ export default function DataProductCreateDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {Object.values(DataProductStatus).map((status) => (
-                    <SelectItem key={status} value={status}>
-                      {t(`data-products:status.${status}`, status.charAt(0).toUpperCase() + status.slice(1))}
+                  {statusOptions.options.map((stage) => (
+                    <SelectItem key={stage.key} value={stage.key}>
+                      {stageLabel(stage, t)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -495,9 +525,10 @@ export default function DataProductCreateDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {teamsLoading ? (
-                    <SelectItem value="loading" disabled>
-                      {t('data-products:createDialog.loadingTeams')}
-                    </SelectItem>
+                    <LoadingSkeleton label={t('data-products:createDialog.loadingTeams')} className="space-y-2 p-2">
+                      <SkeletonLine height="h-4" width="w-3/4" />
+                      <SkeletonLine height="h-4" width="w-1/2" />
+                    </LoadingSkeleton>
                   ) : (
                     teams.map((team) => (
                       <SelectItem key={team.id} value={team.id}>
@@ -646,7 +677,7 @@ export default function DataProductCreateDialog({
               {t('common:actions.cancel')}
             </Button>
             <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isSubmitting && <ActionSpinner className="mr-2" />}
               {mode === 'edit' ? t('common:actions.saveChanges') : t('data-products:createDialog.createProductButton')}
             </Button>
           </DialogFooter>

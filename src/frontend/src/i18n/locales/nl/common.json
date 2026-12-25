@@ -214,7 +214,8 @@
     "permissionDenied": "Geen toegang",
     "notFound": "Niet gevonden",
     "required": "Dit veld is verplicht",
-    "invalidDate": "Ongeldige Datum"
+    "invalidDate": "Ongeldige Datum",
+    "versionsLoadFailed": "Kon {{kind}}-versies niet laden"
   },
   "tooltips": {
     "zoomIn": "Inzoomen",
@@ -326,6 +327,7 @@
       "on_certify": "Bij Certificeren",
       "on_decertify": "Bij Decertificeren",
       "before_status_change": "Voor Status Wijziging",
+      "before_publish": "Voor publicatie",
       "on_publish": "Bij Publiceren",
       "on_unpublish": "Bij Depubliceren",
       "on_job_success": "Job Succes",
@@ -363,7 +365,8 @@
       "ontology_concept": "Concept",
       "ontology_collection": "Collectie",
       "concept_changeset": "Concept-wijzigingsset",
-      "metric_view": "Metric View"
+      "metric_view": "Metric View",
+      "metadata_generation_run": "Generatierun"
     },
     "stepTypes": {
       "validation": "Validatie",
@@ -776,6 +779,7 @@
       "admin": "Beheerderstoegang",
       "readWrite": "Lees-/schrijftoegang",
       "readOnly": "Alleen-lezen toegang",
+      "use": "Gebruikstoegang",
       "none": "Geen toegang",
       "unknown": "Onbekende toegang"
     }
@@ -799,7 +803,25 @@
     "tabInfo": "Info",
     "tabMemberships": "Lidmaatschappen",
     "detailsFailed": "Ophalen van gebruikersdetails mislukt",
-    "loadFailed": "Laden van profielgegevens mislukt"
+    "loadFailed": "Laden van profielgegevens mislukt",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Werkruimtegroepen niet beschikbaar",
+        "description": "Databricks gaf geen groepen voor u terug, dus uw e-mailadres wordt als enige groep gebruikt. Alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing."
+      },
+      "scope_missing": {
+        "title": "Ontos kan uw werkruimtegroepen niet lezen",
+        "description": "Uw Databricks-aanmelding voor deze app bevat niet de machtigingen die Ontos vraagt. Meestal is de machtigingsvraag van de app niet geaccepteerd. U bent alleen via e-mail aangemeld, dus alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing. Vraag uw Ontos-beheerder om u te helpen de machtigingen van de app te verlenen."
+      },
+      "user_token_missing": {
+        "title": "Ontos kan uw werkruimtegroepen niet lezen",
+        "description": "Databricks heeft uw gebruikersaanmelding niet aan Ontos doorgegeven, en de app kon u zelf niet opzoeken. U bent alleen via e-mail aangemeld, dus alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing. Vraag uw Ontos-beheerder de gebruikersautorisatie van de app te controleren."
+      },
+      "lookup_failed": {
+        "title": "Ontos kan uw werkruimtegroepen niet lezen",
+        "description": "Uw account kon niet uit Databricks worden gelezen. U bent alleen via e-mail aangemeld, dus alleen rollen die aan uw e-mailadres zijn toegewezen, zijn van toepassing. Laad de pagina opnieuw en neem contact op met uw Ontos-beheerder als het probleem blijft."
+      }
+    }
   },
   "importSummary": {
     "created": "Aangemaakt: {{created}}.",
@@ -835,6 +857,7 @@
       "replacement_is_self": "Een entiteit kan niet haar eigen vervanging zijn.",
       "replacement_not_found": "De vervanging {{replacementId}} is niet gevonden.",
       "replacement_retired": "De vervanging {{replacementId}} is buiten gebruik.",
+      "replacement_not_active": "De vervanging {{replacementId}} is niet goedgekeurd of actief.",
       "replacement_deprecated": "De vervanging {{replacementId}} is verouderd.",
       "replacement_deprecated_replaced": "De vervanging {{replacementId}} is verouderd; ze wordt vervangen door {{replacedBy}}.",
       "replacement_leads_back": "De vervanging {{replacementId}} leidt terug naar deze entiteit: {{chain}}."
@@ -847,7 +870,8 @@
       "imported_replacement_leads_back": "De vervanging {{replacementId}} leidt terug naar deze entiteit ({{chain}}) en is daarom niet gekoppeld.",
       "imported_status_mapped": "'{{status}}' is geen levenscyclusstatus en is daarom geïmporteerd als '{{mappedTo}}'.",
       "imported_legacy_status": "'{{status}}' is een oudere statusnaam en is daarom geïmporteerd als '{{mappedTo}}'.",
-      "imported_certified_as_active": "'{{status}}' is geen status meer en is daarom geïmporteerd als '{{mappedTo}}'. Certificering wordt niet geïmporteerd: certificeer de entiteit in Ontos."
+      "imported_certified_as_active": "'{{status}}' is geen status meer en is daarom geïmporteerd als '{{mappedTo}}'. Certificering wordt niet geïmporteerd: certificeer de entiteit in Ontos.",
+      "imported_lifecycle_group_unknown": "De levenscyclus ‘{{group}}’ bestaat hier niet en is daarom geïmporteerd in ‘{{mappedTo}}’."
     },
     "notice": {
       "deprecated": "Verouderd",
@@ -877,6 +901,16 @@
     "entity_not_mapping": "Niet geïmporteerd: het item is geen object.",
     "file_unparseable": "Het bestand kon niet worden gelezen. De serverlogs bevatten de details.",
     "file_not_utf8": "Het bestand is geen geldige UTF-8-tekst (verwacht een ODCS-bestand .yaml, .yml of .json).",
+    "odcs_fields_not_exported": "Geïmporteerd. Ontos bewaart {{fields}}, maar die horen niet bij ODCS {{apiVersion}}, dus de export laat ze weg. Upgrade het contract naar {{latestVersion}} om ze te exporteren.",
+    "compliance_values_unmatched_one": "Geïmporteerd, maar {{count}} compliancewaarde is niet geschreven ({{referenceIds}}): geen veld van de actieve sjabloon neemt hem op. Hij blijft bij het product bewaard.",
+    "compliance_values_unmatched_other": "Geïmporteerd, maar {{count}} compliancewaarden zijn niet geschreven ({{referenceIds}}): geen veld van de actieve sjabloon neemt ze op. Ze blijven bij het product bewaard.",
+    "compliance_values_not_owner_one": "Geïmporteerd, maar de compliancewaarde is niet geschreven: alleen de eigenaren van het product of een beheerder kunnen hem invullen. Hij blijft bij het product bewaard.",
+    "compliance_values_not_owner_other": "Geïmporteerd, maar de {{count}} compliancewaarden zijn niet geschreven: alleen de eigenaren van het product of een beheerder kunnen ze invullen. Ze blijven bij het product bewaard.",
+    "compliance_values_no_permission_one": "Geïmporteerd zonder de compliancewaarde: u mag geen compliancewaarden bewerken.",
+    "compliance_values_no_permission_other": "Geïmporteerd zonder de {{count}} compliancewaarden: u mag geen compliancewaarden bewerken.",
+    "compliance_values_too_large": "Geïmporteerd zonder de compliancewaarden: het item overschrijdt de limiet van {{maxKeys}} velden of {{maxKb}} KB.",
+    "compliance_values_not_stored_one": "Geïmporteerd, maar de compliancewaarde kon niet worden opgeslagen. De serverlogboeken bevatten de details.",
+    "compliance_values_not_stored_other": "Geïmporteerd, maar de {{count}} compliancewaarden konden niet worden opgeslagen. De serverlogboeken bevatten de details.",
     "status": {
       "created": "Aangemaakt",
       "skipped": "Overgeslagen",

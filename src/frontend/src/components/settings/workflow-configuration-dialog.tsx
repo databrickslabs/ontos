@@ -8,10 +8,30 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { useApi } from '@/hooks/use-api';
-import { Loader2 } from 'lucide-react';
+
+import { ContentSkeleton } from '@/components/common/content-skeleton';
 import EntityPatternsField from './entity-patterns-field';
 import TagSyncConfigsField from './tag-sync-configs-field';
 import { WorkflowParameterDefinition, EntityPatternConfig, TagSyncConfig } from '@/types/workflow-configurations';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+
+// Stands in for the parameters while they load (see ContentSkeleton). The
+// prefixed names keep the sample's field ids apart from real ones, and no
+// stored configuration value matches them, so the sample fields are empty.
+const SAMPLE_PARAMETER_DEFS: WorkflowParameterDefinition[] = [
+  { name: '__sample_catalog', type: 'string', description: 'Catalog to scan' },
+  { name: '__sample_max_rows', type: 'integer', min_value: 1, max_value: 1000 },
+  { name: '__sample_enabled', type: 'boolean' },
+];
+
+// Radix Select cannot use '' as an item value
+const NO_TEAM = '__no_team__';
+
+interface TeamOption {
+  id: string;
+  name: string;
+  title?: string | null;
+}
 
 interface WorkflowConfigurationDialogProps {
   open: boolean;
@@ -34,8 +54,12 @@ export default function WorkflowConfigurationDialog({
   const [configuration, setConfiguration] = useState<Record<string, any>>({});
   // Version of the saved configuration as read; the save sends it back (409 if stale).
   const [configVersion, setConfigVersion] = useState<number>(0);
-  const [loading, setLoading] = useState(false);
+  // Starts loading: the first open shows the skeleton, not "no parameters"
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // Teams for `team` parameters: null until loaded, 'failed' when the list is denied
+  const [teams, setTeams] = useState<TeamOption[] | 'failed' | null>(null);
+  const hasTeamParameter = parameterDefs.some(def => def.type === 'team');
   // The saved configuration couldn't be read: saving would overwrite it with defaults.
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -54,11 +78,26 @@ export default function WorkflowConfigurationDialog({
   useEffect(() => {
     if (open && workflowId) {
       loadConfiguration();
+    } else if (!workflowId) {
+      // Nothing to load: show the empty state, not the skeleton
+      setLoading(false);
     }
   }, [open, workflowId]);
 
+  useEffect(() => {
+    if (!open || !hasTeamParameter) return;
+    let cancelled = false;
+    get<TeamOption[]>('/api/teams').then(response => {
+      if (cancelled) return;
+      setTeams(response.error || !Array.isArray(response.data) ? 'failed' : response.data);
+    });
+    return () => { cancelled = true; };
+  }, [open, hasTeamParameter, get]);
+
   const loadConfiguration = async () => {
     setLoading(true);
+    // Each open loads the teams again: an earlier list or failure isn't shown
+    setTeams(null);
     setLoadFailed(false);
     // Never carry another workflow's (or an earlier load's) version into a save.
     setConfigVersion(0);
@@ -113,14 +152,16 @@ export default function WorkflowConfigurationDialog({
   const handleSave = async () => {
     setSaving(true);
     try {
-      const result = await put(
+      const result = await put<{ warnings?: { code: string; params?: Record<string, unknown>; message?: string }[] }>(
         `/api/jobs/workflows/${encodeURIComponent(workflowId)}/configuration`,
         { configuration, version: configVersion }
       );
       if (result.error) {
-        // Nothing was kept (stale version, rolled-back job update, invalid schedule):
-        // stay open with the edits so the admin can act on the message.
-        showError(errorText(result, 'settings:workflowConfig.saveError'));
+        // Nothing was kept (stale version, rolled-back job update, invalid schedule,
+        // unknown team): stay open with the edits so the admin can act on the message.
+        showError(result.errorCode === 'team_not_found'
+          ? t('settings:workflowConfig.errors.teamNotFound', { teamId: result.errorParams?.team_id ?? '' })
+          : errorText(result, 'settings:workflowConfig.saveError'));
         return;
       }
 
@@ -128,6 +169,17 @@ export default function WorkflowConfigurationDialog({
         title: t('common:status.success'),
         description: t('settings:workflowConfig.saveSuccess')
       });
+      // Saved, but the installed job couldn't be given new arguments
+      for (const warning of result.data?.warnings ?? []) {
+        toast({
+          title: t('common:status.warning'),
+          description: warning.code === 'job_arguments_not_updated'
+            ? t('settings:workflowConfig.warnings.jobArgumentsNotUpdated', {
+              arguments: ((warning.params?.arguments as string[] | undefined) ?? []).join(', '),
+            })
+            : warning.message ?? warning.code,
+        });
+      }
 
       onOpenChange(false);
     } catch (error: any) {
@@ -226,6 +278,50 @@ export default function WorkflowConfigurationDialog({
           </div>
         );
       
+      case 'team': {
+        const teamList = Array.isArray(teams) ? teams : [];
+        const selected = typeof value === 'string' && value ? value : '';
+        // A saved team that no longer exists stays visible, so it can be cleared.
+        // Until the list loads (or when it can't), the saved id is shown as it is.
+        const loaded = Array.isArray(teams);
+        const missing = selected && loaded && !teamList.some(team => team.id === selected);
+        return (
+          <div key={paramDef.name} className="space-y-2">
+            <Label htmlFor={paramDef.name}>
+              {paramDef.name}
+              {paramDef.required && <span className="text-red-500 ml-1">*</span>}
+            </Label>
+            {paramDef.description && (
+              <p className="text-sm text-muted-foreground">{paramDef.description}</p>
+            )}
+            <Select
+              value={selected || NO_TEAM}
+              onValueChange={(val) => setConfiguration({ ...configuration, [paramDef.name]: val === NO_TEAM ? null : val })}
+              disabled={teams === 'failed'}
+            >
+              <SelectTrigger id={paramDef.name}>
+                <SelectValue placeholder={t('settings:workflowConfig.noTeam')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_TEAM}>{t('settings:workflowConfig.noTeam')}</SelectItem>
+                {missing && (
+                  <SelectItem value={selected}>{t('settings:workflowConfig.unknownTeam', { teamId: selected })}</SelectItem>
+                )}
+                {selected && !loaded && <SelectItem value={selected}>{selected}</SelectItem>}
+                {teamList.map(team => (
+                  <SelectItem key={team.id} value={team.id}>
+                    {team.title || team.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {teams === 'failed' && (
+              <p className="text-sm text-destructive">{t('settings:workflowConfig.teamsUnavailable')}</p>
+            )}
+          </div>
+        );
+      }
+
       case 'entity_patterns':
         return (
           <div key={paramDef.name} className="space-y-2">
@@ -277,26 +373,23 @@ export default function WorkflowConfigurationDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-8 w-8 animate-spin" />
-          </div>
-        ) : (
-          <div className="space-y-6 py-4">
-            {parameterDefs.length === 0 ? (
-              <p className="text-muted-foreground">{t('settings:workflowConfig.noParameters')}</p>
-            ) : (
-              parameterDefs.map(paramDef => renderField(paramDef))
-            )}
-          </div>
-        )}
+        <ContentSkeleton
+          data={parameterDefs}
+          sample={SAMPLE_PARAMETER_DEFS}
+          loading={loading}
+          empty={parameterDefs.length === 0}
+          emptyMessage={<p className="text-muted-foreground py-4">{t('settings:workflowConfig.noParameters')}</p>}
+          contentClassName="space-y-6 py-4"
+        >
+          {(defs) => defs.map(paramDef => renderField(paramDef))}
+        </ContentSkeleton>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             {t('common:actions.cancel')}
           </Button>
           <Button onClick={handleSave} disabled={loading || saving || loadFailed}>
-            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {saving && <ActionSpinner className="mr-2" />}
             {t('settings:workflowConfig.saveButton')}
           </Button>
         </DialogFooter>

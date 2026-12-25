@@ -131,6 +131,10 @@
         "failClosed": "このゲートを評価できない場合は更新を拒否する",
         "failClosedHint": "Fail closed: このゲートの評価でエラーが発生した場合（通常の失敗ではない場合）、更新は拒否されます。オフ（fail open）の場合、更新は実行され、エラーはログと監査に記録されます。"
       },
+      "publishGate": {
+        "failClosed": "このゲートを評価できない場合は公開を拒否する",
+        "failClosedHint": "Fail closed: このゲートの評価でエラーが発生した場合 (通常の失敗ではない場合)、公開は拒否されます。オフ (fail open) の場合は公開され、エラーはログと監査に記録されます。ゲートは現在のバージョンで成功するまで公開をブロックします。承認ステップは承認者を待ちます。"
+      },
       "disabledFor": {
         "title": "無効にする対象",
         "hint": "このゲートは、ここに挙げたドメイン、データプロダクト、データコントラクトでは実行されません（ドメインはその配下のプロダクトとコントラクトを含みます）。スキップはすべてログと監査に記録されます。",
@@ -353,6 +357,9 @@
       "updateGate": {
         "stepNotAllowed": "ステップ「{{step}}」({{type}}) は before update ゲートでは実行できません。更新が拒否されても、その処理は実行済みのまま残ります。ステップを削除するか、on update ワークフローに移してください。"
       },
+      "publishGate": {
+        "stepNotAllowed": "ステップ \"{{step}}\": 公開前ゲートは公開や公開取り消しを行えません。公開がゲート自身の実行を待つことになるためです。ステップを削除するか、公開時ワークフローに移動してください。"
+      },
       "branch": {
         "on_pass": "成功時",
         "on_fail": "失敗時"
@@ -436,6 +443,7 @@
       "own_access_request_approval": "自分のアクセスリクエストは判断できません。",
       "own_owner_approval": "この承認は所有者が行います。ご自身のリクエストは承認できません。",
       "own_change_request_approval": "自分の変更リクエストは承認できません。",
+      "own_review_approval": "自分のレビュー依頼は承認できません。",
       "approval_already_decided": "この承認はすでにあなたが判断済みです。",
       "approval_not_an_approver": "このステップは承認者だけが判断できます。",
       "approval_no_longer_pending": "この承認はすでに判断済みです。"
@@ -449,7 +457,8 @@
       "access_grant": "アクセス付与",
       "asset": "資産",
       "ontology_concept": "コンセプト",
-      "concept": "コンセプト"
+      "concept": "コンセプト",
+      "metadata_generation_run": "生成実行"
     },
     "fields": {
       "product_id": "製品 ID",
@@ -596,6 +605,7 @@
       "rule_where_evaluation_failed": "ポリシー '{{policyName}}' の WHERE 句を {{entityType}} {{entityId}} で評価できませんでした",
       "tag_not_found": "タグ '{{tag}}' がタグカタログに見つからなかったため、割り当てませんでした",
       "update_gate_step_not_allowed": "{{stepType}} ステップは before update ゲートでは実行できません。更新が拒否されても、その処理は実行済みのまま残ります。ステップを削除するか、on update ワークフローに移してください。",
+      "publish_gate_step_not_allowed": "公開前ゲートは公開や公開取り消しを行えません。公開がゲート自身の実行を待つことになります。ゲートからステップを削除してください。",
       "approval_rejected": "リクエストが却下されました",
       "maturity_bulk_run_in_progress": "アセット成熟度の一括評価がすでに実行中のため、この実行は開始されませんでした",
       "maturity_bulk_scope_invalid": "ステップのカタログまたはスキーマが無効です",
@@ -631,7 +641,8 @@
       "started": "開始",
       "waitingAt": "待機中のステップ",
       "progress": "進捗"
-    }
+    },
+    "nonFatal": "失敗しましたが、実行は続行しました"
   },
   "nodes": {
     "checklistTitle": "チェックリスト",

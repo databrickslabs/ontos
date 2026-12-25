@@ -41,6 +41,7 @@ async def contracts_feature_admin(request: Request, current_user: CurrentUserDep
             user_groups=list(getattr(current_user, "groups", None) or []),
             feature_id="data-contracts",
             request=request,
+            user_username=getattr(current_user, "username", None),
         )
     except Exception:
         logger.exception("Feature-admin resolution failed for lineage access; treating as non-admin")
@@ -55,22 +56,24 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     visibility (``DataContractsManager._query_contracts``): admins see all;
     nobody else sees another user's personal draft (a first-stage row stamped
     with their ``draft_owner_id``); otherwise a contract is
-    visible when published (active/deprecated) or when the caller is elevated
-    for its version family (draft owner or owning-team member of any version).
-    Both fail closed.
+    visible when published (active/deprecated), when the caller is elevated
+    for its version family (draft owner or owning-team member of any version),
+    or when the caller created it and no team owns it. Both fail closed.
     """
-    from src.common.version_visibility import is_admin_only_status, is_visible_consumer
+    from src.common.version_visibility import (
+        caller_identities,
+        is_admin_only_status,
+        is_visible_consumer,
+        owns_draft,
+    )
+    from src.controller.data_contracts_manager import DataContractsManager
     from src.controller.lifecycle_service import lifecycle_service
     from src.db_models.data_contracts import DataContractDb
     from src.routes.data_product_routes import _caller_can_read_product
 
     groups = list(getattr(current_user, "groups", None) or [])
     email = getattr(current_user, "email", None)
-    identities = {
-        str(v).lower()
-        for v in (getattr(current_user, "username", None), email)
-        if v
-    }
+    identities = caller_identities(getattr(current_user, "username", None), email)
     team_ids: list = []  # resolved lazily, once per request
 
     def caller_team_ids() -> set:
@@ -90,10 +93,9 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
     def can_read_contract(row) -> bool:
         if contracts_admin:
             return True
-        owner = getattr(row, "draft_owner_id", None)
         if (
-            owner
-            and str(owner).lower() not in identities
+            getattr(row, "draft_owner_id", None)
+            and not owns_draft(row, identities)
             and lifecycle_service.first_stage_of_row(row, "data_contract", db)
         ):
             # Someone else's personal draft (#1372): the stamp hides a row in
@@ -103,13 +105,16 @@ def build_lineage_access(request: Request, db, current_user, contracts_admin: bo
             return False
         if not is_admin_only_status(row) and is_visible_consumer(row):
             return True
+        if DataContractsManager._creator_reads(row, identities):
+            # Its creator, when no team owns it
+            return True
         family_id = row.version_family_id or row.id
         family = db.query(DataContractDb).filter(
             (DataContractDb.version_family_id == family_id) | (DataContractDb.id == family_id)
         ).all()
         teams = caller_team_ids()
         return any(
-            (c.draft_owner_id and str(c.draft_owner_id).lower() in identities)
+            (c.draft_owner_id and str(c.draft_owner_id).strip().lower() in identities)
             or (c.owner_team_id and str(c.owner_team_id) in teams)
             for c in family
         )
@@ -163,7 +168,7 @@ def get_impact_analysis(
     max_depth: int = Query(4, ge=1, le=10),
     manager: EntityRelationshipsManager = Depends(get_entity_relationships_manager),
 ):
-    """Get downstream impact graph from an entity (e.g. Policy or BusinessTerm).
+    """Get downstream impact graph from an entity (e.g. Policy or Concept).
 
     Traverses only downstream/outgoing relationships to find affected entities.
     """

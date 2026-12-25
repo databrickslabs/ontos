@@ -270,12 +270,13 @@
       "deleteTitle": "Levering verwijderen",
       "linkAsset": "Asset koppelen",
       "linkAssetsTitle": "Assets koppelen aan \"{{portName}}\"",
-      "linkAssetsDescription": "Alleen leverbare assettypes (Tabel, View, Dataset, API Endpoint, ML Model) kunnen aan een output poort worden gekoppeld.",
+      "linkAssetsDescription": "Alleen assettypes die de ontologie toestaat voor een output poort kunnen worden gekoppeld.",
       "linkedToPort": "gekoppeld aan poort",
       "assetsLinkedTitle": "Assets gekoppeld",
       "assetsLinked": "{{count}} asset(s) gekoppeld aan {{portName}}",
       "assetUnlinked": "Asset ontkoppeld",
       "linkAssetsFailed": "Koppelen van assets mislukt",
+      "linkAssetTypesFailed": "Kon de assettypes die deze poort kan koppelen niet laden. Probeer het opnieuw.",
       "unlinkAssetFailed": "Ontkoppelen van asset mislukt"
     },
     "description": {
@@ -377,7 +378,11 @@
       "unlinkContract": "Contract ontkoppelen van deze levering?",
       "createGenieSpace": "Een Genie Agent aanmaken voor \"{{name}}\"?"
     },
-    "contractDangling": "Contract bestaat niet meer"
+    "contractDangling": "Contract bestaat niet meer",
+    "errors": {
+      "complianceIncomplete": "Publiceren niet mogelijk: verplichte compliancevelden ontbreken: {{missing}}.",
+      "complianceIncompleteReactivate": "Het product kan niet opnieuw worden geactiveerd: verplichte compliancevelden ontbreken: {{missing}}."
+    }
   },
   "form": {
     "createTitle": "Dataproduct Aanmaken",
@@ -1215,5 +1220,29 @@
     "consumer-aligned": "Consumentgericht",
     "source": "Bron",
     "sink": "Bestemming"
+  },
+  "compliance": {
+    "modal": {
+      "defaultTitle": "Compliance",
+      "descriptionWrite": "Vul de complianceinformatie voor dit item in.",
+      "descriptionReadOnly": "Complianceinformatie voor dit item (alleen-lezen).",
+      "noTemplate": "Er is geen actieve compliancesjabloon voor dit item.",
+      "loadFailed": "Compliancegegevens laden mislukt",
+      "saved": "Opgeslagen",
+      "savedDescription": "Complianceinformatie bijgewerkt.",
+      "saveFailed": "Opslaan mislukt",
+      "yes": "Ja",
+      "no": "Nee",
+      "notSet": "Niet ingesteld",
+      "selectPlaceholder": "Selecteren…",
+      "noOptions": "Geen opties gedefinieerd.",
+      "low": "Laag",
+      "high": "Hoog",
+      "rangeLowLabel": "{{label}} minimum",
+      "rangeHighLabel": "{{label}} maximum",
+      "cancel": "Annuleren",
+      "close": "Sluiten",
+      "save": "Opslaan"
+    }
   }
 }

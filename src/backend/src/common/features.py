@@ -4,15 +4,25 @@ from typing import List, Dict, Type
 class FeatureAccessLevel(str, Enum):
     NONE = "None"           # No access
     READ_ONLY = "Read-only" # Can view data, cannot modify
+    USE = "Use"             # Authority Resolution only: resolves and records decisions for others; no authoring
     READ_WRITE = "Read/Write" # Can view and modify data within the feature
     FILTERED = "Filtered"   # Read/Write access, but only to a subset of data (e.g., based on domain) - Requires specific implementation per feature
     FULL = "Full"           # Full access within the feature scope (potentially includes config)
     ADMIN = "Admin"         # Full access + administrative actions (e.g., delete glossary, manage feature settings)
 
+# Retired features (#1206): their stored role grants are dropped, deliberately not mapped. The
+# Entitlements mockups never granted anything; Access Policies push real grants, so inheriting
+# their Admin level would escalate. The v81 migration keeps its own frozen copy of these ids.
+RETIRED_FEATURE_IDS = frozenset({'entitlements', 'entitlements-sync'})
+
 # Define the order of access levels from lowest to highest
-ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, int] = {
+# Use sits between Read-only and Filtered at 1.5, so every other level keeps its value:
+# role matching sums these ranks to break ties (settings_manager), and renumbering would
+# change which role wins for users without Authority Resolution.
+ACCESS_LEVEL_ORDER: Dict[FeatureAccessLevel, float] = {
     FeatureAccessLevel.NONE: 0,
     FeatureAccessLevel.READ_ONLY: 1,
+    FeatureAccessLevel.USE: 1.5,    # Above read-only, below read/write (Authority Resolution)
     FeatureAccessLevel.FILTERED: 2, # Filtered is higher than read-only
     FeatureAccessLevel.READ_WRITE: 3,
     FeatureAccessLevel.FULL: 4,
@@ -35,6 +45,15 @@ READ_ONLY_FULL_LEVELS = [
 ]
 ADMIN_ONLY_LEVELS = [
     FeatureAccessLevel.NONE,
+    FeatureAccessLevel.ADMIN,
+]
+# Authority Resolution: Use (resolve and record decisions for others) sits between
+# Read-only and Read/Write. No other feature offers it.
+AUTHORITY_RESOLUTION_LEVELS = [
+    FeatureAccessLevel.NONE,
+    FeatureAccessLevel.READ_ONLY,
+    FeatureAccessLevel.USE,
+    FeatureAccessLevel.READ_WRITE,
     FeatureAccessLevel.ADMIN,
 ]
 # Levels for "implicit" cross-cutting features that every authenticated user
@@ -100,6 +119,11 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_BUILD,  # lives under /concepts/mapping alongside Concepts
     },
+    'metadata-generation': {
+        'name': 'Metadata Generation',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_BUILD,
+    },
     'schema-importer': {
         # Cross-cutting: schema-importer has no top-level sidebar entry; it
         # is launched inline from Data Contracts / Data Products to populate
@@ -131,14 +155,14 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'allowed_levels': ADMIN_ONLY_LEVELS,  # Likely admin only
         'group': GROUP_GOVERN,
     },
-    'entitlements': {
-        'name': 'Entitlements',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages personas/groups
+    'access-policies': {
+        'name': 'Access Policies',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,  # Stewards author ODRL policies, audiences, asset collections
         'group': GROUP_GOVERN,
     },
-    'entitlements-sync': {
-        'name': 'Entitlements Sync',
-        'allowed_levels': ADMIN_ONLY_LEVELS,  # Admin manages sync jobs
+    'authority-resolution': {
+        'name': 'Authority Resolution',
+        'allowed_levels': AUTHORITY_RESOLUTION_LEVELS,  # Stewards author ARs, Use resolves and records for others, admins manage
         'group': GROUP_GOVERN,
     },
     'process-workflows': {
@@ -215,6 +239,14 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
     },
     'settings-lifecycle-stage-groups': {
         'name': 'Lifecycle Stage Groups',
+        'allowed_levels': READ_WRITE_ADMIN_LEVELS,
+        'group': GROUP_SETTINGS,
+    },
+    'settings-compliance-templates': {
+        # Admin management of compliance template DEFINITIONS (typed, grouped
+        # governance-field schemas). Distinct from per-entity value read/write
+        # which is gated by the cross-cutting `compliance-template-values`.
+        'name': 'Compliance Templates',
         'allowed_levels': READ_WRITE_ADMIN_LEVELS,
         'group': GROUP_SETTINGS,
     },
@@ -392,6 +424,15 @@ APP_FEATURES: Dict[str, Dict[str, str | List[FeatureAccessLevel]]] = {
         'group': GROUP_BUILD,
         'cross_cutting': True,
     },
+    'compliance-template-values': {
+        # Per-entity compliance template values, filled via the button+modal on
+        # entity detail pages. Read-only users can view; READ_WRITE can fill.
+        # No sidebar entry — the modal is surfaced inline.
+        'name': 'Compliance Template Values',
+        'allowed_levels': IMPLICIT_FEATURE_LEVELS,
+        'group': GROUP_GOVERN,
+        'cross_cutting': True,
+    },
 
     # --- Backend-only permissions ---
     # These gate backend APIs that are not currently surfaced in the UI for
@@ -445,6 +486,7 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'marketplace': 'data-products',
     'data-catalog': 'data-catalog',
     'assets': 'assets',
+    'metadata-generation': 'metadata-generation',
     'semantic-models': 'semantic-models',
     'data-contracts': 'data-contracts',
     'data-products': 'data-products',
@@ -453,8 +495,8 @@ NAV_MENU_ENTRIES: Dict[str, str] = {
     'master-data': 'master-data',
     'data-asset-reviews': 'data-asset-reviews',
     'security-features': 'security-features',
-    'entitlements': 'entitlements',
-    'entitlements-sync': 'entitlements-sync',
+    'access-policies': 'access-policies',
+    'authority-resolution': 'authority-resolution',
     'estate-manager': 'estate-manager',
     'catalog-commander': 'catalog-commander',
 }

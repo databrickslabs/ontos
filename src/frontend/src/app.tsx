@@ -36,9 +36,16 @@ import EstateManager from './views/estate-manager';
 import EstateDetailsView from './views/estate-details';
 import MasterDataManagement from './views/master-data-management';
 import SecurityFeatures from './views/security-features';
-import Entitlements from './views/entitlements';
-import EntitlementsSync from './views/entitlements-sync';
+import AccessPolicies from './views/access-policies';
+import AccessPolicyDetails from './views/access-policy-details';
+import AccessPolicyReleaseDetails from './views/access-policy-release-details';
+import AuthorityResolution from './views/authority-resolution';
+import AuthorityRelationDetails from './views/authority-relation-details';
+import AuthorityPolicies from './views/authority-policies';
+import AuthorityPolicyDetails from './views/authority-policy-details';
 import DataAssetReviews from './views/data-asset-reviews';
+import MetadataGenerationView from './views/metadata-generation';
+import MetadataGenerationRunDetails from './views/metadata-generation-run-details';
 import DataAssetReviewDetails from './views/data-asset-review-details';
 import DataCatalog from './views/data-catalog';
 import DataCatalogDetails from './views/data-catalog-details';
@@ -68,6 +75,7 @@ import DeliveryMethodsView from './views/delivery-methods';
 import BusinessOwnersView from './views/business-owners';
 import MyProducts from './views/my-products';
 import MyRequests from './views/my-requests';
+import AccessTerms from './views/access-terms';
 import OntologySearchView from './views/ontology-search';
 import CollectionsView from './views/collections';
 import HierarchyBrowserView from './views/hierarchy-browser';
@@ -75,6 +83,7 @@ import SchemaImporterView from './views/schema-importer';
 import SyncDomainsView from './views/sync-domains';
 import OwnerConsumersView from './views/owner-consumers';
 import OntologyGeneratorView from './views/ontology-generator';
+import { GraphCanvasSkeleton } from '@/components/common/list-view-skeleton';
 
 // Dev/prototype components
 const DevLineageView = lazy(() => import('./components/lineage/dev-lineage-route'));
@@ -107,6 +116,8 @@ import SettingsSemanticModelsView from './views/settings-semantic-models';
 import SettingsDataProductTypesView from './views/settings-data-product-types';
 import SettingsCertificationLevelsView from './views/settings-certification-levels';
 import SettingsMaturityLevelsView from './views/settings-maturity-levels';
+import SettingsComplianceTemplatesView from './views/settings-compliance-templates';
+import SettingsLifecycleStageGroupsView from './views/settings-lifecycle-stage-groups';
 
 export default function App() {
   const fetchUserInfo = useUserStore((state: any) => state.fetchUserInfo);
@@ -186,6 +197,7 @@ export default function App() {
               <Route path="/my-products" element={<MyProducts />} />
               <Route path="/my-products/:productId" element={<DataProductDetails />} />
               <Route path="/my-requests" element={<MyRequests />} />
+              <Route path="/access-terms/:agreementId" element={<AccessTerms />} />
               <Route path="/marketplace" element={<MarketplaceView />} />
               <Route path="/owner-consumers" element={<OwnerConsumersView />} />
               <Route path="/teams" element={<Navigate to="/settings/teams" replace />} />
@@ -200,6 +212,8 @@ export default function App() {
               <Route path="/schema-importer" element={<SchemaImporterView />} />
               <Route path="/domain-sync" element={<SyncDomainsView />} />
               <Route path="/ontology-generator" element={<Navigate to="/concepts/generator" replace />} />
+              <Route path="/metadata-generation" element={<MetadataGenerationView />} />
+              <Route path="/metadata-generation/runs/:runId" element={<MetadataGenerationRunDetails />} />
               <Route path="/data-asset-reviews" element={<DataAssetReviews />} />
               <Route path="/data-asset-reviews/:requestId" element={<DataAssetReviewDetails />} />
               <Route path="/data-catalog" element={<DataCatalog />} />
@@ -253,8 +267,16 @@ export default function App() {
 
               {/* Security */}
               <Route path="/security-features" element={<SecurityFeatures />} />
-              <Route path="/entitlements" element={<Entitlements />} />
-              <Route path="/entitlements-sync" element={<EntitlementsSync />} />
+              <Route path="/access-policies" element={<AccessPolicies />} />
+              <Route path="/access-policies/releases/:releaseId" element={<AccessPolicyReleaseDetails />} />
+              <Route path="/access-policies/:segment/:entityId" element={<AccessPolicyDetails />} />
+              {/* Retired mockups: Access Policies (audiences, targets) replace them. */}
+              <Route path="/entitlements" element={<Navigate to="/access-policies?tab=audiences" replace />} />
+              <Route path="/entitlements-sync" element={<Navigate to="/access-policies?tab=targets" replace />} />
+              <Route path="/authority-resolution" element={<AuthorityResolution />} />
+              <Route path="/authority-resolution/policies" element={<AuthorityPolicies />} />
+              <Route path="/authority-resolution/policies/:policyId" element={<AuthorityPolicyDetails />} />
+              <Route path="/authority-resolution/:relationId" element={<AuthorityRelationDetails />} />
 
               {/* Settings - sidebar layout with nested routes */}
               <Route path="/settings" element={<SettingsLayout />}>
@@ -275,6 +297,11 @@ export default function App() {
                 <Route path="data-product-types" element={<SettingsDataProductTypesView />} />
                 <Route path="certification-levels" element={<SettingsCertificationLevelsView />} />
                 <Route path="maturity-levels" element={<SettingsMaturityLevelsView />} />
+                <Route path="compliance-templates" element={<SettingsComplianceTemplatesView />} />
+                <Route
+                  path="lifecycle-stage-groups"
+                  element={<SettingsLifecycleStageGroupsView />}
+                />
                 <Route path="workflows" element={<Workflows />} />
                 <Route path="workflows/new" element={<WorkflowDesignerView />} />
                 <Route path="workflows/:workflowId" element={<WorkflowDesignerView />} />
@@ -299,7 +326,7 @@ export default function App() {
               <Route path="/user-docs/:docName" element={<DocumentationViewer />} />
 
               {/* Temporary dev route for lineage column view prototype */}
-              <Route path="/dev/lineage" element={<Suspense fallback={<div className="flex items-center justify-center h-96">Loading…</div>}><DevLineageView /></Suspense>} />
+              <Route path="/dev/lineage" element={<Suspense fallback={<div className="p-4"><GraphCanvasSkeleton showFilterPanel /></div>}><DevLineageView /></Suspense>} />
 
               <Route path="*" element={<NotFound />} />
             </Routes>

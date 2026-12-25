@@ -28,9 +28,7 @@
     "searchGraph": "Cerca nel grafo",
     "assetTypes": "Tipi di asset",
     "tags": "Tag",
-    "entitlements": "Entitlement",
     "securityFeatures": "Funzionalità di sicurezza",
-    "entitlementsSync": "Sincronizzazione entitlement",
     "general": "Generale",
     "uiCustomization": "Personalizzazione UI",
     "connectors": "Connettori",
@@ -114,6 +112,7 @@
     "dataProductTypes": "Tipi di prodotto dati",
     "certificationLevels": "Livelli di certificazione",
     "maturityLevels": "Livelli di maturità",
+    "complianceTemplates": "Modelli di conformità",
     "notificationRecipients": "Destinatari delle notifiche"
   },
   "accessDenied": {
@@ -256,6 +255,8 @@
       "newFile": "Nuovo file",
       "noChanges": "Nessuna modifica in sospeso",
       "noDiff": "Nessun diff disponibile",
+      "orphaned": "Orfano",
+      "orphanedHint": "Nessun record ha più questo file: Sincronizza tutto lo ha eliminato",
       "title": "Modifiche in sospeso"
     },
     "errorTitle": "Errore",
@@ -265,6 +266,10 @@
       "cloneSuccess": "Repository clonato correttamente",
       "pullError": "Impossibile eseguire il pull delle modifiche",
       "pullSuccess": "Repository aggiornato",
+      "syncSuccess": "Sincronizzazione completata",
+      "syncPartial": "Sincronizzazione completata con errori",
+      "syncSummary": "{{written}} scritti, {{unchanged}} invariati, {{deleted}} orfani eliminati, {{errors}} non riusciti",
+      "syncError": "Sincronizzazione non riuscita",
       "pushError": "Impossibile eseguire il push delle modifiche",
       "pushSuccess": "Modifiche inviate correttamente",
       "saveError": "Impossibile salvare le impostazioni Git",
@@ -273,6 +278,18 @@
     },
     "pendingChanges": "Modifiche in sospeso",
     "pullButton": "Pull",
+    "syncAllButton": "Sincronizza tutto",
+    "syncAllHint": "Scrivi tutti i record di governance nella copia di lavoro ed elimina i file orfani",
+    "syncItems": {
+      "git_sync_read_failed": "Non è stato possibile leggere i record {{entity_type}}; i loro file in {{file}}/ restano invariati.",
+      "git_sync_serialize_failed": "Non è stato possibile convertire {{entity_type}} {{entity_id}} in YAML; il suo file in {{file}}/ resta invariato.",
+      "delivery_git_filename_taken": "{{file}} è già usato da un altro record o da un file non scritto dall'app; {{entity_type}} {{entity_id}} non è stato scritto.",
+      "delivery_git_write_failed": "Impossibile scrivere {{file}} ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Impossibile eliminare il file orfano {{file}}.",
+      "git_sync_unknown_files_left": "{{count}} file senza record non sono stati scritti dall'app e restano invariati: {{files}}",
+      "git_sync_no_records_files_kept": "Nessun record {{entity_type}} trovato; i loro file restano invariati.",
+      "more": "…e altri {{count}}"
+    },
     "pushButton": "Push",
     "repoStatus": "Stato del repository",
     "saveButton": "Salva impostazioni",
@@ -291,8 +308,13 @@
     "errors": {
       "git_volume_invalid": "L'impostazione del volume \"{{value}}\" non indica un volume Unity Catalog. Usa /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> o il nome di un volume con catalogo e schema impostati nelle impostazioni generali.",
       "git_volume_sync_failed": "Impossibile scrivere {{path}} nel volume. La modifica è nel repository e viene inviata come sempre; verifica che l'app possa scrivere nel volume (WRITE VOLUME).",
+      "git_sync_in_progress": "È già in corso una sincronizzazione. Attendi che finisca, quindi riprova.",
+      "git_sync_unavailable": "Clona il repository Git prima di sincronizzare.",
       "git_push_conflict": "Il branch remoto {{branch}} contiene modifiche in conflitto con le modifiche locali a {{files}}. Non è stato inviato nulla e le modifiche sono ancora in sospeso. Risolvi il conflitto nel repository remoto, quindi esegui di nuovo il push.",
-      "git_push_rejected": "Il repository remoto ha rifiutato il push su {{branch}}. Le modifiche sono ancora in sospeso; verifica che il branch accetti push dall'app."
+      "git_push_rejected": "Il repository remoto ha rifiutato il push su {{branch}}. Le modifiche sono ancora in sospeso; verifica che il branch accetti push dall'app.",
+      "git_leftover_rebase_conflict": "Le modifiche scritte nella copia di lavoro durante un rebase interrotto sono in conflitto con {{branch}} in {{files}}. Non è stato inviato nulla; le modifiche restano nella copia di lavoro e nel commit di stash {{snapshot}}. Risolvi il conflitto nella copia di lavoro, poi esegui di nuovo il push.",
+      "git_clone_leftover_rebase_kept": "Una modifica di un rebase interrotto è conservata nella copia di lavoro Git in {{ref}}. Risolvila (poi esegui il push) o scartala prima nel repository: un nuovo clone la eliminerebbe.",
+      "git_sync_failed": "Sincronizza tutto non è riuscito. Non è stato eseguito alcun commit; controlla i log dell'app e riprova."
     },
     "removeTokenButton": "Rimuovi token salvato"
   },
@@ -962,6 +984,15 @@
     "selectOption": "Seleziona un'opzione",
     "noParameters": "Nessun parametro configurabile per questo workflow.",
     "saveButton": "Salva configurazione",
+    "noTeam": "Nessun team",
+    "teamsUnavailable": "Impossibile caricare i team",
+    "unknownTeam": "Team sconosciuto ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Il team {{teamId}} non esiste. Scegli un team esistente o nessun team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Salvato, ma il job installato non è stato aggiornato, quindi non passa ancora {{arguments}}. Reinstalla il job."
+    },
     "errorCodes": {
       "jobs_config_stale": "Qualcun altro ha salvato questa configurazione dopo che l'hai aperta, quindi le tue modifiche non sono state salvate. Chiudi e riapri la finestra per caricare la versione più recente, poi ripeti le modifiche.",
       "jobs_config_push_failed": "Non è stato possibile aggiornare il job installato con questa configurazione, quindi il salvataggio è stato annullato. Riprova.",
@@ -1124,6 +1155,12 @@
         "valueNeedsVariable": "Usa {ASSET.MATURITY} o {ASSET.MATURITY_ORDER} nella chiave o nel valore.",
         "tablesOnlyHint": "Ricevono il tag solo tabelle e viste con un nome in Unity Catalog, non schemi né cataloghi. L'output dell'esecuzione conta gli asset saltati e il motivo.",
         "prefixHint": "Inizia la chiave con lo stesso prefisso delle altre chiavi attive (ontos_ per impostazione predefinita), così il job può rimuovere il tag quando una tabella perde il livello."
+      },
+      "ucDomain": {
+        "title": "Tag di dominio Unity Catalog",
+        "description": "Contrassegna ogni tabella con il tag di ogni dominio Unity Catalog a cui appartiene (domini principale e aggiuntivi collegati a Unity Catalog). La chiave è il nome del dominio e il tag non ha valore, come richiedono i domini Unity Catalog. I formati di chiave e di valore non si applicano.",
+        "invalidNameHint": "Un dominio il cui nome non può essere una chiave di tag (ad esempio contiene un trattino o un punto) non riceve alcun tag, e l'output dell'esecuzione lo nomina. Rinomina il dominio per correggere.",
+        "tablesOnlyHint": "Solo tabelle: schemi e cataloghi non ricevono tag di dominio da questo job."
       }
     },
     "entityPatterns": {
@@ -1397,6 +1434,12 @@
     "indirect": {
       "description": "Rendi persistenti le modifiche come file YAML in un repository Git per l'integrazione CI/CD.",
       "gitInfo": "Configura il repository Git nella scheda Git. Le modifiche verranno esportate nel volume UC configurato in /git-export/.",
+      "autoCommit": {
+        "label": "Commit automatico",
+        "description": "Esegui commit e push delle modifiche esportate a intervalli regolari. Disattivato: un amministratore le controlla e ne esegue il push dalla scheda Git.",
+        "interval": "Intervallo (secondi)",
+        "intervalInvalid": "Inserisci un numero intero di secondi tra {{min}} e {{max}}."
+      },
       "label": "Modalità indiretta"
     },
     "manual": {
@@ -1470,25 +1513,6 @@
       "data_product_type_seeded": "\"{{key}}\" è un tipo integrato e non può essere eliminato. Disattivalo invece.",
       "data_product_type_default_inactive": "\"{{key}}\" non può essere predefinito e inattivo contemporaneamente. Imposta prima un altro tipo come predefinito."
     }
-  },
-  "delivery": {
-    "description": "Configura come le modifiche di governance vengono propagate ai sistemi esterni. Più modalità possono essere attive contemporaneamente.",
-    "direct": {
-      "description": "Applica le modifiche direttamente a Unity Catalog tramite SDK (GRANT, assegnazioni di tag).",
-      "dryRun": "Modalità dry-run (registra le modifiche senza applicarle)",
-      "label": "Modalità diretta"
-    },
-    "indirect": {
-      "description": "Rendi persistenti le modifiche come file YAML in un repository Git per l'integrazione CI/CD.",
-      "gitInfo": "Configura il repository Git nella scheda Git. Le modifiche verranno esportate nel volume UC configurato in /git-export/.",
-      "label": "Modalità indiretta"
-    },
-    "manual": {
-      "description": "Genera notifiche affinché gli amministratori applichino manualmente le modifiche nei sistemi esterni.",
-      "label": "Modalità manuale"
-    },
-    "saveButton": "Impostazioni di consegna salvate correttamente",
-    "title": "Modalità di consegna"
   },
   "certificationLevels": {
     "title": "Livelli di certificazione",
@@ -1586,13 +1610,16 @@
       "iconLabel": "Icona",
       "colorLabel": "Colore",
       "previewLabel": "Anteprima",
-      "levelNamePreview": "Nome livello"
+      "levelNamePreview": "Nome livello",
+      "entityTypeHelp": "Predefinito si applica a ogni tipo senza una propria scala (prodotti dati e contratti). I tipi che definiscono livelli propri (es. Authority Relation) ignorano Predefinito."
     },
     "entityTypes": {
       "all": "Prodotti e contratti di dati",
       "Asset": "Asset (tabelle, viste e viste di metriche)",
       "DataProduct": "Prodotti dati",
-      "DataContract": "Contratti dati"
+      "DataContract": "Contratti dati",
+      "AuthorityRelation": "Authority Relation",
+      "default": "Predefinito"
     },
     "delete": {
       "title": "Eliminare il livello di maturità?",
@@ -1615,7 +1642,15 @@
       "loaded_other": "{{count}} livelli di asset creati",
       "alreadyLoaded": "Esistono già livelli di asset: non è stato modificato nulla",
       "loadFailed": "Impossibile caricare i livelli predefiniti degli asset"
-    }
+    },
+    "noLevelsForKind": "Nessun livello di maturità per questo tipo. Cambia il filtro o aggiungine uno.",
+    "filter": {
+      "allKinds": "Tutti"
+    },
+    "noPoliciesAvailable": "Nessuna policy disponibile",
+    "descriptionPerKind": "Definisci la scala di maturità per tipo di entità (prodotti dati, contratti, authority relation). Ogni livello è controllato da policy di conformità; l'ordinamento è per tipo.",
+    "levelCount_one": "{{count}} livello",
+    "levelCount_other": "{{count}} livelli"
   },
   "directory": {
     "title": "Directory",
@@ -1729,6 +1764,13 @@
       "saveError": "Salvataggio non riuscito",
       "clearTitleError": "Impossibile cancellare il titolo",
       "clearError": "Impossibile cancellare"
+    },
+    "system": {
+      "title": "Ontologie di sistema",
+      "description": "Ontologie fornite con Ontos. Disattivane una per escludere i suoi concetti dal browser dei concetti, dalla ricerca e dalla mappatura dei termini.",
+      "required": "Obbligatoria",
+      "requiredTooltip": "Ontos ha bisogno di questa ontologia (vi sono definiti i tipi di asset), quindi non può essere disattivata.",
+      "toggleLabel": "Attiva {{name}}"
     }
   },
   "notificationRecipients": {
@@ -1771,7 +1813,94 @@
       "notification_recipient_name_taken": "Esiste già un destinatario con questo nome",
       "notification_recipient_name_invalid": "Il nome non può essere vuoto né contenere virgole, virgolette o caratteri di controllo",
       "notification_recipient_target_invalid": "'{{target}}' non può essere un destinatario: i destinatari sono e-mail, gruppi, ruoli o i proprietari dell'entità",
-      "notification_recipient_role_unknown": "Il ruolo dell'app '{{role}}' non esiste"
+      "notification_recipient_role_unknown": "Il ruolo dell'app '{{role}}' non esiste",
+      "notification_recipient_in_use": "'{{recipient}}' è indicato da policy di conformità ({{policyNames}}), quindi non può essere eliminato. Modifica prima queste policy.",
+      "notification_recipient_rename_failed": "La policy '{{policy}}' indica questo destinatario, ma non può essere aggiornata al nuovo nome. Correggi o modifica prima questa policy."
+    }
+  },
+  "complianceTemplates": {
+    "title": "Modelli di conformità",
+    "intro": "Definisci campi di governance tipizzati e raggruppati, associati a un tipo di entità. Per ogni tipo di entità può essere attivo un solo modello.",
+    "addTemplate": "Aggiungi modello",
+    "columns": {
+      "name": "Nome",
+      "entityType": "Tipo di entità",
+      "fields": "Campi",
+      "status": "Stato",
+      "actions": "Azioni"
+    },
+    "entityTypes": {
+      "data_product": "Data product"
+    },
+    "status": {
+      "active": "Attivo",
+      "inactive": "Inattivo"
+    },
+    "actions": {
+      "edit": "Modifica",
+      "activate": "Attiva",
+      "deactivate": "Disattiva"
+    },
+    "emptyState": "Nessun modello di conformità configurato. Fai clic su «Aggiungi modello» per crearne uno.",
+    "dialog": {
+      "editTitle": "Modifica modello di conformità",
+      "createTitle": "Aggiungi modello di conformità",
+      "editDescription": "Modifica campi, valori predefiniti, suggerimenti e flag obbligatori. Cambiare il tipo di un campo o rimuovere un campo o un valore di enumerazione è bloccato se i prodotti hanno già valori salvati.",
+      "createDescription": "Crea un modello e, se vuoi, aggiungi dei campi. Attivalo per renderlo disponibile sul tipo di entità associato.",
+      "name": "Nome",
+      "namePlaceholder": "es. Termini di utilizzo",
+      "description": "Descrizione",
+      "descriptionPlaceholder": "Cosa raccoglie questo modello…",
+      "entityType": "Tipo di entità",
+      "fields": "Campi",
+      "addField": "Aggiungi campo",
+      "noFields": "Nessun campo ancora. Fai clic su «Aggiungi campo» per definirne uno.",
+      "fieldLabelPlaceholder": "Etichetta campo",
+      "groupPlaceholder": "Gruppo (facoltativo)",
+      "optionsPlaceholder": "Opzioni (separate da virgole)",
+      "hintPlaceholder": "Testo di suggerimento (facoltativo)",
+      "defaultPlaceholder": "Predefinito (facoltativo)",
+      "referencePlaceholder": "ID di riferimento (automatico)",
+      "duplicateReferenceId": "Un altro campo ha l'ID di riferimento \"{{id}}\". Modificane uno.",
+      "compliance_field_duplicate_reference_id": "Un altro campo di questo modello ha l'ID di riferimento \"{{referenceId}}\".",
+      "compliance_field_duplicate_key": "Un altro campo di questo modello ha la chiave \"{{key}}\". Modificane l'etichetta.",
+      "mandatory": "Obbligatorio",
+      "mandatoryWithDefault": "Questo campo è obbligatorio ma ha un valore predefinito: il valore predefinito soddisfa il requisito, quindi i responsabili possono pubblicare senza modificarlo.",
+      "cancel": "Annulla",
+      "saveChanges": "Salva modifiche",
+      "create": "Crea"
+    },
+    "valueTypes": {
+      "string": "Testo",
+      "numeric": "Numero",
+      "boolean": "Sì/No",
+      "date": "Data",
+      "enum": "Scelta singola",
+      "multi_enum": "Scelta multipla",
+      "range": "Intervallo (minimo–massimo)"
+    },
+    "deleteDialog": {
+      "title": "Eliminare il modello di conformità?",
+      "description": "Sei sicuro di voler eliminare «{{name}}»? I suoi campi verranno rimossi. Un modello i cui prodotti hanno già valori salvati non può essere eliminato. L’operazione non può essere annullata.",
+      "confirm": "Elimina",
+      "cancel": "Annulla"
+    },
+    "toast": {
+      "created": "Creato",
+      "createdDescription": "Modello «{{name}}» creato.",
+      "saved": "Salvato",
+      "savedDescription": "Modello «{{name}}» aggiornato.",
+      "activated": "Attivato",
+      "activatedDescription": "Il modello «{{name}}» è ora attivo.",
+      "deactivated": "Disattivato",
+      "deactivatedDescription": "Modello «{{name}}» disattivato.",
+      "deleted": "Eliminato",
+      "deletedDescription": "Modello «{{name}}» eliminato.",
+      "cannotDelete": "Impossibile eliminare",
+      "saveFailed": "Salvataggio non riuscito",
+      "cannotAdd": "Impossibile aggiungere «{{label}}»: {{error}}",
+      "cannotUpdate": "Impossibile aggiornare «{{label}}»: {{error}}",
+      "cannotRemove": "Impossibile rimuovere «{{label}}»: {{error}}"
     }
   }
 }

@@ -100,6 +100,10 @@
           "in_progress": "in Bearbeitung",
           "unknown": "unbekannt"
         }
+      },
+      "authorityResolution": {
+        "title": "Authority Resolution",
+        "description": "Aktive Authority Relations"
       }
     }
   },
@@ -144,7 +148,6 @@
       "createProduct": "Datenprodukt erstellen",
       "defineContract": "Datenvertrag definieren",
       "reviewAssets": "Daten-Assets überprüfen",
-      "manageEntitlements": "Berechtigungen verwalten",
       "catalogCommander": "Katalog-Commander",
       "settings": "Einstellungen"
     }
@@ -352,7 +355,17 @@
     "domainInfo": {
       "parentDomain": "Übergeordnet",
       "childDomains": "{{count}} untergeordnete Domain",
-      "childDomains_other": "{{count}} untergeordnete Domains"
+      "childDomains_other": "{{count}} untergeordnete Domains",
+      "open": "Domäneninfo: {{name}}",
+      "loading": "Domäne wird geladen…",
+      "unavailable": "Domäne nicht verfügbar",
+      "title": "Datendomäne",
+      "subDomains": "Unterdomänen",
+      "ownerTeam": "Eigentümerteam",
+      "teams": "Teams",
+      "publishedProducts": "Veröffentlichte Produkte",
+      "activeContracts": "Aktive Verträge",
+      "assets": "Assets"
     },
     "tilesPerRow": {
       "placeholder": "Kacheln",

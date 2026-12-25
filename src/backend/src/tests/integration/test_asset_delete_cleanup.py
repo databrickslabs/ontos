@@ -94,6 +94,7 @@ REMOVED = {
     'comments': 1, 'subscriptions': 1, 'quality_items': 1, 'maturity_snapshots': 1, 'semantic_links': 1,
     # #1483 decisions: removed / ended too; none seeded here.
     'wizard_sessions': 0, 'term_mappings': 0, 'relationships': 0,
+    'compliance_values': 0,  # #731: under the asset's type (table, view, ...); none seeded here
     'access_grants_ended': 0, 'access_requests_cancelled': 0,
 }
 

@@ -75,13 +75,9 @@
     "name": "Beveiligingsfuncties",
     "description": "Schakel geavanceerde beveiliging in zoals differential privacy."
   },
-  "entitlements": {
-    "name": "Rechten",
-    "description": "Beheer toegangsprivileges via persona's en groepen."
-  },
-  "entitlements-sync": {
-    "name": "Rechten Sync",
-    "description": "Synchroniseer rechten met externe systemen."
+  "access-policies": {
+    "name": "Toegangsbeleid",
+    "description": "Bepaal wie wat mag doen met welke data via W3C ODRL-beleid, doelgroepen en asset-collecties."
   },
   "search": {
     "name": "Zoeken",
@@ -98,5 +94,13 @@
   "about": {
     "name": "Over",
     "description": "Informatie over de applicatie en zijn functies."
+  },
+  "authority-resolution": {
+    "name": "Autoriteitsresolutie",
+    "description": "Stel Authority Relations (ARF) op en los agentbeslissingen ertegen op."
+  },
+  "metadata-generation": {
+    "name": "Metadatageneratie",
+    "description": "Genereer, beoordeel en pas Unity Catalog-beschrijvingen toe met dbxmetagen."
   }
 }

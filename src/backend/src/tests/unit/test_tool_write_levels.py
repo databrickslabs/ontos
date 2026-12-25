@@ -75,9 +75,13 @@ EXPECTED = {
     'remove_semantic_link': ('semantic-models', RW),
     # Reads, but admins only: POST /semantic-models/query (Read/Write), one level up
     'execute_sparql_query': ('semantic-models', ADMIN),
+    # Authority Resolution: computing the DNA-Coefficient writes the AR's measurement,
+    # so Read-write. Its Read-only tools (resolve_authority, find_authority_for_concept,
+    # get_authority_relation) are checked in test_tool_read_rules.py.
+    'compute_dna_coefficient': ('authority-resolution', RW),
 }
 WRITE_PREFIXES = ('create_', 'update_', 'delete_', 'add_', 'remove_', 'assign_', 'set_')
-BELOW = {RW: RO, ADMIN: RW}
+BELOW = {RW: RO, ADMIN: RW, RO: FeatureAccessLevel.NONE}
 
 
 def _run(coro):
@@ -349,7 +353,7 @@ class TestResolveToolCaller:
     def test_levels_come_from_the_shared_resolver(self, monkeypatch):
         seen = {}
 
-        async def _resolve(email, groups, request):
+        async def _resolve(email, groups, request, user_username=None):
             seen.update(email=email, groups=groups)
             return {'teams': RW}
 
@@ -434,7 +438,7 @@ TOKEN = {'x-forwarded-access-token': 'user-token'}
 def obo(monkeypatch):
     monkeypatch.setattr(mcp_routes, 'get_obo_workspace_client', lambda *a, **k: object())
 
-    async def _levels(email, groups, request):
+    async def _levels(email, groups, request, user_username=None):
         return {'data-domains': RW}
 
     monkeypatch.setattr(tool_caller, 'resolve_effective_permissions', _levels)

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import usePermissionsStore, { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
-import { Loader2 } from 'lucide-react';
+import { SettingsFormSkeleton } from '@/components/common/list-view-skeleton';
 import {
   Settings,
   Palette,
@@ -26,7 +26,9 @@ import {
   ShieldCheck,
   Boxes,
   Activity,
+  ClipboardCheck,
   Bell,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -58,6 +60,13 @@ const settingsNavGroups: SettingsNavGroup[] = [
       { path: '/settings/data-product-types', labelKey: 'settings:tabs.dataProductTypes', defaultLabel: 'Data Product Types', icon: Boxes, permissionId: 'settings-data-product-types' },
       { path: '/settings/certification-levels', labelKey: 'settings:tabs.certificationLevels', defaultLabel: 'Certification Levels', icon: ShieldCheck, permissionId: 'settings-certification-levels' },
       { path: '/settings/maturity-levels', labelKey: 'settings:tabs.maturityLevels', defaultLabel: 'Maturity Levels', icon: Activity, permissionId: 'settings-maturity-levels' },
+      {
+        path: '/settings/lifecycle-stage-groups',
+        labelKey: 'lifecycle:settings.tab',
+        defaultLabel: 'Lifecycle Stage Groups',
+        icon: Workflow,
+        permissionId: 'settings-lifecycle-stage-groups',
+      },
     ],
   },
   {
@@ -67,6 +76,7 @@ const settingsNavGroups: SettingsNavGroup[] = [
       { path: '/settings/general', labelKey: 'settings:tabs.general', defaultLabel: 'General', icon: Settings, permissionId: 'settings-general' },
       { path: '/settings/ui', labelKey: 'settings:tabs.ui', defaultLabel: 'UI', icon: Palette, permissionId: 'settings-ui' },
       { path: '/settings/tags', labelKey: 'settings:tabs.tags', defaultLabel: 'Tags', icon: Tags, permissionId: 'tags' },
+      { path: '/settings/compliance-templates', labelKey: 'settings:tabs.complianceTemplates', defaultLabel: 'Compliance Templates', icon: ClipboardCheck, permissionId: 'settings-compliance-templates' },
       { path: '/settings/connectors', labelKey: 'settings:tabs.connectors', defaultLabel: 'Connectors', icon: Plug2, permissionId: 'settings-connectors' },
       { path: '/settings/notification-recipients', labelKey: 'settings:tabs.notificationRecipients', defaultLabel: 'Notification Recipients', icon: Bell, permissionId: 'settings-roles' },
     ],
@@ -112,11 +122,7 @@ export default function SettingsLayout() {
   const isInitializing = usePermissionsStore((s) => s._isInitializing);
 
   if (permissionsLoading || isInitializing || !initAttempted) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <SettingsFormSkeleton sections={2} fieldsPerSection={3} />;
   }
 
   // Layout gate: users below Read-only on `settings` cannot enter the

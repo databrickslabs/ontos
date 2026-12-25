@@ -214,7 +214,8 @@
     "permissionDenied": "権限がありません",
     "notFound": "見つかりません",
     "required": "この項目は必須です",
-    "invalidDate": "無効な日付"
+    "invalidDate": "無効な日付",
+    "versionsLoadFailed": "{{kind}}のバージョンを読み込めませんでした"
   },
   "tooltips": {
     "zoomIn": "拡大",
@@ -326,6 +327,7 @@
       "on_certify": "認定時",
       "on_decertify": "認定解除時",
       "before_status_change": "ステータス変更前",
+      "before_publish": "公開前",
       "on_publish": "公開時",
       "on_unpublish": "公開取り消し時",
       "on_job_success": "ジョブ成功",
@@ -363,7 +365,8 @@
       "metric_view": "メトリックビュー",
       "ontology_concept": "コンセプト",
       "ontology_collection": "コレクション",
-      "concept_changeset": "コンセプト変更セット"
+      "concept_changeset": "コンセプト変更セット",
+      "metadata_generation_run": "生成実行"
     },
     "stepTypes": {
       "validation": "検証",
@@ -776,6 +779,7 @@
       "admin": "管理者アクセス",
       "readWrite": "読み取り／書き込みアクセス",
       "readOnly": "読み取り専用アクセス",
+      "use": "利用アクセス",
       "none": "アクセスなし",
       "unknown": "不明なアクセス"
     }
@@ -799,7 +803,25 @@
     "tabInfo": "情報",
     "tabMemberships": "メンバーシップ",
     "detailsFailed": "ユーザー詳細の取得に失敗しました",
-    "loadFailed": "プロフィールデータの読み込みに失敗しました"
+    "loadFailed": "プロフィールデータの読み込みに失敗しました",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "ワークスペースグループを取得できません",
+        "description": "Databricks からグループが返されなかったため、メールアドレスを唯一のグループとして使用しています。メールアドレスに割り当てられたロールのみが適用されます。"
+      },
+      "scope_missing": {
+        "title": "Ontos がワークスペースグループを読み取れません",
+        "description": "このアプリの Databricks サインインに、Ontos が要求する権限が含まれていません。通常、アプリの権限確認が承認されていないことが原因です。メールアドレスのみでサインインしているため、メールアドレスに割り当てられたロールのみが適用されます。アプリの権限付与について Ontos 管理者にお問い合わせください。"
+      },
+      "user_token_missing": {
+        "title": "Ontos がワークスペースグループを読み取れません",
+        "description": "Databricks からユーザーのサインイン情報が Ontos に渡されず、アプリ側でもユーザーを検索できませんでした。メールアドレスのみでサインインしているため、メールアドレスに割り当てられたロールのみが適用されます。アプリのユーザー認可の確認を Ontos 管理者に依頼してください。"
+      },
+      "lookup_failed": {
+        "title": "Ontos がワークスペースグループを読み取れません",
+        "description": "Databricks からアカウント情報を読み取れませんでした。メールアドレスのみでサインインしているため、メールアドレスに割り当てられたロールのみが適用されます。ページを再読み込みし、問題が続く場合は Ontos 管理者にお問い合わせください。"
+      }
+    }
   },
   "importSummary": {
     "created": "作成: {{created}} 件。",
@@ -835,6 +857,7 @@
       "replacement_is_self": "エンティティを自身の後継にすることはできません。",
       "replacement_not_found": "後継 {{replacementId}} が見つかりません。",
       "replacement_retired": "後継 {{replacementId}} は廃止済みです。",
+      "replacement_not_active": "後継 {{replacementId}} は承認済みでもアクティブでもありません。",
       "replacement_deprecated": "後継 {{replacementId}} は非推奨です。",
       "replacement_deprecated_replaced": "後継 {{replacementId}} は非推奨です。その後継は {{replacedBy}} です。",
       "replacement_leads_back": "後継 {{replacementId}} をたどるとこのエンティティに戻ります: {{chain}}"
@@ -847,7 +870,8 @@
       "imported_replacement_leads_back": "後継 {{replacementId}} はこのエンティティに戻るため ({{chain}})、リンクされませんでした。",
       "imported_status_mapped": "「{{status}}」はライフサイクルのステータスではないため、「{{mappedTo}}」としてインポートしました。",
       "imported_legacy_status": "「{{status}}」は古いステータス名のため、「{{mappedTo}}」としてインポートしました。",
-      "imported_certified_as_active": "「{{status}}」はもうステータスではないため、「{{mappedTo}}」としてインポートしました。認証はインポートされません。Ontos でエンティティを認証してください。"
+      "imported_certified_as_active": "「{{status}}」はもうステータスではないため、「{{mappedTo}}」としてインポートしました。認証はインポートされません。Ontos でエンティティを認証してください。",
+      "imported_lifecycle_group_unknown": "ライフサイクル「{{group}}」はここに存在しないため、「{{mappedTo}}」にインポートしました。"
     },
     "notice": {
       "deprecated": "非推奨",
@@ -877,6 +901,16 @@
     "entity_not_mapping": "インポートされません: エントリがオブジェクトではありません。",
     "file_unparseable": "ファイルを解析できませんでした。詳細はサーバーログを確認してください。",
     "file_not_utf8": "ファイルが有効な UTF-8 テキストではありません (ODCS の .yaml、.yml、.json ファイルが必要です)。",
+    "odcs_fields_not_exported": "インポートしました。Ontos は {{fields}} を保持しますが、これらは ODCS {{apiVersion}} に含まれないため、エクスポートでは省略されます。エクスポートするには、コントラクトを {{latestVersion}} にアップグレードしてください。",
+    "compliance_values_unmatched_one": "インポートしましたが、{{count}} 件のコンプライアンス値 ({{referenceIds}}) は書き込まれませんでした。アクティブなテンプレートに対応するフィールドがありません。値はプロダクトに保持されます。",
+    "compliance_values_unmatched_other": "インポートしましたが、{{count}} 件のコンプライアンス値 ({{referenceIds}}) は書き込まれませんでした。アクティブなテンプレートに対応するフィールドがありません。値はプロダクトに保持されます。",
+    "compliance_values_not_owner_one": "インポートしましたが、コンプライアンス値は書き込まれませんでした。入力できるのはプロダクトのオーナーか管理者だけです。値はプロダクトに保持されます。",
+    "compliance_values_not_owner_other": "インポートしましたが、{{count}} 件のコンプライアンス値は書き込まれませんでした。入力できるのはプロダクトのオーナーか管理者だけです。値はプロダクトに保持されます。",
+    "compliance_values_no_permission_one": "コンプライアンス値なしでインポートしました。コンプライアンス値を編集する権限がありません。",
+    "compliance_values_no_permission_other": "{{count}} 件のコンプライアンス値なしでインポートしました。コンプライアンス値を編集する権限がありません。",
+    "compliance_values_too_large": "コンプライアンス値なしでインポートしました。エントリが上限 ({{maxKeys}} フィールドまたは {{maxKb}} KB) を超えています。",
+    "compliance_values_not_stored_one": "インポートしましたが、コンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
+    "compliance_values_not_stored_other": "インポートしましたが、{{count}} 件のコンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
     "status": {
       "created": "作成済み",
       "skipped": "スキップ",

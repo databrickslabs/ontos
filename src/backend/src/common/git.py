@@ -11,8 +11,10 @@ with ``EACCES``. In that case the working copy lives on local disk
 app exports is also written to ``{volume}/git-export/`` with the Files API.
 """
 
+import json
 import functools
 import os
+import re
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -66,10 +68,31 @@ GIT_VOLUME_SYNC_FAILED = 'git_volume_sync_failed'
 GIT_PUSH_CONFLICT = 'git_push_conflict'
 # The remote refused the push (e.g. a protected branch)
 GIT_PUSH_REJECTED = 'git_push_rejected'
+# Changes made during a leftover rebase don't apply after its abort: kept, not pushed
+GIT_LEFTOVER_REBASE_CONFLICT = 'git_leftover_rebase_conflict'
+# A clone refused while such a change is kept: it would delete the working copy with it
+GIT_CLONE_LEFTOVER_REBASE_KEPT = 'git_clone_leftover_rebase_kept'
+# The message of the stash entry those changes are kept in
+_KEPT_SNAPSHOT_MESSAGE = 'ontos: changes made during a leftover rebase'
+# In the .git directory: the stash commit of the conflict that is kept now
+_KEPT_SNAPSHOT_FILE = 'ontos-kept-snapshot'
+# A line git writes into a file with a merge conflict
+_CONFLICT_MARKER = re.compile(r'^(<{7}|>{7})( |$)', re.MULTILINE)
 
 
 class GitPushRejectedError(Exception):
     """The remote refused the update of the branch (a hook, a protected branch)."""
+
+
+class GitLeftoverRebaseConflictError(Exception):
+    """The changes made during a leftover rebase conflict with the branch after its
+    abort. They are kept (``snapshot``, a stash commit under ``refs/stash``, and the
+    conflicted ``files`` in the working copy); nothing is committed or pushed."""
+
+    def __init__(self, files: List[str], snapshot: Optional[str]):
+        super().__init__(', '.join(files))
+        self.files = files
+        self.snapshot = snapshot
 
 
 class GitPushConflictError(Exception):
@@ -387,6 +410,23 @@ class GitService:
                 error_message="Repository directory not configured"
             )
         
+        kept = self._kept_leftover_ref()
+        if kept is not None:
+            # A new clone replaces the working copy, and the kept change with it
+            message = (f"A change of an interrupted rebase is kept in the Git working copy under "
+                       f"{kept}. Resolve it (then push) or discard it in the repository first; "
+                       "a new clone would delete it.")
+            logger.warning("Clone refused: a leftover-rebase change is kept under %s", kept)
+            return GitStatus(
+                clone_status=self._clone_status,
+                repo_url=self._settings.GIT_REPO_URL,
+                branch=self._settings.GIT_BRANCH,
+                error_message=message,
+                error_code=GIT_CLONE_LEFTOVER_REBASE_KEPT,
+                error_params={"ref": kept},
+                **self._location_fields(),
+            )
+
         self._clone_status = GitCloneStatus.CLONING
         self._volume_sync_failures = {}
         
@@ -611,6 +651,9 @@ class GitService:
         try:
             # Before the commit: aborting a rebase resets HEAD and the working copy
             self._abort_leftover_rebase()
+            # Changes kept from such a rebase that conflict: not committed (the
+            # markers would be), until someone resolves them in the working copy
+            self._refuse_unresolved_leftover()
 
             # Stage all changes
             self._repo.git.add(A=True)
@@ -642,10 +685,31 @@ class GitService:
                 if not self._push(origin, branch):
                     raise GitPushRejectedError("the remote branch moved on again")
             self._last_sync = datetime.utcnow()
+            # Pushed: the deletions are in the remote's history now
+            self._clear_orphans()
+            self._release_kept_snapshot()
             
             logger.info(f"Successfully committed and pushed changes: {commit_message}")
             return self.get_status()
 
+        except GitLeftoverRebaseConflictError as e:
+            # Nothing was committed: the changes stay as they are
+            message = (
+                "Changes written to the working copy during an interrupted rebase conflict "
+                f"with branch '{branch}' in {', '.join(e.files) or 'the exported files'}. "
+                "Nothing was pushed; the changes are kept in the working copy and in the "
+                f"stash commit {e.snapshot or '(none)'}. Resolve the conflict in the working "
+                "copy, then push again."
+            )
+            params = {"branch": branch, "files": ', '.join(e.files), "count": len(e.files),
+                      "snapshot": e.snapshot or ''}
+            self._set_error(message, GIT_LEFTOVER_REBASE_CONFLICT, params)
+            logger.error("Push refused: changes of a leftover rebase conflict in %s (kept in %s)",
+                         ', '.join(e.files), e.snapshot)
+            return GitStatus(
+                clone_status=self._clone_status, error_message=message,
+                error_code=GIT_LEFTOVER_REBASE_CONFLICT, error_params=params,
+            )
         except GitPushConflictError as e:
             self._undo_commit(ours)
             message = (
@@ -677,6 +741,134 @@ class GitService:
                 clone_status=self._clone_status,
                 error_message=str(e)
             )
+
+    # The files Sync All deleted as orphans, kept with the working copy until a push
+    ORPHANS_FILE = 'ontos-orphans.json'
+
+    @_one_at_a_time
+    def requeue_unpushed_commits(self) -> int:
+        """Turn the commits of the branch that the remote doesn't have back into
+        staged changes, so the next ``commit_and_push`` sends them: a commit whose
+        push failed is otherwise left behind, with nothing pending to push again.
+        The number of commits taken back (0 while the remote has no such branch)."""
+        if not self.is_cloned:
+            return 0
+        repo = self._repo
+        git_dir = Path(repo.git_dir)
+        if repo.head.is_detached or (git_dir / 'rebase-merge').exists() or (git_dir / 'rebase-apply').exists():
+            # A leftover rebase: undone by the push's abort, not taken back here
+            return 0
+        # The branch checked out, not the setting (it may have changed before a re-clone)
+        upstream = f"origin/{repo.active_branch.name}"
+        try:
+            ahead = int(repo.git.rev_list('--count', f'{upstream}..HEAD').strip() or 0)
+            if not ahead:
+                return 0
+            # Only when the remote branch is behind HEAD: on a remote that moved on, the
+            # reset would stage a revert of its commits (the push's pull --rebase sends
+            # the commits instead)
+            repo.git.merge_base('--is-ancestor', upstream, 'HEAD')
+            repo.git.reset('--soft', upstream)
+        except (git.GitCommandError, ValueError):
+            return 0  # an empty remote, no commit yet, or a remote that moved on
+        if ahead:
+            logger.info("Taking back %d unpushed commit(s) to push them again", ahead)
+        return ahead
+
+    @_one_at_a_time
+    def record_orphans(self, paths: List[str]) -> None:
+        """Add ``paths`` to the orphans Sync All deleted (kept in ``.git``, so not
+        exported, and across restarts) until the next push."""
+        if not self.is_cloned or not paths:
+            return
+        target = Path(self._repo.git_dir) / self.ORPHANS_FILE
+        try:
+            target.write_text(json.dumps(sorted(set(self.orphans()) | set(paths))))
+        except OSError:
+            logger.warning("Could not record the orphaned files", exc_info=True)
+
+    def orphans(self) -> List[str]:
+        """The repository paths Sync All deleted as orphans since the last push."""
+        if not self.is_cloned:
+            return []
+        try:
+            return list(json.loads((Path(self._repo.git_dir) / self.ORPHANS_FILE).read_text()))
+        except (OSError, ValueError):
+            return []
+
+    def _clear_orphans(self) -> None:
+        try:
+            (Path(self._repo.git_dir) / self.ORPHANS_FILE).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not clear the orphaned files", exc_info=True)
+
+    # The record files this app wrote: repository path -> the id of the record it
+    # wrote there. Kept in ``.git`` (not exported, kept across restarts, gone with a
+    # new clone). Sync All deletes an orphan only when it is listed here with the id
+    # the file still holds: a file someone else wrote is never deleted (#258).
+    OWNED_FILE = 'ontos-owned.json'
+
+    def _owned_path(self) -> Optional[Path]:
+        try:
+            return Path(self._repo.git_dir) / self.OWNED_FILE
+        except Exception:
+            return None
+
+    def owned_files(self) -> Dict[str, str]:
+        """The record files this app wrote (path -> record id). Read again only when
+        the file changed: Sync All asks for each record and file."""
+        path = self._owned_path() if self.is_cloned else None
+        if path is None:
+            return {}
+        try:
+            stat = path.stat()
+        except OSError:
+            return {}
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        cached = self.__dict__.get('_owned_cache')
+        if cached is not None and cached[0] == key:
+            return dict(cached[1])
+        try:
+            owned = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+        owned = {str(k): str(v) for k, v in owned.items()} if isinstance(owned, dict) else {}
+        self._owned_cache = (key, owned)
+        return dict(owned)
+
+    def is_owned(self, path: str, record_id: Optional[str]) -> bool:
+        """Did this app write ``path`` with the record ``record_id``?"""
+        return bool(record_id) and self.owned_files().get(path) == record_id
+
+    @_one_at_a_time
+    def record_owned(self, path: str, record_id: Optional[str]) -> None:
+        """Note that this app wrote the record ``record_id`` to ``path``."""
+        self._update_owned(path, record_id)
+
+    def _update_owned(self, path: str, record_id: Optional[str]) -> None:
+        if not self.is_cloned:
+            return
+        owned = self.owned_files()
+        if record_id:
+            if owned.get(path) == record_id:
+                return
+            owned[path] = record_id
+        elif owned.pop(path, None) is None:
+            return
+        path = self._owned_path()
+        if path is None:
+            return
+        try:
+            path.write_text(json.dumps(owned, sort_keys=True))
+            stat = path.stat()
+            self._owned_cache = ((str(path), stat.st_mtime_ns, stat.st_size), owned)
+        except OSError:
+            self.__dict__.pop('_owned_cache', None)
+            logger.warning("Could not record the files the app wrote", exc_info=True)
+
+    @staticmethod
+    def _repo_path(filename: str, subdir: Optional[str]) -> str:
+        return f"{subdir}/{filename}" if subdir else filename
 
     def _has_staged_changes(self) -> bool:
         try:
@@ -751,6 +943,12 @@ class GitService:
         stopped) are taken as a stash commit first and applied again after the
         abort; new files aren't touched by the abort. A rebase stopped on a
         conflict has no such changes to keep: its files hold the conflict.
+
+        The stash commit was taken on the rebase's HEAD, which has the remote's
+        commits; after the abort the branch doesn't. When the changes rewrote lines
+        the remote also changed, they don't apply: they are kept (the snapshot under
+        ``refs/stash``, the conflict in the working copy, never reset) and
+        GitLeftoverRebaseConflictError fails the push.
         """
         if not self._rebase_in_progress():
             return
@@ -767,9 +965,100 @@ class GitService:
         try:
             self._repo.git.stash('apply', snapshot)
         except git.GitCommandError:
-            self._repo.git.reset('--hard')
-            logger.error("The changes made during a leftover rebase don't apply to the branch; "
-                         "they are kept in the stash commit %s", snapshot)
+            # Reachable under refs/stash, not only as a dangling commit
+            try:
+                self._repo.git.stash('store', '-m', _KEPT_SNAPSHOT_MESSAGE, snapshot)
+            except git.GitCommandError:
+                logger.error("Could not store the stash commit %s under refs/stash", snapshot,
+                             exc_info=True)
+            self._kept_snapshot_path().write_text(snapshot + '\n')
+            files = self._unmerged_files()
+            logger.error("The changes made during a leftover rebase don't apply to the branch "
+                         "(%s); they are kept in the stash commit %s", ', '.join(files), snapshot)
+            raise GitLeftoverRebaseConflictError(files, snapshot)
+
+    def _unmerged_files(self) -> List[str]:
+        return [line for line in self._repo.git.diff('--name-only', '--diff-filter=U').splitlines()
+                if line.strip()]
+
+    def _kept_leftover_ref(self) -> Optional[str]:
+        """Where the existing working copy keeps a change of a leftover rebase
+        (``_abort_leftover_rebase``), or None.
+
+        Kept while its stash entry is still there (``stash@{n}``), or, when that
+        entry is gone, while the working copy still has changes (the conflict, or
+        its resolution not pushed yet: the stash commit then). Resolved and pushed
+        (the record goes) or discarded (the entry dropped and the files reset) is
+        not kept. A working copy with the record that can't be read counts as
+        kept: nothing is deleted that might hold the change.
+        """
+        if self._repo_dir is None or not (self._repo_dir / '.git').exists():
+            return None
+        try:
+            repo = git.Repo(self._repo_dir)
+        except Exception:
+            logger.warning("Could not open the working copy to look for a kept change", exc_info=True)
+            fallback = self._repo_dir / '.git' / _KEPT_SNAPSHOT_FILE
+            return 'refs/stash' if fallback.is_file() else None
+        with repo:
+            record = Path(repo.git_dir) / _KEPT_SNAPSHOT_FILE
+            try:
+                snapshot = record.read_text().strip() if record.is_file() else ''
+            except OSError:
+                return 'refs/stash'
+            if not snapshot:
+                return None
+            try:
+                entries = repo.git.stash('list', '--format=%H').splitlines()
+                for index, sha in enumerate(entries):
+                    if sha.strip() == snapshot:
+                        return f'stash@{{{index}}}'
+                changed = repo.is_dirty(index=True, working_tree=True, untracked_files=False)
+            except Exception:
+                logger.warning("Could not read the working copy's kept change", exc_info=True)
+                return snapshot
+        return snapshot if changed else None
+
+    def _kept_snapshot_path(self) -> Path:
+        return Path(self._repo.git_dir) / _KEPT_SNAPSHOT_FILE
+
+    def _kept_snapshot(self) -> Optional[str]:
+        """The stash commit of the leftover-rebase conflict kept now, if any."""
+        path = self._kept_snapshot_path()
+        return (path.read_text().strip() or None) if path.exists() else None
+
+    def _refuse_unresolved_leftover(self) -> None:
+        """Fail the push while a file is still in conflict: ``add -A`` would commit
+        its conflict markers.
+
+        An unmerged file without markers was resolved (a later delivery rewrites
+        the whole file, or someone edited it): it is staged, which ends the
+        conflict in the index, and the push goes on.
+        """
+        remaining = []
+        for name in self._unmerged_files():
+            path = Path(self._repo.working_tree_dir) / name
+            if path.is_file() and _CONFLICT_MARKER.search(path.read_text(errors='replace')):
+                remaining.append(name)
+            else:
+                self._repo.git.add('-A', '--', name)
+        if remaining:
+            raise GitLeftoverRebaseConflictError(remaining, self._kept_snapshot())
+
+    def _release_kept_snapshot(self) -> None:
+        """After a push that went through: the kept conflict is resolved and pushed,
+        so its stash entry and record go."""
+        snapshot = self._kept_snapshot()
+        if snapshot is None:
+            return
+        try:
+            for index, sha in enumerate(self._repo.git.stash('list', '--format=%H').splitlines()):
+                if sha.strip() == snapshot:
+                    self._repo.git.stash('drop', f'stash@{{{index}}}')
+                    break
+        except git.GitCommandError:
+            logger.warning("Could not drop the kept stash commit %s", snapshot, exc_info=True)
+        self._kept_snapshot_path().unlink(missing_ok=True)
 
     def _rebase_in_progress(self) -> bool:
         git_dir = Path(self._repo.git_dir)
@@ -780,15 +1069,18 @@ class GitService:
         self,
         filename: str,
         data: Dict[str, Any],
-        subdir: Optional[str] = None
+        subdir: Optional[str] = None,
+        record_id: Optional[str] = None,
     ) -> bool:
         """Save data to a YAML file in the repository (without committing).
-        
+
         Args:
             filename: Name of the YAML file
             data: Dictionary to save as YAML
             subdir: Optional subdirectory within the repo
-            
+            record_id: The record the file holds, for a record file: noted as one
+                this app wrote (``owned_files``)
+
         Returns:
             True if successful, False otherwise
         """
@@ -809,6 +1101,8 @@ class GitService:
             with open(file_path, 'w') as f:
                 yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
+            if record_id:
+                self._update_owned(self._repo_path(filename, subdir), record_id)
             logger.info(f"Saved YAML file: {file_path}")
             self._copy_to_volume(file_path)
             return True
@@ -888,6 +1182,13 @@ class GitService:
             logger.error(f"Error loading YAML file from Git: {e}")
             return None
 
+    def has_file(self, filename: str, subdir: Optional[str] = None) -> bool:
+        """Is there a file ``filename`` (in ``subdir``) in the working copy?"""
+        if not self.is_cloned:
+            return False
+        file_dir = self._repo_dir / subdir if subdir else self._repo_dir
+        return (file_dir / filename).is_file()
+
     @_one_at_a_time
     def delete_file(self, filename: str, subdir: Optional[str] = None) -> bool:
         """Delete a file from the repository (without committing).
@@ -911,6 +1212,7 @@ class GitService:
             
             if file_path.exists():
                 file_path.unlink()
+                self._update_owned(self._repo_path(filename, subdir), None)
                 logger.info(f"Deleted file: {file_path}")
                 self._delete_from_volume(file_path)
                 return True

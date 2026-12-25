@@ -28,9 +28,7 @@
     "searchGraph": "Grafiek Zoeken",
     "assetTypes": "Asset-types",
     "tags": "Tags",
-    "entitlements": "Rechten",
     "securityFeatures": "Beveiligingsfuncties",
-    "entitlementsSync": "Rechten Synchroniseren",
     "general": "Algemeen",
     "uiCustomization": "UI-aanpassing",
     "connectors": "Connectors",
@@ -114,6 +112,7 @@
     "dataProductTypes": "Dataproducttypen",
     "certificationLevels": "Certificeringsniveaus",
     "maturityLevels": "Volwassenheidsniveaus",
+    "complianceTemplates": "Compliancesjablonen",
     "notificationRecipients": "Meldingsontvangers"
   },
   "accessDenied": {
@@ -263,6 +262,8 @@
       "newFile": "Nieuw bestand",
       "noChanges": "Geen openstaande wijzigingen",
       "noDiff": "Geen diff beschikbaar",
+      "orphaned": "Verweesd",
+      "orphanedHint": "Geen record heeft dit bestand nog: Alles synchroniseren heeft het verwijderd",
       "title": "Openstaande Wijzigingen"
     },
     "errorTitle": "Fout",
@@ -272,6 +273,10 @@
       "cloneSuccess": "Repository succesvol gekloond",
       "pullError": "Kon wijzigingen niet pullen",
       "pullSuccess": "Repository bijgewerkt",
+      "syncSuccess": "Synchronisatie voltooid",
+      "syncPartial": "Synchronisatie voltooid met fouten",
+      "syncSummary": "{{written}} geschreven, {{unchanged}} ongewijzigd, {{deleted}} verweesde verwijderd, {{errors}} mislukt",
+      "syncError": "Synchroniseren mislukt",
       "pushError": "Kon wijzigingen niet pushen",
       "pushSuccess": "Wijzigingen succesvol gepusht",
       "saveError": "Kon Git-instellingen niet opslaan",
@@ -280,6 +285,18 @@
     },
     "pendingChanges": "Openstaande Wijzigingen",
     "pullButton": "Pullen",
+    "syncAllButton": "Alles synchroniseren",
+    "syncAllHint": "Alle governance-records naar de werkkopie schrijven en verweesde bestanden verwijderen",
+    "syncItems": {
+      "git_sync_read_failed": "De {{entity_type}}-records konden niet worden gelezen; hun bestanden in {{file}}/ blijven ongewijzigd.",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} kon niet naar YAML worden omgezet; het bestand in {{file}}/ blijft ongewijzigd.",
+      "delivery_git_filename_taken": "{{file}} is al in gebruik door een ander record of door een bestand dat de app niet heeft geschreven; {{entity_type}} {{entity_id}} is niet geschreven.",
+      "delivery_git_write_failed": "{{file}} kon niet worden geschreven ({{entity_type}} {{entity_id}}).",
+      "delivery_git_delete_failed": "Het verweesde bestand {{file}} kon niet worden verwijderd.",
+      "git_sync_unknown_files_left": "{{count}} bestand(en) zonder record zijn niet door de app geschreven en blijven ongewijzigd: {{files}}",
+      "git_sync_no_records_files_kept": "Er zijn geen {{entity_type}}-records gevonden; hun bestanden blijven ongewijzigd.",
+      "more": "…en nog {{count}}"
+    },
     "pushButton": "Pushen",
     "repoStatus": "Repositorystatus",
     "saveButton": "Instellingen Opslaan",
@@ -298,8 +315,13 @@
     "errors": {
       "git_volume_invalid": "De volume-instelling \"{{value}}\" verwijst niet naar een Unity Catalog-volume. Gebruik /Volumes/<catalog>/<schema>/<volume>, <catalog>.<schema>.<volume> of een volumenaam met de catalogus en het schema uit de algemene instellingen.",
       "git_volume_sync_failed": "{{path}} kon niet naar het volume worden geschreven. De wijziging staat in de repository en wordt zoals gewoonlijk gepusht; controleer of de app naar het volume mag schrijven (WRITE VOLUME).",
+      "git_sync_in_progress": "Er loopt al een synchronisatie. Wacht tot die klaar is en probeer het opnieuw.",
+      "git_sync_unavailable": "Kloon de Git-repository voordat u synchroniseert.",
       "git_push_conflict": "De externe branch {{branch}} bevat wijzigingen die conflicteren met de lokale wijzigingen in {{files}}. Er is niets gepusht en de wijzigingen staan nog open. Los het conflict op in de externe repository en push daarna opnieuw.",
-      "git_push_rejected": "De externe repository heeft de push naar {{branch}} geweigerd. De wijzigingen staan nog open; controleer of de branch pushes van de app accepteert."
+      "git_push_rejected": "De externe repository heeft de push naar {{branch}} geweigerd. De wijzigingen staan nog open; controleer of de branch pushes van de app accepteert.",
+      "git_leftover_rebase_conflict": "Wijzigingen die tijdens een onderbroken rebase in de werkkopie zijn geschreven, conflicteren met {{branch}} in {{files}}. Er is niets gepusht; de wijzigingen blijven bewaard in de werkkopie en in de stash-commit {{snapshot}}. Los het conflict op in de werkkopie en push daarna opnieuw.",
+      "git_clone_leftover_rebase_kept": "Een wijziging van een onderbroken rebase wordt in de Git-werkkopie bewaard onder {{ref}}. Los deze eerst op in de repository (en push daarna) of verwijder deze: een nieuwe kloon zou haar verwijderen.",
+      "git_sync_failed": "Alles synchroniseren is mislukt. Er is niets gecommit; controleer de app-logs en probeer het opnieuw."
     },
     "removeTokenButton": "Opgeslagen token verwijderen"
   },
@@ -980,6 +1002,15 @@
     "selectOption": "Selecteer een optie",
     "noParameters": "Geen configureerbare parameters voor deze workflow.",
     "saveButton": "Configuratie Opslaan",
+    "noTeam": "Geen team",
+    "teamsUnavailable": "Teams konden niet worden geladen",
+    "unknownTeam": "Onbekend team ({{teamId}})",
+    "errors": {
+      "teamNotFound": "Team {{teamId}} bestaat niet. Kies een bestaand team of geen team."
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "Opgeslagen, maar de geïnstalleerde job kon niet worden bijgewerkt en geeft {{arguments}} dus nog niet door. Installeer de job opnieuw."
+    },
     "errorCodes": {
       "jobs_config_stale": "Iemand anders heeft deze configuratie opgeslagen nadat u die opende, dus uw wijzigingen zijn niet opgeslagen. Sluit het dialoogvenster en open het opnieuw om de nieuwste versie te laden, en breng uw wijzigingen daarna opnieuw aan.",
       "jobs_config_push_failed": "De geïnstalleerde job kon niet worden bijgewerkt met deze configuratie, dus het opslaan is ongedaan gemaakt. Probeer het opnieuw.",
@@ -1142,6 +1173,12 @@
         "valueNeedsVariable": "Gebruik {ASSET.MATURITY} of {ASSET.MATURITY_ORDER} in de sleutel of de waarde.",
         "tablesOnlyHint": "Alleen tabellen en views met een Unity Catalog-naam krijgen de tag, geen schema's of catalogi. De uitvoer van de run telt de overgeslagen assets en de reden.",
         "prefixHint": "Begin de sleutel met hetzelfde voorvoegsel als de andere actieve sleutels (standaard ontos_), zodat de job de tag kan verwijderen als een tabel zijn niveau verliest."
+      },
+      "ucDomain": {
+        "title": "Unity Catalog-domeintags",
+        "description": "Markeert elke tabel met de tag van elk Unity Catalog-domein waartoe ze behoort (primaire en extra domeinen die aan Unity Catalog zijn gekoppeld). De sleutel is de domeinnaam en de tag heeft geen waarde, zoals Unity Catalog-domeinen vereisen. Sleutel- en waardeformaten zijn hier niet van toepassing.",
+        "invalidNameHint": "Een domein waarvan de naam geen tagsleutel kan zijn (bijvoorbeeld met een koppelteken of punt) krijgt geen tag, en de uitvoer van de run noemt het. Hernoem het domein om dit op te lossen.",
+        "tablesOnlyHint": "Alleen tabellen: schema's en catalogi krijgen van deze job geen domeintag."
       }
     },
     "entityPatterns": {
@@ -1415,6 +1452,12 @@
     "indirect": {
       "description": "Leg wijzigingen vast als YAML-bestanden in een Git-repository voor CI/CD-integratie.",
       "gitInfo": "Configureer de Git-repository op het Git-tabblad. Wijzigingen worden geëxporteerd naar het geconfigureerde UC-volume onder /git-export/.",
+      "autoCommit": {
+        "label": "Automatisch committen",
+        "description": "Geëxporteerde wijzigingen op een vast interval committen en pushen. Uit: een beheerder controleert en pusht ze via het tabblad Git.",
+        "interval": "Interval (seconden)",
+        "intervalInvalid": "Voer een geheel aantal seconden in van {{min}} tot {{max}}."
+      },
       "label": "Indirecte Modus"
     },
     "manual": {
@@ -1488,25 +1531,6 @@
       "data_product_type_seeded": "\"{{key}}\" is een ingebouwd type en kan niet worden verwijderd. Deactiveer het in plaats daarvan.",
       "data_product_type_default_inactive": "\"{{key}}\" kan niet tegelijk standaard en inactief zijn. Stel eerst een ander type als standaard in."
     }
-  },
-  "delivery": {
-    "description": "Configureer hoe governance-wijzigingen worden doorgegeven aan externe systemen. Meerdere modi kunnen tegelijk actief zijn.",
-    "direct": {
-      "description": "Pas wijzigingen rechtstreeks toe op Unity Catalog via SDK (GRANTs, tag-toewijzingen).",
-      "dryRun": "Dry-run-modus (wijzigingen loggen zonder toe te passen)",
-      "label": "Directe Modus"
-    },
-    "indirect": {
-      "description": "Leg wijzigingen vast als YAML-bestanden in een Git-repository voor CI/CD-integratie.",
-      "gitInfo": "Configureer de Git-repository op het Git-tabblad. Wijzigingen worden geëxporteerd naar het geconfigureerde UC-volume onder /git-export/.",
-      "label": "Indirecte Modus"
-    },
-    "manual": {
-      "description": "Genereer meldingen voor beheerders om wijzigingen handmatig toe te passen in externe systemen.",
-      "label": "Handmatige Modus"
-    },
-    "saveButton": "Leveringsinstellingen succesvol opgeslagen",
-    "title": "Leveringsmodi"
   },
   "certificationLevels": {
     "title": "Certificeringsniveaus",
@@ -1604,13 +1628,16 @@
       "iconLabel": "Pictogram",
       "colorLabel": "Kleur",
       "previewLabel": "Voorbeeld",
-      "levelNamePreview": "Niveaunaam"
+      "levelNamePreview": "Niveaunaam",
+      "entityTypeHelp": "Standaard geldt voor elk soort zonder eigen ladder (dataproducten & contracten). Soorten die eigen niveaus definiëren (bijv. Authority Relations) negeren Standaard."
     },
     "entityTypes": {
       "all": "Dataproducten en datacontracten",
       "Asset": "Assets (tabellen, views en metric views)",
       "DataProduct": "Dataproducten",
-      "DataContract": "Datacontracten"
+      "DataContract": "Datacontracten",
+      "AuthorityRelation": "Authority Relations",
+      "default": "Standaard"
     },
     "delete": {
       "title": "Volwassenheidsniveau verwijderen?",
@@ -1633,7 +1660,15 @@
       "loaded_other": "{{count}} assetniveaus aangemaakt",
       "alreadyLoaded": "Er bestaan al assetniveaus: er is niets gewijzigd",
       "loadFailed": "De standaardniveaus voor assets konden niet worden geladen"
-    }
+    },
+    "noLevelsForKind": "Geen volwassenheidsniveaus voor dit soort. Wijzig het filter of voeg er een toe.",
+    "filter": {
+      "allKinds": "Alle"
+    },
+    "noPoliciesAvailable": "Geen beleidsregels beschikbaar",
+    "descriptionPerKind": "Definieer de volwassenheidsladder per entiteitssoort (dataproducten, contracten, authority relations). Elk niveau wordt afgeschermd door compliance-beleid; de volgorde geldt per soort.",
+    "levelCount_one": "{{count}} niveau",
+    "levelCount_other": "{{count}} niveaus"
   },
   "directory": {
     "title": "Directory",
@@ -1747,6 +1782,13 @@
       "saveError": "Kon niet opslaan",
       "clearTitleError": "Kon titel niet wissen",
       "clearError": "Kon niet wissen"
+    },
+    "system": {
+      "title": "Systeemontologieën",
+      "description": "Ontologieën die met Ontos worden meegeleverd. Zet er een uit om de concepten ervan weg te laten uit de conceptbrowser, het zoeken en de termkoppeling.",
+      "required": "Vereist",
+      "requiredTooltip": "Ontos heeft deze ontologie nodig (de assettypen zijn erin gedefinieerd), dus die kan niet worden uitgezet.",
+      "toggleLabel": "{{name}} inschakelen"
     }
   },
   "notificationRecipients": {
@@ -1789,7 +1831,94 @@
       "notification_recipient_name_taken": "Er bestaat al een ontvanger met deze naam",
       "notification_recipient_name_invalid": "De naam mag niet leeg zijn en geen komma's, aanhalingstekens of besturingstekens bevatten",
       "notification_recipient_target_invalid": "'{{target}}' kan geen doel zijn: doelen zijn e-mailadressen, groepen, rollen of de eigenaren van de entiteit",
-      "notification_recipient_role_unknown": "App-rol '{{role}}' bestaat niet"
+      "notification_recipient_role_unknown": "App-rol '{{role}}' bestaat niet",
+      "notification_recipient_in_use": "'{{recipient}}' wordt genoemd door compliancebeleidsregels ({{policyNames}}), dus hij kan niet worden verwijderd. Wijzig eerst die beleidsregels.",
+      "notification_recipient_rename_failed": "Het beleid '{{policy}}' noemt deze ontvanger, maar kan niet naar de nieuwe naam worden omgezet. Herstel of wijzig eerst dat beleid."
+    }
+  },
+  "complianceTemplates": {
+    "title": "Compliancesjablonen",
+    "intro": "Definieer getypeerde, gegroepeerde governancevelden die aan een entiteitstype zijn gekoppeld. Per entiteitstype kan precies één sjabloon actief zijn.",
+    "addTemplate": "Sjabloon toevoegen",
+    "columns": {
+      "name": "Naam",
+      "entityType": "Entiteitstype",
+      "fields": "Velden",
+      "status": "Status",
+      "actions": "Acties"
+    },
+    "entityTypes": {
+      "data_product": "Dataproducten"
+    },
+    "status": {
+      "active": "Actief",
+      "inactive": "Inactief"
+    },
+    "actions": {
+      "edit": "Bewerken",
+      "activate": "Activeren",
+      "deactivate": "Deactiveren"
+    },
+    "emptyState": "Er zijn geen compliancesjablonen ingesteld. Klik op \"Sjabloon toevoegen\" om er een te maken.",
+    "dialog": {
+      "editTitle": "Compliancesjabloon bewerken",
+      "createTitle": "Compliancesjabloon toevoegen",
+      "editDescription": "Bewerk velden, standaardwaarden, hints en verplichte-vlaggen. Het wijzigen van het type van een veld of het verwijderen van een veld of enumwaarde is geblokkeerd wanneer producten al opgeslagen waarden hebben.",
+      "createDescription": "Maak een sjabloon en voeg eventueel velden toe. Activeer het om het beschikbaar te maken voor het gekoppelde entiteitstype.",
+      "name": "Naam",
+      "namePlaceholder": "bijv. Gebruiksvoorwaarden",
+      "description": "Beschrijving",
+      "descriptionPlaceholder": "Wat deze sjabloon vastlegt…",
+      "entityType": "Entiteitstype",
+      "fields": "Velden",
+      "addField": "Veld toevoegen",
+      "noFields": "Nog geen velden. Klik op \"Veld toevoegen\" om er een te definiëren.",
+      "fieldLabelPlaceholder": "Veldlabel",
+      "groupPlaceholder": "Groep (optioneel)",
+      "optionsPlaceholder": "Opties (kommagescheiden)",
+      "hintPlaceholder": "Hinttekst (optioneel)",
+      "defaultPlaceholder": "Standaard (optioneel)",
+      "referencePlaceholder": "Referentie-ID (automatisch)",
+      "duplicateReferenceId": "Een ander veld heeft de referentie-ID \"{{id}}\". Wijzig een van beide.",
+      "compliance_field_duplicate_reference_id": "Een ander veld van deze sjabloon heeft de referentie-ID \"{{referenceId}}\".",
+      "compliance_field_duplicate_key": "Een ander veld van deze sjabloon heeft de sleutel \"{{key}}\". Wijzig het label.",
+      "mandatory": "Verplicht",
+      "mandatoryWithDefault": "Dit veld is verplicht maar heeft een standaardwaarde. De standaardwaarde voldoet aan de eis, zodat eigenaars kunnen publiceren zonder die te wijzigen.",
+      "cancel": "Annuleren",
+      "saveChanges": "Wijzigingen opslaan",
+      "create": "Maken"
+    },
+    "valueTypes": {
+      "string": "Tekst",
+      "numeric": "Getal",
+      "boolean": "Ja/Nee",
+      "date": "Datum",
+      "enum": "Enkelvoudige keuze",
+      "multi_enum": "Meervoudige keuze",
+      "range": "Bereik (minimum–maximum)"
+    },
+    "deleteDialog": {
+      "title": "Compliancesjabloon verwijderen?",
+      "description": "Weet je zeker dat je \"{{name}}\" wilt verwijderen? De velden worden verwijderd. Een sjabloon waarvan producten al opgeslagen waarden hebben, kan niet worden verwijderd. Dit kan niet ongedaan worden gemaakt.",
+      "confirm": "Verwijderen",
+      "cancel": "Annuleren"
+    },
+    "toast": {
+      "created": "Aangemaakt",
+      "createdDescription": "Sjabloon \"{{name}}\" aangemaakt.",
+      "saved": "Opgeslagen",
+      "savedDescription": "Sjabloon \"{{name}}\" bijgewerkt.",
+      "activated": "Geactiveerd",
+      "activatedDescription": "Sjabloon \"{{name}}\" is nu actief.",
+      "deactivated": "Gedeactiveerd",
+      "deactivatedDescription": "Sjabloon \"{{name}}\" gedeactiveerd.",
+      "deleted": "Verwijderd",
+      "deletedDescription": "Sjabloon \"{{name}}\" verwijderd.",
+      "cannotDelete": "Kan niet verwijderen",
+      "saveFailed": "Opslaan mislukt",
+      "cannotAdd": "Kan \"{{label}}\" niet toevoegen: {{error}}",
+      "cannotUpdate": "Kan \"{{label}}\" niet bijwerken: {{error}}",
+      "cannotRemove": "Kan \"{{label}}\" niet verwijderen: {{error}}"
     }
   }
 }

@@ -576,7 +576,7 @@ def initialize_managers(app: FastAPI):
         logger.info("Reference data managers initialized (Assets, Business Roles, Business Owners, Delivery Methods).")
 
         notifications_manager = getattr(app.state, 'notifications_manager', None)
-        # Add other managers: Compliance, Estate, MDM, Security, Entitlements, Catalog Commander...
+        # Add other managers: Compliance, Estate, MDM, Security, Catalog Commander...
 
         # (moved) SearchManager initialization now happens AFTER all feature managers are constructed
 
@@ -654,6 +654,20 @@ def initialize_managers(app: FastAPI):
             logger.info("OntologyGeneratorManager initialized.")
         except Exception as e:
             logger.error(f"Failed to initialize OntologyGeneratorManager: {e}", exc_info=True)
+
+        # --- MetadataGenerationManager (dbxmetagen Generation Runs) ---
+        try:
+            from src.controller.metadata_generation_manager import MetadataGenerationManager
+            app.state.metadata_generation_manager = MetadataGenerationManager(
+                settings=settings,
+                jobs_manager=getattr(app.state, 'jobs_manager', None),
+                workspace_client_factory=lambda: ws_client,
+                reviews_manager=getattr(app.state, 'data_asset_review_manager', None),
+                notifications_manager=getattr(app.state, 'notifications_manager', None),
+            )
+            logger.info("MetadataGenerationManager initialized.")
+        except Exception as e:
+            logger.error(f"Failed to initialize MetadataGenerationManager: {e}", exc_info=True)
 
         # --- SchemaImportRunsManager (async/background Schema Importer) ---
         try:
@@ -809,6 +823,7 @@ async def startup_event_handler(app: FastAPI):
             with session_factory() as db_session:
                 certification_levels_repo.seed_defaults(db_session)
                 maturity_repo.seed_defaults(db_session)
+                maturity_repo.seed_authority_defaults(db_session)
                 lifecycle_stage_groups_repo.seed_defaults(db_session)
                 db_session.commit()
                 from src.controller.lifecycle_service import lifecycle_service
@@ -832,6 +847,18 @@ async def startup_event_handler(app: FastAPI):
         except Exception as e:
             logger.warning(f"Failed to import estates from YAML: {e}", exc_info=True)
             # Don't fail startup if estates import fails
+
+        # Step 2c: key duty fulfilments recorded before acceptance was keyed to the terms (idempotent)
+        try:
+            from src.controller.access_policies_manager import AccessPoliciesManager
+            session_factory = get_session_factory()
+            with session_factory() as db_session:
+                stamped = AccessPoliciesManager(attribute_sources=[]).stamp_legacy_fulfilments(db_session)
+                db_session.commit()
+            if stamped:
+                logger.info(f"Keyed earlier duty fulfilments to the current terms on {stamped} access policy version(s).")
+        except Exception as e:
+            logger.warning(f"Failed to key earlier duty fulfilments to the terms: {e}", exc_info=True)
 
         # Step 3: Build the SearchManager
         try:

@@ -27,6 +27,8 @@ from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
 from src.db_models.process_workflows import WorkflowStepDb, WorkflowExecutionDb
 from src.models.process_workflows import (
+    coerce_flag,
+    is_best_effort_step_type,
     ProcessWorkflow,
     WorkflowStep,
     WorkflowExecution,
@@ -93,6 +95,8 @@ def substitute_template(template: str, context: 'StepContext') -> str:
                                      (e.g. ${context.on_behalf_of.value}).
                                      Top-level scalar attrs like
                                      ${context.entity_type} also work.
+      ${template.<ref>}            - compliance template field value (stored value
+                                     else field default); requires context.template_values
     """
     import re
 
@@ -158,6 +162,12 @@ def substitute_template(template: str, context: 'StepContext') -> str:
                 resolved = _lookup_context(parts)
                 if resolved is not None:
                     return resolved
+            elif head == 'template':
+                # Resolve ${template.<ref>} from context.template_values
+                if context.template_values and parts:
+                    ref = parts[0]  # Just the first part (reference_id)
+                    if ref in context.template_values:
+                        return _render_template_value(context.template_values[ref])
         # leave placeholder intact when unresolved
         return match.group(0)
 
@@ -187,6 +197,71 @@ class StepContext:
     # Id of the step being executed (WorkflowStep.step_id), set by the
     # executor before each step
     step_id: Optional[str] = None
+    # Pre-resolved compliance template values: {reference_id: effective_value}.
+    # Used by substitute_template to resolve ${template.<ref>}.
+    template_values: Optional[Dict[str, Any]] = None
+
+
+def build_template_values(db: Session, entity_type: str, entity_id: str) -> Dict[str, Any]:
+    """Build compliance template values for an entity.
+
+    Returns a dict mapping reference_id -> effective_value (stored value else field default).
+    Returns empty dict on error (non-fatal; workflow continues).
+
+    Args:
+        db: Database session
+        entity_type: Entity type (e.g., 'data_product')
+        entity_id: Entity ID
+
+    Returns:
+        Dict[reference_id, effective_value]. Empty on error.
+    """
+    try:
+        # Import here to avoid circular dependency
+        from src.controller.compliance_templates_manager import compliance_templates_manager
+
+        # read_for_entity returns EntityComplianceRead with .values and .fields. In a
+        # savepoint: a failed read rolls back only itself, not the workflow run's session
+        with db.begin_nested():
+            compliance_data = compliance_templates_manager.read_for_entity(
+                db,
+                entity_type=entity_type,
+                entity_id=entity_id,
+            )
+
+        if not compliance_data:
+            return {}
+
+        result: Dict[str, Any] = {}
+
+        # Build a map of reference_id -> field default
+        field_defaults: Dict[str, Any] = {}
+        if compliance_data.fields:
+            for field in compliance_data.fields:
+                ref_id = getattr(field, 'reference_id', None)
+                default = getattr(field, 'default_value', None)
+                if ref_id:
+                    field_defaults[ref_id] = default
+
+        # Apply stored values (override defaults)
+        if compliance_data.values:
+            for val in compliance_data.values:
+                ref_id = getattr(val, 'reference_id', None)
+                stored_val = getattr(val, 'value', None)
+                if ref_id is not None:
+                    result[ref_id] = stored_val
+
+        # Fill in defaults for fields with no stored value
+        for ref_id, default in field_defaults.items():
+            if ref_id not in result:
+                result[ref_id] = default
+
+        return result
+    except Exception as e:
+        logger.warning(
+            f"Failed to build template values for {entity_type} {entity_id}: {e}"
+        )
+        return {}
 
 
 @dataclass
@@ -200,6 +275,9 @@ class StepResult:
     # Set by a Conditional that evaluated cleanly: the step passed, and its
     # result picks on_pass (True) or on_fail (False). None: follow ``passed``.
     branch: Optional[bool] = None
+    # A failure the run went on past (a best-effort step with fail_flow_on_failure off).
+    # The step is recorded as failed, but the run succeeded: the UI shows it as non-fatal.
+    non_fatal: bool = False
 
     def takes_pass_branch(self) -> bool:
         return self.passed if self.branch is None else self.branch
@@ -209,14 +287,35 @@ class StepResult:
         entry: Dict[str, Any] = {'passed': self.passed, 'message': self.message, 'data': self.data}
         if self.branch is not None:
             entry['branch'] = 'true' if self.branch else 'false'
+        if self.non_fatal:
+            entry['non_fatal'] = True
         return entry
 
 
-def _next_step_id(workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: StepResult) -> Optional[str]:
+# Key of a step execution's result data that marks a non-fatal failure (see StepResult.non_fatal)
+NON_FATAL_DATA_KEY = 'non_fatal'
+
+
+def _recorded_data(result: StepResult, data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The result data stored with a step execution, with the non-fatal marker when set.
+
+    ``data`` is what the step records (the pause record's data for a blocking step).
+    """
+    if not result.non_fatal:
+        return data
+    return {**(data or {}), NON_FATAL_DATA_KEY: True}
+
+
+def _next_step_id(
+    workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: StepResult,
+    continue_on_failure: bool = False,
+) -> Optional[str]:
     """The step to run after ``step``: none after a Pass or Fail step, else its branch.
 
     A conditional's branches are its true and false results, so a condition that
-    couldn't be evaluated has no branch: the run ends there, failed.
+    couldn't be evaluated has no branch: the run ends there, failed. A non-fatal
+    failure (``continue_on_failure``) continues via ``on_pass``; a fatal failure
+    follows its ``on_fail`` as before.
     """
     if ends_process_run(getattr(workflow, 'workflow_type', None), step.step_type):
         return None
@@ -226,6 +325,8 @@ def _next_step_id(workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: Ste
         return None
     if is_conditional_step_type(step.step_type) and result.branch is None:
         return None
+    if continue_on_failure and not result.passed:
+        return step.on_pass
     return step.on_pass if result.takes_pass_branch() else step.on_fail
 
 
@@ -426,6 +527,9 @@ UPDATE_GATE_REFUSED_STEP_TYPES = (
     'entity_action', 'delivery', 'create_asset_review', 'grant_permissions',
 )
 UPDATE_GATE_STEP_NOT_ALLOWED = 'update_gate_step_not_allowed'
+# A before_publish gate can't publish or unpublish: it would wait for its own run (#996)
+PUBLISH_GATE_STEP_NOT_ALLOWED = 'publish_gate_step_not_allowed'
+PUBLICATION_ENTITY_ACTIONS = ('publish', 'set_publication_scope', 'unpublish')
 
 
 def update_gate_step_refusal(step_type: Any, context: 'StepContext') -> Optional['StepResult']:
@@ -1375,9 +1479,11 @@ def _resolve_role_to_users(
 
     Then:
     - 'requester' / 'trigger_user' → original user email
+    - 'reviewer' → the ``reviewer_email`` the request names (its trigger's
+      ``entity_data``), else as below
     - 'entity_owner' → owners of the trigger entity (``resolve_owner_emails``)
     - 'owner' → ``owner`` field of the trigger entity, else as 'entity_owner'
-    - 'reviewer' → entity reviewer_email (falls back to the Admin role)
+    - 'reviewer' → entity reviewer_email (else the domain owners, else the Data Stewards and admins)
     - 'domain_owners' / 'DomainOwner' / 'ContractApprover' → see ``_owner_approvers``
     - 'business:<uuid>' → business role → look up entity owners from business_owners table
     - Legacy aliases like 'data_stewards', 'admins', etc.
@@ -1453,6 +1559,15 @@ def _resolve_role_to_users(
         requester = _requester_email(context)
         return [(requester, None)] if requester else []
 
+    if role_spec == 'reviewer':
+        # The reviewer the request names (e.g. a Generation Run's review
+        # assignee). Without one, the entity's reviewer below, else the
+        # fallback there (#1895's rule, for every request)
+        tc = getattr(context, 'trigger_context', None)
+        reviewer = (getattr(tc, 'entity_data', None) or {}).get('reviewer_email')
+        if reviewer:
+            return [(reviewer, None)]
+
     if role_spec == 'entity_owner':
         return [(email, None) for email in _entity_owner_emails(db, context)]
 
@@ -1468,14 +1583,22 @@ def _resolve_role_to_users(
     if owner_approver:
         return _owner_approvers(db, owner_approver, context, token=role_spec)
 
+    if role_spec == 'reviewers':
+        # Every named reviewer of an Authority Relation review (entity_data.reviewers)
+        reviewers = (context.entity or {}).get('reviewers') or []
+        return [(r['principal'], None) for r in reviewers if isinstance(r, dict) and r.get('principal')]
+
     if role_spec == 'reviewer':
         # Reviewer chosen by the requester (e.g. concept submit-for-review puts
-        # it on entity_data.reviewer_email). Without one, fall back to the
-        # Admin role so the approval is never left without an approver.
+        # it on entity_data.reviewer_email). Without one, the fallback below,
+        # so the approval is never left without an approver.
         reviewer = context.entity.get('reviewer_email') if context.entity else None
         if reviewer:
             return [(reviewer, None)]
-        return _resolve_role_to_users(db, 'admins', context)
+        # No reviewer was picked (#1783): the owners of the entity's domain, else
+        # the Data Stewards and admins (_owner_approvers), so the approval reaches
+        # someone who can decide it
+        return _owner_approvers(db, 'DomainOwner', context)
 
     if role_spec in role_aliases:
         role_name = role_aliases[role_spec]
@@ -1543,6 +1666,7 @@ _ENTITY_TYPE_LABELS: Dict[str, str] = {
     "data_contract": "Data Contract",
     "data_domain": "Data Domain",
     "data_asset_review": "Data Asset Review",
+    "metadata_generation_run": "Generation Run",
     "access_grant": "Access Grant",
     "asset": "Asset",
     "ontology_concept": "Concept",
@@ -3093,6 +3217,27 @@ class CreateAssetReviewStepHandler(StepHandler):
             return None
 
 
+
+def resolve_reviewer_email(
+    db: Session, reviewer_role: str, requester_email: str,
+    *, entity_type: str = '', entity_id: str = '',
+) -> Optional[str]:
+    """The reviewer a ``create_asset_review`` step would assign for ``reviewer_role``:
+    someone other than ``requester_email``, else None. ``entity_type`` / ``entity_id``
+    name the entity the review is for (its domain, for the 'DomainOwner' token)."""
+    # The requester named in a trigger context, as in a workflow run: the owner and
+    # role lookups leave them out without falling back to the acting user
+    trigger_context = TriggerContext(
+        entity_type=entity_type or 'unknown', entity_id=entity_id or '',
+        trigger_type=TriggerType.ON_REQUEST_REVIEW, user_email=requester_email,
+    )
+    context = StepContext(
+        entity={}, entity_type=entity_type, entity_id=entity_id, entity_name=None,
+        user_email=requester_email, trigger_context=trigger_context, execution_id='',
+        workflow_id='', workflow_name='', step_results={},
+    )
+    return CreateAssetReviewStepHandler(db, {})._resolve_reviewer(reviewer_role, context, requester_email)
+
 class WebhookStepHandler(StepHandler):
     """Handler for webhook steps - calls external HTTP endpoints.
     
@@ -3673,6 +3818,19 @@ class EntityActionStepHandler(StepHandler):
                 error=f"Cannot publish {resolved_type} in status '{status}' "
                       f"(allowed: {', '.join(sorted(allowed))})",
             )
+        if scope != 'none':
+            # The publish gate of set_publication_scope / publish_product: mandatory
+            # compliance fields must be set (no-op when no template is active)
+            from src.common.api_errors import CodedValueError
+            from src.controller.compliance_templates_manager import (
+                compliance_templates_manager, raise_if_incomplete,
+            )
+            try:
+                raise_if_incomplete(compliance_templates_manager.check_completeness(
+                    self._db, entity_type=resolved_type, entity_id=entity_id,
+                ))
+            except CodedValueError as e:
+                return _rule_step_error(e)
         if scope != 'none' and resolved_type == 'data_product':
             # The same rule as set_publication_scope: every output port needs an
             # approved / active contract (approval can come after the contract changed)
@@ -3683,6 +3841,10 @@ class EntityActionStepHandler(StepHandler):
             except CodedValueError as e:
                 return _rule_step_error(e)
         was_published = (getattr(db_entity, 'publication_scope', None) or 'none').lower() != 'none'
+        if scope != 'none' and not was_published:
+            blocked = self._publish_gates_refusal(resolved_type, entity_id, db_entity, context)
+            if blocked is not None:
+                return blocked
         db_entity.publication_scope = scope
         if scope == 'none':
             # Unpublishing: clear the publication metadata, as unpublish does
@@ -3706,6 +3868,42 @@ class EntityActionStepHandler(StepHandler):
             message += f"; the {failed_trigger} workflows did not run"
             data['trigger_failed'] = failed_trigger
         return StepResult(passed=True, message=message, data=data)
+
+    def _publish_gates_refusal(
+        self, entity_type: str, entity_id: str, db_entity: Any, context: StepContext,
+    ) -> Optional[StepResult]:
+        """A failed step when the ``before_publish`` gates (#996) refuse the publication.
+
+        The same gates as every other publish path, so a Publication Request Review
+        that is approved still waits for them: the step fails with their reasons
+        (``publish_blocked``, e.g. a gate's approval still open), nothing is written.
+        """
+        from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+        from src.models.process_workflows import EntityType as WFEntityType
+
+        if _trigger_type(context) == TriggerType.BEFORE_PUBLISH.value:
+            # Saving such a gate is refused; this stops one stored before that rule
+            return StepResult(
+                passed=False,
+                error="A before_publish gate can't publish: it would wait for its own run",
+                data={'error_code': PUBLISH_GATE_STEP_NOT_ALLOWED, 'error_params': {}},
+            )
+        wf_type = {
+            'data_product': WFEntityType.DATA_PRODUCT,
+            'data_contract': WFEntityType.DATA_CONTRACT,
+        }.get(entity_type)
+        if wf_type is None:
+            return None
+        inputs = {**publish_gate_inputs(db_entity), 'entity_id': str(entity_id)}
+        # For the requester (#996): after an approval, resume_workflow puts the
+        # approver in ``context.user_email``; the trigger keeps who asked
+        trigger = getattr(context, 'trigger_context', None)
+        requester = getattr(trigger, 'user_email', None) or context.user_email
+        try:
+            run_publish_gates(self._db, entity_type=wf_type, user_email=requester, **inputs)
+        except ValueError as e:
+            return _rule_step_error(e)
+        return None
 
     def _fire_publication_trigger(
         self, entity_type: str, entity_id: str, db_entity: Any, scope: str,
@@ -3892,7 +4090,9 @@ class GrantPermissionsStepHandler(StepHandler):
             # reliably across all SDK versions.
             import urllib.parse
 
-            securable_lower = securable_type_str.lower()  # e.g. "table", "schema"
+            from src.controller.grant_manager import permissions_securable_type
+
+            securable_lower = permissions_securable_type(securable_type_str)  # e.g. "table", "schema"
             encoded_name = urllib.parse.quote(target_full_name, safe='')
             path = f"/api/2.1/unity-catalog/permissions/{securable_lower}/{encoded_name}"
 
@@ -4158,7 +4358,13 @@ class WorkflowExecutor:
             if isinstance(obo, dict):
                 on_behalf_of = obo
 
-        # Build step context
+        # Build step context with template values
+        template_values = None
+        try:
+            template_values = build_template_values(self._db, entity_type, entity_id)
+        except Exception as e:
+            logger.warning(f"Failed to build template values: {e}")
+
         context = StepContext(
             entity=entity.copy(),
             entity_type=entity_type,
@@ -4171,6 +4377,7 @@ class WorkflowExecutor:
             workflow_name=workflow.name,
             step_results={},
             on_behalf_of=on_behalf_of,
+            template_values=template_values,
         )
         # A before_update gate sees the tag changes of the gates that ran before it
         _start_from_earlier_gates(context)
@@ -4184,6 +4391,7 @@ class WorkflowExecutor:
         current_step_id = workflow.steps[0].step_id if workflow.steps else None
         final_status = ExecutionStatus.RUNNING
         error_message = None
+        first_step = True
         
         while current_step_id:
             step = steps_by_id.get(current_step_id)
@@ -4192,10 +4400,20 @@ class WorkflowExecutor:
                 final_status = ExecutionStatus.FAILED
                 break
             
+            # An admin's cancel stops the run before its next step (#2088)
+            if not first_step and self._cancelled_mid_run(
+                db_execution.id, success_count, failure_count,
+            ):
+                final_status = ExecutionStatus.CANCELLED
+                break
+            first_step = False
+            
             # Execute step
             start_time = time.time()
             result = self._execute_step(step, context)
             duration_ms = (time.time() - start_time) * 1000
+            # Decided before the result is recorded: a failure the run goes on past is marked non_fatal
+            route_passed = self._route_after(step, result)
             
             # Record step execution
             step_status = StepExecutionStatus.SUCCEEDED if result.passed else StepExecutionStatus.FAILED
@@ -4207,7 +4425,9 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=_pause_result_data(result, context) if result.blocking else result.data,
+                result_data=_recorded_data(
+                    result, _pause_result_data(result, context) if result.blocking else result.data,
+                ),
                 error_message=result.error,
                 message=result.message,
                 duration_ms=duration_ms,
@@ -4225,22 +4445,24 @@ class WorkflowExecutor:
             # Check for blocking step (e.g., approval)
             if result.blocking:
                 final_status = ExecutionStatus.PAUSED
-                workflow_execution_repo.update_status(
-                    self._db,
+                if not self._write_while_running(
                     db_execution.id,
                     status=final_status.value,
                     current_step_id=current_step_id,
                     success_count=success_count,
                     failure_count=failure_count,
-                )
+                ):
+                    final_status = ExecutionStatus.CANCELLED
                 break
             
             # Determine next step
-            current_step_id = _next_step_id(workflow, step, result)
-            
+            current_step_id = _next_step_id(
+                workflow, step, result, continue_on_failure=route_passed,
+            )
+
             # If no next step, we're done
             if not current_step_id:
-                if result.passed:
+                if route_passed:
                     final_status = ExecutionStatus.SUCCEEDED
                 else:
                     final_status = ExecutionStatus.FAILED
@@ -4248,10 +4470,9 @@ class WorkflowExecutor:
         
         _carry_to_later_gates(context)
 
-        # Finalize execution
-        if final_status != ExecutionStatus.PAUSED:
-            workflow_execution_repo.update_status(
-                self._db,
+        # Finalize execution (a cancelled one keeps what the cancel wrote)
+        if final_status not in (ExecutionStatus.PAUSED, ExecutionStatus.CANCELLED):
+            self._write_while_running(
                 db_execution.id,
                 status=final_status.value,
                 success_count=success_count,
@@ -4263,6 +4484,54 @@ class WorkflowExecutor:
         # Return execution with results
         db_execution = workflow_execution_repo.get(self._db, db_execution.id)
         return self._db_to_model(db_execution, workflow.name)
+
+    def _cancelled_mid_run(
+        self, execution_id: str, success_count: int, failure_count: int,
+    ) -> bool:
+        """Whether an admin cancelled the execution since its last step (#2088).
+
+        Read afresh (a column query, not the session's copy of the row). A
+        cancelled run stops before its next step; the cancel wrote the status,
+        message and ``finished_at``, the counters of the steps that ran are added.
+        """
+        if (
+            workflow_execution_repo.status_of(self._db, execution_id)
+            != ExecutionStatus.CANCELLED.value
+        ):
+            return False
+        self._keep_cancelled(execution_id, success_count, failure_count)
+        return True
+
+    def _keep_cancelled(self, execution_id: str, success_count: int, failure_count: int) -> None:
+        workflow_execution_repo.update_status_if(
+            self._db,
+            execution_id,
+            expected=ExecutionStatus.CANCELLED.value,
+            success_count=success_count,
+            failure_count=failure_count,
+        )
+        logger.info("Execution %s was cancelled while running: stopped", execution_id)
+
+    def _write_while_running(self, execution_id: str, **fields: Any) -> bool:
+        """Write the pause or final state only while the execution is ``running``.
+
+        One atomic ``UPDATE ... WHERE status = 'running'``, so a cancel that
+        lands between the last check and this write is kept (#2088). When it
+        lost, the counters are added to the cancelled record. Returns whether
+        the write applied.
+        """
+        if workflow_execution_repo.update_status_if(
+            self._db, execution_id, expected=ExecutionStatus.RUNNING.value, **fields,
+        ):
+            return True
+        if (
+            workflow_execution_repo.status_of(self._db, execution_id)
+            == ExecutionStatus.CANCELLED.value
+        ):
+            self._keep_cancelled(
+                execution_id, fields.get('success_count', 0), fields.get('failure_count', 0),
+            )
+        return False
 
     def _approval_pause_record(
         self, execution_id: str, step: Any, *, refresh: bool = False,
@@ -4820,6 +5089,18 @@ class WorkflowExecutor:
             if isinstance(obo, dict):
                 on_behalf_of = obo
 
+        # Build template values for resume
+        template_values = None
+        if trigger_context:
+            try:
+                template_values = build_template_values(
+                    self._db,
+                    trigger_context.entity_type,
+                    trigger_context.entity_id,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to build template values on resume: {e}")
+
         context = StepContext(
             entity=entity_data.copy(),
             entity_type=trigger_context.entity_type if trigger_context else 'unknown',
@@ -4844,6 +5125,7 @@ class WorkflowExecutor:
                 },
             },
             on_behalf_of=on_behalf_of,
+            template_values=template_values,
         )
         # The tags the run had when it paused, with those tag steps set or
         # removed only in the context. Runs paused before they were kept: the
@@ -4966,10 +5248,17 @@ class WorkflowExecutor:
                 final_status = ExecutionStatus.FAILED
                 break
             
+            # An admin's cancel stops the run before its next step (#2088)
+            if self._cancelled_mid_run(execution_id, success_count, failure_count):
+                final_status = ExecutionStatus.CANCELLED
+                break
+            
             # Execute step
             start_time = time.time()
             result = self._execute_step(step, context)
             duration_ms = (time.time() - start_time) * 1000
+            # Decided before the result is recorded: a failure the run goes on past is marked non_fatal
+            route_passed = self._route_after(step, result)
             
             # Record step execution
             step_status = StepExecutionStatus.SUCCEEDED if result.passed else StepExecutionStatus.FAILED
@@ -4981,7 +5270,9 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=_pause_result_data(result, context) if result.blocking else result.data,
+                result_data=_recorded_data(
+                    result, _pause_result_data(result, context) if result.blocking else result.data,
+                ),
                 error_message=result.error,
                 message=result.message,
                 duration_ms=duration_ms,
@@ -4999,31 +5290,33 @@ class WorkflowExecutor:
             # Check for another blocking step
             if result.blocking:
                 final_status = ExecutionStatus.PAUSED
-                workflow_execution_repo.update_status(
-                    self._db,
+                if not self._write_while_running(
                     execution_id,
                     status=final_status.value,
                     current_step_id=next_step_id,
                     success_count=success_count,
                     failure_count=failure_count,
-                )
+                ):
+                    final_status = ExecutionStatus.CANCELLED
                 break
             
             # Determine next step
-            next_step_id = _next_step_id(workflow, step, result)
-            
+            next_step_id = _next_step_id(
+                workflow, step, result, continue_on_failure=route_passed,
+            )
+
             # If no next step, we're done
             if not next_step_id:
-                if result.passed:
+                if route_passed:
                     final_status = ExecutionStatus.SUCCEEDED
                 else:
                     final_status = ExecutionStatus.FAILED
                     error_message = result.message or result.error
         
-        # Finalize execution if not paused again
-        if final_status != ExecutionStatus.PAUSED:
-            workflow_execution_repo.update_status(
-                self._db,
+        # Finalize execution if not paused again; a cancelled run keeps what the
+        # cancel wrote and its outcome is not applied to the entity
+        if final_status not in (ExecutionStatus.PAUSED, ExecutionStatus.CANCELLED):
+            if not self._write_while_running(
                 execution_id,
                 status=final_status.value,
                 current_step_id=None,
@@ -5031,7 +5324,10 @@ class WorkflowExecutor:
                 failure_count=failure_count,
                 error_message=error_message,
                 finished_at=utc_now(),
-            )
+            ):
+                return self._db_to_model(
+                    workflow_execution_repo.get(self._db, execution_id), workflow.name,
+                )
             
             # Handle entity status updates based on workflow outcome
             self._handle_workflow_completion(
@@ -5414,6 +5710,40 @@ class WorkflowExecutor:
             logger.error(f"Error updating entity status after workflow completion: {e}", exc_info=True)
             # Don't fail the workflow for status update issues
     
+    def _step_fail_flow(self, step: WorkflowStep) -> bool:
+        """Whether a failure of this step fails the whole flow.
+
+        ``fail_flow_on_failure: false`` is honoured only on best-effort steps
+        (notification, webhook): an approval, gate or script always fails the run
+        (#859 review B9). It is read as a boolean, so the string ``"false"`` counts (N7).
+        """
+        if not is_best_effort_step_type(step.step_type):
+            return True
+        config = step.config or {}
+        if isinstance(config, str):
+            try:
+                config = json.loads(config)
+            except Exception:
+                config = {}
+        return coerce_flag(config.get("fail_flow_on_failure", True), default=True)
+
+    def _route_after(self, step: WorkflowStep, result: StepResult) -> bool:
+        """Whether the run goes on past this step's result.
+
+        A failed best-effort step whose flag is off doesn't fail the run: the result
+        is marked ``non_fatal`` and the run continues via its ``on_pass``.
+        """
+        if result.passed:
+            return True
+        if is_conditional_step_type(step.step_type) or self._step_fail_flow(step):
+            return False
+        result.non_fatal = True
+        logger.warning(
+            f"Step '{step.step_id}' failed but is non-fatal "
+            f"(fail_flow_on_failure=false); continuing. Error: {result.error}"
+        )
+        return True
+
     # A reviewed product goes active through the lifecycle steps it still
     # needs (lifecycle_service.review_activation_steps), or back to its reject
     # stage; each step is a transition_status call.

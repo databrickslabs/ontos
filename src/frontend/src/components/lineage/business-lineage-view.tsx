@@ -26,8 +26,9 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Loader2, AlertCircle, Network, Maximize, ZoomIn, ZoomOut, Info } from 'lucide-react';
+import { AlertCircle, Network, Maximize, ZoomIn, ZoomOut, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { GraphCanvasSkeleton } from '@/components/common/list-view-skeleton';
 import { cn } from '@/lib/utils';
 
 import type { LineageGraph } from '@/types/ontology-schema';
@@ -35,7 +36,13 @@ import { layoutLineageGraph, DEFAULT_CONFIG } from './layout';
 import type { LayoutConfig, LayoutResult, LineageDetail } from './layout';
 import { computeHighlight, filterGraph, focusGraph, DEFAULT_VIEW_OPTIONS } from './highlight';
 import type { Highlight, ViewOptions } from './highlight';
-import { useLineagePreferencesStore } from '@/stores/lineage-preferences-store';
+import {
+  useLineagePreferencesStore,
+  DEFAULT_LINEAGE_DETAIL,
+  defaultLineageDepth,
+  lineageUserKey,
+} from '@/stores/lineage-preferences-store';
+import { useUserStore } from '@/stores/user-store';
 import { TYPE_COLOR, DEFAULT_HEX, getEntityRoute, categorizeEdge } from './constants';
 import type { LineageDirection } from './lineage-toolbar';
 import LineageToolbar from './lineage-toolbar';
@@ -101,6 +108,9 @@ function getEdgeStyle(relType: string, isDark: boolean): Partial<Edge> {
   }
 }
 
+/** How long the view waits for the user before loading without remembered choices. */
+const USER_LOOKUP_TIMEOUT_MS = 3000;
+
 // ─── Props ──────────────────────────────────────────────────────────────
 
 export interface BusinessLineageViewProps {
@@ -142,12 +152,58 @@ function BusinessLineageViewInner({
   const [localViewOptions, setLocalViewOptions] = useState<ViewOptions>(DEFAULT_VIEW_OPTIONS);
   const [localFocusMode, setLocalFocusMode] = useState(true);
 
+  // Depth and detail are remembered per user; until the user picks one the
+  // view opens in Entities mode at a depth that reaches the entity type's
+  // source systems.
+  const userInfo = useUserStore((s) => s.userInfo);
+  const userLoading = useUserStore((s) => s.isLoading);
+  const userError = useUserStore((s) => s.error);
+  const fetchUserInfo = useUserStore((s) => s.fetchUserInfo);
+  // Wait for the user before the first fetch, so a remembered depth doesn't
+  // load the graph twice (once at the default, once at the user's depth).
+  // Latched together with the user key: once the user is known, the lookup
+  // failed, or it took too long, the key stays fixed for this view, so a later
+  // lookup (a retry elsewhere) neither cancels a loaded graph nor switches the
+  // depth under the user. Only the persistent view waits.
+  const [latchedKey, setLatchedKey] = useState<{ key: string | null } | null>(() =>
+    userInfo !== null || userError !== null ? { key: lineageUserKey(userInfo) } : null,
+  );
+  useEffect(() => {
+    if (latchedKey) return;
+    if (userInfo !== null || userError !== null) {
+      setLatchedKey({ key: lineageUserKey(userInfo) });
+      return;
+    }
+    // A lookup that never settles must not block the graph: go on without the user.
+    const timer = window.setTimeout(() => setLatchedKey({ key: null }), USER_LOOKUP_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [latchedKey, userInfo, userError]);
+  const userResolved = !persistent || latchedKey !== null;
+  useEffect(() => {
+    if (persistent && latchedKey === null && !userLoading) void fetchUserInfo();
+  }, [persistent, latchedKey, userLoading, fetchUserInfo]);
+  const userKey = latchedKey?.key ?? null;
+  // Remembered per user AND entity type: a depth picked on a Table doesn't
+  // apply to a Data Product.
+  const userChoice = userKey ? prefs.byUser[userKey]?.[entityType] : undefined;
+  // Unknown user: session-only choices per type (never a shared key).
+  const [sessionChoices, setSessionChoices] = useState<Record<string, { maxDepth?: number; detail?: LineageDetail }>>({});
+  const { setUserMaxDepth, setUserDetail } = prefs;
+  const setPersistedMaxDepth = useCallback((d: number) => {
+    if (userKey) setUserMaxDepth(userKey, entityType, d);
+    else setSessionChoices((c) => ({ ...c, [entityType]: { ...c[entityType], maxDepth: d } }));
+  }, [setUserMaxDepth, userKey, entityType]);
+  const setPersistedDetail = useCallback((d: LineageDetail) => {
+    if (userKey) setUserDetail(userKey, entityType, d);
+    else setSessionChoices((c) => ({ ...c, [entityType]: { ...c[entityType], detail: d } }));
+  }, [setUserDetail, userKey, entityType]);
+  const choice = userKey ? userChoice : sessionChoices[entityType];
   const direction = persistent ? prefs.direction : localDirection;
   const setDirection = persistent ? prefs.setDirection : setLocalDirection;
-  const maxDepth = persistent ? prefs.maxDepth : localMaxDepth;
-  const setMaxDepth = persistent ? prefs.setMaxDepth : setLocalMaxDepth;
-  const detail = persistent ? prefs.detail : localDetail;
-  const setDetail = persistent ? prefs.setDetail : setLocalDetail;
+  const maxDepth = persistent ? choice?.maxDepth ?? defaultLineageDepth(entityType) : localMaxDepth;
+  const setMaxDepth = persistent ? setPersistedMaxDepth : setLocalMaxDepth;
+  const detail = persistent ? choice?.detail ?? DEFAULT_LINEAGE_DETAIL : localDetail;
+  const setDetail = persistent ? setPersistedDetail : setLocalDetail;
   const viewOptions = persistent ? prefs.viewOptions : localViewOptions;
   const setViewOptions = persistent ? prefs.setViewOptions : setLocalViewOptions;
   const focusMode = persistent ? prefs.focusMode : localFocusMode;
@@ -186,6 +242,7 @@ function BusinessLineageViewInner({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    if (!userResolved) return () => { cancelled = true; };
 
     const params = new URLSearchParams({ max_depth: String(maxDepth) });
     if (direction !== 'both') params.set('direction', direction);
@@ -206,7 +263,7 @@ function BusinessLineageViewInner({
       });
 
     return () => { cancelled = true; };
-  }, [entityType, entityId, direction, maxDepth]);
+  }, [entityType, entityId, direction, maxDepth, userResolved]);
 
   // Filter → layout (pure); selection only re-styles, it never re-lays out
   const filteredGraph = useMemo(() => (graph ? filterGraph(graph, viewOptions) : null), [graph, viewOptions]);
@@ -393,10 +450,14 @@ function BusinessLineageViewInner({
 
   if (loading) {
     return (
-      <div className={cn('flex items-center justify-center bg-muted/20 rounded-md', className)}>
-        <div className="flex flex-col items-center gap-2 text-muted-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
-          <span className="text-sm">{t('data-catalog:lineage.loadingLineage')}</span>
+      // Fills the caller-sized container (className) instead of a fixed height
+      <div
+        className={cn('flex flex-col overflow-hidden rounded-md border bg-background p-3', className || 'h-[500px]')}
+        aria-busy="true"
+      >
+        <span className="sr-only" role="status">{t('data-catalog:lineage.loadingLineage')}</span>
+        <div className="min-h-0 flex-1" aria-hidden="true">
+          <GraphCanvasSkeleton fill showToolbar={showToolbar} />
         </div>
       </div>
     );

@@ -1,5 +1,6 @@
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Sparkles, Info, Check, ChevronsUpDown, X } from 'lucide-react';
+import { Sparkles, Info, Check, ChevronsUpDown, X } from 'lucide-react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import {
@@ -46,6 +47,7 @@ import {
   SHIPPED_OPT_IN_CONTEXTS,
   TARGET_ENTITY_TYPE_LABELS,
 } from '@/types/term-mapping';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /**
  * A selectable concept-scheme mapping source, as returned by
@@ -98,6 +100,7 @@ export default function RunConfigDialog({
   const [selectedContexts, setSelectedContexts] = useState<Set<string>>(new Set());
   const [allContexts, setAllContexts] = useState<boolean>(true);
   const [shippedSelected, setShippedSelected] = useState<Set<string>>(new Set());
+  const [shippedOptions, setShippedOptions] = useState(SHIPPED_OPT_IN_CONTEXTS);
   const [entityTypes, setEntityTypes] = useState<Set<TermMappingTargetEntityType>>(
     new Set(DEFAULT_ENTITY_TYPES),
   );
@@ -131,14 +134,24 @@ export default function RunConfigDialog({
       // Provenance-agnostic: every selectable concept scheme in the graph
       // (authored/imported on Explore/Define AND uploaded RDF sources), i.e.
       // exactly what the engine will run against. NOT the semantic_models table.
-      const res = await get<SelectableContext[]>('/api/term-mappings/contexts');
+      const [res, shippedRes] = await Promise.all([
+        get<SelectableContext[]>('/api/term-mappings/contexts'),
+        get<string[]>('/api/term-mappings/shipped-contexts'),
+      ]);
+      // Shipped taxonomies switched off in Settings → RDF Sources aren't offered.
+      // If the list can't be read, offer them all (the server still rejects a
+      // switched-off one).
+      const shipped = !shippedRes.error && Array.isArray(shippedRes.data)
+        ? SHIPPED_OPT_IN_CONTEXTS.filter((o) => shippedRes.data!.includes(o.value))
+        : SHIPPED_OPT_IN_CONTEXTS;
+      setShippedOptions(shipped);
       if (res.error) throw new Error(res.error);
       const contexts = Array.isArray(res.data) ? res.data : [];
       setModels(contexts);
       // Out-of-the-box ergonomics: when the user has zero customer schemes,
       // pre-check the Databricks shipped taxonomy so "Create run" is immediately
       // useful for demos / first-time exploration. They can still uncheck it.
-      if (contexts.length === 0) {
+      if (contexts.length === 0 && shipped.some((o) => o.value === 'urn:taxonomy:databricks_ontology')) {
         setShippedSelected((prev) =>
           prev.size === 0 ? new Set(['urn:taxonomy:databricks_ontology']) : prev,
         );
@@ -336,10 +349,9 @@ export default function RunConfigDialog({
               </Badge>
             </div>
             {modelsLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t('runConfig.loadingOntologies')}
-              </div>
+              <LoadingSkeleton label={t('runConfig.loadingOntologies')}>
+                <ListItemSkeleton count={2} height="h-8" className="space-y-2" />
+              </LoadingSkeleton>
             ) : modelsError ? (
               <Alert variant="destructive">
                 <AlertDescription>{modelsError}</AlertDescription>
@@ -384,7 +396,7 @@ export default function RunConfigDialog({
           </section>
 
           {/* Shipped opt-in (advanced-only) ----------------------------- */}
-          {advanced && (
+          {advanced && shippedOptions.length > 0 && (
             <section className="space-y-2">
               <div className="flex items-center gap-2">
                 <Label className="text-sm font-medium">{t('runConfig.shippedTitle')}</Label>
@@ -402,7 +414,7 @@ export default function RunConfigDialog({
                 </TooltipProvider>
               </div>
               <div className="rounded-md border p-3 space-y-2">
-                {SHIPPED_OPT_IN_CONTEXTS.map((opt) => (
+                {shippedOptions.map((opt) => (
                   <label key={opt.value} className="flex items-center gap-2 text-sm">
                     <Checkbox
                       checked={shippedSelected.has(opt.value)}
@@ -513,10 +525,9 @@ export default function RunConfigDialog({
                       />
                       <CommandList className="max-h-60">
                         {assetTypesLoading ? (
-                          <div className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            {t('runConfig.assetTypesLoading', 'Loading asset types...')}
-                          </div>
+                          <LoadingSkeleton label={t('runConfig.assetTypesLoading', 'Loading asset types...')} className="p-2">
+                            <ListItemSkeleton count={3} height="h-6" className="space-y-1.5" />
+                          </LoadingSkeleton>
                         ) : (
                           <>
                             <CommandEmpty>
@@ -623,7 +634,7 @@ export default function RunConfigDialog({
           <Button onClick={handleSubmit} disabled={submitting || modelsLoading}>
             {submitting ? (
               <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <ActionSpinner className="mr-2" />
                 {t('runConfig.submitting')}
               </>
             ) : (

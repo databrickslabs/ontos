@@ -78,6 +78,10 @@
         "description": "Current compliance score",
         "notAvailable": "N/A"
       },
+      "authorityResolution": {
+        "title": "Authority Resolution",
+        "description": "Active authority relations"
+      },
       "dataContracts": {
         "title": "Data Contracts",
         "description": "Active contracts"
@@ -144,7 +148,6 @@
       "createProduct": "Create Data Product",
       "defineContract": "Define Data Contract",
       "reviewAssets": "Review Data Assets",
-      "manageEntitlements": "Manage Entitlements",
       "catalogCommander": "Catalog Commander",
       "settings": "Settings"
     }
@@ -352,7 +355,17 @@
     "domainInfo": {
       "parentDomain": "Parent",
       "childDomains": "{{count}} child domain",
-      "childDomains_other": "{{count}} child domains"
+      "childDomains_other": "{{count}} child domains",
+      "open": "Domain info: {{name}}",
+      "loading": "Loading domain…",
+      "unavailable": "Domain not available",
+      "title": "Data domain",
+      "subDomains": "Sub-domains",
+      "ownerTeam": "Owner team",
+      "teams": "Teams",
+      "publishedProducts": "Published products",
+      "activeContracts": "Active contracts",
+      "assets": "Assets"
     },
     "tilesPerRow": {
       "placeholder": "Tiles",

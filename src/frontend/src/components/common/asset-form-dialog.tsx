@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useForm } from 'react-hook-form';
-import { Loader2 } from 'lucide-react';
+
 
 import { Button } from '@/components/ui/button';
 import {
@@ -18,14 +18,21 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
 import DomainMultiSelector from '@/components/ui/domain-multi-selector';
-import { AssetRead, AssetCreate, AssetUpdate, AssetUpdateResult } from '@/types/asset';
+import { AssetRead, AssetCreate, AssetUpdate, AssetUpdateResult, AssetTypeRead } from '@/types/asset';
 import { descriptionSyncText } from '@/components/assets/description-sync-notice';
 import { EntityFieldDefinition, EntityTypeSchema } from '@/types/ontology-schema';
 import { useTranslation } from 'react-i18next';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
+import { assetSaveErrorText } from '@/lib/asset-type-error';
+import { fieldsFromAssetType } from '@/lib/asset-type-fields';
 import { useFormatLabel } from '@/lib/format-label';
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { editedProperties, newAssetProperties } from './asset-form-properties';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+import { useStatusOptions } from '@/hooks/use-lifecycle-stage-groups';
+import LifecycleGroupPicker from '@/components/lifecycle/lifecycle-group-picker';
+import { stageLabel } from '@/lib/lifecycle-stages';
 
 interface AssetFormDialogProps {
   isOpen: boolean;
@@ -80,7 +87,8 @@ export function AssetFormDialog({
   isOpen, onOpenChange, onSuccess,
   assetTypeId, assetTypeName, assetTypeIri, asset,
 }: AssetFormDialogProps) {
-  const [schema, setSchema] = useState<EntityTypeSchema | null>(null);
+  // Ontology fields, or for an archived type (no IRI) the schema kept on the asset type
+  const [schema, setSchema] = useState<Pick<EntityTypeSchema, 'fields'> | null>(null);
   const [schemaLoading, setSchemaLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -128,6 +136,22 @@ export function AssetFormDialog({
     });
     return () => { cancelled = true; };
   }, [isOpen, asset, apiGet]);
+  // The lifecycle stage group of a new asset; the status picker offers its
+  // stages (new asset) or the asset's current stage and allowed next ones
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const statusOptions = useStatusOptions('asset', {
+    entityId: isEdit ? asset?.id : null, groupId: isEdit ? null : groupId, enabled: isOpen,
+    currentStatus: isEdit ? asset?.status : null,
+  });
+  const initialKey = statusOptions.initial?.key;
+  // A new asset starts in the default group; only when the dialog opens, so a
+  // group picked before the type's schema loads is kept
+  useEffect(() => {
+    if (isOpen && !isEdit) setGroupId(null);
+  }, [isOpen, isEdit]);
+  useEffect(() => {
+    if (isOpen && !isEdit && initialKey) form.setValue('status', initialKey);
+  }, [isOpen, isEdit, initialKey, groupId, form]);
 
   const fetchSchema = useCallback(async () => {
     if (!assetTypeIri) return;
@@ -145,11 +169,33 @@ export function AssetFormDialog({
     }
   }, [assetTypeIri, apiGet, i18n.language]);
 
-  useEffect(() => {
-    if (isOpen && assetTypeIri) {
-      fetchSchema();
+  // Archived types (#970) have no ontology IRI: edit reads the schema the type row kept.
+  // Create has no fields for them, and the backend refuses new assets of a retired type.
+  const fetchPreservedSchema = useCallback(async () => {
+    setSchemaLoading(true);
+    try {
+      const response = await apiGet<AssetTypeRead>(`/api/asset-types/${assetTypeId}`);
+      if (response.error) throw new Error(response.error);
+      // Only an archived type keeps a schema for edit; other IRI-less types show no fields
+      const retired = response.data?.status === 'retired';
+      setSchema(retired && response.data ? { fields: fieldsFromAssetType(response.data) } : null);
+    } catch {
+      setSchema(null);
+    } finally {
+      setSchemaLoading(false);
     }
-  }, [isOpen, assetTypeIri, fetchSchema]);
+  }, [assetTypeId, apiGet]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (assetTypeIri) {
+      fetchSchema();
+    } else if (isEdit) {
+      fetchPreservedSchema();
+    } else {
+      setSchema(null);
+    }
+  }, [isOpen, assetTypeIri, isEdit, fetchSchema, fetchPreservedSchema]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -176,7 +222,7 @@ export function AssetFormDialog({
     } else {
       defaults.name = '';
       defaults.description = '';
-      defaults.status = 'draft';
+      defaults.status = initialKey || 'draft';
       defaults.platform = '';
       defaults.location = '';
       defaults.domain_ids = [];
@@ -219,7 +265,7 @@ export function AssetFormDialog({
           ...(properties === undefined ? {} : { properties, properties_mode: 'merge' as const }),
         };
         const response = await apiPut<AssetUpdateResult>(`/api/assets/${asset.id}`, payload);
-        if (response.error) throw new Error(response.error);
+        if (response.error) throw new Error(assetSaveErrorText(response, t));
         // Saved, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {
@@ -238,6 +284,7 @@ export function AssetFormDialog({
           description: values.description || null,
           asset_type_id: assetTypeId,
           status: values.status || 'draft',
+          ...(groupId ? { lifecycle_stage_group_id: groupId } : {}),
           platform: values.platform || null,
           location: values.location || null,
           domain_ids: values.domain_ids || [],
@@ -245,7 +292,7 @@ export function AssetFormDialog({
           properties: Object.keys(properties).length > 0 ? properties : null,
         };
         const response = await apiPost<AssetUpdateResult>('/api/assets', payload);
-        if (response.error) throw new Error(response.error);
+        if (response.error) throw new Error(assetSaveErrorText(response, t));
         // Created, but e.g. the description could not be written to Unity Catalog
         const warnings = response.data?.warnings ?? [];
         if (warnings.length > 0) {
@@ -278,17 +325,20 @@ export function AssetFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div role="status" aria-live="polite">
-          {(schemaLoading || propertiesRead === 'loading') && (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
-              <span className="ml-2 text-sm text-muted-foreground">
-                {t('common:assetForm.loadingSchema')}
-              </span>
-            </div>
-          )}
+        {/* Always mounted, so screen readers announce the loading text */}
+        <div role="status" aria-live="polite" className="sr-only">
+          {(schemaLoading || propertiesRead === 'loading') && t('common:assetForm.loadingSchema')}
         </div>
-        {schemaLoading || propertiesRead === 'loading' ? null : (
+        {schemaLoading || propertiesRead === 'loading' ? (
+          <div className="space-y-4" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-2">
+                <SkeletonLine height="h-4" width="w-24" />
+                <SkeletonLine height="h-9" width="w-full" />
+              </div>
+            ))}
+          </div>
+        ) : (
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
               {/* Core fields always shown */}
@@ -324,6 +374,14 @@ export function AssetFormDialog({
                     </FormItem>
                   )}
                 />
+                {!isEdit && (
+                  <LifecycleGroupPicker
+                    groups={statusOptions.groups}
+                    value={groupId}
+                    onChange={setGroupId}
+                    id="asset-lifecycle-group"
+                  />
+                )}
                 <div className="grid grid-cols-2 gap-4">
                   <FormField
                     control={form.control}
@@ -339,10 +397,11 @@ export function AssetFormDialog({
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="draft">{t('common:assetForm.status.draft')}</SelectItem>
-                            <SelectItem value="active">{t('common:assetForm.status.active')}</SelectItem>
-                            <SelectItem value="deprecated">{t('common:assetForm.status.deprecated')}</SelectItem>
-                            <SelectItem value="retired">{t('common:assetForm.status.retired')}</SelectItem>
+                            {statusOptions.options.map((stage) => (
+                              <SelectItem key={stage.key} value={stage.key}>
+                                {stageLabel(stage, t)}
+                              </SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -424,7 +483,7 @@ export function AssetFormDialog({
                   {t('common:actions.cancel')}
                 </Button>
                 <Button type="submit" disabled={isSubmitting || propertiesRead !== 'ready'}>
-                  {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {isSubmitting && <ActionSpinner className="mr-2" />}
                   {isEdit ? t('common:actions.saveChanges') : t('common:assetForm.createTitle', { name: assetTypeName })}
                 </Button>
               </DialogFooter>

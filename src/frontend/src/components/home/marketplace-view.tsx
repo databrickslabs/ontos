@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { SkeletonBlock, SkeletonLine, TileGridSkeleton, skeletonWidth } from '@/components/common/list-view-skeleton';
 import {
-  Loader2, Database, Search, Bell, X, LayoutList, Network, Package, Grid2X2, ExternalLink,
-  ChevronDown, ChevronRight, AlertTriangle,
+  Database, Search, Bell, X, LayoutList, Network, Package, Grid2X2, ExternalLink,
+  ChevronDown, ChevronRight, AlertTriangle, Info,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useDomains } from '@/hooks/use-domains';
@@ -24,6 +25,7 @@ import SubscribeDialog from '@/components/data-products/subscribe-dialog';
 import ApprovalWizardDialog from '@/components/workflows/approval-wizard-dialog';
 import { useApprovalWizardTrigger } from '@/hooks/use-approval-wizard-trigger';
 import { DataDomainMiniGraph } from '@/components/data-domains/data-domain-mini-graph';
+import DomainInfoDialog from '@/components/data-domains/domain-info-dialog';
 import CertificationBadge from '@/components/common/certification-badge';
 import { QualityBadge } from '@/components/quality/quality-badge';
 import { PUBLICATION_SCOPE_LABELS, type CertificationLevel } from '@/types/lifecycle';
@@ -35,6 +37,8 @@ import {
 } from '@/lib/marketplace-utils';
 
 const SEARCH_DEBOUNCE_MS = 300;
+// Domain pills drawn while the domains load: about three rows at the usual widths
+const PILL_SKELETON_COUNT = 12;
 
 interface MarketplaceViewProps {
   className?: string;
@@ -43,7 +47,7 @@ interface MarketplaceViewProps {
 export default function MarketplaceView({ className }: MarketplaceViewProps) {
   const { t } = useTranslation(['home', 'common', 'data-products']);
   const navigate = useNavigate();
-  const { domains, loading: domainsLoading, getDomainName } = useDomains();
+  const { domains, loading: domainsLoading, getDomainName, getDomainIdByName } = useDomains();
   const { userInfo } = useUserStore();
   const { domainBrowserStyle, setDomainBrowserStyle, tilesPerRow, setTilesPerRow } = useViewModeStore();
   
@@ -99,6 +103,8 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
   // Dialog state
   const [selectedProduct, setSelectedProduct] = useState<DataProduct | null>(null);
   const [infoDialogOpen, setInfoDialogOpen] = useState(false);
+  // Domain info dialog (consumers): opened from the domain pills, the graph and product cards
+  const [domainInfoId, setDomainInfoId] = useState<string | null>(null);
   const [subscribeDialogOpen, setSubscribeDialogOpen] = useState(false);
   const [subscriptionWizardOpen, setSubscriptionWizardOpen] = useState(false);
   const [subscriptionWorkflowId, setSubscriptionWorkflowId] = useState<string | null>(null);
@@ -521,6 +527,10 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
     const domainRaw = product?.domain;
     const domainStr = domainRaw != null ? String(domainRaw) : '';
     const domainLabel = getDomainName(domainStr) || domainStr || t('marketplace.products.unknown');
+    const domainInfoTargetId = product.primary_domain_id
+      ?? product.domain_ids?.[0]
+      ?? (domainStr ? getDomainIdByName(domainStr) : undefined)
+      ?? null;
     const description = product.description?.purpose || product.description?.usage || '';
     // A person's name (or the owning team), never an email or an email prefix (#1600)
     const owner = productOwnerLabel(product) || t('marketplace.products.unknown');
@@ -566,9 +576,23 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
         </CardHeader>
         <CardContent className="pt-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <Badge variant="secondary" className="text-xs">
-              {domainLabel}
-            </Badge>
+            {domainInfoTargetId ? (
+              <button
+                type="button"
+                className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={(e) => { e.stopPropagation(); setDomainInfoId(domainInfoTargetId); }}
+                title={t('marketplace.domainInfo.open', { name: domainLabel })}
+                aria-label={t('marketplace.domainInfo.open', { name: domainLabel })}
+              >
+                <Badge variant="secondary" className="text-xs cursor-pointer hover:bg-secondary/70">
+                  {domainLabel}
+                </Badge>
+              </button>
+            ) : (
+              <Badge variant="secondary" className="text-xs">
+                {domainLabel}
+              </Badge>
+            )}
             {/* One trust signal per card (#1600); scope, status and the secondary
                 badges live on the details page. */}
             {trust?.kind === 'certified' && (
@@ -706,10 +730,25 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
           </div>
         </div>
 
-        {domainsLoading || domainDetailsLoading ? (
-          <div className="flex items-center gap-2 text-muted-foreground h-[220px] justify-center border rounded-lg bg-muted/20">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span className="text-sm">{t('marketplace.loadingDomains')}</span>
+        {(domainsLoading || domainDetailsLoading) && domainBrowserStyle === 'pills' ? (
+          // Pill bones that wrap like the domain pills (the count is a guess, the shape is not)
+          <div className="flex flex-wrap gap-2" aria-busy="true">
+            <span className="sr-only" role="status">{t('marketplace.loadingDomains')}</span>
+            {Array.from({ length: PILL_SKELETON_COUNT }, (_, i) => (
+              <SkeletonLine
+                key={i}
+                height="h-8"
+                width=""
+                className="rounded-full"
+                style={{ width: `${skeletonWidth(i, 72, 96)}px` }}
+              />
+            ))}
+          </div>
+        ) : domainsLoading || domainDetailsLoading ? (
+          // Same height as the domain graph
+          <div className="h-[220px] border rounded-lg bg-muted/20 p-4" aria-busy="true">
+            <span className="sr-only" role="status">{t('marketplace.loadingDomains')}</span>
+            <SkeletonBlock height="h-full" />
           </div>
         ) : domainBrowserStyle === 'pills' ? (
           /* Pills View */
@@ -727,7 +766,8 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
                 ? domains.find(d => d.id === domain.parent_id) 
                 : null;
               return (
-                <HoverCard key={domain.id} openDelay={300} closeDelay={100}>
+                <div key={domain.id} className="inline-flex items-center gap-0.5">
+                <HoverCard openDelay={300} closeDelay={100}>
                   <HoverCardTrigger asChild>
                     <Button
                       variant={selectedDomainIds.includes(domain.id) ? "default" : "outline"}
@@ -764,6 +804,17 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
                     </div>
                   </HoverCardContent>
                 </HoverCard>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7"
+                  aria-label={t('marketplace.domainInfo.open', { name: domain.name })}
+                  title={t('marketplace.domainInfo.open', { name: domain.name })}
+                  onClick={() => setDomainInfoId(domain.id)}
+                >
+                  <Info className="h-3.5 w-3.5" />
+                </Button>
+                </div>
               );
             })}
           </div>
@@ -773,7 +824,7 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
             <div className={`transition-opacity duration-300 ${graphFadeIn ? 'opacity-100' : 'opacity-0'}`}>
               <DataDomainMiniGraph
                 currentDomain={selectedDomainDetails}
-                onNodeClick={focusDomainInGraph}
+                onNodeClick={(id) => { focusDomainInGraph(id); setDomainInfoId(id); }}
               />
             </div>
           ) : (
@@ -892,8 +943,11 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
         {/* Products */}
         <div className="mt-4">
           {productsLoading || matchesLoading || searchPending ? (
-            <div className="flex items-center justify-center h-48">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <div aria-busy="true">
+              <span className="sr-only" role="status">{t('common:states.loading')}</span>
+              {/* The "N products available" line, then tiles about as tall as the cards */}
+              <div className="h-5 mb-4 flex items-center"><SkeletonLine height="h-4" width="w-36" /></div>
+              <TileGridSkeleton count={6} columns={tilesPerRow} tileHeight="h-[220px]" />
             </div>
           ) : productsError ? (
             <Alert variant="destructive">
@@ -937,6 +991,16 @@ export default function MarketplaceView({ className }: MarketplaceViewProps) {
             </>
           )}
         </div>
+
+      {/* Domain info dialog (consumers) */}
+      {domainInfoId && (
+        <DomainInfoDialog
+          domainId={domainInfoId}
+          open
+          onOpenChange={(open) => { if (!open) setDomainInfoId(null); }}
+          onShowProducts={(id) => { setDomainInfoId(null); setSelectedDomainIds([id]); }}
+        />
+      )}
 
       {/* Info Dialog - Products */}
       {selectedProduct && (

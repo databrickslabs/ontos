@@ -4,6 +4,7 @@
 
 from . import app_settings
 from . import access_grants
+from . import access_policies
 from . import agreement_wizard_sessions
 from . import agreements
 from . import audit_log
@@ -11,6 +12,7 @@ from . import change_log
 from . import comments
 from . import compliance
 from . import concept_versions
+from . import compliance_templates
 from . import connections
 from . import costs
 from . import data_asset_reviews
@@ -56,6 +58,9 @@ from . import workflow_job_runs
 from . import ontology_generation_runs
 from . import schema_import_runs
 from . import term_mappings
+from . import authority_resolution
+from . import authority_policy
+from . import metadata_generation
 from . import search_documents
 from . import metric_view_baselines
 from . import metric_view_change_requests

@@ -214,7 +214,8 @@
     "permissionDenied": "Zugriff verweigert",
     "notFound": "Nicht gefunden",
     "required": "Dieses Feld ist erforderlich",
-    "invalidDate": "Ungültiges Datum"
+    "invalidDate": "Ungültiges Datum",
+    "versionsLoadFailed": "{{kind}}-Versionen konnten nicht geladen werden"
   },
   "tooltips": {
     "zoomIn": "Vergrößern",
@@ -326,6 +327,7 @@
       "on_certify": "Bei Zertifizierung",
       "on_decertify": "Bei Dezertifizierung",
       "before_status_change": "Vor Statusänderung",
+      "before_publish": "Vor Veröffentlichung",
       "on_publish": "Bei Veröffentlichung",
       "on_unpublish": "Bei Zurückziehen",
       "on_job_success": "Job erfolgreich",
@@ -363,7 +365,8 @@
       "metric_view": "Metric View",
       "ontology_concept": "Konzept",
       "ontology_collection": "Sammlung",
-      "concept_changeset": "Konzept-Änderungssatz"
+      "concept_changeset": "Konzept-Änderungssatz",
+      "metadata_generation_run": "Generierungslauf"
     },
     "stepTypes": {
       "validation": "Validierung",
@@ -776,6 +779,7 @@
       "admin": "Admin-Zugriff",
       "readWrite": "Lese-/Schreibzugriff",
       "readOnly": "Nur-Lese-Zugriff",
+      "use": "Nutzungszugriff",
       "none": "Kein Zugriff",
       "unknown": "Unbekannter Zugriff"
     }
@@ -799,7 +803,25 @@
     "tabInfo": "Info",
     "tabMemberships": "Mitgliedschaften",
     "detailsFailed": "Benutzerdetails konnten nicht abgerufen werden",
-    "loadFailed": "Profildaten konnten nicht geladen werden"
+    "loadFailed": "Profildaten konnten nicht geladen werden",
+    "identityIssue": {
+      "groups_unavailable": {
+        "title": "Arbeitsbereichsgruppen nicht verfügbar",
+        "description": "Databricks hat keine Gruppen für Sie zurückgegeben, daher wird Ihre E-Mail-Adresse als einzige Gruppe verwendet. Es gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind."
+      },
+      "scope_missing": {
+        "title": "Ontos kann Ihre Arbeitsbereichsgruppen nicht lesen",
+        "description": "Ihre Databricks-Anmeldung für diese App enthält nicht die Berechtigungen, die Ontos anfordert. Meist wurde die Berechtigungsabfrage der App nicht bestätigt. Sie sind nur per E-Mail angemeldet, daher gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind. Bitten Sie Ihren Ontos-Administrator, Ihnen beim Erteilen der Berechtigungen zu helfen."
+      },
+      "user_token_missing": {
+        "title": "Ontos kann Ihre Arbeitsbereichsgruppen nicht lesen",
+        "description": "Databricks hat Ihre Benutzeranmeldung nicht an Ontos weitergegeben, und die App konnte Sie nicht selbst nachschlagen. Sie sind nur per E-Mail angemeldet, daher gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind. Bitten Sie Ihren Ontos-Administrator, die Benutzerautorisierung der App zu prüfen."
+      },
+      "lookup_failed": {
+        "title": "Ontos kann Ihre Arbeitsbereichsgruppen nicht lesen",
+        "description": "Ihr Konto konnte nicht aus Databricks gelesen werden. Sie sind nur per E-Mail angemeldet, daher gelten nur Rollen, die Ihrer E-Mail-Adresse zugewiesen sind. Laden Sie die Seite neu und wenden Sie sich an Ihren Ontos-Administrator, falls das Problem bestehen bleibt."
+      }
+    }
   },
   "importSummary": {
     "created": "Erstellt: {{created}}.",
@@ -835,6 +857,7 @@
       "replacement_is_self": "Eine Entität kann nicht ihr eigener Ersatz sein.",
       "replacement_not_found": "Der Ersatz {{replacementId}} wurde nicht gefunden.",
       "replacement_retired": "Der Ersatz {{replacementId}} ist stillgelegt.",
+      "replacement_not_active": "Der Ersatz {{replacementId}} ist weder genehmigt noch aktiv.",
       "replacement_deprecated": "Der Ersatz {{replacementId}} ist veraltet.",
       "replacement_deprecated_replaced": "Der Ersatz {{replacementId}} ist veraltet; er wird durch {{replacedBy}} ersetzt.",
       "replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück: {{chain}}."
@@ -847,7 +870,8 @@
       "imported_replacement_leads_back": "Der Ersatz {{replacementId}} führt zu dieser Entität zurück ({{chain}}) und wurde daher nicht verknüpft.",
       "imported_status_mapped": "'{{status}}' ist kein Lebenszyklus-Status und wurde daher als '{{mappedTo}}' importiert.",
       "imported_legacy_status": "'{{status}}' ist ein älterer Statusname und wurde daher als '{{mappedTo}}' importiert.",
-      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos."
+      "imported_certified_as_active": "'{{status}}' ist kein Status mehr und wurde daher als '{{mappedTo}}' importiert. Die Zertifizierung wird nicht importiert: Zertifizieren Sie die Entität in Ontos.",
+      "imported_lifecycle_group_unknown": "Der Lebenszyklus „{{group}}“ existiert hier nicht und wurde daher in „{{mappedTo}}“ importiert."
     },
     "notice": {
       "deprecated": "Veraltet",
@@ -877,6 +901,16 @@
     "entity_not_mapping": "Nicht importiert: Der Eintrag ist kein Objekt.",
     "file_unparseable": "Die Datei konnte nicht gelesen werden. Details stehen in den Server-Logs.",
     "file_not_utf8": "Die Datei ist kein gültiger UTF-8-Text (erwartet wird eine ODCS-Datei .yaml, .yml oder .json).",
+    "odcs_fields_not_exported": "Importiert. Ontos behält {{fields}}, aber diese Felder gehören nicht zu ODCS {{apiVersion}}, daher lässt der Export sie weg. Aktualisieren Sie den Vertrag auf {{latestVersion}}, um sie zu exportieren.",
+    "compliance_values_unmatched_one": "Importiert, aber {{count}} Compliance-Wert wurde nicht geschrieben ({{referenceIds}}): Kein Feld der aktiven Vorlage nimmt ihn auf. Er bleibt beim Produkt gespeichert.",
+    "compliance_values_unmatched_other": "Importiert, aber {{count}} Compliance-Werte wurden nicht geschrieben ({{referenceIds}}): Kein Feld der aktiven Vorlage nimmt sie auf. Sie bleiben beim Produkt gespeichert.",
+    "compliance_values_not_owner_one": "Importiert, aber sein Compliance-Wert wurde nicht geschrieben: Nur die Eigentümer des Produkts oder ein Admin können ihn ausfüllen. Er bleibt beim Produkt gespeichert.",
+    "compliance_values_not_owner_other": "Importiert, aber seine {{count}} Compliance-Werte wurden nicht geschrieben: Nur die Eigentümer des Produkts oder ein Admin können sie ausfüllen. Sie bleiben beim Produkt gespeichert.",
+    "compliance_values_no_permission_one": "Ohne seinen Compliance-Wert importiert: Sie dürfen keine Compliance-Werte bearbeiten.",
+    "compliance_values_no_permission_other": "Ohne seine {{count}} Compliance-Werte importiert: Sie dürfen keine Compliance-Werte bearbeiten.",
+    "compliance_values_too_large": "Ohne seine Compliance-Werte importiert: Der Eintrag überschreitet die Grenze von {{maxKeys}} Feldern oder {{maxKb}} KB.",
+    "compliance_values_not_stored_one": "Importiert, aber sein Compliance-Wert konnte nicht gespeichert werden. Die Serverprotokolle enthalten die Details.",
+    "compliance_values_not_stored_other": "Importiert, aber seine {{count}} Compliance-Werte konnten nicht gespeichert werden. Die Serverprotokolle enthalten die Details.",
     "status": {
       "created": "Erstellt",
       "skipped": "Übersprungen",

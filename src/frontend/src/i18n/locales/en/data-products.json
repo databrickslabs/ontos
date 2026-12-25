@@ -270,12 +270,13 @@
       "deleteTitle": "Delete deliverable",
       "linkAsset": "Link Asset",
       "linkAssetsTitle": "Link Assets to \"{{portName}}\"",
-      "linkAssetsDescription": "Only deliverable asset types (Table, View, Dataset, API Endpoint, ML Model) can be linked to an output port.",
+      "linkAssetsDescription": "Only the asset types the ontology allows for an output port can be linked.",
       "linkedToPort": "linked to port",
       "assetsLinkedTitle": "Assets linked",
       "assetsLinked": "{{count}} asset(s) linked to {{portName}}",
       "assetUnlinked": "Asset unlinked",
       "linkAssetsFailed": "Failed to link assets",
+      "linkAssetTypesFailed": "Could not load the asset types this port can link. Try again.",
       "unlinkAssetFailed": "Failed to unlink asset"
     },
     "description": {
@@ -377,7 +378,11 @@
       "unlinkContract": "Unlink contract from this deliverable?",
       "createGenieSpace": "Create a Genie Agent for \"{{name}}\"?"
     },
-    "contractDangling": "Contract no longer exists"
+    "contractDangling": "Contract no longer exists",
+    "errors": {
+      "complianceIncomplete": "Cannot publish: required compliance fields are missing: {{missing}}.",
+      "complianceIncompleteReactivate": "Cannot reactivate the product: required compliance fields are missing: {{missing}}."
+    }
   },
   "form": {
     "createTitle": "Create Data Product",
@@ -1215,5 +1220,29 @@
     "consumer-aligned": "Consumer-Aligned",
     "source": "Source",
     "sink": "Sink"
+  },
+  "compliance": {
+    "modal": {
+      "defaultTitle": "Compliance",
+      "descriptionWrite": "Complete the compliance information for this item.",
+      "descriptionReadOnly": "Compliance information for this item (read-only).",
+      "noTemplate": "No active compliance template for this item.",
+      "loadFailed": "Failed to load compliance data",
+      "saved": "Saved",
+      "savedDescription": "Compliance information updated.",
+      "saveFailed": "Failed to save",
+      "yes": "Yes",
+      "no": "No",
+      "notSet": "Not set",
+      "selectPlaceholder": "Select…",
+      "noOptions": "No options defined.",
+      "low": "Low",
+      "high": "High",
+      "rangeLowLabel": "{{label}} low",
+      "rangeHighLabel": "{{label}} high",
+      "cancel": "Cancel",
+      "close": "Close",
+      "save": "Save"
+    }
   }
 }

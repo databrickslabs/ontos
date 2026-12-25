@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { Bell, Info, AlertCircle, CheckCircle2, X, CheckSquare, Loader2 } from 'lucide-react';
+import { Bell, Info, AlertCircle, CheckCircle2, X, CheckSquare } from 'lucide-react';
 import { Button } from './button';
 import { Progress } from './progress';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu';
@@ -20,6 +20,7 @@ import { useNotificationsStore } from '@/stores/notifications-store';
 import { Notification, NotificationType } from '@/types/notification';
 import { getEntityDetailPathFromPayload } from '@/lib/entity-detail-path';
 import { approvalActionPayload, notificationDescription, notificationTitle } from '@/lib/notification-text';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /** Only actionable rows should keep the dropdown open on select (Radix default). */
 function shouldPreventMenuCloseOnSelect(notification: Notification): boolean {
@@ -39,6 +40,11 @@ function shouldPreventMenuCloseOnSelect(notification: Notification): boolean {
     at === 'certification_requested' ||
     at === 'publication_requested'
   );
+}
+
+/** A single-slash path stays in the app. "//host" and "/\host" (browsers read "\" as "/") are external. */
+function isInAppPath(link: string): boolean {
+  return link.startsWith('/') && !link.startsWith('//') && !link.includes('\\');
 }
 
 // The refusals of DELETE /api/notifications/{id}, by the code of the error
@@ -75,7 +81,8 @@ export default function NotificationBell() {
   const [selectedWorkflowApprovalPayload, setSelectedWorkflowApprovalPayload] =
     useState<WorkflowApprovalResponseDialogPayload | null>(null);
   const [workflowApprovalNotificationId, setWorkflowApprovalNotificationId] = useState<string | null>(null);
-  
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
   // Removed useEffect that was causing duplicate fetches - notifications are fetched when dropdown opens
 
   const handleDelete = async (id: string) => {
@@ -206,7 +213,7 @@ export default function NotificationBell() {
           return <AlertCircle className="h-4 w-4 text-red-500" />;
         if (status === 'cancelled')
           return <X className="h-4 w-4 text-muted-foreground" />;
-        return <Loader2 className="h-4 w-4 text-blue-500 animate-spin" />;
+        return <ActionSpinner className="text-blue-500" />;
       }
       default:
         return <Info className="h-4 w-4" />;
@@ -216,7 +223,9 @@ export default function NotificationBell() {
   return (
     <>
     <DropdownMenu
+      open={isMenuOpen}
       onOpenChange={(open) => {
+        setIsMenuOpen(open);
         if (open) fetchNotifications();
         else clearDeleteError();
       }}
@@ -226,7 +235,7 @@ export default function NotificationBell() {
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="relative">
               {isLoading ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
+                <ActionSpinner className="h-5 w-5" />
               ) : (
                 <Bell className="h-5 w-5" />
               )}
@@ -295,23 +304,21 @@ export default function NotificationBell() {
                       {notificationDescription(notification, t)}
                     </p>
                   )}
-                  {/* Render link button if present */}
-                  {notification.link && (
-                    <a 
-                      href={notification.link}
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()} // Prevent marking as read when clicking link
-                      className="mt-2 inline-block" // Added inline-block for button alignment
-                    >
-                      <Button 
-                        variant="outline" 
-                        size="sm" // Changed to small size
-                        className="h-7 px-2 text-xs" // Use text-xs for smaller font, adjust height/padding
-                      >
-                         {t('notifications:ui.open')}
-                      </Button>
-                    </a>
+                  {/* Render link button if present. In-app paths open in the same tab (#1778). Following a link
+                      closes the menu explicitly, since actionable rows keep it open on select. */}
+                  {notification.link && isInAppPath(notification.link) && (
+                    <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
+                      <Link to={notification.link} onClick={() => setIsMenuOpen(false)}>
+                        {t('notifications:ui.open')}
+                      </Link>
+                    </Button>
+                  )}
+                  {notification.link && !isInAppPath(notification.link) && (
+                    <Button asChild variant="outline" size="sm" className="mt-2 h-7 px-2 text-xs">
+                      <a href={notification.link} target="_blank" rel="noopener noreferrer" onClick={() => setIsMenuOpen(false)}>
+                        {t('notifications:ui.open')}
+                      </a>
+                    </Button>
                   )}
                   {notification.action_type === 'handle_role_request' && notification.action_payload && (
                     <Button

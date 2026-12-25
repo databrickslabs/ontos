@@ -100,6 +100,10 @@
           "in_progress": "en curso",
           "unknown": "desconocido"
         }
+      },
+      "authorityResolution": {
+        "title": "Resolución de autoridad",
+        "description": "Relaciones de autoridad activas"
       }
     }
   },
@@ -144,7 +148,6 @@
       "createProduct": "Crear producto de datos",
       "defineContract": "Definir contrato de datos",
       "reviewAssets": "Revisar activos de datos",
-      "manageEntitlements": "Gestionar derechos",
       "catalogCommander": "Catalog Commander",
       "settings": "Configuración"
     }
@@ -352,7 +355,17 @@
     "domainInfo": {
       "parentDomain": "Padre",
       "childDomains": "{{count}} dominio hijo",
-      "childDomains_other": "{{count}} dominios hijos"
+      "childDomains_other": "{{count}} dominios hijos",
+      "open": "Info del dominio: {{name}}",
+      "loading": "Cargando dominio…",
+      "unavailable": "Dominio no disponible",
+      "title": "Dominio de datos",
+      "subDomains": "Subdominios",
+      "ownerTeam": "Equipo responsable",
+      "teams": "Equipos",
+      "publishedProducts": "Productos publicados",
+      "activeContracts": "Contratos activos",
+      "assets": "Activos"
     },
     "tilesPerRow": {
       "placeholder": "Mosaicos",

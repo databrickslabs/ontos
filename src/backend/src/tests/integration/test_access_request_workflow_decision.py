@@ -193,6 +193,32 @@ class TestAccessRequestWorkflowDecision:
         assert grant.permission_level == 'MANAGE'
         assert _days(grant) in (6, 7)
 
+    def test_workflow_approval_records_and_delivers_the_agreement(
+        self, client, as_user, db_session, access_workflow,
+    ):
+        """#1772 part 1: an approval through the workflow path records its Agreement and delivers it,
+        after the commit, as a direct approval does."""
+        from src.controller import access_agreements
+        from src.db_models.access_policies import AccessPolicyDb
+
+        request_id = _request_access(client, as_user, permission='READ', days=30)
+        execution_id = _execution_of(db_session, access_workflow, request_id)
+
+        delivered = []
+
+        def record(db, agreements, user, **kwargs):
+            # Read the ids here: the route's session is closed once the response is out.
+            delivered.extend(a.id for a in agreements)
+
+        with patch.object(access_agreements, 'auto_deliver', side_effect=record):
+            response = _decide(client, as_user, execution_id, True)
+
+        assert response.status_code == 200, response.text
+        [grant] = _grants(db_session, request_id)
+        agreement = db_session.query(AccessPolicyDb).filter(
+            AccessPolicyDb.access_grant_id == str(grant.id)).one()
+        assert delivered == [agreement.id]
+
     def test_rejection_denies_the_request_whatever_its_terms(
         self, client, as_user, db_session, access_workflow,
     ):
@@ -781,6 +807,60 @@ class TestSeparationOfDutiesWaiver:
         assert response.status_code == 403, response.text
         assert response.json()['detail']['code'] == 'own_access_request_approval'
         assert untouched
+
+
+
+class TestWaiverOnTheResolveOncePath:
+    """#1977 x #2001: the decision reads the execution's approval rows once for its
+    checks (#1341) and still applies ``can_waive_separation_of_duties`` to the
+    requester's own access request (workspace admin: waived; a team override: not)."""
+
+    @staticmethod
+    def _decide_counting_reads(client, as_user, execution_id, identity):
+        """The decision, and how often it read the execution's approval rows."""
+        import src.routes.workflows_routes as workflows_routes
+
+        with patch.object(workflows_routes, 'execution_approvals',
+                          side_effect=workflows_routes.execution_approvals) as reads, \
+                patch.object(workflows_routes, 'open_execution_approvals',
+                             side_effect=workflows_routes.open_execution_approvals) as open_reads:
+            response = _decide(client, as_user, execution_id, True, identity=identity)
+        return response, reads.call_count + open_reads.call_count
+
+    def test_a_workspace_admin_is_waived_with_the_rows_read_once_per_phase(
+        self, client, as_user, db_session, workspace_admin_groups,
+    ):
+        from src.controller.audit_manager import AuditManager
+
+        workflow_id = _workflow(client, as_user, f'{WANDA[0]},{ANA[0]}')
+        request_id = _request_access(client, as_user, identity=WANDA)
+        execution_id = _execution_of(db_session, workflow_id, request_id)
+
+        with patch.object(AuditManager, 'log_action') as log_action:
+            response, notification_reads = self._decide_counting_reads(
+                client, as_user, execution_id, WANDA)
+
+        assert response.status_code == 200, response.text
+        assert len(_grants(db_session, request_id)) == 1
+        details = _approval_audit(log_action)
+        assert (details['override'], details['overridden']) == (True, ['self_approval'])
+        # For the checks, after the lock, and after the resume (it commits) (#2001)
+        assert notification_reads == 3
+
+    def test_a_team_override_is_refused_on_the_rows_read_for_the_checks(
+        self, client, as_user, db_session, admin_by_team_override,
+    ):
+        workflow_id = _workflow(client, as_user, f'{RITA[0]},{ANA[0]}')
+        request_id = _request_access(client, as_user, identity=RITA_PRODUCER)
+        execution_id = _execution_of(db_session, workflow_id, request_id)
+
+        response, notification_reads = self._decide_counting_reads(
+            client, as_user, execution_id, RITA_PRODUCER)
+
+        assert response.status_code == 403, response.text
+        assert response.json()['detail']['code'] == 'own_access_request_approval'
+        # Refused on the rows read once for the checks, before the decision's lock
+        assert notification_reads == 1
 
 
 def _failing_record():

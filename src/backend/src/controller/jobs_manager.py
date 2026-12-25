@@ -1,6 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Callable, Dict, List, Optional, Any
 import json
 import configparser
 import time
@@ -23,7 +23,7 @@ from src.repositories.workflow_installations_repository import workflow_installa
 from src.repositories.workflow_job_runs_repository import workflow_job_run_repo
 from src.repositories.workflow_configurations_repository import workflow_configuration_repo
 from src.models.workflow_installations import WorkflowInstallation
-from src.models.workflow_configurations import WorkflowParameterDefinition, WorkflowConfiguration, WorkflowConfigurationUpdate
+from src.models.workflow_configurations import WorkflowParameterDefinition, WorkflowConfiguration, WorkflowConfigurationSaved, WorkflowConfigurationUpdate
 
 # Saved workflow configuration keys that set the Databricks job's schedule rather
 # than a job parameter. An admin-set ``schedule_cron`` (Quartz) overrides the
@@ -221,6 +221,22 @@ def add_missing_mapped_entries(
 LLM_TASK_ARGUMENTS = ['--llm_enabled', '--llm_endpoint', '--llm_check_max_calls_per_run']
 # sync_installed_workflow: the installed job's tasks don't match its definition
 JOB_SHAPE_UNEXPECTED = 'job_shape_unexpected'
+# Warning of a configuration save: the installed job didn't get the new task arguments
+JOB_ARGUMENTS_NOT_UPDATED = 'job_arguments_not_updated'
+# Task arguments a workflow's definition added after jobs were installed with it.
+# Saving its configuration gives an installed job these (see sync_installed_workflow).
+CONFIGURATION_TASK_ARGUMENTS: Dict[str, List[str]] = {
+    'uc_bulk_import': ['--owner_team_id'],
+}
+
+
+class WorkflowConfigurationError(ValueError):
+    """A saved workflow configuration value is invalid (coded, answered with 400)."""
+
+    def __init__(self, code: str, message: str, params: Dict[str, Any]):
+        super().__init__(message)
+        self.code = code
+        self.params = params
 
 
 def _task_arguments(wf_def: Dict[str, Any], flags: List[str]) -> Dict[str, List[tuple]]:
@@ -249,6 +265,14 @@ def _llm_job_parameters(settings: Any) -> Dict[str, str]:
         'llm_check_max_calls_per_run': '' if budget is None else str(budget),
     }
 
+# Life-cycle states after which a job run will not change any more
+_FINAL_LIFE_CYCLE_STATES = {
+    RunLifeCycleState.TERMINATED,
+    RunLifeCycleState.SKIPPED,
+    RunLifeCycleState.INTERNAL_ERROR,
+}
+
+
 class JobsManager(ThreadBoundDb):
     def __init__(self, db: Session, ws_client: WorkspaceClient, *, workflows_root: Optional[Path] = None, notifications_manager=None, settings=None, workspace_deployer=None):
         self._db = db
@@ -266,6 +290,43 @@ class JobsManager(ThreadBoundDb):
         # workflow-free deployment lets Lakebase idle down); True = at least one.
         # Authoritative because JobsManager is a single app-state singleton.
         self._has_installations: Optional[bool] = None
+        # Per-workflow callbacks invoked by the poller when a run terminates:
+        # handler(db, run_id, result_state). Lets features that track their
+        # own run records (e.g. Metadata Generation) finish runs nobody watches.
+        self._run_terminated_handlers: Dict[str, Callable[[Session, int, Optional[str]], None]] = {}
+        # Callbacks run once per polling cycle that saw installed workflows:
+        # handler(db). For features that retry their own unfinished work.
+        self._poll_cycle_handlers: List[Callable[[Session], None]] = []
+
+    def register_run_terminated_handler(
+        self, workflow_id: str, handler: Callable[[Session, int, Optional[str]], None]
+    ) -> None:
+        """Register a callback for terminated runs of ``workflow_id``."""
+        self._run_terminated_handlers[workflow_id] = handler
+
+    def register_poll_cycle_handler(self, handler: Callable[[Session], None]) -> None:
+        """Register a callback invoked on every polling cycle."""
+        self._poll_cycle_handlers.append(handler)
+
+    def _run_poll_cycle_handlers(self, db: Session) -> None:
+        for handler in self._poll_cycle_handlers:
+            try:
+                handler(db)
+            except Exception as e:
+                logger.error("Poll-cycle handler %r failed: %s", handler, e, exc_info=True)
+                db.rollback()
+
+    def _notify_run_terminated(self, workflow_id: str, run_id: int, result_state: Optional[str], db: Session) -> None:
+        handler = self._run_terminated_handlers.get(workflow_id)
+        if handler is None:
+            return
+        try:
+            handler(db, run_id, result_state)
+        except Exception as e:
+            logger.error(
+                "Run-terminated handler for workflow '%s' failed on run %s: %s", workflow_id, run_id, e, exc_info=True,
+            )
+            db.rollback()
 
     def list_available_workflows(self) -> List[Dict[str, str]]:
         root = self._workflows_root
@@ -414,6 +475,10 @@ class JobsManager(ThreadBoundDb):
         if 'max_concurrent_runs' in wf_def:
             job_settings_kwargs['max_concurrent_runs'] = int(wf_def['max_concurrent_runs'])
 
+        queue = self._queue_settings(wf_def)
+        if queue is not None:
+            job_settings_kwargs['queue'] = queue
+
         if 'email_notifications' in wf_def:
             email_config = wf_def['email_notifications']
             if isinstance(email_config, dict):
@@ -470,6 +535,15 @@ class JobsManager(ThreadBoundDb):
         self._notifications_manager.handle_actionable_notification(
             self._db, 'handle_job_enable_request', {'workflow_id': workflow_id},
         )
+
+    @staticmethod
+    def _queue_settings(wf_def: Dict[str, Any]) -> Optional[jobs.QueueSettings]:
+        """The YAML's ``queue: {enabled: ...}``: queued runs past ``max_concurrent_runs``
+        wait instead of being SKIPPED."""
+        queue = wf_def.get('queue')
+        if not isinstance(queue, dict) or 'enabled' not in queue:
+            return None
+        return jobs.QueueSettings(enabled=bool(queue['enabled']))
 
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
         run_as = self._run_as()  # before any job call
@@ -532,6 +606,10 @@ class JobsManager(ThreadBoundDb):
         
         if 'max_concurrent_runs' in wf_def:
             job_settings.max_concurrent_runs = int(wf_def['max_concurrent_runs'])
+
+        queue = self._queue_settings(wf_def)
+        if queue is not None:
+            job_settings.queue = queue
         
         if 'email_notifications' in wf_def:
             email_config = wf_def['email_notifications']
@@ -673,25 +751,30 @@ class JobsManager(ThreadBoundDb):
         
         run = self._client.jobs.run_now(**run_now_kwargs)
         run_id = int(run.run_id)
-        
+
         if self._notifications_manager:
-            # Get job name if not provided
-            if not job_name:
-                job = self._client.jobs.get(job_id=job_id)
-                job_name = job.settings.name if job.settings else f"Job {job_id}"
-            
-            # Create progress notification for admin users
-            notification_id = self._create_job_progress_notification(job_name, run_id)
-            self._running_jobs[run_id] = notification_id
-            
-            # Start monitoring thread
-            monitor_thread = threading.Thread(
-                target=self._monitor_job_progress,
-                args=(run_id, job_name, notification_id),
-                daemon=True
-            )
-            monitor_thread.start()
-        
+            # The job runs now: a failing progress notification must not hide its run id
+            # from the caller, which would leave the run untracked
+            try:
+                # Get job name if not provided
+                if not job_name:
+                    job = self._client.jobs.get(job_id=job_id)
+                    job_name = job.settings.name if job.settings else f"Job {job_id}"
+
+                # Create progress notification for admin users
+                notification_id = self._create_job_progress_notification(job_name, run_id)
+                self._running_jobs[run_id] = notification_id
+
+                # Start monitoring thread
+                monitor_thread = threading.Thread(
+                    target=self._monitor_job_progress,
+                    args=(run_id, job_name, notification_id),
+                    daemon=True
+                )
+                monitor_thread.start()
+            except Exception as e:
+                logger.warning("Job %s run %s started, but its progress notification failed: %s", job_id, run_id, e)
+
         return run_id
 
     def find_job_by_name(self, job_name: str) -> Optional[jobs.Job]:
@@ -763,7 +846,7 @@ class JobsManager(ThreadBoundDb):
 
     def update_workflow_configuration(
         self, workflow_id: str, configuration: Dict[str, Any], *, expected_version: Optional[int] = None,
-    ) -> WorkflowConfiguration:
+    ) -> WorkflowConfigurationSaved:
         """Update workflow configuration in database.
 
         Args:
@@ -777,9 +860,12 @@ class JobsManager(ThreadBoundDb):
 
         Raises:
             ValueError: ``schedule_cron`` isn't a Quartz cron expression.
+            WorkflowConfigurationError: a ``team`` parameter names no existing team
+            (``team_not_found``). Nothing is saved then.
             WorkflowConfigStaleError: the configuration changed since ``expected_version``.
         """
         configuration = dict(configuration or {})
+        configuration = self._checked_configuration(workflow_id, configuration)
         cron = configuration.get(SCHEDULE_CRON_KEY)
         if cron not in (None, "") and not isinstance(cron, str):
             # A non-string would be saved but ignored by _resolve_schedule.
@@ -872,9 +958,83 @@ class JobsManager(ThreadBoundDb):
                 raise  # its message says what is missing; nothing was pushed
             raise WorkflowConfigPushError() from e
 
+        # A job installed before the definition added task arguments gets them now, when
+        # the save changed the job's parameters (so a save that changes nothing still
+        # makes no job call). The configuration is saved either way: a job that can't be
+        # updated is a warning.
+        warnings = []
+        required_arguments = CONFIGURATION_TASK_ARGUMENTS.get(workflow_id)
+        if required_arguments and push_parameters:
+            warning = self._give_installed_job_arguments(workflow_id, required_arguments)
+            if warning:
+                warnings.append(warning)
+
         # Return as Pydantic model
         config_dict = workflow_configuration_repo.get_configuration_dict(self._db, workflow_id=workflow_id)
-        return WorkflowConfiguration(workflow_id=workflow_id, configuration=config_dict or {})
+        return WorkflowConfigurationSaved(
+            workflow_id=workflow_id, configuration=config_dict or {}, warnings=warnings,
+        )
+
+    def _give_installed_job_arguments(
+        self, workflow_id: str, required_arguments: List[str]
+    ) -> Optional[Dict[str, Any]]:
+        """Give a job installed before ``required_arguments`` those arguments.
+
+        The configuration is saved already: a job that can't be updated (the app
+        lacks permission, or the job was changed in Databricks) is a coded
+        warning, not an error. The job then doesn't pass the new values until
+        it is reinstalled.
+        """
+        params = {'workflow_id': workflow_id, 'arguments': required_arguments}
+        try:
+            outcome = self.sync_installed_workflow(
+                workflow_id, required_arguments=required_arguments,
+            )
+        except Exception as e:
+            logger.warning(
+                "Could not give the installed job of workflow '%s' the arguments %s: %s",
+                workflow_id, required_arguments, e,
+            )
+            outcome = JOB_SHAPE_UNEXPECTED
+        if outcome != JOB_SHAPE_UNEXPECTED:
+            return None
+        return {
+            'code': JOB_ARGUMENTS_NOT_UPDATED, 'params': params,
+            'message': f"The installed job of '{workflow_id}' could not be updated, so it "
+                       f"doesn't pass {', '.join(required_arguments)} yet. Reinstall the job.",
+        }
+
+    def _checked_configuration(
+        self, workflow_id: str, configuration: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """``configuration`` with each ``team`` parameter checked and trimmed.
+
+        A blank team is stored as None (no team); any other value must be the id
+        of an existing team.
+        """
+        team_params = {
+            d.name for d in self.get_workflow_parameter_definitions(workflow_id)
+            if d.type == 'team'
+        }
+        if not team_params:
+            return configuration
+        from src.db_models.teams import TeamDb
+
+        checked = dict(configuration)
+        for name in team_params & checked.keys():
+            value = checked[name]
+            team_id = str(value).strip() if value is not None else ''
+            if not team_id:
+                checked[name] = None
+                continue
+            if self._db.query(TeamDb.id).filter(TeamDb.id == team_id).first() is None:
+                raise WorkflowConfigurationError(
+                    'team_not_found',
+                    f"Team '{team_id}' of parameter '{name}' does not exist",
+                    {'parameter': name, 'team_id': team_id},
+                )
+            checked[name] = team_id
+        return checked
 
     def _job_parameters_changed(
         self, workflow_id: str, before: Dict[str, Any], after: Dict[str, Any],
@@ -1076,6 +1236,8 @@ class JobsManager(ThreadBoundDb):
                 'postgres_db': str(getattr(self._settings, 'PGDATABASE', '') or ''),
                 'postgres_port': str(getattr(self._settings, 'PGPORT', '5432') or '5432'),
                 'postgres_schema': str(getattr(self._settings, 'PGSCHEMA', 'public') or 'public'),
+                # The app's SQL warehouse (workflows that read through SQL, e.g. the ARF ADM schema)
+                'databricks_warehouse_id': str(getattr(self._settings, 'DATABRICKS_WAREHOUSE_ID', '') or ''),
                 # Telemetry parameters for WorkspaceClient identification
                 'product_name': 'ontos',
                 'product_version': __version__,
@@ -1090,8 +1252,8 @@ class JobsManager(ThreadBoundDb):
                 if isinstance(wf_params, dict):
                     for param_name, param_value in db_params.items():
                         if param_name in wf_params:
-                            # Only inject if not already set by user config
-                            if param_name not in merged:
+                            # Only inject if not already set by user config (an empty saved value is unset)
+                            if not merged.get(param_name):
                                 merged[param_name] = str(param_value)
             except Exception as e:
                 logger.warning(f"Could not check workflow parameters for {workflow_id}: {e}")
@@ -1681,6 +1843,9 @@ class JobsManager(ThreadBoundDb):
             # Tracks whether this cycle observed anything worth polling promptly
             # for: an active (non-terminal) run, or a persisted state change.
             saw_activity = False
+            # (workflow_id, run_id, state) of runs that ended this cycle; handed
+            # to run-terminated handlers once the cycle's updates are committed
+            terminated_runs: List[tuple] = []
 
             # Create a new database session for this polling iteration
             db = next(get_db())
@@ -1769,6 +1934,15 @@ class JobsManager(ThreadBoundDb):
                                 run_data=run_data
                             )
 
+                            if (run.state.life_cycle_state in _FINAL_LIFE_CYCLE_STATES and
+                                    not job_run.notified_at):
+                                terminated_runs.append((
+                                    installation.workflow_id,
+                                    run.run_id,
+                                    # SKIPPED / INTERNAL_ERROR runs have no result state
+                                    (run.state.result_state or run.state.life_cycle_state).value,
+                                ))
+
                             # Create notification if job terminated unsuccessfully (failed, canceled, timed out, etc.)
                             if (run.state.life_cycle_state == RunLifeCycleState.TERMINATED and
                                 run.state.result_state != RunResultState.SUCCESS):
@@ -1812,6 +1986,13 @@ class JobsManager(ThreadBoundDb):
                                 else:
                                     logger.debug(f"Already notified about success of run {run.run_id}, skipping")
 
+                            # SKIPPED / INTERNAL_ERROR: no notification of their own. Mark them
+                            # once, as the TERMINATED branches do, so the run-terminated
+                            # handlers get each such run once instead of on every poll.
+                            elif (run.state.life_cycle_state in _FINAL_LIFE_CYCLE_STATES and
+                                  not job_run.notified_at):
+                                workflow_job_run_repo.mark_as_notified(db, run_id=run.run_id)
+
                         # Update last polled timestamp on installation (use latest run if available)
                         latest_run = next(iter(runs), None)
                         if latest_run and latest_run.state:
@@ -1844,6 +2025,23 @@ class JobsManager(ThreadBoundDb):
             finally:
                 # Always close the session
                 db.close()
+
+            # Feature handlers run after the cycle's own updates are committed,
+            # on a separate session, so their commits or rollbacks can't touch them
+            has_run_handlers = terminated_runs and self._run_terminated_handlers
+            if has_run_handlers or (self._poll_cycle_handlers and self._has_installations):
+                try:
+                    handler_db = next(get_db())
+                    try:
+                        for workflow_id, run_id, state in terminated_runs:
+                            self._notify_run_terminated(workflow_id, run_id, state, handler_db)
+                        if self._has_installations:
+                            self._run_poll_cycle_handlers(handler_db)
+                    finally:
+                        handler_db.close()
+                except Exception as e:
+                    # Never let a handler (or opening its session) end the polling thread
+                    logger.error("Error running job handlers: %s", e, exc_info=True)
 
             # Adaptive interval: reset to base when there's live activity to
             # track, otherwise ease off toward the cap so a quiet system stops

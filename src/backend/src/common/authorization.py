@@ -1,5 +1,5 @@
 import hmac
-from typing import Optional, Dict, List
+from typing import Any, Optional, Dict, List
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader
@@ -7,20 +7,26 @@ from fastapi.security import APIKeyHeader
 from src.controller.authorization_manager import (
     AuthorizationManager, normalize_email, role_matches,
 )
-from src.models.users import UserInfo
+from src.models.users import (
+    UserInfo,
+    IDENTITY_ISSUE_LOOKUP_FAILED,
+    IDENTITY_ISSUE_SCOPE_MISSING,
+    IDENTITY_ISSUE_USER_TOKEN_MISSING,
+)
 from src.common.features import FeatureAccessLevel
+from src.common.api_errors import permission_check_failure
 from src.common.logging import get_logger
 from src.common.database import get_db
 from src.common.team_role_override import team_role_overrides
 # Import dependencies for user info and managers (adjust paths if needed)
 # Import dependencies needed for the moved function
-from databricks.sdk.errors import NotFound
+from databricks.sdk.errors import NotFound, PermissionDenied
 from src.controller.users_manager import UsersManager
 from src.common.config import MIN_DEMO_SETUP_TOKEN_LENGTH, get_settings, Settings
 # Import from the new dependencies file
 from src.common.manager_dependencies import get_auth_manager, get_users_manager, get_settings_manager
 from src.controller.settings_manager import SettingsManager
-from src.models.settings import ApprovalEntity
+from src.models.settings import ApprovalEntity, AppRole
 # Import OBO workspace client for current user lookup
 from src.common.workspace_client import get_obo_workspace_client
 
@@ -62,6 +68,8 @@ async def resolve_effective_permissions(
     user_groups: Optional[List[str]],
     request: Request,
     auth_manager: Optional[AuthorizationManager] = None,
+    *,
+    user_username: Optional[str] = None,
 ) -> Dict[str, FeatureAccessLevel]:
     """The caller's effective feature levels, as every feature check resolves them.
 
@@ -73,10 +81,13 @@ async def resolve_effective_permissions(
     callers use :func:`effective_permissions_for_request`, which this wraps.
 
     ``auth_manager`` defaults to the one in ``request.app.state``
-    (``PermissionChecker`` passes its injected one).
+    (``PermissionChecker`` passes its injected one). ``user_username`` is the
+    caller's SCIM userName, matched against ``assigned_users`` like the email (#1842).
     Raises ``RuntimeError`` when no ``AuthorizationManager`` is configured.
     """
-    return effective_permissions_for_request(request, user_email, user_groups, auth_manager)
+    return effective_permissions_for_request(
+        request, user_email, user_groups, auth_manager, user_username=user_username,
+    )
 
 
 async def is_user_feature_admin(
@@ -84,6 +95,8 @@ async def is_user_feature_admin(
     user_groups: Optional[List[str]],
     feature_id: str,
     request: Request,
+    *,
+    user_username: Optional[str] = None,
 ) -> bool:
     """Return True if the user has admin-level rights for the given feature.
 
@@ -123,7 +136,9 @@ async def is_user_feature_admin(
     try:
         if getattr(request.app.state, "authorization_manager", None) is None:
             return False
-        effective = await resolve_effective_permissions(user_email, user_groups, request)
+        effective = await resolve_effective_permissions(
+            user_email, user_groups, request, user_username=user_username,
+        )
         return effective.get(feature_id) == FeatureAccessLevel.ADMIN
     except Exception:
         logger.exception(
@@ -257,6 +272,51 @@ def _try_resolve_test_override(
         groups=groups,
     )
 
+def _classify_obo_lookup_failure(exc: BaseException) -> str:
+    """Map a failed OBO ``current_user.me()`` to an ``IDENTITY_ISSUE_*`` code.
+
+    ``me()`` needs only ``iam.current-user:read``, a default Apps scope, so a
+    refusal of the user's own token almost always means the token was issued
+    without the app's scopes (the consent prompt was not accepted).
+    """
+    seen = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, PermissionDenied) or "scope" in str(current).lower():
+            return IDENTITY_ISSUE_SCOPE_MISSING
+        current = current.__cause__
+    return IDENTITY_ISSUE_LOOKUP_FAILED
+
+
+def _degraded_identity_from_headers(
+    request: Request, real_ip: Optional[str], issue: str,
+) -> Optional[UserInfo]:
+    """Identity asserted by the Databricks Apps proxy, without workspace groups.
+
+    Used when the user can't be read from Databricks, so the app stays usable
+    with the same email-as-implicit-group fallback ``UsersManager`` applies when
+    SCIM returns no groups. ``identity_issue`` tells the UI why. None when the
+    proxy sent no email either.
+    """
+    email = request.headers.get("X-Forwarded-Email") or request.headers.get("X-Forwarded-User")
+    if not email:
+        return None
+    logger.warning(
+        "Using proxy-forwarded identity for %s without workspace groups (identity_issue=%s).",
+        email, issue,
+    )
+    forwarded_user = request.headers.get("X-Forwarded-User") or email
+    return UserInfo(
+        email=email,
+        username=forwarded_user,
+        user=forwarded_user,
+        ip=real_ip,
+        groups=[email],
+        identity_issue=issue,
+    )
+
+
 async def get_user_details_from_sdk(
     request: Request,
     settings: Settings = Depends(get_settings),
@@ -340,12 +400,19 @@ async def get_user_details_from_sdk(
         except ValueError as e:
             logger.error("Configuration error using OBO client: %s", e)
             raise HTTPException(status_code=500, detail="Server configuration error")
-        except RuntimeError as e:
-            logger.error("Runtime error from get_current_user", exc_info=True)
-            raise HTTPException(status_code=500, detail="Failed to retrieve user details")
+        except HTTPException:
+            raise
         except Exception as e:
-            logger.error("Unexpected error in get_current_user: %s", e, exc_info=True)
-            raise HTTPException(status_code=500, detail="An unexpected error occurred")
+            # Reading the user with their own token failed. Degrade to the
+            # proxy-asserted identity instead of failing every request.
+            issue = _classify_obo_lookup_failure(e)
+            logger.error(
+                "OBO current-user lookup failed (identity_issue=%s): %s", issue, e, exc_info=True,
+            )
+            degraded = _degraded_identity_from_headers(request, real_ip, issue)
+            if degraded is not None:
+                return degraded
+            raise HTTPException(status_code=500, detail="Failed to retrieve user details")
 
     # Fallback: Use get_user_details_by_email if no OBO token (requires admin permissions)
     logger.info(
@@ -365,14 +432,18 @@ async def get_user_details_from_sdk(
         user_info_response = manager.get_user_details_by_email(user_email=user_email, real_ip=real_ip)
         return user_info_response
 
-    except NotFound as e:
-        logger.warning("User not found via manager for email %s: %s", user_email, e)
-        raise HTTPException(status_code=404, detail="User not found")
     except ValueError as e:
         logger.error("Configuration error in UsersManager: %s", e)
         raise HTTPException(status_code=500, detail="Server configuration error")
-    except RuntimeError as e:
-        logger.error("Runtime error from UsersManager for %s", user_email, exc_info=True)
+    except (NotFound, RuntimeError) as e:
+        # The service principal couldn't read the user (usually it lacks the
+        # rights to). The proxy did authenticate them, so keep them signed in.
+        logger.error("Service-principal lookup failed for %s: %s", user_email, e, exc_info=True)
+        degraded = _degraded_identity_from_headers(
+            request, real_ip, IDENTITY_ISSUE_USER_TOKEN_MISSING,
+        )
+        if degraded is not None:
+            return degraded
         raise HTTPException(status_code=500, detail="Failed to retrieve user details")
     except HTTPException:
         raise # Re-raise potential 400 from header check above
@@ -398,7 +469,7 @@ async def require_ontos_admin(
     impersonation, MCP token management, full role catalog access, etc.
     """
     if not auth_manager.is_user_ontos_admin(
-        user_details.groups, user_details.email
+        user_details.groups, user_details.email, user_details.username
     ):
         logger.warning(
             "Ontos admin required but caller '%s' is not in any is_admin role",
@@ -420,7 +491,7 @@ def is_ontos_admin(request: Request, user: Optional[UserInfo]) -> bool:
         auth_manager = getattr(request.app.state, "authorization_manager", None)
         return bool(
             auth_manager is not None
-            and auth_manager.is_user_ontos_admin(user.groups, user.email)
+            and auth_manager.is_user_ontos_admin(user.groups, user.email, user.username)
         )
     except Exception:
         logger.warning("Could not check whether the caller is an Ontos admin.", exc_info=True)
@@ -517,6 +588,7 @@ def effective_permissions_for(
     team_roles: List[str],
     *,
     apply_role_override: bool = True,
+    user_username: Optional[str] = None,
 ) -> Dict[str, FeatureAccessLevel]:
     """Effective permissions from the given team roles plus the user's groups and email.
 
@@ -541,8 +613,24 @@ def effective_permissions_for(
                     applied_role_id, user_email,
                 )
     return auth_manager.get_user_effective_permissions(
-        user_groups or [], team_roles, user_email=user_email,
+        user_groups or [], team_roles, user_email=user_email, user_username=user_username,
     )
+
+
+def applied_role_for(user: Any, settings_manager: Any) -> Optional[AppRole]:
+    """The role the caller acts as through the role switcher, or None.
+
+    Looked up the way :func:`effective_permissions_for` resolves it: by the exact
+    ``user.email`` (overrides are stored under it, case-sensitively). A dangling
+    override, whose role was deleted, counts as no override.
+    """
+    email = getattr(user, "email", None)
+    if not email:
+        return None
+    applied_role_id = settings_manager.get_applied_role_override_for_user(email)
+    if not applied_role_id:
+        return None
+    return settings_manager.get_app_role(applied_role_id)
 
 
 _PERMISSIONS_CACHE_ATTR = "_ontos_effective_permissions"
@@ -555,6 +643,7 @@ def effective_permissions_for_request(
     auth_manager: Optional[AuthorizationManager] = None,
     *,
     apply_role_override: bool = True,
+    user_username: Optional[str] = None,
 ) -> Dict[str, FeatureAccessLevel]:
     """The user's effective feature permissions (synchronous form of ``resolve_effective_permissions``).
 
@@ -572,6 +661,7 @@ def effective_permissions_for_request(
     # can resolve differently and must not share an entry.
     key = (
         user_email or "",
+        (user_username or "").strip().lower(),
         tuple(sorted({(g or "").lower() for g in user_groups or []})),
         apply_role_override,
         id(auth_manager),
@@ -584,7 +674,7 @@ def effective_permissions_for_request(
     team_roles = lookup_user_team_roles(request, user_email, list(user_groups or []))
     permissions = effective_permissions_for(
         auth_manager, settings_manager, user_email, user_groups, team_roles,
-        apply_role_override=apply_role_override,
+        apply_role_override=apply_role_override, user_username=user_username,
     )
     cache[key] = permissions
     return permissions
@@ -695,7 +785,8 @@ async def enforce_feature_permission(
     try:
         # Mirror PermissionChecker.__call__: team override → applied role override → group merge.
         effective_permissions = await resolve_effective_permissions(
-            user_details.email, user_details.groups, request
+            user_details.email, user_details.groups, request,
+            user_username=user_details.username,
         )
 
         if not auth_manager.has_permission(effective_permissions, feature_id, required_level):
@@ -756,13 +847,16 @@ def user_can_adopt_entity_ids_for(auth_manager, user, feature_id: str) -> bool:
     """
     groups = getattr(user, "groups", None) or []
     email = getattr(user, "email", None)
+    username = getattr(user, "username", None)
     try:
-        if auth_manager.user_can_adopt_entity_ids(groups, email):
+        if auth_manager.user_can_adopt_entity_ids(groups, email, username):
             return True
     except Exception:
         logger.warning("user_can_adopt_entity_ids check failed; falling back to feature-admin.", exc_info=True)
     try:
-        effective = auth_manager.get_user_effective_permissions(groups, None, user_email=email)
+        effective = auth_manager.get_user_effective_permissions(
+            groups, None, user_email=email, user_username=username,
+        )
         return auth_manager.has_permission(effective, feature_id, FeatureAccessLevel.ADMIN)
     except Exception:
         logger.warning("Feature-admin check for adopting ids failed for '%s'; denying.", feature_id, exc_info=True)
@@ -793,6 +887,7 @@ def user_has_feature_level(
     try:
         effective = effective_permissions_for_request(
             request, getattr(user, "email", None), getattr(user, "groups", None) or [], auth_manager,
+            user_username=getattr(user, "username", None),
         )
         return auth_manager.has_permission(effective, feature_id, required_level)
     except Exception:
@@ -825,10 +920,12 @@ class PermissionChecker:
                 detail="User has no assigned groups or email, cannot determine permissions."
             )
 
+        failure = None
         try:
             # Applied role override, else team role override + group/email roles.
             effective_permissions = await resolve_effective_permissions(
-                user_details.email, user_details.groups, request, auth_manager=auth_manager
+                user_details.email, user_details.groups, request, auth_manager=auth_manager,
+                user_username=user_details.username,
             )
             has_required_permission = auth_manager.has_permission(
                 effective_permissions,
@@ -854,11 +951,8 @@ class PermissionChecker:
         except HTTPException:
             raise # Re-raise exceptions from dependencies (like 503 from get_auth_manager)
         except Exception as e:
-            logger.error("Unexpected error during permission check for feature '%s'", self.feature_id, exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Error checking user permissions."
-            )
+            failure = permission_check_failure(self.feature_id, e)
+        raise failure
 
 # --- Pre-configured Dependency Instances (Optional but convenient) ---
 # You can create instances here for common permission levels
@@ -914,7 +1008,9 @@ class ApprovalChecker:
                 for role in roles:
                     try:
                         # By group or by user assignment (case-insensitive)
-                        if not role_matches(role, user_groups, user_email_norm):
+                        if not role_matches(
+                            role, user_groups, user_email_norm, user_details.username,
+                        ):
                             continue
                         for k, v in (role.approval_privileges or {}).items():
                             ap_union[ApprovalEntity(k)] = ap_union.get(ApprovalEntity(k), False) or bool(v)

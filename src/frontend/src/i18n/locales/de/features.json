@@ -75,13 +75,9 @@
     "name": "Sicherheitsfunktionen",
     "description": "Erweiterte Sicherheit wie Differenzialprivacy aktivieren."
   },
-  "entitlements": {
-    "name": "Berechtigungen",
-    "description": "Zugriffsrechte über Personas und Gruppen verwalten."
-  },
-  "entitlements-sync": {
-    "name": "Berechtigungsabgleich",
-    "description": "Berechtigungen mit externen Systemen synchronisieren."
+  "access-policies": {
+    "name": "Zugriffsrichtlinien",
+    "description": "Definieren Sie, wer was mit welchen Daten tun darf, als W3C-ODRL-Richtlinien, Zielgruppen und Asset-Sammlungen."
   },
   "search": {
     "name": "Suche",
@@ -98,5 +94,13 @@
   "about": {
     "name": "Info",
     "description": "Informationen über die Anwendung und ihre Funktionen."
+  },
+  "authority-resolution": {
+    "name": "Authority Resolution",
+    "description": "Erstellen Sie Authority Relations (ARF) und lösen Sie Agentenentscheidungen dagegen auf."
+  },
+  "metadata-generation": {
+    "name": "Metadatengenerierung",
+    "description": "Unity-Catalog-Beschreibungen mit dbxmetagen erzeugen, prüfen und anwenden."
   }
 }

@@ -1,5 +1,6 @@
 # Set test environment variables BEFORE any app imports
 # This prevents the app from running startup tasks (database init, etc.) during import
+import logging
 import os
 import tempfile as _tempfile
 
@@ -15,6 +16,7 @@ os.environ.setdefault('APP_AUDIT_LOG_DIR', _tempfile.gettempdir())
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session, sessionmaker
 from unittest.mock import MagicMock
 import tempfile
@@ -103,6 +105,126 @@ def setup_test_database(temp_audit_log_dir): # Add temp_audit_log_dir dependency
     Base.metadata.drop_all(bind=test_engine) # Clean up after tests
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _hermetic_git_config(tmp_path_factory):
+    """Every git call in the suite, the tests' own and the app's (GitPython,
+    subprocess), ignores the developer's global and system git config.
+
+    A global ``core.hooksPath`` (the Databricks git hooks, say) otherwise runs on
+    the throwaway repos: on the app's clone of an empty remote, which commits, and
+    on the bare remotes, which only the global config reaches (a push's
+    ``receive-pack`` doesn't see the ``-c`` of the client). ``GIT_CONFIG_GLOBAL``
+    points the git CLI at a config of the suite's (also in place of
+    ``$XDG_CONFIG_HOME/git/config``) and ``GIT_CONFIG_NOSYSTEM`` drops the
+    system one. That config only holds a fixed identity, so commits work without
+    a local one, and points the default ignore and attributes files away from
+    ``$XDG_CONFIG_HOME``.
+
+    GitPython reads its config files itself, ignoring both variables:
+    ``~/.gitconfig``, ``$XDG_CONFIG_HOME/git/config`` and ``/etc/gitconfig``, and
+    it runs the commit hooks of ``index.commit`` from that config. Its two
+    lookups of those paths are pointed at the same files. ``HOME`` stays as it is:
+    subprocesses such as ``hatch run alembic`` need the developer's.
+    """
+    import git as gitpython
+    import git.config as gitpython_config
+
+    config = tmp_path_factory.mktemp("git-global") / "gitconfig"
+    config.write_text(
+        "[user]\n\tname = Ontos Tests\n\temail = ontos-tests@example.com\n"
+        f"[core]\n\texcludesFile = {os.devnull}\n\tattributesFile = {os.devnull}\n"
+    )
+    outside = {"global": str(config), "user": os.devnull, "system": os.devnull}
+    get_config_path = gitpython_config.get_config_path
+    repo_config_path = gitpython.Repo._get_config_path
+
+    def suite_config_path(config_level):
+        return outside.get(config_level) or get_config_path(config_level)
+
+    def suite_repo_config_path(self, config_level, git_dir=None):
+        return outside.get(config_level) or repo_config_path(self, config_level, git_dir)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(gitpython_config, "get_config_path", suite_config_path)
+        mp.setattr(gitpython.Repo, "_get_config_path", suite_repo_config_path)
+        mp.setenv("GIT_CONFIG_GLOBAL", str(config))
+        mp.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        # GIT_CONFIG_COUNT/KEY_n/VALUE_n would add config on top of every repo's;
+        # GIT_DIR and the like (set when the suite runs from a git hook) would
+        # point the tests' git calls at the developer's repository
+        for name in [k for k in os.environ if k.startswith("GIT_CONFIG_")
+                     and k not in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")]:
+            mp.delenv(name)
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                     "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS"):
+            mp.delenv(name, raising=False)
+        yield config
+
+
+def _is_pytests_handler(handler) -> bool:
+    """pytest's own capture handlers, which it adds and removes around each phase."""
+    return type(handler).__module__.startswith("_pytest")
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging():
+    """A test that reconfigures logging doesn't leave it changed for the next one.
+
+    Running the Alembic migrations, for one, calls ``fileConfig(alembic.ini)``: the
+    root logger at WARNING with a console handler of its own, ``sqlalchemy.engine``
+    and ``alembic`` at levels of their own, and every logger that existed before
+    disabled (``disable_existing_loggers``). A test after it sees the root at
+    WARNING (``setup_logging``'s ``basicConfig`` does nothing once the root has a
+    handler; ``TestLogging::test_setup_logging_default`` failed so), and no
+    records from a disabled logger. ``setup_logging`` itself
+    gives the uvicorn loggers handlers of their own and stops their propagation.
+
+    Every logger that existed before the test gets its level, handlers,
+    ``propagate`` and ``disabled`` back, and one created during it is enabled
+    again; pytest's capture handlers are left to pytest.
+    """
+    manager = logging.Logger.manager
+    loggers = [logging.getLogger()] + [lg for lg in list(manager.loggerDict.values())
+                                       if isinstance(lg, logging.Logger)]
+    before = [(lg, lg.level, lg.propagate, lg.disabled,
+               [h for h in lg.handlers if not _is_pytests_handler(h)]) for lg in loggers]
+    manager_disable = manager.disable
+    yield
+    removed = []
+    for lg, level, propagate, disabled, handlers in before:
+        if lg.level != level:
+            lg.setLevel(level)
+        lg.propagate, lg.disabled = propagate, disabled
+        for handler in list(lg.handlers):
+            if handler not in handlers and not _is_pytests_handler(handler):
+                lg.removeHandler(handler)
+                removed.append(handler)
+        for handler in handlers:
+            if handler not in lg.handlers:
+                lg.addHandler(handler)
+    # A logger created during the test starts enabled; a fileConfig disabled it
+    known = {id(lg) for lg, *_ in before}
+    for lg in list(manager.loggerDict.values()):
+        if isinstance(lg, logging.Logger) and id(lg) not in known and lg.disabled:
+            lg.disabled = False
+    attached = {id(h) for lg, *_ in before for h in lg.handlers}
+    for handler in {id(h): h for h in removed}.values():
+        if id(handler) not in attached:
+            handler.close()  # a FileHandler's file
+    if manager.disable != manager_disable:
+        logging.disable(manager_disable)
+
+
+@pytest.fixture(autouse=True)
+def _agreement_delivery_inline():
+    """Agreement delivery after a grant decision runs inline in tests (no background thread)."""
+    from src.controller import access_agreements
+
+    access_agreements.set_inline_delivery(True)
+    yield
+    access_agreements.set_inline_delivery(False)
+
+
 @pytest.fixture(autouse=True)
 def _own_search_lock_keys(monkeypatch):
     """The search index, rebuild and reconcile advisory locks are keyed on
@@ -178,16 +300,67 @@ def db_session(setup_test_database): # Depends on the session-scoped setup
     db.info["kept_open"] = True
     override_manager_session_factory(lambda: db)
 
+    # A session's rollback() ends the test's transaction too, and what is committed
+    # after it is written for real: the row stayed for the next test (a ChangeLogDb
+    # row of test_asset_delete_cleanup's, seen by test_change_log_repository's
+    # counts). Real commits are counted, and after such a test the tables are
+    # emptied, as the integration conftest builds its database again.
+    commits = []
+
+    def count_commit(conn):
+        commits.append(conn)
+
+    event.listen(test_engine, "commit", count_commit)
+
     yield db
 
     # Cleanup
-    override_manager_session_factory(None)
-    db.close()
-    transaction.rollback()
-    connection.close()
-    
-    # Remove the override after the test
-    app.dependency_overrides.pop(get_db, None)
+    event.remove(test_engine, "commit", count_commit)
+    try:
+        override_manager_session_factory(None)
+        db.close()
+        transaction.rollback()
+        connection.close()
+        if commits:
+            _empty_unit_test_tables()
+        _remove_rows_that_escaped_the_rollback()
+    finally:
+        # Remove the override after the test
+        app.dependency_overrides.pop(get_db, None)
+
+
+def _remove_rows_that_escaped_the_rollback():
+    """Leave the database as empty as the test found it.
+
+    Every test starts on empty tables, and the rollback above is meant to keep
+    it so. Some rows get past it: code under test that rolls back on an error
+    path also rolls back this fixture's outer transaction (the session joins it
+    in SQLAlchemy's default ``conservative_savepoint`` mode), so whatever it
+    writes afterwards, an audit or change log row, is committed; and a session
+    of its own (``get_db_session``) shares the one in-memory connection and
+    commits it. Such rows then broke whole-table assertions of whichever test
+    ran next on the same xdist worker. Checking each table costs a few
+    milliseconds per test.
+    """
+    from sqlalchemy import delete, select
+
+    with test_engine.connect() as conn:
+        leftovers = [
+            table for table in reversed(Base.metadata.sorted_tables)
+            if conn.execute(select(1).select_from(table).limit(1)).first() is not None
+        ]
+        for table in leftovers:
+            conn.execute(delete(table))
+        conn.commit()
+
+
+def _empty_unit_test_tables() -> None:
+    """Delete every row of the unit-test database: it is empty between tests."""
+    with test_engine.begin() as conn:
+        existing = set(inspect(conn).get_table_names())
+        for table in reversed(Base.metadata.sorted_tables):
+            if table.name in existing:
+                conn.execute(table.delete())
 
 
 @pytest.fixture(scope="function")

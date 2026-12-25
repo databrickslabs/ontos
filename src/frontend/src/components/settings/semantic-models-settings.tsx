@@ -4,12 +4,13 @@ import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
+import { DialogSkeleton, ListItemSkeleton } from '@/components/common/list-view-skeleton';
 import { ColumnDef, Column } from '@tanstack/react-table';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Upload, ChevronDown, RefreshCw, Trash2, Loader2, Library, Eye, Copy, Check, Network, FileCode2, Pencil } from 'lucide-react';
+import { Upload, ChevronDown, RefreshCw, Trash2, Library, Eye, Copy, Check, Network, FileCode2, Pencil } from 'lucide-react';
 import type { SemanticModel } from '@/types/ontology';
 import {
   AlertDialog,
@@ -37,6 +38,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { systemRdfNamespaceDisplayLabel, SYSTEM_RDF_NAMESPACE_KEY_SET } from '@/lib/system-rdf-namespace-labels';
 import type { TFunction } from 'i18next';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface TitleCandidateRow {
   iri: string;
@@ -97,10 +99,13 @@ export default function SemanticModelsSettings() {
   const [titleCustom, setTitleCustom] = useState('');
   const [titleSaving, setTitleSaving] = useState(false);
 
-  const filteredItems = useMemo(() => 
-    items.filter(m => !SYSTEM_RDF_NAMESPACE_KEY_SET.has(m.name)),
+  const filteredItems = useMemo(() =>
+    items.filter(m => !SYSTEM_RDF_NAMESPACE_KEY_SET.has(m.name) && !m.is_system),
     [items]
   );
+
+  // Bundled ontologies, shown in their own System section.
+  const systemItems = useMemo(() => items.filter(m => m.is_system), [items]);
 
   const tableData = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
@@ -176,7 +181,7 @@ export default function SemanticModelsSettings() {
   const onToggleEnabled = async (modelId: string, currentEnabled: boolean) => {
     setUploadingId(modelId);
     try {
-      const response = await fetch(`/api/semantic-models/${modelId}`, {
+      const response = await fetch(`/api/semantic-models/${encodeURIComponent(modelId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !currentEnabled }),
@@ -196,6 +201,8 @@ export default function SemanticModelsSettings() {
         }),
       });
       await fetchItems();
+      // The graph was rebuilt without (or with) this source: concept views refetch.
+      bumpKnowledgeGraphRefresh('rebuild-graph');
     } catch (e: any) {
       toast({ title: t('messages.error'), description: e.message || t('settings:semanticModels.messages.updateModelError'), variant: 'destructive' });
     } finally {
@@ -400,7 +407,10 @@ export default function SemanticModelsSettings() {
         let label = t('settings:semanticModels.source.unknown');
         let variant: 'default' | 'secondary' | 'outline' = 'secondary';
 
-        if (createdBy === 'system@startup') {
+        if (model.is_system) {
+          label = t('settings:semanticModels.source.system');
+          variant = 'outline';
+        } else if (createdBy === 'system@startup') {
           label = t('settings:semanticModels.source.system');
           variant = 'outline';
         } else if (createdBy === 'system@file') {
@@ -447,7 +457,30 @@ export default function SemanticModelsSettings() {
         const isFileBased = model.id?.startsWith('file-');
         const createdBy = model.created_by || '';
         const isSystemManaged = createdBy.startsWith('system@') && createdBy !== 'system@startup';
-        
+
+        if (model.is_system && model.required) {
+          return (
+            <div data-action-cell="true">
+              <Badge variant="outline" className="text-xs" title={t('settings:semanticModels.system.requiredTooltip')}>
+                {t('settings:semanticModels.system.required')}
+              </Badge>
+            </div>
+          );
+        }
+
+        if (model.is_system) {
+          return (
+            <div data-action-cell="true">
+              <Switch
+                checked={row.getValue('enabled')}
+                onCheckedChange={() => onToggleEnabled(model.id, row.getValue('enabled'))}
+                disabled={isToggling || !canWriteSemantic}
+                aria-label={t('settings:semanticModels.system.toggleLabel', { name: semanticModelDisplayTitle(model, t) })}
+              />
+            </div>
+          );
+        }
+
         if (isFileBased || isSystemManaged) {
           return (
             <div data-action-cell="true">
@@ -556,7 +589,7 @@ export default function SemanticModelsSettings() {
               disabled={uploadingId === 'uploading'}
             >
               {uploadingId === 'uploading' ? (
-                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> {t('settings:semanticModels.actions.uploading')}</>
+                <><ActionSpinner className="mr-2" /> {t('settings:semanticModels.actions.uploading')}</>
               ) : (
                 <><Upload className="h-4 w-4 mr-2" /> {t('common:actions.upload')}</>
               )}
@@ -569,7 +602,7 @@ export default function SemanticModelsSettings() {
               title={t('rebuildGraphTooltip')}
             >
               {isRefreshingGraph ? (
-                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> {t('rebuildingGraph')}</>
+                <><ActionSpinner className="mr-2" /> {t('rebuildingGraph')}</>
               ) : (
                 <><Network className="h-4 w-4 mr-2" /> {t('rebuildGraph')}</>
               )}
@@ -580,6 +613,24 @@ export default function SemanticModelsSettings() {
           </div>
         }
       />
+
+      {systemItems.length > 0 && (
+        <section className="mt-8" aria-labelledby="rdf-sources-system-heading">
+          <h2 id="rdf-sources-system-heading" className="text-xl font-semibold">
+            {t('settings:semanticModels.system.title')}
+          </h2>
+          <p className="text-sm text-muted-foreground mt-1 mb-3">
+            {t('settings:semanticModels.system.description')}
+          </p>
+          <DataTable
+            columns={columns}
+            data={systemItems}
+            defaultSortColumn="displayTitle"
+            isLoading={isLoading}
+            storageKey="rdf-sources-system-sort"
+          />
+        </section>
+      )}
 
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
@@ -620,9 +671,7 @@ export default function SemanticModelsSettings() {
             <DialogDescription>{t('rdfSources.titleDialogDescription')}</DialogDescription>
           </DialogHeader>
           {titleCandidatesLoading ? (
-            <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
-              <Loader2 className="h-6 w-6 animate-spin" />
-            </div>
+            <ListItemSkeleton count={3} height="h-12" className="space-y-3 py-2" />
           ) : (
             <RadioGroup value={titleChoice} onValueChange={setTitleChoice} className="space-y-4">
               {titleCandidates.length > 0 && (
@@ -683,7 +732,7 @@ export default function SemanticModelsSettings() {
               >
                 {titleSaving ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    <ActionSpinner className="shrink-0" />
                     {t('common:actions.saving')}
                   </>
                 ) : (
@@ -724,9 +773,9 @@ export default function SemanticModelsSettings() {
           </DialogHeader>
           <div className="flex-1 min-h-0">
             {viewLoading ? (
-              <div className="flex items-center justify-center h-full text-muted-foreground">
-                <Loader2 className="h-6 w-6 animate-spin mr-2" />
-                {t('settings:semanticModels.viewDialog.loadingContent')}
+              <div role="status" className="h-full rounded-md border bg-muted/30 p-4">
+                <span className="sr-only">{t('settings:semanticModels.viewDialog.loadingContent')}</span>
+                <DialogSkeleton rows={8} />
               </div>
             ) : (
               <ScrollArea className="h-full rounded-md border bg-muted/30">

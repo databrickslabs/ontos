@@ -2,16 +2,34 @@ import { useState, useCallback, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  ChevronRight, ChevronDown, Loader2, ExternalLink,
-  Box, Table2, Eye, Columns2, LayoutDashboard, Globe, FileCode, Brain,
-  Activity, Server, Shield, BookOpen, Database, FolderOpen, Shapes, Network,
+  ChevronRight,
+  ChevronDown,
+  ExternalLink,
+  Box,
+  Table2,
+  Eye,
+  Columns2,
+  LayoutDashboard,
+  Globe,
+  FileCode,
+  Brain,
+  Activity,
+  Server,
+  Shield,
+  BookOpen,
+  Database,
+  FolderOpen,
+  Shapes,
+  Network,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { SkeletonLine, skeletonWidth } from '@/components/common/list-view-skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useApi } from '@/hooks/use-api';
 import { cn } from '@/lib/utils';
 import type { InstanceHierarchyNode } from '@/types/ontology-schema';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 const ICON_MAP: Record<string, React.ElementType> = {
   Table2, Eye, Columns2, LayoutDashboard, Globe, FileCode, Brain, Activity,
@@ -131,7 +149,7 @@ export function HierarchyTreeNode({
           aria-label={expanded ? t('data-catalog:hierarchy.collapse') : t('data-catalog:hierarchy.expand')}
         >
           {loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+            <ActionSpinner className="h-3.5 w-3.5 text-muted-foreground" />
           ) : hasChildren ? (
             expanded ? (
               <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
@@ -204,9 +222,11 @@ export function HierarchyTreeNode({
             />
           ))}
           {loading && (
-            <div className="flex items-center gap-2 py-2" style={{ paddingLeft: paddingLeft + 16 }}>
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-              <span className="text-xs text-muted-foreground">{t('common:states.loading')}</span>
+            <div className="space-y-1 py-1" style={{ paddingLeft: paddingLeft + 24 }} aria-busy="true">
+              <span className="sr-only" role="status">{t('common:states.loading')}</span>
+              {[0, 1, 2].map((i) => (
+                <SkeletonLine key={i} height="h-4" width="" style={{ width: `${skeletonWidth(i, 110, 60)}px` }} />
+              ))}
             </div>
           )}
           {!loading && loaded && children.length === 0 && hasChildren && (

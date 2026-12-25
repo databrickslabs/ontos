@@ -52,6 +52,10 @@ from src.models.notifications import NotificationType
 from src.models.import_results import BatchImportResult
 from src.common.upload_limits import read_uploads_capped
 from src.common.dependencies import NotificationsManagerDep, CurrentUserDep, DBSessionDep
+from src.controller.compliance_templates_manager import ComplianceIncompleteError, compliance_templates_manager
+from src.controller import compliance_template_exchange
+from src.models.data_products import SHOW_COMPLIANCE_UNMATCHED
+from src.common.authorization import get_user_details_from_sdk
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -368,8 +372,13 @@ async def publish_product(
         logger.error("Validation error publishing product %s: %s", product_id, e)
         # 409: the lifecycle has no (or no single) publish move from this stage
         from src.common.api_errors import InvalidStatusTransitionError
+        from src.common.workflow_triggers import PublishBlockedError, PublishGateEvaluationError
         from src.controller.lifecycle_service import LifecycleActionUnresolvedError
-        refused_move = isinstance(e, (InvalidStatusTransitionError, LifecycleActionUnresolvedError))
+        # A before_publish gate that blocks (#996) is a refused move too
+        refused_move = isinstance(e, (
+            InvalidStatusTransitionError, LifecycleActionUnresolvedError,
+            PublishBlockedError, PublishGateEvaluationError,
+        ))
         error_status = 409 if refused_move or "Invalid transition" in str(e) else 400
         raise HTTPException(status_code=error_status, detail=str(e))
     except HTTPException:
@@ -632,6 +641,26 @@ async def handle_certify_product(
         raise HTTPException(status_code=500, detail="Failed to handle certification request")
 
 
+def _open_publication_requester(change_log_manager, db, product_id: str):
+    """Who made the product's publication request, unless it was decided since; or None.
+
+    The latest request is open until an approval (``publication_approved``) or a
+    denial (``publication_denied``) is logged after it.
+    """
+    requested = change_log_manager.get_changes_for_entity(
+        db, "data_product", product_id, limit=1, action="publication_requested",
+    )
+    if not requested:
+        return None
+    for closing in ("publication_denied", "publication_approved"):
+        decided = change_log_manager.get_changes_for_entity(
+            db, "data_product", product_id, limit=1, action=closing,
+        )
+        if decided and decided[0].timestamp >= requested[0].timestamp:
+            return None
+    return requested[0].username
+
+
 @router.post('/data-products/{product_id}/handle-publish')
 async def handle_publish_product(
     product_id: str,
@@ -684,12 +713,27 @@ async def handle_publish_product(
         if scope not in valid_scopes:
             raise HTTPException(status_code=422, detail=f"Invalid scope. Must be one of: {valid_scopes}")
 
-        # Same checks and triggers as set-publication-scope.
+        # Same checks and triggers as set-publication-scope. The before_publish gates
+        # (#996) run for the requester, as if they published it themselves (as for a
+        # contract's publish request); the approver when no open request is recorded.
+        requester = _open_publication_requester(change_log_manager, db, product_id) or username
         try:
-            product_db = manager.set_publication_scope(product_id, scope, username, db=db)
+            product_db = manager.set_publication_scope(
+                product_id, scope, username, db=db, gate_user=requester,
+            )
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
 
+        # The request is decided: a later handle-publish without a new request runs
+        # the gates for its approver, not for this request's requester
+        change_log_manager.log_change_with_details(
+            db,
+            entity_type="data_product",
+            entity_id=product_id,
+            action="publication_approved",
+            username=username,
+            details={"scope": scope},
+        )
         audit_manager.log_action(
             db=db,
             username=username,
@@ -1262,13 +1306,26 @@ async def export_odps(
     background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ):
     """Export a Data Product as ODPS v1.0.0 YAML, including entity relationship-based datasets."""
     from fastapi.responses import Response
     success = False
     details = {"product_id": product_id, "action": "export_odps"}
     try:
-        odps = manager.build_odps_export(product_id, db=db)
+        # The product page's read gate: a product the caller can't read answers
+        # the same 404 as a missing one (its body and compliance values included)
+        product = manager.get_product(product_id)
+        if product is None or not _caller_can_read_product(
+            request, db, current_user, manager, product
+        ):
+            raise HTTPException(status_code=404, detail="Data product not found")
+        # The product's compliance template values only for a user who may read them
+        compliance_read = await compliance_template_exchange.read_access(
+            request, user, auth_manager
+        )
+        odps = manager.build_odps_export(product_id, db=db, compliance_read=compliance_read)
         yaml_content = yaml.dump(odps, default_flow_style=False, allow_unicode=True, sort_keys=False)
 
         raw_name = (odps.get("name") or "product").lower().replace(" ", "_")
@@ -1282,6 +1339,8 @@ async def export_odps(
                 "Content-Type": "application/x-yaml; charset=utf-8",
             },
         )
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -1449,6 +1508,17 @@ async def get_published_products(
         raise HTTPException(status_code=500, detail=error_msg)
 
 
+def _subscriber_identities(current_user) -> set:
+    """The caller's username and email: a subscription stamped with either,
+    trimmed and case-insensitive, is the caller's (#2084). The routes stamp
+    the username; the agreement wizard stamps the email."""
+    from src.common.product_read_rule import caller_identities
+
+    return caller_identities(
+        getattr(current_user, "username", None), getattr(current_user, "email", None)
+    )
+
+
 # NOTE: Static routes must be defined BEFORE dynamic {product_id} routes
 @router.get('/data-products/my-subscriptions', response_model=List[DataProduct])
 async def get_my_subscriptions(
@@ -1466,7 +1536,8 @@ async def get_my_subscriptions(
         subscriber_email=current_user.username,
         skip=skip,
         limit=limit,
-        db=db
+        db=db,
+        subscriber_identities=_subscriber_identities(current_user),
     )
 
 
@@ -1482,7 +1553,8 @@ async def upload_data_products(
     on_duplicate: str = Form("skip"),
     manager: DataProductsManager = Depends(get_data_products_manager),
     auth_manager: AuthorizationManager = Depends(get_auth_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
 ):
     """Upload one or more ODPS product files (each single-entity or an array).
 
@@ -1533,6 +1605,9 @@ async def upload_data_products(
         # we only need (filename, bytes), so drop the content_type.
         file_inputs: List[tuple] = [(name, raw) for name, raw, _ in capped]
 
+        compliance_import = await compliance_template_exchange.import_access(
+            request, user, auth_manager
+        )
         result = manager.create_products_from_files(
             file_inputs, user=current_user.username if current_user else None,
             create_missing_domains=create_missing_domains,
@@ -1540,7 +1615,9 @@ async def upload_data_products(
             on_duplicate=on_duplicate,
             reveal_dup_detail=reveal_dup_detail,
             workflow_user=current_user.email if current_user else None,
+            compliance_import=compliance_import,
         )
+        details_for_audit["compliance_values_written"] = compliance_import.written
 
         success = result.created > 0
         details_for_audit["summary"] = {"created": result.created, "skipped": result.skipped, "failed": result.failed}
@@ -1609,6 +1686,7 @@ async def get_data_products(
             user_groups=user_groups,
             feature_id=DATA_PRODUCTS_FEATURE_ID,
             request=request,
+            user_username=current_user.username if current_user else None,
         )
 
         logger.info(f"User {current_user.email if current_user else 'unknown'} is_admin: {is_admin}")
@@ -1856,17 +1934,16 @@ async def get_product_family_latest(
         is_admin_only_status,
         is_visible_consumer,
     )
-    from src.repositories.data_products_repository import data_product_repo
-    from src.db_models.data_products import DataProductSubscriptionDb
-
-    from src.common.product_read_rule import caller_identities, owns_draft
-
-    # Subscriptions are stamped with the username (``subscriber_email``)
-    user_email = current_user.username if current_user else None
-    identities = caller_identities(
-        current_user.username if current_user else None,
-        current_user.email if current_user else None,
+    from src.repositories.data_products_repository import (
+        data_product_repo,
+        subscription_repo,
     )
+
+    from src.common.product_read_rule import owns_draft
+
+    user_email = current_user.username if current_user else None
+    # The draft owner and the subscriber are the username or the email (#2082, #2084)
+    identities = _subscriber_identities(current_user)
     is_admin = is_user_admin(current_user.groups if current_user else [], get_settings())
 
     rows = data_product_repo.get_family_versions(
@@ -1880,18 +1957,11 @@ async def get_product_family_latest(
     # match short-circuits the more expensive subscription query. The draft
     # owner is the username or the email (``owns_draft``).
     elevated = is_admin or any(owns_draft(r, identities) for r in rows)
-    if not elevated and user_email:
+    if not elevated and identities:
         try:
-            product_ids = [r.id for r in rows]
-            sub = (
-                db.query(DataProductSubscriptionDb.id)
-                .filter(
-                    DataProductSubscriptionDb.subscriber_email == user_email,
-                    DataProductSubscriptionDb.product_id.in_(product_ids),
-                )
-                .first()
-            )
-            elevated = sub is not None
+            elevated = bool(subscription_repo.subscribed_product_ids(
+                db, product_ids=[r.id for r in rows], subscriber_identities=identities,
+            ))
         except Exception:
             logger.exception(
                 f"Subscription lookup failed for {user_email} on family {family_id}; "
@@ -2044,7 +2114,9 @@ async def update_data_product(
     current_user: AuditCurrentUserDep,
     background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ):
     """
     Update a data product with project membership authorization.
@@ -2104,7 +2176,14 @@ async def update_data_product(
         # fields as "set", and the repository's
         # `if 'field' in update_data: db_obj.field = ...` pattern clears every
         # unmodified Optional column (delivery_method_id, contract_id, etc).
-        product_dict = product_update.model_dump(exclude_unset=True)
+        # The compliance values an import kept apart: only a values writer replaces
+        # them (the API model leaves them out of the dump unless asked)
+        values_rw = await compliance_template_exchange.can_write_values(
+            request, user, auth_manager
+        )
+        product_dict = product_update.model_dump(
+            exclude_unset=True, context={SHOW_COMPLIANCE_UNMATCHED: values_rw},
+        )
 
         # Resolve caller's team memberships so the manager can run the
         # team-ownership branch of the cascade. Failure here is non-fatal —
@@ -2133,6 +2212,7 @@ async def update_data_product(
             if auth_manager and current_user:
                 eff = effective_permissions_for_request(
                     request, current_user.email, user_groups or [], auth_manager,
+                    user_username=current_user.username,
                 )
                 is_feature_admin = auth_manager.has_permission(
                     eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN
@@ -2164,6 +2244,7 @@ async def update_data_product(
             force_update=force_update,
             user_is_admin=user_is_admin,
             user_username=current_user.username,
+            keep_compliance_unmatched=not values_rw,
         )
 
         if not updated_product_response:
@@ -2172,6 +2253,18 @@ async def update_data_product(
 
         success = True
         response_status_code = 200
+
+        # Reconcile compliance template values: materialize defaults for fields without rows.
+        # Wrapped in try/except so reconcile failure never breaks the product update.
+        try:
+            compliance_templates_manager.reconcile_entity(
+                db,
+                entity_type="data_product",
+                entity_id=product_id,
+                user_email=current_user.email if current_user else None,
+            )
+        except Exception as e:
+            logger.warning(f"Compliance reconcile failed for product {product_id}: {e}")
 
         logger.info(f"Successfully updated data product with ID: {product_id}")
 
@@ -2241,6 +2334,7 @@ async def delete_data_product(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN))
 ):
@@ -2257,6 +2351,7 @@ async def delete_data_product(
         deleted = manager.delete_product(
             product_id, user=current_user.username if current_user else None, db=db,
             workflow_user=current_user.email if current_user else None,
+            background_tasks=background_tasks,
         )
         if not deleted:
             response_status_code = 404
@@ -2348,7 +2443,9 @@ async def get_data_product(
     db: DBSessionDep,
     current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    user: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
 ) -> Any: # Return Any to allow returning a dict
     try:
         product = manager.get_product(product_id)
@@ -2365,7 +2462,15 @@ async def get_data_product(
         if not _caller_can_read_product(request, db, current_user, manager, product):
             raise HTTPException(status_code=404, detail="Data product not found")
 
-        return product.model_dump(by_alias=False, exclude={'created_at', 'updated_at'}, exclude_none=True, exclude_unset=True)
+        # Compliance values an import couldn't write: only for a values reader
+        compliance_read = await compliance_template_exchange.read_access(
+            request, user, auth_manager
+        )
+        return product.model_dump(
+            by_alias=False, exclude={'created_at', 'updated_at'}, exclude_none=True,
+            exclude_unset=True,
+            context={SHOW_COMPLIANCE_UNMATCHED: compliance_read.values},
+        )
     except ValueError as e:
         logger.error("Validation error fetching product %s: %s", product_id, e)
         raise HTTPException(status_code=404, detail="Data product not found")
@@ -2475,7 +2580,8 @@ async def subscribe_to_product(
             subscriber_email=current_user.username,
             reason=reason,
             on_behalf_of=on_behalf_of,
-            db=db
+            db=db,
+            subscriber_identities=_subscriber_identities(current_user),
         )
 
         success = True
@@ -2517,7 +2623,8 @@ async def unsubscribe_from_product(
         result = manager.unsubscribe(
             product_id=product_id,
             subscriber_email=current_user.username,
-            db=db
+            db=db,
+            subscriber_identities=_subscriber_identities(current_user),
         )
 
         # (unsubscribe fires the on_unsubscribe workflows)
@@ -2554,7 +2661,8 @@ async def get_subscription_status(
     return manager.get_subscription_status(
         product_id=product_id,
         subscriber_email=current_user.username,
-        db=db
+        db=db,
+        subscriber_identities=_subscriber_identities(current_user),
     )
 
 
@@ -2831,6 +2939,10 @@ async def change_product_status(
         )
         return {"message": f"Status changed to {payload.new_status}", "product": updated_product}
         
+    except ComplianceIncompleteError as e:
+        # Re-activating a published product: refused like a publish (409, coded)
+        logger.info("Refused status change for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         logger.error(f"Error changing status for product {product_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -2997,6 +3109,10 @@ async def handle_status_change_response(
         )
         return result
         
+    except ComplianceIncompleteError as e:
+        # An approved re-activation of a published product: refused like a publish (409, coded)
+        logger.info("Refused status change decision for product %s: %s", product_id, e)
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except CodedValueError as e:
         # The app's own refusal (e.g. the requested replacement is gone): its
         # code, never the 404 of a missing product

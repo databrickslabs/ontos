@@ -100,6 +100,10 @@
           "in_progress": "bezig",
           "unknown": "onbekend"
         }
+      },
+      "authorityResolution": {
+        "title": "Autoriteitsresolutie",
+        "description": "Actieve authority relations"
       }
     }
   },
@@ -144,7 +148,6 @@
       "createProduct": "Dataproduct Aanmaken",
       "defineContract": "Datacontract Definiëren",
       "reviewAssets": "Data Assets Beoordelen",
-      "manageEntitlements": "Rechten Beheren",
       "catalogCommander": "Catalog Commander",
       "settings": "Instellingen"
     }
@@ -352,7 +355,17 @@
     "domainInfo": {
       "parentDomain": "Ouder",
       "childDomains": "{{count}} subdomein",
-      "childDomains_other": "{{count}} subdomeinen"
+      "childDomains_other": "{{count}} subdomeinen",
+      "open": "Domeininfo: {{name}}",
+      "loading": "Domein laden…",
+      "unavailable": "Domein niet beschikbaar",
+      "title": "Datadomein",
+      "subDomains": "Subdomeinen",
+      "ownerTeam": "Eigenaarsteam",
+      "teams": "Teams",
+      "publishedProducts": "Gepubliceerde producten",
+      "activeContracts": "Actieve contracten",
+      "assets": "Assets"
     },
     "tilesPerRow": {
       "placeholder": "Tegels",

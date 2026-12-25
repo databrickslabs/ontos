@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { ApiResponse } from '@/hooks/use-api';
 import { serverErrorText } from './server-error-text';
+import { lifecycleErrorText } from '@/lib/lifecycle-stages';
 
 /** A workflow's reason, as `failed_execution_reasons` sends it. */
 interface BlockedReason {
@@ -36,6 +37,7 @@ const UPDATE_GATE_ERROR_KEYS: Record<string, string> = {
 const GATE_BLOCKED_KEYS: Record<string, string> = {
   create_blocked: 'workflow-gates:createBlocked',
   update_blocked: 'workflow-gates:updateBlocked',
+  publish_blocked: 'workflow-gates:publishBlocked',
 };
 
 /** Codes of the deprecation checks (`common:deprecation.errors.<code>`). */
@@ -45,6 +47,7 @@ const DEPRECATION_ERROR_CODES = new Set([
   'replacement_is_self',
   'replacement_not_found',
   'replacement_retired',
+  'replacement_not_active',
   'replacement_deprecated',
   'replacement_deprecated_replaced',
   'replacement_leads_back',
@@ -73,7 +76,8 @@ function reasonText(reason: BlockedReason, t: TFunction): string {
  * that isn't a lifecycle one (`certified_is_not_a_status`, `invalid_status`)
  * are translated too, and so is a `fail_closed` gate that couldn't be evaluated
  * (`status_change_gate_error`), and so are the refusals of a contract update by
- * its before_update gates (`UPDATE_GATE_ERROR_KEYS`). Any other error is the
+ * its before_update gates (`UPDATE_GATE_ERROR_KEYS`) and of a publication by its
+ * before_publish gates (`publish_blocked`, `publish_gate_error`). Any other error is the
  * English `error` the API sent.
  *
  * A deprecation the details don't allow (no reason, a past sunset date, an
@@ -90,9 +94,21 @@ export function statusChangeErrorText(
 ): string {
   const error = response.error || '';
   const params = response.errorParams;
+  // The lifecycle service's refusals (a group or stage the entity can't use,
+  // an ambiguous named action)
+  if (response.errorCode?.startsWith('lifecycle_')) return lifecycleErrorText(response, t);
   if (response.errorCode && DEPRECATION_ERROR_CODES.has(response.errorCode)) {
     return t(`common:deprecation.errors.${response.errorCode}`, {
       ...(params ?? {}),
+      defaultValue: error,
+    });
+  }
+  // Mandatory compliance fields missing: a publish, or re-activating a product that is
+  // still published (#731)
+  if (response.errorCode === 'compliance_incomplete') {
+    const key = params?.action === 'reactivate' ? 'complianceIncompleteReactivate' : 'complianceIncomplete';
+    return t(`data-products:details.errors.${key}`, {
+      missing: String(params?.missing ?? ''),
       defaultValue: error,
     });
   }
@@ -151,7 +167,8 @@ export function statusChangeErrorText(
       defaultValue: error,
     });
   }
-  // A creation or an update refused by its before_create / before_update gates (#1158)
+  // A creation or an update refused by its before_create / before_update gates (#1158), or a
+  // publication its before_publish gates blocked (#996)
   const gateBlockedKey = GATE_BLOCKED_KEYS[response.errorCode ?? ''];
   if (gateBlockedKey && params) {
     const reasons = Array.isArray(params.reasons) ? (params.reasons as BlockedReason[]) : [];
@@ -159,6 +176,13 @@ export function statusChangeErrorText(
       reasons: reasons.length
         ? reasons.map(reason => reasonText(reason, t)).join('; ')
         : t('workflow-gates:reasons.validationFailed'),
+      defaultValue: error,
+    });
+  }
+  if (response.errorCode === 'publish_gate_error') {
+    const workflows = Array.isArray(params?.workflows) ? params.workflows.map(String) : [];
+    return t(workflows.length ? 'workflow-gates:publishGateError' : 'workflow-gates:publishGateErrorUnnamed', {
+      workflows: workflows.join(', '),
       defaultValue: error,
     });
   }

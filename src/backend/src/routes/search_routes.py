@@ -74,6 +74,7 @@ async def search_items(
         # email and team roles (#1245)
         effective_permissions = await resolve_effective_permissions(
             current_user.email, current_user.groups or [], request, auth_manager,
+            user_username=current_user.username,
         )
         # In a worker thread: hybrid search may embed the query via a remote endpoint (#1061).
         results = await run_in_threadpool(

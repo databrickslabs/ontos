@@ -10,35 +10,17 @@ from typing import Any, Iterable, List, Optional, Set
 
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
+# The caller-identity helpers are shared with contracts; re-exported here
+from src.common.version_visibility import (  # noqa: F401
+    caller_identities,
+    draft_owner_clause,
+    identity_clause,
+    owns_draft,
+)
 
 logger = get_logger(__name__)
 
 DATA_PRODUCTS_FEATURE_ID = "data-products"
-
-
-def caller_identities(*values: Optional[str]) -> Set[str]:
-    """The caller's username and email, trimmed and lower-cased (empty ones left out)."""
-    return {str(v).strip().lower() for v in values if v and str(v).strip()}
-
-
-def owns_draft(product: Any, identities: Set[str]) -> bool:
-    """Whether ``product``'s ``draft_owner_id`` is one of the caller's ``identities``.
-
-    The routes stamp the username and the assistant tools the email, so neither
-    alone identifies the owner once the two differ (a service principal, or local
-    mock mode). ``identities`` is :func:`caller_identities`.
-    """
-    owner = getattr(product, "draft_owner_id", None)
-    return bool(owner and identities and str(owner).strip().lower() in identities)
-
-
-def draft_owner_clause(column: Any, identities: Set[str]) -> Any:
-    """SQL form of :func:`owns_draft` for a ``draft_owner_id`` column (false with no identity)."""
-    from sqlalchemy import false, func
-
-    if not identities:
-        return false()
-    return func.lower(func.trim(column)).in_(sorted(identities))
 
 
 def _status_of(product: Any) -> str:
@@ -71,7 +53,10 @@ def is_product_read_admin(request: Any, user: Any) -> bool:
         return False
     from src.common.authorization import effective_permissions_for_request
 
-    eff = effective_permissions_for_request(request, user.email, user.groups or [], auth_manager)
+    eff = effective_permissions_for_request(
+        request, user.email, user.groups or [], auth_manager,
+        user_username=getattr(user, "username", None),
+    )
     return auth_manager.has_permission(eff, DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.ADMIN)
 
 
@@ -211,4 +196,55 @@ def can_read_product(
         db, product,
         caller_email=caller_email, caller_groups=caller_groups, caller_team_ids=caller_team_ids,
         caller_project_ids=caller_project_ids, caller_username=caller_username,
+    )
+
+
+def can_edit_product_values(
+    db: Any,
+    product: Any,
+    *,
+    is_admin: bool,
+    caller_email: Optional[str],
+    caller_groups: Iterable[str],
+    caller_username: Optional[str] = None,
+) -> bool:
+    """The edit rule of a product's compliance values (#731), with the caller's facts given.
+
+    Admin (data-products Admin), or an owner of the product: its draft owner, a
+    member of its owning team or of its project. Shared by the values route and
+    the ODPS import. Fails closed: an ownership lookup that errors denies.
+    """
+    if is_admin:
+        return True
+    try:
+        return caller_owns_product(
+            db, product, caller_email=caller_email, caller_groups=caller_groups,
+            # The draft owner is the caller's email or username (#2083), as on the product routes
+            caller_username=caller_username,
+        )
+    except Exception:
+        logger.exception(
+            "Ownership check failed for compliance values of product %s",
+            getattr(product, "id", None),
+        )
+        return False
+
+
+def is_product_admin_or_denies(request: Any, user: Any) -> bool:
+    """``is_product_read_admin``, False on error (fail closed)."""
+    try:
+        return is_product_read_admin(request, user)
+    except Exception:
+        logger.exception("Admin check failed for %s; denying", getattr(user, "email", None))
+        return False
+
+
+def caller_can_edit_product_values(request: Any, db: Any, user: Any, product: Any) -> bool:
+    """:func:`can_edit_product_values` for the caller of ``request``."""
+    return can_edit_product_values(
+        db, product,
+        is_admin=is_product_admin_or_denies(request, user),
+        caller_email=getattr(user, "email", None) if user else None,
+        caller_groups=(getattr(user, "groups", None) if user else None) or [],
+        caller_username=getattr(user, "username", None) if user else None,
     )

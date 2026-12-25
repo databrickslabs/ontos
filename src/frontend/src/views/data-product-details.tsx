@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { deleteOrThrow } from '@/lib/delete-or-throw';
 import { subscribeResponseErrorText } from '@/lib/subscribe-error';
+import { statusChangeErrorText } from '@/lib/status-change-error';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import DeprecationNotice from '@/components/common/deprecation-notice';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +18,7 @@ import { useApi } from '@/hooks/use-api';
 import { useApprovalWizardTrigger } from '@/hooks/use-approval-wizard-trigger';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Loader2, Pencil, Trash2, AlertCircle, Sparkles, CopyPlus, ArrowLeft, Package, KeyRound, Plus, FileText, Download, Bell, BellOff, Users, ShieldCheck, Globe } from 'lucide-react';
+import { Pencil, Trash2, AlertCircle, Sparkles, CopyPlus, ArrowLeft, Package, KeyRound, Plus, FileText, Download, Bell, BellOff, Users, ShieldCheck, Globe, ClipboardCheck } from 'lucide-react';
 import {
   DetailHeaderSkeleton,
   PanelSkeleton,
@@ -65,11 +66,23 @@ import type { QualitySummary } from '@/types/quality';
 import CertificationBadge from '@/components/common/certification-badge';
 import PublicationScopeBadge from '@/components/common/publication-scope-badge';
 import { DirectCertifyDialog, DirectPublishDialog } from '@/components/common/direct-lifecycle-dialogs';
+import EntityLifecycleStatus from '@/components/lifecycle/entity-lifecycle-status';
+import { isActiveStage } from '@/lib/lifecycle-stages';
 import type { CertificationLevel, PublicationScope } from '@/types/lifecycle';
 import { userHasApprovalPrivilege } from '@/lib/permissions';
 import { productActionVisibility } from '@/lib/action-visibility';
 import { omitTags } from '@/lib/tag-payload';
 import { ApprovalEntity } from '@/types/settings';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+import ComplianceModal from '@/components/compliance/compliance-modal';
+
+interface ComplianceCompleteness {
+  applicable: boolean;
+  passed: boolean;
+  missing: string[];
+  messages: string[];
+}
 import { DATA_PRODUCT_SECTIONS, VIEW_MODES, getSectionRender, type ViewMode } from '@/lib/detail-sections';
 import { SectionGate } from '@/components/common/section-gate';
 
@@ -132,23 +145,10 @@ export function formatDateString(dateString: string | undefined | null, fallback
 }
 
 /**
- * Map a Data Product status string to a Shadcn Badge variant.
- * Lower-cased internally so `Active`, `ACTIVE`, `active` all map identically.
- */
-export function getStatusBadgeVariant(
-  status: string | undefined | null,
-): 'default' | 'secondary' | 'destructive' | 'outline' {
-  const lowerStatus = status?.toLowerCase() || '';
-  if (lowerStatus === 'active') return 'default';
-  if (lowerStatus === 'draft' || lowerStatus === 'proposed') return 'secondary';
-  if (lowerStatus === 'retired' || lowerStatus === 'deprecated') return 'outline';
-  return 'default';
-}
-
-/**
- * Statuses where a Data Product can still be edited in-place. Anything with a
- * higher lifecycle status (`active`, `retired`, `deprecated`) must be cloned
- * for editing instead.
+ * Statuses where a Data Product can still be edited in-place (the seeded
+ * draft and review stages). Anything with a higher lifecycle status
+ * (`active`, `retired`, `deprecated`) must be cloned for editing instead; the
+ * update route asks to confirm a breaking change from `under_review` on.
  */
 export const IN_PLACE_EDITABLE_STATUSES: ReadonlyArray<string> = [
   'draft',
@@ -158,8 +158,17 @@ export const IN_PLACE_EDITABLE_STATUSES: ReadonlyArray<string> = [
   'approved',
 ];
 
-export function isStatusEditableInPlace(status: string | undefined | null): boolean {
+/**
+ * Whether a Data Product is edited in place: a draft- or review-category
+ * stage (`category` is the product's `statusCategory`); without it, the
+ * seeded statuses above.
+ */
+export function isStatusEditableInPlace(
+  status: string | undefined | null,
+  category?: string | null,
+): boolean {
   if (!status) return false;
+  if (category) return category === 'draft' || category === 'review';
   return IN_PLACE_EDITABLE_STATUSES.includes(status.toLowerCase());
 }
 
@@ -215,65 +224,73 @@ export function productOwnersPath(productId: string): string {
 }
 
 /**
- * Whether the product is in the "active" lifecycle state. Centralised so the
- * "active" magic string lives in one place — used by the lifecycle approve /
+ * Whether the product is in an active-category stage (its Stage Category from
+ * the API, else the seeded `active`) — used by the lifecycle approve /
  * deprecate gates.
  */
-export function isProductActive(status: string | undefined | null): boolean {
-  return (status?.toLowerCase() || '') === 'active';
+export function isProductActive(
+  status: string | undefined | null,
+  statusCategory?: string | null,
+): boolean {
+  return isActiveStage({ status, statusCategory });
+}
+
+/** Entity type whose outgoing relationships say what an output port can deliver. */
+const OUTPUT_PORT_TYPE_IRI = 'http://ontos.app/ontology#OutputPort';
+
+/** What the ontology lets an output port link: asset type name to predicate. */
+export interface PortLinkTargets {
+  sourceType: string;
+  predicateByAssetType: Readonly<Record<string, string>>;
+  assetTypes: string[];
 }
 
 /**
- * Output port → asset relationship predicates.
- *
- * Mirrors the `portHas*` predicates declared in `ontos-ontology.ttl` (lines
- * 838–891). The ontology intentionally restricts these relationships to
- * *deliverable* asset types — not container types like Catalog or Schema.
- * The picker filter and the POST predicate selection both flow from this map,
- * so they stay in lock-step with the ontology.
- *
- * If a new deliverable type is added to the TTL, add it here. If a caller
- * tries to link an unsupported type the POST is skipped with a warning;
- * the backend at `entity_relationships_manager.py` is the actual security
- * gate and will return 422 for any invalid (predicate, range) tuple.
+ * Read the asset types a port can link from the relationships endpoint. The
+ * backend lists the valid target asset types per predicate (declared range plus
+ * subclasses), so nothing about the ontology is known here. The backend still
+ * validates every POST and answers 422 for an invalid triple.
  */
-export const PORT_TO_ASSET_PREDICATE: Readonly<Record<string, string>> = {
-  Table: 'portHasTable',
-  View: 'portHasView',
-  // ontos:MetricView is a subclass of ontos:View, so a port delivers it as a view
-  'Metric View': 'portHasView',
-  Dataset: 'portHasDataset',
-  APIEndpoint: 'portHasEndpoint',
-  MLModel: 'portHasModel',
-};
+export function parsePortLinkTargets(data: any): PortLinkTargets | null {
+  if (!data || typeof data.type_iri !== 'string' || !Array.isArray(data.outgoing)) return null;
+  const predicateByAssetType: Record<string, string> = {};
+  for (const rel of data.outgoing) {
+    for (const assetType of rel?.target_asset_types ?? []) {
+      if (!(assetType in predicateByAssetType)) predicateByAssetType[assetType] = rel.property_name;
+    }
+  }
+  return {
+    sourceType: data.type_iri.split('#').pop() as string,
+    predicateByAssetType,
+    assetTypes: Object.keys(predicateByAssetType),
+  };
+}
 
-const PORT_DELIVERABLE_ASSET_TYPES = Object.keys(PORT_TO_ASSET_PREDICATE);
-
-/**
- * Look up the ontology predicate for a port → asset relationship.
- * Returns `undefined` for unsupported / missing asset types so callers can
- * skip the POST instead of building a `portHas<X>` the backend will 422 on.
- */
-export function selectPortAssetPredicate(assetTypeName: string | undefined | null): string | undefined {
-  if (!assetTypeName) return undefined;
-  return PORT_TO_ASSET_PREDICATE[assetTypeName];
+export interface LinkAssetRequestBody {
+  source_type: string;
+  source_id: string;
+  target_type: string;
+  target_id: string;
+  relationship_type: string;
 }
 
 /**
  * Build the POST body for `/api/entity-relationships` from an asset and the
- * owning port id. Returns `null` when the asset type has no port predicate
- * in the ontology — caller should skip + warn rather than send the request.
+ * owning port id. Returns `null` when the backend listed no predicate for the
+ * asset type - caller should skip + warn rather than send the request.
  */
 export function buildLinkAssetRequestBody(
   asset: any,
   portId: string,
-): { source_type: string; source_id: string; target_type: string; target_id: string; relationship_type: string } | null {
-  const predicate = selectPortAssetPredicate(asset?.asset_type_name);
+  targets: PortLinkTargets,
+): LinkAssetRequestBody | null {
+  const name = asset?.asset_type_name;
+  const predicate = name ? targets.predicateByAssetType[name] : undefined;
   if (!predicate) return null;
   return {
-    source_type: 'OutputPort',
+    source_type: targets.sourceType,
     source_id: portId,
-    target_type: asset.asset_type_name,
+    target_type: name,
     target_id: asset.id,
     relationship_type: predicate,
   };
@@ -302,13 +319,36 @@ const checkApiResponse: CheckApiResponseFn = (response, name) => {
  * Shows assets linked to a specific output port via entity relationships,
  * and provides a button to link new assets.
  */
-function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portName: string; canEdit: boolean }) {
+export function PortLinkedAssets(
+  { portId, portName, canEdit }: { portId: string; portName: string; canEdit: boolean },
+) {
   const { t } = useTranslation(['data-products', 'common']);
   const [relationships, setRelationships] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAssetSelectorOpen, setIsAssetSelectorOpen] = useState(false);
+  const [linkTargets, setLinkTargets] = useState<PortLinkTargets | null>(null);
+  const [linkTargetsFailed, setLinkTargetsFailed] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
+
+  const fetchLinkTargets = useCallback(async () => {
+    setLinkTargetsFailed(false);
+    try {
+      const iri = encodeURIComponent(OUTPUT_PORT_TYPE_IRI);
+      const res = await fetch(`/api/ontology/entity-types/relationships?type_iri=${iri}`);
+      const targets = res.ok ? parsePortLinkTargets(await res.json()) : null;
+      if (!targets || targets.assetTypes.length === 0) throw new Error('no link targets');
+      setLinkTargets(targets);
+    } catch {
+      // No local fallback list: the picker stays unavailable until the backend answers
+      setLinkTargets(null);
+      setLinkTargetsFailed(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (canEdit) fetchLinkTargets();
+  }, [canEdit, fetchLinkTargets]);
 
   const fetchRelationships = useCallback(async () => {
     try {
@@ -331,13 +371,14 @@ function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portN
   }, [fetchRelationships]);
 
   const handleLinkAssets = async (assets: any[]) => {
+    if (!linkTargets) return;
     try {
       let linkedCount = 0;
       for (const asset of assets) {
         // The picker is filtered to deliverable types, but be defensive:
         // if an asset of an unsupported type slips through, skip + warn rather
         // than build a `portHas<X>` predicate that the backend will 422 on.
-        const body = buildLinkAssetRequestBody(asset, portId);
+        const body = buildLinkAssetRequestBody(asset, portId, linkTargets);
         if (!body) {
           // eslint-disable-next-line no-console
           console.warn(
@@ -371,12 +412,14 @@ function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portN
     }
   };
 
-  if (isLoading) return null;
-
-  const linkedAssets = relationships.filter(r => r.source_id === portId);
+  // While loading, a sample asset badge stands in (see ContentSkeleton)
+  const linkedAssets = isLoading
+    ? [{ id: 'sample', source_id: portId, target_name: 'sample_catalog.sample_schema.sample_table' }]
+    : relationships.filter(r => r.source_id === portId);
 
   return (
-    <div className="mt-2 space-y-1">
+    // One per output port: aria-busy, but no status each (see ContentSkeleton announce)
+    <ContentSkeleton loading={isLoading} announce={false} contentClassName="mt-2 space-y-1">
       {linkedAssets.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {linkedAssets.map((rel) => (
@@ -412,23 +455,34 @@ function PortLinkedAssets({ portId, portName, canEdit }: { portId: string; portN
             size="sm"
             variant="ghost"
             className="text-xs h-7 text-muted-foreground"
+            disabled={!linkTargets}
             onClick={() => setIsAssetSelectorOpen(true)}
           >
             <Plus className="mr-1 h-3 w-3" />
-            Link Asset
+            {t('data-products:details.deliverables.linkAsset')}
           </Button>
-          <AssetSelector
-            isOpen={isAssetSelectorOpen}
-            onOpenChange={setIsAssetSelectorOpen}
-            onConfirm={handleLinkAssets}
-            relationshipLabel={t('data-products:details.deliverables.linkedToPort')}
-            targetAssetTypes={PORT_DELIVERABLE_ASSET_TYPES}
-            title={t('data-products:details.deliverables.linkAssetsTitle', { portName })}
-            description={t('data-products:details.deliverables.linkAssetsDescription')}
-          />
+          {linkTargetsFailed && (
+            <p role="alert" className="text-xs text-destructive">
+              {t('data-products:details.deliverables.linkAssetTypesFailed')}{' '}
+              <button type="button" className="underline" onClick={fetchLinkTargets}>
+                {t('common:retry')}
+              </button>
+            </p>
+          )}
+          {linkTargets && (
+            <AssetSelector
+              isOpen={isAssetSelectorOpen}
+              onOpenChange={setIsAssetSelectorOpen}
+              onConfirm={handleLinkAssets}
+              relationshipLabel={t('data-products:details.deliverables.linkedToPort')}
+              targetAssetTypes={linkTargets.assetTypes}
+              title={t('data-products:details.deliverables.linkAssetsTitle', { portName })}
+              description={t('data-products:details.deliverables.linkAssetsDescription')}
+            />
+          )}
         </>
       )}
-    </div>
+    </ContentSkeleton>
   );
 }
 
@@ -473,6 +527,10 @@ export default function DataProductDetails() {
   const { toast } = useToast();
   const setDynamicTitle = useBreadcrumbStore((state) => state.setDynamicTitle);
   const setStaticSegments = useBreadcrumbStore((state) => state.setStaticSegments);
+  // Bumped on every fetch and on unmount, so a fetch that finishes after the
+  // user has left (e.g. via a concept chip) cannot overwrite the next page's
+  // breadcrumb title.
+  const fetchSeqRef = useRef(0);
   const {
     hasPermission,
     isLoading: permissionsLoading,
@@ -545,11 +603,20 @@ export default function DataProductDetails() {
   const [isCloning, setIsCloning] = useState(false);
   const [isDiscarding, setIsDiscarding] = useState(false);
 
+  // Compliance template (button shown only when a template is active for products)
+  const [complianceModalOpen, setComplianceModalOpen] = useState(false);
+  const [hasActiveComplianceTemplate, setHasActiveComplianceTemplate] = useState(false);
+  const [complianceMissingCount, setComplianceMissingCount] = useState(0);
+
   // Permissions
   const featureId = 'data-products';
   const canRead = !permissionsLoading && hasPermission(featureId, Settings.FeatureAccessLevel.READ_ONLY);
   const canWrite = !permissionsLoading && hasPermission(featureId, Settings.FeatureAccessLevel.READ_WRITE);
   const canAdmin = !permissionsLoading && hasPermission(featureId, Settings.FeatureAccessLevel.ADMIN);
+  // Per-entity compliance value write is gated by its own feature; read-only
+  // users can open the modal but cannot edit.
+  const canWriteCompliance =
+    !permissionsLoading && hasPermission('compliance-template-values', Settings.FeatureAccessLevel.READ_WRITE);
 
   const canApproveProductLifecycle = userHasApprovalPrivilege(
     ApprovalEntity.PRODUCTS,
@@ -562,7 +629,7 @@ export default function DataProductDetails() {
   // Versioned editing: determine if product can be edited in place based on status
   // Products with status 'draft', 'sandbox', 'proposed' can be edited directly
   // Products with status 'active' and above must be cloned for editing
-  const canEditInPlace = isStatusEditableInPlace(product?.status);
+  const canEditInPlace = isStatusEditableInPlace(product?.status, product?.statusCategory);
   const isPersonalDraft = isPersonalDraftProduct(product);
   const isReadOnly = isProductReadOnly({ canAdmin, canEditInPlace, isPersonalDraft });
 
@@ -624,8 +691,6 @@ export default function DataProductDetails() {
   const formatDate = (dateString: string | undefined, fallback: string = 'N/A'): string =>
     formatDateString(dateString, fallback);
 
-  const getStatusColor = getStatusBadgeVariant;
-
   const fetchProductDetails = async () => {
     if (!productId) {
       setError(t('data-products:navigation.missingId'));
@@ -639,6 +704,8 @@ export default function DataProductDetails() {
       setLoading(false);
       return;
     }
+    const seq = ++fetchSeqRef.current;
+    const isCurrent = () => seq === fetchSeqRef.current;
     setLoading(true);
     setError(null);
     setStaticSegments([{ label: t('data-products:title'), path: listPath }]);
@@ -679,13 +746,29 @@ export default function DataProductDetails() {
         }
       }
 
+      // Detect whether a compliance template is active for data products so
+      // the fill button is only shown when there's a form to open, and load
+      // the advisory completeness status (missing mandatory fields count).
+      try {
+        const completenessResp = await get<ComplianceCompleteness>(
+          `/api/compliance-templates/entities/data_product/${productId}/completeness`,
+        );
+        const c = completenessResp.data;
+        setHasActiveComplianceTemplate(!!c?.applicable);
+        setComplianceMissingCount(c?.applicable && !c.passed ? (c.missing?.length ?? 0) : 0);
+      } catch (compErr) {
+        console.warn('Failed to fetch compliance status:', compErr);
+        setHasActiveComplianceTemplate(false);
+        setComplianceMissingCount(0);
+      }
+
       // ODPS v1.0.0: name is at root level
-      setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
+      if (isCurrent()) setDynamicTitle(productData.name || t('data-products:details.unnamedProduct'));
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to fetch data';
       setError(errorMessage);
       setProduct(null);
-      setDynamicTitle(t('common:toast.error'));
+      if (isCurrent()) setDynamicTitle(t('common:toast.error'));
       toast({ title: t('common:toast.error'), description: t('data-products:details.toasts.loadError', { error: errorMessage }), variant: 'destructive' });
     } finally {
       setLoading(false);
@@ -721,7 +804,15 @@ export default function DataProductDetails() {
         scope: selectedPublishScope,
       });
       if (response.error) {
-        throw new Error(typeof response.error === 'string' ? response.error : 'Publish scope update failed');
+        // The publish gate: mandatory compliance fields missing, named in the user's language;
+        // otherwise a before_publish gate's reasons (e.g. waiting for approval)
+        const message = response.errorCode === 'compliance_incomplete'
+          ? t('data-products:details.errors.complianceIncomplete', {
+              missing: String(response.errorParams?.missing ?? ''),
+              defaultValue: response.error,
+            })
+          : (statusChangeErrorText(response, t, 'data-products') || 'Publish scope update failed');
+        throw new Error(message);
       }
       toast({ title: t('data-products:details.toasts.publishTitle'), description: t('data-products:details.toasts.publishSuccess') });
       setPublishDialogOpen(false);
@@ -737,6 +828,7 @@ export default function DataProductDetails() {
   useEffect(() => {
     fetchProductDetails();
     return () => {
+      fetchSeqRef.current += 1;
       setStaticSegments([]);
       setDynamicTitle(null);
     };
@@ -930,8 +1022,8 @@ export default function DataProductDetails() {
     }
   };
 
-  // Check if product is subscribable (active or certified)
-  const isSubscribable = product?.status && product.status.toLowerCase() === 'active';
+  // Subscribable in an active-category stage (the backend's rule)
+  const isSubscribable = Boolean(product?.status) && isActiveStage(product);
 
   // Helper function to update product with 409 handling. Resolves true when the
   // update was applied, false when the versioning dialog took over.
@@ -1449,7 +1541,8 @@ export default function DataProductDetails() {
           <Button variant="outline" onClick={() => setIsRequestDialogOpen(true)} size="sm">
             <KeyRound className="mr-2 h-4 w-4" /> {t('data-products:details.actions.requestAccess')}
           </Button>
-          {isProductActive(product.status) && canApproveProductLifecycle && (
+          {isProductActive(product.status, product.statusCategory)
+            && canApproveProductLifecycle && (
             <Button
               variant="outline"
               size="sm"
@@ -1462,7 +1555,7 @@ export default function DataProductDetails() {
               <ShieldCheck className="mr-2 h-4 w-4" /> {t('data-products:details.actions.certify')}
             </Button>
           )}
-          {isProductActive(product.status) && canWrite && (
+          {isProductActive(product.status, product.statusCategory) && canWrite && (
             <Button
               variant="outline"
               size="sm"
@@ -1491,7 +1584,7 @@ export default function DataProductDetails() {
           {isReadOnly && canWrite && (
             <Button variant="outline" onClick={handleCloneForEditing} disabled={isCloning} size="sm">
               {isCloning ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <ActionSpinner className="mr-2" />
               ) : (
                 <CopyPlus className="mr-2 h-4 w-4" />
               )}
@@ -1508,7 +1601,7 @@ export default function DataProductDetails() {
           {isPersonalDraft && canWrite && (
             <Button variant="outline" onClick={handleDiscardDraft} disabled={isDiscarding} size="sm">
               {isDiscarding ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <ActionSpinner className="mr-2" />
               ) : (
                 <Trash2 className="mr-2 h-4 w-4" />
               )}
@@ -1524,6 +1617,17 @@ export default function DataProductDetails() {
           <Button variant="outline" onClick={() => setIsImportExportDialogOpen(true)} size="sm">
             <Download className="mr-2 h-4 w-4" /> {t('data-products:details.actions.exportODPS')}
           </Button>
+          {/* Compliance - only when a template is active for data products */}
+          {hasActiveComplianceTemplate && (
+            <Button variant="outline" onClick={() => setComplianceModalOpen(true)} size="sm">
+              <ClipboardCheck className="mr-2 h-4 w-4" /> Compliance
+              {complianceMissingCount > 0 && (
+                <Badge variant="destructive" className="ml-2 px-1.5 py-0 text-[10px]">
+                  {complianceMissingCount}
+                </Badge>
+              )}
+            </Button>
+          )}
           {/* Subscribe/Unsubscribe Button */}
           {isSubscribable && (
             subscriptionStatus?.subscribed ? (
@@ -1534,7 +1638,7 @@ export default function DataProductDetails() {
                 size="sm"
               >
                 {subscriptionLoading ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <ActionSpinner className="mr-2" />
                 ) : (
                   <BellOff className="mr-2 h-4 w-4" />
                 )}
@@ -1548,7 +1652,7 @@ export default function DataProductDetails() {
                 size="sm"
               >
                 {subscriptionLoading ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <ActionSpinner className="mr-2" />
                 ) : (
                   <Bell className="mr-2 h-4 w-4" />
                 )}
@@ -1619,9 +1723,15 @@ export default function DataProductDetails() {
               </div>
               <div className="flex items-end gap-5 shrink-0">
                 <div className="flex flex-col items-center gap-1">
-                  <Badge variant={getStatusColor(product.status)}>
-                    {product.status || '—'}
-                  </Badge>
+                  {/* Status from the stage data, its lifecycle group and "Change lifecycle" */}
+                  <EntityLifecycleStatus
+                    entityType="data_product"
+                    entityId={product.id}
+                    status={product.status}
+                    refreshKey={`${product.status}|${product.lifecycleStageGroupId ?? ''}`}
+                    onChanged={() => { fetchProductDetails(); }}
+                    layout="badge"
+                  />
                   <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('data-products:details.coreMetadata.status')}</span>
                 </div>
                 {qualitySummary && qualitySummary.items_count > 0 && (
@@ -2673,6 +2783,27 @@ export default function DataProductDetails() {
         isSubmitting={lifecycleActionSubmitting}
         onConfirm={handleDirectPublish}
       />
+
+      {productId && (
+        <ComplianceModal
+          open={complianceModalOpen}
+          onOpenChange={setComplianceModalOpen}
+          entityType="data_product"
+          entityId={productId}
+          canWrite={canWriteCompliance}
+          onSaved={async () => {
+            try {
+              const resp = await get<ComplianceCompleteness>(
+                `/api/compliance-templates/entities/data_product/${productId}/completeness`,
+              );
+              const c = resp.data;
+              setComplianceMissingCount(c?.applicable && !c.passed ? (c.missing?.length ?? 0) : 0);
+            } catch {
+              /* advisory only; ignore */
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -5,17 +5,23 @@ Provides CRUD operations for workflow definitions, steps, and executions.
 """
 
 import json
+import re
 from datetime import timedelta
-from typing import Dict, List, Optional, Set
+from typing import Dict, Iterable, List, Optional, Set, Union
+from uuid import UUID
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
+from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
+from src.db_models.business_roles import BusinessRoleDb
 from src.db_models.process_workflows import (
     ProcessWorkflowDb,
     WorkflowStepDb,
     WorkflowExecutionDb,
     WorkflowStepExecutionDb,
+    publish_gate_run_key,
 )
 from src.models.process_workflows import (
     ProcessWorkflowCreate,
@@ -30,6 +36,60 @@ from src.models.process_workflows import (
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
+
+# A step's reference to a business role: ``business:<role id>`` anywhere in its config,
+# in every form the resolvers accept (any case, blanks after the colon,
+# compliance_notifications); a longer suffix is no reference (the executor can't resolve it)
+_BUSINESS_ROLE_REF = re.compile(
+    r"business:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-z-])",
+    re.IGNORECASE,
+)
+
+
+class WorkflowBusinessRoleMissingError(CodedValueError):
+    """A step references a business role that no longer exists (it was deleted meanwhile)."""
+
+    code = 'business_role_not_found'
+
+
+def business_role_refs(configs: Iterable[Union[None, str, dict]]) -> Set[UUID]:
+    """The business role ids that the step configs (dicts, or their stored JSON) reference."""
+    refs: Set[UUID] = set()
+    for config in configs:
+        if not config:
+            continue
+        text = config if isinstance(config, str) else json.dumps(config)
+        refs.update(UUID(m.group(1)) for m in _BUSINESS_ROLE_REF.finditer(text))
+    return refs
+
+
+class OpenGateRunExistsError(Exception):
+    """A ``before_publish`` gate already has an open run for this entity and version."""
+
+    def __init__(self, workflow_id: str, gate_key: str):
+        super().__init__(f"Workflow {workflow_id} already has an open gate run for {gate_key}")
+        self.workflow_id = workflow_id
+        self.gate_key = gate_key
+
+
+def is_open_gate_run_conflict(error: IntegrityError) -> bool:
+    """Whether ``error`` is a violation of ``uq_wf_exec_open_gate_run`` and nothing else.
+
+    PostgreSQL names the index (in the message and in ``diag.constraint_name``).
+    SQLite doesn't name it but lists its columns.
+    """
+    original = getattr(error, 'orig', None)
+    constraint = getattr(getattr(original, 'diag', None), 'constraint_name', None)
+    if constraint:
+        return constraint == 'uq_wf_exec_open_gate_run'
+    message = str(original if original is not None else error)
+    if 'uq_wf_exec_open_gate_run' in message:
+        return True
+    return (
+        'UNIQUE constraint failed' in message
+        and 'workflow_executions.workflow_id' in message
+        and 'workflow_executions.gate_key' in message
+    )
 
 
 class ProcessWorkflowRepository:
@@ -183,6 +243,7 @@ class ProcessWorkflowRepository:
         created_by: Optional[str] = None,
     ) -> ProcessWorkflowDb:
         """Create a new workflow with its steps."""
+        self._lock_business_roles(db, business_role_refs(s.config for s in workflow.steps))
         # Create workflow
         db_workflow = ProcessWorkflowDb(
             name=workflow.name,
@@ -233,9 +294,14 @@ class ProcessWorkflowRepository:
         ``customized`` sets ``is_customized`` (True for a user's update, False for the
         default loader's reset); None leaves it as it is.
         """
-        db_workflow = self.get(db, workflow_id)
+        db_workflow = self._lock_for_update(db, workflow_id)
         if not db_workflow:
             return None
+
+        # Lock the business roles before any field changes: a refusal then leaves nothing half-applied
+        if workflow.steps is not None:
+            already = business_role_refs(s.config for s in db_workflow.steps)
+            self._lock_business_roles(db, business_role_refs(s.config for s in workflow.steps), already=already)
         
         # Update fields
         if workflow.name is not None:
@@ -263,6 +329,57 @@ class ProcessWorkflowRepository:
         db.commit()
         db.refresh(db_workflow)
         return db_workflow
+
+    def _lock_for_update(self, db: Session, workflow_id: str) -> Optional[ProcessWorkflowDb]:
+        """The workflow, locked (SELECT ... FOR UPDATE) until the transaction ends, with the
+        row and its steps read afresh.
+
+        Updates of one workflow run one after the other, each on what the last one
+        committed. The stored steps' business roles exempt a missing role from the
+        check in ``_lock_business_roles``, so a stale copy of them (read before another
+        update dropped a role that was then deleted) would write the reference back.
+        """
+        db_workflow = (
+            db.query(ProcessWorkflowDb)
+            .filter(ProcessWorkflowDb.id == workflow_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+        if db_workflow is None:
+            return None
+        # The session may hold the steps from an earlier read: overwrite them
+        db.query(WorkflowStepDb).filter(WorkflowStepDb.workflow_id == workflow_id).populate_existing().all()
+        db.expire(db_workflow, ['steps'])
+        return db_workflow
+
+    def _lock_business_roles(
+        self, db: Session, referenced: Set[UUID], *, already: Set[UUID] = frozenset(),
+    ) -> None:
+        """Lock the business roles a save references, until its transaction commits.
+
+        FOR KEY SHARE conflicts with the FOR UPDATE that a role delete takes, so a save
+        racing a delete waits for it, then sees the role gone. A reference that is new
+        in this save and whose role is gone is refused. ``already`` holds the roles the
+        stored steps reference: a missing one there was already dangling, and the save
+        may keep it. Rows are locked in id order, so two saves can't deadlock.
+        """
+        if not referenced:
+            return
+        found = {
+            row.id
+            for row in db.query(BusinessRoleDb.id)
+            .filter(BusinessRoleDb.id.in_(referenced))
+            .order_by(BusinessRoleDb.id)
+            .with_for_update(key_share=True)
+            .all()
+        }
+        missing = referenced - found - set(already)
+        if missing:
+            raise WorkflowBusinessRoleMissingError(
+                "A step references a business role that no longer exists. Pick another role.",
+                role_ids=sorted(str(r) for r in missing),
+            )
 
     def _replace_steps(
         self, db: Session, db_workflow: ProcessWorkflowDb, steps: List[WorkflowStepCreate],
@@ -386,6 +503,33 @@ class WorkflowExecutionRepository:
         
         return query.order_by(WorkflowExecutionDb.started_at.desc()).offset(offset).limit(limit).all()
 
+    def list_for_entity_ids(
+        self,
+        db: Session,
+        entity_ids: List[str],
+        *,
+        limit: int = 200,
+    ) -> List[WorkflowExecutionDb]:
+        """Executions whose trigger context names one of the entity ids, newest first.
+
+        The SQL filter is a substring match on each id (ids are UUIDs or AR ids, so it
+        is narrow); callers compare the stored ``entity_id`` exactly.
+        """
+        ids = [i for i in entity_ids if i]
+        if not ids:
+            return []
+        return (
+            db.query(WorkflowExecutionDb)
+            .options(
+                joinedload(WorkflowExecutionDb.step_executions),
+                joinedload(WorkflowExecutionDb.workflow),
+            )
+            .filter(or_(*[WorkflowExecutionDb.trigger_context.contains(i) for i in ids]))
+            .order_by(WorkflowExecutionDb.started_at.desc())
+            .limit(limit)
+            .all()
+        )
+
     def get(self, db: Session, execution_id: str) -> Optional[WorkflowExecutionDb]:
         """Get an execution by ID."""
         return (
@@ -419,14 +563,39 @@ class WorkflowExecutionRepository:
         db: Session,
         execution: WorkflowExecutionCreate,
     ) -> WorkflowExecutionDb:
-        """Create a new execution."""
+        """Create a new execution.
+
+        A ``before_publish`` gate run (#996) also gets its ``gate_key``. It is
+        inserted in a savepoint: when another open run of the gate has the same
+        key (``uq_wf_exec_open_gate_run``, e.g. a concurrent publication started
+        it), only that insert is undone and ``OpenGateRunExistsError`` is raised.
+        """
+        context = execution.trigger_context
+        gate_key = None
+        if context is not None and context.trigger_type == TriggerType.BEFORE_PUBLISH:
+            gate_key = publish_gate_run_key(
+                context.entity_type, context.entity_id, context.entity_version,
+            )
         db_execution = WorkflowExecutionDb(
             workflow_id=execution.workflow_id,
-            trigger_context=execution.trigger_context.model_dump_json() if execution.trigger_context else None,
+            trigger_context=context.model_dump_json() if context else None,
             triggered_by=execution.triggered_by,
             status='running',
+            gate_key=gate_key,
         )
-        db.add(db_execution)
+        if gate_key is None:
+            db.add(db_execution)
+        else:
+            # Flush what the session already holds first, so only this insert is in the
+            # savepoint: a constraint error of another pending row is not a gate conflict
+            db.flush()
+            try:
+                with db.begin_nested():
+                    db.add(db_execution)
+            except IntegrityError as e:
+                if not is_open_gate_run_conflict(e):
+                    raise
+                raise OpenGateRunExistsError(execution.workflow_id, gate_key) from e
         db.commit()
         db.refresh(db_execution)
         return db_execution
@@ -463,6 +632,62 @@ class WorkflowExecutionRepository:
         db.commit()
         db.refresh(db_execution)
         return db_execution
+
+    def status_of(self, db: Session, execution_id: str) -> Optional[str]:
+        """The status stored for an execution, read afresh.
+
+        A column query, not ``db.get``: the session's copy of the row may be
+        stale after another session (an admin's cancel) changed it.
+        """
+        return db.execute(
+            select(WorkflowExecutionDb.status).where(WorkflowExecutionDb.id == execution_id)
+        ).scalar_one_or_none()
+
+    def update_status_if(
+        self,
+        db: Session,
+        execution_id: str,
+        *,
+        expected: str,
+        status: Optional[str] = None,
+        current_step_id: Optional[str] = None,
+        success_count: Optional[int] = None,
+        failure_count: Optional[int] = None,
+        error_message: Optional[str] = None,
+        finished_at: Optional[str] = None,
+    ) -> bool:
+        """``update_status`` that only applies while the stored status is ``expected``.
+
+        One atomic ``UPDATE ... WHERE status = expected``, so a change another
+        session commits between the executor's check and this write (an admin's
+        cancel) is kept. Returns whether the row was updated.
+        """
+        values = {
+            'status': status,
+            'current_step_id': current_step_id,
+            'success_count': success_count,
+            'failure_count': failure_count,
+            'error_message': error_message,
+            'finished_at': finished_at,
+        }
+        values = {k: v for k, v in values.items() if v is not None}
+        if not values:
+            return False
+        result = db.execute(
+            update(WorkflowExecutionDb)
+            .where(
+                WorkflowExecutionDb.id == execution_id,
+                WorkflowExecutionDb.status == expected,
+            )
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        # Drop the session's copy of the row: it was changed outside the ORM
+        db_execution = db.get(WorkflowExecutionDb, execution_id)
+        if db_execution is not None:
+            db.refresh(db_execution)
+        return result.rowcount > 0
 
     def add_step_execution(
         self,

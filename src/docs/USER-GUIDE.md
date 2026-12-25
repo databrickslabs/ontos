@@ -651,6 +651,28 @@ Navigate to **Domains** to see all domains in your organization. The view shows:
 
 **Note**: Changing a domain name may affect references in teams, products, and contracts.
 
+### Marking Tables With Their Unity Catalog Domains
+
+A domain linked to a Unity Catalog domain (through the domain tree sync) can also mark
+its tables the way Unity Catalog does: with a governed tag named after the domain and
+**no value**, which is what Unity Catalog domains require (`SET TAGS ('Sales')`; a value
+such as `'Sales' = 'true'` is rejected). The *Unity Catalog Tag Sync* job (Settings →
+Background Jobs) does this when you turn on the **Unity Catalog domain tags** card on the
+**Data Domain** tab of its tag configuration. It is off by default and has no key or value
+to set.
+
+- Each table gets one tag per linked domain it belongs to, primary and additional
+  domains alike (a table in *Sales* and *Finance* gets both tags).
+- Only domains linked to a Unity Catalog domain are used. The tag key is the domain name
+  exactly as written, because a linked domain's name is the Unity Catalog domain's tag key.
+- A linked domain whose name can't be a tag key (it has `, . : - / = '` a backtick or a
+  backslash, spaces at either end, or more than 255 characters) gets no tag, and the run output
+  warns with the name. Rename the domain to fix it.
+- Tables only: schemas and catalogs get no domain tag from this job. A tag is removed
+  when the table leaves the domain or the domain is unlinked.
+- It does not replace the `ontos_data_domain_name` entry, which keeps writing the domain
+  name as a value.
+
 ### Domain Best Practices
 
 - **Start Simple**: Begin with 3-7 top-level domains aligned to major business areas
@@ -2914,7 +2936,7 @@ Ontos uses Role-Based Access Control (RBAC) to manage permissions.
 **Purpose**: Security and access control
 
 **Permissions**:
-- Entitlements: Read/Write
+- Access Policies: Admin
 - Compliance (security policies): Read/Write
 - Audit trail: Read Only
 - Asset reviews (security): Read/Write

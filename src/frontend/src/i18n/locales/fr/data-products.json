@@ -270,12 +270,13 @@
       "deleteTitle": "Supprimer le livrable",
       "linkAsset": "Lier un actif",
       "linkAssetsTitle": "Lier des actifs à \"{{portName}}\"",
-      "linkAssetsDescription": "Seuls les types d'actifs livrables (Table, Vue, Jeu de données, Point de terminaison API, Modèle ML) peuvent être liés à un port de sortie.",
+      "linkAssetsDescription": "Seuls les types d'actifs que l'ontologie autorise pour un port de sortie peuvent être liés.",
       "linkedToPort": "lié au port",
       "assetsLinkedTitle": "Actifs liés",
       "assetsLinked": "{{count}} actif(s) lié(s) à {{portName}}",
       "assetUnlinked": "Actif délié",
       "linkAssetsFailed": "Échec de la liaison des actifs",
+      "linkAssetTypesFailed": "Impossible de charger les types d'actifs que ce port peut lier. Réessayez.",
       "unlinkAssetFailed": "Échec de la dissociation de l'actif"
     },
     "description": {
@@ -377,7 +378,11 @@
       "unlinkContract": "Dissocier le contrat de ce livrable ?",
       "createGenieSpace": "Créer un Genie Agent pour \"{{name}}\" ?"
     },
-    "contractDangling": "Le contrat n'existe plus"
+    "contractDangling": "Le contrat n'existe plus",
+    "errors": {
+      "complianceIncomplete": "Publication impossible : les champs de conformité obligatoires sont manquants : {{missing}}.",
+      "complianceIncompleteReactivate": "Impossible de réactiver le produit : les champs de conformité obligatoires sont manquants : {{missing}}."
+    }
   },
   "form": {
     "createTitle": "Créer un Produit de Données",
@@ -1215,5 +1220,29 @@
     "consumer-aligned": "Aligné sur le consommateur",
     "source": "Source",
     "sink": "Destination"
+  },
+  "compliance": {
+    "modal": {
+      "defaultTitle": "Conformité",
+      "descriptionWrite": "Renseignez les informations de conformité de cet élément.",
+      "descriptionReadOnly": "Informations de conformité de cet élément (lecture seule).",
+      "noTemplate": "Aucun modèle de conformité actif pour cet élément.",
+      "loadFailed": "Échec du chargement des données de conformité",
+      "saved": "Enregistré",
+      "savedDescription": "Informations de conformité mises à jour.",
+      "saveFailed": "Échec de l’enregistrement",
+      "yes": "Oui",
+      "no": "Non",
+      "notSet": "Non défini",
+      "selectPlaceholder": "Sélectionner…",
+      "noOptions": "Aucune option définie.",
+      "low": "Bas",
+      "high": "Haut",
+      "rangeLowLabel": "{{label}} minimum",
+      "rangeHighLabel": "{{label}} maximum",
+      "cancel": "Annuler",
+      "close": "Fermer",
+      "save": "Enregistrer"
+    }
   }
 }

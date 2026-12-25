@@ -194,6 +194,64 @@ def build_data_contract_dicts(db: Session, contract_ids: Iterable[Any]) -> Dict[
     return result
 
 
+def build_authority_relation_dict(db: Session, relation_id: str) -> Optional[Dict[str, Any]]:
+    """Build an enriched dict for an Authority Relation (ARF).
+
+    Exposes the fields the ARF maturity gates assert on: object resolution,
+    evidence binding, DNA-Coefficient measurement + ceiling, and N-functional
+    affirmation completeness.
+    """
+    from src.db_models.authority_resolution import AuthorityRelationDb, AuthorityAffirmationDb
+    relation = db.get(AuthorityRelationDb, relation_id)
+    if not relation:
+        return None
+
+    base = _extract_base_fields(relation)
+    base["entity_type"] = "AuthorityRelation"
+
+    # Object resolution
+    base["has_object"] = bool(relation.object_id)
+
+    # Evidence (ARF 1.2.0 slice 4): the AR declares a slice of the shared ADM schema.
+    slice_codes = (relation.evidence_slice or {}).get("action_codes") or []
+    base["evidence_source_count"] = 1 if slice_codes else 0
+    base["has_evidence"] = bool(slice_codes)
+
+    # DNA-Coefficient (divergence; 0.0 = best). Measured = a run has landed.
+    base["dna_measured"] = relation.dna_magnitude is not None
+    ceiling = relation.dna_max_threshold if relation.dna_max_threshold is not None else 0.3
+    base["dna_within_ceiling"] = relation.dna_magnitude is not None and relation.dna_magnitude <= ceiling
+
+    # N-functional affirmation: every required approver has affirmed.
+    affs = (
+        db.query(AuthorityAffirmationDb)
+        .filter(AuthorityAffirmationDb.relation_id == relation_id)
+        .all()
+    )
+    required_approvers = [a for a in affs if a.required and getattr(a, "is_approver", True)]
+    base["affirmer_count"] = sum(1 for a in affs if getattr(a, "is_approver", True))
+    base["reviewer_count"] = sum(1 for a in affs if getattr(a, "is_reviewer", False))
+    # The manager's check: an affirmation of an earlier definition does not count (review #5).
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager
+    from src.common.authority_resolution_dna import AFFIRMATION_FUNCTIONS
+    manager = AuthorityResolutionManager()
+    current_hash = manager.definition_hash(db, relation)
+    fully, functions = manager.approval_state(db, relation_id, current_hash=current_hash)
+    base["fully_affirmed"] = fully
+    # Level four's own input: an affirmer of each function. Kept apart from fully_affirmed, which
+    # is the approval gate (the L2 policy reads it).
+    base["affirmation_functions"] = functions
+    base["functions_covered"] = set(AFFIRMATION_FUNCTIONS) <= set(functions)
+    base["is_active"] = relation.status == "active"
+
+    # ARF 1.2.0: the cited policy reference's validity, for Compliance and Maturity
+    # checks (policy_ref.cited / valid_from / valid_to / expired), computed now.
+    from src.controller.authority_policy_manager import AuthorityPolicyManager
+    base["policy_ref"] = AuthorityPolicyManager().policy_ref(db, relation)
+
+    return base
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -204,6 +262,7 @@ def build_data_contract_dicts(db: Session, contract_ids: Iterable[Any]) -> Dict[
 _ASSOCIATION_ENTITY_TYPES = {
     "DataProduct": "data_product",
     "DataContract": "data_contract",
+    "Asset": "asset",
 }
 
 
@@ -399,6 +458,25 @@ def _related_rows(db: Session, type_name: str, ids: Iterable[str]) -> Dict[str, 
     return rows_by_id
 
 
+def concept_iris_for(db: Session, entity_type: str, entity_id: str, rels) -> set:
+    """Concept IRIs an entity is linked to, from both stores, each concept once (#970).
+
+    ``rels`` are the entity's relationship rows; only its outgoing hasSemanticConcept
+    rows count. A concept linked in both stores appears once.
+    """
+    from src.db_models.semantic_links import EntitySemanticLinkDb
+
+    iris = {r.target_id for r in rels
+            if r.relationship_type == "hasSemanticConcept" and r.source_id == entity_id}
+    semantic_type = _ASSOCIATION_ENTITY_TYPES.get(entity_type)
+    if semantic_type:
+        iris |= {link.iri for link in db.query(EntitySemanticLinkDb).filter(
+            EntitySemanticLinkDb.entity_id == entity_id,
+            EntitySemanticLinkDb.entity_type == semantic_type,
+        ).all()}
+    return iris
+
+
 def _add_relationship_fields(db: Session, result: Dict[str, Dict[str, Any]], entity_type: str) -> None:
     """Count relationships by type and add to each dict of ``result`` (keyed by id)."""
     canonical = canonical_type_name(entity_type)
@@ -422,7 +500,15 @@ def _add_relationship_fields(db: Session, result: Dict[str, Dict[str, Any]], ent
 
         # Specific relationship counts
         d["dataset_count"] = sum(1 for r in outgoing if r.relationship_type == "hasDataset")
+        # Concept links (#970): semantic links are the store, hasSemanticConcept rows still count
+        # until they are migrated. The key keeps its old name because stored gate rules use it.
+        # Legacy hasTerm / relatesTo rows (BusinessTerm left the ontology) keep their score.
+        # ``concept_iris`` is the batch read of the semantic links (_common_fields), so no query here.
+        concepts = set(d.get("concept_iris") or ()) | {
+            r.target_id for r in outgoing if r.relationship_type == "hasSemanticConcept"
+        }
         d["business_term_count"] = (
+            len(concepts) +
             sum(1 for r in outgoing if r.relationship_type == "hasTerm") +
             sum(1 for r in incoming if r.relationship_type in ("relatesTo", "hasTerm"))
         )
@@ -514,7 +600,11 @@ def build_asset_dict(
     # Relationships are stored with the asset type name (``Table``/``View``)
     rels = _relationships_of(db, asset_type, entity_id)
     base["relationship_count"] = len(rels)
-    base["business_term_count"] = _business_term_count(rels, entity_id)
+    # Concept links (#970) count like the DataProduct/DataContract gate: each concept once
+    # across both stores, plus the legacy hasTerm/relatesTo rows of archived terms.
+    base["business_term_count"] = (
+        len(concept_iris_for(db, "Asset", entity_id, rels)) + _business_term_count(rels, entity_id)
+    )
     base["has_business_terms"] = base["business_term_count"] > 0
     _add_semantic_link_count(db, base, "asset", entity_id)
 

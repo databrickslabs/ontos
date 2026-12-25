@@ -276,13 +276,27 @@ def create_default_registry() -> ToolRegistry:
         AssignTagToEntityTool,
         RemoveTagFromEntityTool
     )
+    from src.tools.access_policies import (
+        CheckAccessTool,
+        ListAccessPoliciesTool,
+        GetAccessPolicyTool,
+        GetOdrlProfileTool,
+        PreviewAccessReleaseTool,
+        ListAccessGrantsTool,
+    )
     from src.tools.unity_catalog import (
         GetCurrentUserTool,
         ListCatalogsTool,
         GetCatalogDetailsTool,
         ListSchemasTool
     )
-    
+    from src.tools.authority_resolution import (
+        ResolveAuthorityTool,
+        FindAuthorityForConceptTool,
+        GetAuthorityRelationTool,
+        ComputeDnaCoefficientTool,
+    )
+
     registry = ToolRegistry()
     
     # Data Products tools (full CRUD)
@@ -303,6 +317,14 @@ def create_default_registry() -> ToolRegistry:
     registry.register(UpdateDataContractTool())
     registry.register(DeleteDataContractTool())
     
+    # Access Policies tools (ODRL; read + deterministic access check)
+    registry.register(CheckAccessTool())
+    registry.register(ListAccessPoliciesTool())
+    registry.register(GetAccessPolicyTool())
+    registry.register(GetOdrlProfileTool())
+    registry.register(PreviewAccessReleaseTool())
+    registry.register(ListAccessGrantsTool())
+
     # Domains tools (full CRUD)
     registry.register(SearchDomainsTool())
     registry.register(GetDomainTool())
@@ -373,7 +395,15 @@ def create_default_registry() -> ToolRegistry:
     registry.register(ListCatalogsTool())
     registry.register(GetCatalogDetailsTool())
     registry.register(ListSchemasTool())
-    
+
+    # Authority Resolution tools (ARF) — the agentic decision gate + AR lookup
+    # + an explicit DNAco recompute escape hatch for apps that know the cached
+    # value is stale.
+    registry.register(ResolveAuthorityTool())
+    registry.register(FindAuthorityForConceptTool())
+    registry.register(GetAuthorityRelationTool())
+    registry.register(ComputeDnaCoefficientTool())
+
     logger.info(f"Created default registry with {len(registry)} tools")
     return registry
 

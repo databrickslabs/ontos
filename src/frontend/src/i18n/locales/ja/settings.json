@@ -28,9 +28,7 @@
     "searchGraph": "グラフを検索",
     "assetTypes": "アセットタイプ",
     "tags": "タグ",
-    "entitlements": "エンタイトルメント",
     "securityFeatures": "セキュリティ機能",
-    "entitlementsSync": "エンタイトルメント同期",
     "general": "一般",
     "uiCustomization": "UI カスタマイズ",
     "connectors": "コネクタ",
@@ -114,6 +112,7 @@
     "dataProductTypes": "データプロダクトタイプ",
     "certificationLevels": "認定レベル",
     "maturityLevels": "成熟度レベル",
+    "complianceTemplates": "コンプライアンステンプレート",
     "notificationRecipients": "通知先"
   },
   "accessDenied": {
@@ -256,6 +255,8 @@
       "newFile": "新規ファイル",
       "noChanges": "保留中の変更はありません",
       "noDiff": "差分がありません",
+      "orphaned": "孤立",
+      "orphanedHint": "このファイルに対応するレコードはもうありません。「すべて同期」で削除されました",
       "title": "保留中の変更"
     },
     "errorTitle": "エラー",
@@ -265,6 +266,10 @@
       "cloneSuccess": "リポジトリを正常にクローンしました",
       "pullError": "変更のプルに失敗しました",
       "pullSuccess": "リポジトリを更新しました",
+      "syncSuccess": "同期が完了しました",
+      "syncPartial": "同期はエラーありで終了しました",
+      "syncSummary": "書き込み {{written}} 件、変更なし {{unchanged}} 件、孤立ファイル削除 {{deleted}} 件、失敗 {{errors}} 件",
+      "syncError": "同期に失敗しました",
       "pushError": "変更のプッシュに失敗しました",
       "pushSuccess": "変更を正常にプッシュしました",
       "saveError": "Git 設定の保存に失敗しました",
@@ -273,6 +278,18 @@
     },
     "pendingChanges": "保留中の変更",
     "pullButton": "プル",
+    "syncAllButton": "すべて同期",
+    "syncAllHint": "すべてのガバナンスレコードを作業コピーに書き込み、孤立したファイルを削除します",
+    "syncItems": {
+      "git_sync_read_failed": "{{entity_type}} のレコードを読み取れませんでした。{{file}}/ のファイルはそのまま残されています。",
+      "git_sync_serialize_failed": "{{entity_type}} {{entity_id}} を YAML に変換できませんでした。{{file}}/ のファイルはそのまま残されています。",
+      "delivery_git_filename_taken": "{{file}} は別のレコード、またはアプリが書き込んでいないファイルで使われています。{{entity_type}} {{entity_id}} は書き込まれませんでした。",
+      "delivery_git_write_failed": "{{file}} を書き込めませんでした ({{entity_type}} {{entity_id}})。",
+      "delivery_git_delete_failed": "孤立したファイル {{file}} を削除できませんでした。",
+      "git_sync_unknown_files_left": "レコードのない {{count}} 件のファイルはアプリが書き込んだものではないため、そのまま残されています: {{files}}",
+      "git_sync_no_records_files_kept": "{{entity_type}} のレコードが見つかりませんでした。そのファイルはそのまま残されています。",
+      "more": "…ほか {{count}} 件"
+    },
     "pushButton": "プッシュ",
     "repoStatus": "リポジトリのステータス",
     "saveButton": "設定を保存",
@@ -291,8 +308,13 @@
     "errors": {
       "git_volume_invalid": "ボリューム設定「{{value}}」は Unity Catalog のボリュームを指していません。/Volumes/<catalog>/<schema>/<volume>、<catalog>.<schema>.<volume>、または一般設定でカタログとスキーマを指定したうえでボリューム名を使用してください。",
       "git_volume_sync_failed": "{{path}} をボリュームに書き込めませんでした。変更はリポジトリにあり、通常どおりプッシュされます。アプリがボリュームに書き込めること（WRITE VOLUME）を確認してください。",
+      "git_sync_in_progress": "同期はすでに実行中です。完了してから、もう一度お試しください。",
+      "git_sync_unavailable": "同期する前に Git リポジトリをクローンしてください。",
       "git_push_conflict": "リモートブランチ {{branch}} に、{{files}} へのローカルの変更と競合する変更があります。何もプッシュされておらず、変更は保留中のままです。リモートリポジトリで競合を解決してから、もう一度プッシュしてください。",
-      "git_push_rejected": "リモートが {{branch}} へのプッシュを拒否しました。変更は保留中のままです。ブランチがアプリからのプッシュを受け付けるか確認してください。"
+      "git_push_rejected": "リモートが {{branch}} へのプッシュを拒否しました。変更は保留中のままです。ブランチがアプリからのプッシュを受け付けるか確認してください。",
+      "git_leftover_rebase_conflict": "中断されたリベースの間に作業コピーへ書き込まれた変更が、{{files}} で {{branch}} と競合しています。何もプッシュされていません。変更は作業コピーとスタッシュコミット {{snapshot}} に保持されています。作業コピーで競合を解決してから、もう一度プッシュしてください。",
+      "git_clone_leftover_rebase_kept": "中断されたリベースの変更が Git の作業コピーの {{ref}} に保持されています。先にリポジトリで解決する (その後プッシュする) か破棄してください。新しくクローンすると削除されます。",
+      "git_sync_failed": "すべて同期に失敗しました。何もコミットされていません。アプリのログを確認してから再試行してください。"
     },
     "removeTokenButton": "保存済みのトークンを削除"
   },
@@ -962,6 +984,15 @@
     "selectOption": "オプションを選択",
     "noParameters": "このワークフローには設定可能なパラメータがありません。",
     "saveButton": "設定を保存",
+    "noTeam": "チームなし",
+    "teamsUnavailable": "チームを読み込めませんでした",
+    "unknownTeam": "不明なチーム ({{teamId}})",
+    "errors": {
+      "teamNotFound": "チーム {{teamId}} は存在しません。既存のチームを選択するか、チームなしにしてください。"
+    },
+    "warnings": {
+      "jobArgumentsNotUpdated": "保存しましたが、インストール済みのジョブを更新できなかったため、{{arguments}} はまだ渡されません。ジョブを再インストールしてください。"
+    },
     "errorCodes": {
       "jobs_config_stale": "このダイアログを開いた後に他のユーザーがこの構成を保存したため、変更は保存されませんでした。ダイアログを閉じて開き直し、最新のバージョンを読み込んでから、もう一度変更してください。",
       "jobs_config_push_failed": "インストール済みのジョブをこの構成で更新できなかったため、保存を取り消しました。もう一度お試しください。",
@@ -1124,6 +1155,12 @@
         "valueNeedsVariable": "キーまたは値に {ASSET.MATURITY} か {ASSET.MATURITY_ORDER} を使用してください。",
         "tablesOnlyHint": "タグが付くのは Unity Catalog 名を持つテーブルとビューだけで、スキーマやカタログには付きません。実行の出力に、スキップしたアセットの数と理由が表示されます。",
         "prefixHint": "テーブルがレベルを失ったときにジョブがタグを削除できるよう、キーは他の有効なキーと同じプレフィックス (既定は ontos_) で始めてください。"
+      },
+      "ucDomain": {
+        "title": "Unity Catalog ドメインのタグ",
+        "description": "各テーブルに、そのテーブルが属する Unity Catalog ドメイン(Unity Catalog にリンクされたプライマリドメインと追加ドメイン)のタグを付けます。キーはドメイン名で、Unity Catalog ドメインの要件に従い、タグに値はありません。キーと値の形式は適用されません。",
+        "invalidNameHint": "名前をタグキーにできないドメイン(たとえばハイフンやピリオドを含む)にはタグが付かず、実行の出力にその名前が表示されます。ドメイン名を変更して修正してください。",
+        "tablesOnlyHint": "テーブルのみ: スキーマとカタログには、このジョブによるドメインタグは付きません。"
       }
     },
     "entityPatterns": {
@@ -1397,6 +1434,12 @@
     "indirect": {
       "description": "CI/CD 連携のために、変更を Git リポジトリの YAML ファイルとして保存します。",
       "gitInfo": "Git タブで Git リポジトリを設定してください。変更は設定された UC ボリュームの /git-export/ 配下にエクスポートされます。",
+      "autoCommit": {
+        "label": "自動コミット",
+        "description": "エクスポートされた変更を一定間隔でコミットしてプッシュします。オフの場合は、管理者が Git タブで確認してプッシュします。",
+        "interval": "間隔（秒）",
+        "intervalInvalid": "{{min}} から {{max}} までの整数の秒数を入力してください。"
+      },
       "label": "インダイレクトモード"
     },
     "manual": {
@@ -1468,25 +1511,6 @@
       "data_product_type_seeded": "「{{key}}」は組み込みタイプのため削除できません。代わりに無効にしてください。",
       "data_product_type_default_inactive": "「{{key}}」をデフォルトかつ無効にすることはできません。先に別のタイプをデフォルトにしてください。"
     }
-  },
-  "delivery": {
-    "description": "ガバナンスの変更を外部システムに伝播する方法を設定します。複数のモードを同時に有効にできます。",
-    "direct": {
-      "description": "SDK 経由で Unity Catalog に変更を直接適用します（GRANT、タグの割り当て）。",
-      "dryRun": "ドライランモード（適用せずに変更をログに記録）",
-      "label": "ダイレクトモード"
-    },
-    "indirect": {
-      "description": "CI/CD 連携のために、変更を Git リポジトリの YAML ファイルとして保存します。",
-      "gitInfo": "Git タブで Git リポジトリを設定してください。変更は設定された UC ボリュームの /git-export/ 配下にエクスポートされます。",
-      "label": "インダイレクトモード"
-    },
-    "manual": {
-      "description": "管理者が外部システムで手動で変更を適用するための通知を生成します。",
-      "label": "手動モード"
-    },
-    "saveButton": "配信設定を正常に保存しました",
-    "title": "配信モード"
   },
   "certificationLevels": {
     "title": "認定レベル",
@@ -1584,13 +1608,16 @@
       "iconLabel": "アイコン",
       "colorLabel": "色",
       "previewLabel": "プレビュー",
-      "levelNamePreview": "レベル名"
+      "levelNamePreview": "レベル名",
+      "entityTypeHelp": "デフォルトは、独自の段階を持たないすべての種類（データプロダクトとコントラクト）に適用されます。独自のレベルを定義する種類（例: Authority Relation）では、デフォルトは無視されます。"
     },
     "entityTypes": {
       "all": "データプロダクトとデータ契約",
       "Asset": "アセット（テーブル、ビュー、メトリックビュー）",
       "DataProduct": "データプロダクト",
-      "DataContract": "データ契約"
+      "DataContract": "データ契約",
+      "AuthorityRelation": "Authority Relation",
+      "default": "デフォルト"
     },
     "delete": {
       "title": "成熟度レベルを削除しますか？",
@@ -1613,7 +1640,15 @@
       "loaded_other": "{{count}} 件のアセットレベルを作成しました",
       "alreadyLoaded": "アセットのレベルは既に存在します。何も変更されていません",
       "loadFailed": "アセットの既定レベルを読み込めませんでした"
-    }
+    },
+    "noLevelsForKind": "この種類の成熟度レベルはありません。フィルターを変更するか、追加してください。",
+    "filter": {
+      "allKinds": "すべて"
+    },
+    "noPoliciesAvailable": "利用可能なポリシーがありません",
+    "descriptionPerKind": "エンティティの種類（データプロダクト、コントラクト、Authority Relation）ごとに成熟度の段階を定義します。各レベルはコンプライアンスポリシーによって制御され、順序は種類ごとに設定されます。",
+    "levelCount_one": "{{count}} レベル",
+    "levelCount_other": "{{count}} レベル"
   },
   "directory": {
     "title": "ディレクトリ",
@@ -1727,6 +1762,13 @@
       "saveError": "保存に失敗しました",
       "clearTitleError": "タイトルのクリアに失敗しました",
       "clearError": "クリアに失敗しました"
+    },
+    "system": {
+      "title": "システムオントロジー",
+      "description": "Ontos に同梱されているオントロジーです。オフにすると、その概念はコンセプトブラウザー、検索、用語マッピングから除外されます。",
+      "required": "必須",
+      "requiredTooltip": "Ontos はこのオントロジーを必要とするため（アセットタイプがここで定義されています）、オフにできません。",
+      "toggleLabel": "{{name}} を有効にする"
     }
   },
   "notificationRecipients": {
@@ -1769,7 +1811,94 @@
       "notification_recipient_name_taken": "同じ名前の通知先が既にあります",
       "notification_recipient_name_invalid": "名前は空にできず、カンマ、引用符、制御文字を含めることはできません",
       "notification_recipient_target_invalid": "'{{target}}' は指定できません。対象はメール、グループ、ロール、またはエンティティのオーナーです",
-      "notification_recipient_role_unknown": "アプリロール '{{role}}' は存在しません"
+      "notification_recipient_role_unknown": "アプリロール '{{role}}' は存在しません",
+      "notification_recipient_in_use": "'{{recipient}}' はコンプライアンスポリシー（{{policyNames}}）で指定されているため、削除できません。先にこれらのポリシーを変更してください。",
+      "notification_recipient_rename_failed": "ポリシー '{{policy}}' はこの通知先を指定していますが、新しい名前に更新できません。先にこのポリシーを修正または変更してください。"
+    }
+  },
+  "complianceTemplates": {
+    "title": "コンプライアンステンプレート",
+    "intro": "エンティティタイプに紐づく、型付きでグループ化されたガバナンス項目を定義します。エンティティタイプごとに有効にできるテンプレートは1つだけです。",
+    "addTemplate": "テンプレートを追加",
+    "columns": {
+      "name": "名前",
+      "entityType": "エンティティタイプ",
+      "fields": "項目",
+      "status": "ステータス",
+      "actions": "操作"
+    },
+    "entityTypes": {
+      "data_product": "データプロダクト"
+    },
+    "status": {
+      "active": "有効",
+      "inactive": "無効"
+    },
+    "actions": {
+      "edit": "編集",
+      "activate": "有効にする",
+      "deactivate": "無効にする"
+    },
+    "emptyState": "コンプライアンステンプレートが設定されていません。「テンプレートを追加」をクリックして作成してください。",
+    "dialog": {
+      "editTitle": "コンプライアンステンプレートを編集",
+      "createTitle": "コンプライアンステンプレートを追加",
+      "editDescription": "項目、既定値、ヒント、必須フラグを編集します。製品にすでに保存済みの値がある場合、項目の型の変更や項目・列挙値の削除はブロックされます。",
+      "createDescription": "テンプレートを作成し、必要に応じて項目を追加します。紐づくエンティティタイプで利用するには有効にしてください。",
+      "name": "名前",
+      "namePlaceholder": "例: 利用規約",
+      "description": "説明",
+      "descriptionPlaceholder": "このテンプレートが扱う内容…",
+      "entityType": "エンティティタイプ",
+      "fields": "項目",
+      "addField": "項目を追加",
+      "noFields": "まだ項目がありません。「項目を追加」をクリックして定義してください。",
+      "fieldLabelPlaceholder": "項目名",
+      "groupPlaceholder": "グループ（任意）",
+      "optionsPlaceholder": "オプション（カンマ区切り）",
+      "hintPlaceholder": "ヒント文（任意）",
+      "defaultPlaceholder": "既定値（任意）",
+      "referencePlaceholder": "参照ID（自動）",
+      "duplicateReferenceId": "別のフィールドに参照ID「{{id}}」があります。どちらかを変更してください。",
+      "compliance_field_duplicate_reference_id": "このテンプレートの別のフィールドに参照ID「{{referenceId}}」があります。",
+      "compliance_field_duplicate_key": "このテンプレートの別のフィールドにキー「{{key}}」があります。ラベルを変更してください。",
+      "mandatory": "必須",
+      "mandatoryWithDefault": "この項目は必須ですが既定値があります。既定値が要件を満たすため、担当者は変更せずに公開できます。",
+      "cancel": "キャンセル",
+      "saveChanges": "変更を保存",
+      "create": "作成"
+    },
+    "valueTypes": {
+      "string": "テキスト",
+      "numeric": "数値",
+      "boolean": "はい/いいえ",
+      "date": "日付",
+      "enum": "単一選択",
+      "multi_enum": "複数選択",
+      "range": "範囲（下限〜上限）"
+    },
+    "deleteDialog": {
+      "title": "コンプライアンステンプレートを削除しますか？",
+      "description": "「{{name}}」を削除してもよろしいですか？ 含まれる項目も削除されます。製品に保存済みの値があるテンプレートは削除できません。この操作は元に戻せません。",
+      "confirm": "削除",
+      "cancel": "キャンセル"
+    },
+    "toast": {
+      "created": "作成しました",
+      "createdDescription": "テンプレート「{{name}}」を作成しました。",
+      "saved": "保存しました",
+      "savedDescription": "テンプレート「{{name}}」を更新しました。",
+      "activated": "有効にしました",
+      "activatedDescription": "テンプレート「{{name}}」が有効になりました。",
+      "deactivated": "無効にしました",
+      "deactivatedDescription": "テンプレート「{{name}}」を無効にしました。",
+      "deleted": "削除しました",
+      "deletedDescription": "テンプレート「{{name}}」を削除しました。",
+      "cannotDelete": "削除できません",
+      "saveFailed": "保存に失敗しました",
+      "cannotAdd": "「{{label}}」を追加できません: {{error}}",
+      "cannotUpdate": "「{{label}}」を更新できません: {{error}}",
+      "cannotRemove": "「{{label}}」を削除できません: {{error}}"
     }
   }
 }

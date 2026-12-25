@@ -28,6 +28,7 @@ from src.common.authorization import (
 )
 from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_auth_manager
+from src.controller import access_agreements
 from src.controller.authorization_manager import AuthorizationManager
 from src.models.users import UserInfo
 from src.models.notifications import Notification
@@ -42,7 +43,11 @@ from src.controller.notifications_manager import NotificationsManager
 from src.common.workflow_executor import (
     ClarifyNotSupportedError, WorkflowExecutor, public_result_data,
 )
-from src.repositories.process_workflows_repository import process_workflow_repo, workflow_execution_repo
+from src.repositories.process_workflows_repository import (
+    WorkflowBusinessRoleMissingError,
+    process_workflow_repo,
+    workflow_execution_repo,
+)
 from src.controller.workflows_manager import is_maturity_step
 from src.db_models.compliance import CompliancePolicyDb
 from src.db_models.notifications import NotificationDb
@@ -67,6 +72,9 @@ from src.models.process_workflows import (
 )
 
 logger = get_logger(__name__)
+
+# A parameter the caller didn't pass: look it up (``None`` is a value there)
+_LOOKUP = object()
 
 router = APIRouter(prefix="/api/workflows", tags=["Process Workflows"])
 
@@ -193,6 +201,7 @@ _TRIGGER_LABELS: Dict[str, str] = {
     "before_create": "Before entity is created (validation)",
     "before_update": "Before entity is updated (validation)",
     "before_status_change": "Before status changes (validation)",
+    "before_publish": "Before entity is published (gate)",
     "on_create": "After entity is created",
     "on_update": "After entity is updated",
     "on_delete": "After entity is deleted",
@@ -232,7 +241,7 @@ _TRIGGER_GROUPS_LIFECYCLE = {
     "on_certify", "on_decertify",
 }
 _TRIGGER_GROUPS_VALIDATION = {
-    "before_create", "before_update", "before_status_change",
+    "before_create", "before_update", "before_status_change", "before_publish",
 }
 _TRIGGER_GROUPS_SYSTEM_SCHEDULED = {
     "on_job_success", "on_job_failure", "scheduled", "manual",
@@ -257,8 +266,9 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     "before_create": ["catalog", "schema", "table"],
     "before_update": ["data_contract"],
     "before_status_change": ["data_contract", "data_product"],
+    "before_publish": ["data_contract", "data_product"],
     # Request flow — process side
-    "on_request_review": ["data_contract", "data_product", "data_asset_review"],
+    "on_request_review": ["data_contract", "data_product", "data_asset_review", "metadata_generation_run", "access_policy", "authority_relation"],
     "on_request_access": ["access_grant", "project", "role"],
     "on_request_publish": ["data_contract", "data_product"],
     "on_request_deploy": ["data_contract"],
@@ -278,7 +288,7 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     # trigger's entity scope so the wizard targets the same kinds of objects.
     "for_subscribe": ["data_product", "data_contract"],
     "for_request_access": ["access_grant", "project", "role"],
-    "for_request_review": ["data_contract", "data_product", "data_asset_review"],
+    "for_request_review": ["data_contract", "data_product", "data_asset_review", "metadata_generation_run"],
     "for_request_publish": ["data_contract", "data_product"],
     "for_request_certify": ["data_contract", "data_product"],
     # concept_changeset dropped here too — Scenario D disabled the bulk-upload gate.
@@ -946,7 +956,12 @@ async def create_workflow(
     if conflicts and not confirm_overlap:
         raise HTTPException(status_code=409, detail=_activation_overlap_detail(conflicts))
     
-    result = manager.create_workflow(workflow, created_by=user_email)
+    try:
+        result = manager.create_workflow(workflow, created_by=user_email)
+    except WorkflowBusinessRoleMissingError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written.
+        # Only this one: any other error of the save is answered as before.
+        raise HTTPException(status_code=409, detail=str(e)) from e
     
     audit_manager.log_action(
         db=db,
@@ -1048,7 +1063,12 @@ async def update_workflow(
     if conflicts and not confirm_overlap:
         raise HTTPException(status_code=409, detail=_activation_overlap_detail(conflicts))
     
-    result = manager.update_workflow(workflow_id, workflow, updated_by=user_email)
+    try:
+        result = manager.update_workflow(workflow_id, workflow, updated_by=user_email)
+    except WorkflowBusinessRoleMissingError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written.
+        # Only this one: any other error of the save is answered as before.
+        raise HTTPException(status_code=409, detail=str(e)) from e
     if not result:
         raise HTTPException(status_code=404, detail="Workflow not found")
     
@@ -1828,7 +1848,7 @@ async def get_paused_executions_for_entity(
 
 
 def _find_approval_notifications_for_execution(
-    db: Session, execution_id: str
+    db: Session, execution_id: str, rows: Optional[List[NotificationDb]] = None,
 ) -> List[Notification]:
     """Return all `workflow_approval` notifications whose payload targets
     ``execution_id``.
@@ -1841,10 +1861,13 @@ def _find_approval_notifications_for_execution(
     auto-marked-read notification still encodes "this user/role was an
     authorized approver for this execution", which is exactly what we
     want when authorizing a fresh approval POST.
+
+    ``rows``: the execution's approval notifications the caller already read
+    (``execution_approvals``); otherwise they are read here, filtered in SQL on
+    the execution id (#1341), the payload checked exactly below.
     """
-    rows = db.query(NotificationDb).filter(
-        NotificationDb.action_type == 'workflow_approval'
-    ).all()
+    if rows is None:
+        rows = execution_approvals(db, execution_id)
     matches: List[Notification] = []
     for row in rows:
         try:
@@ -1897,20 +1920,71 @@ def _is_own_owner_approval(
     admins, roles the requester may hold. Their own decision is refused there.
     """
     from src.common.workflow_executor import _OWNER_APPROVER_TOKENS
-    from src.db_models.process_workflows import WorkflowExecutionDb, WorkflowStepDb
+    from src.db_models.process_workflows import WorkflowExecutionDb
 
     execution = db.get(WorkflowExecutionDb, execution_id)
     if execution is None or not step_id or not execution.trigger_context:
         return False
     try:
-        requester = (json.loads(execution.trigger_context) or {}).get('user_email')
+        trigger = json.loads(execution.trigger_context) or {}
     except (TypeError, ValueError):
         return False
+    requester = trigger.get('user_email') if isinstance(trigger, dict) else None
     caller = {(user_info.email or '').lower(), (user_info.username or '').lower()} - {''}
     if not requester or requester.lower() not in caller:
         return False
+    # A 'reviewer' step with no reviewer picked falls back to the domain owners,
+    # else the stewards and admins (#1783): an owner approval, so the requester
+    # can't decide it
+    entity_data = trigger.get('entity_data') if isinstance(trigger.get('entity_data'), dict) else {}
+    reviewer_picked = bool((entity_data or {}).get('reviewer_email'))
+    return any(
+        t.lower().replace(' ', '').replace('_', '') in _OWNER_APPROVER_TOKENS
+        # exactly 'reviewer', as the executor reads the token
+        or (t == 'reviewer' and not reviewer_picked)
+        for t in _step_approver_tokens(db, execution.workflow_id, step_id)
+    )
+
+
+def _is_own_review_request(
+    db: Session, execution_id: str, step_id: Optional[str], user_info: UserInfo,
+) -> bool:
+    """Whether ``user_info`` requested the execution paused at a picked-reviewer step.
+
+    A 'reviewer' step goes to the reviewer picked at submit
+    (``entity_data.reviewer_email``): a user, a group or a role. Its requester
+    never decides it (#1895 review), whether they picked themselves (the submit
+    refuses that now, not reviews made before), a group or role they belong to,
+    or someone else. Without a pick it's an owner approval
+    (:func:`_is_own_owner_approval`). The requester is matched by username or
+    email, trimmed and case-insensitive.
+    """
+    from src.common.principal_match import identity_keys, names_one_of
+    from src.db_models.process_workflows import WorkflowExecutionDb
+
+    execution = db.get(WorkflowExecutionDb, execution_id)
+    if execution is None or not step_id or not execution.trigger_context:
+        return False
+    try:
+        trigger = json.loads(execution.trigger_context) or {}
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(trigger, dict):
+        return False
+    if not names_one_of(trigger.get('user_email'), identity_keys(user_info.email, user_info.username)):
+        return False
+    entity_data = trigger.get('entity_data')
+    if not (entity_data.get('reviewer_email') if isinstance(entity_data, dict) else None):
+        return False
+    return 'reviewer' in _step_approver_tokens(db, execution.workflow_id, step_id)
+
+
+def _step_approver_tokens(db: Session, workflow_id: str, step_id: str) -> List[str]:
+    """The comma-separated ``approvers`` of a step, stripped (as the executor reads them)."""
+    from src.db_models.process_workflows import WorkflowStepDb
+
     step = db.query(WorkflowStepDb).filter(
-        WorkflowStepDb.workflow_id == execution.workflow_id,
+        WorkflowStepDb.workflow_id == workflow_id,
         WorkflowStepDb.step_id == step_id,
     ).first()
     try:
@@ -1918,12 +1992,7 @@ def _is_own_owner_approval(
     except (TypeError, ValueError):
         config = {}
     approvers = config.get('approvers') if isinstance(config, dict) else None
-    tokens = str(approvers or '').split(',')
-    return any(
-        t.strip().lower().replace(' ', '').replace('_', '') in _OWNER_APPROVER_TOKENS
-        for t in tokens
-    )
-
+    return [t.strip() for t in str(approvers or '').split(',')]
 
 def _is_own_definition_change_request(
     db: Session, execution_id: str, user_info: UserInfo,
@@ -2119,7 +2188,7 @@ ACCESS_TERMS_NARROWED = 'access_terms_narrowed_by_earlier_step'
 def _record_access_decision(
     db: Session, manager: Any, row: Any, approved: bool, status: Any,
     decided_by: Optional[str], terms: Optional[tuple], message: Optional[str],
-    execution_id: Optional[str] = None,
+    execution_id: Optional[str] = None, agreements: Optional[list] = None, self_approved: bool = False,
 ) -> tuple:
     """Carry an access workflow's outcome to its access request (#1615).
 
@@ -2134,7 +2203,8 @@ def _record_access_decision(
         with db.begin_nested():
             return manager.record_workflow_outcome(
                 db, row, approved=approved, status=status, decided_by=decided_by,
-                terms=terms, message=message, execution_id=execution_id,
+                terms=terms, message=message, execution_id=execution_id, agreements=agreements,
+                self_approved=self_approved,
             ), False
     except Exception:
         logger.exception("Failed to record the workflow decision on access request %s", row.id)
@@ -2149,6 +2219,8 @@ def _assert_caller_authorized_for_execution(
     *,
     for_read: bool = False,
     own_access_request_allowed: bool = False,
+    rows: Optional[List[NotificationDb]] = None,
+    pending_step: Any = _LOOKUP,
 ) -> List[Notification]:
     """Authorize ``user_info`` to act on the paused workflow execution.
 
@@ -2185,12 +2257,17 @@ def _assert_caller_authorized_for_execution(
     (``can_waive_separation_of_duties``) may decide their own access request (the
     override is audited by the caller); anyone else gets ``own_access_request_approval``.
 
+    ``rows`` and ``pending_step``: what the caller already read (the execution's
+    approval notifications, the step it waits at), so a caller checking many
+    executions or doing more with one doesn't read them again (#1341).
+
     NOTE: name kept generic (``_assert_caller_authorized_for_execution``)
     so PR L can lift this for ``resume_workflow`` / similar.
     """
-    pending_step = _pending_step_id(db, execution_id)
+    if pending_step is _LOOKUP:
+        pending_step = _pending_step_id(db, execution_id)
     candidates = [
-        n for n in _find_approval_notifications_for_execution(db, execution_id)
+        n for n in _find_approval_notifications_for_execution(db, execution_id, rows)
         if (n.recipient or n.recipient_role_id) and _is_for_step(n, pending_step)
         and not (for_read and (is_handled(n) or has_decided(n, user_info)))
     ]
@@ -2219,6 +2296,15 @@ def _assert_caller_authorized_for_execution(
                 'message': "You can't decide your own access request.",
             },
         )
+    if _is_own_review_request(db, execution_id, pending_step, user_info):
+        raise HTTPException(
+            status_code=403,
+            # code: translated by the UI (workflows:approvalResponse.errors.*)
+            detail={
+                'code': 'own_review_approval',
+                'message': "You can't approve your own review request.",
+            },
+        )
     if _is_own_owner_approval(db, execution_id, pending_step, user_info):
         raise HTTPException(
             status_code=403,
@@ -2230,7 +2316,7 @@ def _assert_caller_authorized_for_execution(
         )
     for notification in candidates:
         if notifications_manager.can_user_access_notification(
-            db=db, notification=notification, user_info=user_info, strict=True
+            db=db, notification=notification, user_info=user_info, strict=True,
         ):
             return candidates
     raise HTTPException(
@@ -2247,6 +2333,7 @@ def _mark_step_notifications_handled(
     user_email: Optional[str],
     decision: Optional[str] = None,
     only_ids: Optional[Collection[str]] = None,
+    rows: Optional[List[NotificationDb]] = None,
 ) -> None:
     """Mark the approval notifications of ``step_id`` not yet handled as handled.
 
@@ -2256,9 +2343,12 @@ def _mark_step_notifications_handled(
     ``decision`` overrides approved / rejected (``cancelled`` when an admin
     cancels the step). ``only_ids`` limits the marking to the notifications
     open before a resume: a workflow that loops back into the same step opens
-    a new round that must stay open.
+    a new round that must stay open. ``rows``: the execution's approval notifications,
+    already read by the caller.
     """
-    for notif in open_execution_approvals(db, execution_id):
+    open_rows = (open_execution_approvals(db, execution_id) if rows is None
+                 else [n for n in rows if not is_handled(n)])
+    for notif in open_rows:
         if only_ids is not None and notif.id not in only_ids:
             continue
         try:
@@ -2291,6 +2381,7 @@ def _record_decider_on_shared_rows(
     decider: Optional[UserInfo],
     decides_for: Optional[Callable[[Optional[str], Optional[str]], bool]],
     open_ids: Collection[str],
+    rows: Optional[List[NotificationDb]] = None,
 ) -> None:
     """Record ``decider`` in ``decided_by_users`` on the shared rows of this round they are in.
 
@@ -2315,7 +2406,7 @@ def _record_decider_on_shared_rows(
     if not any(str(d.get('decided_by') or '').strip().lower() in own_names for d in decisions):
         return  # the call ended the step on a stored rejection; this user decided nothing
     by_key = {approver_key(d.get('target') or '', d.get('role_id')): d for d in decisions}
-    for notif in execution_approvals(db, execution_id):
+    for notif in (execution_approvals(db, execution_id) if rows is None else rows):
         try:
             payload = json.loads(notif.action_payload or '{}')
         except (TypeError, ValueError):
@@ -2349,6 +2440,7 @@ def _mark_decided_approver_notifications(
     *,
     decider: Optional[UserInfo] = None,
     decides_for: Optional[Callable[[Optional[str], Optional[str]], bool]] = None,
+    rows: Optional[List[NotificationDb]] = None,
 ) -> None:
     """Mark handled the approval notifications of the targets that decided.
 
@@ -2360,7 +2452,8 @@ def _mark_decided_approver_notifications(
     from src.common.workflow_executor import approver_key
 
     by_key = {approver_key(d.get('target') or '', d.get('role_id')): d for d in decisions}
-    open_rows = open_execution_approvals(db, execution_id)
+    open_rows = (open_execution_approvals(db, execution_id) if rows is None
+                 else [n for n in rows if not is_handled(n)])
     for notif in open_rows:
         try:
             payload = json.loads(notif.action_payload or '{}')
@@ -2384,7 +2477,7 @@ def _mark_decided_approver_notifications(
         db.add(notif)
     _record_decider_on_shared_rows(
         db, execution_id, step_id, decisions, decider=decider, decides_for=decides_for,
-        open_ids={n.id for n in open_rows},
+        open_ids={n.id for n in open_rows}, rows=rows,
     )
 
 
@@ -2406,6 +2499,7 @@ def _assert_approval_still_pending(
     execution_id: str,
     step_id: Optional[str],
     user_info: UserInfo,
+    rows: Optional[List[NotificationDb]] = None,
 ) -> None:
     """Refuse with 409 a decision on an approval step that has ended (#1119).
 
@@ -2423,7 +2517,7 @@ def _assert_approval_still_pending(
         return
     if execution.status == 'paused' and (not step_id or step_id == execution.current_step_id):
         return
-    for notification in _find_approval_notifications_for_execution(db, execution_id):
+    for notification in _find_approval_notifications_for_execution(db, execution_id, rows):
         if not (notification.recipient or notification.recipient_role_id):
             continue
         if step_id and not _is_for_step(notification, step_id):
@@ -2448,6 +2542,7 @@ def _respond_to_pending_approval(
     required: Dict[str, Any],
     decides_for: Optional[Callable[[Optional[str], Optional[str]], bool]] = None,
     audit_details: Optional[Dict[str, Any]] = None,
+    rows: Optional[List[NotificationDb]] = None,
 ) -> Dict[str, Any]:
     """Answer a require_all decision that doesn't end the step (#1119).
 
@@ -2477,7 +2572,7 @@ def _respond_to_pending_approval(
         raise _no_longer_pending()
     _mark_decided_approver_notifications(
         db, execution_id, _pending_step_id(db, execution_id), required['decisions'],
-        decider=current_user, decides_for=decides_for,
+        decider=current_user, decides_for=decides_for, rows=rows,
     )
     audit_manager.log_action(
         db=db,
@@ -2534,6 +2629,22 @@ async def handle_workflow_approval(
         - message: Optional[str] - Message/reason from the approver (e.g. from default approval response workflow)
         - reason: Optional[str] - Reason for the decision (alias for message)
     """
+    # The caller's app roles: read once for every check of the decision (#1341)
+    with notifications_manager.roles_read_once():
+        return await _handle_workflow_approval(
+            request, db, audit_manager, current_user, executor, notifications_manager,
+        )
+
+
+async def _handle_workflow_approval(
+    request: Request,
+    db: Session,
+    audit_manager: Any,
+    current_user: Optional[UserInfo],
+    executor: WorkflowExecutor,
+    notifications_manager: NotificationsManager,
+) -> Dict[str, Any]:
+    """``POST /handle-approval`` (see ``handle_workflow_approval``)."""
     try:
         body = await request.json()
         execution_id = body.get('execution_id')
@@ -2563,9 +2674,16 @@ async def handle_workflow_approval(
                     'params': {},
                 })
 
+        # The execution's approval notifications, read once for the checks (#1341).
+        # The bookkeeping reads them once more, after the decision is serialized
+        # (``decided_rows`` below), so it doesn't write from rows a concurrent
+        # decision changed meanwhile. (The roles: see the caller.)
+        approval_rows = execution_approvals(db, execution_id)
+
         # A late decision, on a step that has ended: 409, not 404 (#1119)
         _assert_approval_still_pending(
             db, notifications_manager, execution_id, step_id, current_user,
+            rows=approval_rows,
         )
 
         # An access request: a workspace admin or a direct Ontos admin may decide their
@@ -2586,6 +2704,7 @@ async def handle_workflow_approval(
             execution_id=execution_id,
             user_info=current_user,
             own_access_request_allowed=access_waiver,
+            rows=approval_rows,
         )
 
         # An access request: still pending (locked until the commit) and, to approve it,
@@ -2623,6 +2742,15 @@ async def handle_workflow_approval(
             username=current_user.username if current_user else None,
             reason=message,
         )
+        # Read again, now that the decision holds the execution's lock (taken by
+        # record_required_approval; a clarification takes it in resume_workflow, and
+        # its bookkeeping reads the rows after the resume, below): the copies read for
+        # the checks are expired first, so another decision's changes to these rows
+        # aren't overwritten. Flushed first: expiring drops changes not yet flushed.
+        db.flush()
+        for row in approval_rows:
+            db.expire(row)
+        decided_rows = execution_approvals(db, execution_id)
         if access_terms and required is not None and required['outcome'] in (
             'pending', 'approved',
         ):
@@ -2637,6 +2765,7 @@ async def handle_workflow_approval(
             return _respond_to_pending_approval(
                 db, request, audit_manager, current_user, execution_id, bool(approved),
                 required, decides_for, audit_details=_override_details(overridden),
+                rows=decided_rows,
             )
 
         user_email = current_user.email if current_user else None
@@ -2668,7 +2797,7 @@ async def handle_workflow_approval(
         # Resuming may pause at the next approval step and notify its
         # approvers; only the notifications of the step decided now are marked.
         decided_step = _pending_step_id(db, execution_id)
-        open_before = open_approval_ids(db, execution_id)
+        open_before = {n.id for n in decided_rows if not is_handled(n)}
 
         # Resume the workflow. The caller passed the per-execution check, so
         # the decision counts as the approval step's (e.g. for the certified
@@ -2714,22 +2843,29 @@ async def handle_workflow_approval(
                 detail="Execution not found or not in paused state"
             )
 
+        # Read again after the resume: it committed (the lock is released, the rows
+        # read before it are expired, one may have been deleted meanwhile). Those it
+        # creates (the next step's) are left out by only_ids / open_ids
+        resumed_rows = execution_approvals(db, execution_id)
         _mark_step_notifications_handled(
             db, execution_id, decided_step, approved, user_email, only_ids=open_before,
-            decision='clarify' if clarify else None,
+            decision='clarify' if clarify else None, rows=resumed_rows,
         )
         if required is not None:
             # A decision that ends a require_all step: the shared rows of its round too
             _record_decider_on_shared_rows(
                 db, execution_id, decided_step, required['decisions'],
                 decider=current_user, decides_for=decides_for, open_ids=open_before,
+                rows=resumed_rows,
             )
 
         access_decision, access_failed = None, False
+        agreements: list = []
         if access_row is not None:
             access_decision, access_failed = _record_access_decision(
                 db, access_manager, access_row, bool(approved), result.status,
-                user_email, access_terms, message, execution_id=execution_id,
+                user_email, access_terms, message, execution_id=execution_id, agreements=agreements,
+                self_approved=OVERRIDE_SELF_APPROVAL in overridden,
             )
 
         audit_manager.log_action(
@@ -2749,6 +2885,8 @@ async def handle_workflow_approval(
         )
 
         db.commit()
+        # Agreements recorded by the decision: delivered after the commit, as on the page path (#1772).
+        access_agreements.deliver_after_commit(db, agreements, user_email, revoke=False)
         if access_decision:
             try:
                 access_manager.mark_request_notifications_handled(db, access_row.id)
@@ -2927,6 +3065,14 @@ async def retry_execution(
     Resets the execution state and re-runs all steps.
     """
     stored = workflow_execution_repo.get(db, execution_id)
+    if getattr(stored, "gate_key", None) is not None:
+        # A before_publish gate run (#996) is for one entity version and gate definition,
+        # and one may be open per version: publishing again starts the new run
+        raise HTTPException(status_code=409, detail={
+            'code': 'publish_gate_run_retry',
+            'message': "A before_publish gate run isn't retried: publish the entity again "
+                       "to start a new run.",
+        })
     stored_workflow = process_workflow_repo.get(db, stored.workflow_id) if stored else None
     if stored_workflow is not None:
         _require_settings_write_for_maturity_steps(

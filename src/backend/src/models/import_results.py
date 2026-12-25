@@ -60,7 +60,11 @@ class ImportItemResult(BaseModel):
             "Code of the message, for the UI to translate: import_failed {expectedKind}, "
             "wrong_entity_kind {kind}, not_recognized {expectedKind}, duplicate_id, "
             "id_not_adoptable, file_empty {expectedKind}, entity_not_mapping, file_unparseable, "
-            "file_not_utf8, or a lifecycle or status code"
+            "file_not_utf8, odcs_fields_not_exported {apiVersion, fields, latestVersion}, "
+            "compliance_values_unmatched {count, referenceIds}, compliance_values_not_owner "
+            "{count}, compliance_values_no_permission {count}, compliance_values_too_large "
+            "{maxKeys, maxKb}, compliance_values_not_stored {count}, "
+            "or a lifecycle or status code"
         ),
     )
     params: Optional[Dict[str, Any]] = Field(None, description="Parameters of the coded message")
@@ -71,6 +75,17 @@ class ImportItemResult(BaseModel):
     delivery: Optional[ImportDeliveryResult] = Field(
         None, description="Delivery of a created entity (None when no delivery mode is active)",
     )
+
+    def add_note(self, code: str, params: Optional[Dict[str, Any]], message: str) -> None:
+        """Add a coded note: the item's own when it has none, else one of its ``notes``
+        (its message then joins both English texts)."""
+        if self.code:
+            self.notes = (self.notes or []) + [
+                {'code': code, 'params': params, 'message': message}
+            ]
+            self.message = f"{self.message} {message}" if self.message else message
+        else:
+            self.message, self.code, self.params = message, code, params
 
 
 class BatchImportResult(BaseModel):

@@ -1,9 +1,9 @@
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
   Collapsible,
   CollapsibleContent,
@@ -558,8 +558,10 @@ export default function LinkedObjectsPanel({
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className="border rounded-lg">
-        <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover:bg-muted/50">
-          <div className="flex items-center gap-2">
+        {/* The Add button sits beside the trigger, not inside it: a <button>
+            may not contain another <button>. */}
+        <div className="flex items-center justify-between w-full hover:bg-muted/50">
+          <CollapsibleTrigger className="flex flex-1 items-center gap-2 p-3 text-left">
             {open ? (
               <ChevronDown className="h-4 w-4" />
             ) : (
@@ -574,24 +576,21 @@ export default function LinkedObjectsPanel({
             <Badge variant="secondary" className="text-xs">
               {links.length}
             </Badge>
-          </div>
+          </CollapsibleTrigger>
 
           {canAssign && (
             <Button
               variant="ghost"
               size="sm"
-              className="h-7"
+              className="h-7 mr-3"
               data-testid="linked-objects-assign-button"
-              onClick={(e) => {
-                e.stopPropagation()
-                setAssignDialogOpen(true)
-              }}
+              onClick={() => setAssignDialogOpen(true)}
             >
               <Plus className="h-3 w-3 mr-1" />
               {t('common:actions.add')}
             </Button>
           )}
-        </CollapsibleTrigger>
+        </div>
 
         <CollapsibleContent>
           <div
@@ -607,8 +606,8 @@ export default function LinkedObjectsPanel({
                 aria-live="polite"
               >
                 <span className="sr-only">{t('semantic-models:linkedObjects.loading')}</span>
-                <Skeleton className="h-8 w-full rounded-md" />
-                <Skeleton className="h-8 w-4/5 rounded-md" />
+                <SkeletonLine height="h-8" width="w-full" className="rounded-md" />
+                <SkeletonLine height="h-8" width="w-4/5" className="rounded-md" />
               </div>
             ) : links.length === 0 ? (
               <p className="text-sm text-muted-foreground py-2 px-2">

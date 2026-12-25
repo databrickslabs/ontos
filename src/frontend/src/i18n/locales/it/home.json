@@ -100,6 +100,10 @@
           "in_progress": "in corso",
           "unknown": "sconosciuto"
         }
+      },
+      "authorityResolution": {
+        "title": "Authority Resolution",
+        "description": "Authority Relation attive"
       }
     }
   },
@@ -144,7 +148,6 @@
       "createProduct": "Crea prodotto dati",
       "defineContract": "Definisci contratto dati",
       "reviewAssets": "Rivedi risorse dati",
-      "manageEntitlements": "Gestisci diritti",
       "catalogCommander": "Catalog Commander",
       "settings": "Impostazioni"
     }
@@ -352,7 +355,17 @@
     "domainInfo": {
       "parentDomain": "Genitore",
       "childDomains": "{{count}} dominio figlio",
-      "childDomains_other": "{{count}} domini figli"
+      "childDomains_other": "{{count}} domini figli",
+      "open": "Info dominio: {{name}}",
+      "loading": "Caricamento dominio…",
+      "unavailable": "Dominio non disponibile",
+      "title": "Dominio dati",
+      "subDomains": "Sottodomini",
+      "ownerTeam": "Team responsabile",
+      "teams": "Team",
+      "publishedProducts": "Prodotti pubblicati",
+      "activeContracts": "Contratti attivi",
+      "assets": "Asset"
     },
     "tilesPerRow": {
       "placeholder": "Riquadri",

@@ -114,10 +114,13 @@ class TestTagSyncConfigurationUpgrade:
         response = client.get(self.URL)
 
         assert put.status_code == 200
-        # The asset maturity default (#1316) the list lacks is added, disabled
+        # The defaults the list lacks are added, disabled: asset maturity (#1316) and
+        # the UC domain presence tag (#600)
         returned = response.json()["configuration"]["tag_sync_configs"]
         assert returned[:3] == configs
-        assert [(c["mapping"], c["enabled"]) for c in returned[3:]] == [("maturity", False)]
+        assert [(c["mapping"], c["enabled"]) for c in returned[3:]] == [
+            ("maturity", False), ("uc_domain_presence", False),
+        ]
 
 
 class TestWorkflowConfigurationSaveErrors:
@@ -148,3 +151,14 @@ class TestWorkflowConfigurationSaveErrors:
         response = client.put(self.URL, json={"configuration": {"reindex_all": True}, "version": 1})
         assert response.status_code == status
         assert response.json()["detail"] == {"code": code, "message": str(raised), "params": {}}
+
+    def test_an_unknown_team_answers_its_code_not_the_generic_400(self, client: TestClient):
+        # WorkflowConfigurationError is a ValueError: the route must answer its code (#1640)
+        response = client.put(
+            "/api/jobs/workflows/uc_bulk_import/configuration",
+            json={"configuration": {"owner_team_id": "no-such-team"}},
+        )
+        assert response.status_code == 400
+        detail = response.json()["detail"]
+        assert detail["code"] == "team_not_found"
+        assert detail["params"] == {"parameter": "owner_team_id", "team_id": "no-such-team"}

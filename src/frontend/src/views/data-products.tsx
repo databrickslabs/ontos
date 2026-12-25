@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import TagChip from '@/components/ui/tag-chip';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Plus, Pencil, Trash2, AlertCircle, Package, ChevronDown, Upload, Loader2, Sparkles, KeyRound, Table as TableIcon, Workflow, Bell, BellOff, HelpCircle, Eye } from 'lucide-react';
+import { Plus, Pencil, Trash2, AlertCircle, Package, ChevronDown, Upload, Sparkles, KeyRound, Table as TableIcon, Workflow, Bell, BellOff, HelpCircle, Eye } from 'lucide-react';
 import { ListViewSkeleton } from '@/components/common/list-view-skeleton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ViewModeToggle } from '@/components/common/view-mode-toggle';
@@ -43,7 +43,10 @@ import PublicationBadge from '@/components/common/publication-badge';
 import VersionCountBadge from '@/components/common/version-count-badge';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
+import StageBadge from '@/components/lifecycle/stage-badge';
+import { useStageLookup } from '@/hooks/use-lifecycle-stage-groups';
 import type { CertificationLevel } from '@/types/lifecycle';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 // --- Helper Function Type Definition --- 
 type CheckApiResponseFn = <T>(
@@ -599,15 +602,8 @@ export default function DataProducts() {
        }
   };
 
-  // Keep Status Color Helper (used by table column)
-  const getStatusColor = (status: string | undefined): "default" | "secondary" | "destructive" | "outline" => {
-    const lowerStatus = status?.toLowerCase() || '';
-    if (lowerStatus.includes('active')) return 'default';
-    if (lowerStatus.includes('development')) return 'secondary';
-    if (lowerStatus.includes('retired') || lowerStatus.includes('deprecated')) return 'outline';
-    if (lowerStatus.includes('deleted') || lowerStatus.includes('archived')) return 'destructive';
-    return 'default';
-  };
+  // Status badges from the stage data of each product's lifecycle stage group
+  const stageOf = useStageLookup('data_product');
 
   // --- Column Definitions (Keep as they are for the DataTable) ---
   const columns = useMemo<ColumnDef<DataProduct>[]>(() => [
@@ -695,7 +691,10 @@ export default function DataProducts() {
       cell: ({ row }) => (
         row.original.status ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={getStatusColor(row.original.status)}>{row.original.status}</Badge>
+            <StageBadge
+              stage={stageOf(row.original.lifecycleStageGroupId, row.original.status)}
+              status={row.original.status}
+            />
             {row.original.draftOwnerId && (
               <Badge variant="secondary" className="bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300">{t('data-products:status.personalDraft')}</Badge>
             )}
@@ -792,7 +791,10 @@ export default function DataProducts() {
         );
       },
     },
-  ], [handleOpenCreateDialog, handleDeleteProduct, getStatusColor, canWrite, canAdmin, permissionsLoading, navigate, certificationLevels, getDomainIdByName, t]);
+  ], [
+    handleOpenCreateDialog, handleDeleteProduct, stageOf, canWrite, canAdmin, permissionsLoading,
+    navigate, certificationLevels, getDomainIdByName, t,
+  ]);
 
   // --- Button Variant Logic (Moved outside) ---
   // --- Render Logic ---
@@ -902,7 +904,7 @@ export default function DataProducts() {
                             disabled={isUploading || !canWrite || permissionsLoading}
                         >
                           <Upload className="h-4 w-4" />
-                          {isUploading ? (<><Loader2 className="mr-2 h-4 w-4 animate-spin" /> {t('upload.uploading')}</>) : t('toolbar.uploadFile')}
+                          {isUploading ? (<><ActionSpinner className="mr-2" /> {t('upload.uploading')}</>) : t('toolbar.uploadFile')}
                           <HelpCircle className="h-3 w-3 ml-1 opacity-50" />
                         </Button>
                       </TooltipTrigger>

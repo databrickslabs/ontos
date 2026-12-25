@@ -248,6 +248,9 @@ from src.repositories.data_product_types_repository import (
     normalize_type_key,
     type_label_for,
 )
+from src.controller.compliance_templates_manager import compliance_templates_manager, raise_if_incomplete
+from src.controller import compliance_template_exchange
+from src.models.data_products import SHOW_COMPLIANCE_UNMATCHED
 
 logger = get_logger(__name__)
 
@@ -516,6 +519,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Use provided session or fall back to instance session
         db_session = db if db is not None else self._db
         try:
+            # Only an import stores the compliance values it couldn't write
+            # (import_product_values, after the product): a payload can't set them
+            if product_data.get('customProperties'):
+                product_data['customProperties'] = compliance_template_exchange.without_unmatched(
+                    product_data['customProperties']
+                )
             # Preserve original external ID (e.g. URN) as a custom property
             # Only when explicitly requested (e.g. during batch upload/import)
             incoming_id = product_data.get('id')
@@ -789,11 +798,6 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 is_admin_only_status,
                 is_visible_consumer,
             )
-            # Import here to avoid widening the module-level import graph;
-            # this branch only fires during list_products which is also
-            # the only place we need the subscription join.
-            from src.db_models.data_products import DataProductSubscriptionDb
-
             elevated_families: Set[str] = set()
             if not is_admin:
                 team_set = set(caller_team_ids or [])
@@ -815,19 +819,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 # subscribed product ids, then map back to families. The
                 # query is bounded by the set we already loaded so this
                 # stays O(rows_loaded) regardless of total subscriptions.
-                if caller_email:
+                # The caller is the username or the email (#2084).
+                if identities:
                     try:
                         product_ids = [p.id for p in products_db]
                         if product_ids:
-                            subs = (
-                                self._db.query(DataProductSubscriptionDb.product_id)
-                                .filter(
-                                    DataProductSubscriptionDb.subscriber_email == caller_email,
-                                    DataProductSubscriptionDb.product_id.in_(product_ids),
-                                )
-                                .all()
+                            subbed_pids = subscription_repo.subscribed_product_ids(
+                                self._db,
+                                product_ids=product_ids,
+                                subscriber_identities=identities,
                             )
-                            subbed_pids = {row.product_id for row in subs}
                             for p in products_db:
                                 if p.id in subbed_pids:
                                     fid = getattr(p, "version_family_id", None) or p.id
@@ -960,8 +961,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         workflow_user: Optional[str] = None,
         force_update: bool = False,
         user_is_admin: bool = False,
+        keep_compliance_unmatched: bool = True,
     ) -> Optional[DataProductApi]:
         """Update an existing ODPS v1.0.0 data product.
+
+        ``keep_compliance_unmatched``: the stored ``ontosComplianceValuesUnmatched``
+        stays as it is, whatever the payload holds; only a caller with the values
+        feature at read/write (the PUT route checks it) may replace it.
 
         An edit of a product that is not a draft that breaks consumers (removed
         ports, a repointed output port, an unlinked contract) raises
@@ -1000,6 +1006,13 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 )
             # The product type goes onto product_type_id, not into customProperties
             product_type_sent, product_type_value = _pop_product_type(product_data_dict)
+            if keep_compliance_unmatched and product_data_dict.get('customProperties'):
+                # Left out of the payload, the stored entry is kept (the repository)
+                product_data_dict['customProperties'] = (
+                    compliance_template_exchange.without_unmatched(
+                        product_data_dict['customProperties']
+                    )
+                )
 
             # Prepare update payload
             update_payload = product_data_dict.copy()
@@ -1047,6 +1060,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
 
             # Update via repository
             updated_db_obj = self._repo.update(db=db_session, db_obj=db_obj, obj_in=product_update_model)
+            if 'output_ports' in product_data_dict or 'outputPorts' in product_data_dict:
+                # A port published (or a live one added): the product's Agreements extend to it (#1193).
+                from src.controller import access_agreements
+                access_agreements.on_product_ports_changed(db_session, product_id, user)
             if product_type_sent:
                 _set_product_type(db_session, updated_db_obj, product_type_value)
 
@@ -1199,6 +1216,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         force_update: bool = False,
         user_is_admin: bool = False,
         user_username: Optional[str] = None,
+        keep_compliance_unmatched: bool = True,
     ) -> Optional[DataProductApi]:
         """
         Update a data product with ownership-scope authorization.
@@ -1272,6 +1290,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 background_tasks=background_tasks,
                 force_update=force_update,
                 user_is_admin=user_is_admin,
+                keep_compliance_unmatched=keep_compliance_unmatched,
             )
         
         except (PermissionError, VersioningRequiredError):
@@ -1288,6 +1307,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         user: Optional[str] = None,
         db: Optional[Session] = None,
         workflow_user: Optional[str] = None,
+        background_tasks: Optional[Any] = None,
     ) -> bool:
         """Delete an ODPS v1.0.0 data product.
 
@@ -1314,12 +1334,22 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 product_id=product_id, product_name=product_name, deleted_by=user
             )
 
+            # Its Git file name, read while the product is there
+            delivery_snapshot = self._delivery_snapshot(product_db)
+
             entity_domain_repo.remove_all_for_entity(self._db, entity_type="data_product", entity_id=product_id)
             removed = remove_entity_data(self._db, entity_type="data_product", entity_id=product_id, ws=self._ws_client,
                                          user=user)
             deleted_obj = self._repo.remove(db=self._db, id=product_id)
 
             if deleted_obj:
+                # The file goes once the delete is committed
+                from src.controller.delivery_service import DeliveryChangeType
+                self._queue_delivery(
+                    entity=delivery_snapshot, change_type=DeliveryChangeType.PRODUCT_DELETE,
+                    user=user, db=self._db, background_tasks=background_tasks,
+                )
+
                 # Log to change log for timeline
                 try:
                     from src.controller.change_log_manager import change_log_manager
@@ -1407,6 +1437,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 self._db, 'data_product', product_db, new_status
             )
 
+            # A product deprecated while published keeps its scope, so making it active
+            # again re-publishes it: the publish paths' compliance check applies, before
+            # the gates (#731)
+            if ((product_db.publication_scope or 'none').lower() != 'none'
+                    and lifecycle_service.category_of(self._db, 'data_product', product_db) != 'active'
+                    and lifecycle_service.group_for(self._db, 'data_product', product_db)
+                    .category(new_status_lower) == 'active'):
+                raise_if_incomplete(compliance_templates_manager.check_completeness(
+                    self._db, entity_type="data_product", entity_id=product_id
+                ), action="reactivate")
+
             # Run before_status_change workflows (gating)
             # (a gate that errors refuses the transition when it is fail_closed, #1103);
             # the deprecation fields are checked after the certified guard, before the gates
@@ -1428,12 +1469,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             
             # Update status
             old_status = product_db.status
+            was_personal_draft = self._is_personal_draft(product_db)
             lifecycle_changes = apply_lifecycle_fields(
                 product_db, 'data_product', current_status, new_status_lower, deprecation
             )
             product_db.status = new_status_lower
             self._db.add(product_db)
             self._db.commit()
+            # A personal draft that left its first stage: delivered now (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                product_db, was_personal_draft, DeliveryChangeType.PRODUCT_UPDATE, user=current_user,
+            )
             
             logger.info(
                 f"Product {product_id} status transitioned: {old_status} → {new_status_lower}"
@@ -1642,7 +1689,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         validate_output_port_contracts(product_db, db or self._db)
 
     def set_publication_scope(self, product_id: str, scope: str,
-                              current_user: Optional[str] = None, db=None):
+                              current_user: Optional[str] = None, db=None,
+                              gate_user: Optional[str] = None):
         """Set a product's marketplace publication scope and return the product row.
 
         Publishing (any scope but ``none``) needs an ``active`` product whose
@@ -1650,7 +1698,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         does, and fires ``on_publish`` when the product wasn't published yet.
         ``none`` unpublishes it and fires ``on_unpublish`` when it was published.
         Routes pass their request session as ``db``; it defaults to the
-        manager's own session.
+        manager's own session. The ``before_publish`` gates run for
+        ``gate_user`` (a publish request's requester), else ``current_user``.
 
         Raises:
             ValueError: If the product is not found or can't be published
@@ -1671,6 +1720,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     f"Product must be active to publish. Current status: {product_db.status}"
                 )
             self._validate_output_port_contracts(product_db, db)
+            # Compliance Templates (#712): block publishing to any non-none scope
+            # when mandatory compliance fields are incomplete. Advisory on edit,
+            # blocking here at publish. No-op when no template is active.
+            raise_if_incomplete(compliance_templates_manager.check_completeness(
+                db, entity_type="data_product", entity_id=product_id
+            ))
+            if not was_published:
+                # The before_publish gates (#996), before anything is written
+                from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+                run_publish_gates(db, entity_type=WFEntityType.DATA_PRODUCT,
+                                  user_email=gate_user or current_user,
+                                  **publish_gate_inputs(product_db))
             product_db.publication_scope = scope
             if not was_published:
                 # A scope change keeps who published it and when
@@ -1952,6 +2013,28 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             self._validate_output_port_contracts(product_db)
             # A product deprecated while published keeps its scope (e.g. domain)
             was_published = (product_db.publication_scope or 'none').lower() != 'none'
+            # Refuse a move the product's lifecycle doesn't have before any other check
+            # (a product deprecated while published too)
+            lifecycle_service.resolve_action(self._db, 'data_product', product_db, 'publish')
+
+            # Check compliance template completeness (blocks publish if mandatory fields are missing),
+            # before the before_publish gates, so an incomplete product starts no gate run
+            try:
+                raise_if_incomplete(compliance_templates_manager.check_completeness(
+                    self._db, entity_type="data_product", entity_id=product_id
+                ))
+            except ValueError as e:
+                logger.error(f"Compliance check failed for product {product_id}: {e}")
+                raise
+            logger.info(f"Compliance check passed for product {product_id}")
+
+            if not was_published:
+                # The before_publish gates (#996), before the product goes active, once
+                # its lifecycle has the publish move (an invalid move starts no gate run)
+                from src.common.workflow_triggers import publish_gate_inputs, run_publish_gates
+                from src.models.process_workflows import EntityType as WFEntityType
+                run_publish_gates(self._db, entity_type=WFEntityType.DATA_PRODUCT,
+                                  user_email=current_user, **publish_gate_inputs(product_db))
 
             # Use transition_status for validation and update
             result = self._apply_action(product_id, 'publish', current_user)
@@ -2533,6 +2616,50 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         )
         return created_products, errors
 
+    def _import_compliance_values(
+        self, product_id: str, entries, compliance_import
+    ) -> List[Dict[str, Any]]:
+        """Store an imported product's template values, after the product is committed.
+
+        The values are written in a savepoint and then committed, so a later
+        product's rollback in the same import can't discard them. What isn't
+        written is kept as the product's ``ontosComplianceValuesUnmatched``
+        custom property when the importer may write values. A failure here rolls
+        back only the savepoint and leaves the committed product as it is. The
+        values written are recorded for the audit once committed.
+
+        Returns the coded notes of the values not written, for the product's
+        import item (``compliance_values_*``).
+        """
+        exchange = compliance_template_exchange
+        try:
+            with self._db.begin_nested():
+                outcome = exchange.import_product_values(
+                    self._db, product_id=str(product_id), entries=entries,
+                    imp=compliance_import,
+                )
+        except Exception:
+            logger.warning(
+                "Compliance values of imported product %s not stored", product_id, exc_info=True
+            )
+            outcome = exchange.ProductValuesResult(
+                notes=[exchange.not_stored_note(entries.count())] if entries.count() else [],
+            )
+        try:
+            self._db.commit()
+        except Exception:
+            # Only the values are uncommitted: the product is
+            self._db.rollback()
+            logger.warning(
+                "Compliance values of imported product %s not committed", product_id,
+                exc_info=True,
+            )
+            return [exchange.not_stored_note(entries.count())] if entries.count() else []
+        compliance_import.record(
+            exchange.DATA_PRODUCT_ENTITY_TYPE, str(product_id), outcome.written
+        )
+        return outcome.notes
+
     @staticmethod
     def _parse_products_content(file_content: bytes, filename: str) -> List[Dict[str, Any]]:
         """Parse a single uploaded ODPS file into a list of product dicts.
@@ -2585,6 +2712,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         on_duplicate: str = "skip",
         reveal_dup_detail: bool = False,
         workflow_user: Optional[str] = None,
+        compliance_import=None,
     ) -> BatchImportResult:
         """Import ODPS products from one or more uploaded files.
 
@@ -2601,6 +2729,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 copy with a fresh UUID). Import stays create-only either way.
             workflow_user: Who the ``on_create`` workflows of each imported product
                 run for (``create_product``); defaults to ``user``.
+            compliance_import: A ``ComplianceImport`` (the importer's rights): each
+                product's ``ontosComplianceValues`` are written to its compliance
+                template values, and what was written is recorded on it.
 
         Returns:
             A :class:`BatchImportResult`. A file that cannot be parsed at all is
@@ -2736,6 +2867,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     }
                     # Delivered once committed, before the import returns
                     deliveries: List[ImportDeliveryResult] = []
+                    compliance_entries = None
+                    if compliance_import is not None:
+                        compliance_entries = compliance_template_exchange.take_product_entries(
+                            product_data
+                        )
                     created = self._create_imported_product(
                         product_data, user=user, preserve_source_id=True,
                         create_missing_domains=create_missing_domains,
@@ -2747,12 +2883,20 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                     # Only a product that was created can be a replacement of
                     # the import: one that failed leaves no link
                     links.record(source_id, created.id)
-                    result.add(ImportItemResult(
+                    compliance_notes = []
+                    if compliance_entries is not None:
+                        compliance_notes = self._import_compliance_values(
+                            created.id, compliance_entries, compliance_import
+                        )
+                    item = ImportItemResult(
                         index=index, source_file=filename, source_id=source_id,
                         entity_id=created.id, name=created.name, status="created",
                         delivery=deliveries[-1] if deliveries else None,
                         **(status_note or {}),
-                    ))
+                    )
+                    for note in compliance_notes:
+                        item.add_note(**note)
+                    result.add(item)
                 except ImportedLifecycleError as e:
                     # The app's own message, naming the lifecycle property
                     logger.warning(
@@ -2811,7 +2955,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Create new product data (exclude id, created_at, updated_at; the new version
         # gets its own creation timestamp)
         new_product_data = original_product.model_dump(
-            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'}
+            exclude={'id', 'created_at', 'updated_at', 'productCreatedTs'},
+            # A new version keeps the compliance values an import couldn't write
+            context={SHOW_COMPLIANCE_UNMATCHED: True},
         )
 
         # Generate new ID and set new version
@@ -3327,6 +3473,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         if not owns_draft(draft, caller_identities(current_user, caller_email)):
             raise PermissionError("Not owner of this draft")
         
+        was_personal_draft = self._is_personal_draft(draft)
         try:
             # Update the draft to remove personal ownership (promote to tier 2)
             draft.version = new_version
@@ -3338,6 +3485,11 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             db.refresh(draft)
             
             logger.info(f"Committed personal draft {draft_id} as version {new_version}")
+            # Shared now: delivered (its creation wasn't)
+            from src.controller.delivery_service import DeliveryChangeType
+            self._queue_delivery_if_published(
+                draft, was_personal_draft, DeliveryChangeType.PRODUCT_UPDATE, user=current_user,
+            )
             return _apply_product_type(
                 self._attach_domains(DataProductApi.model_validate(draft), db=db), draft
             )
@@ -3628,11 +3780,15 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
     def save_to_yaml(self, yaml_path: str) -> bool:
         """Save current ODPS v1.0.0 data products to a YAML file.
 
-        System-level export — bypasses per-user ownership scope.
+        System-level export — bypasses per-user ownership scope, and keeps the
+        compliance values an import kept apart (``ontosComplianceValuesUnmatched``).
         """
         try:
             all_products_api = self.list_products(is_admin=True)
-            products_list = [p.model_dump(by_alias=True) for p in all_products_api]
+            products_list = [
+                p.model_dump(by_alias=True, context={SHOW_COMPLIANCE_UNMATCHED: True})
+                for p in all_products_api
+            ]
 
             with open(yaml_path, 'w') as file:
                 yaml.dump(products_list, file, default_flow_style=False, sort_keys=False)
@@ -4664,8 +4820,12 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         db: Optional[Session] = None,
+        compliance_read=None,
     ) -> Dict[str, Any]:
         """Build a full ODPS v1.0.0-compatible YAML export of a Data Product.
+
+        ``compliance_read`` (a ``ValuesReadAccess``): the exporting user's right to
+        read the product's compliance template values; without it they're omitted.
 
         Includes the standard ODPS structure plus entity relationship-based
         dataset hierarchy as an extension section.
@@ -4792,6 +4952,10 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             odps["customProperties"] = domain_export_adapter.merge_custom_properties(
                 rebuilt_props, odps.get("customProperties")
             )
+        # Compliance template values of the product (replaces a stored copy)
+        compliance_template_exchange.apply_product_export(
+            session, odps, product_id=product_id, access=compliance_read
+        )
 
         # ontosEntityId (#853): re-derive the current Ontos primary key so a re-import can
         # detect/rebind. ontosOriginalId (provenance) rides along in the rebuilt properties.
@@ -5101,14 +5265,16 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscriber_email: str,
         reason: Optional[str] = None,
         on_behalf_of: Optional[OnBehalfOf] = None,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Subscribe a user to a data product.
 
         Args:
             product_id: ID of the product to subscribe to
-            subscriber_email: Email of the subscriber
+            subscriber_email: The identity stamped on a new subscription (the
+                routes pass the username, the agreement wizard the email)
             reason: Optional reason for subscribing
             on_behalf_of: Optional principal that the subscription is for
                 (). When set, ``type`` ∈ {user, group,
@@ -5116,6 +5282,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 workspace SCIM directory for non-user types. ``user`` accepts
                 arbitrary strings to cover new hires not yet indexed.
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email);
+                an existing subscription stamped with any of them, trimmed and
+                case-insensitive, is the caller's (#2084)
 
         Returns:
             SubscriptionResponse with subscription details
@@ -5175,7 +5344,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             existing = subscription_repo.get_by_product_and_user(
                 db_session,
                 product_id=product_id,
-                subscriber_email=subscriber_email
+                subscriber_email=subscriber_email,
+                subscriber_identities=subscriber_identities,
             )
 
             if existing:
@@ -5405,15 +5575,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         subscriber_email: str,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Unsubscribe a user from a data product.
         
         Args:
             product_id: ID of the product to unsubscribe from
-            subscriber_email: Email of the subscriber
+            subscriber_email: The caller's identity (the routes pass the username)
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email);
+                every subscription row stamped with any of them is removed
             
         Returns:
             SubscriptionResponse indicating unsubscribed
@@ -5425,16 +5598,19 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             deleted = subscription_repo.delete_by_product_and_user(
                 db_session,
                 product_id=product_id,
-                subscriber_email=subscriber_email
+                subscriber_email=subscriber_email,
+                subscriber_identities=subscriber_identities,
             )
             
             if deleted:
                 # Log to change log for audit
+                # The stamps removed: the caller's username and/or email rows
                 self._log_subscription_change(
                     db_session,
                     product_id=product_id,
                     subscriber_email=subscriber_email,
-                    action="UNSUBSCRIBE"
+                    action="UNSUBSCRIBE",
+                    removed_subscriptions=list(deleted) if isinstance(deleted, list) else None,
                 )
                 db_session.commit()
                 logger.info(f"User {subscriber_email} unsubscribed from product {product_id}")
@@ -5463,15 +5639,17 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         self,
         product_id: str,
         subscriber_email: str,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> SubscriptionResponse:
         """
         Check if a user is subscribed to a product.
         
         Args:
             product_id: ID of the product
-            subscriber_email: Email of the user
+            subscriber_email: The caller's identity (the routes pass the username)
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email)
             
         Returns:
             SubscriptionResponse with subscription status
@@ -5481,7 +5659,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscription = subscription_repo.get_by_product_and_user(
             db_session,
             product_id=product_id,
-            subscriber_email=subscriber_email
+            subscriber_email=subscriber_email,
+            subscriber_identities=subscriber_identities,
         )
         
         if subscription:
@@ -5545,16 +5724,18 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         subscriber_email: str,
         skip: int = 0,
         limit: Optional[int] = None,
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        subscriber_identities: Optional[Iterable[str]] = None,
     ) -> List[DataProductApi]:
         """
         Get all products a user is subscribed to.
         
         Args:
-            subscriber_email: Email of the subscriber
+            subscriber_email: The caller's identity (the routes pass the username)
             skip: Number of records to skip
             limit: Maximum number of records to return
             db: Optional database session
+            subscriber_identities: The caller's other identities (the email)
             
         Returns:
             List of DataProduct API models the user is subscribed to
@@ -5565,7 +5746,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         # Get product IDs the user is subscribed to
         product_ids = subscription_repo.get_product_ids_for_user(
             db_session,
-            subscriber_email=subscriber_email
+            subscriber_email=subscriber_email,
+            subscriber_identities=subscriber_identities,
         )
         
         if not product_ids:
@@ -5804,7 +5986,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
         product_id: str,
         subscriber_email: str,
         action: str,
-        reason: Optional[str] = None
+        reason: Optional[str] = None,
+        removed_subscriptions: Optional[List[str]] = None,
     ) -> None:
         """
         Log subscription changes to the change log for audit purposes.
@@ -5815,6 +5998,7 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             subscriber_email: Email of the subscriber
             action: Action type (SUBSCRIBE or UNSUBSCRIBE)
             reason: Optional reason for the action
+            removed_subscriptions: On unsubscribe, the stamps of the rows removed
         """
         try:
             from src.controller.change_log_manager import change_log_manager
@@ -5827,6 +6011,8 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
             }
             if reason:
                 details["reason"] = reason
+            if removed_subscriptions:
+                details["removed_subscriptions"] = removed_subscriptions
             
             change_log_manager.log_change(
                 db,

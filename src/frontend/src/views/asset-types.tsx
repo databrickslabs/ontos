@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, PlusCircle, AlertCircle, Shapes, ChevronDown, Loader2 } from 'lucide-react';
+import { MoreHorizontal, PlusCircle, AlertCircle, Shapes, ChevronDown } from 'lucide-react';
 import { ListViewSkeleton } from '@/components/common/list-view-skeleton';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
@@ -22,6 +22,7 @@ import { FeatureAccessLevel } from '@/types/settings';
 import SettingsPageWrapper from '@/components/settings/settings-page-wrapper';
 import { useTranslation } from 'react-i18next';
 import { AssetTypeFormDialog } from '@/components/asset-types/asset-type-form-dialog';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 export default function AssetTypesView() {
   const [assetTypes, setAssetTypes] = useState<AssetTypeRead[]>([]);
@@ -48,7 +49,8 @@ export default function AssetTypesView() {
     }
     setComponentError(null);
     try {
-      const response = await apiGet<AssetTypeRead[]>('/api/asset-types');
+      // Retired types (#970) are listed too, marked retired, so admins can inspect them.
+      const response = await apiGet<AssetTypeRead[]>('/api/asset-types?include_retired=true');
       if (response.error) throw new Error(response.error);
       setAssetTypes(Array.isArray(response.data) ? response.data : []);
     } catch (err: any) {
@@ -159,7 +161,12 @@ export default function AssetTypesView() {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>{t('table.actions')}</DropdownMenuLabel>
-            <DropdownMenuItem disabled={!canWrite} onClick={() => { setEditingAssetType(row.original); setIsFormOpen(true); }}>{t('editAssetType')}</DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!canWrite || row.original.status === 'retired'}
+              onClick={() => { setEditingAssetType(row.original); setIsFormOpen(true); }}
+            >
+              {t('editAssetType')}
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() => openDeleteDialog(row.original.id)}
@@ -228,7 +235,7 @@ export default function AssetTypesView() {
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => setDeletingId(null)}>{t('deleteDialog.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={handleDeleteConfirm} className="bg-red-600 hover:bg-red-700" disabled={apiIsLoading}>
-              {apiIsLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} {t('deleteDialog.delete')}
+              {apiIsLoading ? <ActionSpinner className="mr-2" /> : null} {t('deleteDialog.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -2,21 +2,18 @@
  * Tests for the pure helpers exported from `data-product-details.tsx`.
  *
  * The component file itself pulls in many heavy modules; we deliberately keep
- * these tests at the constant/lookup/helper level to avoid importing the full
- * view. The map and helpers are the contract that has to stay in lock-step
- * with the ontology (`portHas*` predicates in `ontos-ontology.ttl`) and with
- * the persona/permissions model.
+ * these tests at the helper level to avoid importing the full view. The port
+ * link helpers read what the backend reports for an output port; the persona
+ * and permissions helpers follow the permissions model.
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-  PORT_TO_ASSET_PREDICATE,
-  selectPortAssetPredicate,
+  IN_PLACE_EDITABLE_STATUSES,
+  parsePortLinkTargets,
   buildLinkAssetRequestBody,
   parseStoredViewMode,
   computeDefaultViewMode,
   formatDateString,
-  getStatusBadgeVariant,
-  IN_PLACE_EDITABLE_STATUSES,
   isStatusEditableInPlace,
   isPersonalDraftProduct,
   isProductReadOnly,
@@ -28,79 +25,57 @@ import {
 } from './data-product-details';
 import { FeatureAccessLevel } from '@/types/settings';
 
-describe('PORT_TO_ASSET_PREDICATE', () => {
-  it('maps each deliverable asset type to its ontology predicate', () => {
-    expect(PORT_TO_ASSET_PREDICATE).toEqual({
-      Table: 'portHasTable',
-      View: 'portHasView',
-      'Metric View': 'portHasView',
-      Dataset: 'portHasDataset',
-      APIEndpoint: 'portHasEndpoint',
-      MLModel: 'portHasModel',
-    });
+// What GET /api/ontology/entity-types/relationships returns for OutputPort
+const PORT_RELATIONSHIPS = {
+  type_iri: 'http://ontos.app/ontology#OutputPort',
+  outgoing: [
+    { property_name: 'portHasTable', target_asset_types: ['Table'] },
+    { property_name: 'portHasView', target_asset_types: ['View', 'Metric View'] },
+    { property_name: 'portHasModel', target_asset_types: ['ML Model'] },
+    { property_name: 'someOtherLink', target_asset_types: [] },
+  ],
+  incoming: [],
+};
+
+describe('parsePortLinkTargets', () => {
+  it('maps every asset type the backend lists to its predicate', () => {
+    const targets = parsePortLinkTargets(PORT_RELATIONSHIPS)!;
+    expect(targets.sourceType).toBe('OutputPort');
+    expect(targets.assetTypes).toEqual(['Table', 'View', 'Metric View', 'ML Model']);
+    expect(targets.predicateByAssetType['Metric View']).toBe('portHasView');
   });
 
-  it('returns undefined for container types the ontology rejects', () => {
-    // Catalog/Schema were the original 422 trigger — they must not have an
-    // entry. If someone adds them here, the corresponding TTL predicate must
-    // also exist.
-    expect(PORT_TO_ASSET_PREDICATE['Catalog' as keyof typeof PORT_TO_ASSET_PREDICATE]).toBeUndefined();
-    expect(PORT_TO_ASSET_PREDICATE['Schema' as keyof typeof PORT_TO_ASSET_PREDICATE]).toBeUndefined();
+  it('offers a type the backend adds, with no frontend change', () => {
+    const targets = parsePortLinkTargets({
+      ...PORT_RELATIONSHIPS,
+      outgoing: [{ property_name: 'portHasNotebook', target_asset_types: ['Notebook'] }],
+    })!;
+    expect(targets.assetTypes).toEqual(['Notebook']);
+    expect(targets.predicateByAssetType.Notebook).toBe('portHasNotebook');
   });
 
-  it('returns undefined for unknown types so callers can skip + warn', () => {
-    expect(PORT_TO_ASSET_PREDICATE['Notebook' as keyof typeof PORT_TO_ASSET_PREDICATE]).toBeUndefined();
-    expect(PORT_TO_ASSET_PREDICATE['Dashboard' as keyof typeof PORT_TO_ASSET_PREDICATE]).toBeUndefined();
-  });
-});
-
-/**
- * Predicate-selection behaviour expected of `handleLinkAssets`. We test the
- * pure logic (compute predicate from asset type) here; the wired-in fetch is
- * verified end-to-end against the deployed app.
- */
-describe('selectPortAssetPredicate', () => {
-  it.each([
-    ['Table', 'portHasTable'],
-    ['View', 'portHasView'],
-    ['Metric View', 'portHasView'],
-    ['Dataset', 'portHasDataset'],
-    ['APIEndpoint', 'portHasEndpoint'],
-    ['MLModel', 'portHasModel'],
-  ])('picks %s → %s', (assetType, predicate) => {
-    expect(selectPortAssetPredicate(assetType)).toBe(predicate);
-  });
-
-  it('returns undefined for Catalog/Schema (the original 422 trigger)', () => {
-    expect(selectPortAssetPredicate('Catalog')).toBeUndefined();
-    expect(selectPortAssetPredicate('Schema')).toBeUndefined();
-  });
-
-  it('returns undefined when asset_type_name is missing', () => {
-    expect(selectPortAssetPredicate(undefined)).toBeUndefined();
-    expect(selectPortAssetPredicate(null)).toBeUndefined();
-    expect(selectPortAssetPredicate('')).toBeUndefined();
+  it.each([null, undefined, {}, { type_iri: 'x' }, { outgoing: [] }])('rejects %j', (data) => {
+    expect(parsePortLinkTargets(data)).toBeNull();
   });
 });
 
 /**
  * The body builder consumed by `handleLinkAssets` to POST to
- * `/api/entity-relationships`. Returns `null` for unsupported types so the
- * caller skips the request instead of letting the backend 422.
+ * `/api/entity-relationships`. Returns `null` for types the backend did not
+ * list so the caller skips the request instead of letting the backend 422.
  */
 describe('buildLinkAssetRequestBody', () => {
   const PORT_ID = 'port-abc-123';
+  const targets = parsePortLinkTargets(PORT_RELATIONSHIPS)!;
 
   it.each([
     ['Table', 'portHasTable'],
     ['View', 'portHasView'],
     ['Metric View', 'portHasView'],
-    ['Dataset', 'portHasDataset'],
-    ['APIEndpoint', 'portHasEndpoint'],
-    ['MLModel', 'portHasModel'],
+    ['ML Model', 'portHasModel'],
   ])('builds the right body for %s', (assetType, predicate) => {
     const asset = { id: 'asset-1', asset_type_name: assetType };
-    expect(buildLinkAssetRequestBody(asset, PORT_ID)).toEqual({
+    expect(buildLinkAssetRequestBody(asset, PORT_ID, targets)).toEqual({
       source_type: 'OutputPort',
       source_id: PORT_ID,
       target_type: assetType,
@@ -109,44 +84,16 @@ describe('buildLinkAssetRequestBody', () => {
     });
   });
 
-  it('returns null for Catalog/Schema (unsupported by the ontology)', () => {
-    expect(buildLinkAssetRequestBody({ id: 'a', asset_type_name: 'Catalog' }, PORT_ID)).toBeNull();
-    expect(buildLinkAssetRequestBody({ id: 'a', asset_type_name: 'Schema' }, PORT_ID)).toBeNull();
+  it.each(['Schema', 'Catalog', 'Notebook'])('returns null for unlisted %s', (name) => {
+    const asset = { id: 'a', asset_type_name: name };
+    expect(buildLinkAssetRequestBody(asset, PORT_ID, targets)).toBeNull();
   });
 
-  it('returns null for unknown asset types', () => {
-    expect(buildLinkAssetRequestBody({ id: 'a', asset_type_name: 'Notebook' }, PORT_ID)).toBeNull();
-    expect(buildLinkAssetRequestBody({ id: 'a', asset_type_name: 'Dashboard' }, PORT_ID)).toBeNull();
-  });
-
-  it('returns null when asset_type_name is missing or empty', () => {
-    expect(buildLinkAssetRequestBody({ id: 'a' }, PORT_ID)).toBeNull();
-    expect(buildLinkAssetRequestBody({ id: 'a', asset_type_name: undefined }, PORT_ID)).toBeNull();
-    expect(buildLinkAssetRequestBody({ id: 'a', asset_type_name: null }, PORT_ID)).toBeNull();
-    expect(buildLinkAssetRequestBody({ id: 'a', asset_type_name: '' }, PORT_ID)).toBeNull();
-  });
-
-  it('returns null when asset itself is missing', () => {
-    expect(buildLinkAssetRequestBody(null, PORT_ID)).toBeNull();
-    expect(buildLinkAssetRequestBody(undefined, PORT_ID)).toBeNull();
-  });
-
-  it('wires source_id from portId and target_id from asset.id', () => {
-    const body = buildLinkAssetRequestBody(
-      { id: 'asset-xyz', asset_type_name: 'Table' },
-      'port-foo',
-    );
-    expect(body).not.toBeNull();
-    expect(body!.source_id).toBe('port-foo');
-    expect(body!.target_id).toBe('asset-xyz');
-  });
-
-  it('always sets source_type to OutputPort', () => {
-    const body = buildLinkAssetRequestBody(
-      { id: 'a', asset_type_name: 'MLModel' },
-      PORT_ID,
-    );
-    expect(body!.source_type).toBe('OutputPort');
+  it('returns null when asset_type_name or the asset is missing', () => {
+    expect(buildLinkAssetRequestBody({ id: 'a' }, PORT_ID, targets)).toBeNull();
+    const empty = { id: 'a', asset_type_name: '' };
+    expect(buildLinkAssetRequestBody(empty, PORT_ID, targets)).toBeNull();
+    expect(buildLinkAssetRequestBody(null, PORT_ID, targets)).toBeNull();
   });
 });
 
@@ -243,37 +190,6 @@ describe('formatDateString', () => {
   });
 });
 
-describe('getStatusBadgeVariant', () => {
-  it.each([
-    ['active', 'default'],
-    ['Active', 'default'],
-    ['ACTIVE', 'default'],
-  ])('maps %s → default', (status, variant) => {
-    expect(getStatusBadgeVariant(status)).toBe(variant);
-  });
-
-  it.each([
-    ['draft', 'secondary'],
-    ['proposed', 'secondary'],
-  ])('maps %s → secondary', (status, variant) => {
-    expect(getStatusBadgeVariant(status)).toBe(variant);
-  });
-
-  it.each([
-    ['retired', 'outline'],
-    ['deprecated', 'outline'],
-  ])('maps %s → outline', (status, variant) => {
-    expect(getStatusBadgeVariant(status)).toBe(variant);
-  });
-
-  it("falls back to 'default' for unknown / missing status", () => {
-    expect(getStatusBadgeVariant(undefined)).toBe('default');
-    expect(getStatusBadgeVariant(null)).toBe('default');
-    expect(getStatusBadgeVariant('')).toBe('default');
-    expect(getStatusBadgeVariant('archived')).toBe('default');
-  });
-});
-
 describe('IN_PLACE_EDITABLE_STATUSES', () => {
   it('contains exactly the lifecycle statuses where in-place editing is allowed', () => {
     expect(IN_PLACE_EDITABLE_STATUSES).toEqual([
@@ -298,6 +214,15 @@ describe('isStatusEditableInPlace', () => {
     expect(isStatusEditableInPlace('DRAFT')).toBe(true);
     expect(isStatusEditableInPlace('Sandbox')).toBe(true);
     expect(isStatusEditableInPlace('Under_Review')).toBe(true);
+  });
+
+  it('follows the Stage Category of a custom stage', () => {
+    expect(isStatusEditableInPlace('needs_review', 'review')).toBe(true);
+    expect(isStatusEditableInPlace('ideation', 'draft')).toBe(true);
+    expect(isStatusEditableInPlace('live', 'active')).toBe(false);
+    expect(isStatusEditableInPlace('needs_review')).toBe(false);
+    // Today's rule: any review stage, approved included
+    expect(isStatusEditableInPlace('approved', 'review')).toBe(true);
   });
 
   it.each(['active', 'retired', 'deprecated'])(
@@ -447,6 +372,11 @@ describe('isProductActive', () => {
 
   it.each(['draft', 'retired', 'deprecated', 'sandbox'])('is false for %s', (status) => {
     expect(isProductActive(status)).toBe(false);
+  });
+
+  it('follows the Stage Category of a custom stage', () => {
+    expect(isProductActive('live', 'active')).toBe(true);
+    expect(isProductActive('active', 'review')).toBe(false);
   });
 
   it('is false for missing status', () => {

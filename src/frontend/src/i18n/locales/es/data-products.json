@@ -270,12 +270,13 @@
       "deleteTitle": "Eliminar entregable",
       "linkAsset": "Vincular activo",
       "linkAssetsTitle": "Vincular activos a \"{{portName}}\"",
-      "linkAssetsDescription": "Solo los tipos de activo entregables (Tabla, Vista, Conjunto de datos, API Endpoint, ML Model) se pueden vincular a un puerto de salida.",
+      "linkAssetsDescription": "Solo se pueden vincular los tipos de activo que la ontología permite para un puerto de salida.",
       "linkedToPort": "vinculado(s) al puerto",
       "assetsLinkedTitle": "Activos vinculados",
       "assetsLinked": "{{count}} activo(s) vinculado(s) a {{portName}}",
       "assetUnlinked": "Activo desvinculado",
       "linkAssetsFailed": "No se pudieron vincular los activos",
+      "linkAssetTypesFailed": "No se pudieron cargar los tipos de activo que este puerto puede vincular. Inténtalo de nuevo.",
       "unlinkAssetFailed": "No se pudo desvincular el activo"
     },
     "description": {
@@ -377,7 +378,11 @@
       "unlinkContract": "¿Desvincular el contrato de este entregable?",
       "createGenieSpace": "¿Crear un Genie Agent para \"{{name}}\"?"
     },
-    "contractDangling": "El contrato ya no existe"
+    "contractDangling": "El contrato ya no existe",
+    "errors": {
+      "complianceIncomplete": "No se puede publicar: faltan campos de cumplimiento obligatorios: {{missing}}.",
+      "complianceIncompleteReactivate": "No se puede reactivar el producto: faltan campos de cumplimiento obligatorios: {{missing}}."
+    }
   },
   "form": {
     "createTitle": "Crear Producto de Datos",
@@ -1215,5 +1220,29 @@
     "consumer-aligned": "Alineado con el consumidor",
     "source": "Origen",
     "sink": "Destino"
+  },
+  "compliance": {
+    "modal": {
+      "defaultTitle": "Cumplimiento",
+      "descriptionWrite": "Completa la información de cumplimiento de este elemento.",
+      "descriptionReadOnly": "Información de cumplimiento de este elemento (solo lectura).",
+      "noTemplate": "No hay ninguna plantilla de cumplimiento activa para este elemento.",
+      "loadFailed": "No se pudieron cargar los datos de cumplimiento",
+      "saved": "Guardado",
+      "savedDescription": "Información de cumplimiento actualizada.",
+      "saveFailed": "Error al guardar",
+      "yes": "Sí",
+      "no": "No",
+      "notSet": "Sin definir",
+      "selectPlaceholder": "Seleccionar…",
+      "noOptions": "No hay opciones definidas.",
+      "low": "Bajo",
+      "high": "Alto",
+      "rangeLowLabel": "{{label}} mínimo",
+      "rangeHighLabel": "{{label}} máximo",
+      "cancel": "Cancelar",
+      "close": "Cerrar",
+      "save": "Guardar"
+    }
   }
 }

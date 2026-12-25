@@ -5,11 +5,14 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type { OutputPort, DataProduct } from '@/types/data-product';
 import CreateContractInlineDialog from '@/components/data-contracts/create-contract-inline-dialog';
 import EntityVersionPicker, { type ScopeValue } from '@/components/common/entity-version-picker';
 import { omitTags } from '@/lib/tag-payload';
+import { ActionSpinner } from '@/components/ui/action-spinner';
+import { isContractPublishable } from '@/lib/lifecycle-stages';
+import { useLifecycleStageGroups } from '@/hooks/use-lifecycle-stage-groups';
 
 type LinkContractToPortDialogProps = {
   isOpen: boolean;
@@ -31,6 +34,7 @@ export default function LinkContractToPortDialog({
   const { toast } = useToast();
   const { t } = useTranslation(['data-products', 'common']);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const { groups: contractGroups } = useLifecycleStageGroups('data_contract');
   // PRD #442 picker value. Entity-pinned only for now — switching the
   // output-port write path to support family-follow-latest requires the
   // schema work in the reference-storage slice (still pending).
@@ -42,7 +46,6 @@ export default function LinkContractToPortDialog({
   // appear. The backend's role-aware visibility already enforces the
   // personal-draft and consumer rules; this filter narrows further to
   // the producer-publishable subset.
-  const activeStatuses = ['active', 'approved'];
 
   useEffect(() => {
     if (isOpen) {
@@ -168,7 +171,7 @@ export default function LinkContractToPortDialog({
                 value={pickerValue}
                 onChange={setPickerValue}
                 allowedScopes={['entity']}
-                statusFilter={activeStatuses}
+                rowFilter={(row) => isContractPublishable(row, contractGroups)}
                 placeholder={t('data-products:linkContract.placeholders.chooseContract')}
               />
               <p className="text-xs text-muted-foreground">
@@ -207,7 +210,7 @@ export default function LinkContractToPortDialog({
             >
               {isSubmitting ? (
                 <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <ActionSpinner className="mr-2" />
                   {t('data-products:linkContract.actions.linking')}
                 </>
               ) : (

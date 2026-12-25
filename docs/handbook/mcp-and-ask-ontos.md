@@ -142,7 +142,8 @@ implicitly get MCP token management.
 #### What MCP exposes {#mcp-exposes}
 
 The same tool catalog as Ask Ontos, surfaced through the MCP protocol's
-`tools/list` and `tools/call` methods. Each tool's input schema is the
+`tools/list` and `tools/call` methods. `tools/list` leaves out the tools
+the token's scopes or the caller's permissions rule out. Each tool's input schema is the
 canonical JSON-schema definition from `tool.to_mcp_format()`. The MCP
 endpoint also implements the protocol's `initialize`, `ping`, and
 notification semantics; SSE transport is available for streaming agent

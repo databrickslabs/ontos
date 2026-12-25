@@ -60,6 +60,7 @@ def test_load_and_clear_refresh_the_concepts(client: TestClient, one_concept_pac
     res = client.post("/api/settings/demo-data/load?preset=retail")
     assert res.status_code == 200, res.text
     assert res.json()["status"] == "success", res.json()["failures"]
+    assert res.json()["warnings"] == []
 
     res = client.get(BY_IRI, params={"iri": CONCEPT_IRI})
     assert res.status_code == 200, res.text
@@ -67,5 +68,28 @@ def test_load_and_clear_refresh_the_concepts(client: TestClient, one_concept_pac
     res = client.delete("/api/settings/demo-data")
     assert res.status_code == 200, res.text
     assert res.json()["deleted_counts"].get("rdf_triples") == 2, res.json()
+    assert res.json()["warnings"] == []
 
     assert client.get(BY_IRI, params={"iri": CONCEPT_IRI}).status_code == 404
+
+
+def test_failed_graph_rebuild_is_reported_not_hidden(
+    client: TestClient, one_concept_pack, monkeypatch
+):
+    """The data still loads and clears, but the response says the concepts are stale."""
+    manager = app.state.semantic_models_manager
+
+    def _fail():
+        raise RuntimeError("graph rebuild failed")
+
+    monkeypatch.setattr(manager, "rebuild_graph_from_enabled", _fail)
+
+    res = client.post("/api/settings/demo-data/load?preset=retail")
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success", res.json()["failures"]
+    assert [w["code"] for w in res.json()["warnings"]] == ["demo_graph_refresh_failed"]
+
+    res = client.delete("/api/settings/demo-data")
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success"
+    assert [w["code"] for w in res.json()["warnings"]] == ["demo_graph_refresh_failed"]

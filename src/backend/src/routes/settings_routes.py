@@ -583,21 +583,69 @@ async def handle_role_request_decision(
 DEMO_DATA_PRESETS = ("retail", "hls", "fsi", "mfg", "auto", "arf")
 
 
-def _rebuild_search_index(request: Request) -> None:
+def _rebuild_search_index(request: Request) -> dict[str, str] | None:
     """Rebuild the global search index after a demo load/clear.
 
     The index is built once at startup; demo SQL writes bypass the managers'
     incremental index updates, so without this the loaded (or cleared) entities
     stay invisible to (or linger in) search until the next restart. Best-effort:
-    a failed rebuild must not fail the demo operation.
+    a failed rebuild must not fail the demo operation. Returns a warning for the
+    response when it failed, else None.
     """
     search_manager = getattr(request.app.state, "search_manager", None)
     if search_manager is None:
-        return
+        return None
     try:
         search_manager.build_index()
     except Exception:
         logger.warning("Search index rebuild after demo data change failed", exc_info=True)
+        return {
+            "code": "demo_search_refresh_failed",
+            "message": (
+                "Search was not refreshed: it shows the data from before this change "
+                "until the app restarts."
+            ),
+        }
+    return None
+
+
+def _rebuild_knowledge_graph(request: Request) -> dict[str, str] | None:
+    """Rebuild the knowledge graph after a demo load/clear (#2212).
+
+    The packs write ``rdf_triples`` directly, but concepts are served from the
+    SemanticModelsManager's in-memory graph, built at startup. Without this a
+    loaded pack's concepts answer 404 (and a cleared pack's are still served)
+    until the next restart. Same rebuild startup runs after it loads demo data.
+    Best-effort: a failed rebuild must not fail the demo operation. Returns a
+    warning for the response when it failed, else None.
+    """
+    semantic_models_manager = getattr(request.app.state, "semantic_models_manager", None)
+    if semantic_models_manager is None:
+        return None
+    try:
+        semantic_models_manager.rebuild_graph_from_enabled()
+    except Exception:
+        logger.warning("Knowledge graph rebuild after demo data change failed", exc_info=True)
+        return {
+            "code": "demo_graph_refresh_failed",
+            "message": (
+                "Concepts were not refreshed: they show the data from before this change "
+                "until the graph is rebuilt (Settings > RDF Sources > Rebuild Graph) "
+                "or the app restarts."
+            ),
+        }
+    return None
+
+
+def _refresh_after_demo_change(request: Request) -> list[dict[str, str]]:
+    """Refresh what startup builds from the data a demo load/clear just changed.
+
+    The graph goes first: the search index takes its glossary terms from it.
+    Returns a warning per refresh that failed, so the response doesn't report a
+    plain success while concepts or search are stale.
+    """
+    warnings = [_rebuild_knowledge_graph(request), _rebuild_search_index(request)]
+    return [w for w in warnings if w is not None]
 
 
 @router.post("/settings/demo-data/load", status_code=status.HTTP_200_OK)
@@ -706,7 +754,7 @@ async def load_demo_data(
                     failures.append({"statement": head, "error": err_short})
 
         db.commit()
-        _rebuild_search_index(request)
+        refresh_warnings = _refresh_after_demo_change(request)
 
         # A "success" that silently dropped half the statements is a lie that
         # hides schema drift (the packs falling out of sync with migrations).
@@ -718,6 +766,8 @@ async def load_demo_data(
         details["file"] = sql_file.name
         if failures:
             details["failures"] = failures[:20]
+        if refresh_warnings:
+            details["warnings"] = [w["code"] for w in refresh_warnings]
 
         if success:
             logger.info(
@@ -749,6 +799,9 @@ async def load_demo_data(
             "statements_executed": executed_count,
             "statements_failed": failed_count,
             "failures": failures[:20],
+            # The data is loaded either way; a refresh that failed leaves concepts
+            # or search showing the data from before the load
+            "warnings": refresh_warnings,
         }
 
     except HTTPException:
@@ -906,10 +959,12 @@ async def clear_demo_data(
         # One transaction: if any delete fails, nothing is deleted
         deleted_counts = run_demo_clear(db, plan)
         db.commit()
-        _rebuild_search_index(request)
+        refresh_warnings = _refresh_after_demo_change(request)
 
         success = True
         details["deleted_counts"] = deleted_counts
+        if refresh_warnings:
+            details["warnings"] = [w["code"] for w in refresh_warnings]
         total_deleted = sum(deleted_counts.values())
         logger.info(f"Demo data cleared. Deleted {total_deleted} records.")
 
@@ -919,6 +974,9 @@ async def clear_demo_data(
             "params": {"deleted": total_deleted},
             "message": f"Demo data cleared. Deleted {total_deleted} records.",
             "deleted_counts": deleted_counts,
+            # The data is cleared either way; a refresh that failed leaves concepts
+            # or search still showing it
+            "warnings": refresh_warnings,
         }
 
     except HTTPException:

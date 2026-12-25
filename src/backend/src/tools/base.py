@@ -259,13 +259,32 @@ def permission_refusal(
     )
 
 
+def caller_may_run(tool: "BaseTool", caller: Optional[ToolCaller]) -> bool:
+    """Whether a tool's declared permission and identity needs let ``caller`` run it.
+
+    The one rule behind ``check_tool_permission`` (a call) and ``BaseTool.listed_for``
+    (MCP ``tools/list``). It logs nothing: leaving a tool out of a list is not a refusal.
+    """
+    required = getattr(tool, "required_permission", None)
+    if not required:
+        return False
+    if getattr(tool, "requires_user_identity", False) and not (caller and caller.email):
+        return False
+    if required == ANY_CALLER:
+        return True
+    return caller is not None and caller.has_level(*required)
+
+
 def check_tool_permission(tool: "BaseTool", ctx: ToolContext) -> Optional[ToolResult]:
     """Apply a tool's declared ``required_permission``; ``None`` means it may run.
 
     Called by every runner (``ToolRegistry.execute`` and the MCP handler)
     before ``execute``. Fails closed: a tool that declares nothing is refused
-    (``ANY_CALLER`` is the explicit "no feature level needed").
+    (``ANY_CALLER`` is the explicit "no feature level needed"). The decision is
+    ``caller_may_run``; the rest words and logs the refusal.
     """
+    if caller_may_run(tool, getattr(ctx, "caller", None)):
+        return None
     required = getattr(tool, "required_permission", None)
     if (
         required
@@ -296,8 +315,6 @@ def check_tool_permission(tool: "BaseTool", ctx: ToolContext) -> Optional[ToolRe
             error="Not allowed: this tool declares no required permission.",
             error_code=TOOL_NOT_PERMITTED_CODE,
         )
-    if required == ANY_CALLER:
-        return None
     feature_id, required_level = required
     return permission_refusal(ctx, feature_id, required_level, tool.name)
 
@@ -340,10 +357,11 @@ class BaseTool(ABC):
     def listed_for(self, caller: Optional["ToolCaller"]) -> bool:
         """Whether MCP ``tools/list`` offers this tool to ``caller`` (after the scope check).
 
-        True by default. A tool that could only refuse this caller overrides it, so an agent
-        isn't offered a tool it can never use. ``tools/call`` still checks on its own.
+        By default the rule ``tools/call`` applies (``caller_may_run``), so an agent isn't
+        offered a tool that refuses it on every call. A tool that refuses more callers than
+        its declaration says narrows this further. ``tools/call`` still checks on its own.
         """
-        return True
+        return caller_may_run(self, caller)
     
     @abstractmethod
     async def execute(self, ctx: ToolContext, **kwargs) -> ToolResult:

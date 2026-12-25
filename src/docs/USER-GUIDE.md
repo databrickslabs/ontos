@@ -3216,7 +3216,7 @@ curl -X POST https://your-ontos-instance/mcp \
 |--------|-------------|
 | `initialize` | Initialize MCP session |
 | `ping` | Health check |
-| `tools/list` | List available tools (filtered by token scopes) |
+| `tools/list` | List the tools the token's scopes and the caller's permissions allow |
 | `tools/call` | Execute a specific tool |
 
 ### Tool Discovery
@@ -3259,7 +3259,7 @@ Use `tools/list` to discover available tools:
 }
 ```
 
-**Note**: Only tools matching your token's scopes are returned.
+**Note**: Only tools that match your token's scopes and that you have permission to run are returned. An API key used without a signed-in user is Read-only, so tools that change data or need a user are left out.
 
 ### Executing Tools
 

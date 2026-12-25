@@ -2060,7 +2060,8 @@ async def get_contract_schemas(
             SchemaObjectDb.description,
             sa_func.count(SchemaPropertyDb.id).label("property_count")
         )
-        .outerjoin(SchemaPropertyDb, SchemaPropertyDb.object_id == SchemaObjectDb.id)
+        .outerjoin(SchemaPropertyDb, (SchemaPropertyDb.object_id == SchemaObjectDb.id)
+                   & SchemaPropertyDb.parent_property_id.is_(None))
         .filter(SchemaObjectDb.contract_id == contract_id)
         .group_by(SchemaObjectDb.id)
         .order_by(SchemaObjectDb.name)
@@ -2166,11 +2167,12 @@ async def get_schema_properties(
     _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
     _contract: DataContractDb = Depends(readable_contract),
 ):
-    """Get paginated properties for a specific schema object.
+    """Get paginated root properties with their nested children.
 
     Use limit=0 to return all properties without pagination (e.g. for the edit dialog).
     """
-    from sqlalchemy import func as sa_func
+    from sqlalchemy import select
+    from src.utils.odcs_property_hierarchy import nest_properties
     from src.utils.property_custom_properties import SCHEMA_PROPERTY_ORDER
 
     schema_obj = (
@@ -2181,16 +2183,33 @@ async def get_schema_properties(
     if not schema_obj:
         raise HTTPException(status_code=404, detail=f"Schema '{schema_name}' not found")
 
-    total = db.query(sa_func.count(SchemaPropertyDb.id)).filter(SchemaPropertyDb.object_id == schema_obj.id).scalar()
-
     query = (
         db.query(SchemaPropertyDb)
-        .filter(SchemaPropertyDb.object_id == schema_obj.id)
-        .order_by(*SCHEMA_PROPERTY_ORDER)  # the contract's column order
+        .filter(SchemaPropertyDb.object_id == schema_obj.id,
+                SchemaPropertyDb.parent_property_id.is_(None))
     )
+    total = query.count()
+    query = query.order_by(*SCHEMA_PROPERTY_ORDER)
     if limit > 0:
         query = query.offset(skip).limit(limit)
-    props = query.all()
+    roots = query.all()
+
+    # Page roots first, then load only their descendants. Sibling positions
+    # restart under each parent and must not interleave children into root pages.
+    descendants = select(SchemaPropertyDb.id).where(
+        SchemaPropertyDb.id.in_([p.id for p in roots]),
+    ).cte('property_descendants', recursive=True)
+    descendants = descendants.union_all(
+        select(SchemaPropertyDb.id)
+        .join(descendants, SchemaPropertyDb.parent_property_id == descendants.c.id)
+        .where(SchemaPropertyDb.object_id == schema_obj.id)
+    )
+    props = (
+        db.query(SchemaPropertyDb)
+        .filter(SchemaPropertyDb.id.in_(select(descendants.c.id)))
+        .order_by(*SCHEMA_PROPERTY_ORDER)  # the contract's column order
+        .all()
+    )
     from src.utils.property_custom_properties import custom_properties_by_property, decode_value
     custom_props = custom_properties_by_property(db, [p.id for p in props])
 
@@ -2237,7 +2256,7 @@ async def get_schema_properties(
             item["logicalTypeOptions"] = options
         items.append(item)
 
-    return {"items": items, "total": total, "skip": skip, "limit": limit}
+    return {"items": nest_properties(props, items), "total": total, "skip": skip, "limit": limit}
 
 
 @router.get('/data-contracts/{contract_id}/odcs/export')

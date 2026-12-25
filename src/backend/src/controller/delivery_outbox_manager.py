@@ -102,10 +102,15 @@ def _data_product_model() -> type:
     return DataProductDb
 
 
-# The import path (#1671) and the re-delivery use the outbox; the other delivery
-# callers move to it once #1674 (Indirect delivery in the request) is merged.
+def _data_contract_model() -> type:
+    from src.db_models.data_contracts import DataContractDb
+    return DataContractDb
+
+
+# Product imports and contract saves persist delivery intent in their transaction.
 ENTITY_KINDS: Dict[str, _EntityKind] = {
     'DataProduct': _EntityKind(_data_product_model, 'product_update'),
+    'DataContract': _EntityKind(_data_contract_model, 'contract_update'),
 }
 
 

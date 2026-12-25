@@ -70,6 +70,7 @@ from src.models.tags import DEFAULT_NAMESPACE_NAME, TAG_NAMESPACE_SEPARATOR
 from src.common.entity_kind import classify_import_entity, describe_import_entity
 from src.common.api_errors import CodedValueError
 from src.common.lifecycle_status import check_status_unchanged
+from src.utils.odcs_property_hierarchy import nest_properties, property_rows
 from src.common.version_visibility import caller_identities, owns_draft
 
 from src.controller.lifecycle_service import lifecycle_service
@@ -1419,6 +1420,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if description:
             odcs['description'] = description
             
+        property_hierarchies = []
         # Build schema array from relationships
         if hasattr(db_obj, 'schema_objects') and db_obj.schema_objects:
             relationship_ids = all_relationship_ids or _writes_relationship_ids(db_obj.api_version)
@@ -1703,6 +1705,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     if ctx_dict:
                         schema_dict['context'] = ctx_dict
 
+                property_hierarchies.append((list(schema_obj.properties), schema_dict))
                 schema.append(schema_dict)
             odcs['schema'] = schema
 
@@ -2046,6 +2049,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             # Log error but don't fail export
             logger.warning(f"Failed to inject semantic assignments during ODCS export: {e}")
 
+        # Keep semantic-link injection above independent of nesting depth.
+        for rows, document in property_hierarchies:
+            document['properties'] = nest_properties(rows, document['properties'])
+
         return odcs
 
     # --- App startup data loader ---
@@ -2261,12 +2268,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
             properties = schema_dict.get('properties', [])
 
-            for position, prop_data in enumerate(properties or []):
-                if hasattr(prop_data, 'model_dump'):
-                    prop_dict = prop_data.model_dump()
-                else:
-                    prop_dict = prop_data
-
+            for prop_dict, prop_id, parent_id, position in property_rows(properties):
                 logical_type_options = read_type_options(prop_dict)
                 # ontos.* custom properties are type options, not custom properties;
                 # an array's items.logicalType is its item type
@@ -2300,10 +2302,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if prop_dict.get('transformSourceObjects'):
                     transform_source_objects_json = json.dumps(prop_dict['transformSourceObjects']) if isinstance(prop_dict['transformSourceObjects'], list) else str(prop_dict['transformSourceObjects'])
 
-                prop_id = str(uuid4())
                 prop = SchemaPropertyDb(
                     id=prop_id,
                     object_id=schema_obj_id,
+                    parent_property_id=parent_id,
                     stable_id=prop_dict.get('id'),
                     name=prop_dict.get('name', 'column'),
                     logical_type=prop_dict.get('logicalType') or prop_dict.get('logical_type', 'string'),
@@ -3358,6 +3360,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
             self._assign_tags_on_create(db, created.id, data_dict.get('tags'), current_user)
 
+            # Persist delivery intent with the contract; attempt it only after commit.
+            self._queue_delivery_after_commit(
+                db, created, DeliveryChangeType.CONTRACT_CREATE, user=current_user,
+            )
             db.commit()
             db.refresh(created)
             
@@ -3379,14 +3385,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for contract creation: {log_err}")
-            
-            # Queue delivery for active modes
-            self._queue_delivery(
-                entity=created,
-                change_type=DeliveryChangeType.CONTRACT_CREATE,
-                user=current_user,
-                background_tasks=background_tasks,
-            )
             
             self._update_search_index(created, db)
             return created
@@ -3814,6 +3812,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         semantic_manager=semantic_manager, commit=False,
                     )
 
+            # Persist delivery intent with the contract; attempt it only after commit.
+            self._queue_delivery_after_commit(
+                db, updated, DeliveryChangeType.CONTRACT_UPDATE, user=current_user,
+            )
             db.commit()
             if semantic_manager is not None:
                 semantic_manager.apply_graph_changes()
@@ -3837,14 +3839,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for contract update: {log_err}")
-            
-            # Queue delivery for active modes
-            self._queue_delivery(
-                entity=updated,
-                change_type=DeliveryChangeType.CONTRACT_UPDATE,
-                user=current_user,
-                background_tasks=background_tasks,
-            )
             
             self._update_search_index(updated, db)
             return updated
@@ -8965,6 +8959,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 if options:
                     item["logicalTypeOptions"] = options
                 prop_items.append(item)
+
+            prop_items = nest_properties(props_by_object.get(schema_obj.id, []), prop_items)
 
             schema_objects.append(SchemaObject(
                 name=schema_obj.name,

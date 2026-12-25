@@ -1,0 +1,98 @@
+"""The schema editor loads root columns with nested children, then saves that tree."""
+import uuid
+
+import pytest
+import yaml
+
+from src.db_models.data_contracts import SchemaObjectDb, SchemaPropertyDb
+
+
+@pytest.fixture
+def nested_contract(client, db_session):
+    response = client.post('/api/data-contracts', json={
+        'name': f'Event Payload {uuid.uuid4().hex}', 'version': '1.0.0',
+        'status': 'active', 'apiVersion': 'v3.1.0',
+        'schema': [{'name': 'events', 'logicalType': 'object', 'properties': [
+            {'name': 'payload', 'logicalType': 'object', 'properties': [
+                {'name': 'kind', 'logicalType': 'string', 'required': True,
+                 'customProperties': [{'property': 'tier', 'value': 'gold'}],
+                 'quality': [{'type': 'library', 'metric': 'nullValues', 'mustBe': 0}]},
+                {'name': 'details', 'logicalType': 'object', 'properties': [
+                    {'name': 'kind', 'logicalType': 'string', 'physicalType': 'STRING'},
+                ]},
+            ]},
+            {'name': 'event_id', 'logicalType': 'string'},
+        ]}],
+    })
+    assert response.status_code == 200, response.text
+    cid = response.json()['id']
+    obj = db_session.query(SchemaObjectDb).filter_by(contract_id=cid).one()
+    assert db_session.query(SchemaPropertyDb).filter_by(object_id=obj.id).count() == 5
+    return cid, obj.id
+
+
+def _properties(client, cid, **params):
+    response = client.get(f'/api/data-contracts/{cid}/schemas/events/properties', params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _exported_schema(client, cid):
+    response = client.get(f'/api/data-contracts/{cid}/odcs/export')
+    assert response.status_code == 200, response.text
+    return yaml.safe_load(response.text)['schema']
+
+
+def test_editor_get_then_put_keeps_five_rows_across_repeated_saves(client, db_session, nested_contract):
+    cid, object_id = nested_contract
+    original = _exported_schema(client, cid)
+    for _ in range(3):
+        page = _properties(client, cid, limit=0)
+        # Exercise the actual editor input before asserting the fixed response shape.
+        response = client.put(f'/api/data-contracts/{cid}', json={
+            'schema': [{'name': 'events', 'properties': page['items']}],
+        })
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        obj = db_session.query(SchemaObjectDb).filter_by(contract_id=cid).one()
+        assert db_session.query(SchemaPropertyDb).filter_by(object_id=obj.id).count() == 5
+        assert _exported_schema(client, cid) == original
+        assert page['total'] == 2
+        assert [p['name'] for p in page['items']] == ['payload', 'event_id']
+        assert page['items'][0]['properties'][0]['customProperties'] == {'tier': 'gold'}
+        assert page['items'][0]['properties'][1]['properties'][0]['name'] == 'kind'
+
+
+@pytest.mark.parametrize('skip,limit,names', [
+    (0, 1, ['payload']), (1, 1, ['event_id']), (2, 1, []),
+    (0, 50, ['payload', 'event_id']), (10, 0, ['payload', 'event_id']),
+])
+def test_pagination_counts_roots_and_keeps_each_subtree_together(client, nested_contract, skip, limit, names):
+    cid, _ = nested_contract
+    page = _properties(client, cid, skip=skip, limit=limit)
+    assert page['total'] == 2
+    assert (page['skip'], page['limit']) == (skip, limit)
+    assert [p['name'] for p in page['items']] == names
+    if names and names[0] == 'payload':
+        children = page['items'][0]['properties']
+        assert [p['name'] for p in children] == ['kind', 'details']
+        assert children[1]['properties'][0]['name'] == 'kind'
+
+
+def test_contract_and_schema_counts_match_root_pagination(client, nested_contract):
+    cid, _ = nested_contract
+    contract = client.get(f'/api/data-contracts/{cid}')
+    assert contract.status_code == 200, contract.text
+    assert contract.json()['schema'][0]['propertyCount'] == 2
+    schemas = client.get(f'/api/data-contracts/{cid}/schemas')
+    assert schemas.status_code == 200, schemas.text
+    assert schemas.json()[0]['propertyCount'] == 2
+
+
+def test_empty_schema_page_returns_no_rows(client, db_session, nested_contract):
+    cid, _ = nested_contract
+    db_session.add(SchemaObjectDb(id=str(uuid.uuid4()), contract_id=cid, name='empty'))
+    db_session.commit()
+    response = client.get(f'/api/data-contracts/{cid}/schemas/empty/properties')
+    assert response.status_code == 200, response.text
+    assert response.json() == {'items': [], 'total': 0, 'skip': 0, 'limit': 50}

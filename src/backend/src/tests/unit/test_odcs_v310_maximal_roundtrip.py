@@ -28,7 +28,6 @@ SCHEMA = Path(__file__).parent.parent.parent / "schemas" / "odcs-json-schema-v3.
 # are known not to round-trip yet, with the reason. Everything below a path is
 # covered.
 KNOWN_GAPS = {
-    'schema[].properties[].properties': 'nested columns of an object column are not stored',
     'schema[].properties[].items': 'the ODCS `items` of an array column is not stored',
     '*.customProperties[].description': 'custom properties have no description column',
     '*.authoritativeDefinitions[].description':

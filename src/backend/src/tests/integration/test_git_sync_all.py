@@ -145,8 +145,10 @@ def test_sync_all_writes_every_record_and_deletes_the_orphans(service, cloned, r
     assert result.errors == []
     assert result.unchanged == 0
 
-    assert _doc(repo, 'contracts/orders-v2-0-0.yaml')['metadata'] == {
-        **_doc(repo, 'contracts/orders-v2-0-0.yaml')['metadata'], 'id': 'c2', 'version': '2.0.0'}
+    contract_doc = _doc(repo, 'contracts/orders-v2-0-0.yaml')
+    assert (contract_doc['kind'], contract_doc['id'], contract_doc['version']) == (
+        'DataContract', 'c2', '2.0.0')
+    assert 'spec' not in contract_doc
     assert _doc(repo, 'config/online-sales-domain.yaml')['spec']['parentId'] == 'd1'
     assert _doc(repo, 'config/steward-role.yaml')['spec']['assignedGroups'] == ['stewards']
     assert _doc(repo, 'config/classification-namespace.yaml')['spec']['tags'] == [
@@ -588,3 +590,29 @@ def test_an_unchanged_file_someone_else_committed_is_not_claimed(service, cloned
 
     assert path not in cloned.owned_files()
     assert set(cloned.owned_files()) == set(owned) - {path}
+
+
+def test_a_cyclic_contract_hierarchy_keeps_the_previous_git_file(service, cloned, db_session):
+    from src.db_models.data_contracts import SchemaObjectDb, SchemaPropertyDb
+
+    contract = DataContractDb(id='cycle-contract', name='Event Payload', version='1.0.0', status='active')
+    obj = SchemaObjectDb(id='cycle-object', name='events', logical_type='object')
+    prop = SchemaPropertyDb(id='cycle-property', name='payload', logical_type='object')
+    obj.properties = [prop]
+    contract.schema_objects = [obj]
+    db_session.add(contract)
+    db_session.flush()
+    first = service.sync_all(db_session)
+    assert first.errors == []
+    path = cloned.repo_dir / 'contracts/event-payload-v1-0-0.yaml'
+    before = path.read_bytes()
+
+    prop.parent_property_id = prop.id
+    db_session.flush()
+    result = service.sync_all(db_session)
+
+    assert [(error['code'], error['entity_id']) for error in result.errors] == [
+        ('git_sync_serialize_failed', contract.id),
+    ]
+    assert path.read_bytes() == before
+    assert result.deleted == []

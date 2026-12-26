@@ -16,8 +16,9 @@ from .instance_identity import resolve_instance_identity
 from .mcp_tool_profiles import (
     DEFAULT_MCP_TOOL_PROFILE,
     McpToolProfileUnknownError,
+    McpToolProfileConfigError,
+    check_mcp_tool_profile,
     normalize_mcp_tool_profile,
-    resolve_mcp_tool_profile,
 )
 from .sanitization import coerce_branding_url, coerce_hex_color
 from .logging import get_logger
@@ -509,11 +510,19 @@ class Settings(BaseSettings):
         """
         self.MCP_TOOL_PROFILE = normalize_mcp_tool_profile(self.MCP_TOOL_PROFILE)
         try:
-            resolve_mcp_tool_profile(self.MCP_TOOL_PROFILE)
+            check_mcp_tool_profile(self.MCP_TOOL_PROFILE)
         except McpToolProfileUnknownError as e:
             logger.critical(
                 "Unknown MCP tool profile, refusing to start (%s): MCP_TOOL_PROFILE=%r, "
                 "available: %s", e.code, self.MCP_TOOL_PROFILE, ", ".join(e.params["available"]),
+            )
+            raise
+        except (McpToolProfileConfigError, OSError, yaml.YAMLError) as e:
+            # The file ships with the app: a missing, unreadable or malformed one points
+            # at an edited or damaged package, so say which and stop.
+            logger.critical(
+                "MCP tool profile definitions are unusable, refusing to start (%s): %s: %s",
+                getattr(e, "code", "mcp_tool_profiles_unreadable"), type(e).__name__, e,
             )
             raise
         return self

@@ -25,6 +25,7 @@ from src.common.mcp_tool_profiles import (
 )
 from src.models.users import UserInfo
 from src.routes.mcp_routes import MCP_TOOL_NOT_IN_PROFILE, MCPError, MCPHandler
+from src.models.mcp import JSONRPCRequest
 from src.tools.registry import create_default_registry
 
 SUE = UserInfo(email="sue@example.com", username="sue@example.com", user="Sue", ip=None,
@@ -67,18 +68,34 @@ def _call(handler, name):
 # ---------------------------------------------------------------- the definitions
 
 
+def _profile(name):
+    return resolve_mcp_tool_profile(name, create_default_registry().list_tool_names())
+
+
 def test_every_registered_tool_is_in_a_profile(registered):
     """A new tool must be classified: add it to the profiles in mcp_tool_profiles.yaml."""
     config = load_mcp_tool_profiles()
-    classified = set().union(*config.profiles.values())
+    # ``tools: all`` (full) cannot hide a tool, so only the explicit profiles classify.
+    classified = set(config.full_only).union(
+        *(t for t in config.profiles.values() if t is not None)
+    )
     assert sorted(registered - classified) == []
+
+
+def test_a_full_only_tool_is_in_no_other_profile():
+    config = load_mcp_tool_profiles()
+    for name, tools in config.profiles.items():
+        if tools is not None:
+            assert sorted(config.full_only & tools) == [], name
 
 
 def test_no_profile_names_a_tool_that_is_not_registered(registered):
     config = load_mcp_tool_profiles()
     for name, tools in config.profiles.items():
-        assert sorted(tools - registered) == [], name
+        if tools is not None:
+            assert sorted(tools - registered) == [], name
     assert sorted(config.floor - registered) == []
+    assert sorted(config.full_only - registered) == []
 
 
 def test_the_floor_is_in_every_profile():
@@ -86,23 +103,23 @@ def test_the_floor_is_in_every_profile():
     assert {"get_app_state", "search_ontos_handbook", "global_search"} <= config.floor
     assert config.profiles
     for name, tools in config.profiles.items():
-        assert config.floor <= tools, name
+        assert tools is None or config.floor <= tools, name
 
 
 def test_the_default_profile_exposes_every_tool(registered):
-    assert resolve_mcp_tool_profile(DEFAULT_MCP_TOOL_PROFILE) == registered
+    assert _profile(DEFAULT_MCP_TOOL_PROFILE) == registered
 
 
 def test_the_read_only_profile_has_no_write_scoped_tool():
     registry = create_default_registry()
-    for name in resolve_mcp_tool_profile("read-only"):
+    for name in _profile("read-only"):
         scope = getattr(registry.get(name), "required_scope", None) or ""
         assert not scope.endswith(":write"), name
 
 
 def test_profiles_are_nested_read_only_curator_full():
     names = ("read-only", "curator", "full")
-    read_only, curator, full = (resolve_mcp_tool_profile(n) for n in names)
+    read_only, curator, full = (_profile(n) for n in names)
     assert read_only < curator < full
 
 
@@ -115,7 +132,7 @@ def test_an_unknown_profile_is_refused_with_a_code():
 
 
 def test_blank_profile_means_the_default():
-    assert resolve_mcp_tool_profile("  ") == resolve_mcp_tool_profile(DEFAULT_MCP_TOOL_PROFILE)
+    assert _profile("  ") == _profile(DEFAULT_MCP_TOOL_PROFILE)
 
 
 def _write(tmp_path, doc):
@@ -144,6 +161,19 @@ def test_the_floor_is_added_to_every_profile(tmp_path):
     }))
     assert config.profiles["small"] == {"f"}
     assert config.profiles["full"] == {"a", "f"}
+
+
+def test_a_tools_all_profile_is_every_registered_tool_even_a_new_one(tmp_path, monkeypatch):
+    path = _write(tmp_path, {"floor": ["f"], "profiles": {"full": {"tools": "all"}}})
+    assert load_mcp_tool_profiles(path).profiles["full"] is None
+    monkeypatch.setattr(profiles, "DEFAULT_PROFILES_PATH", path)
+    profiles._load_default.cache_clear()
+    try:
+        assert resolve_mcp_tool_profile("full", ["a", "brand_new_tool"]) == {"a", "brand_new_tool"}
+        with pytest.raises(ValueError):
+            resolve_mcp_tool_profile("full")
+    finally:
+        profiles._load_default.cache_clear()
 
 
 def test_the_default_profile_must_be_defined(tmp_path):
@@ -177,6 +207,26 @@ def test_a_known_profile_starts_and_unset_means_the_default(tmp_path, monkeypatc
     assert _settings(tmp_path, monkeypatch, "  curator ").MCP_TOOL_PROFILE == "curator"
 
 
+@pytest.mark.parametrize("breakage", ["missing", "malformed", "invalid"])
+def test_a_broken_profile_file_is_logged_critical_and_stops_startup(
+    tmp_path, monkeypatch, caplog, breakage
+):
+    path = tmp_path / "profiles.yaml"
+    if breakage == "malformed":
+        path.write_text("floor: [a\nprofiles: {")
+    elif breakage == "invalid":
+        path.write_text("floor: []\nprofiles: {}\n")
+    monkeypatch.setattr(profiles, "DEFAULT_PROFILES_PATH", path)
+    profiles._load_default.cache_clear()
+    try:
+        with caplog.at_level("CRITICAL"), pytest.raises(Exception):
+            _settings(tmp_path, monkeypatch, None)
+    finally:
+        profiles._load_default.cache_clear()
+    assert any("MCP tool profile definitions are unusable" in r.getMessage()
+               for r in caplog.records if r.levelname == "CRITICAL")
+
+
 # ---------------------------------------------------------------- tools/list
 
 
@@ -199,7 +249,7 @@ def test_listing_without_a_profile_setting_keeps_every_tool(registered, verified
 @pytest.mark.parametrize("profile", ["read-only", "curator", "full"])
 def test_listing_is_the_profile_for_a_token_with_every_scope(profile, verified_admin):
     listed = _listed(_handler(profile, headers=FORWARDED))
-    assert listed == resolve_mcp_tool_profile(profile)
+    assert listed == _profile(profile)
 
 
 def test_the_floor_is_listed_even_for_the_smallest_token_scopes():
@@ -215,7 +265,7 @@ def test_a_profile_never_adds_a_tool_the_token_scopes_deny():
 
 
 def test_scopes_still_narrow_inside_the_profile():
-    profile = resolve_mcp_tool_profile("curator")
+    profile = _profile("curator")
     listed = _listed(_handler("curator", scopes=["tags:read", "tags:write"]))
     assert "create_tag" in listed and "delete_tag" not in listed
     assert listed <= profile
@@ -242,6 +292,20 @@ def test_a_tool_outside_the_profile_is_refused_with_a_code_and_audited():
     actions = [c.kwargs["action"] for c in audit.log_action.call_args_list]
     assert actions == ["PROFILE_VIOLATION"]
     assert audit.log_action.call_args.kwargs["success"] is False
+
+
+def test_the_profile_check_comes_before_the_identity_check():
+    """A forwarded token that cannot be verified still gets PROFILE_VIOLATION for a tool
+    outside the profile, not IDENTITY_REJECTED."""
+    audit = MagicMock()
+    handler = _handler("read-only", headers=FORWARDED, audit=audit)
+    handler._request.app.state.users_manager.get_current_user.side_effect = RuntimeError("nope")
+    response = _run(handler.handle(JSONRPCRequest(
+        id=1, method="tools/call", params={"name": "delete_domain", "arguments": {}},
+    )))
+    assert response.error.code == MCP_TOOL_NOT_IN_PROFILE
+    actions = [c.kwargs["action"] for c in audit.log_action.call_args_list]
+    assert actions == ["PROFILE_VIOLATION"]
 
 
 def test_a_tool_inside_the_profile_still_runs():
@@ -276,7 +340,7 @@ def test_the_role_check_still_applies_inside_the_profile(monkeypatch):
 
     monkeypatch.setattr(tool_caller, "resolve_effective_permissions", _levels)
     monkeypatch.setattr(mcp_routes, "get_obo_workspace_client", lambda *a, **k: object())
-    assert "create_domain" in resolve_mcp_tool_profile("curator")
+    assert "create_domain" in _profile("curator")
     handler = _handler("curator", headers=FORWARDED)
     assert "create_domain" in _listed(handler)
     out = _call(handler, "create_domain")

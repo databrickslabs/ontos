@@ -7,7 +7,7 @@ apply it first, and the token scopes and the caller's role gate what is left.
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Optional
+from typing import Any, Dict, FrozenSet, Iterable, Optional
 
 import yaml
 
@@ -15,6 +15,9 @@ from .api_errors import CodedValueError
 
 # The profile in effect when MCP_TOOL_PROFILE is unset: every tool, as before profiles.
 DEFAULT_MCP_TOOL_PROFILE = "full"
+
+# ``tools: all`` in a profile: every registered tool, whatever it is.
+ALL_TOOLS = "all"
 
 DEFAULT_PROFILES_PATH = Path(__file__).parent.parent / "data" / "mcp_tool_profiles.yaml"
 
@@ -33,10 +36,15 @@ class McpToolProfileConfigError(CodedValueError):
 
 @dataclass(frozen=True)
 class McpToolProfiles:
-    """The mandatory floor and the profiles; each profile already includes the floor."""
+    """The mandatory floor and the profiles; each profile already includes the floor.
+
+    ``full_only`` are the tools classified as offered by no profile but ``full``.
+    A profile defined with ``tools: all`` maps to ``None``: every registered tool.
+    """
 
     floor: FrozenSet[str]
-    profiles: Dict[str, FrozenSet[str]]
+    full_only: FrozenSet[str]
+    profiles: Dict[str, Optional[FrozenSet[str]]]
 
 
 def _names(value: Any, where: str) -> FrozenSet[str]:
@@ -72,17 +80,21 @@ def _parse(doc: Any) -> McpToolProfiles:
     raw = doc.get("profiles")
     if not isinstance(raw, dict) or not raw:
         raise McpToolProfileConfigError("No profile is defined", where="profiles")
-    profiles: Dict[str, FrozenSet[str]] = {}
+    profiles: Dict[str, Optional[FrozenSet[str]]] = {}
     for name, body in raw.items():
         if not isinstance(body, dict):
             raise McpToolProfileConfigError(f"Profile '{name}' must be a mapping", where=str(name))
+        if body.get("tools") == ALL_TOOLS:
+            profiles[str(name)] = None
+            continue
         profiles[str(name)] = _names(body.get("tools"), f"profiles.{name}.tools") | floor
     if DEFAULT_MCP_TOOL_PROFILE not in profiles:
         raise McpToolProfileConfigError(
             f"The default profile '{DEFAULT_MCP_TOOL_PROFILE}' is not defined",
             where=DEFAULT_MCP_TOOL_PROFILE,
         )
-    return McpToolProfiles(floor=floor, profiles=profiles)
+    full_only = _names(doc.get("full_only", []), "full_only")
+    return McpToolProfiles(floor=floor, full_only=full_only, profiles=profiles)
 
 
 def normalize_mcp_tool_profile(name: Optional[str]) -> str:
@@ -90,12 +102,7 @@ def normalize_mcp_tool_profile(name: Optional[str]) -> str:
     return (name or "").strip() or DEFAULT_MCP_TOOL_PROFILE
 
 
-def resolve_mcp_tool_profile(name: Optional[str]) -> FrozenSet[str]:
-    """The tool names of a profile (floor included).
-
-    Raises:
-        McpToolProfileUnknownError: If no profile has that name
-    """
+def _known_profile(name: Optional[str]) -> Optional[FrozenSet[str]]:
     key = normalize_mcp_tool_profile(name)
     profiles = load_mcp_tool_profiles().profiles
     if key not in profiles:
@@ -105,3 +112,34 @@ def resolve_mcp_tool_profile(name: Optional[str]) -> FrozenSet[str]:
             profile=key, available=available,
         )
     return profiles[key]
+
+
+def check_mcp_tool_profile(name: Optional[str]) -> None:
+    """Raise when no profile has that name (the startup check).
+
+    Raises:
+        McpToolProfileUnknownError: If no profile has that name
+    """
+    _known_profile(name)
+
+
+def resolve_mcp_tool_profile(
+    name: Optional[str], registered: Optional[Iterable[str]] = None
+) -> FrozenSet[str]:
+    """The tool names of a profile (floor included).
+
+    Args:
+        name: The profile name
+        registered: The registered tool names; a profile defined with ``tools: all``
+            is exactly these (required for such a profile)
+
+    Raises:
+        McpToolProfileUnknownError: If no profile has that name
+        ValueError: If the profile is ``tools: all`` and ``registered`` is not given
+    """
+    tools = _known_profile(name)
+    if tools is not None:
+        return tools
+    if registered is None:
+        raise ValueError("The registered tool names are needed to resolve a 'tools: all' profile")
+    return frozenset(registered)

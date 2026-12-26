@@ -3153,11 +3153,11 @@ An administrator can narrow which tools the MCP server offers at all, whatever t
 
 | Profile | Tools |
 |---------|-------|
-| `full` (default) | Every tool, as before profiles existed |
+| `full` (default) | Every registered tool, as before profiles existed, including tools added later |
 | `curator` | Reads, plus tools that create or change entities; no deletes |
 | `read-only` | Reads and searches only; nothing is created, changed, recorded or deleted |
 
-Every profile includes a mandatory floor: `get_app_state`, `search_ontos_handbook` and `global_search`, so basic discovery always works. `tools/list` leaves out tools outside the profile and `tools/call` refuses them with error `-32004` (`mcp_tool_not_in_profile`). A profile only narrows: the token's scopes and the caller's Ontos role still apply to the tools it keeps, so a profile never grants anything. A name that is not defined stops the app at startup with the list of profiles to choose from. The profile applies to the MCP endpoint only, not to Ask Ontos. Changing it takes a restart.
+Every profile includes a mandatory floor: `get_app_state`, `search_ontos_handbook` and `global_search`, so basic discovery always works. `tools/list` leaves out tools outside the profile and `tools/call` refuses them with error `-32004` (`mcp_tool_not_in_profile`), before the caller's identity is checked. A profile only narrows: the token's scopes and the caller's Ontos role still apply to the tools it keeps, so a profile never grants anything. A name that is not defined stops the app at startup with the list of profiles to choose from. The profile applies to the MCP endpoint only, not to Ask Ontos. Changing it takes a restart.
 
 ### Using the MCP Endpoint
 

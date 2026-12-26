@@ -17,33 +17,94 @@ permissions:
   contents: read
 
 jobs:
-  backend-tests:
-    name: Backend Tests
+  # The unit tests run in shards balanced by the per-file durations measured on
+  # previous runs (src/scripts/integration_shards.py, as in integration-tests.yml).
+  # The durations live in the Actions cache under unit-durations-<run_id>-<attempt>;
+  # a run restores the latest entry of its own ref, else of its base / the default
+  # branch. They only change the balance and the shard count, never which tests
+  # run. "Backend Tests" below combines the shards' coverage and keeps the name of
+  # the required check.
+  #
+  # The jobs that run `hatch -e dev` set it up with .github/actions/setup-hatch-env:
+  # it restores the dev env from the Actions cache (saved only by pushes to
+  # development/main) and then installs the pinned requirements into it.
+  backend-tests-plan:
+    name: Plan Backend Test Shards
     runs-on:
       group: databrickslabs-protected-runner-group
       labels: linux-ubuntu-latest
-    # The suite runs 13-15 min on development since the 1.2 merges (ARF alone
-    # adds ~30 migrations and their tests). 15 cancelled #1926 in the merge
-    # queue; 25 leaves headroom without hiding a hung run for long.
-    timeout-minutes: 25
+    timeout-minutes: 5
     permissions:
       contents: read
-      id-token: write # JFrog OIDC
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      # Names this plan's artifacts. "Re-run failed jobs" reuses this job and
+      # its outputs, so the re-run shards join the passed ones' results; a
+      # full re-run plans again (N may change) and ignores the old artifacts.
+      attempt: ${{ github.run_attempt }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-python-jfrog
+      # Standard library only: nothing is installed, so no JFrog token (the PR's
+      # own script runs in this job and must not see one) and no id-token.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
-        working-directory: ./src
+      - name: Restore test durations
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: unit-durations.json
+          key: unit-durations-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: unit-durations-
+
+      # The testpaths of src/pyproject.toml, minus the files the conftests
+      # quarantine with collect_ignore (pytest doesn't apply it to files given
+      # on the command line). Missing or invalid durations fall back to weights
+      # by test count and 4 shards (with a warning). About 1100 s of test time
+      # on 2 workers per shard at 120 s each gives 5 shards (the max).
+      - name: Plan shards
+        id: plan
         run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+          matrix=$(python src/scripts/integration_shards.py plan \
+            --durations unit-durations.json \
+            --tests-dir src/backend/src/tests/unit \
+            --tests-dir src/backend/tests \
+            --default-shards 4 --max-shards 5 --target-seconds 120 --workers 2 \
+            --plan-out plan.json)
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-plan-${{ github.run_attempt }}
+          path: plan.json
+          retention-days: 3
+          overwrite: true
+
+  backend-tests-shard:
+    name: Backend Tests (shard ${{ matrix.shard }}/${{ matrix.of }})
+    needs: backend-tests-plan
+    runs-on:
+      group: databrickslabs-protected-runner-group
+      labels: linux-ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # JFrog OIDC
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.backend-tests-plan.outputs.matrix) }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Python, hatch and the dev env (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - name: Run tests with coverage
         working-directory: ./src
@@ -53,18 +114,188 @@ jobs:
           DATABRICKS_CATALOG: test_catalog
           DATABRICKS_SCHEMA: test_schema
           DATABRICKS_VOLUME: test_volume
-          APP_AUDIT_LOG_DIR: /tmp/audit_logs
+          # Under the runner's own temp dir, not a shared /tmp path: two
+          # shards on one host would otherwise write the same audit log files
+          APP_AUDIT_LOG_DIR: ${{ runner.temp }}/audit_logs
+          # One raw data file per shard; "Backend Tests" combines them
+          COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
+          # Passed as data, not interpolated into the script
+          SHARD_FILES: ${{ matrix.files }}
+          SHARD_INDEX: ${{ matrix.shard }}
+        # 2 workers per shard: the runners have 2 vCPUs (-n auto gives 2, and
+        # psutil isn't installed, so that's os.cpu_count). The unit tests are
+        # CPU-bound, and every xdist worker collects all of its shard's files
+        # again: a 3rd worker slowed collection more than it sped up the tests
+        # (2.4 min to collect 212 files with 3 workers). The addopts of
+        # pyproject.toml are replaced: they ask for the html/xml/term reports,
+        # which only the combined data can give.
         run: |
-          # -n auto: one xdist worker per core; pytest-cov combines the
-          # workers' data, so coverage.xml/htmlcov and the threshold below
-          # see the same totals as a serial run.
-          hatch -e dev run pytest \
-            -n auto \
+          read -ra files <<< "$SHARD_FILES"
+          if [ "${#files[@]}" -eq 0 ]; then
+            # pytest without paths would run all the testpaths instead
+            echo "::error::Shard ${SHARD_INDEX} has no test files"
+            exit 1
+          fi
+          # "Backend Tests" installs this version to combine the data files
+          hatch -e dev run python -c "import coverage; print(coverage.__version__)" \
+            > "coverage-version-${SHARD_INDEX}.txt"
+          rc=0
+          hatch -e dev run pytest "${files[@]}" \
+            -o addopts="--import-mode=importlib" \
+            -n 2 \
             --cov=backend/src \
-            --cov-report=xml \
-            --cov-report=term \
-            --cov-report=html \
-            -v
+            --cov-report= \
+            -q -rs \
+            --junitxml="junit-${SHARD_INDEX}.xml" || rc=$?
+          # Exit 5 = nothing collected: a shard whose files all have no tests
+          # is fine (pytest-cov still writes the data file). "Backend Tests"
+          # still fails if a file that has tests (by its own count) produced
+          # no result.
+          if [ "$rc" -eq 5 ]; then
+            echo "::notice::Shard ${SHARD_INDEX} collected no tests"
+            exit 0
+          fi
+          exit "$rc"
+
+      # The data file name starts with a dot, hence include-hidden-files
+      - name: Upload coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-coverage-${{ needs.backend-tests-plan.outputs.attempt }}-${{ matrix.shard }}
+          path: |
+            src/.coverage.shard-${{ matrix.shard }}
+            src/coverage-version-${{ matrix.shard }}.txt
+          include-hidden-files: true
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Upload JUnit results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-junit-${{ needs.backend-tests-plan.outputs.attempt }}-${{ matrix.shard }}
+          path: src/junit-${{ matrix.shard }}.xml
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
+
+  # The required check. Same name as before the sharding, and its name doesn't
+  # depend on the shard count, so branch protection and the merge queue are
+  # untouched.
+  backend-tests:
+    name: Backend Tests
+    needs: [backend-tests-plan, backend-tests-shard]
+    if: always()
+    runs-on:
+      group: databrickslabs-protected-runner-group
+      labels: linux-ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # JFrog OIDC, only to install coverage
+
+    steps:
+      - name: Check the plan
+        if: needs.backend-tests-plan.result != 'success'
+        env:
+          PLAN_RESULT: ${{ needs.backend-tests-plan.result }}
+        run: |
+          echo "::error::Shard planning did not succeed (${PLAN_RESULT})"
+          exit 1
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The durations steps use the standard library only, as in the plan job,
+      # and run before the JFrog setup below.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
+        with:
+          python-version: '3.11'
+
+      - name: Download plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unit-plan-${{ needs.backend-tests-plan.outputs.attempt }}
+          path: .
+
+      # A shard that died before writing its XML leaves no artifact; the merge
+      # step reports its files as missing, so a failed download isn't fatal here.
+      - name: Download JUnit results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: unit-junit-${{ needs.backend-tests-plan.outputs.attempt }}-*
+          path: junit
+          merge-multiple: true
+
+      - name: Restore test durations
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: unit-durations.json
+          key: unit-durations-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: unit-durations-
+
+      # Averages the new per-file times with the previous ones and fails if a
+      # planned file with tests has no result (a shard failed or didn't run).
+      - name: Merge test durations
+        id: merge
+        run: |
+          python src/scripts/integration_shards.py merge \
+            --plan plan.json \
+            --junit-dir junit \
+            --previous unit-durations.json \
+            --out unit-durations.json
+
+      # Saved even when a shard failed, so the next runs get the times of what
+      # ran. Not on merge_group: nothing restores the queue branches' entries.
+      - name: Save test durations
+        if: >-
+          always() && steps.merge.outcome != 'skipped' &&
+          github.event_name != 'merge_group' && hashFiles('unit-durations.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: unit-durations.json
+          key: unit-durations-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Coverage of a failed or partial run isn't reported, as before the
+      # sharding (the threshold and the Codecov upload ran only on success).
+      - name: Check the shards
+        if: always() && needs.backend-tests-shard.result != 'success'
+        env:
+          SHARDS_RESULT: ${{ needs.backend-tests-shard.result }}
+        run: |
+          echo "::error::Not every backend test shard succeeded (${SHARDS_RESULT})"
+          exit 1
+
+      - uses: ./.github/actions/setup-python-jfrog
+        with:
+          python-version: '3.11'
+          cache: ''
+
+      - name: Download coverage data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: unit-coverage-${{ needs.backend-tests-plan.outputs.attempt }}-*
+          path: ./src/coverage-data
+          merge-multiple: true
+
+      # Only coverage, at the version the shards ran: combine expects data
+      # files from the same version, and the rest of the dev env isn't needed.
+      # relative_files (pyproject.toml) keeps the paths valid in this checkout.
+      - name: Combine coverage
+        working-directory: ./src
+        run: |
+          version=$(cat coverage-data/coverage-version-*.txt | sort -u)
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::The shards report different or invalid coverage versions: ${version}"
+            exit 1
+          fi
+          python -m pip install "coverage==${version}"
+          python -m coverage combine coverage-data
+          python -m coverage xml
+          python -m coverage html
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -86,22 +317,16 @@ jobs:
         with:
           name: backend-coverage-html
           path: ./src/backend/htmlcov/
+          if-no-files-found: ignore
 
       - name: Check coverage threshold
         working-directory: ./src
-        env:
-          DATABRICKS_HOST: https://test.databricks.com
-          DATABRICKS_WAREHOUSE_ID: test_warehouse_id
-          DATABRICKS_CATALOG: test_catalog
-          DATABRICKS_SCHEMA: test_schema
-          DATABRICKS_VOLUME: test_volume
-          APP_AUDIT_LOG_DIR: /tmp/audit_logs
         run: |
           # Gate set to current baseline (~33.7%) minus a small buffer.
           # Coverage jumped because pytest now collects backend/src/tests/unit/
           # in addition to backend/tests/. Ratchet up toward the 80% goal as
           # quarantined modules in tests/unit/conftest.py are fixed.
-          hatch -e dev run coverage report --fail-under=30
+          python -m coverage report --fail-under=30
 
   backend-pg-search-tests:
     # The main backend suite runs on SQLite, where the Postgres search SQL can't
@@ -144,16 +369,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-python-jfrog
-        with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        working-directory: ./src
-        run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+      # Python, hatch and the dev env (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - name: Check Postgres is reachable
         # The PG tests skip (not fail) when the database is unreachable, so prove
@@ -386,20 +603,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-python-jfrog
-        with:
-          python-version: '3.11'
+      # Python, hatch and the dev env (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - uses: ./.github/actions/setup-node-jfrog
         with:
           node-version: '24'
-
-      - name: Install backend dependencies
-        working-directory: ./src
-        run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
 
       - name: Install frontend dependencies
         working-directory: ./src/frontend
@@ -651,16 +860,8 @@ jobs:
           # Fetch enough history to diff against the PR base.
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-python-jfrog
-        with:
-          python-version: '3.11'
-
-      - name: Install backend deps (for alembic)
-        working-directory: ./src
-        run: |
-          python -m pip install --upgrade pip
-          pip install "virtualenv<21" hatch==1.16.3
-          hatch -e dev run pip install --require-hashes -r backend/requirements.txt
+      # Python, hatch and the dev env, for alembic (cached; see the action)
+      - uses: ./.github/actions/setup-hatch-env
 
       - name: Fetch PR base ref
         if: github.event_name == 'pull_request'

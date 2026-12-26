@@ -4,7 +4,9 @@ import pytest
 from src.controller.mcp_tokens_manager import MCPTokensManager
 from src.controller.search_manager import SearchManager
 from src.db_models.mcp_tokens import MCPTokenDb
-from src.tests.integration.test_mcp_keyless_route import _clean_mcp_state, _rpc, mcp_client  # noqa: F401
+from src.tests.integration.test_mcp_keyless_route import (  # noqa: F401
+    _clean_mcp_state, _rpc, mcp_client,
+)
 from src.tests.integration.test_metric_view_context_routes import VIEW, _make_asset
 
 

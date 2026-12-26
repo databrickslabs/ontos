@@ -1241,7 +1241,7 @@ def get_asset_metric_view_context(
     Read from Ontos, not Unity Catalog: the fields are those of the definition stored
     for the asset (``definition_available`` is false until it has been read once).
     Metadata of a field no longer in the definition is listed under ``orphaned``. The
-    asset must be readable by the user; 404 ``metric_view_not_found`` when it is not a
+    asset must be readable by the user; 404 ``metric_view_asset_not_found`` when it is not a
     metric view.
     """
     _ensure_asset_readable(request, db, current_user, manager, asset_id)
@@ -1267,7 +1267,7 @@ def put_asset_metric_view_context(
     """Replace the AI context (instructions, examples) of the view itself.
 
     Needs Read/Write on ``assets``. Sending no instructions and no examples removes it.
-    Values are validated (bounded text and list sizes); 404 ``metric_view_not_found``.
+    Values are validated (bounded text and list sizes); 404 ``metric_view_asset_not_found``.
     """
     return _change_context(
         request, db, audit_manager, current_user, asset_id, "UPDATE_METRIC_VIEW_CONTEXT",
@@ -1292,7 +1292,7 @@ def put_asset_metric_view_field_context(
     """Replace the usage metadata and AI context of a dimension or measure (``name``).
 
     Needs Read/Write on ``assets``. Values are validated (enumerated values, bounded
-    text and list sizes). Coded errors: 404 ``metric_view_not_found`` /
+    text and list sizes). Coded errors: 404 ``metric_view_asset_not_found`` /
     ``metric_view_field_not_found``, 409 ``metric_view_spec_unavailable`` (the definition
     has not been read yet), 422 ``metric_view_time_granularity_not_allowed`` (a time
     granularity on a measure or a dimension that is not a time dimension).
@@ -1338,7 +1338,7 @@ def _change_request_call(action: str, asset_id: UUID, call):
 
     Unity Catalog is read as the user: 403 ``user_token_required`` without the
     user's token (401 when Unity Catalog refuses it), 503
-    ``user_client_unavailable``, 404 ``metric_view_not_found`` when the user
+    ``user_client_unavailable``, 404 ``metric_view_asset_not_found`` when the user
     can't read the metric view.
     """
     try:

@@ -1,7 +1,8 @@
 """API routes of the Signed Data Product Manifest (alpha, PRD #997).
 
-Permissions reuse the ``data-products`` feature: read-only to read and verify,
-read/write to seal; revoking a key is an admin action on ``settings``. Every route
+Permissions reuse the ``data-products`` feature: read-only to read and verify (and the
+product page's read rule), read/write plus ownership of the product to seal; revoking a
+key is an admin action on ``settings``. Every route
 answers ``409 signing_disabled`` while ``MANIFEST_SIGNING_ENABLED`` is off.
 """
 from typing import Any, List
@@ -100,6 +101,29 @@ def _can_read_manifest(request: Request, db: Any, user: Any, product_id: str) ->
     return _caller_can_read_product(request, db, user, manager, product)
 
 
+def _require_product_owner(request: Request, db: Any, user: Any, product_id: str) -> None:
+    """The product write routes' rule: its owners or a data-products admin may seal it.
+    A caller who can't read the product gets the 404 of reading it, one who reads it but
+    doesn't own it a 403 (as ``request-review``)."""
+    from src.routes.data_product_routes import (
+        _caller_can_read_product,
+        _caller_owns_product_or_denies,
+    )
+
+    manager = get_data_products_manager(request)
+    product = manager.get_product(product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Data product not found")
+    if _caller_owns_product_or_denies(request, db, user, product):
+        return
+    if not _caller_can_read_product(request, db, user, manager, product):
+        raise HTTPException(status_code=404, detail="Data product not found")
+    raise HTTPException(status_code=403, detail={
+        "code": "not_product_owner",
+        "message": "Only the product's owners or an admin can seal it.",
+    })
+
+
 def _readable_manifest(
     manifest_hash: str, request: Request, db: DBSessionDep, current_user: CurrentUserDep,
     manager: ManifestsManager = Depends(get_manifests_manager),
@@ -121,6 +145,8 @@ async def seal_product(
     manifest when its content is unchanged, 201 with the new one otherwise."""
     success, details = False, {"product_id": product_id}
     try:
+        _guard(manager.require_enabled)
+        _require_product_owner(request, db, current_user, product_id)
         result = _guard(manager.seal, product_id, current_user.username, "manual")
         success = True
         details["manifest_hash"] = result["manifest"].manifest_hash

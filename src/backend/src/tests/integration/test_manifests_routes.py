@@ -539,6 +539,25 @@ def test_a_read_only_user_reads_but_does_not_seal_or_revoke(
     ).status_code == 403
 
 
+def test_a_producer_who_does_not_own_the_product_does_not_seal_it(
+        client, enabled, db_session, as_group):
+    product_id = _product(client)
+    as_group('producer@example.com', 'data-producers')
+
+    # An unpublished draft of another team: the 404 of reading it, and nothing sealed
+    hidden = _seal(client, product_id)
+    assert (hidden.status_code, hidden.json()) == (404, {'detail': 'Data product not found'})
+    assert 'envelope' not in hidden.text
+    # Published, so readable, but not theirs
+    db_session.query(DataProductDb).filter(DataProductDb.id == product_id).update(
+        {'status': 'active'})
+    db_session.commit()
+    refused = _seal(client, product_id)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()['detail']['code'] == 'not_product_owner'
+    assert manifests_repo.get_latest_for_product(db_session, product_id) is None
+
+
 def test_a_manifest_of_an_unpublished_product_is_hidden_from_a_consumer(
         client, enabled, as_group):
     product_id = _product(client)

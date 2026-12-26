@@ -23,6 +23,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Guard a half-applied run: the table may already exist
+    if sa.inspect(op.get_bind()).has_table('metric_view_context'):
+        return
     op.create_table(
         'metric_view_context',
         sa.Column('id', postgresql.UUID(as_uuid=True), nullable=False),
@@ -43,9 +46,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id'),
         sa.UniqueConstraint('asset_id', 'field_name', name='uq_metric_view_context_field'),
     )
-    op.create_index('ix_metric_view_context_asset_id', 'metric_view_context', ['asset_id'])
 
 
 def downgrade() -> None:
-    op.drop_index('ix_metric_view_context_asset_id', table_name='metric_view_context')
     op.drop_table('metric_view_context')

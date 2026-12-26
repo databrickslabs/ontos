@@ -32,6 +32,7 @@ from src.models.manifests import (
     AttestationRecord,
     KeyList,
     ManifestChain,
+    ManifestChainEntry,
     ManifestRecord,
     RevokeKeyRequest,
     SealResult,
@@ -170,11 +171,31 @@ async def get_product_manifests(
     manager: ManifestsManager = Depends(get_manifests_manager),
 ):
     """The version family's manifest chain, the product's attestations and the signed head
-    checkpoint."""
+    checkpoint. Versions the caller can't read keep their place in the chain without their
+    envelope."""
     _guard(manager.require_enabled)
     if not _can_read_manifest(request, db, current_user, product_id):
         raise HTTPException(status_code=404, detail="Data product not found")
-    return _guard(manager.get_chain, product_id)
+    chain = _guard(manager.get_chain, product_id)
+    readable = {product_id: True}
+    entries = []
+    for row in chain["manifests"]:
+        if row.product_id not in readable:
+            readable[row.product_id] = _can_read_manifest(
+                request, db, current_user, row.product_id)
+        entries.append(_chain_entry(row, readable[row.product_id]))
+    return {**chain, "manifests": entries}
+
+
+def _chain_entry(row: Any, readable: bool) -> ManifestChainEntry:
+    """The manifest, or only its chain columns for a version the caller can't read (an
+    unpublished draft of the family): its envelope carries that version's definition."""
+    if readable:
+        return ManifestChainEntry.model_validate(row)
+    return ManifestChainEntry(
+        manifest_hash=row.manifest_hash, product_id=row.product_id, version=row.version,
+        sequence=row.sequence, previous_manifest_hash=row.previous_manifest_hash,
+        redacted=True)
 
 
 # Unset members stay out, so a signed list is exactly what was signed

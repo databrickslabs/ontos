@@ -39,10 +39,31 @@ class AttestationRecord(BaseModel):
     envelope: Dict[str, Any]
 
 
+class ManifestChainEntry(BaseModel):
+    """A manifest of the family chain. For a version the caller can't read (``redacted``)
+    only the chain columns are sent: the other members are None."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    manifest_hash: str
+    product_id: str
+    version: Optional[str] = None
+    sequence: int
+    previous_manifest_hash: Optional[str] = None
+    redacted: bool = False
+    version_family_id: Optional[str] = None
+    content_hash: Optional[str] = None
+    seal_reason: Optional[str] = None
+    sealed_at: Optional[datetime] = None
+    sealed_by: Optional[str] = None
+    key_id: Optional[str] = None
+    envelope: Optional[Dict[str, Any]] = None
+
+
 class ManifestChain(BaseModel):
     product_id: str
     version_family_id: str
-    manifests: List[ManifestRecord]
+    manifests: List[ManifestChainEntry]
     attestations: List[AttestationRecord]
     # Signed head checkpoint (ADR Decision 9); None for an empty chain or when no key could sign
     checkpoint: Optional[Dict[str, Any]] = None

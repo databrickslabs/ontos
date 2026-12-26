@@ -569,6 +569,35 @@ def test_a_manifest_of_an_unpublished_product_is_hidden_from_a_consumer(
         assert client.get(f"/api/manifests/{manifest['manifest_hash']}{path}").status_code == 404
 
 
+def test_a_consumer_reads_the_chain_without_a_draft_version_of_the_family(
+        client, enabled, db_session, as_group):
+    v1 = _product(client)
+    v2 = _product(client, purpose='Secret draft plans', version='2.0.0')
+    family = db_session.query(DataProductDb).filter(DataProductDb.id == v1).one()
+    db_session.query(DataProductDb).filter(DataProductDb.id == v2).update(
+        {'version_family_id': family.version_family_id})
+    db_session.query(DataProductDb).filter(DataProductDb.id == v1).update({'status': 'active'})
+    db_session.commit()
+    sealed_v1 = _seal(client, v1).json()['manifest']
+    sealed_v2 = _seal(client, v2).json()['manifest']
+    assert sealed_v2['previous_manifest_hash'] == sealed_v1['manifest_hash']
+    as_group('consumer@example.com', 'data-consumers')
+
+    assert client.get(f'/api/data-products/{v2}/manifests').status_code == 404
+    response = client.get(f'/api/data-products/{v1}/manifests')
+
+    assert response.status_code == 200, response.text
+    assert 'Secret draft plans' not in response.text
+    published, draft = response.json()['manifests']
+    assert published['envelope'] == sealed_v1['envelope'] and published['redacted'] is False
+    assert draft == {
+        'manifest_hash': sealed_v2['manifest_hash'], 'product_id': v2, 'version': '2.0.0',
+        'sequence': 1, 'previous_manifest_hash': sealed_v1['manifest_hash'],
+        'redacted': True, 'version_family_id': None, 'content_hash': None,
+        'seal_reason': None, 'sealed_at': None, 'sealed_by': None, 'key_id': None,
+        'envelope': None}
+
+
 def test_a_manifest_of_a_deleted_product_is_for_admins_only(
         client, enabled, db_session, as_group):
     product_id = _product(client)

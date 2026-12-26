@@ -1,6 +1,8 @@
 """search_metric_views and get_metric_view: matching, usage metadata, read rule, scope (#2107)."""
 import asyncio
 import uuid
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -10,7 +12,7 @@ from src.common.metric_views import is_time_dimension, parse_metric_view_definit
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.metric_view_context import MetricViewContextDb
 from src.tools.base import ToolCaller, ToolContext, check_tool_permission
-from src.tools.caller import scope_allows
+from src.tools.caller import mcp_api_key_caller, scope_allows, scope_read_levels
 from src.tools.metric_views import GetMetricViewTool, SearchMetricViewsTool
 from src.tools.registry import create_default_registry
 
@@ -145,6 +147,19 @@ class TestSearch:
         assert row['has_usage_metadata'] and row['has_ai_context']
 
 
+    def test_a_field_that_left_the_definition_does_not_count(self, db_session, view):
+        db_session.add_all([
+            MetricViewContextDb(asset_id=view.id, field_name='Old Measure', hidden=True,
+                                instructions='gone'),
+        ])
+        db_session.flush()
+
+        [row] = _run(SearchMetricViewsTool().execute(
+            _ctx(db_session, WRITER), query='orders')).data['metric_views']
+
+        assert not row['has_usage_metadata'] and not row['has_ai_context']
+
+
 class TestGet:
     def test_returns_the_definition_with_usage_and_ai_context(self, db_session, view, context):
         result = _run(GetMetricViewTool().execute(_ctx(db_session, WRITER), id=str(view.id)))
@@ -229,9 +244,30 @@ class TestRegistration:
         assert scope_allows(search.required_scope, search.alternative_scopes, ['search:read'])
 
 
+class TestAssetsScope:
+    def test_the_assets_scope_gives_read_only_on_assets(self):
+        assert scope_read_levels(['assets:read'])['assets'] == FeatureAccessLevel.READ_ONLY
+
+    def test_an_assets_read_key_reads_the_views_the_read_rule_allows(self, db_session, view):
+        key = mcp_api_key_caller(SimpleNamespace(scopes=['assets:read']))
+
+        found = _run(GetMetricViewTool().execute(_ctx(db_session, key, readable=[view.id]),
+                                                 id=str(view.id)))
+        hidden = _run(GetMetricViewTool().execute(_ctx(db_session, key), id=str(view.id)))
+
+        assert found.success is True and found.data['fqn'] == 'main.sales.orders_mv'
+        assert hidden.success is False
+
+    def test_a_token_dialog_scope_names_it(self):
+        text = (Path(__file__).resolve().parents[4] / 'frontend/src/types/mcp-token.ts').read_text()
+        assert "value: 'assets:read'" in text
+
+
 @pytest.mark.parametrize('expr, expected', [
     ("DATE_TRUNC('MONTH', order_date)", True), ('order_date', True), ('o.created_at', True),
     ('CAST(x AS DATE)', True), ('region', False), ('SUM(amount)', False), ('updated', False),
+    ('TRUNC(amount, 2)', False), ('SUM(x) AS date', False), ('x::date', True),
+    ('CAST(created AS TIMESTAMP)', True),
 ])
 def test_time_dimension_heuristic(expr, expected):
     assert is_time_dimension({'name': 'x', 'expr': expr}) is expected

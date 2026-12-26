@@ -151,7 +151,7 @@ def test_an_asset_that_is_not_a_metric_view_is_not_found(client, db_session):
     for response in (client.get(_url(asset)),
                      client.put(_url(asset, 'context/view'), json={'ai_context': {}})):
         assert response.status_code == 404
-        assert response.json()['detail']['code'] == 'metric_view_not_found'
+        assert response.json()['detail']['code'] == 'metric_view_asset_not_found'
 
 
 def test_a_field_removed_from_the_definition_is_reported_orphaned_not_moved(
@@ -200,3 +200,35 @@ def test_a_read_only_user_reads_but_cannot_edit(client, asset):
                      client.put(_url(asset, 'context/view'), json={'ai_context': {}}),
                      _field(client, asset, 'Region', {}, method='delete')):
         assert response.status_code == 403, response.text
+
+
+@pytest.mark.parametrize('linked, status_code', [(True, 200), (False, 403)])
+def test_a_reader_gets_the_context_only_of_an_asset_linked_to_a_product(
+    client, asset, monkeypatch, linked, status_code
+):
+    from src.controller.assets_manager import AssetsManager
+    monkeypatch.setattr(AssetsManager, 'is_asset_accessible', lambda self, *a, **k: linked)
+    _role(client, READERS, 'Read-only')
+    _as('reader@example.com', [READERS])
+
+    response = client.get(_url(asset))
+
+    assert response.status_code == status_code, response.text
+    if linked:
+        assert response.json()['asset_id'] == str(asset.id)
+
+
+def test_a_case_only_rename_updates_the_row_instead_of_adding_one(client, db_session, asset):
+    assert _field(client, asset, 'Churn Rate', {'usage': {'hidden': True}}).status_code == 200
+    asset.properties = {'metric_view': {
+        'spec': parse_metric_view_definition(SPEC.replace('Churn Rate', 'churn rate'))}}
+    db_session.flush()
+
+    response = _field(client, asset, 'churn rate',
+                      {'usage': {'desired_direction': 'lower_is_better'}})
+
+    assert response.status_code == 200, response.text
+    rows = db_session.query(MetricViewContextDb).filter_by(asset_id=asset.id).all()
+    assert [r.field_name for r in rows] == ['churn rate']
+    assert rows[0].desired_direction == 'lower_is_better' and not rows[0].hidden
+    assert response.json()['orphaned'] == []

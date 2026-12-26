@@ -15,7 +15,7 @@ import src.routes.mcp_routes as mcp_routes
 import src.tools.caller as tool_caller
 from src.common import mcp_tool_profiles as profiles
 from src.common.config import Settings
-from src.common.features import FeatureAccessLevel
+from src.common.features import FeatureAccessLevel, get_feature_config
 from src.common.mcp_tool_profiles import (
     DEFAULT_MCP_TOOL_PROFILE,
     McpToolProfileConfigError,
@@ -180,15 +180,26 @@ def test_a_known_profile_starts_and_unset_means_the_default(tmp_path, monkeypatc
 # ---------------------------------------------------------------- tools/list
 
 
-def test_listing_without_a_profile_setting_keeps_every_tool(registered):
+@pytest.fixture
+def verified_admin(monkeypatch):
+    """A forwarded token for SUE, who holds the admin level on every feature."""
+    async def _levels(email, groups, request, user_username=None):
+        return {name: FeatureAccessLevel.ADMIN for name in get_feature_config()}
+
+    monkeypatch.setattr(tool_caller, "resolve_effective_permissions", _levels)
+    monkeypatch.setattr(mcp_routes, "get_obo_workspace_client", lambda *a, **k: object())
+
+
+def test_listing_without_a_profile_setting_keeps_every_tool(registered, verified_admin):
     """The default profile keeps today's exposure (a token with every scope sees all)."""
-    assert _listed(_handler()) == registered
-    assert _listed(_handler("full")) == registered
+    assert _listed(_handler(headers=FORWARDED)) == registered
+    assert _listed(_handler("full", headers=FORWARDED)) == registered
 
 
 @pytest.mark.parametrize("profile", ["read-only", "curator", "full"])
-def test_listing_is_the_profile_for_a_token_with_every_scope(profile):
-    assert _listed(_handler(profile)) == resolve_mcp_tool_profile(profile)
+def test_listing_is_the_profile_for_a_token_with_every_scope(profile, verified_admin):
+    listed = _listed(_handler(profile, headers=FORWARDED))
+    assert listed == resolve_mcp_tool_profile(profile)
 
 
 def test_the_floor_is_listed_even_for_the_smallest_token_scopes():

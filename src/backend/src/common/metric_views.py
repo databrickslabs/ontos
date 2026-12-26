@@ -189,11 +189,13 @@ def metric_view_entity_id(fqn: str) -> str:
 
 # Functions that return a date or timestamp (a metric view's YAML has no column types)
 _TIME_FUNCTIONS = re.compile(
-    r'\b(date_trunc|trunc|to_date|to_timestamp|date_add|date_sub|dateadd|make_date|'
+    r'\b(date_trunc|to_date|to_timestamp|date_add|date_sub|dateadd|make_date|'
     r'make_timestamp|from_unixtime|current_date|current_timestamp|timestamp|date)\s*\(',
     re.IGNORECASE,
 )
-_TIME_CAST = re.compile(r'(::|\bas\s+)(date|timestamp|timestamp_ntz)\b', re.IGNORECASE)
+# ``x::date`` or ``CAST(x AS date)``: a bare ``... AS date`` is an alias, not a cast
+_TIME_CAST = re.compile(
+    r'(::\s*|\bcast\s*\(.*\bas\s+)(date|timestamp|timestamp_ntz)\b', re.IGNORECASE | re.DOTALL)
 # A bare column named like a date: order_date, created_at, event_ts, event_time
 _TIME_COLUMN = re.compile(r'(^|_)(date|dt|time|timestamp|ts|at)$')
 _TIME_COLUMN_CAMEL = re.compile(r'[a-z](Date|Time|Timestamp|At)$')

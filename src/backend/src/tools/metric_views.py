@@ -194,6 +194,11 @@ class SearchMetricViewsTool(BaseTool):
             page = found[offset:offset + limit]
             results = []
             for _, asset, matched, context_rows in page:
+                # A row of a field that left the definition shows on no field
+                live = {f["name"].casefold() for _, f in spec_fields(stored_spec(asset))}
+                context_rows = [
+                    r for r in context_rows
+                    if r.field_name == VIEW_FIELD_NAME or r.field_name.casefold() in live]
                 row = {
                     "id": str(asset.id),
                     "name": asset.name,

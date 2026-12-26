@@ -1632,9 +1632,11 @@ class AuthorityResolutionManager(SearchableAsset):
             BusinessOwnerDb.object_id == source.id,
             BusinessOwnerDb.is_active.is_(True),
         ).all():
+            # The principal as a whole: a group owner (#1795) stays a group owner
             db.add(BusinessOwnerDb(
                 id=uuid.uuid4(), object_type=ENTITY_TYPE, object_id=new_id,
-                user_email=owner.user_email, user_name=owner.user_name,
+                principal_type=owner.principal_type, user_email=owner.user_email,
+                group_id=owner.group_id, user_name=owner.user_name,
                 role_id=owner.role_id, is_active=True,
             ))
         for row in db.query(RichTextMetadataDb).filter(

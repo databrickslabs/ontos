@@ -439,3 +439,38 @@ class TestOwnerGroupsAllOrNothing:
             resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
 
         assert resolved == [('solo@example.com', None)]
+
+
+class TestAuthorityRelationNewVersion:
+    """A new version of an Authority Relation keeps each owner's principal (review of #2130)."""
+
+    def test_a_group_owner_stays_a_group_owner_on_the_new_version(self, db_session):
+        from src.controller.authority_resolution_manager import (
+            ENTITY_TYPE,
+            AuthorityResolutionManager,
+        )
+        from src.models.authority_resolution import AuthorityRelationCreate
+
+        mgr = AuthorityResolutionManager()
+        source = mgr.create_relation(db_session, AuthorityRelationCreate(
+            name='AR 1795', slug='ar-1795', object_id='dp-1',
+        ), current_user='author@example.com', caller_is_admin=True)
+        role = _role(db_session)
+        _owner(db_session, ENTITY_TYPE, source.id, role, group_id='ws-123',
+               name='Data Platform')
+        _owner(db_session, ENTITY_TYPE, source.id, role, email='ana@example.com', name='Ana')
+        db_session.commit()
+
+        copy = mgr.create_new_version(db_session, source.id, '2.0.0',
+                                      current_user='author@example.com')
+        db_session.commit()
+
+        owners = db_session.query(BusinessOwnerDb).filter(
+            BusinessOwnerDb.object_type == ENTITY_TYPE, BusinessOwnerDb.object_id == copy.id,
+        ).all()
+        assert sorted(
+            (o.principal_type, o.user_email, o.group_id, o.user_name) for o in owners
+        ) == [
+            ('group', None, 'ws-123', 'Data Platform'),
+            ('user', 'ana@example.com', None, 'Ana'),
+        ]

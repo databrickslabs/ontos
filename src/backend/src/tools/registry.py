@@ -294,6 +294,7 @@ def create_default_registry() -> ToolRegistry:
         ResolveAuthorityTool,
         FindAuthorityForConceptTool,
         GetAuthorityRelationTool,
+        GetAgentContractTool,
         ComputeDnaCoefficientTool,
     )
 
@@ -402,6 +403,7 @@ def create_default_registry() -> ToolRegistry:
     registry.register(ResolveAuthorityTool())
     registry.register(FindAuthorityForConceptTool())
     registry.register(GetAuthorityRelationTool())
+    registry.register(GetAgentContractTool())
     registry.register(ComputeDnaCoefficientTool())
 
     logger.info(f"Created default registry with {len(registry)} tools")

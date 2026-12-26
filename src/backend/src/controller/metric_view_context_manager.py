@@ -30,7 +30,7 @@ logger = get_logger(__name__)
 class MetricViewContextNotFoundError(CodedValueError):
     """The asset is not a metric view asset."""
 
-    code = 'metric_view_not_found'
+    code = 'metric_view_asset_not_found'
 
 
 class MetricViewFieldNotFoundError(CodedValueError):
@@ -180,6 +180,7 @@ class MetricViewContextManager:
         elif row is not None:
             for key, value in values.items():
                 setattr(row, key, value)
+            row.field_name = field_name
         elif not empty:
             try:
                 with self._db.begin_nested():
@@ -192,6 +193,7 @@ class MetricViewContextManager:
                     raise
                 for key, value in values.items():
                     setattr(row, key, value)
+                row.field_name = field_name
         self._db.flush()
 
 

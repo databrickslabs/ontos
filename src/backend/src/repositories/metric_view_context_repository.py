@@ -2,6 +2,7 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.common.repository import CRUDBase
@@ -21,9 +22,15 @@ class MetricViewContextRepository(CRUDBase[MetricViewContextDb, Dict[str, Any], 
     def get_one(
         self, db: Session, asset_id: UUID, field_name: str
     ) -> Optional[MetricViewContextDb]:
-        return db.query(self.model).filter(
-            self.model.asset_id == asset_id, self.model.field_name == field_name,
-        ).first()
+        """The row of a field, matching its name ignoring case (Unity Catalog's rule).
+
+        An exact spelling wins when several rows differ only by case.
+        """
+        rows = db.query(self.model).filter(
+            self.model.asset_id == asset_id,
+            func.lower(self.model.field_name) == field_name.casefold(),
+        ).all()
+        return next((r for r in rows if r.field_name == field_name), rows[0] if rows else None)
 
 
 metric_view_context_repo = MetricViewContextRepository(MetricViewContextDb)

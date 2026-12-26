@@ -73,6 +73,9 @@ export const MCP_SCOPE_CATEGORIES = {
     { value: 'semantic:write', label: 'Write Semantic', description: 'Add and remove semantic links' },
     { value: 'sparql:query', label: 'SPARQL Query', description: 'Execute SPARQL queries against the knowledge graph' },
   ],
+  'Assets': [
+    { value: 'assets:read', label: 'Read Assets', description: 'Search and view metric views' },
+  ],
   'Analytics': [
     { value: 'analytics:read', label: 'Analytics', description: 'Get schemas, explore catalogs, execute queries' },
   ],

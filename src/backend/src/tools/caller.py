@@ -120,6 +120,7 @@ SCOPE_FEATURES = {
     "semantic": "semantic-models",
     "tags": "tags",
     "authority": "authority-resolution",
+    "assets": "assets",
 }
 
 # A keyless API-key caller gets Read-only on every feature its scopes name, Authority

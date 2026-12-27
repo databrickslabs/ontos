@@ -307,6 +307,9 @@ export type ServerConfig = {
   region?: string
   location?: string
   properties?: Record<string, string>
+  /** ODCS server roles and customProperties; not edited by the server form, kept as they are */
+  roles?: Record<string, unknown>[]
+  customProperties?: Record<string, unknown>[]
 }
 
 // Full ODCS compliant data contract

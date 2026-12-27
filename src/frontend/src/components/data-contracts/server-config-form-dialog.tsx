@@ -76,6 +76,9 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
     setIsSubmitting(true)
     try {
       const serverConfig: ServerConfig = {
+        // An edited server keeps what the form doesn't show (catalog, project, account,
+        // region, roles, customProperties ...), so the export still carries it (#1267)
+        ...initial,
         // Keep the ODCS id of an edited server, so the export still carries it
         id: initial?.id || undefined,
         server: server.trim(),

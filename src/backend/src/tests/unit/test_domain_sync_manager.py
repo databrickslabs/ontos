@@ -834,3 +834,20 @@ def test_export_lets_only_the_first_of_two_copies_of_a_link_take_it(db_session: 
     assert [(n.name, n.action, n.reason_code) for n in result.nodes] == [
         ("Alpha", SyncAction.MATCH, None), ("Beta", SyncAction.SKIP, "uc_domain_taken"),
     ]
+
+
+def test_export_matches_a_linked_domain_renamed_with_a_slash_by_its_id(db_session: Session):
+    top = _mk(db_session, "Sales/EMEA", uc_domain_id="r1")
+    _mk(db_session, "Tax", parent=top)
+    db_session.commit()
+    client = FakeUcClient([UcDomain(domain_id="r1", name="Sales", tag_key="Sales")])
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    assert [(n.name, n.action, n.reason_code) for n in result.nodes] == [
+        ("Sales/EMEA", SyncAction.MATCH, "rename_not_propagated"),
+        ("Tax", SyncAction.CREATE, None),
+    ]
+    assert client.calls == [("policy", "Sales/Tax"), ("domain", "Sales/Tax")]

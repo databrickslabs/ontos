@@ -386,9 +386,6 @@ class DomainSyncManager:
                 add(SyncAction.SKIP, "too_deep", params={"level": level, "max": MAX_DOMAIN_DEPTH})
                 too_deep[0] += 1
                 continue
-            if TAG_KEY_SEPARATOR in (dom.name or ""):
-                add(SyncAction.SKIP, "name_has_separator", params={"name": dom.name})
-                continue
 
             parent_tag = None
             parent_uc_id = None
@@ -409,8 +406,13 @@ class DomainSyncManager:
             key = child_tag_key(parent_tag, dom.name)
 
             # Match an existing UC domain: by stored uc_domain_id, else by full tag key.
+            # Only a new tag key needs a name without '/': a linked domain renamed to
+            # one still matches by its id (and is reported as a rename).
             match = uc_by_id.get(dom.uc_domain_id) if dom.uc_domain_id else None
             if match is None:
+                if TAG_KEY_SEPARATOR in (dom.name or ""):
+                    add(SyncAction.SKIP, "name_has_separator", params={"name": dom.name})
+                    continue
                 match = uc_by_tag.get(key.lower())
 
             if match is not None:

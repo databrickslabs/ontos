@@ -14,7 +14,8 @@ admin decides what to do with them.
 
 Only the foreign keys known to point at a part of the referenced row
 (``PART_OF``), or a link whose other end is demo data too (``LINKS``), lead to
-deletes. Every other reference to a demo row blocks the clear.
+deletes. References the database clears (``CLEARED``) are left to it. Every
+other reference to a demo row blocks the clear.
 
 Some tables refer to an entity by ``entity_type`` / ``entity_id`` instead of a
 foreign key (comments, documentation, subscriptions, semantic links, ...).
@@ -112,6 +113,15 @@ PART_OF: Set[Tuple[str, str]] = {
     ('tag_namespace_permissions', 'namespace_id'),
     # Access policies: their search index (rebuilt with new ids on every edit)
     ('access_policy_index', 'policy_id'),
+}
+
+# (child table, foreign key column): the reference is cleared when the referenced
+# row goes (ON DELETE SET NULL), and the child row stays. A measurement of a demo
+# rule or column (#898) keeps its score without the link: it neither goes with the
+# demo row nor blocks the clear.
+CLEARED: Set[Tuple[str, str]] = {
+    ('quality_items', 'check_id'),
+    ('quality_items', 'property_id'),
 }
 
 # (child table, foreign key column) -> the columns naming the link's other
@@ -302,7 +312,7 @@ def plan_demo_clear(db: Session, demo: List[Tuple[str, str, List[str]]]) -> Demo
     while queue:
         table_name, column, ids, depth = queue.pop(0)
         for child, child_column, referenced in _referencing_foreign_keys().get(table_name, []):
-            if referenced != column or child.name not in tables:
+            if referenced != column or child.name not in tables or (child.name, child_column) in CLEARED:
                 continue
             fk_column = child.c[child_column]
             values = _typed(fk_column, ids)

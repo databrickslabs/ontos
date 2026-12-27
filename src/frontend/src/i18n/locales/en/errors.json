@@ -42,5 +42,6 @@
   "qualityItemPropertyMismatch": "The column of the measurement is not the column of its rule.",
   "qualityItemLinkOtherEntity": "The measurement's rule or column belongs to another contract than the measured one.",
   "qualityItemLinkNotSupported": "Only measurements of data contracts and data products name a rule or a column.",
-  "qualityResultScoreMissing": "Result {{index}} of the run has no score: send a score, a passed/total count, or passed."
+  "qualityResultScoreMissing": "Result {{index}} of the run has no score: send a score, a passed/total count, or passed.",
+  "qualityResultCheckAmbiguous": "More than one rule of the contract has the fingerprint of result \"{{fingerprint}}\". Name the rule by its check_id."
 }

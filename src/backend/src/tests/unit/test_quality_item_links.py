@@ -224,3 +224,87 @@ def test_a_deleted_rule_leaves_the_measurement_without_a_rule(db_session, contra
 
     # the measurement stays (history); its column still exists
     assert _links(db_session) == [(None, contract['property_id'])]
+
+
+def _copy_rule(db_session, contract, origin):
+    """The column rule again, from another origin: the same fingerprint."""
+    copy = DataQualityCheckDb(id=str(uuid.uuid4()), object_id=contract['object_id'],
+                              property_id=contract['property_id'], name='no nulls', type='library',
+                              metric='nullValues', must_be='0', dimension='completeness', origin=origin)
+    db_session.add(copy)
+    db_session.commit()
+    return copy.id
+
+
+def _fingerprint(db_session, contract):
+    return _manager().create(db_session, data=_item(contract['cid'], check_id=contract['column_rule']),
+                             user_email='a@x').check_fingerprint
+
+
+def test_a_fingerprint_of_two_rules_names_the_contracts_one(db_session, contract):
+    _copy_rule(db_session, contract, 'ontology')
+    (item,) = _manager().record_check_results(
+        db_session, contract_id=contract['cid'], source='dqx', measured_at=None,
+        results=[CheckResult(fingerprint=_fingerprint(db_session, contract), passed=True)], user_email='job@x')
+    assert item.check_id == contract['column_rule']
+
+
+def test_a_fingerprint_of_two_contract_rules_is_refused(db_session, contract):
+    _copy_rule(db_session, contract, 'contract')
+    with pytest.raises(CodedValueError) as err:
+        _manager().record_check_results(
+            db_session, contract_id=contract['cid'], source='dqx', measured_at=None,
+            results=[CheckResult(fingerprint=_fingerprint(db_session, contract), passed=True)], user_email='job@x')
+    assert err.value.code == 'quality_result_check_ambiguous'
+
+
+def test_an_unknown_check_id_falls_back_to_the_fingerprint(db_session, contract):
+    (item,) = _manager().record_check_results(
+        db_session, contract_id=contract['cid'], source='dqx', measured_at=None,
+        results=[CheckResult(check_id='gone', fingerprint=_fingerprint(db_session, contract), passed=True)],
+        user_email='job@x')
+    assert item.check_id == contract['column_rule']
+
+
+def test_a_run_scores_each_dimension_by_all_its_rules(db_session, contract):
+    other = DataQualityCheckDb(id=str(uuid.uuid4()), object_id=contract['object_id'], name='no empty',
+                               type='library', metric='missingValues', must_be='0', dimension='completeness')
+    db_session.add(other)
+    db_session.commit()
+    _manager().record_check_results(
+        db_session, contract_id=contract['cid'], source='dqx',
+        measured_at=datetime(2026, 12, 20, 6, 0, tzinfo=timezone.utc),
+        results=[CheckResult(check_id=contract['column_rule'], score_percent=100.0),
+                 CheckResult(check_id=other.id, score_percent=50.0)], user_email='job@x')
+    summary = _manager().summarize(db_session, entity_type='data_contract', entity_id=contract['cid'])
+    assert summary.by_dimension == {'completeness': 75.0}
+    assert summary.overall_score_percent == 75.0
+
+
+def test_a_nested_column_is_not_linked_again_to_a_same_named_column(db_session, contract):
+    """Columns are matched by their path: a measurement of ``address.order_id`` is
+    not moved to the top-level ``order_id`` (saves keep no nested column)."""
+    parent = SchemaPropertyDb(id=str(uuid.uuid4()), object_id=contract['object_id'], name='address',
+                              logical_type='object')
+    db_session.add(parent)
+    db_session.flush()
+    nested = SchemaPropertyDb(id=str(uuid.uuid4()), object_id=contract['object_id'], name='order_id',
+                              parent_property_id=parent.id, logical_type='string')
+    db_session.add(nested)
+    db_session.commit()
+    _manager().create(db_session, data=_item(contract['cid'], property_id=nested.id), user_email='a@x')
+    _manager().create(db_session, data=_item(contract['cid'], property_id=contract['property_id']),
+                      user_email='a@x')
+
+    DataContractsManager(data_dir=Path('/tmp')).update_contract_with_relations(
+        db_session, contract['cid'], DataContractUpdate(schema=[{
+            'name': 'orders', 'properties': [
+                {'name': 'order_id', 'logicalType': 'string', 'required': True},
+                {'name': 'address', 'logicalType': 'object'},
+            ],
+        }]), current_user='a@x')
+
+    db_session.expire_all()
+    top = (db_session.query(SchemaPropertyDb).join(SchemaObjectDb, SchemaPropertyDb.object_id == SchemaObjectDb.id)
+           .filter(SchemaObjectDb.contract_id == contract['cid'], SchemaPropertyDb.name == 'order_id').one())
+    assert sorted(_links(db_session), key=str) == sorted([(None, None), (None, top.id)], key=str)

@@ -42,5 +42,6 @@
   "qualityItemPropertyMismatch": "La colonne de la mesure n'est pas celle de sa règle.",
   "qualityItemLinkOtherEntity": "La règle ou la colonne de la mesure appartient à un autre contrat que celui mesuré.",
   "qualityItemLinkNotSupported": "Seules les mesures de contrats et de produits de données indiquent une règle ou une colonne.",
-  "qualityResultScoreMissing": "Le résultat {{index}} de l'exécution n'a pas de score : envoyez un score, un nombre réussis/total ou réussi."
+  "qualityResultScoreMissing": "Le résultat {{index}} de l'exécution n'a pas de score : envoyez un score, un nombre réussis/total ou réussi.",
+  "qualityResultCheckAmbiguous": "Plusieurs règles du contrat ont l'empreinte « {{fingerprint}} » du résultat. Indiquez la règle par son check_id."
 }

@@ -42,5 +42,6 @@
   "qualityItemPropertyMismatch": "A coluna da medição não é a coluna da sua regra.",
   "qualityItemLinkOtherEntity": "A regra ou a coluna da medição pertence a um contrato diferente do medido.",
   "qualityItemLinkNotSupported": "Somente medições de contratos e produtos de dados indicam uma regra ou uma coluna.",
-  "qualityResultScoreMissing": "O resultado {{index}} da execução não tem pontuação: envie uma pontuação, aprovados/total ou aprovado."
+  "qualityResultScoreMissing": "O resultado {{index}} da execução não tem pontuação: envie uma pontuação, aprovados/total ou aprovado.",
+  "qualityResultCheckAmbiguous": "Mais de uma regra do contrato tem a impressão digital \"{{fingerprint}}\" do resultado. Indique a regra pelo seu check_id."
 }

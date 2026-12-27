@@ -116,6 +116,7 @@ describe('quality measurement links (#898)', () => {
     quality_item_link_other_entity: 'qualityItemLinkOtherEntity',
     quality_item_link_not_supported: 'qualityItemLinkNotSupported',
     quality_result_score_missing: 'qualityResultScoreMissing',
+    quality_result_check_ambiguous: 'qualityResultCheckAmbiguous',
   };
 
   it('gives a refused link in the user language, with its parameters', async () => {
@@ -131,7 +132,8 @@ describe('quality measurement links (#898)', () => {
       for (const [code, key] of Object.entries(codes)) {
         const text = serverErrorText({ detail: { code, message: 'english', params: { index: 0 } } });
         expect(text, `${language} ${code}`).toBe(i18n.t(`errors:${key}`, { index: 0, allowed: '' }));
-        expect(i18n.exists(`errors:${key}`), `${language} ${key}`).toBe(true);
+        // the locale's own text, not the English fallback
+        expect(i18n.getResource(language, 'errors', key), `${language} ${key}`).toEqual(expect.any(String));
       }
     }
   });

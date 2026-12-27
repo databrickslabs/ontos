@@ -441,14 +441,14 @@ def test_every_table_under_a_contract_schema_is_a_part_of_it(schema_table):
     # Rows that hang off a contract's schema objects or properties can't exist
     # without them. A new table there (e.g. #609's property custom properties)
     # must be listed in PART_OF, or editing a demo contract would block the clear.
-    from src.utils.demo_data_cleanup import PART_OF, _referencing_foreign_keys
+    from src.utils.demo_data_cleanup import CLEARED, PART_OF, _referencing_foreign_keys
 
     children = {
         (child.name, column)
         for child, column, _ in _referencing_foreign_keys().get(schema_table, [])
     }
 
-    assert children and children <= PART_OF
+    assert children and children <= PART_OF | CLEARED
 
 
 def test_nothing_to_clear(db_session):

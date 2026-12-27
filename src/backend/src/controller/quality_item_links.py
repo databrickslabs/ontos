@@ -71,6 +71,14 @@ class QualityItemLinkNotSupportedError(CodedValueError):
                          entity_type=str(entity_type)[:64], allowed=list(LINKABLE_ENTITY_TYPES))
 
 
+class QualityResultCheckAmbiguousError(CodedValueError):
+    code = 'quality_result_check_ambiguous'
+
+    def __init__(self, fingerprint: str, count: int):
+        super().__init__('More than one rule of the contract has the fingerprint of the result: name it by check_id.',
+                         fingerprint=str(fingerprint)[:64], count=count)
+
+
 @dataclass
 class ResolvedLinks:
     check_id: Optional[str]
@@ -166,35 +174,46 @@ class _Link:
     check_target: Optional[Tuple[str, Optional[str]]]  # (object name, property name), lower case
     check_fingerprint: Optional[str]
     check_name: Optional[str]
-    property_target: Optional[Tuple[str, str]]  # (object name, property name), lower case
+    property_target: Optional[Tuple[str, str]]  # (object name, column path), lower case
 
 
 def _key(name: Optional[str]) -> Optional[str]:
     return name.strip().lower() if isinstance(name, str) else None
 
 
-def _contract_properties(db: Session, contract_id: str) -> List[tuple]:
-    """(property id, object name, property name, top level) of a contract's columns."""
-    return (db.query(SchemaPropertyDb.id, SchemaObjectDb.name, SchemaPropertyDb.name,
-                     SchemaPropertyDb.parent_property_id.is_(None))
+def _property_paths(db: Session, contract_id: str) -> Dict[str, Tuple[str, str]]:
+    """``{property id: (object name, column path)}`` of a contract's columns, lower
+    case; a nested column's path names its parents (``address.id``)."""
+    rows = (db.query(SchemaPropertyDb.id, SchemaObjectDb.name, SchemaPropertyDb.name,
+                     SchemaPropertyDb.parent_property_id)
             .join(SchemaObjectDb, SchemaPropertyDb.object_id == SchemaObjectDb.id)
             .filter(SchemaObjectDb.contract_id == contract_id).all())
+    by_id = {pid: (obj, name, parent) for pid, obj, name, parent in rows}
+    paths: Dict[str, Tuple[str, str]] = {}
+    for pid, (obj, name, parent) in by_id.items():
+        names, seen = [_key(name) or ''], {pid}
+        while parent and parent in by_id and parent not in seen:
+            seen.add(parent)
+            names.append(_key(by_id[parent][1]) or '')
+            parent = by_id[parent][2]
+        paths[pid] = (_key(obj), '.'.join(reversed(names)))
+    return paths
 
 
 def snapshot_links(db: Session, contract_id: str) -> List[_Link]:
     """The links of measurements to the contract's rules and columns, by row id
     and by names, read before a save recreates them."""
-    checks = {c.id: (c, _key(o), _key(p)) for c, _cid, o, p in contract_checks(db, [contract_id])}
-    properties = {pid: (_key(o), _key(p)) for pid, o, p, _top in _contract_properties(db, contract_id)}
-    if not checks and not properties:
+    objects = db.query(SchemaObjectDb.id).filter(SchemaObjectDb.contract_id == contract_id)
+    check_ids = db.query(DataQualityCheckDb.id).filter(DataQualityCheckDb.object_id.in_(objects))
+    property_ids = db.query(SchemaPropertyDb.id).filter(SchemaPropertyDb.object_id.in_(objects))
+    items = db.query(QualityItemDb).filter(or_(QualityItemDb.check_id.in_(check_ids),
+                                               QualityItemDb.property_id.in_(property_ids))).all()
+    if not items:  # most saves: nothing measured links to the contract
         return []
-    filters = []
-    if checks:
-        filters.append(QualityItemDb.check_id.in_(list(checks)))
-    if properties:
-        filters.append(QualityItemDb.property_id.in_(list(properties)))
+    checks = {c.id: (c, _key(o), _key(p)) for c, _cid, o, p in contract_checks(db, [contract_id])}
+    properties = _property_paths(db, contract_id)
     links = []
-    for item in db.query(QualityItemDb).filter(or_(*filters)):
+    for item in items:
         target = checks.get(item.check_id)
         links.append(_Link(
             item_id=item.id,
@@ -223,9 +242,10 @@ def restore_links(db: Session, contract_id: str, links: List[_Link]) -> int:
         target = (_key(o), _key(p))
         by_fingerprint.setdefault(rule_fingerprint(c, target[0], target[1]), []).append(c.id)
         by_name.setdefault(target + (_key(c.name),), []).append(c.id)
-    properties: Dict[tuple, str] = {}
-    for pid, o, p, top in sorted(_contract_properties(db, contract_id), key=lambda r: not r[3]):
-        properties.setdefault((_key(o), _key(p)), pid)  # top-level columns first
+    properties: Dict[tuple, Optional[str]] = {}
+    for pid, path in _property_paths(db, contract_id).items():
+        # two columns with one path: neither is taken
+        properties[path] = None if path in properties else pid
 
     # Read again: the database may have cleared the links (ON DELETE SET NULL)
     # under the session's copies

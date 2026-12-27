@@ -9,7 +9,8 @@ from src.repositories.quality_repository import quality_items_repo, QualityItems
 from src.models.data_products import DataProduct
 from src.common.api_errors import CodedValueError
 from src.controller.quality_item_links import (
-    QualityItemCheckNotFoundError, contract_checks, link_names, resolve_links,
+    QualityItemCheckNotFoundError, QualityResultCheckAmbiguousError, contract_checks, link_names,
+    resolve_links,
 )
 from src.models.quality import (
     QUALITY_DIMENSIONS, CheckResult, QualityItem, QualityItemCreate, QualityItemUpdate, QualitySummary,
@@ -132,14 +133,27 @@ class QualityManager:
         no score."""
         checks = contract_checks(db, [contract_id])
         by_id = {c.id: (c, o, p) for c, _cid, o, p in checks}
-        by_fingerprint: Dict[str, tuple] = {}
+        by_fingerprint: Dict[str, List[tuple]] = {}
         for c, _cid, o, p in checks:
-            by_fingerprint.setdefault(rule_fingerprint(c, o, p), (c, o, p))
+            by_fingerprint.setdefault(rule_fingerprint(c, o, p), []).append((c, o, p))
+
+        def rule_of(result: CheckResult) -> tuple:
+            if result.check_id and result.check_id in by_id:
+                return by_id[result.check_id]
+            if result.fingerprint:
+                same = by_fingerprint.get(result.fingerprint, [])
+                # The same rule from two origins has one fingerprint: the contract's wins
+                contract = [t for t in same if (t[0].origin or 'contract') == 'contract']
+                pick = contract or same
+                if len(pick) == 1:
+                    return pick[0]
+                if pick:
+                    raise QualityResultCheckAmbiguousError(result.fingerprint, len(pick))
+            raise QualityItemCheckNotFoundError(result.check_id or result.fingerprint or '')
+
         rows = []
         for index, result in enumerate(results):
-            target = by_id.get(result.check_id) if result.check_id else by_fingerprint.get(result.fingerprint or '')
-            if target is None:
-                raise QualityItemCheckNotFoundError(result.check_id or result.fingerprint or '')
+            target = rule_of(result)
             check, object_name, property_name = target
             values = {
                 'entity_type': 'data_contract', 'entity_id': contract_id,
@@ -211,15 +225,18 @@ class QualityManager:
         if not all_items:
             return QualitySummary(overall_score_percent=0.0, items_count=0, by_dimension={}, by_source={}, measured_at=None)
 
-        # Deduplicate: keep latest per (entity_type, entity_id, dimension)
-        latest_map: Dict[tuple, object] = {}
+        # Keep the latest per (entity_type, entity_id, dimension); a run's rows of
+        # one moment (one per rule, #898) all count
+        latest_map: Dict[tuple, list] = {}
         for item in all_items:
             key = (item.entity_type, item.entity_id, item.dimension)
             existing = latest_map.get(key)
-            if existing is None or item.measured_at > existing.measured_at:
-                latest_map[key] = item
+            if existing is None or item.measured_at > existing[0].measured_at:
+                latest_map[key] = [item]
+            elif item.measured_at == existing[0].measured_at:
+                existing.append(item)
 
-        latest = list(latest_map.values())
+        latest = [item for items in latest_map.values() for item in items]
 
         by_dimension: Dict[str, float] = {}
         dim_counts: Dict[str, int] = {}

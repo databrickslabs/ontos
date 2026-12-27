@@ -358,9 +358,18 @@ def test_the_store_refuses_a_fork_and_a_duplicate(client, enabled, db_session):
 
 
 def test_the_repository_has_no_update_or_delete():
+    """Every public method is listed: a new one must be added here, by name, as a read or
+    an insert. The one UPDATE is ``clear_seal_failures``, on the failure log only."""
     names = {n for n in dir(manifests_repo) if not n.startswith('_')}
+    inserts = {'add_manifest', 'add_attestation', 'add_key_event', 'add_seal_failure'}
+    reads = {
+        'get_manifest', 'get_family_head', 'get_latest_for_product', 'list_family_chain',
+        'get_attestation_head', 'list_attestations_for_manifest',
+        'list_attestations_for_product', 'list_key_events', 'get_last_seal_failure',
+        'count_manifests',
+    }
 
-    assert not {n for n in names if n.startswith(('update', 'delete', 'remove'))}
+    assert names == inserts | reads | {'clear_seal_failures'}
 
 
 def test_manifests_outlive_their_product(client, enabled, db_session):

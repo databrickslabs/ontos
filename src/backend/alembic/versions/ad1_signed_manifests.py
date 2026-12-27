@@ -97,6 +97,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops the tables with their rows: every stored manifest, attestation, public key
+    and seal failure is lost, with no guard. Export the evidence before downgrading."""
     op.drop_index('ix_seal_failures_product', table_name='data_product_seal_failures')
     op.drop_table('data_product_seal_failures')
     op.drop_index('ix_manifest_signing_keys_key', table_name='manifest_signing_keys')

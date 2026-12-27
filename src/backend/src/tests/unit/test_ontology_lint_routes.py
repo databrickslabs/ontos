@@ -174,11 +174,38 @@ def test_a_bad_decision_is_a_coded_error(client, manager, collection, payload, s
     assert r.status_code == status and r.json()["detail"]["code"] == code
 
 
-def test_an_unknown_action_is_refused(client, manager, collection):
+def test_an_unknown_action_is_a_coded_400(client, manager, collection):
     r = client.post("/api/knowledge/lint/decisions", json={
         "collection_iri": collection, "rule_id": "missing_label", "iri": B_IRI,
         "action": "delete"})
-    assert r.status_code == 422
+    assert r.status_code == 400
+    assert r.json()["detail"] == {
+        "code": "unknown_lint_action", "message": "Unknown lint action",
+        "params": {"action": "delete"},
+    }
+
+
+@pytest.mark.parametrize("payload", [
+    {"iri": "x"},                                       # not a term of the collection
+    {"iri": "http://example.com/lint#A"},               # A has a label: no finding
+    {"rule_id": "missing_comment"},                     # B has a comment
+])
+def test_a_decision_on_something_that_is_not_a_finding_is_a_coded_404(
+    client, manager, collection, payload
+):
+    from src.db_models.ontology_lint import OntologyLintDecisionDb
+
+    body = {"collection_iri": collection, "rule_id": "missing_label", "iri": B_IRI,
+            "action": "dismiss", **payload}
+    r = client.post("/api/knowledge/lint/decisions", json=body)
+    assert r.status_code == 404
+    detail = r.json()["detail"]
+    assert detail["code"] == "lint_finding_not_found"
+    assert detail["params"] == {"rule_id": body["rule_id"], "iri": body["iri"]}
+    assert manager._db.query(OntologyLintDecisionDb).count() == 0
+    # Reopen only removes a decision: any IRI is fine.
+    body["action"] = "reopen"
+    assert client.post("/api/knowledge/lint/decisions", json=body).status_code == 200
 
 
 def watch_db_threads(monkeypatch, manager):

@@ -4363,6 +4363,16 @@ class SemanticModelsManager(SearchableAsset):
             return None
         return f"urn:semantic-model:{_sanitize_context_name(model.name)}"
 
+    def _is_lint_finding(self, collection_iri: str, rule_id: str, iri: str) -> bool:
+        """Whether ``rule_id`` reports ``iri`` in the collection right now."""
+        from src.controller import ontology_lint
+
+        graph = self._lint_snapshot(collection_iri)
+        findings = ontology_lint.run_lint(
+            graph, known_iris=self.lint_known_iris(), rules=[rule_id]
+        )
+        return any(f.iri == iri for f in findings)
+
     def set_lint_decision(
         self,
         collection_iri: str,
@@ -4374,7 +4384,13 @@ class SemanticModelsManager(SearchableAsset):
     ) -> Dict[str, Any]:
         """Accept, dismiss or reopen a finding; the decision survives re-runs and restarts.
 
-        Raises ValueError("unknown_collection" | "unknown_rule" | "unknown_action").
+        Accept and dismiss need the finding to exist: ``iri`` must be a current
+        finding of ``rule_id`` in the collection (the rule is run to check it).
+        Reopen only removes a decision, so it takes any IRI.
+
+        Raises ValueError("unknown_collection" | "unknown_rule" | "unknown_action"
+        | "unknown_finding"). Blocking: a request handler runs it with
+        ``run_in_threadpool``.
         """
         from src.controller.ontology_lint import RULES
         from src.repositories.ontology_lint_repository import (
@@ -4387,6 +4403,8 @@ class SemanticModelsManager(SearchableAsset):
             raise ValueError("unknown_rule")
         if action not in ("accept", "dismiss", "reopen"):
             raise ValueError("unknown_action")
+        if action != "reopen" and not self._is_lint_finding(collection_iri, rule_id, iri):
+            raise ValueError("unknown_finding")
         try:
             if action == "reopen":
                 ontology_lint_repo.reopen(

@@ -827,6 +827,7 @@
       "semantic_model_not_found": "Dit semantische model bestaat niet meer.",
       "unknown_lint_rule": "Deze controle is onbekend.",
       "unknown_lint_action": "Deze actie is onbekend.",
+      "lint_finding_not_found": "Deze bevinding wordt niet meer gemeld. Voer de controles opnieuw uit.",
       "ontology_lint_failed": "De controles konden niet worden uitgevoerd. Probeer het opnieuw.",
       "generic": "Er is iets misgegaan. Probeer het opnieuw."
     },

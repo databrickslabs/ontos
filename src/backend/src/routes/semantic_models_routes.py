@@ -1646,7 +1646,9 @@ async def decide_lint_finding(
     stays quiet on the next run and after a restart, until it is reopened.
     """
     try:
-        decision = manager.set_lint_decision(
+        # Blocking: database reads, and a run of the rule to check the finding.
+        decision = await run_in_threadpool(
+            manager.set_lint_decision,
             body.collection_iri, body.rule_id, body.iri, body.action, body.note,
             current_user.username,
         )
@@ -1657,6 +1659,9 @@ async def decide_lint_finding(
                               collection_iri=body.collection_iri)
         if code == "unknown_rule":
             raise _lint_error(400, "unknown_lint_rule", "Unknown lint rule", rule_id=body.rule_id)
+        if code == "unknown_finding":
+            raise _lint_error(404, "lint_finding_not_found", "No such finding in this collection",
+                              rule_id=body.rule_id, iri=body.iri)
         raise _lint_error(400, "unknown_lint_action", "Unknown lint action", action=body.action)
     except Exception as e:
         logger.error("Error saving a lint decision: %s", e, exc_info=True)

@@ -119,6 +119,8 @@ def test_a_decision_validates_collection_rule_and_action(manager):
         (("urn:glossary:nope", "missing_label", B_IRI, "dismiss"), "unknown_collection"),
         ((iri, "no_such_rule", B_IRI, "dismiss"), "unknown_rule"),
         ((iri, "missing_label", B_IRI, "delete"), "unknown_action"),
+        ((iri, "missing_label", "x", "dismiss"), "unknown_finding"),
+        ((iri, "missing_comment", B_IRI, "accept"), "unknown_finding"),
     ):
         with pytest.raises(ValueError, match=code):
             manager.set_lint_decision(*args, None, "a@x")

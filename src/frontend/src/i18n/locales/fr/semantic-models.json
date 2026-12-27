@@ -827,6 +827,7 @@
       "semantic_model_not_found": "Ce modèle sémantique n’existe plus.",
       "unknown_lint_rule": "Ce contrôle est inconnu.",
       "unknown_lint_action": "Cette action est inconnue.",
+      "lint_finding_not_found": "Ce constat n'est plus signalé. Relancez les vérifications.",
       "ontology_lint_failed": "Les contrôles n’ont pas pu être lancés. Réessayez.",
       "generic": "Une erreur s’est produite. Réessayez."
     },

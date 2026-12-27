@@ -827,6 +827,7 @@
       "semantic_model_not_found": "このセマンティックモデルは存在しません。",
       "unknown_lint_rule": "このチェックは不明です。",
       "unknown_lint_action": "このアクションは不明です。",
+      "lint_finding_not_found": "この指摘はもう報告されていません。チェックを再実行してください。",
       "ontology_lint_failed": "チェックを実行できませんでした。もう一度お試しください。",
       "generic": "問題が発生しました。もう一度お試しください。"
     },

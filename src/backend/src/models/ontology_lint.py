@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 FindingState = Literal["open", "accepted", "dismissed"]
-LintAction = Literal["accept", "dismiss", "reopen"]
 
 
 class LintFindingApi(BaseModel):
@@ -49,7 +48,9 @@ class LintDecisionRequest(BaseModel):
     collection_iri: str = Field(..., min_length=1)
     rule_id: str = Field(..., min_length=1)
     iri: str = Field(..., min_length=1)
-    action: LintAction
+    # A plain string checked by the manager, so an unknown action gets the coded
+    # 400 ``unknown_lint_action`` rather than an uncoded 422.
+    action: str = Field(..., json_schema_extra={"enum": ["accept", "dismiss", "reopen"]})
     note: Optional[str] = Field(default=None, max_length=1000)
 
 

@@ -122,29 +122,18 @@ def test_it_respects_the_callers_permission_on_semantic_models(manager, collecti
         assert res.error_code == "tool_not_permitted"
 
 
-def test_the_tool_lints_off_the_loop_and_scans_the_store_once(
-    manager, collection, monkeypatch
-):
-    import asyncio
+def test_the_tool_reads_the_db_on_the_loop_and_lints_off_it(manager, collection, monkeypatch):
+    from src.tests.unit.test_ontology_lint_routes import watch_db_threads
 
-    on_loop, scans = [], []
-    real = manager.lint_collection
+    scans = []
     real_known = manager.lint_known_iris
-
-    def spy(*args, **kwargs):
-        try:
-            asyncio.get_running_loop()
-            on_loop.append(True)
-        except RuntimeError:
-            on_loop.append(False)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(manager, "lint_collection", spy)
     monkeypatch.setattr(manager, "lint_known_iris", lambda: scans.append(1) or real_known())
     manager.create_collection(label="Second", collection_type="ontology", created_by="t@x")
+    seen = watch_db_threads(monkeypatch, manager)
     res = _run(manager, {})
     assert res.success, res.error
-    assert len(on_loop) >= 2 and not any(on_loop)
+    assert len(seen["worker"]) >= 2 and not any(seen["worker"])
+    assert seen["db"] and all(on_loop for _label, on_loop in seen["db"])
     assert scans == [1]
 
 

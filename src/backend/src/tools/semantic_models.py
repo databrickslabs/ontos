@@ -826,16 +826,23 @@ class LintOntologyTool(BaseTool):
             # dismissed ones are listed with their state but not counted.
             totals = {"error": 0, "warning": 0, "info": 0}
 
+            # The database reads here, on the request's thread; the worker below
+            # gets plain data and the in-memory graph only.
+            plans = [
+                (iri, manager.lint_prepare(
+                    iri, include_third_party=include_third_party,
+                    include_dismissed=include_dismissed,
+                ))
+                for iri in iris
+            ]
+
             def lint_all() -> list:
-                # Blocking and CPU-bound: this runs in a worker thread. The scan
-                # for the IRIs other models declare is done once for all of them.
+                # CPU-bound: a worker thread. The scan for the IRIs other models
+                # declare is done once for all of them.
                 known = manager.lint_known_iris()
                 return [
-                    (iri, manager.lint_collection(
-                        iri, include_third_party=include_third_party,
-                        include_dismissed=include_dismissed, known_iris=known,
-                    ))
-                    for iri in iris
+                    (iri, None if plan is None else manager.lint_run(plan, known))
+                    for iri, plan in plans
                 ]
 
             for iri, result in await run_in_threadpool(lint_all):

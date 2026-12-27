@@ -181,30 +181,67 @@ def test_an_unknown_action_is_refused(client, manager, collection):
     assert r.status_code == 422
 
 
-def _spy_on_loop(monkeypatch, manager):
-    """Record whether each lint call ran on the event loop's thread."""
+def watch_db_threads(monkeypatch, manager):
+    """Record, for each database read of a lint request and for the CPU-bound
+    worker, whether it ran on the event loop's thread. The worker also gets a
+    session that fails on any use."""
     import asyncio
 
-    on_loop = []
-    real = manager.lint_collection
+    from src.controller import semantic_models_manager as manager_module
+    from src.repositories import ontology_lint_repository as lint_repo_module
 
-    def spy(*args, **kwargs):
+    seen = {"db": [], "worker": []}
+
+    def on_loop() -> bool:
         try:
             asyncio.get_running_loop()
-            on_loop.append(True)
+            return True
         except RuntimeError:
-            on_loop.append(False)
-        return real(*args, **kwargs)
+            return False
 
-    monkeypatch.setattr(manager, "lint_collection", spy)
-    return on_loop
+    class NoSession:
+        def __getattr__(self, name):
+            raise AssertionError(f"the lint worker used the database session ({name})")
+
+    def spy_db(owner, name, label):
+        real = getattr(owner, name)
+
+        def wrapper(*args, **kwargs):
+            seen["db"].append((label, on_loop()))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapper)
+
+    spy_db(manager, "get_collection", "get_collection")
+    spy_db(manager, "_is_third_party_collection", "third_party")
+    spy_db(manager_module.semantic_models_repo, "get_multi", "get_multi")
+    spy_db(lint_repo_module.ontology_lint_repo, "decisions_for_model", "decisions")
+
+    real_run = manager.lint_run
+
+    def run(*args, **kwargs):
+        seen["worker"].append(on_loop())
+        real_db, manager._db = manager._db, NoSession()
+        try:
+            return real_run(*args, **kwargs)
+        finally:
+            manager._db = real_db
+
+    monkeypatch.setattr(manager, "lint_run", run)
+    return seen
 
 
-def test_a_lint_run_does_not_block_the_event_loop(client, manager, collection, monkeypatch):
-    on_loop = _spy_on_loop(monkeypatch, manager)
+def test_a_lint_run_reads_the_database_on_the_loop_and_computes_off_it(
+    client, manager, collection, monkeypatch
+):
+    seen = watch_db_threads(monkeypatch, manager)
     created = manager.create(SemanticModelCreate(
         name="up-loop", format="rdfs", content_text=TTL, original_filename="a.ttl"), "ann@x")
     manager.rebuild_graph_from_enabled()
+    seen["db"].clear()  # the setup above is not the request
     assert client.get(f"/api/knowledge/collections/{collection}/lint").status_code == 200
     assert client.get(f"/api/semantic-models/{created.id}/lint").status_code == 200
-    assert on_loop == [False, False]
+    # Every database read ran on the request's thread, none in the worker.
+    assert seen["db"] and all(on_loop for _label, on_loop in seen["db"])
+    assert {label for label, _ in seen["db"]} >= {"get_collection", "third_party", "decisions"}
+    assert seen["worker"] == [False, False]

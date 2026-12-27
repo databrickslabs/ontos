@@ -747,6 +747,21 @@ def _lint_error(status_code: int, code: str, message: str, **params) -> HTTPExce
     )
 
 
+async def _lint_off_the_loop(
+    manager: SemanticModelsManager, collection_iri: str,
+    include_third_party: bool, include_dismissed: bool,
+) -> Optional[dict]:
+    """The database reads on this thread (the manager's session is not
+    thread-safe), the CPU-bound checks on a worker thread that touches no session."""
+    plan = manager.lint_prepare(
+        collection_iri, include_third_party=include_third_party,
+        include_dismissed=include_dismissed,
+    )
+    if plan is None:
+        return None
+    return await run_in_threadpool(manager.lint_run, plan)
+
+
 @router.get('/semantic-models/{model_id}/lint', response_model=LintResult)
 async def lint_semantic_model(
     model_id: str,
@@ -766,11 +781,8 @@ async def lint_semantic_model(
         raise _lint_error(404, "semantic_model_not_found", "Semantic model not found",
                           model_id=model_id)
     try:
-        # CPU-bound on a large model: a worker thread, so other requests are served.
-        result = await run_in_threadpool(
-            manager.lint_collection, collection_iri,
-            include_third_party=include_third_party, include_dismissed=include_dismissed,
-        )
+        result = await _lint_off_the_loop(
+            manager, collection_iri, include_third_party, include_dismissed)
     except Exception as e:
         logger.error("Error linting semantic model %s: %s", model_id, e, exc_info=True)
         raise _lint_error(500, "ontology_lint_failed", "Failed to run the ontology lint")
@@ -1609,11 +1621,8 @@ async def lint_knowledge_collection(
     IRI, a message code with params and a suggested-fix code.
     """
     try:
-        # CPU-bound on a large model: a worker thread, so other requests are served.
-        result = await run_in_threadpool(
-            manager.lint_collection, collection_iri,
-            include_third_party=include_third_party, include_dismissed=include_dismissed,
-        )
+        result = await _lint_off_the_loop(
+            manager, collection_iri, include_third_party, include_dismissed)
     except Exception as e:
         logger.error("Error linting collection %s: %s", collection_iri, e, exc_info=True)
         raise _lint_error(500, "ontology_lint_failed", "Failed to run the ontology lint")

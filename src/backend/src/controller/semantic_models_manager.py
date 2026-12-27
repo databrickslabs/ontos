@@ -4193,28 +4193,21 @@ class SemanticModelsManager(SearchableAsset):
 
         return self._read_stable(copy)
 
-    def lint_collection(
+    def lint_prepare(
         self,
         collection_iri: str,
         include_third_party: bool = False,
         include_dismissed: bool = False,
         rules: Optional[List[str]] = None,
-        known_iris: Optional[Set[str]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Lint one collection / semantic model; None when it does not exist.
+        """Every database read of a lint run, as plain data; None when the
+        collection does not exist.
 
-        An imported industry or standard vocabulary is skipped (``excluded``)
-        unless ``include_third_party``. Dismissed findings are left out unless
-        ``include_dismissed``; accepted ones stay listed with their state.
-        ``known_iris``: the result of ``lint_known_iris`` when the caller lints
-        several collections. Blocking and CPU-bound: call it from a worker
-        thread (``run_in_threadpool``), never from the event loop.
+        The manager's SQLAlchemy session is not thread-safe: call this on the
+        request's own thread, then hand the result to ``lint_run`` in a worker.
         """
-        from src.controller import ontology_lint
-        from src.models.ontology_lint import LintFindingApi, LintResult, LintSummary
-        from src.repositories.ontology_lint_repository import (
-            DECISION_ACCEPTED, DECISION_DISMISSED, ontology_lint_repo,
-        )
+        from src.models.ontology_lint import LintResult
+        from src.repositories.ontology_lint_repository import ontology_lint_repo
 
         collection = self.get_collection(collection_iri)
         if not collection:
@@ -4226,24 +4219,55 @@ class SemanticModelsManager(SearchableAsset):
             third_party=third_party,
             excluded=third_party and not include_third_party,
         )
+        decisions: Dict[Any, Any] = {}
+        if not result.excluded:
+            # Plain tuples: an ORM row must not be read from another thread.
+            decisions = {
+                key: (row.status, row.note, row.decided_by, row.decided_at)
+                for key, row in ontology_lint_repo.decisions_for_model(
+                    self._db, collection_iri
+                ).items()
+            }
+        return {
+            "result": result,
+            "decisions": decisions,
+            "include_dismissed": include_dismissed,
+            "rules": rules,
+        }
+
+    def lint_run(
+        self, plan: Dict[str, Any], known_iris: Optional[Set[str]] = None
+    ) -> Dict[str, Any]:
+        """The CPU-bound part of a lint run, on the in-memory graph only.
+
+        Touches no database session, so it can run in a worker thread
+        (``run_in_threadpool``), where it must run: a big model takes seconds.
+        ``known_iris``: the result of ``lint_known_iris`` when the caller lints
+        several collections.
+        """
+        from src.controller import ontology_lint
+        from src.models.ontology_lint import LintFindingApi, LintSummary
+
+        result = plan["result"].model_copy(deep=True)
         if result.excluded:
             return result.model_dump(mode="json")
+        decisions, include_dismissed = plan["decisions"], plan["include_dismissed"]
 
-        graph = self._lint_snapshot(collection_iri)
+        graph = self._lint_snapshot(result.collection_iri)
         known = known_iris if known_iris is not None else self.lint_known_iris()
-        findings = ontology_lint.run_lint(graph, known_iris=known, rules=rules)
-        decisions = ontology_lint_repo.decisions_for_model(self._db, collection_iri)
+        findings = ontology_lint.run_lint(graph, known_iris=known, rules=plan["rules"])
         names = self._lint_names(graph, sorted({f.iri for f in findings}))
 
         summary = LintSummary()
         for finding in findings:
-            decision = decisions.get((finding.rule_id, finding.iri))
-            state = decision.status if decision else "open"
-            if state == DECISION_DISMISSED:
+            status, note, decided_by, decided_at = decisions.get(
+                (finding.rule_id, finding.iri), ("open", None, None, None)
+            )
+            if status == "dismissed":
                 summary.dismissed += 1
                 if not include_dismissed:
                     continue
-            elif state == DECISION_ACCEPTED:
+            elif status == "accepted":
                 summary.accepted += 1
             else:
                 summary.open += 1
@@ -4259,13 +4283,33 @@ class SemanticModelsManager(SearchableAsset):
                 message=finding.message,
                 params=finding.params,
                 fix_code=finding.fix_code,
-                state=state,
-                note=decision.note if decision else None,
-                decided_by=decision.decided_by if decision else None,
-                decided_at=decision.decided_at if decision else None,
+                state=status,
+                note=note,
+                decided_by=decided_by,
+                decided_at=decided_at,
             ))
         result.summary = summary
         return result.model_dump(mode="json")
+
+    def lint_collection(
+        self,
+        collection_iri: str,
+        include_third_party: bool = False,
+        include_dismissed: bool = False,
+        rules: Optional[List[str]] = None,
+        known_iris: Optional[Set[str]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Lint one collection / semantic model in the calling thread; None when
+        it does not exist.
+
+        An imported industry or standard vocabulary is skipped (``excluded``)
+        unless ``include_third_party``. Dismissed findings are left out unless
+        ``include_dismissed``; accepted ones stay listed with their state.
+        Blocking: a request handler calls ``lint_prepare`` and then ``lint_run``
+        in a worker thread instead.
+        """
+        plan = self.lint_prepare(collection_iri, include_third_party, include_dismissed, rules)
+        return None if plan is None else self.lint_run(plan, known_iris)
 
     def collection_iri_of_model(self, model_id: str) -> Optional[str]:
         """The collection (context) IRI of an uploaded semantic model, None if unknown."""

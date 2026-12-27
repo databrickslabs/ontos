@@ -1743,7 +1743,11 @@ async def update_contract(
             background_tasks=background_tasks,
             # The gates' tag steps write their changes with the update
             gate_executions=pre_executions,
-            may_read_compliance_values=await _may_read_compliance_values(request, current_user),
+            # Only a custom properties edit needs it (keep_unmatched)
+            may_read_compliance_values=(
+                'customProperties' in contract_data.model_fields_set
+                and await _may_read_compliance_values(request, current_user)
+            ),
         )
 
         success = True

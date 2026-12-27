@@ -484,6 +484,62 @@ def test_the_cost_grows_roughly_linearly_with_the_model():
     assert large < max(small, 0.02) * 10
 
 
+def _chain_with_disjoint_classes(n: int, group: bool = False) -> Graph:
+    """n classes in one subClassOf chain and many disjointness axioms: a pair
+    every 4 classes, or one owl:AllDisjointClasses over every other class."""
+    from rdflib import BNode, URIRef
+    from rdflib.collection import Collection
+    from rdflib.namespace import OWL, RDF, RDFS
+
+    graph = Graph()
+    chain = [URIRef(f"{NS}C{i}") for i in range(n)]
+    for i, cls in enumerate(chain):
+        graph.add((cls, RDF.type, OWL.Class))
+        if i:
+            graph.add((cls, RDFS.subClassOf, chain[i - 1]))
+    if group:
+        members, head = BNode(), BNode()
+        Collection(graph, head, chain[::2])
+        graph.add((members, RDF.type, OWL.AllDisjointClasses))
+        graph.add((members, OWL.members, head))
+    else:
+        for i in range(0, n - 2, 4):
+            graph.add((chain[i], OWL.disjointWith, chain[i + 2]))
+    return graph
+
+
+@pytest.mark.parametrize(
+    ("n", "group"), [(3_000, False), (300, True)], ids=["pairs", "all_disjoint_group"]
+)
+def test_a_deep_chain_with_many_disjoint_classes_stays_linear(monkeypatch, n, group):
+    # Every class below C2 sits under a disjoint pair. The quadratic version
+    # built one finding per pair of disjoint ancestors for every class, then
+    # kept one: about 1.1 million findings for either graph here (a group of k
+    # classes is k(k-1)/2 pairs), and 11 s and 2 GB for a 4,000-class chain.
+    import time
+    import tracemalloc
+
+    graph = _chain_with_disjoint_classes(n, group=group)
+    made = []
+    original = ontology_lint._finding
+    monkeypatch.setattr(
+        ontology_lint, "_finding",
+        lambda rule_id, *a, **k: made.append(rule_id) or original(rule_id, *a, **k),
+    )
+    tracemalloc.start()
+    started = time.perf_counter()
+    try:
+        findings = run_lint(graph, rules=["disjoint_subclass"])
+        elapsed = time.perf_counter() - started
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(findings) == n - 2  # every class from C2 down
+    assert len(made) == len(findings)  # one finding built per class, none thrown away
+    assert elapsed < 3
+    assert peak < 64 * 1024 * 1024
+
+
 def test_the_hierarchy_is_walked_once_per_run(monkeypatch):
     calls = []
     original = ontology_lint._strongly_connected_components

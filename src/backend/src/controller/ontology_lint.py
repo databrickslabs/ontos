@@ -25,7 +25,7 @@ import threading
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Optional, Set
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Set
 
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
@@ -497,20 +497,39 @@ def _check_characteristics(graph: Graph, properties: List[URIRef]) -> Iterator[L
             )
 
 
-def _disjoint_pairs(graph: Graph) -> Set[frozenset]:
-    pairs: Set[frozenset] = set()
+def _disjoint_partners(graph: Graph) -> tuple:
+    """The classes declared disjoint, as bit positions, and each one's partners.
+
+    Returns ``(bit_of, partners)``: ``bit_of`` numbers the classes in IRI order
+    (so the lowest bit is the first one by IRI), ``partners[i]`` is the bitmask
+    of the classes disjoint with class ``i``. An ``owl:AllDisjointClasses``
+    group is one mask over its members, not its k(k-1)/2 pairs.
+    """
+    pairs: List[tuple] = []
+    groups: List[List[URIRef]] = []
     for a, b in graph.subject_objects(OWL.disjointWith):
-        if isinstance(a, URIRef) and isinstance(b, URIRef):
-            pairs.add(frozenset((a, b)))
+        if isinstance(a, URIRef) and isinstance(b, URIRef) and a != b:
+            pairs.append((a, b))
     for group in graph.subjects(RDF.type, OWL.AllDisjointClasses):
-        members = [
+        members = {
             m for head in graph.objects(group, OWL.members) for m in _rdf_list(graph, head)
             if isinstance(m, URIRef)
-        ]
-        for i, a in enumerate(members):
-            for b in members[i + 1:]:
-                pairs.add(frozenset((a, b)))
-    return pairs
+        }
+        if len(members) > 1:
+            groups.append(list(members))
+    named = {c for pair in pairs for c in pair} | {m for g in groups for m in g}
+    bit_of = {cls: i for i, cls in enumerate(sorted(named, key=str))}
+    partners = [0] * len(bit_of)
+    for a, b in pairs:
+        partners[bit_of[a]] |= 1 << bit_of[b]
+        partners[bit_of[b]] |= 1 << bit_of[a]
+    for members in groups:
+        mask = 0
+        for m in members:
+            mask |= 1 << bit_of[m]
+        for m in members:
+            partners[bit_of[m]] |= mask & ~(1 << bit_of[m])
+    return bit_of, partners
 
 
 def _rdf_list(graph: Graph, head: Node) -> List[Node]:
@@ -523,75 +542,105 @@ def _rdf_list(graph: Graph, head: Node) -> List[Node]:
     return items
 
 
-def _disjoint_ancestors(
-    edges: Edges, components: List[List[URIRef]], watched: Set[URIRef]
-) -> Dict[URIRef, FrozenSet[URIRef]]:
-    """For each node, the ``watched`` classes reachable through its parents
-    (itself included when it is on a cycle with one).
-
-    One pass over the components, parents first, so the cost is the edges times
-    the number of watched classes, not the depth of the hierarchy squared.
-    """
-    index_of: Dict[URIRef, int] = {}
-    for i, component in enumerate(components):
-        for member in component:
-            index_of[member] = i
-    reach: List[FrozenSet[URIRef]] = []
-    empty: FrozenSet[URIRef] = frozenset()
-    for i, component in enumerate(components):
-        own = {m for m in component if m in watched}
-        upper = {
-            index_of[p] for m in component for p in edges.get(m, ()) if index_of[p] != i
-        }
-        sets = [reach[j] for j in upper if reach[j]]
-        if not own and not sets:
-            reach.append(empty)
-        elif not own and len(sets) == 1:
-            reach.append(sets[0])
-        else:
-            reach.append(frozenset(own).union(*sets))
-    return {node: reach[i] for node, i in index_of.items()}
+def _lowest_bit(mask: int) -> int:
+    return (mask & -mask).bit_length() - 1
 
 
 def _check_disjoint_subclass(
     graph: Graph, classes: List[URIRef], edges: Edges, components: List[List[URIRef]]
 ) -> Iterator[LintFinding]:
     """A class below two classes that are declared disjoint, or below a class
-    it is itself declared disjoint with."""
-    pairs = _disjoint_pairs(graph)
-    if not pairs:
+    it is itself declared disjoint with. One finding per class.
+
+    One pass over the components, parents first. For each component it keeps
+    two bitmasks over the classes named in a disjointness axiom: ``reach``, the
+    ones at or above it, and ``clash``, the partners of those. A class has a
+    finding when the reach of its parents meets its own partners, or meets the
+    partners of that reach. The cost is the edges times the masks' words, and a
+    mask is dropped once every component below it is done, so a deep chain does
+    not keep one mask per class.
+    """
+    bit_of, partners = _disjoint_partners(graph)
+    if not bit_of:
         return
-    partners: Dict[URIRef, Set[URIRef]] = defaultdict(set)
-    for pair in pairs:
-        if len(pair) != 2:
-            continue
-        a, b = tuple(pair)
-        partners[a].add(b)
-        partners[b].add(a)
-    above = _disjoint_ancestors(edges, components, set(partners))
-    for cls in classes:
-        found: Set[URIRef] = set()
-        for parent in edges.get(cls, ()):
-            found |= above.get(parent, frozenset())
-        found.discard(cls)
-        if not found:
-            continue
-        for ancestor in sorted(found & partners.get(cls, set()), key=str):
-            yield _finding(
-                "disjoint_subclass", cls,
-                f"The class is a subclass of {ancestor}, which it is disjoint with.",
-                other=str(ancestor),
-            )
-        for first in sorted(found & set(partners), key=str):
-            for second in sorted(partners[first] & found, key=str):
-                if str(first) < str(second):
+    order = sorted(bit_of, key=str)
+    class_set = set(classes)
+    index_of: Dict[URIRef, int] = {}
+    for i, component in enumerate(components):
+        for member in component:
+            index_of[member] = i
+    # How many components below each one still need its masks.
+    uppers: List[Set[int]] = []
+    pending = [0] * len(components)
+    for i, component in enumerate(components):
+        upper = {index_of[p] for m in component for p in edges.get(m, ()) if index_of[p] != i}
+        uppers.append(upper)
+        for j in upper:
+            pending[j] += 1
+    reach: List[Optional[int]] = [None] * len(components)
+    clash: List[Optional[int]] = [None] * len(components)
+    for i, component in enumerate(components):
+        own = 0
+        for m in component:
+            if m in bit_of:
+                own |= 1 << bit_of[m]
+        up_reach = up_clash = 0
+        for j in uppers[i]:
+            up_reach |= reach[j]
+            up_clash |= clash[j]
+        own_clash = 0
+        rest = own
+        while rest:
+            bit = rest & -rest
+            own_clash |= partners[bit.bit_length() - 1]
+            rest ^= bit
+        reach[i] = up_reach | own
+        clash[i] = up_clash | own_clash
+        for cls in component:
+            if cls not in class_set:
+                continue
+            # What lies above ``cls``: the components of its parents, its own
+            # included when it sits on a cycle.
+            above = 0
+            for parent in edges.get(cls, ()):
+                above |= reach[index_of[parent]]
+            if not above:
+                continue
+            bit = bit_of.get(cls)
+            if bit is not None:
+                above &= ~(1 << bit)
+                hit = above & partners[bit]
+                if hit:
+                    ancestor = order[_lowest_bit(hit)]
                     yield _finding(
                         "disjoint_subclass", cls,
-                        f"The class is a subclass of {first} and of {second}, "
-                        "which are disjoint.",
-                        message_code=MESSAGE_PREFIX + "disjoint_parents",
-                        via=str(first), other=str(second),
+                        f"The class is a subclass of {ancestor}, which it is disjoint with.",
+                        other=str(ancestor),
                     )
+                    continue
+            # The partners of everything above: of this component too when
+            # ``cls`` is on a cycle. A partner of ``cls`` itself in there cannot
+            # meet ``above`` (that case was handled just now).
+            hits = above & (clash[i] if len(component) > 1 else up_clash)
+            if not hits:
+                continue
+            # The first class by IRI that has a partner above, and its first
+            # partner: the first pair in IRI order.
+            first = _lowest_bit(hits)
+            second = _lowest_bit(partners[first] & above)
+            yield _finding(
+                "disjoint_subclass", cls,
+                f"The class is a subclass of {order[first]} and of {order[second]}, "
+                "which are disjoint.",
+                message_code=MESSAGE_PREFIX + "disjoint_parents",
+                via=str(order[first]), other=str(order[second]),
+            )
+        for j in uppers[i]:
+            pending[j] -= 1
+            if not pending[j]:
+                reach[j] = clash[j] = None
+        if not pending[i]:
+            reach[i] = clash[i] = None
 
 
 def _normalise_label(value: Literal) -> tuple:

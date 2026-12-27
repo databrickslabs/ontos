@@ -130,14 +130,16 @@ class TagSyncConfig(BaseModel):
     )
 
     @staticmethod
-    def validate_tag_key(key: str) -> None:
+    def validate_tag_key(key: str, entity_type: Optional[str] = None) -> None:
         """Validate tag key against UC governed tag constraints.
 
         Tag keys cannot contain: commas, periods, colons, hyphens, forward slashes,
-        backticks, equals signs, or leading/trailing spaces.
+        backticks, equals signs, or leading/trailing spaces. The Unity Catalog system tag
+        ``system.certification_status`` keeps its dot, for a ``certification`` entry only:
+        no other entry may write into it.
         """
-        if key in ("system.certification_status",):
-            return  # the Unity Catalog system tag keeps its dot
+        if entity_type == "certification" and key == "system.certification_status":
+            return
         invalid_chars = [',', '.', ':', '-', '/', '`', '=']
         for char in invalid_chars:
             if char in key:

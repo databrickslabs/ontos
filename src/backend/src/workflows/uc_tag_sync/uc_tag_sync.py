@@ -1242,14 +1242,19 @@ def system_tag_error(code: str, object_type: str, object_name: str, key: str,
     return f"{code}: {object_type} {object_name} key={key}"
 
 
-def sanitize_tag_key(key: str) -> str:
+def is_certification_entry(config: Dict[str, Any]) -> bool:
+    return config.get("entity_type") == CERT_ENTITY_TYPE
+
+
+def sanitize_tag_key(key: str, system_ok: bool = False) -> str:
     """Sanitize tag key by replacing UC-invalid characters with underscores.
 
     UC tag keys cannot contain: commas, periods, colons, hyphens, forward slashes,
-    backticks, equals signs. Also strip leading/trailing spaces. System tag keys
-    (``system.certification_status``) are kept as they are.
+    backticks, equals signs. Also strip leading/trailing spaces. A system tag key
+    (``system.certification_status``) is kept as it is only with ``system_ok``, which
+    only a ``certification`` entry passes: no other entry writes into the system tag.
     """
-    if key.strip() in SYSTEM_TAG_KEYS:
+    if system_ok and key.strip() in SYSTEM_TAG_KEYS:
         return key.strip()
     invalid_chars = [',', '.', ':', '-', '/', '`', '=']
     sanitized = key.strip()
@@ -1366,7 +1371,7 @@ class TagOwnership:
             key_format = config.get("tag_key_format", "") or ""
             if "{" in key_format:
                 continue
-            key = sanitize_tag_key(key_format)
+            key = sanitize_tag_key(key_format, system_ok=is_certification_entry(config))
             if not key:
                 continue
             exact.add(key)
@@ -1387,7 +1392,7 @@ def duplicate_tag_keys(tag_sync_configs: List[Dict[str, Any]]) -> Dict[str, List
         key_format = config.get("tag_key_format", "") or ""
         if not config.get("enabled", True) or "{" in key_format:
             continue
-        key = sanitize_tag_key(key_format)
+        key = sanitize_tag_key(key_format, system_ok=is_certification_entry(config))
         if key:
             producers.setdefault(key, []).append(str(config.get("entity_type")))
     return {key: types for key, types in producers.items() if len(types) > 1}
@@ -1404,7 +1409,8 @@ def legacy_cleanup_gate_prefix(tag_sync_configs: List[Dict[str, Any]], default: 
     for config in tag_sync_configs:
         if config.get("enabled", True):
             key_format = config.get("tag_key_format", "")
-            if sanitize_tag_key(key_format) in SYSTEM_TAG_KEYS:
+            if is_certification_entry(config) and sanitize_tag_key(
+                    key_format, system_ok=True) in SYSTEM_TAG_KEYS:
                 continue  # not a legacy tag: the gate stays what it was without it
             if "{" in key_format:
                 tag_prefixes.add(key_format.split("{")[0])
@@ -3021,7 +3027,7 @@ def build_desired_for_dataset(d: DatasetTagInfo, tag_sync_configs: List[Dict[str
             tag_key = format_tag_string(tag_key_format, variables)
             tag_value = format_tag_string(tag_value_format, variables)
             if tag_key and tag_value:
-                desired[sanitize_tag_key(tag_key)] = tag_value
+                desired[sanitize_tag_key(tag_key, system_ok=True)] = tag_value
 
         elif entity_type == "asset":
             if d.asset_type_name:

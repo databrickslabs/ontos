@@ -151,8 +151,30 @@ def test_the_default_entry_ships_disabled_and_keeps_the_dotted_key(ts):
     entry = next(e for e in param["default"] if e.get("mapping") == "certification_status")
 
     assert entry["enabled"] is False and entry["entity_type"] == "certification"
-    assert ts.sanitize_tag_key(entry["tag_key_format"]) == KEY
+    assert ts.sanitize_tag_key(entry["tag_key_format"], system_ok=True) == KEY
     assert ts.sanitize_tag_key("a.b") == "a_b"
+
+
+def test_only_a_certification_entry_writes_the_system_tag(ts):
+    other = {"entity_type": "data_product", "enabled": True,
+             "tag_key_format": KEY, "tag_value_format": "{PRODUCT.NAME}"}
+    d = _dataset(ts, product_certification_level=1)
+    ts.apply_certification_status([d], ts.CertificationMapping())
+
+    assert ts.build_desired_for_dataset(d, [other]) == {
+        "system_certification_status": "orders"}
+    assert ts.build_desired_for_dataset(d, [CERT_CFG]) == {KEY: "certified"}
+    assert KEY not in ts.TagOwnership.from_configs([other]).exact
+    assert ts.sanitize_tag_key(KEY) == "system_certification_status"
+
+
+def test_the_model_accepts_the_system_key_for_a_certification_entry_only():
+    from src.models.workflow_configurations import TagSyncConfig
+
+    TagSyncConfig.validate_tag_key(KEY, entity_type="certification")
+    for entity_type in (None, "data_product", "asset"):
+        with pytest.raises(ValueError):
+            TagSyncConfig.validate_tag_key(KEY, entity_type=entity_type)
 
 
 def test_levels_travel_from_the_deciding_product_and_contract_through_the_merge(ts):

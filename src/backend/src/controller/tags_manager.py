@@ -330,6 +330,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
     ) -> List[AssignedTag]:
         """Replace the tags of an entity. With ``commit=False`` (a batch import,
         inside the savepoint of the entity) the change is only flushed."""
+        entity_id = self._entity_key(entity_type, entity_id)
         self.check_assigned_values(db, tags, entity_id=str(entity_id), entity_type=entity_type)
         before = {t.tag_id: t.assigned_value for t in self.list_assigned_tags(db, entity_id=str(entity_id), entity_type=entity_type)}
         ns_repo = self._namespace_repo
@@ -395,6 +396,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         """Assign a tag to an entity. With ``commit=False`` (inside the caller's
         transaction: a workflow step's savepoint, a contract update) the change is
         only flushed."""
+        entity_id = self._entity_key(entity_type, entity_id)
         tag_to_assign = self._tag_repo.get(db, id=tag_id)
         if tag_to_assign:
             self._check_possible_value(tag_to_assign, assigned_value)
@@ -456,6 +458,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         user_email: Optional[str] = None, commit: bool = True,
     ) -> bool:
         """Remove a tag from an entity; ``commit=False`` only flushes (as ``add_tag_to_entity``)."""
+        entity_id = self._entity_key(entity_type, entity_id)
         # Get tag info before removal for change log
         tag_db = self._tag_repo.get(db, id=tag_id)
         tag_fqn = None
@@ -483,6 +486,17 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         return ok
 
     @staticmethod
+    def _entity_key(entity_type: str, entity_id: Any) -> Any:
+        """An asset's id as the app reads its tags (``str(asset.id)``, the canonical UUID
+        text), whatever case or form the caller sent; other entities' ids as given."""
+        if entity_type != "asset":
+            return entity_id
+        try:
+            return str(UUID(str(entity_id)))
+        except ValueError:
+            return entity_id
+
+    @staticmethod
     def _touch_assets(db: Session, entity_type: str, asset_ids: List[str]) -> None:
         """Mark assets changed after a change of their tags, in the caller's transaction
         (``commit=False`` writers included). The tags live in another table, so
@@ -496,9 +510,10 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                 ids.append(asset_id if isinstance(asset_id, UUID) else UUID(str(asset_id)))
             except ValueError:
                 continue
-        if ids:
+        # In chunks of 500, as the search refresh: a deleted namespace can carry many assets
+        for start in range(0, len(ids), 500):
             # "fetch": an asset loaded in this session reads the new value, not the old one
-            db.query(AssetDb).filter(AssetDb.id.in_(ids)).update(
+            db.query(AssetDb).filter(AssetDb.id.in_(ids[start:start + 500])).update(
                 {AssetDb.updated_at: func.now()}, synchronize_session="fetch",
             )
 

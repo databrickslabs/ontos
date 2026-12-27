@@ -166,3 +166,47 @@ def test_a_tag_change_on_another_entity_type_touches_no_asset(db_session, asset_
                                     tag_id=pii.id, assigned_value=None, user_email=_USER)
 
     assert same_instant(_updated_at(db_session, asset_id), _READ_AT)
+
+
+def test_a_tag_change_touches_assets_in_chunks(db_session, asset_type, monkeypatch):
+    """A tag or namespace delete can touch many assets: one UPDATE per 500 ids, as the
+    search refresh chunks them, so the statement stays under the bind-parameter limit."""
+    from sqlalchemy import event
+
+    asset_id = _asset_read_at(db_session, asset_type)
+    ids = [str(uuid.uuid4()) for _ in range(1100)] + [str(asset_id)]
+    updates = []
+
+    def count(conn, cursor, statement, params, context, executemany):
+        if statement.lstrip().upper().startswith('UPDATE ASSETS'):
+            updates.append(statement)
+
+    engine = db_session.get_bind()
+    event.listen(engine, 'before_cursor_execute', count)
+    try:
+        TagsManager._touch_assets(db_session, 'asset', ids)
+    finally:
+        event.remove(engine, 'before_cursor_execute', count)
+
+    assert len(updates) == 3
+    assert not same_instant(_updated_at(db_session, asset_id), _READ_AT)
+
+
+def test_an_asset_tag_written_under_an_upper_case_id_is_stored_under_the_read_id(
+        db_session, asset_type, default_namespace):
+    """The app reads an asset's tags by ``str(asset.id)``: a route or tool caller that
+    sends the id in upper case writes, replaces and removes the same row."""
+    pii = _tag(db_session, default_namespace, 'pii')
+    asset_id = _asset_read_at(db_session, asset_type)
+    upper = str(asset_id).upper()
+    tags = TagsManager()
+
+    tags.add_tag_to_entity(db_session, entity_id=upper, entity_type='asset', tag_id=pii.id,
+                           assigned_value=None, user_email=_USER)
+    assert [t.tag_name for t in tags.list_assigned_tags(db_session, entity_id=str(asset_id), entity_type='asset')] == ['pii']
+    tags.set_tags_for_entity(db_session, entity_id=upper, entity_type='asset',
+                             tags=[AssignedTagCreate(tag_fqn='pii')], user_email=_USER)
+    assert len(tags.list_assigned_tags(db_session, entity_id=str(asset_id), entity_type='asset')) == 1
+    assert tags.remove_tag_from_entity(db_session, entity_id=upper, entity_type='asset', tag_id=pii.id,
+                                       user_email=_USER)
+    assert tags.list_assigned_tags(db_session, entity_id=str(asset_id), entity_type='asset') == []

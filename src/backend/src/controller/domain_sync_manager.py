@@ -144,6 +144,7 @@ class DomainSyncManager:
     def _import(self, db: Session, target_root_id, apply: bool, user_id: Optional[str]) -> DomainSyncPreview:
         uc_domains = self._uc.list_domains()
         roots, uc_children = self._uc_trees(uc_domains)
+        live_ids = {d.domain_id for d in uc_domains}
 
         if apply:
             # The run adds parent links: same lock as a domain create or move (until commit)
@@ -185,10 +186,13 @@ class DomainSyncManager:
             if existing is None:
                 # A name taken earlier in this run (shallower domains go first) is in use,
                 # in a preview as on apply, whether or not an Ontos domain has it yet.
+                # A candidate holds its name only through a link to a UC domain that still
+                # exists: a stale link is replaced, as export does.
                 candidate = by_name.get(lower)
                 if claimed.get(lower, uc.domain_id) != uc.domain_id or (
                         candidate is not None
-                        and candidate.uc_domain_id not in (None, "", uc.domain_id)):
+                        and candidate.uc_domain_id in live_ids
+                        and candidate.uc_domain_id != uc.domain_id):
                     skip(uc, level, parent_name, "name_in_use", {"name": uc.name})
                     return None, False
                 existing = candidate
@@ -209,8 +213,8 @@ class DomainSyncManager:
                     **(reason_fields("name_matched_other_parent", name=existing.name)
                        if elsewhere else {}),
                 ))
-                if apply and not existing.uc_domain_id:
-                    existing.uc_domain_id = uc.domain_id  # backfill link
+                if apply and existing.uc_domain_id != uc.domain_id:
+                    existing.uc_domain_id = uc.domain_id  # new link, or a stale one replaced
                     db.add(existing)
                 by_uc_id[uc.domain_id] = existing
                 return existing, True

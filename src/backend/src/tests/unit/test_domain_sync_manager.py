@@ -947,3 +947,37 @@ def test_a_rejected_tag_key_of_a_root_domain_is_not_described_as_a_subdomain(db_
     (node,) = result.nodes
     assert node.reason_code == "tag_pattern_rejected"
     assert "Sales-EU" in node.reason and "subdomain" not in node.reason
+
+
+def test_import_relinks_a_same_name_domain_whose_link_is_stale(db_session: Session):
+    # 'Sales' points to a UC domain that no longer exists (deleted and created again)
+    _mk(db_session, "Sales", uc_domain_id="gone")
+    db_session.commit()
+    mgr = DomainSyncManager(FakeUcClient([UcDomain(domain_id="r2", name="Sales", tag_key="Sales")]))
+
+    preview = mgr.preview_import(db=db_session, target_root_id=None)
+    result = mgr.execute_import(db=db_session, target_root_id=None, user_id="t")
+
+    for nodes in (preview.nodes, result.nodes):
+        (node,) = nodes
+        assert (node.action, node.reason_code) == (SyncAction.MATCH, None)
+    assert _by_name(db_session, "Sales").uc_domain_id == "r2"
+    assert db_session.query(DataDomain).count() == 1
+
+
+def test_import_still_skips_a_name_held_through_a_live_link(db_session: Session):
+    _mk(db_session, "Sales", uc_domain_id="r1")
+    db_session.commit()
+    client = FakeUcClient([
+        UcDomain(domain_id="r1", name="Revenue", tag_key="Revenue"),
+        UcDomain(domain_id="r2", name="Sales", tag_key="Sales"),
+    ])
+    mgr = DomainSyncManager(client)
+
+    preview = mgr.preview_import(db=db_session, target_root_id=None)
+    result = mgr.execute_import(db=db_session, target_root_id=None, user_id="t")
+
+    for nodes in (preview.nodes, result.nodes):
+        sales = next(n for n in nodes if n.uc_domain_id == "r2")
+        assert (sales.action, sales.reason_code) == (SyncAction.SKIP, "name_in_use")
+    assert _by_name(db_session, "Sales").uc_domain_id == "r1"

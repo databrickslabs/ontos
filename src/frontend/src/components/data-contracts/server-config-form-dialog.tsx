@@ -33,6 +33,10 @@ const TYPE_SPECIFIC_HIDDEN = ['catalog', 'project', 'account', 'region'] as cons
 // it has (e.g. an imported Databricks server), its `database` otherwise.
 const catalogField = (server?: ServerConfig) => !!server?.catalog && !server?.database
 
+// ODCS v3.1.0 server types with a `catalog` and no `database`: after a type switch the
+// Database/Catalog field goes to the new type's field
+const CATALOG_TYPES = ['athena', 'databricks', 'presto', 'trino']
+
 // The null rule for servers on a contract update: a key left out keeps the stored
 // value, a key sent as null clears it (JSON drops an `undefined` key). So a field
 // the form clears, and a hidden field of the previous type, is sent as null.
@@ -92,7 +96,8 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
       if (initial && type !== initial.type) {
         TYPE_SPECIFIC_HIDDEN.forEach((key) => { kept[key] = null })
       }
-      const editsCatalog = initial ? catalogField(initial) && type === initial.type : false
+      const editsCatalog = !initial ? false
+        : type === initial.type ? catalogField(initial) : CATALOG_TYPES.includes(type)
       const serverConfig: ServerConfig = {
         // An edited server keeps what the form doesn't show (catalog, project, account,
         // region, roles, customProperties ...), so the export still carries it (#1267)

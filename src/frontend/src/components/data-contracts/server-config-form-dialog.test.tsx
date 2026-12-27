@@ -125,6 +125,29 @@ describe('ServerConfigFormDialog', () => {
     expect(sent.id).toBe('srv-1');
   });
 
+  it.each([
+    // databricks -> trino: both have a catalog, the value stays the catalog
+    [STORED, 'trino', { catalog: 'main', database: null }],
+    // snowflake -> databricks: the shown database becomes the catalog
+    [{ ...STORED, type: 'snowflake', catalog: undefined, database: 'SALES' }, 'databricks',
+      { catalog: 'SALES', database: null }],
+  ] as const)('on a switch to %#, the Database/Catalog field goes to the new type\'s field', async (initial, newType, expected) => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+    const onSubmit = renderDialog(initial as ServerConfig);
+
+    await screen.findByDisplayValue('Production');
+    await userEvent.click(screen.getByRole('combobox', { name: /type/i }));
+    await userEvent.click(await screen.findByRole('option', { name: newType }));
+    await userEvent.click(saveButton());
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const sent = wire(onSubmit);
+    expect(sent.type).toBe(newType);
+    expect(sent).toMatchObject(expected);
+  });
+
   it('sends only the form fields for a new server', async () => {
     const onSubmit = renderDialog();
 

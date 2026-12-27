@@ -67,7 +67,7 @@ def _visible_project_ids(
         project_ids,
         user_identifier=current_user.email,
         user_groups=user_groups,
-        is_admin=is_user_admin(user_groups, settings),
+        is_admin=is_user_admin(user_groups, settings, user_email=current_user.email),
     )
 
 
@@ -174,7 +174,7 @@ def get_all_projects(
     try:
         # Check if user is admin using configured admin groups
         user_groups = current_user.groups or []
-        is_admin = is_user_admin(user_groups, settings)
+        is_admin = is_user_admin(user_groups, settings, user_email=current_user.email)
         
         return manager.get_all_projects(
             db=db, 
@@ -470,7 +470,7 @@ def get_user_projects(
             db=db,
             user_identifier=current_user.email,
             user_groups=user_groups,
-            is_admin=is_user_admin(user_groups, settings),
+            is_admin=is_user_admin(user_groups, settings, user_email=current_user.email),
         )
     except Exception as e:
         logger.exception(f"Failed to fetch user projects: {e}")
@@ -496,7 +496,7 @@ def set_current_project(
             user_groups = current_user.groups or []
             
             # Admins can access any project
-            if is_user_admin(user_groups, settings):
+            if is_user_admin(user_groups, settings, user_email=current_user.email):
                 logger.debug(f"User {current_user.email} is admin, allowing project switch")
             else:
                 has_access = manager.check_user_project_access(

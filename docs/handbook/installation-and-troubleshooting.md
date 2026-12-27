@@ -102,13 +102,11 @@ mechanisms cover this:
   **first-start-only** seeding: subsequent app restarts do not
   re-merge changes to the env var. Post-deploy admin changes go
   through Settings → RBAC or direct SQL.
-- **Email-as-implicit-group fallback** — when SCIM returns an empty
-  group list for a user (typical on FEVM workspaces, or when the SP
-  lacks `iam.current-user:read`), the user's email is injected as a
-  synthetic group name so a direct `Admin.assigned_groups = ["alice@..."]`
-  entry can still match. The fallback is non-additive — it only
-  fires when SCIM returned zero groups, never alongside real groups.
-  Use it as a recovery escape hatch, not as a primary admin path.
+- **An email entry** — when SCIM returns no groups for a user (typical on
+  FEVM workspaces, or when the SP lacks `iam.current-user:read`), put the
+  user's email in `Admin.assigned_groups` (or in `APP_ADMIN_DEFAULT_GROUPS`):
+  an email there names that user. Ontos no longer makes the email a group
+  (#1789). Use it as a recovery escape hatch, not as a primary admin path.
 
 See [Roles and RBAC](roles-and-rbac.md#permission-model) for the full
 permission model.

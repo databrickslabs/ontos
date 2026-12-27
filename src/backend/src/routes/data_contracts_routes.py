@@ -1652,7 +1652,7 @@ async def update_contract(
                 from src.common.authorization import is_user_admin
                 from src.common.config import get_settings
                 settings = get_settings()
-                user_is_admin = is_user_admin(current_user.groups, settings)
+                user_is_admin = is_user_admin(current_user.groups, settings, user_email=current_user.email)
                 
                 if impact_analysis['requires_versioning']:
                     # If breaking changes and not admin, force new version

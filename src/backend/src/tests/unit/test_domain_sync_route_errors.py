@@ -1,10 +1,37 @@
-"""Domain sync answers with a code and params, never the text of the raised error (#2180)."""
+"""Domain sync answers with a code and params, never the text of the raised error (#2180).
+
+Its handlers also run off the event loop: the manager makes blocking SDK and DB calls.
+"""
+import inspect
+from unittest.mock import MagicMock
+
 import pytest
 from fastapi import HTTPException
 
 from src.common.uc_domains_client import DomainPermissionError, UcDomainError
 from src.controller.domain_sync_manager import DomainSyncError
+from src.models.domain_sync import ExportRequest, ImportRequest
+from src.routes import domain_sync_routes
 from src.routes.domain_sync_routes import _handle
+
+HANDLERS = ("import_preview", "import_execute", "export_preview", "export_execute")
+
+
+@pytest.mark.parametrize("name", HANDLERS)
+def test_a_sync_handler_runs_in_the_threadpool_not_on_the_event_loop(name):
+    # An ``async def`` handler would run the manager's blocking SDK calls on the loop
+    assert not inspect.iscoroutinefunction(getattr(domain_sync_routes, name))
+
+
+def test_a_plain_handler_returns_the_manager_result_and_still_maps_errors():
+    manager = MagicMock()
+    manager.preview_import.return_value = "preview"
+    assert domain_sync_routes.import_preview(ImportRequest(), db=None, manager=manager) == "preview"
+
+    manager.preview_export.side_effect = DomainSyncError("anchor_not_found", 400)
+    with pytest.raises(HTTPException) as raised:
+        domain_sync_routes.export_preview(ExportRequest(), db=None, manager=manager)
+    assert raised.value.detail["code"] == "anchor_not_found"
 
 
 def _raised(exc: Exception) -> HTTPException:

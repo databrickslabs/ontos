@@ -5,6 +5,9 @@ Bidirectional sync of data domains between Ontos and Unity Catalog. UC domains
 are account-scoped, so — unlike the Schema Importer — there is no connection to
 choose. The app service principal performs the sync consistently for every
 authorized Ontos user and requires MANAGE DISCOVER on the Databricks account.
+
+The handlers are plain ``def``: the manager makes blocking SDK calls (one or two per
+domain) and blocking DB work, so FastAPI runs them in its threadpool, off the event loop.
 """
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -82,7 +85,7 @@ def _handle(exc: Exception):
     response_model=DomainSyncPreview,
     summary="Preview importing UC domains into Ontos",
 )
-async def import_preview(
+def import_preview(
     payload: ImportRequest,
     db: DBSessionDep = None,
     manager: DomainSyncManager = Depends(_get_manager),
@@ -99,7 +102,7 @@ async def import_preview(
     response_model=DomainSyncResult,
     summary="Import UC domains into Ontos",
 )
-async def import_execute(
+def import_execute(
     payload: ImportRequest,
     background_tasks: BackgroundTasks,
     request: Request,
@@ -127,7 +130,7 @@ async def import_execute(
     response_model=DomainSyncPreview,
     summary="Preview exporting Ontos domains to UC",
 )
-async def export_preview(
+def export_preview(
     payload: ExportRequest,
     db: DBSessionDep = None,
     manager: DomainSyncManager = Depends(_get_manager),
@@ -144,7 +147,7 @@ async def export_preview(
     response_model=DomainSyncResult,
     summary="Export Ontos domains to UC",
 )
-async def export_execute(
+def export_execute(
     payload: ExportRequest,
     background_tasks: BackgroundTasks,
     request: Request,

@@ -1,5 +1,6 @@
 """Repository for maturity levels, gates, and snapshots."""
 import copy
+import re
 from typing import Any, List, Optional, Sequence, Tuple
 from uuid import UUID
 
@@ -10,6 +11,16 @@ from src.db_models.maturity import MaturityLevelDb, MaturityGateDb, MaturitySnap
 from src.common.logging import get_logger
 
 logger = get_logger(__name__)
+
+# "ASSERT obj.functions_covered = True", "MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true"
+_ASSERTED_FIELD = re.compile(r"\bASSERT\s+\w+\.(\w+)\s*=\s*true\s*$", re.IGNORECASE)
+
+
+def _asserted_field(rule: Optional[str]) -> Optional[str]:
+    """The entity field a "the field is true" gate rule checks, whatever the rule's
+    variable or casing; None for any other rule."""
+    match = _ASSERTED_FIELD.search((rule or "").strip())
+    return match.group(1).lower() if match else None
 
 # Entity types whose ladder doesn't include the shared ``all`` levels
 OWN_LADDER_ENTITY_TYPES = frozenset({"Asset", "AuthorityRelation"})
@@ -488,6 +499,15 @@ class MaturityLevelRepository:
             MaturityLevelDb.level_order == level_order,
         ).first()
         if level is None:
+            return
+        # The level may have the gate already under another policy (the ARF demo preset
+        # ships it as "MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true"):
+        # a second one would only duplicate it (#2152).
+        wanted = _asserted_field(rule)
+        if wanted and any(
+            _asserted_field(getattr(gate.compliance_policy, "rule", None)) == wanted
+            for gate in (level.gates or [])
+        ):
             return
         policy = CompliancePolicyDb(
             id=str(_uuid.uuid4()), slug=slug,

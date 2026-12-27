@@ -1837,6 +1837,10 @@ def reconcile_tags(
         # A drifted system tag holds a value set outside the job: not recorded as ours.
         if k not in to_upsert and k in recorded and k not in drifted_keys:
             ours[k] = v
+        # Ontos as the source of truth adopts a system tag that already has its value, so
+        # a later decertification removes it.
+        elif k not in to_upsert and k in SYSTEM_TAG_KEYS and cert_source_of_truth:
+            ours[k] = v
 
     updated = 0
     removed = 0

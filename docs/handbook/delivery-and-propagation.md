@@ -186,7 +186,9 @@ certification has not expired (`certification_expires_at` after the run's start)
 job needs `ASSIGN` on the tag and `APPLY TAG` (or ownership) on the tables. It
 removes the tag only where it set it, reports a different value set in Unity
 Catalog as drift and leaves it unless `source_of_truth` is true, and lists the
-planned changes in a dry run.
+planned changes in a dry run. With `source_of_truth`, a table that already has
+the value Ontos derives counts as set by the job, so a later decertification
+removes it.
 
 In conversation: yes, semantic links *do* reach UC tags. The mechanism is
 a job (not the Delivery Service direct mode). The Delivery Service path

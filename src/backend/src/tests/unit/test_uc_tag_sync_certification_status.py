@@ -358,6 +358,22 @@ def test_source_of_truth_overwrites_the_drifted_value(ts, uc):
     assert result.cert_report == [f"OVERWRITE TABLE {TABLE} {KEY}: deprecated -> certified"]
 
 
+@pytest.mark.parametrize("sot", [True, False])
+def test_source_of_truth_adopts_a_matching_value_already_in_unity_catalog(ts, uc, sot):
+    uc[("TABLE", TABLE)] = {KEY: "certified"}
+
+    first = _run(ts, [_dataset(ts, product_certification_level=2)], previous={}, sot=sot)
+    assert first.cert_report == []
+    second = _run(ts, [_dataset(ts)], previous=first.delivered, sot=sot)
+
+    if sot:  # Ontos decertified it: the tag goes
+        assert KEY not in uc[("TABLE", TABLE)]
+        assert second.cert_report == [f"REMOVE TABLE {TABLE} {KEY}: certified -> -"]
+    else:  # not Ontos's: it stays
+        assert uc[("TABLE", TABLE)][KEY] == "certified"
+        assert second.cert_report == []
+
+
 # --- Dry run --------------------------------------------------------------------------
 
 def test_a_dry_run_writes_nothing_and_reports_what_a_real_run_does(ts, uc):

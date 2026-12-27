@@ -117,7 +117,7 @@ def job(tag_sync, monkeypatch):
 
     def run(configs, datasets=(), extra_args=()):
         monkeypatch.setattr(tag_sync, "build_dataset_tag_infos",
-                            lambda _rows, _cat, _schema: list(datasets))
+                            lambda _rows, _cat, _schema, **_k: list(datasets))
         monkeypatch.setattr(sys, "argv", [
             "uc_tag_sync.py",
             "--tag_sync_configs", json.dumps(configs),

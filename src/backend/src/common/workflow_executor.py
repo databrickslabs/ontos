@@ -1636,12 +1636,14 @@ def _resolve_role_to_users(
             )
             return []
 
-        # A group owner (#1795) gives its members: they are the holders of the role
-        out = [(o.user_email, str(br.id)) for o in owners if o.principal_type != 'group']
+        # A group owner (#1795) gives its members: they are the holders of the role. Each
+        # user once, also when a direct holder or in two holding groups.
+        emails = _with_members([], [o.user_email for o in owners
+                                    if o.principal_type != 'group' and o.user_email])
         group_ids = [o.group_id for o in owners if o.principal_type == 'group' and o.group_id]
         if group_ids:
-            out += [(name, str(br.id)) for name in _group_member_user_names_by_id(group_ids)]
-        return out
+            emails = _with_members(emails, _group_member_user_names_by_id(group_ids))
+        return [(email, str(br.id)) for email in emails]
 
     # App role UUID (preferred new format)
     role_by_id = db.query(AppRoleDb).filter(AppRoleDb.id == role_spec).first()

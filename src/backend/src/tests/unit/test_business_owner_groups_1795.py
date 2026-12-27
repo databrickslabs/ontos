@@ -286,6 +286,35 @@ class TestGroupMembersAreExpandedById:
             ('solo@example.com', str(role.id)), ('ana@example.com', str(role.id)),
         ]
 
+    def test_a_business_role_token_gives_each_holder_once(self, db_session):
+        """A direct holder in a holding group, and a member of two holding groups, are
+        each one approver (review of #2130)."""
+        role = BusinessRoleDb(id=uuid.uuid4(), name='Steward Lead')
+        owners = [
+            SimpleNamespace(principal_type='user', user_email='Solo@example.com', group_id=None),
+            SimpleNamespace(principal_type='group', user_email=None, group_id='g-1'),
+            SimpleNamespace(principal_type='group', user_email=None, group_id='g-2'),
+        ]
+        ws = _workspace({
+            'g-1': {'1': 'solo@example.com', '2': 'ana@example.com'},
+            'g-2': {'2': 'ana@example.com'},
+        })
+
+        def query(model):
+            q = MagicMock()
+            if getattr(model, '__name__', '') == 'BusinessRoleDb':
+                q.filter.return_value.first.return_value = role
+            else:
+                q.filter.return_value.all.return_value = owners
+            return q
+
+        with patch.object(db_session, 'query', side_effect=query), patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, f'business:{role.id}', _context())
+
+        assert resolved == [
+            ('Solo@example.com', str(role.id)), ('ana@example.com', str(role.id)),
+        ]
+
     def test_a_deleted_group_adds_nobody(self, db_session):
         _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
                group_id='g-gone', name='Ops')

@@ -932,27 +932,35 @@ class ListConceptAlignmentSuggestionsTool(BaseTool):
                 success=False, **tool_failure("list_concept_alignment_suggestions", e),
                 data={"suggestions": []})
 
+    @staticmethod
+    def _limit(max_suggestions: Any) -> int:
+        """1..ALIGNMENT_SUGGESTIONS_MAX; a value that is not a number falls back to the default."""
+        try:
+            n = int(max_suggestions)
+        except (TypeError, ValueError):
+            n = ALIGNMENT_SUGGESTIONS_DEFAULT
+        return max(1, min(n or ALIGNMENT_SUGGESTIONS_DEFAULT, ALIGNMENT_SUGGESTIONS_MAX))
+
     def _suggest(self, ctx: ToolContext, concept_iri: str, max_suggestions: Any) -> ToolResult:
         # A product or contract node the caller can't read is answered like an unknown concept.
         if read_access.iri_is_unreadable(ctx, concept_iri):
             return ToolResult(success=True, data={
                 "concept_iri": concept_iri, "suggestions": [], "total_found": 0})
         from src.controller.concept_alignment_manager import (
-            AlignmentError, ConceptAlignmentManager,
+            ALL_SUGGESTIONS, AlignmentError, ConceptAlignmentManager,
         )
+        limit = self._limit(max_suggestions)
         manager = ConceptAlignmentManager(ctx.db, ctx.semantic_models_manager, ctx.search_manager)
         try:
-            result = manager.suggest_for_concept(
-                concept_iri,
-                limit=max(
-                    1, min(int(max_suggestions or ALIGNMENT_SUGGESTIONS_DEFAULT),
-                           ALIGNMENT_SUGGESTIONS_MAX)))
+            # Every scored suggestion (the engine scores the whole candidate pool anyway): the
+            # unreadable targets are dropped first, then the list is cut to the limit.
+            result = manager.suggest_for_concept(concept_iri, limit=ALL_SUGGESTIONS)
         except AlignmentError as e:
             return ToolResult(success=False, error=e.message, error_code=e.code,
                               data={"suggestions": []})
         readable = [
             s for s in result.suggestions if not read_access.iri_is_unreadable(ctx, s.target_iri)
-        ]
+        ][:limit]
         suggestions = [
             {
                 "target_iri": s.target_iri,

@@ -16,7 +16,11 @@ from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
 from src.common.search_embeddings import embedding_text
-from src.controller.concept_alignment.engine import AlignmentEngine, profiles_from_concepts
+from src.controller.concept_alignment.engine import (
+    LEXICAL_CANDIDATES,
+    AlignmentEngine,
+    profiles_from_concepts,
+)
 from src.controller.concept_alignment.scoring import classify, shown_score
 from src.controller.concept_alignment.signals import all_signals
 from src.controller.concept_alignment.types import (
@@ -52,6 +56,9 @@ EMBEDDING_CANDIDATES = 100
 EMBEDDING_COLLECTION_MAX = 50
 COLLECTION_PAGE = 100
 SUGGESTIONS_PER_CONCEPT = 10
+# The candidate pool is at most the lexical candidates plus the embedding ones: a limit this high
+# returns every suggestion that was scored (for a caller that filters before it cuts).
+ALL_SUGGESTIONS = LEXICAL_CANDIDATES + EMBEDDING_CANDIDATES
 SEARCH_TYPE = "glossary-term"
 SEARCH_FEATURE = "semantic-models"
 

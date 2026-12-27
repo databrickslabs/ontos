@@ -204,6 +204,30 @@ class TestTool:
         assert res.success is True, res.error
         assert seen == [False]
 
+    def test_unreadable_targets_are_dropped_before_the_limit(
+        self, db_session, smm, monkeypatch  # noqa: F811
+    ):
+        from src.tools import read_access
+
+        # "Account" has two suggestions; the first one is a node the caller can't read
+        hidden = "http://fibo/Savings"
+        monkeypatch.setattr(read_access, "iri_is_unreadable", lambda ctx, iri: iri == hidden)
+        res = self._run(
+            self._ctx(db_session, smm), {"concept_iri": "http://mine/Account", "max_suggestions": 1}
+        )
+        assert res.success is True, res.error
+        assert [s["target_iri"] for s in res.data["suggestions"]] == ["http://fibo/Account"]
+        assert res.data["total_found"] == 1
+
+    def test_a_limit_that_is_not_a_number_falls_back_to_the_default(
+        self, db_session, smm  # noqa: F811
+    ):
+        res = self._run(
+            self._ctx(db_session, smm), {"concept_iri": CUSTOMER, "max_suggestions": "many"}
+        )
+        assert res.success is True, res.error
+        assert [s["target_iri"] for s in res.data["suggestions"]] == [FIBO_CUSTOMER]
+
     def test_it_declares_a_read_scope_and_level(self):
         tool = create_default_registry().get("list_concept_alignment_suggestions")
         assert tool.required_scope == "semantic:read"

@@ -743,6 +743,7 @@
     "accept": "Accepteren",
     "reject": "Afwijzen",
     "remove": "Koppeling verwijderen",
+    "conceptMissing": "Concept niet meer geladen",
     "reset": "Opnieuw instellen",
     "rejectedCount": "{{rejected}} afgewezen, worden niet opnieuw voorgesteld",
     "linkTypeLabel": "Type koppeling",
@@ -751,7 +752,8 @@
     "linkType": {
       "exactMatch": "Exacte overeenkomst",
       "closeMatch": "Nauwe overeenkomst",
-      "broadMatch": "Bredere overeenkomst"
+      "broadMatch": "Bredere overeenkomst",
+      "narrowMatch": "Smallere overeenkomst"
     },
     "signal": {
       "label": "Label",

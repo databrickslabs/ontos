@@ -366,6 +366,7 @@
     "accept": "承認",
     "reject": "却下",
     "remove": "リンクを削除",
+    "conceptMissing": "概念は読み込まれていません",
     "reset": "リセット",
     "rejectedCount": "{{rejected}} 件を却下済み(再提案されません)",
     "linkTypeLabel": "リンクの種類",
@@ -374,7 +375,8 @@
     "linkType": {
       "exactMatch": "完全一致",
       "closeMatch": "近い一致",
-      "broadMatch": "広い一致"
+      "broadMatch": "広い一致",
+      "narrowMatch": "狭い一致"
     },
     "signal": {
       "label": "ラベル",

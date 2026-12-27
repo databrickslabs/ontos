@@ -44,7 +44,10 @@ export interface AlignmentDecision {
   id: string;
   source_iri: string;
   target_iri: string;
+  /** Label of the other end of the link (not of the concept the list was read for). */
   target_label?: string | null;
+  /** The other concept is no longer in the loaded concept list. */
+  concept_missing?: boolean;
   decision: 'accepted' | 'rejected';
   link_type?: AlignmentLinkType | null;
   score?: number | null;

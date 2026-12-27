@@ -274,6 +274,60 @@ describe('ConceptAlignmentPanel', () => {
     );
   });
 
+  it('reads a link made from the other end as seen from this concept', async () => {
+    const OTHER = 'http://fibo/CustomerAccount';
+    get.mockResolvedValue(
+      response({
+        suggestions: [],
+        accepted: [
+          {
+            // made from OTHER: OTHER skos:broadMatch IRI, so IRI is the broader end
+            id: 'a2',
+            source_iri: OTHER,
+            target_iri: IRI,
+            target_label: 'CustomerAccount',
+            decision: 'accepted',
+            link_type: 'skos:broadMatch',
+          },
+        ],
+      })
+    );
+    const open = vi.fn();
+    render(<ConceptAlignmentPanel conceptIri={IRI} canDecide onOpenConcept={open} />);
+    const accepted = await screen.findByTestId('concept-alignment-accepted');
+    expect(within(accepted).getByText('Narrow match')).toBeInTheDocument();
+    expect(within(accepted).queryByText('Broad match')).not.toBeInTheDocument();
+    await userEvent.click(within(accepted).getByText('CustomerAccount'));
+    expect(open).toHaveBeenCalledWith(OTHER);
+  });
+
+  it('flags a link whose concept is no longer loaded and still lets it be removed', async () => {
+    get.mockResolvedValue(
+      response({
+        suggestions: [],
+        accepted: [
+          {
+            id: 'a3',
+            source_iri: IRI,
+            target_iri: TARGET,
+            target_label: null,
+            concept_missing: true,
+            decision: 'accepted',
+            link_type: 'skos:closeMatch',
+          },
+        ],
+      })
+    );
+    del.mockResolvedValue({ data: {}, error: null });
+    const open = vi.fn();
+    render(<ConceptAlignmentPanel conceptIri={IRI} canDecide onOpenConcept={open} />);
+    const missing = await screen.findByTestId('concept-alignment-missing');
+    expect(missing).toHaveTextContent('Concept no longer loaded');
+    await userEvent.click(missing);
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Remove link' })).toBeEnabled();
+  });
+
   it('says so when the suggestions cannot be loaded', async () => {
     get.mockResolvedValue({ data: {}, error: 'boom' });
     render(<ConceptAlignmentPanel conceptIri={IRI} canDecide />);

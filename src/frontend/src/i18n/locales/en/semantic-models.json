@@ -366,6 +366,7 @@
     "accept": "Accept",
     "reject": "Reject",
     "remove": "Remove link",
+    "conceptMissing": "Concept no longer loaded",
     "reset": "Reset",
     "rejectedCount": "{{rejected}} rejected, not suggested again",
     "linkTypeLabel": "Link type",
@@ -374,7 +375,8 @@
     "linkType": {
       "exactMatch": "Exact match",
       "closeMatch": "Close match",
-      "broadMatch": "Broad match"
+      "broadMatch": "Broad match",
+      "narrowMatch": "Narrow match"
     },
     "signal": {
       "label": "Label",

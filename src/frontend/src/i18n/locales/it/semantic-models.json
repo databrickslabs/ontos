@@ -743,6 +743,7 @@
     "accept": "Accetta",
     "reject": "Rifiuta",
     "remove": "Rimuovi collegamento",
+    "conceptMissing": "Concetto non più caricato",
     "reset": "Reimposta",
     "rejectedCount": "{{rejected}} rifiutati, non verranno suggeriti di nuovo",
     "linkTypeLabel": "Tipo di collegamento",
@@ -751,7 +752,8 @@
     "linkType": {
       "exactMatch": "Corrispondenza esatta",
       "closeMatch": "Corrispondenza stretta",
-      "broadMatch": "Corrispondenza più ampia"
+      "broadMatch": "Corrispondenza più ampia",
+      "narrowMatch": "Corrispondenza più specifica"
     },
     "signal": {
       "label": "Etichetta",

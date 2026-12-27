@@ -234,38 +234,60 @@ export function ConceptAlignmentPanel({
 
           {accepted.length > 0 && (
             <ul className="space-y-1" data-testid="concept-alignment-accepted">
-              {accepted.map((a) => (
-                <li key={a.id} className="flex items-center gap-2 text-xs">
-                  <Badge variant="secondary" className="text-[10px]">
-                    {t(
-                      `semantic-models:conceptAlignment.linkType.${typeKey(a.link_type)}`,
-                      a.link_type ?? ''
+              {accepted.map((a) => {
+                // The link is stored in the direction it was made; from the other end a broadMatch
+                // reads as its inverse (narrower), exact and close matches are symmetric.
+                const incoming = a.target_iri === conceptIri;
+                const otherIri = incoming ? a.source_iri : a.target_iri;
+                const shownType =
+                  incoming && a.link_type === 'skos:broadMatch' ? 'skos:narrowMatch' : a.link_type;
+                return (
+                  <li key={a.id} className="flex items-center gap-2 text-xs">
+                    <Badge variant="secondary" className="text-[10px]">
+                      {t(
+                        `semantic-models:conceptAlignment.linkType.${typeKey(shownType)}`,
+                        shownType ?? ''
+                      )}
+                    </Badge>
+                    {a.concept_missing ? (
+                      <span
+                        className="truncate text-muted-foreground"
+                        data-testid="concept-alignment-missing"
+                        title={otherIri}
+                      >
+                        {a.target_label || otherIri}
+                        {' ('}
+                        {t(
+                          'semantic-models:conceptAlignment.conceptMissing',
+                          'Concept no longer loaded'
+                        )}
+                        {')'}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="truncate text-left hover:underline"
+                        onClick={() => onOpenConcept?.(otherIri)}
+                      >
+                        {a.target_label || otherIri}
+                      </button>
                     )}
-                  </Badge>
-                  <button
-                    type="button"
-                    className="truncate text-left hover:underline"
-                    onClick={() =>
-                      onOpenConcept?.(a.source_iri === conceptIri ? a.target_iri : a.source_iri)
-                    }
-                  >
-                    {a.target_label || a.target_iri}
-                  </button>
-                  {canDecide && (
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      className="ml-auto h-6 w-6"
-                      aria-label={t('semantic-models:conceptAlignment.remove', 'Remove link')}
-                      disabled={busy !== null}
-                      onClick={() => void remove(a.source_iri, a.target_iri)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  )}
-                </li>
-              ))}
+                    {canDecide && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="ml-auto h-6 w-6"
+                        aria-label={t('semantic-models:conceptAlignment.remove', 'Remove link')}
+                        disabled={busy !== null}
+                        onClick={() => void remove(a.source_iri, a.target_iri)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
 

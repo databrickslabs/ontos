@@ -366,6 +366,7 @@
     "accept": "Akzeptieren",
     "reject": "Ablehnen",
     "remove": "Verknüpfung entfernen",
+    "conceptMissing": "Konzept nicht mehr geladen",
     "reset": "Zurücksetzen",
     "rejectedCount": "{{rejected}} abgelehnt, werden nicht erneut vorgeschlagen",
     "linkTypeLabel": "Verknüpfungstyp",
@@ -374,7 +375,8 @@
     "linkType": {
       "exactMatch": "Exakte Übereinstimmung",
       "closeMatch": "Enge Übereinstimmung",
-      "broadMatch": "Weitere Übereinstimmung"
+      "broadMatch": "Weitere Übereinstimmung",
+      "narrowMatch": "Engere Übereinstimmung"
     },
     "signal": {
       "label": "Bezeichnung",

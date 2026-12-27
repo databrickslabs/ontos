@@ -366,6 +366,7 @@
     "accept": "Aceptar",
     "reject": "Rechazar",
     "remove": "Quitar vínculo",
+    "conceptMissing": "Concepto ya no cargado",
     "reset": "Restablecer",
     "rejectedCount": "{{rejected}} rechazadas, no se volverán a sugerir",
     "linkTypeLabel": "Tipo de vínculo",
@@ -374,7 +375,8 @@
     "linkType": {
       "exactMatch": "Coincidencia exacta",
       "closeMatch": "Coincidencia cercana",
-      "broadMatch": "Coincidencia más amplia"
+      "broadMatch": "Coincidencia más amplia",
+      "narrowMatch": "Coincidencia más específica"
     },
     "signal": {
       "label": "Etiqueta",

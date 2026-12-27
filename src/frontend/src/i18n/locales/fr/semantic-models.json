@@ -366,6 +366,7 @@
     "accept": "Accepter",
     "reject": "Rejeter",
     "remove": "Supprimer le lien",
+    "conceptMissing": "Concept plus chargé",
     "reset": "Réinitialiser",
     "rejectedCount": "{{rejected}} rejetés, ne seront plus suggérés",
     "linkTypeLabel": "Type de lien",
@@ -374,7 +375,8 @@
     "linkType": {
       "exactMatch": "Correspondance exacte",
       "closeMatch": "Correspondance proche",
-      "broadMatch": "Correspondance plus large"
+      "broadMatch": "Correspondance plus large",
+      "narrowMatch": "Correspondance plus étroite"
     },
     "signal": {
       "label": "Libellé",

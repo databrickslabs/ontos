@@ -79,6 +79,7 @@ export const QUALITY_RULE_ERROR_KEYS: Record<string, string> = {
   quality_item_link_not_supported: 'errors:qualityItemLinkNotSupported',
   quality_result_score_missing: 'errors:qualityResultScoreMissing',
   quality_result_check_ambiguous: 'errors:qualityResultCheckAmbiguous',
+  quality_result_check_duplicate: 'errors:qualityResultCheckDuplicate',
   quality_item_run_duplicate: 'errors:qualityItemRunDuplicate',
 };
 

@@ -8,6 +8,11 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from src.common.database import Base
 
 
+# The rows ux_quality_items_run holds: those of a run that name a rule, or that
+# never named one. A rule's measurement always has the rule's fingerprint.
+RUN_INDEX_WHERE = "external_run_id IS NOT NULL AND (check_id IS NOT NULL OR check_fingerprint IS NULL)"
+
+
 class QualityItemDb(Base):
     """Data quality measurements scoped to an entity (data_product, data_contract, asset, etc.).
 
@@ -65,9 +70,11 @@ class QualityItemDb(Base):
         Index("ix_quality_items_entity", "entity_type", "entity_id"),
         Index("ix_quality_items_entity_measured", "entity_type", "entity_id", "measured_at"),
         # One row per run of a source for a dimension and rule of an entity: a
-        # re-post can't add a second one, even in a race
+        # re-post can't add a second one, even in a race. A row whose rule was
+        # deleted (check_id cleared, the fingerprint kept) is not in the index:
+        # the rows of a run's rules would collide once their rules are gone
+        # (alembic dq3_quality_item_runs)
         Index("ux_quality_items_run", "entity_type", "entity_id", "source", "dimension",
               text("coalesce(check_id, '')"), "external_run_id", unique=True,
-              postgresql_where=text("external_run_id IS NOT NULL"),
-              sqlite_where=text("external_run_id IS NOT NULL")),
+              postgresql_where=text(RUN_INDEX_WHERE), sqlite_where=text(RUN_INDEX_WHERE)),
     )

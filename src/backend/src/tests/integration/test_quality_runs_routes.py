@@ -84,3 +84,43 @@ def test_a_second_row_of_a_run_is_a_coded_409(client, db_session, contract_id):
 
 def test_a_run_id_is_not_empty(client, contract_id):
     assert _post(client, contract_id, external_run_id='').status_code == 422
+
+
+# ── a run's results for the contract's rules ────────────────────────────────
+
+@pytest.fixture
+def rule_id(db_session, contract_id):
+    from src.db_models.data_contracts import DataQualityCheckDb, SchemaObjectDb
+    obj = SchemaObjectDb(id=str(uuid.uuid4()), contract_id=contract_id, name='orders')
+    db_session.add(obj)
+    db_session.flush()
+    rule = DataQualityCheckDb(id=str(uuid.uuid4()), object_id=obj.id, name='rows', type='library',
+                              metric='rowCount', must_be_gt='0', dimension='coverage')
+    db_session.add(rule)
+    db_session.commit()
+    return rule.id
+
+
+def _results(client, cid, results, run_id='run-1'):
+    return client.post(f'/api/data-contracts/{cid}/quality-results', json={
+        'source': 'dqx', 'external_run_id': run_id, 'measured_at': '2026-12-20T06:00:00Z', 'results': results})
+
+
+def test_a_run_of_results_answers_201_then_200(client, db_session, contract_id, rule_id):
+    first = _results(client, contract_id, [{'check_id': rule_id, 'score_percent': 90.0}])
+    again = _results(client, contract_id, [{'check_id': rule_id, 'score_percent': 90.0}])
+    newer = _results(client, contract_id, [{'check_id': rule_id, 'score_percent': 95.0}], run_id='run-2')
+
+    assert (first.status_code, again.status_code, newer.status_code) == (201, 200, 200), newer.text
+    assert again.json()[0]['id'] == first.json()[0]['id'] == newer.json()[0]['id']
+    assert _count(db_session, contract_id) == 1
+
+
+def test_a_run_with_two_results_for_one_rule_is_a_coded_400(client, db_session, contract_id, rule_id):
+    response = _results(client, contract_id, [{'check_id': rule_id, 'score_percent': 90.0},
+                                              {'check_id': rule_id, 'score_percent': 10.0}])
+
+    assert response.status_code == 400, response.text
+    assert response.json()['detail']['code'] == 'quality_result_check_duplicate'
+    assert response.json()['detail']['params'] == {'first': 1, 'second': 2}
+    assert _count(db_session, contract_id) == 0

@@ -223,7 +223,8 @@ def test_it_runs_through_env_py_with_a_target_schema(migration, engine, autocomm
     cfg = _env_py_config(engine, backend / 'alembic')
     command.stamp(cfg, migration.down_revision)
 
-    command.upgrade(cfg, 'head')
+    # To w1 itself: later revisions (t3, ap1) need tables this schema doesn't build
+    command.upgrade(cfg, _NAME)
 
     _assert_alembic_owned(autocommit_block_states)
     assert _state(engine, _ACTION)[1] is True

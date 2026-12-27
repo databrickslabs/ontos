@@ -1134,6 +1134,17 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             admin_team = team_repo.get_by_name(self._db, name="Admin Team")
             
             if not admin_team:
+                # The admin groups' entries get the Admin role override, stored by role id
+                # (#1453). Without the role there is nothing to store yet: the team (and its
+                # project) is created at a later startup, once the role exists, instead of
+                # being saved without the override for good.
+                admin_role = self.app_role_repo.get_by_name(db=self._db, name='Admin')
+                if admin_role is None:
+                    logger.warning(
+                        "No 'Admin' app role yet; the Admin Team and Admin Project are created "
+                        "at a later startup, once it exists."
+                    )
+                    return
                 logger.info("No 'Admin Team' found. Creating default admin team...")
                 
                 # Parse admin groups from environment
@@ -1163,13 +1174,14 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 logger.info(f"Created Admin Team with id: {admin_team.id}")
                 
                 # Add admin groups as team members
-                for group_name in admin_groups:
+                # Trimmed: the role lookup matches lower(trim()), which drops spaces only
+                for group_name in [str(g).strip() for g in admin_groups if g and str(g).strip()]:
                     try:
                         member = TeamMemberDb(
                             team_id=admin_team.id,
                             member_type='group',
                             member_identifier=group_name,
-                            app_role_override='Admin',
+                            app_role_override_id=admin_role.id,
                             added_by='system@startup.ucapp'
                         )
                         self._db.add(member)

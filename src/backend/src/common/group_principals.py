@@ -60,6 +60,9 @@ class GroupRef:
     name: str
     group_id: Optional[str] = None
     external_id: Optional[str] = None
+    # Read by ``group_id`` only, never by ``name`` (a business-owner group, #1795): a
+    # failed id read stays a failure, and another group with the name gets nothing
+    id_only: bool = False
 
     @property
     def key(self) -> str:

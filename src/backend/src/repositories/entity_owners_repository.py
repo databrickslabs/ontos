@@ -475,17 +475,19 @@ def _metadata_generation_run_domain_owner_emails(db: Session, run_id: str) -> li
 def business_owner_group_ref(group_id: Optional[str], group_name: Optional[str]):
     """A business-owner group (#1795) as the ``GroupRef`` #1990's ``GroupDirectory`` reads.
 
-    It is read by its stored workspace id; the display name saved with it (``user_name``,
-    the workspace's name when it was assigned) is the directory's fallback for an id that
-    can't be read, as for any stored group principal. ``None`` without an id. The id
-    stands in for a missing name, so a failed read by id still counts as one.
+    It is read by its stored workspace id only (``id_only``), never by the display name
+    saved with it (``user_name``, the workspace's name when it was assigned): that name
+    may belong to another group by now. A failed id read stays a failure, so the
+    all-or-nothing expansion adds nobody and the steward and admin fallback applies.
+    The name is only shown in logs (the id stands in when there is none). ``None``
+    without an id.
     """
     from src.common.group_principals import GroupRef
 
     gid = (group_id or '').strip()
     if not gid:
         return None
-    return GroupRef((group_name or '').strip() or gid, gid)
+    return GroupRef((group_name or '').strip() or gid, gid, id_only=True)
 
 
 def _group_refs(rows) -> list:

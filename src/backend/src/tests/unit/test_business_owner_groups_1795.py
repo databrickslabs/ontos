@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from databricks.sdk.errors import NotFound
 
-from src.common.group_membership import GroupDirectory, set_group_directory
+from src.common.group_membership import GroupDirectory, get_group_directory, set_group_directory
 from src.common.owner_groups import (
     OwnerGroupAmbiguousError,
     OwnerGroupDirectoryError,
@@ -352,6 +352,48 @@ class TestGroupMembersAreExpandedById:
         assert [email for email, _ in first] == ['DataSteward', 'Admin']
         assert [email for email, _ in second] == ['DataSteward', 'Admin']
         assert ws.groups.get.call_count == 1
+
+    @staticmethod
+    def _namesake_ws(get_group):
+        """A workspace where another group (``g-9``) now has the saved name ``Ops``."""
+        ws = MagicMock()
+        ws.groups.list.return_value = [SimpleNamespace(
+            id='g-9', display_name='Ops', members=[SimpleNamespace(value='9')],
+        )]
+        ws.groups.get.side_effect = get_group
+        ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='namesake@example.com')
+        return ws
+
+    def test_a_failed_id_read_never_falls_back_to_the_saved_name(self, db_session):
+        """The id can't be read (not deleted), and the saved name now belongs to another
+        group that the directory has cached: nobody from it, the fallback applies."""
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-1', name='Ops')
+
+        def get_group(group_id):
+            raise RuntimeError('workspace unreachable')
+
+        ws = self._namesake_ws(get_group)
+        with patch(WS, return_value=ws):
+            # Another reader (e.g. a team group or a group approver) read "Ops" by name
+            assert get_group_directory().members('Ops').group_id == 'g-9'
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert [email for email, _ in resolved] == ['DataSteward', 'Admin']
+
+    def test_an_id_the_workspace_answers_for_another_group_is_not_read_by_name(
+        self, db_session,
+    ):
+        _owner(db_session, 'data_contract', CONTRACT, _role(db_session),
+               group_id='g-1', name='Ops')
+        ws = self._namesake_ws(lambda group_id: SimpleNamespace(
+            id='g-other', display_name='Other', members=[]))
+
+        with patch(WS, return_value=ws):
+            resolved = _resolve_role_to_users(db_session, 'ContractApprover', _context())
+
+        assert [email for email, _ in resolved] == ['DataSteward', 'Admin']
+        ws.groups.list.assert_not_called()
 
     def test_a_group_owner_of_the_domain_expands_for_domain_owners(self, db_session):
         domain = _domain(db_session)

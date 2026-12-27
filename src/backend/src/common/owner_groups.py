@@ -84,9 +84,10 @@ def owner_group_user_names(
     """User names of the members of owner groups (#1784, #1795), at any depth (#1789).
 
     ``groups`` are the owner team's groups (``resolve_owner_group_names``) and the
-    business-owner groups (``resolve_owner_group_refs``), as ``GroupRef``s: each is read
-    by its stored workspace id, and by its name only when the id can't be read
-    (``GroupDirectory``); a group the workspace no longer has (deleted) adds nobody.
+    business-owner groups (``resolve_owner_group_refs``), as ``GroupRef``s, each read by
+    its stored workspace id first (``GroupDirectory``). A team group falls back to its
+    name when its id can't be read (#1990); a business-owner group never does
+    (``id_only``). A group the workspace no longer has (deleted) adds nobody.
 
     One all-or-nothing expansion (``complete_only``): when any group can't be read in
     full, it adds nobody, from either kind. A part would leave the other members without

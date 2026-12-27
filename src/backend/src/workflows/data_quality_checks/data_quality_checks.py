@@ -120,7 +120,11 @@ def run_authored_checks(
                 continue
             print(f"[DQX] {contract_id}: run {run.id} {run.status} "
                   f"passed={run.checks_passed} failed={run.checks_failed} score={run.score}")
-            succeeded += 1
+            # a run that wasn't executed here (it ended already) counts as what it is
+            if run.status == 'succeeded':
+                succeeded += 1
+            else:
+                failed += 1
         except Exception as e:
             print(f"[ERROR] {contract_id}: the authored checks failed: {type(e).__name__}: {e}")
             failed += 1

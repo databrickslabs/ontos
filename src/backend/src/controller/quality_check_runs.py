@@ -322,14 +322,17 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
     run = _job_run(db, contract_id, job_run_id, run_id)
     if run is None:
         return None
-    takes_over = (DataQualityCheckRunDb.status.in_(jobs.IN_PROGRESS)
-                  | ((DataQualityCheckRunDb.status == RUNS.failed_status)
-                     & DataQualityCheckRunDb.error_code.in_(TAKE_OVER)
-                     & (DataQualityCheckRunDb.external_run_id.is_(None)
-                        | (DataQualityCheckRunDb.external_run_id == job_run_id))))
+    # Only a run of this job run (or of none yet): a run another job run has, in
+    # progress or not, is that job run's, so two job runs can't both execute it
+    # and the run id below is the job run's in either case
+    takes_over = ((DataQualityCheckRunDb.external_run_id.is_(None)
+                   | (DataQualityCheckRunDb.external_run_id == job_run_id))
+                  & (DataQualityCheckRunDb.status.in_(jobs.IN_PROGRESS)
+                     | ((DataQualityCheckRunDb.status == RUNS.failed_status)
+                        & DataQualityCheckRunDb.error_code.in_(TAKE_OVER))))
     taken = (db.query(DataQualityCheckRunDb)
              .filter(DataQualityCheckRunDb.id == run.id, takes_over)
-             .update({'status': 'running', 'external_run_id': run.external_run_id or job_run_id,
+             .update({'status': 'running', 'external_run_id': job_run_id,
                       'error_code': None, 'error_message': None, 'finished_at': None},
                      synchronize_session=False))
     if not taken:
@@ -351,10 +354,12 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
 
     try:
         translation, tables, objects = translate_contract(db, contract_id)
-        columns = {r.check_id: r.checks[0]['user_metadata'].get('property') for r in translation.rules}
+        def meta(rule: TranslatedRule) -> Dict[str, Any]:
+            return (rule.checks[0].get('user_metadata') or {}) if rule.checks else {}
+
+        columns = {r.check_id: meta(r).get('property') for r in translation.rules}
         # the rule's dimension, else its metric's (nullValues: completeness ...)
-        dimensions = {r.check_id: _known_dimension(r.checks[0]['user_metadata'].get('dimension'))
-                      for r in translation.rules}
+        dimensions = {r.check_id: _known_dimension(meta(r).get('dimension')) for r in translation.rules}
         by_object: Dict[str, List[TranslatedRule]] = {}
         for rule in translation.rules:
             by_object.setdefault(objects.get(rule.check_id, ''), []).append(rule)
@@ -376,33 +381,38 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
             db.add(_result_row(run, outcome, columns.get(outcome.check_id)))
         passed = sum(1 for o in outcomes if o.passed)
         failed = len(outcomes) - passed
-        db.flush()  # committed with the measurements: a failure below undoes both
+        db.flush()  # committed with the measurements and the run's end: a failure below undoes all
 
-        # a rule deleted while the checks ran keeps its result (history), not a measurement.
-        # Which rules are left is read under the contract's lock (#1102), which a save
-        # that deletes or recreates them holds: one it deletes now is not measured,
-        # rather than failing the run. Taken only here, not while the checks run, so
-        # a save doesn't wait for the job.
+        # The rules are read again under the contract's lock (#1102), which a save
+        # that deletes, edits or recreates them holds; taken only here, not while the
+        # checks run, so a save doesn't wait for the job. A result is measured for the
+        # rule it ran (same id and definition), else for the one rule that has its
+        # definition now (a save recreated it); a rule deleted or changed since keeps
+        # its result (history) and gets no measurement.
         QualityManager.lock_contract_rules(db, contract_id)
-        ids = {o.check_id for o in outcomes if o.check_id}
-        present = {i for (i,) in db.query(DataQualityCheckDb.id).filter(DataQualityCheckDb.id.in_(ids))} if ids else set()
-        scored = [o for o in outcomes if o.score_percent is not None and o.check_id in present]
+        scored = _measured_rules(db, contract_id, [o for o in outcomes if o.score_percent is not None])
         if scored:
             manager = quality_manager or QualityManager()
             manager.record_check_results(
                 db, contract_id=contract_id, source=executor.source, measured_at=run.started_at,
-                results=[CheckResult(check_id=o.check_id, score_percent=o.score_percent,
+                results=[CheckResult(check_id=rule_id, score_percent=o.score_percent,
                                      checks_passed=max(o.total_rows - o.failed_rows, 0),
                                      checks_total=o.total_rows, dimension=dimensions.get(o.check_id))
-                         for o in scored],
-                user_email=run.triggered_by or JOB_USER, external_run_id=run.external_run_id or job_run_id,
+                         for o, rule_id in scored],
+                user_email=run.triggered_by or JOB_USER, external_run_id=job_run_id, commit=False,
             )
         score = round(100.0 * passed / len(outcomes), 2) if outcomes else 0.0
-        (db.query(DataQualityCheckRunDb)
-         .filter(DataQualityCheckRunDb.id == run.id, DataQualityCheckRunDb.status.in_(jobs.IN_PROGRESS))
-         .update({'status': 'succeeded', 'finished_at': utc_now(), 'checks_passed': passed,
-                  'checks_failed': failed, 'score': score, 'error_code': None, 'error_message': None},
-                 synchronize_session=False))
+        ended = (db.query(DataQualityCheckRunDb)
+                 .filter(DataQualityCheckRunDb.id == run.id, DataQualityCheckRunDb.status.in_(jobs.IN_PROGRESS))
+                 .update({'status': 'succeeded', 'finished_at': utc_now(), 'checks_passed': passed,
+                          'checks_failed': failed, 'score': score, 'error_code': None, 'error_message': None},
+                         synchronize_session=False))
+        if not ended:
+            # the app ended the run meanwhile (lost, start failed): its results go too
+            db.rollback()
+            db.refresh(run)
+            logger.warning('Quality run %s ended (%s) while its checks ran: results not kept', run.id, run.status)
+            return run
         db.commit()
     except Exception as e:
         db.rollback()
@@ -411,6 +421,38 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
         raise
     db.refresh(run)
     return run
+
+
+def _measured_rules(db: Session, contract_id: str, outcomes) -> List[Tuple[Any, str]]:
+    """The outcomes to measure, each with the contract's rule it measures now: the
+    rule it ran when its definition (fingerprint) is unchanged, else the one rule
+    with that definition (a save recreated it), the contract's own first. Each rule
+    once. Call under ``lock_contract_rules``."""
+    from src.controller.quality_item_links import contract_checks
+    from src.utils.quality_rule_model import rule_fingerprint
+
+    current: Dict[str, str] = {}
+    by_fingerprint: Dict[str, List[Tuple[str, str]]] = {}
+    for check, _cid, object_name, property_name in contract_checks(db, [contract_id]):
+        fingerprint = rule_fingerprint(check, object_name, property_name)
+        current[check.id] = fingerprint
+        by_fingerprint.setdefault(fingerprint, []).append((check.id, check.origin or 'contract'))
+
+    taken: set = set()
+    chosen: Dict[int, str] = {}
+    for index, o in enumerate(outcomes):  # first the rules that ran unchanged
+        if o.check_id and o.fingerprint and current.get(o.check_id) == o.fingerprint and o.check_id not in taken:
+            taken.add(o.check_id)
+            chosen[index] = o.check_id
+    for index, o in enumerate(outcomes):  # then the recreated ones
+        if index in chosen or not o.fingerprint:
+            continue
+        same = by_fingerprint.get(o.fingerprint, [])
+        pick = [rid for rid, origin in same if origin == 'contract'] or [rid for rid, _origin in same]
+        if len(pick) == 1 and pick[0] not in taken:
+            taken.add(pick[0])
+            chosen[index] = pick[0]
+    return [(outcomes[i], chosen[i]) for i in sorted(chosen)]
 
 
 def contracts_in_scope(db: Session, statuses) -> List[str]:

@@ -13,6 +13,7 @@
 
 The executor is a fake: DQX itself runs in the job (see ``test_dq_executor``).
 """
+import dataclasses
 import uuid
 from datetime import timedelta
 
@@ -522,3 +523,90 @@ def test_a_run_of_a_local_job_run_ends_as_lost_after_a_day(db_session, contract)
     db_session.commit()
     jbr.check_run(db_session, runs.RUNS, run, FakeJobs())
     assert (run.status, run.error_code) == ('failed', 'quality_run_lost')
+
+
+# ── the rules a save changes while the checks run, and the run's end (#2236 review) ──
+
+def test_a_rule_a_save_recreated_while_the_checks_run_is_measured_on_the_new_rule(db_session, contract):
+    """A save that recreates a rule (new id, same definition): the result is
+    measured on the rule as it is now, by its fingerprint."""
+    recreated = {}
+
+    class RecreatesARule(FakeExecutor):
+        def run_table(self, table, rules):
+            old = db_session.get(DataQualityCheckDb, contract['nulls'])
+            again = DataQualityCheckDb(id=str(uuid.uuid4()), object_id=old.object_id, property_id=old.property_id,
+                                       name=old.name, type=old.type, metric=old.metric, must_be=old.must_be,
+                                       dimension=old.dimension)
+            db_session.delete(old)
+            db_session.add(again)
+            db_session.commit()
+            recreated['id'] = again.id
+            return super().run_table(table, rules)
+
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=RecreatesARule(), job_run_id='72')
+
+    assert run.status == 'succeeded'
+    assert sorted(i.check_id for i in _measurements(db_session, contract['cid'])) == sorted(
+        [recreated['id'], contract['rows']])
+
+
+def test_a_rule_a_save_changed_while_the_checks_run_gets_no_measurement(db_session, contract):
+    """Same id, new definition: the old definition's score is not the rule's."""
+    class ChangesARule(FakeExecutor):
+        def run_table(self, table, rules):
+            db_session.get(DataQualityCheckDb, contract['nulls']).must_be = '5'
+            db_session.commit()
+            return super().run_table(table, rules)
+
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=ChangesARule(), job_run_id='73')
+
+    assert run.status == 'succeeded'
+    assert sorted(r.check_id for r in _results(db_session, run.id)) == sorted([contract['nulls'], contract['rows']])
+    assert [i.check_id for i in _measurements(db_session, contract['cid'])] == [contract['rows']]
+
+
+def test_a_run_the_app_ended_while_its_checks_ran_keeps_no_results(db_session, contract):
+    """The app ended the run meanwhile (lost): results and measurements are not
+    kept, and the run stays as the app ended it."""
+    class EndedMeanwhile(FakeExecutor):
+        def run_table(self, table, rules):
+            db_session.query(DataQualityCheckRunDb).filter_by(contract_id=contract['cid']).update(
+                {'status': 'failed', 'error_code': 'quality_run_lost'}, synchronize_session=False)
+            db_session.commit()
+            return super().run_table(table, rules)
+
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=EndedMeanwhile(), job_run_id='74')
+
+    assert (run.status, run.error_code) == ('failed', 'quality_run_lost')
+    assert _results(db_session, run.id) == []
+    assert _measurements(db_session, contract['cid']) == []
+
+
+def test_a_run_in_progress_of_another_job_run_is_not_taken_over(db_session, contract):
+    run = DataQualityCheckRunDb(id=str(uuid.uuid4()), contract_id=contract['cid'], status='running',
+                                source='dqx', external_run_id='75', started_at=utc_now())
+    db_session.add(run)
+    db_session.commit()
+    executor = FakeExecutor()
+
+    again = runs.execute_run(db_session, contract_id=contract['cid'], executor=executor, job_run_id='76',
+                             run_id=run.id)
+
+    assert executor.tables == []
+    assert (again.status, again.external_run_id) == ('running', '75')
+
+
+def test_a_rule_without_a_check_does_not_fail_the_run(db_session, contract, monkeypatch):
+    real = runs.translate_contract
+
+    def without_checks(db, contract_id):
+        translation, tables, objects = real(db, contract_id)
+        rules = [dataclasses.replace(r, checks=[]) if r.check_id == contract['rows'] else r
+                 for r in translation.rules]
+        return dataclasses.replace(translation, rules=rules), tables, objects
+
+    monkeypatch.setattr(runs, 'translate_contract', without_checks)
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=FakeExecutor(), job_run_id='77')
+
+    assert run.status == 'succeeded'

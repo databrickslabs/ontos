@@ -306,8 +306,12 @@ A run that **succeeded** is never run again: the same job run running again
 changes nothing ([runs](#runs)). A job run that runs for a run that **failed**
 takes it over, and its results and measurements replace the earlier ones. That
 covers a Databricks repair of a failed or cancelled job run, and a start that
-timed out in the app after Databricks had started the job. A rule deleted while
-the checks run keeps its result (history) but gets no measurement. Schema
+timed out in the app after Databricks had started the job. A run of another job
+run is not taken over, even while it is in progress. A contract save while the
+checks run is seen when the run records: a rule the save deleted, or changed
+under the same id, keeps its result (history) but gets no measurement; a rule
+it recreated with the same definition is measured as the new rule. A run the
+app ended meanwhile (lost, or its start failed) keeps no results. Schema
 objects are told apart by id, so two tables of one name each run their own
 rules.
 

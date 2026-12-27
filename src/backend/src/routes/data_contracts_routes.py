@@ -6,6 +6,7 @@ from typing import Optional, List, Set, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, Depends, Request, Body, Query, BackgroundTasks
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from src.controller.data_contracts_manager import (
@@ -2552,9 +2553,10 @@ async def start_quality_run(
     success = False
     result = None
     try:
-        result = quality_check_runs.start_run(
-            db, contract_id, triggered_by=current_user.username if current_user else None,
-            jobs_manager=jobs_manager)
+        # the database and the job start (an SDK call) block: off the event loop
+        result = await run_in_threadpool(
+            quality_check_runs.start_run, db, contract_id,
+            triggered_by=current_user.username if current_user else None, jobs_manager=jobs_manager)
         success = True
         return result
     except Exception as e:  # coded refusals keep their code; others get an error id
@@ -2588,7 +2590,8 @@ async def list_quality_runs(
 
     error = None
     try:
-        return quality_check_runs.list_runs(db, contract_id, jobs_manager)
+        # reads each job run in progress (an SDK call): off the event loop
+        return await run_in_threadpool(quality_check_runs.list_runs, db, contract_id, jobs_manager)
     except Exception as e:  # logged with an error id by coded_http_error
         db.rollback()
         error = coded_http_error('list-quality-runs', e)

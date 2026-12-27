@@ -467,11 +467,35 @@ class TestStoredScoreIsTheShownScore:
 
 
 class TestEmbeddingCalls:
-    def test_accept_with_a_chosen_type_makes_no_embedding_call(self, db_session, smm):
-        search, backend = _semantic_search({B: 0.9})
+    def test_a_decision_stores_the_score_shown_with_embeddings(self, db_session, smm):
+        """The panel always sends the link type: the stored score, coverage and evidence must
+        still include the embedding signal the suggestion was scored with."""
+        search, backend = _semantic_search({B: 0.5})
         m = _mgr(db_session, smm, search)
+        shown = next(s for s in m.suggest_for_concept(A).suggestions if s.target_iri == B)
+        assert {x.name: x for x in shown.signals}["embedding"].score == 0.5
         m.accept(A, B, "skos:closeMatch", "ann")
-        backend.vector_rank.assert_not_called()
+        row = db_session.query(ConceptAlignmentDecisionDb).one()
+        assert row.score == pytest.approx(shown.score) and row.score < 1.0
+        assert row.evidence_coverage == pytest.approx(shown.evidence_coverage)
+        stored = {x["name"]: x for x in row.evidence["signals"]}
+        assert stored["embedding"]["score"] == 0.5
+
+    def test_a_rejection_stores_the_score_shown_with_embeddings(self, db_session, smm):
+        src, tgt = "http://mine/Account", "http://fibo/Account"
+        search, _ = _semantic_search({tgt: 0.95})
+        m = _mgr(db_session, smm, search)
+        shown = next(s for s in m.suggest_for_concept(src).suggestions if s.target_iri == tgt)
+        m.reject(src, tgt, None, "ann")
+        row = db_session.query(ConceptAlignmentDecisionDb).one()
+        assert row.score == pytest.approx(shown.score)
+        assert row.evidence_coverage == pytest.approx(shown.evidence_coverage)
+        assert {x["name"]: x for x in row.evidence["signals"]}["embedding"]["score"] == 0.95
+
+    def test_one_embedding_call_per_decision(self, db_session, smm):
+        search, backend = _semantic_search({B: 0.9})
+        _mgr(db_session, smm, search).accept(A, B, "skos:closeMatch", "ann")
+        assert backend.vector_rank.call_count == 1
 
     def test_accept_without_a_type_needs_the_embedding_for_the_proposal(self, db_session, smm):
         search, backend = _semantic_search({B: 0.9})

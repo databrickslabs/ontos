@@ -343,14 +343,16 @@ class ConceptAlignmentManager:
         source: ConceptProfile,
         target: ConceptProfile,
         link_type: Optional[str],
-        use_embeddings: bool = True,
+        require_link_type: bool = True,
     ) -> Dict[str, Any]:
-        """The evidence for one pair as it would be suggested now, and the link type to store."""
-        sims = self._embedding_similarities(source) if use_embeddings else {}
+        """The evidence for one pair as it is suggested now (with the embedding signal when
+        semantic search is on, as in the suggestion), and the link type to store. The score,
+        coverage and evidence a decision stores are therefore the ones the steward saw."""
+        sims = self._embedding_similarities(source)
         signals = all_signals(source, target, sims.get(target.iri))
         verdict = classify(source, target, signals)
         chosen = link_type or (verdict or {}).get("link_type")
-        if chosen is None:
+        if chosen is None and require_link_type:
             raise AlignmentError(
                 "link_type_required", "The pair is below every band: choose a link type", {}
             )
@@ -390,9 +392,9 @@ class ConceptAlignmentManager:
         target = engine.by_iri.get(target_iri)
         if target is None:
             raise AlignmentError("concept_not_found", "Concept not found", {"iri": target_iri}, 404)
-        # With the type chosen the embedding signal only feeds the stored evidence: skip the
-        # extra call to the serving endpoint.
-        ev = self._evaluate(engine, source, target, link_type, use_embeddings=link_type is None)
+        # One embedding call per decision (off the event loop): the stored evidence keeps the
+        # embedding signal the suggestion showed, also when the steward chose the link type.
+        ev = self._evaluate(engine, source, target, link_type)
 
         previous = concept_alignments_repo.get_pair(self._db, source_iri, target_iri)
         retract: Optional[Tuple[str, str, str]] = None
@@ -461,8 +463,7 @@ class ConceptAlignmentManager:
                 {"link_type": previous.link_type},
                 409,
             )
-        signals = all_signals(source, target, None)
-        score, coverage = shown_score(signals)
+        ev = self._evaluate(engine, source, target, None, require_link_type=False)
         try:
             row = concept_alignments_repo.save(
                 self._db,
@@ -470,20 +471,9 @@ class ConceptAlignmentManager:
                 target_iri=target_iri,
                 decision=REJECTED,
                 link_type=None,
-                score=score,
-                evidence_coverage=coverage,
-                evidence={
-                    "signals": [
-                        {
-                            "name": s.name,
-                            "score": s.score,
-                            "weight": s.weight,
-                            "detail": s.detail,
-                            "reason": s.reason,
-                        }
-                        for s in signals
-                    ]
-                },
+                score=ev["score"],
+                evidence_coverage=ev["evidence_coverage"],
+                evidence=ev["evidence"],
                 note=note,
                 decided_by=decided_by,
             )

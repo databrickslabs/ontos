@@ -26,7 +26,8 @@ asset. Ontos proposes; only Direct delivery (opt-in) applies a definition itself
   on the SQL warehouse as the app (``DeliveryService`` Direct mode, so
   ``DELIVERY_MODE_DIRECT`` and ``DELIVERY_DIRECT_DRY_RUN`` apply), reads the
   definition back and makes it the baseline when it matches. Direct runs
-  first; a dry run applies nothing and, alone, leaves the request ``approved``.
+  first; a dry run applies nothing and the request is delivered with the mode
+  ``direct_dry_run``.
   A failed delivery leaves the request ``failed`` with a coded error and the
   baseline untouched. Unity Catalog documents ownership as the way to replace
   a view's definition and doesn't say what ``ALTER VIEW ... AS`` needs on a
@@ -119,6 +120,12 @@ class _DirectTarget:
     def of(cls, row: MetricViewChangeRequestDb) -> '_DirectTarget':
         return cls(id=str(row.id), fqn=row.metric_view_fqn, requested_by=row.requested_by,
                    proposed_definition=row.proposed_definition, base_digest=row.base_digest)
+
+
+def _mode_label(modes: List[str], details: Dict[str, Any]) -> str:
+    """The delivery modes as stored: Direct in dry run is ``direct_dry_run``."""
+    dry_run = bool(details.get('direct', {}).get('dry_run'))
+    return ','.join('direct_dry_run' if m == 'direct' and dry_run else m for m in modes)
 
 
 def _now() -> datetime:
@@ -698,8 +705,9 @@ class MetricViewChangeRequestsManager:
 
         Direct runs first: it is the step that can't be undone, so nothing is
         written or notified when it fails. A dry run (``DELIVERY_DIRECT_DRY_RUN``)
-        applies nothing; when it is the only effective mode the request stays
-        ``approved`` with the statement logged.
+        applies nothing: the statement is logged and the request delivered with
+        the mode ``direct_dry_run`` (and ``details.direct.dry_run``), so nothing
+        stays approved with no way to close it.
         """
         modes = self._delivery_modes()
         ddl = build_ddl(row.metric_view_fqn, row.proposed_definition)
@@ -740,7 +748,7 @@ class MetricViewChangeRequestsManager:
                 self._db.rollback()
             applied = bool(details.get('direct')) and not details['direct']['dry_run']
             row.status = 'failed'
-            row.delivery_mode = ','.join(modes)
+            row.delivery_mode = _mode_label(modes, details)
             if applied:
                 # The view has the definition: the drift check adopts it as the baseline
                 row.delivered_at = _now()
@@ -761,13 +769,8 @@ class MetricViewChangeRequestsManager:
             self._notify_failed(row)
             return
         dry_run = bool(details.get('direct', {}).get('dry_run'))
-        row.delivery_mode = ','.join(modes)
+        row.delivery_mode = _mode_label(modes, details)
         row.delivery_details = details
-        if dry_run and modes == ['direct']:
-            self._db.commit()
-            _audit('METRIC_VIEW_CHANGE_REQUEST_DIRECT_DRY_RUN', row, row.decided_by,
-                   delivery_mode=row.delivery_mode)
-            return
         row.status = 'delivered'
         row.delivered_at = _now()
         row.delivery_reference = ', '.join(references)[:1000] or None
@@ -776,7 +779,8 @@ class MetricViewChangeRequestsManager:
             row.delivery_details = {**details}
         self._db.commit()
         _audit('METRIC_VIEW_CHANGE_REQUEST_DELIVERED', row, row.decided_by,
-               delivery_mode=row.delivery_mode, delivery_reference=row.delivery_reference)
+               delivery_mode=row.delivery_mode, delivery_reference=row.delivery_reference,
+               **({'dry_run': True} if dry_run else {}))
         if 'direct' in details and not dry_run and details['direct']['read_back'] != 'unreadable':
             self._record_baseline(row, read_back)
 

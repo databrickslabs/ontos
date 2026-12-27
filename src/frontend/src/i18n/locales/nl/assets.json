@@ -330,6 +330,7 @@
         },
         "deliveryModes": {
           "direct": "uitgevoerd op de SQL warehouse",
+          "direct_dry_run": "alleen proefrun, niets toegepast",
           "indirect": "bestanden in Git",
           "manual": "melding aan de eigenaren"
         },

@@ -330,6 +330,7 @@
         },
         "deliveryModes": {
           "direct": "run on the SQL warehouse",
+          "direct_dry_run": "dry run only, nothing applied",
           "indirect": "files in Git",
           "manual": "notification to the owners"
         },

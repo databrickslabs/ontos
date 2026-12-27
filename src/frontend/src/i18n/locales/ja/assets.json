@@ -330,6 +330,7 @@
         },
         "deliveryModes": {
           "direct": "SQL ウェアハウスで実行",
+          "direct_dry_run": "ドライランのみ（何も適用されていません）",
           "indirect": "Git のファイル",
           "manual": "所有者への通知"
         },

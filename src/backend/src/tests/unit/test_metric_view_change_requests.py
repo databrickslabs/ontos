@@ -573,9 +573,10 @@ class TestDecisionAndDelivery:
         assert row.applied_at is None
         assert db_session.query(MetricViewBaselineDb).one().request_id is None
 
-    def test_direct_dry_run_applies_nothing_and_leaves_the_request_approved(
+    def test_direct_dry_run_applies_nothing_and_closes_the_request_as_a_dry_run(
         self, db_session, manager, asset, ws, review, delivery, audits, app_ws
     ):
+        # Nothing delivers an approved request later: a dry run must not leave it open
         delivery.settings.DELIVERY_MODE_MANUAL = False
         delivery.settings.DELIVERY_MODE_DIRECT = True
         delivery.settings.DELIVERY_DIRECT_DRY_RUN = True
@@ -585,9 +586,11 @@ class TestDecisionAndDelivery:
 
         app_ws.statement_execution.execute_statement.assert_not_called()
         row = db_session.get(MetricViewChangeRequestDb, request.id)
-        assert row.status == 'approved' and row.delivered_at is None
+        assert row.status == 'delivered' and row.delivered_at is not None
+        assert row.delivery_mode == 'direct_dry_run' and row.delivery_reference is None
         assert row.delivery_details == {'direct': {'dry_run': True}}
-        assert audits[-1]['action'] == 'METRIC_VIEW_CHANGE_REQUEST_DIRECT_DRY_RUN'
+        assert row.applied_at is None
+        assert audits[-1]['action'] == 'METRIC_VIEW_CHANGE_REQUEST_DELIVERED'
 
     def test_direct_dry_run_with_manual_still_delivers_the_notification(
         self, db_session, manager, asset, ws, review, delivery, app_ws
@@ -599,7 +602,8 @@ class TestDecisionAndDelivery:
         manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
 
         app_ws.statement_execution.execute_statement.assert_not_called()
-        assert db_session.get(MetricViewChangeRequestDb, request.id).status == 'delivered'
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'delivered' and row.delivery_mode == 'direct_dry_run,manual'
         assert len(_notifications(db_session, module.MANUAL_TITLE_KEY)) == 1
 
     @pytest.mark.parametrize('failure, code', [
@@ -813,7 +817,7 @@ class TestDecisionAndDelivery:
 
         manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
 
-        assert db_session.get(MetricViewChangeRequestDb, request.id).status == 'approved'
+        assert db_session.get(MetricViewChangeRequestDb, request.id).status == 'delivered'
 
     def test_a_cancel_that_lost_the_race_to_completion_counts_as_applied(
         self, db_session, manager, asset, ws, review, delivery, app_ws

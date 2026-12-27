@@ -79,6 +79,18 @@ describe('MetricViewChangeRequests', () => {
         expect(getMock).toHaveBeenCalledWith(BASE_URL);
     });
 
+    it('shows a Direct dry run as a delivery that applied nothing', async () => {
+        getMock.mockResolvedValue({ data: [
+            request({ status: 'delivered', delivery_mode: 'direct_dry_run,manual' }),
+        ] });
+
+        renderList();
+
+        expect(await screen.findByText(
+            /dry run only, nothing applied, notification to the owners/,
+        )).toBeInTheDocument();
+    });
+
     it('shows a delivery error and an applied request in Portuguese', async () => {
         await i18n.changeLanguage('pt');
         getMock.mockResolvedValue({ data: [

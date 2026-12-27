@@ -91,7 +91,7 @@ class Outcome:
 
 
 def _opted_in(value: Any) -> bool:
-    """True only for a real opt-in: ``True`` or the string ``"true"`` (MCP clients may send strings)."""
+    """True only for a real opt-in: ``True``, or ``"true"`` from an MCP client sending strings."""
     if isinstance(value, str):
         return value.strip().lower() == "true"
     return value is True

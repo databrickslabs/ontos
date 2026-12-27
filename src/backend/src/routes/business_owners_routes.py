@@ -9,7 +9,8 @@ from src.models.business_owners import (
     ImportFromTeamRequest, ImportFromTeamResponse,
 )
 from src.controller.business_owners_manager import (
-    BusinessRoleInactiveError, OwnerPrincipalChangeError, business_owners_manager,
+    BusinessRoleInactiveError, OwnerEmailRequiredError, OwnerGroupNameFixedError,
+    OwnerPrincipalChangeError, business_owners_manager,
 )
 from src.common.owner_groups import OwnerGroupError
 from src.common.authorization import PermissionChecker
@@ -218,7 +219,8 @@ def update_owner(
         result = manager.update_owner(db=db, owner_id=owner_id, owner_in=owner_in, current_user_id=current_user.email)
         success = True
         return result
-    except (BusinessRoleInactiveError, OwnerPrincipalChangeError) as e:
+    except (BusinessRoleInactiveError, OwnerPrincipalChangeError, OwnerEmailRequiredError,
+            OwnerGroupNameFixedError) as e:
         # code + params: translated by the UI (common:assignOwner.errors.*)
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e

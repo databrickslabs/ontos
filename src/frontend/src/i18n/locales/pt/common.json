@@ -413,7 +413,10 @@
       "owner_group_not_found": "Nenhum grupo do workspace chamado '{{group}}'. Verifique o nome.",
       "owner_group_ambiguous": "Mais de um grupo do workspace se chama '{{group}}'.",
       "owner_group_directory_unavailable": "Não foi possível consultar o workspace sobre o grupo '{{group}}'. Tente novamente.",
-      "business_role_inactive": "A função de negócio '{{role}}' está obsoleta. Escolha uma função ativa."
+      "business_role_inactive": "A função de negócio '{{role}}' está obsoleta. Escolha uma função ativa.",
+      "owner_principal_change": "Um proprietário de grupo não pode virar um usuário. Remova-o e atribua o usuário.",
+      "owner_email_required": "Um proprietário usuário precisa de um e-mail. Remova o proprietário em vez disso.",
+      "owner_group_name_fixed": "O nome do proprietário de grupo '{{group}}' vem do grupo do workspace e não pode ser alterado."
     }
   },
   "assignOwnerRole": {

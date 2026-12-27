@@ -413,7 +413,10 @@
       "owner_group_not_found": "Geen werkruimtegroep met de naam '{{group}}'. Controleer de naam.",
       "owner_group_ambiguous": "Er is meer dan één werkruimtegroep met de naam '{{group}}'.",
       "owner_group_directory_unavailable": "De werkruimte kon niet voor de groep '{{group}}' worden bevraagd. Probeer het opnieuw.",
-      "business_role_inactive": "De bedrijfsrol '{{role}}' is verouderd. Kies een actieve rol."
+      "business_role_inactive": "De bedrijfsrol '{{role}}' is verouderd. Kies een actieve rol.",
+      "owner_principal_change": "Een groepseigenaar kan niet in een gebruiker worden veranderd. Verwijder hem en wijs de gebruiker toe.",
+      "owner_email_required": "Een gebruikerseigenaar heeft een e-mailadres nodig. Verwijder in plaats daarvan de eigenaar.",
+      "owner_group_name_fixed": "De naam van groepseigenaar '{{group}}' komt van de werkruimtegroep en kan niet worden gewijzigd."
     }
   },
   "assignOwnerRole": {

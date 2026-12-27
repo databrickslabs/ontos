@@ -413,7 +413,10 @@
       "owner_group_not_found": "Nessun gruppo dello spazio di lavoro chiamato '{{group}}'. Controlla il nome.",
       "owner_group_ambiguous": "Più di un gruppo dello spazio di lavoro si chiama '{{group}}'.",
       "owner_group_directory_unavailable": "Non è stato possibile interrogare lo spazio di lavoro per il gruppo '{{group}}'. Riprova.",
-      "business_role_inactive": "Il ruolo di business '{{role}}' è deprecato. Scegli un ruolo attivo."
+      "business_role_inactive": "Il ruolo di business '{{role}}' è deprecato. Scegli un ruolo attivo.",
+      "owner_principal_change": "Un proprietario di gruppo non può diventare un utente. Rimuovilo e assegna l'utente.",
+      "owner_email_required": "Un proprietario utente deve avere un indirizzo email. Rimuovi invece il proprietario.",
+      "owner_group_name_fixed": "Il nome del proprietario di gruppo '{{group}}' viene dal gruppo dello spazio di lavoro e non può essere modificato."
     }
   },
   "assignOwnerRole": {

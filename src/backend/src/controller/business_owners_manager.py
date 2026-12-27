@@ -34,6 +34,18 @@ class OwnerPrincipalChangeError(CodedValueError):
     code = 'owner_principal_change'
 
 
+class OwnerEmailRequiredError(CodedValueError):
+    """A user owner can't lose its email: an owner without one reaches nobody."""
+
+    code = 'owner_email_required'
+
+
+class OwnerGroupNameFixedError(CodedValueError):
+    """A group owner's display name is the workspace group's (params ``group``)."""
+
+    code = 'owner_group_name_fixed'
+
+
 def _check_role_active(db_role) -> None:
     """Refuse a role that isn't active (``BusinessRoleInactiveError``, params ``role``)."""
     if db_role.status != BusinessRoleStatus.ACTIVE.value:
@@ -171,6 +183,11 @@ class BusinessOwnersManager:
         Raises:
             NotFoundError: The assignment or the role doesn't exist
             BusinessRoleInactiveError: The update assigns a role that isn't active
+            OwnerPrincipalChangeError: An email for a group owner
+            OwnerEmailRequiredError: No email (null or blank) for a user owner
+            OwnerGroupNameFixedError: Another display name for a group owner
+            ConflictError: The group already holds the new role, or the role it is
+                given back, on the object
         """
         db_owner = self._owner_repo.get_with_role(db, owner_id)
         if not db_owner:
@@ -183,6 +200,17 @@ class BusinessOwnersManager:
             raise OwnerPrincipalChangeError(
                 "A group owner can't be changed to a user: remove it and assign the user.",
             )
+        if (not is_group and "user_email" in owner_in.model_fields_set
+                and not (owner_in.user_email or "").strip()):
+            raise OwnerEmailRequiredError(
+                "A user owner needs an email: remove the owner instead.",
+            )
+        # The name shown for a group is the workspace group's, read when it was assigned
+        if is_group and owner_in.user_name is not None and owner_in.user_name != db_owner.user_name:
+            raise OwnerGroupNameFixedError(
+                f"The name of group owner '{db_owner.user_name}' is the workspace group's.",
+                group=db_owner.user_name,
+            )
 
         db_role = db_owner.role
         if owner_in.role_id:
@@ -194,6 +222,17 @@ class BusinessOwnersManager:
         reactivated = owner_in.is_active is True and not db_owner.is_active
         if db_role is not None and (new_role or new_user or reactivated):
             _check_role_active(db_role)
+        # A group holds a role on an object once, as on assign
+        if is_group and (new_role or reactivated) and db_role is not None:
+            other = self._owner_repo.find_existing_active_group(
+                db, object_type=db_owner.object_type, object_id=db_owner.object_id,
+                group_id=db_owner.group_id, role_id=db_role.id,
+            )
+            if other is not None and other.id != db_owner.id:
+                raise ConflictError(
+                    f"Group '{db_owner.user_name}' is already assigned as '{db_role.name}' "
+                    f"for {db_owner.object_type}:{db_owner.object_id}."
+                )
 
         update_data = owner_in.model_dump(exclude_unset=True)
 

@@ -190,3 +190,66 @@ def test_a_group_owner_can_still_change_its_role(client, db_session):
     assert response.status_code == 200, response.text
     assert response.json()['role_name'] == 'Data Steward Lead'
     assert response.json()['principal_type'] == 'group'
+
+
+def _assign_user(client, role, object_id, email='ana@example.com'):
+    response = client.post('/api/business-owners', json={
+        'object_type': 'data_contract', 'object_id': object_id,
+        'user_email': email, 'role_id': str(role.id),
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+class TestUpdateKeepsThePrincipal:
+    """PUT can't leave an owner that reaches nobody (review of #2130)."""
+
+    def test_a_user_owner_cannot_lose_its_email(self, client, db_session):
+        role = _role(db_session)
+        object_id = _object_id()
+        owner = _assign_user(client, role, object_id)
+
+        for email in (None, '', '   '):
+            response = client.put(f"/api/business-owners/{owner['id']}",
+                                  json={'user_email': email})
+            assert response.status_code == 400, response.text
+            assert response.json()['detail']['code'] == 'owner_email_required'
+        [listed] = _listed(client, object_id)
+        assert listed['user_email'] == 'ana@example.com'
+
+    def test_a_user_owner_update_without_an_email_keeps_it(self, client, db_session):
+        role = _role(db_session)
+        owner = _assign_user(client, role, _object_id())
+
+        response = client.put(f"/api/business-owners/{owner['id']}", json={'user_name': 'Ana'})
+
+        assert response.status_code == 200, response.text
+        assert response.json()['user_email'] == 'ana@example.com'
+
+    def test_a_group_owner_keeps_the_workspace_name(self, client, db_session):
+        role = _role(db_session)
+        with patch(FIND, return_value=('ws-123', 'Ops')):
+            owner = _assign_group(client, role, _object_id()).json()
+
+        response = client.put(f"/api/business-owners/{owner['id']}", json={'user_name': 'Other'})
+        assert response.status_code == 400, response.text
+        assert response.json()['detail'] == {
+            'code': 'owner_group_name_fixed', 'params': {'group': 'Ops'},
+            'message': response.json()['detail']['message'],
+        }
+        same = client.put(f"/api/business-owners/{owner['id']}", json={'user_name': 'Ops'})
+        assert same.status_code == 200, same.text
+
+    def test_a_group_given_back_a_role_it_holds_again_is_a_conflict(self, client, db_session):
+        role = _role(db_session)
+        object_id = _object_id()
+        with patch(FIND, return_value=('ws-123', 'Ops')):
+            first = _assign_group(client, role, object_id).json()
+            removed = client.post(f"/api/business-owners/{first['id']}/remove", json={})
+            assert removed.status_code == 200, removed.text
+            _assign_group(client, role, object_id)
+
+        response = client.put(f"/api/business-owners/{first['id']}", json={'is_active': True})
+
+        assert response.status_code == 409, response.text
+        assert len([o for o in _listed(client, object_id) if o['is_active']]) == 1

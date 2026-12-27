@@ -323,4 +323,12 @@ describe('displayParams', () => {
       total: '3',
     });
   });
+
+  it('shortens both classes of a class below two disjoint classes', () => {
+    const params = displayParams({ via: `${NS}Person`, other: `${NS}Organisation` });
+    expect(params).toEqual({ via: 'Person', other: 'Organisation' });
+    expect(
+      en.lint.messages.disjoint_parents.replace(/\{\{(\w+)\}\}/g, (_m, k) => params[k]),
+    ).toBe('This class is a subclass of both Person and Organisation, which are declared disjoint.');
+  });
 });

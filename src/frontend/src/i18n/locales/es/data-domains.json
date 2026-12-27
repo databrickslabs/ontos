@@ -235,7 +235,8 @@
       "anchor_not_found": "No se encontró el dominio ancla.",
       "domain_permission_denied": "Se denegó el acceso a los dominios de Unity Catalog. Quien lo ejecuta necesita el permiso MANAGE DISCOVER (los dominios de UC son de la cuenta).",
       "domain_sync_failed": "La sincronización de dominios falló; consulta el registro del servidor para más detalles.",
-      "name_matched_other_parent": "Vinculado por nombre al dominio de Ontos existente \"{{name}}\", que tiene otro padre en Ontos; no se movió."
+      "name_matched_other_parent": "Vinculado por nombre al dominio de Ontos existente \"{{name}}\", que tiene otro padre en Ontos; no se movió.",
+      "parent_loop": "La cadena de padres del dominio en Unity Catalog forma un ciclo y vuelve sobre sí misma."
     }
   }
 }

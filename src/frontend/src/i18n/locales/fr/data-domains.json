@@ -235,7 +235,8 @@
       "anchor_not_found": "Le domaine d'ancrage est introuvable.",
       "domain_permission_denied": "L'accès aux domaines Unity Catalog a été refusé. L'appelant a besoin de l'autorisation MANAGE DISCOVER (les domaines UC sont au niveau du compte).",
       "domain_sync_failed": "La synchronisation des domaines a échoué ; consultez le journal du serveur pour plus de détails.",
-      "name_matched_other_parent": "Lié par son nom au domaine Ontos existant \"{{name}}\", qui a un autre parent dans Ontos ; il n'a pas été déplacé."
+      "name_matched_other_parent": "Lié par son nom au domaine Ontos existant \"{{name}}\", qui a un autre parent dans Ontos ; il n'a pas été déplacé.",
+      "parent_loop": "La chaîne de parents du domaine dans Unity Catalog boucle sur elle-même."
     }
   }
 }

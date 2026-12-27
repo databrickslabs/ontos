@@ -235,7 +235,8 @@
       "anchor_not_found": "Het ankerdomein is niet gevonden.",
       "domain_permission_denied": "Toegang tot Unity Catalog-domeinen is geweigerd. De aanroeper heeft de machtiging MANAGE DISCOVER nodig (UC-domeinen gelden voor het account).",
       "domain_sync_failed": "Het synchroniseren van domeinen is mislukt; zie het serverlogboek voor details.",
-      "name_matched_other_parent": "Op naam gekoppeld aan het bestaande Ontos-domein \"{{name}}\", dat in Ontos een ander bovenliggend domein heeft; het is niet verplaatst."
+      "name_matched_other_parent": "Op naam gekoppeld aan het bestaande Ontos-domein \"{{name}}\", dat in Ontos een ander bovenliggend domein heeft; het is niet verplaatst.",
+      "parent_loop": "De keten van bovenliggende domeinen in Unity Catalog loopt in een lus terug naar zichzelf."
     }
   }
 }

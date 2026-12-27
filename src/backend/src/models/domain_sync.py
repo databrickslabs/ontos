@@ -41,6 +41,7 @@ DOMAIN_SYNC_MESSAGES: Dict[str, str] = {
     "parent_unavailable": "The parent domain is not available in Unity Catalog; "
                           "cannot create the subdomain.",
     "parent_unreachable": "The domain's parent is not in the Unity Catalog domain list.",
+    "parent_loop": "The domain's parent chain in Unity Catalog loops back on itself.",
     "name_in_use": "An Ontos domain named '{name}' already exists and is linked to another "
                    "Unity Catalog domain.",
     "name_matched_other_parent": "Linked by name to the existing Ontos domain '{name}', which "

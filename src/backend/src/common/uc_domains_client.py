@@ -44,6 +44,11 @@ def tag_key_leaf(tag_key: Optional[str]) -> str:
     return (tag_key or "").rsplit(TAG_KEY_SEPARATOR, 1)[-1]
 
 
+def tag_key_depth(tag_key: Optional[str]) -> int:
+    """UC level of a domain from its tag key: 1 for a root, ``Finance/Tax`` is 2."""
+    return (tag_key or "").count(TAG_KEY_SEPARATOR) + 1
+
+
 def child_tag_key(parent_tag_key: Optional[str], name: str) -> str:
     """Tag key of a domain: its name at the top level, ``{parent}/{name}`` below."""
     return f"{parent_tag_key}{TAG_KEY_SEPARATOR}{name}" if parent_tag_key else name

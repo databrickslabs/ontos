@@ -235,7 +235,8 @@
       "anchor_not_found": "The anchor domain was not found.",
       "domain_permission_denied": "Access to Unity Catalog domains was denied. The caller needs the MANAGE DISCOVER permission (UC domains are account-scoped).",
       "domain_sync_failed": "Domain sync failed; see the server log for details.",
-      "name_matched_other_parent": "Linked by name to the existing Ontos domain \"{{name}}\", which has another parent in Ontos; it was not moved."
+      "name_matched_other_parent": "Linked by name to the existing Ontos domain \"{{name}}\", which has another parent in Ontos; it was not moved.",
+      "parent_loop": "The domain's parent chain in Unity Catalog loops back on itself."
     }
   }
 }

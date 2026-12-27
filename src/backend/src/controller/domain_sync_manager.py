@@ -38,6 +38,7 @@ from src.common.uc_domains_client import (
     UcDomainError,
     UcDomainsClient,
     child_tag_key,
+    tag_key_depth,
 )
 from src.db_models.data_domains import DataDomain
 from src.repositories.data_domain_repository import data_domain_repo
@@ -255,13 +256,15 @@ class DomainSyncManager:
                 if child.domain_id not in visited:
                     queue.append((child, ontos_dom, uc.name, level + 1, not ok))
 
-        # Domains no root reaches (parent missing from the list, or a loop).
+        # Domains no root reaches: a parent missing from the list, or a loop. The level
+        # comes from the tag key, which holds every level above the domain.
         by_id = {d.domain_id: d for d in uc_domains}
         for uc in uc_domains:
             if uc.domain_id in visited:
                 continue
             parent = by_id.get(uc.parent_domain_id)
-            skip(uc, 2, parent.name if parent else None, "parent_unreachable")
+            code = "parent_loop" if self._in_parent_loop(uc, by_id) else "parent_unreachable"
+            skip(uc, max(2, tag_key_depth(uc.tag_key)), parent.name if parent else None, code)
 
         if too_deep[0]:
             warnings.append(DomainSyncMessage.of(
@@ -272,6 +275,18 @@ class DomainSyncManager:
         return self._preview(
             SyncDirection.IMPORT_FROM_UC, self._tree_order(nodes, node_of, roots, uc_children),
             warnings)
+
+    @staticmethod
+    def _in_parent_loop(uc: UcDomain, by_id: Dict[str, UcDomain]) -> bool:
+        """True when the parent chain of ``uc`` comes back to a domain it already passed."""
+        seen: Set[str] = set()
+        cur: Optional[UcDomain] = uc
+        while cur is not None and cur.parent_domain_id:
+            if cur.domain_id in seen:
+                return True
+            seen.add(cur.domain_id)
+            cur = by_id.get(cur.parent_domain_id)
+        return False
 
     @staticmethod
     def _tree_order(nodes, node_of, roots, uc_children) -> List[DomainSyncNode]:

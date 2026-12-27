@@ -732,3 +732,33 @@ def test_import_adds_no_note_to_a_domain_linked_by_id_under_another_parent(db_se
 
     (node,) = result.nodes
     assert (node.action, node.reason_code) == (SyncAction.MATCH, None)
+
+
+def test_import_reports_an_unreachable_domain_at_its_tag_key_level(db_session: Session):
+    client = FakeUcClient([
+        UcDomain(domain_id="o", name="Deep", tag_key="Gone/A/B/Deep", parent_domain_id="gone"),
+    ])
+
+    result = DomainSyncManager(client).execute_import(
+        db=db_session, target_root_id=None, user_id="t"
+    )
+
+    (node,) = result.nodes
+    assert (node.level, node.reason_code) == (4, "parent_unreachable")
+
+
+def test_import_reports_a_parent_loop_as_a_loop(db_session: Session):
+    client = FakeUcClient([
+        UcDomain(domain_id="x", name="X", tag_key="Y/X", parent_domain_id="y"),
+        UcDomain(domain_id="y", name="Y", tag_key="X/Y", parent_domain_id="x"),
+        UcDomain(domain_id="z", name="Z", tag_key="Y/X/Z", parent_domain_id="x"),
+    ])
+
+    result = DomainSyncManager(client).execute_import(
+        db=db_session, target_root_id=None, user_id="t"
+    )
+
+    assert sorted((n.name, n.level, n.reason_code) for n in result.nodes) == [
+        ("X", 2, "parent_loop"), ("Y", 2, "parent_loop"), ("Z", 3, "parent_loop"),
+    ]
+    assert db_session.query(DataDomain).count() == 0

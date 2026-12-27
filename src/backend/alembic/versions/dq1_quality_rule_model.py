@@ -12,8 +12,15 @@ Adds to ``data_contract_quality_checks``:
 Backfill: a library rule whose ``rule`` is an ODCS metric (any letter case) or a
 name of the alias table (``docs/handbook/data-quality.md#rule-names``) gets that
 metric. ``rule`` is kept as it is (it is the legacy name the page shows), and no
-operator is changed, so the downgrade only drops the new columns. Rows that
-already have a metric are left alone, so a second run changes nothing.
+operator is changed. Rows that already have a metric are left alone, so a second
+run changes nothing.
+
+Downgrade: from this revision on, an ODCS v3.1/v3.2 import and a form rule with
+only a metric store it in ``metric`` with ``rule`` NULL; the code before this
+revision reads a library rule's metric from ``rule``. So the downgrade first
+copies ``metric`` into ``rule`` where ``rule`` is NULL, then drops the columns.
+``arguments`` (e.g. the valid values of an ``invalidValues`` rule) and ``origin``
+have no column before this revision and are lost on downgrade.
 
 The alias table is copied here as it was when this revision was written; the
 app's table (``src/utils/quality_rule_model.py``) may grow later.
@@ -85,6 +92,15 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     present = _columns(bind)
+    if 'metric' in present:
+        # keep the metric of rules written after the upgrade, where the old code reads it
+        checks = sa.table(_TABLE, sa.column('rule', sa.String()), sa.column('metric', sa.String()))
+        bind.execute(
+            checks.update()
+            .where(checks.c.rule.is_(None))
+            .where(checks.c.metric.isnot(None))
+            .values(rule=checks.c.metric)
+        )
     for column in ('origin', 'arguments', 'metric'):
         if column in present:
             with op.batch_alter_table(_TABLE) as batch:

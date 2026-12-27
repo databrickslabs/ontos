@@ -221,6 +221,7 @@ apply to the pair (for example no parents on either side) is left out of the sco
 and shown as "not informative", so a high score from the name alone is flagged as
 thin evidence and never goes above a close match. Pairs with the same name but
 unrelated definitions or parents are ranked lower, with the reason shown.
+Deprecated, archived and retired concepts are not offered as targets.
 
 Nothing is written until someone with write access on semantic models accepts a
 suggestion; the accepted link is stored with its type. A rejected pair is

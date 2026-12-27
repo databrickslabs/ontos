@@ -142,33 +142,23 @@ def odcs_operators(check: Any) -> Dict[str, Any]:
     return out
 
 
-# The metrics of a library check from ODCS v3.1.0 on (an enum in the schema).
-ODCS_LIBRARY_METRICS = (
-    'nullValues', 'missingValues', 'invalidValues', 'duplicateValues', 'rowCount',
+# The metrics and the alias table live in ``quality_rule_model`` (#1101); the
+# names below are kept for the callers that import them from here.
+from src.utils.quality_rule_model import (  # noqa: E402
+    ODCS_METRICS as ODCS_LIBRARY_METRICS,
+    RULE_ALIASES as LEGACY_LIBRARY_RULES,
+    arguments_value,
+    resolve_rule_name,
 )
-# A v3.0.x library check names its `rule` freely. These are the names of the
-# v3.0.x examples (`nullCheck`, `duplicateCount`, `validValues`, `rowCount`)
-# and of Ontos's own demo contracts (`nullCount`), with their v3.1.0 metric.
-LEGACY_LIBRARY_RULES = {
-    'nullCheck': 'nullValues',
-    'nullCount': 'nullValues',
-    'duplicateCount': 'duplicateValues',
-    'validValues': 'invalidValues',
-    'rowCount': 'rowCount',
-}
-_METRICS_BY_LOWER = {
-    **{name.lower(): metric for name, metric in LEGACY_LIBRARY_RULES.items()},
-    **{metric.lower(): metric for metric in ODCS_LIBRARY_METRICS},
-}
 
 
 def library_metric(rule: Optional[str]) -> Optional[str]:
-    """A library check's rule as a v3.1.0+ metric: a legacy v3.0.x name mapped
+    """A library check's rule as a v3.1.0+ metric: an alias mapped
     (`nullCheck` -> `nullValues` ...), a metric in any letter case spelled as
     ODCS does; any other name as it is (the export then fails the schema)."""
     if not rule:
         return rule
-    return _METRICS_BY_LOWER.get(rule.strip().lower(), rule)
+    return resolve_rule_name(rule=rule).metric or rule
 
 
 def uses_metric(api_version: Optional[str]) -> bool:
@@ -192,16 +182,23 @@ _CHECK_FIELDS = (
 
 def odcs_quality_check(check: Any, api_version: Optional[str]) -> Dict[str, Any]:
     """A stored quality check in ODCS form. Its name goes out as `name`, and
-    the library metric as `metric` (v3.1.0 on, a legacy rule name mapped) or
-    `rule` (v3.0.x, as stored)."""
+    the library metric as `metric` (v3.1.0 on: the stored metric, else the legacy
+    rule name mapped) or `rule` (v3.0.x: the legacy name as stored, else the
+    metric). `arguments` go out from v3.1.0 on (v3.0.x has none)."""
     out: Dict[str, Any] = {'type': check.type}
     if check.name:
         out['name'] = check.name
-    if check.rule:
-        if uses_metric(api_version):
+    metric = getattr(check, 'metric', None)
+    if uses_metric(api_version):
+        if metric:
+            out['metric'] = metric
+        elif check.rule:
             out['metric'] = library_metric(check.rule) if check.type == 'library' else check.rule
-        else:
-            out['rule'] = check.rule
+        arguments = arguments_value(getattr(check, 'arguments', None))
+        if arguments:
+            out['arguments'] = arguments
+    elif check.rule or metric:
+        out['rule'] = check.rule or metric
     for column, key in _CHECK_FIELDS:
         value = getattr(check, column, None)
         if value:

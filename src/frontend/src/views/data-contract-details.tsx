@@ -46,7 +46,7 @@ import { useUserStore } from '@/stores/user-store'
 import { FeatureAccessLevel } from '@/types/settings'
 import type { EntitySemanticLink } from '@/types/semantic-link'
 import { useEntitySemanticLinks } from '@/hooks/use-entity-semantic-links'
-import type { DataContract, SchemaObject, QualityRule, TeamMember, ServerConfig, SLARequirements } from '@/types/data-contract'
+import type { DataContract, SchemaObject, QualityRule, QualityRuleValidation, TeamMember, ServerConfig, SLARequirements } from '@/types/data-contract'
 import useBreadcrumbStore from '@/stores/breadcrumb-store'
 import { useJobCapabilitiesStore } from '@/stores/job-capabilities-store'
 import RequestContractActionDialog from '@/components/data-contracts/request-contract-action-dialog'
@@ -54,6 +54,7 @@ import CreateVersionDialog from '@/components/data-products/create-version-dialo
 import DataContractBasicFormDialog from '@/components/data-contracts/data-contract-basic-form-dialog'
 import SchemaFormDialog from '@/components/data-contracts/schema-form-dialog'
 import QualityRuleFormDialog from '@/components/data-contracts/quality-rule-form-dialog'
+import QualityRuleValidationPanel from '@/components/data-contracts/quality-rule-validation'
 import TeamMemberFormDialog from '@/components/data-contracts/team-member-form-dialog'
 import ServerConfigFormDialog from '@/components/data-contracts/server-config-form-dialog'
 import SLAFormDialog from '@/components/data-contracts/sla-form-dialog'
@@ -1135,11 +1136,25 @@ export default function DataContractDetails() {
     await fetchDetails()
   }
 
+  // A saved rule whose name the backend doesn't know: warn (it is saved anyway)
+  const warnIfUnknownRule = async (rule: QualityRule) => {
+    if (!contractId || (rule.type || 'library') !== 'library') return
+    const response = await get<QualityRuleValidation>(`/api/data-contracts/${contractId}/quality-rules/validation`)
+    const unknown = response.data?.unknown_rules?.find((u) => u.name === rule.name)
+    if (unknown) {
+      toast({
+        title: t('data-contracts:quality.unknownWarningTitle', 'Unknown rule name'),
+        description: t('data-contracts:quality.unknownWarning', '"{{rule}}" is neither an ODCS metric nor a known legacy name. The rule is saved; choose a metric to make it machine-readable.', { rule: unknown.rule ?? '' }),
+      })
+    }
+  }
+
   // Quality Rule CRUD handlers
   const handleAddQualityRule = async (rule: QualityRule) => {
     if (!contract) return
     const updatedRules = [...(contract.qualityRules || []), rule]
     await updateContract({ qualityRules: updatedRules })
+    await warnIfUnknownRule(rule)
   }
 
   const handleUpdateQualityRule = async (rule: QualityRule) => {
@@ -1148,6 +1163,7 @@ export default function DataContractDetails() {
     updatedRules[editingQualityRuleIndex] = rule
     await updateContract({ qualityRules: updatedRules })
     setEditingQualityRuleIndex(null)
+    await warnIfUnknownRule(rule)
   }
 
   const handleDeleteQualityRule = async (index: number) => {
@@ -2850,10 +2866,23 @@ export default function DataContractDetails() {
                     <div key={idx} className="border rounded-lg p-3 flex items-center justify-between">
                       <div>
                         <div className="font-medium">{rule.name}</div>
-                        <div className="text-sm text-muted-foreground flex gap-2 mt-1">
+                        <div className="text-sm text-muted-foreground flex flex-wrap gap-2 mt-1">
                           <Badge variant="outline" className="text-xs">{rule.dimension}</Badge>
                           <Badge variant="secondary" className="text-xs">{rule.severity}</Badge>
                           <span>{rule.type}</span>
+                          {(rule.metric || rule.rule) && (
+                            <span className="font-mono text-xs" data-testid="quality-rule-metric">
+                              {rule.metric || rule.rule}
+                              {rule.rule_status === 'alias' && rule.rule && ` (${t('data-contracts:quality.legacyNameShort', 'legacy name')}: ${rule.rule})`}
+                              {rule.rule_status === 'legacy' && ` (${t('data-contracts:quality.legacyNameShort', 'legacy name')})`}
+                              {rule.rule_status === 'unknown' && ` (${t('data-contracts:quality.unknownNameShort', 'unknown name')})`}
+                            </span>
+                          )}
+                          {rule.origin && rule.origin !== 'contract' && (
+                            <Badge variant="outline" className="text-xs" data-testid="quality-rule-origin-badge">
+                              {t(`data-contracts:quality.origins.${rule.origin}`, rule.origin)}
+                            </Badge>
+                          )}
                         </div>
                       </div>
                       {canEditInPlace && (
@@ -2871,6 +2900,9 @@ export default function DataContractDetails() {
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground text-center py-8">{t('data-contracts:detailsView.qualityRules.empty', 'No quality rules defined. Click "Add Rule" to create one.')}</p>
+              )}
+              {contract.qualityRules && contract.qualityRules.length > 0 && (
+                <QualityRuleValidationPanel contractId={contract.id} reloadKey={contract.qualityRules} />
               )}
             </CardContent>
           </Card>

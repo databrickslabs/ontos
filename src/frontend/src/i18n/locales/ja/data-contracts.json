@@ -1158,7 +1158,37 @@
     "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE...",
     "ruleExpressionLabel": "ルール式",
     "ruleExpressionPlaceholder": "例: col_name is not null",
-    "addButton": "ルールを追加"
+    "addButton": "ルールを追加",
+    "argumentsInvalid": "引数は JSON オブジェクトである必要があります（例: {\"validValues\": [\"a\", \"b\"]}）",
+    "metricLabel": "メトリック (ODCS)",
+    "noMetric": "なし（旧ルール名）",
+    "originLabel": "出所",
+    "argumentsLabel": "引数（JSON オブジェクト）",
+    "argumentsPlaceholder": "{\"validValues\": [\"kg\", \"lb\"]}",
+    "legacyAliasHint": "旧名「{{name}}」: ODCS メトリック {{metric}} を意味し、エクスポートではこちらが書き出されます。",
+    "legacyNameHint": "旧名「{{name}}」: 対応する ODCS メトリックが一つに定まりません。ルールを機械可読にするには、メトリックと引数を選択してください。",
+    "unknownNameHint": "不明なルール名「{{name}}」: ODCS メトリックでも既知の旧名でもありません。メトリックを選択してください。",
+    "legacyRuleLabel": "旧ルール名",
+    "unknownWarningTitle": "不明なルール名",
+    "unknownWarning": "「{{rule}}」は ODCS メトリックでも既知の旧名でもありません。ルールは保存されました。機械可読にするにはメトリックを選択してください。",
+    "legacyNameShort": "旧名",
+    "unknownNameShort": "不明な名前",
+    "origins": {
+      "contract": "契約",
+      "ontology": "オントロジー",
+      "suggestion": "提案",
+      "profiling": "プロファイリング"
+    },
+    "validation": {
+      "title": "ルールの検証",
+      "loadFailed": "品質ルールを確認できませんでした。",
+      "ok": "すべてのルール名が既知で、ソース間の競合はありません。",
+      "unknownRule": "「{{name}}」（{{target}}）に不明なルール名「{{rule}}」があります。",
+      "requiredButNullable": "{{target}} は契約で必須ですが、{{origin}} のルールは null を許可しています。契約が優先されます。",
+      "nullableButRequired": "{{target}} は契約で null 許容ですが、{{origin}} のルールは値を必須としています。契約が優先されます。",
+      "thresholds": "{{target}}: {{metric}} のしきい値がソースごとに異なります。",
+      "wins": "ゲートで使用"
+    }
   },
   "dqx": {
     "title": "DQX でスキーマをプロファイル",

@@ -387,7 +387,12 @@ class DataQualityCheckDb(Base):
     tags = Column(Text, nullable=True)
 
     # Type-specific fields
-    rule = Column(String, nullable=True)  # library
+    # ODCS v3.1.0+ library metric (nullValues, missingValues, invalidValues,
+    # duplicateValues, rowCount; spelled as ODCS does when known)
+    metric = Column(String, nullable=True)
+    # ODCS library `arguments` (a JSON object as text, e.g. {"validValues": [...]})
+    arguments = Column(Text, nullable=True)
+    rule = Column(String, nullable=True)  # library: legacy free-text name (v3.0.x `rule`)
     query = Column(Text, nullable=True)   # sql
     engine = Column(String, nullable=True)  # custom
     implementation = Column(Text, nullable=True)  # custom impl string/json
@@ -403,6 +408,9 @@ class DataQualityCheckDb(Base):
     must_be_between_max = Column(String, nullable=True)
     must_not_between_min = Column(String, nullable=True)
     must_not_between_max = Column(String, nullable=True)
+
+    # Who produced the rule: contract|ontology|suggestion|profiling (#1101)
+    origin = Column(String, nullable=False, default="contract", server_default="contract")
 
     schema_object = relationship("SchemaObjectDb", back_populates="quality_checks")
     property = relationship("SchemaPropertyDb", foreign_keys=[property_id])

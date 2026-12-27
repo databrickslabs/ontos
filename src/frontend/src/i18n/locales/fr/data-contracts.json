@@ -1158,7 +1158,37 @@
     "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE...",
     "ruleExpressionLabel": "Expression de la règle",
     "ruleExpressionPlaceholder": "e.g., col_name is not null",
-    "addButton": "Ajouter une règle"
+    "addButton": "Ajouter une règle",
+    "argumentsInvalid": "Les arguments doivent être un objet JSON, par ex. {\"validValues\": [\"a\", \"b\"]}",
+    "metricLabel": "Métrique (ODCS)",
+    "noMetric": "Aucune (ancien nom de règle)",
+    "originLabel": "Origine",
+    "argumentsLabel": "Arguments (objet JSON)",
+    "argumentsPlaceholder": "{\"validValues\": [\"kg\", \"lb\"]}",
+    "legacyAliasHint": "Ancien nom « {{name}} » : il correspond à la métrique ODCS {{metric}}, que l’export écrit.",
+    "legacyNameHint": "Ancien nom « {{name}} » : il ne correspond à aucune métrique ODCS unique. Choisissez une métrique et des arguments pour rendre la règle lisible par machine.",
+    "unknownNameHint": "Nom de règle inconnu « {{name}} » : ni une métrique ODCS ni un ancien nom connu. Choisissez une métrique.",
+    "legacyRuleLabel": "Ancien nom de règle",
+    "unknownWarningTitle": "Nom de règle inconnu",
+    "unknownWarning": "« {{rule}} » n’est ni une métrique ODCS ni un ancien nom connu. La règle est enregistrée ; choisissez une métrique pour la rendre lisible par machine.",
+    "legacyNameShort": "ancien nom",
+    "unknownNameShort": "nom inconnu",
+    "origins": {
+      "contract": "Contrat",
+      "ontology": "Ontologie",
+      "suggestion": "Suggestion",
+      "profiling": "Profilage"
+    },
+    "validation": {
+      "title": "Validation des règles",
+      "loadFailed": "Impossible de vérifier les règles de qualité.",
+      "ok": "Tous les noms de règle sont connus et aucune source n’est en conflit.",
+      "unknownRule": "Nom de règle inconnu « {{rule}} » dans « {{name}} » ({{target}}).",
+      "requiredButNullable": "{{target}} est obligatoire dans le contrat, mais une règle de {{origin}} autorise les valeurs nulles. Le contrat prévaut.",
+      "nullableButRequired": "{{target}} peut être nul dans le contrat, mais une règle de {{origin}} exige une valeur. Le contrat prévaut.",
+      "thresholds": "{{target}} : seuils différents pour {{metric}} selon les sources.",
+      "wins": "utilisé pour les contrôles"
+    }
   },
   "dqx": {
     "title": "Profiler les schémas avec DQX",

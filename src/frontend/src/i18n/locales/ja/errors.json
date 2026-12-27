@@ -34,5 +34,7 @@
   "subscription": {
     "productNotSubscribable": "「{{productName}}」を購読できません。ステータスは「{{status}}」です。新規の購読を受け付けるのは、アクティブなプロダクトのみです。"
   },
-  "tagValueNotAllowed": "\"{{value}}\" はタグ \"{{tag}}\" に設定できる値ではありません。設定可能な値: {{allowed}}"
+  "tagValueNotAllowed": "\"{{value}}\" はタグ \"{{tag}}\" に設定できる値ではありません。設定可能な値: {{allowed}}",
+  "qualityRuleOriginInvalid": "品質ルールの出所「{{origin}}」は不明です。次のいずれかを使用してください: {{allowed}}。",
+  "qualityRuleArgumentsInvalid": "品質ルールの引数は JSON オブジェクトである必要があります。"
 }

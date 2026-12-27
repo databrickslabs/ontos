@@ -1158,7 +1158,37 @@
     "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE...",
     "ruleExpressionLabel": "Expresión de la regla",
     "ruleExpressionPlaceholder": "p. ej., col_name is not null",
-    "addButton": "Añadir regla"
+    "addButton": "Añadir regla",
+    "argumentsInvalid": "Los argumentos deben ser un objeto JSON, p. ej. {\"validValues\": [\"a\", \"b\"]}",
+    "metricLabel": "Métrica (ODCS)",
+    "noMetric": "Ninguna (nombre de regla heredado)",
+    "originLabel": "Origen",
+    "argumentsLabel": "Argumentos (objeto JSON)",
+    "argumentsPlaceholder": "{\"validValues\": [\"kg\", \"lb\"]}",
+    "legacyAliasHint": "Nombre heredado \"{{name}}\": equivale a la métrica ODCS {{metric}}, que escribe la exportación.",
+    "legacyNameHint": "Nombre heredado \"{{name}}\": no corresponde a una sola métrica ODCS. Elija una métrica y argumentos para que la regla sea legible por máquina.",
+    "unknownNameHint": "Nombre de regla desconocido \"{{name}}\": no es una métrica ODCS ni un nombre heredado conocido. Elija una métrica.",
+    "legacyRuleLabel": "Nombre de regla heredado",
+    "unknownWarningTitle": "Nombre de regla desconocido",
+    "unknownWarning": "\"{{rule}}\" no es una métrica ODCS ni un nombre heredado conocido. La regla se ha guardado; elija una métrica para que sea legible por máquina.",
+    "legacyNameShort": "nombre heredado",
+    "unknownNameShort": "nombre desconocido",
+    "origins": {
+      "contract": "Contrato",
+      "ontology": "Ontología",
+      "suggestion": "Sugerencia",
+      "profiling": "Perfilado"
+    },
+    "validation": {
+      "title": "Validación de reglas",
+      "loadFailed": "No se pudieron comprobar las reglas de calidad.",
+      "ok": "Todos los nombres de regla son conocidos y ninguna fuente entra en conflicto.",
+      "unknownRule": "Nombre de regla desconocido \"{{rule}}\" en \"{{name}}\" ({{target}}).",
+      "requiredButNullable": "{{target}} es obligatorio en el contrato, pero una regla de {{origin}} admite nulos. Prevalece el contrato.",
+      "nullableButRequired": "{{target}} admite nulos en el contrato, pero una regla de {{origin}} exige un valor. Prevalece el contrato.",
+      "thresholds": "{{target}}: umbrales distintos para {{metric}} de fuentes distintas.",
+      "wins": "se usa en las compuertas"
+    }
   },
   "dqx": {
     "title": "Perfilar esquemas con DQX",

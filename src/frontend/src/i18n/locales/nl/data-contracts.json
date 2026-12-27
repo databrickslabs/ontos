@@ -1158,7 +1158,37 @@
     "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE...",
     "ruleExpressionLabel": "Regelexpressie",
     "ruleExpressionPlaceholder": "bijv. col_name is not null",
-    "addButton": "Regel toevoegen"
+    "addButton": "Regel toevoegen",
+    "argumentsInvalid": "Argumenten moeten een JSON-object zijn, bijv. {\"validValues\": [\"a\", \"b\"]}",
+    "metricLabel": "Metriek (ODCS)",
+    "noMetric": "Geen (oude regelnaam)",
+    "originLabel": "Herkomst",
+    "argumentsLabel": "Argumenten (JSON-object)",
+    "argumentsPlaceholder": "{\"validValues\": [\"kg\", \"lb\"]}",
+    "legacyAliasHint": "Oude naam \"{{name}}\": dit is de ODCS-metriek {{metric}}, die de export schrijft.",
+    "legacyNameHint": "Oude naam \"{{name}}\": er hoort geen enkele ODCS-metriek bij. Kies een metriek en argumenten om de regel machineleesbaar te maken.",
+    "unknownNameHint": "Onbekende regelnaam \"{{name}}\": geen ODCS-metriek en geen bekende oude naam. Kies een metriek.",
+    "legacyRuleLabel": "Oude regelnaam",
+    "unknownWarningTitle": "Onbekende regelnaam",
+    "unknownWarning": "\"{{rule}}\" is geen ODCS-metriek en geen bekende oude naam. De regel is opgeslagen; kies een metriek om hem machineleesbaar te maken.",
+    "legacyNameShort": "oude naam",
+    "unknownNameShort": "onbekende naam",
+    "origins": {
+      "contract": "Contract",
+      "ontology": "Ontologie",
+      "suggestion": "Suggestie",
+      "profiling": "Profilering"
+    },
+    "validation": {
+      "title": "Regelcontrole",
+      "loadFailed": "De kwaliteitsregels konden niet worden gecontroleerd.",
+      "ok": "Alle regelnamen zijn bekend en geen bronnen spreken elkaar tegen.",
+      "unknownRule": "Onbekende regelnaam \"{{rule}}\" in \"{{name}}\" ({{target}}).",
+      "requiredButNullable": "{{target}} is verplicht in het contract, maar een regel uit {{origin}} staat lege waarden toe. Het contract geldt.",
+      "nullableButRequired": "{{target}} mag leeg zijn in het contract, maar een regel uit {{origin}} vereist een waarde. Het contract geldt.",
+      "thresholds": "{{target}}: verschillende drempels voor {{metric}} uit verschillende bronnen.",
+      "wins": "gebruikt voor gates"
+    }
   },
   "dqx": {
     "title": "Schema's profileren met DQX",

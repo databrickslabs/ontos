@@ -34,5 +34,7 @@
   "subscription": {
     "productNotSubscribable": "Impossibile sottoscrivere '{{productName}}': il suo stato è '{{status}}'. Solo i prodotti attivi accettano nuove sottoscrizioni."
   },
-  "tagValueNotAllowed": "\"{{value}}\" non è un valore consentito per il tag \"{{tag}}\". Valori consentiti: {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" non è un valore consentito per il tag \"{{tag}}\". Valori consentiti: {{allowed}}.",
+  "qualityRuleOriginInvalid": "Origine della regola di qualità sconosciuta \"{{origin}}\". Usa una di: {{allowed}}.",
+  "qualityRuleArgumentsInvalid": "Gli argomenti di una regola di qualità devono essere un oggetto JSON."
 }

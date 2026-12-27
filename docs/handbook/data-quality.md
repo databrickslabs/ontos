@@ -129,6 +129,86 @@ Definitions ride along with the contract through its lifecycle. They are
 not executed by the contract itself. Something else has to actually
 measure the column and report back — see the next section.
 
+### Rule names, metrics and arguments {#rule-names}
+
+A library rule names what it measures with an ODCS **metric** (ODCS
+v3.1.0 on; v3.2.0 keeps the same list): `nullValues`, `missingValues`,
+`invalidValues`, `duplicateValues` or `rowCount`. Its **arguments** are
+an object for what the metric needs, for example
+`{"validValues": ["kg", "lb"]}` for `invalidValues`, or a reference table
+and column. Both are stored as they are and written back on export. The
+free-text **rule** of ODCS v3.0.x (and of older Ontos rules) is
+deprecated in ODCS ("use metric instead"); Ontos still reads it as a
+**legacy name** and shows it with a hint in the rule form.
+
+A legacy name means a metric only through this **alias table** (any
+letter case; an ODCS metric name is accepted in any letter case too):
+
+| Legacy name | Metric | Where the name comes from |
+|---|---|---|
+| `nullCheck` | `nullValues` | ODCS v3.0.x examples |
+| `nullCount` | `nullValues` | Ontos demo contracts |
+| `notNull`, `not_null` | `nullValues` | Ontos demo contracts, rule form |
+| `is_not_null` | `nullValues` | DQX check function (profiling suggestions) |
+| `duplicateCount` | `duplicateValues` | ODCS v3.0.x examples |
+| `unique` | `duplicateValues` | Ontos demo contracts |
+| `is_unique` | `duplicateValues` | DQX check function |
+| `validValues` | `invalidValues` | ODCS v3.0.x examples |
+| `rowCountCheck` | `rowCount` | Ontos demo contracts |
+
+These names are **known but have no single metric**, because their
+operator holds the value list, pattern or range that ODCS keeps in
+`arguments` or in an operator with another meaning: `enumValues`,
+`regex`, `pattern`, `rangeCheck`, `min_max`, `is_in`,
+`is_not_null_or_empty`. They stay as they are until someone rewrites
+them with a metric and arguments. Any other name is **unknown**: saving
+the rule warns about it, and the contract's rule validation lists it.
+
+On export, a v3.1.0 or v3.2.0 contract writes `metric` (the stored
+metric, else the legacy name's metric through the table, else the name
+as it is) and `arguments`; a v3.0.x contract writes `rule` (the legacy
+name as stored, else the metric). Upgrading a contract to v3.1.0 or
+later stores the metric of every aliased rule.
+
+The database migration that added `metric` (`dq1_quality_rule_model`)
+filled it for existing rules through this table and kept their legacy
+names.
+
+### Origin, fingerprint and conflicts {#rule-origin}
+
+Every rule has an **origin**, set when it is created and kept through
+saves, new versions and clones:
+
+- `contract`: authored on the contract, imported with it or entered on
+  its page (the default);
+- `ontology`: derived from the ontology (SHACL shapes);
+- `suggestion`: an accepted suggestion (DQX profiling suggestions too);
+- `profiling`: reserved for rules a profiler writes directly.
+
+A rule's **fingerprint** is the SHA-256 of its target (schema object and
+column, any letter case) and its normalized rule: the type; for library
+rules the metric (a legacy name through the alias table) and the
+arguments (keys sorted, value lists as sets); for SQL rules the query
+without its layout; for custom rules the engine and implementation; the
+operators, with numbers compared as numbers; and the unit (`rows` when
+none). Name, description, severity, dimension, schedule and origin are
+not part of it, so the same rule arriving from two sources gets the same
+fingerprint.
+
+The contract page lists **conflicts** between sources under *Rule
+validation* (and `GET /api/data-contracts/{id}/quality-rules/validation`
+returns them):
+
+- `threshold`: the same rule on one target from two or more origins with
+  different thresholds. Tiers from one origin (a warning and an error
+  threshold) are not a conflict.
+- `required_nullable`: a column that the contract marks required while a
+  `nullValues` rule from another origin lets it be null, or a nullable
+  column that such a rule requires.
+
+For gating, the contract wins: its rule for a threshold conflict, the
+column's `required` flag for the other.
+
 ### Per-entity measurements and rollup {#measurements-and-rollup}
 
 A `QualityItemDb` row is generic: scoped by `entity_type` (one of

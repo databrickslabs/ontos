@@ -262,7 +262,12 @@ class QualityRule(BaseModel):
     tags: Optional[Union[str, List[str]]] = None
 
     # Type-specific fields
-    rule: Optional[str] = None  # for library type
+    # library: the ODCS v3.1.0+ metric (nullValues, missingValues, invalidValues,
+    # duplicateValues, rowCount) and its arguments (e.g. {"validValues": [...]})
+    metric: Optional[str] = None
+    # An object; anything else is refused on save with `quality_rule_arguments_invalid`
+    arguments: Optional[Any] = None
+    rule: Optional[str] = None  # library: legacy free-text name (ODCS v3.0.x `rule`)
     query: Optional[str] = None  # for sql type
     engine: Optional[str] = None  # for custom type
     # for custom type: a string or, as ODCS allows, an object (stored as JSON)
@@ -280,6 +285,22 @@ class QualityRule(BaseModel):
 
     # Legacy support
     threshold: Optional[float] = None
+
+    # Who produced the rule: contract (default), ontology, suggestion, profiling.
+    # Set at creation; send back what was read to keep it.
+    origin: Optional[str] = None
+
+    # Read-only (ignored on save)
+    check_id: Optional[str] = Field(
+        None, description="Stored row id; a list read from the API and saved back keeps it")
+    fingerprint: Optional[str] = Field(
+        None, description="SHA-256 of the target (object, column) and the normalized rule; "
+                          "the same rule from two sources has the same fingerprint")
+    rule_status: Optional[str] = Field(
+        None, description="library rules: metric | alias (legacy name with a metric) | "
+                          "legacy (known name, no single metric) | unknown")
+    schema_object: Optional[str] = None
+    property: Optional[str] = None
 
 
 class TeamMember(BaseModel):

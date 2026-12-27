@@ -34,5 +34,7 @@
   "subscription": {
     "productNotSubscribable": "U kunt zich niet abonneren op '{{productName}}': de status is '{{status}}'. Alleen actieve producten accepteren nieuwe abonnementen."
   },
-  "tagValueNotAllowed": "\"{{value}}\" is geen toegestane waarde voor tag \"{{tag}}\". Toegestaan: {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" is geen toegestane waarde voor tag \"{{tag}}\". Toegestaan: {{allowed}}.",
+  "qualityRuleOriginInvalid": "Onbekende herkomst \"{{origin}}\" van een kwaliteitsregel. Gebruik een van: {{allowed}}.",
+  "qualityRuleArgumentsInvalid": "De argumenten van een kwaliteitsregel moeten een JSON-object zijn."
 }

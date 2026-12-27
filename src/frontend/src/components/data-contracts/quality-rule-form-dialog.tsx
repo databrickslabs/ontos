@@ -6,8 +6,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { Badge } from '@/components/ui/badge'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { useToast } from '@/hooks/use-toast'
-import type { QualityRule } from '@/types/data-contract'
+import { ODCS_QUALITY_METRICS, type QualityRule } from '@/types/data-contract'
+import { legacyRuleHint, parseRuleArguments } from '@/lib/quality-rule-model'
 
 type QualityRuleFormProps = {
   isOpen: boolean
@@ -21,6 +24,7 @@ const QUALITY_TYPES = ['text', 'library', 'sql', 'custom']
 const QUALITY_SEVERITIES = ['info', 'warning', 'error']
 const BUSINESS_IMPACTS = ['operational', 'regulatory']
 const QUALITY_LEVELS = ['contract', 'object', 'property']
+const NO_METRIC = '__none__'
 
 export default function QualityRuleFormDialog({ isOpen, onOpenChange, onSubmit, initial }: QualityRuleFormProps) {
   const { t } = useTranslation(['data-contracts', 'common'])
@@ -36,6 +40,8 @@ export default function QualityRuleFormDialog({ isOpen, onOpenChange, onSubmit, 
   const [type, setType] = useState('library')
   const [query, setQuery] = useState('')
   const [rule, setRule] = useState('')
+  const [metric, setMetric] = useState<string>(NO_METRIC)
+  const [argumentsText, setArgumentsText] = useState('')
 
   useEffect(() => {
     if (isOpen && initial) {
@@ -43,11 +49,13 @@ export default function QualityRuleFormDialog({ isOpen, onOpenChange, onSubmit, 
       setDescription(initial.description || '')
       setLevel(initial.level || 'object')
       setDimension(initial.dimension || 'completeness')
-      setBusinessImpact(initial.businessImpact || 'operational')
+      setBusinessImpact(initial.businessImpact || initial.business_impact || 'operational')
       setSeverity(initial.severity || 'warning')
       setType(initial.type || 'library')
       setQuery(initial.query || '')
       setRule(initial.rule || '')
+      setMetric(initial.metric || NO_METRIC)
+      setArgumentsText(initial.arguments ? JSON.stringify(initial.arguments, null, 2) : '')
     } else if (isOpen && !initial) {
       setName('')
       setDescription('')
@@ -58,8 +66,13 @@ export default function QualityRuleFormDialog({ isOpen, onOpenChange, onSubmit, 
       setType('library')
       setQuery('')
       setRule('')
+      setMetric(NO_METRIC)
+      setArgumentsText('')
     }
   }, [isOpen, initial])
+
+  const isLibrary = type === 'library'
+  const hint = isLibrary ? legacyRuleHint(initial, rule, metric === NO_METRIC ? null : metric) : null
 
   const handleSubmit = async () => {
     if (!name.trim()) {
@@ -67,18 +80,29 @@ export default function QualityRuleFormDialog({ isOpen, onOpenChange, onSubmit, 
       return
     }
 
+    const parsedArguments = isLibrary ? parseRuleArguments(argumentsText) : { value: null }
+    if ('error' in parsedArguments) {
+      toast({ title: t('data-contracts:quality.validationError', 'Validation Error'), description: t('data-contracts:quality.argumentsInvalid', 'Arguments must be a JSON object, e.g. {"validValues": ["a", "b"]}'), variant: 'destructive' })
+      return
+    }
+
     setIsSubmitting(true)
     try {
+      // Fields the form doesn't edit (operators, tags, origin ...) are kept as read
       const qualityRule: QualityRule = {
+        ...(initial ?? {}),
         name: name.trim(),
         description: description.trim() || undefined,
         level,
         dimension,
         businessImpact,
+        business_impact: businessImpact,
         severity,
         type,
         query: query.trim() || undefined,
         rule: rule.trim() || undefined,
+        metric: isLibrary && metric !== NO_METRIC ? metric : null,
+        arguments: isLibrary ? parsedArguments.value : (initial?.arguments ?? null),
       }
 
       await onSubmit(qualityRule)
@@ -226,8 +250,63 @@ export default function QualityRuleFormDialog({ isOpen, onOpenChange, onSubmit, 
             </div>
           )}
 
+          {isLibrary && (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="metric">{t('data-contracts:quality.metricLabel', 'Metric (ODCS)')}</Label>
+                <Select value={metric} onValueChange={setMetric}>
+                  <SelectTrigger id="metric">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_METRIC}>{t('data-contracts:quality.noMetric', 'None (legacy rule name)')}</SelectItem>
+                    {ODCS_QUALITY_METRICS.map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>{t('data-contracts:quality.originLabel', 'Origin')}</Label>
+                <div>
+                  <Badge variant="outline" data-testid="quality-rule-origin">
+                    {t(`data-contracts:quality.origins.${initial?.origin || 'contract'}`, initial?.origin || 'contract')}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isLibrary && (
+            <div className="space-y-2">
+              <Label htmlFor="arguments">{t('data-contracts:quality.argumentsLabel', 'Arguments (JSON object)')}</Label>
+              <Textarea
+                id="arguments"
+                value={argumentsText}
+                onChange={(e) => setArgumentsText(e.target.value)}
+                placeholder={t('data-contracts:quality.argumentsPlaceholder', '{"validValues": ["kg", "lb"]}')}
+                rows={3}
+                className="font-mono text-sm"
+              />
+            </div>
+          )}
+
+          {hint && (
+            <Alert data-testid="quality-rule-legacy-hint">
+              <AlertDescription>
+                {hint.kind === 'alias'
+                  ? t('data-contracts:quality.legacyAliasHint', 'Legacy name "{{name}}": it means the ODCS metric {{metric}}, which the export writes.', { name: hint.name, metric: hint.metric })
+                  : hint.kind === 'legacy'
+                    ? t('data-contracts:quality.legacyNameHint', 'Legacy name "{{name}}": it has no single ODCS metric. Choose a metric and arguments to make the rule machine-readable.', { name: hint.name })
+                    : t('data-contracts:quality.unknownNameHint', 'Unknown rule name "{{name}}": it is neither an ODCS metric nor a known legacy name. Choose a metric.', { name: hint.name })}
+              </AlertDescription>
+            </Alert>
+          )}
+
           <div className="space-y-2">
-            <Label htmlFor="rule">{t('data-contracts:quality.ruleExpressionLabel', 'Rule Expression')}</Label>
+            <Label htmlFor="rule">{isLibrary ? t('data-contracts:quality.legacyRuleLabel', 'Legacy rule name') : t('data-contracts:quality.ruleExpressionLabel', 'Rule Expression')}</Label>
             <Textarea
               id="rule"
               value={rule}

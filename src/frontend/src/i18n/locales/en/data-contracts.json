@@ -1158,7 +1158,37 @@
     "sqlQueryPlaceholder": "SELECT COUNT(*) FROM table WHERE...",
     "ruleExpressionLabel": "Rule Expression",
     "ruleExpressionPlaceholder": "e.g., col_name is not null",
-    "addButton": "Add Rule"
+    "addButton": "Add Rule",
+    "argumentsInvalid": "Arguments must be a JSON object, e.g. {\"validValues\": [\"a\", \"b\"]}",
+    "metricLabel": "Metric (ODCS)",
+    "noMetric": "None (legacy rule name)",
+    "originLabel": "Origin",
+    "argumentsLabel": "Arguments (JSON object)",
+    "argumentsPlaceholder": "{\"validValues\": [\"kg\", \"lb\"]}",
+    "legacyAliasHint": "Legacy name \"{{name}}\": it means the ODCS metric {{metric}}, which the export writes.",
+    "legacyNameHint": "Legacy name \"{{name}}\": it has no single ODCS metric. Choose a metric and arguments to make the rule machine-readable.",
+    "unknownNameHint": "Unknown rule name \"{{name}}\": it is neither an ODCS metric nor a known legacy name. Choose a metric.",
+    "legacyRuleLabel": "Legacy rule name",
+    "unknownWarningTitle": "Unknown rule name",
+    "unknownWarning": "\"{{rule}}\" is neither an ODCS metric nor a known legacy name. The rule is saved; choose a metric to make it machine-readable.",
+    "legacyNameShort": "legacy name",
+    "unknownNameShort": "unknown name",
+    "origins": {
+      "contract": "Contract",
+      "ontology": "Ontology",
+      "suggestion": "Suggestion",
+      "profiling": "Profiling"
+    },
+    "validation": {
+      "title": "Rule validation",
+      "loadFailed": "Could not check the quality rules.",
+      "ok": "All rule names are known and no sources conflict.",
+      "unknownRule": "Unknown rule name \"{{rule}}\" in \"{{name}}\" ({{target}}).",
+      "requiredButNullable": "{{target}} is required in the contract, but a rule from {{origin}} allows nulls. The contract wins.",
+      "nullableButRequired": "{{target}} is nullable in the contract, but a rule from {{origin}} requires a value. The contract wins.",
+      "thresholds": "{{target}}: different thresholds for {{metric}} from different sources.",
+      "wins": "used for gating"
+    }
   },
   "dqx": {
     "title": "Profile Schemas with DQX",

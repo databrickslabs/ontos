@@ -57,7 +57,7 @@ from src.models.data_contracts_api import (
     DataContractCommentCreate,
     DataContractCommentRead,
 )
-from src.common.api_errors import CodedValueError, InvalidStatusTransitionError, PersonalDraftNotInDraftError
+from src.common.api_errors import CodedValueError, InvalidStatusTransitionError, PersonalDraftNotInDraftError, coded_http_error
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import has_feature_permission, can_waive_separation_of_duties
@@ -2522,6 +2522,25 @@ async def start_profiling(
     except Exception as e:
         logger.error("Failed to start profiling for contract %s", contract_id, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to start profiling")
+
+
+@router.get('/data-contracts/{contract_id}/quality-rules/validation')
+async def get_quality_rule_validation(
+    contract_id: str,
+    db: DBSessionDep,
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
+):
+    """Unknown rule names and conflicts between sources on the contract's quality
+    rules (#1101). For gating, the contract's rule (or the column's ``required``
+    flag) wins; the list says which."""
+    error = None
+    try:
+        return manager.quality_rule_validation(db, contract_id)
+    except Exception as e:  # logged with an error id by coded_http_error
+        error = coded_http_error('quality-rule-validation', e)
+    raise error
 
 
 @router.get('/data-contracts/{contract_id}/profile-runs')

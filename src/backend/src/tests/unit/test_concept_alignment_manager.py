@@ -105,6 +105,24 @@ def test_the_run_reports_the_candidates_scored_not_every_concept(db_session, smm
     assert got.run.candidates_considered == 1
 
 
+def test_collections_are_listed_once_per_concept_list(db_session, smm):
+    """The collections and bundled names are cached with the engine: a cache hit lists nothing."""
+    real = smm.get_collections
+    listed, bundled = [], []
+    smm.get_collections = lambda **k: listed.append(1) or real(**k)
+    smm.bundled_taxonomy_names = lambda: bundled.append(1) or ["industry"]
+    m = _mgr(db_session, smm)
+    first = m.suggest_for_concept("http://mine/Customer")
+    m.suggest_for_concept("http://mine/Vendor")
+    m.suggest_for_collection(MINE)
+    assert listed == [1] and bundled == [1]
+    assert first.suggestions[0].target_collection == "Fibo"
+    # a new concept list (after a rebuild, or a collection rename) lists them again
+    smm._cached_concepts = smm._compute_all_concepts()
+    m.suggest_for_concept("http://mine/Customer")
+    assert listed == [1, 1]
+
+
 def test_bundled_ontology_is_a_target_when_embeddings_say_so(db_session, smm):
     search, backend = _semantic_search({"http://bundled/Supplier": 0.91})
     got = _mgr(db_session, smm, search).suggest_for_concept("http://mine/Vendor")

@@ -59,6 +59,13 @@ def test_list_suggestions_for_a_collection(api):
     assert any(i["concept_iri"] == CUSTOMER for i in r.json()["items"])
 
 
+def test_a_collection_page_is_at_most_100_concepts(api):
+    ok = api.get(f"{BASE}/collection", params={"iri": "urn:glossary:mine", "limit": 100})
+    assert ok.status_code == 200, ok.text
+    r = api.get(f"{BASE}/collection", params={"iri": "urn:glossary:mine", "limit": 101})
+    assert r.status_code == 422
+
+
 def test_accept_stores_the_link_and_reject_is_remembered(api, db_session):
     r = api.post(f"{BASE}/accept", json={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER})
     assert r.status_code == 200, r.text

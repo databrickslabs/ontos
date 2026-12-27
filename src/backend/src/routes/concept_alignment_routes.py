@@ -98,7 +98,8 @@ def suggestions_for_collection(
     manager: ConceptAlignmentManager = Depends(get_manager),
     iri: str = Query(..., min_length=1, description="Collection IRI"),
     offset: int = Query(0, ge=0),
-    limit: int = Query(COLLECTION_PAGE, ge=1, le=500),
+    # One page is scored on one worker thread, with up to one embedding call per concept.
+    limit: int = Query(COLLECTION_PAGE, ge=1, le=COLLECTION_PAGE),
     per_concept: int = Query(3, ge=1, le=10),
     include_same_collection: bool = Query(False),
     _: bool = READ,

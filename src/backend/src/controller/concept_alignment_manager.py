@@ -9,7 +9,7 @@ not stored; accept writes the typed SKOS link, reject is remembered.
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from rdflib.namespace import SKOS
 from sqlalchemy.orm import Session
@@ -54,7 +54,7 @@ logger = get_logger(__name__)
 EMBEDDING_CANDIDATES = 100
 # One query embedding per concept: a collection run uses the embedding signal only up to this size.
 EMBEDDING_COLLECTION_MAX = 50
-COLLECTION_PAGE = 100
+COLLECTION_PAGE = 100  # also the largest page a request may ask for
 SUGGESTIONS_PER_CONCEPT = 10
 # The candidate pool is at most the lexical candidates plus the embedding ones: a limit this high
 # returns every suggestion that was scored (for a caller that filters before it cuts).
@@ -110,10 +110,19 @@ def _suggestion_out(
     )
 
 
+class _Snapshot(NamedTuple):
+    """What a request reads besides the decisions, rebuilt only with the concept list."""
+
+    engine: AlignmentEngine
+    collections: Dict[str, Dict[str, str]]  # collection key -> {iri, label}
+    bundled: Set[str]  # names of the bundled ontologies
+
+
 class ConceptAlignmentManager:
-    # Profiles are rebuilt only when the semantic models manager's concept list changes.
+    # Profiles, collections and bundled names are rebuilt only when the semantic models
+    # manager's concept list changes (a collection rename or delete invalidates it too).
     _cache_lock = threading.Lock()
-    _cache: Optional[Tuple[Any, AlignmentEngine]] = None
+    _cache: Optional[Tuple[Any, _Snapshot]] = None
 
     def __init__(self, db: Session, semantic_models_manager: Any, search_manager: Any = None):
         self._db = db
@@ -123,6 +132,9 @@ class ConceptAlignmentManager:
     # -- profiles -----------------------------------------------------------------
 
     def _engine(self) -> AlignmentEngine:
+        return self._snapshot().engine
+
+    def _snapshot(self) -> _Snapshot:
         # Read the cache key first: a rebuild between the two reads can then only make the key
         # older than the data, never newer (the engine would be rebuilt on the next call).
         concepts = getattr(self._smm, "_cached_concepts", None)
@@ -141,10 +153,11 @@ class ConceptAlignmentManager:
         engine = AlignmentEngine(
             profiles_from_concepts(flat, skip_contexts=skip, alt_labels=self._alt_labels())
         )
+        snapshot = _Snapshot(engine, self._collections(), set(self._smm.bundled_taxonomy_names()))
         if concepts is not None:
             with ConceptAlignmentManager._cache_lock:
-                ConceptAlignmentManager._cache = (concepts, engine)
-        return engine
+                ConceptAlignmentManager._cache = (concepts, snapshot)
+        return snapshot
 
     def _alt_labels(self) -> Dict[str, List[str]]:
         """skos:altLabel of every concept (the concept list does not carry them)."""
@@ -171,12 +184,13 @@ class ConceptAlignmentManager:
             logger.warning("Could not list collections for concept alignment", exc_info=True)
         return out
 
-    def _origin_of(self, collections: Optional[Dict[str, Dict[str, str]]] = None):
-        bundled = set(self._smm.bundled_taxonomy_names())
-        iris = {k: v.get("iri", "") for k, v in (collections or {}).items()}
+    @staticmethod
+    def _origin_of(snapshot: _Snapshot):
+        iris = {k: v.get("iri", "") for k, v in snapshot.collections.items()}
         return lambda key: (
             "bundled"
-            if key in bundled and iris.get(key, "urn:taxonomy:").startswith("urn:taxonomy:")
+            if key in snapshot.bundled
+            and iris.get(key, "urn:taxonomy:").startswith("urn:taxonomy:")
             else "collection"
         )
 
@@ -218,17 +232,17 @@ class ConceptAlignmentManager:
         include_same_collection: bool = False,
         use_embeddings: bool = True,
     ) -> ConceptAlignmentResponse:
-        engine = self._engine()
+        snapshot = self._snapshot()
+        engine, collections = snapshot.engine, snapshot.collections
         source = self._source(engine, concept_iri)
         sims = self._embedding_similarities(source) if use_embeddings else {}
         decided = concept_alignments_repo.decided_pairs(self._db, [concept_iri])
-        collections = self._collections()
         found, scored = engine.suggest_scored(
             source,
             embedding_similarities=sims,
             excluded_pairs=decided,
             include_same_collection=include_same_collection,
-            origin_of=self._origin_of(collections),
+            origin_of=self._origin_of(snapshot),
             limit=limit,
         )
         accepted = concept_alignments_repo.list_for_concept(self._db, concept_iri, ACCEPTED)
@@ -258,7 +272,8 @@ class ConceptAlignmentManager:
         per_concept: int = 3,
         include_same_collection: bool = False,
     ) -> CollectionAlignmentResponse:
-        engine = self._engine()
+        snapshot = self._snapshot()
+        engine, collections = snapshot.engine, snapshot.collections
         key = self._context_key(collection_iri)
         members = sorted(
             (p for p in engine.profiles if p.context == key), key=lambda p: (p.label.lower(), p.iri)
@@ -273,8 +288,7 @@ class ConceptAlignmentManager:
         page = members[max(0, offset) : max(0, offset) + max(1, limit)]
         use_emb = len(members) <= EMBEDDING_COLLECTION_MAX
         decided = concept_alignments_repo.decided_pairs(self._db, [p.iri for p in page])
-        collections = self._collections()
-        origin = self._origin_of(collections)
+        origin = self._origin_of(snapshot)
         items: List[CollectionAlignmentItem] = []
         used = False
         scored = 0

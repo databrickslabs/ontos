@@ -188,6 +188,20 @@ class QualityManager:
         from sqlalchemy import text as sql_text
         db.execute(sql_text('SELECT pg_advisory_xact_lock(:lock)'), {'lock': QualityManager._run_lock(values)})
 
+    @staticmethod
+    def lock_contract_rules(db: Session, contract_id: str) -> None:
+        """Serializes, on Postgres, a run of a contract's rules with a save that
+        may recreate them: taken before either reads the rules (and before any
+        ``lock_run_keys``), so a run doesn't write rows for rules a save is
+        deleting, and a save sees the rows a run wrote."""
+        if db.get_bind().dialect.name != 'postgresql':
+            return
+        import hashlib
+        from sqlalchemy import text as sql_text
+        key = f'quality-rules\0{contract_id}'
+        lock = int.from_bytes(hashlib.sha256(key.encode('utf-8')).digest()[:8], 'big', signed=True)
+        db.execute(sql_text('SELECT pg_advisory_xact_lock(:lock)'), {'lock': lock})
+
     @classmethod
     def lock_run_keys(cls, db: Session, rows: Iterable[dict]) -> None:
         """The locks of all the rows' keys, in one order (by lock), before any is
@@ -229,18 +243,21 @@ class QualityManager:
         same = rows.filter(QualityItemDb.external_run_id == run_id).first()
         if same is not None:
             return same, UNCHANGED
-        orphan = self._orphan_of_run(db, values)
+        history = values['source'].lower() in self.history_sources
+        current = None if history else (rows.filter(QualityItemDb.external_run_id.isnot(None))
+                                        .order_by(QualityItemDb.measured_at.desc()).first())
+        orphan = self._orphan_of_run(db, values) if history or current is None else None
         if orphan is not None:
             # the run's row of this rule from before the rule was deleted and
-            # created again: linked to it, so a re-post adds nothing
+            # created again: linked to it, so a re-post adds nothing. Not when
+            # the rule has a row of another run already (a source without
+            # history keeps one): that row decides, as below
             orphan.check_id, orphan.property_id = values['check_id'], values.get('property_id')
             orphan.updated_by = user_email
             db.flush()
             return orphan, UPDATED
-        if values['source'].lower() in self.history_sources:
+        if history:
             return self._insert(db, values)
-        current = (rows.filter(QualityItemDb.external_run_id.isnot(None))
-                   .order_by(QualityItemDb.measured_at.desc()).first())
         if current is None:
             return self._insert(db, values)
         measured_at = values.get('measured_at')
@@ -343,6 +360,8 @@ class QualityManager:
         run, or a newer run of a source updated in place, creates none). A run
         (``external_run_id``) with two results for one rule and dimension is
         refused: it has one measurement of each."""
+        if external_run_id:
+            self.lock_contract_rules(db, contract_id)
         checks = contract_checks(db, [contract_id])
         by_id = {c.id: (c, o, p) for c, _cid, o, p in checks}
         by_fingerprint: Dict[str, List[tuple]] = {}

@@ -141,6 +141,31 @@ def test_a_run_posted_again_after_its_rules_were_recreated_adds_nothing(pg, cont
     assert sorted(check for check, *_ in rows) == sorted(v['id'] for v in recreated.values())
 
 
+def test_an_older_run_posted_again_after_a_newer_one_adds_nothing(pg, contract):
+    with pg() as db:
+        _run(db, contract, 'run-1', keys=('order_id',))
+    columns = ('object_id', 'property_id', 'name', 'type', 'metric', 'must_be', 'dimension')
+    with pg() as db:
+        values = {c: getattr(db.get(DataQualityCheckDb, contract['rules']['order_id']), c) for c in columns}
+    _delete_rules(pg, contract['rules']['order_id'])
+    with pg() as db:  # the rule again, and a newer run measures it
+        values['id'] = str(uuid.uuid4())
+        db.add(DataQualityCheckDb(**values))
+        db.commit()
+    recreated = {**contract, 'rules': {**contract['rules'], 'order_id': values['id']}}
+    with pg() as db:
+        QualityManager().record_check_results(
+            db, contract_id=contract['cid'], source='dqx', measured_at=datetime(2026, 12, 21, tzinfo=timezone.utc),
+            external_run_id='run-2', results=[CheckResult(check_id=values['id'], score_percent=50.0)],
+            user_email='job@x')
+
+    with pg() as db:  # the older run again: its old row stays the deleted rule's
+        _run(db, recreated, 'run-1', keys=('order_id',))
+
+    assert sorted(((check, run) for check, _fp, run, _score in _rows(pg)), key=str) == sorted(
+        [(None, 'run-1'), (values['id'], 'run-2')], key=str)
+
+
 def test_a_run_posted_again_is_a_no_op(pg, contract):
     with pg() as db:
         first = _run(db, contract, 'run-1')
@@ -287,17 +312,16 @@ def test_a_save_that_would_link_two_rows_of_a_run_to_one_rule(pg, contract, pg_c
 # ── two runs at once ────────────────────────────────────────────────────────
 
 def _at_once(pg, contract, runs, monkeypatch):
-    """Posts the runs in parallel threads (their own sessions), all reaching the locks together."""
+    """Posts the runs in parallel threads (their own sessions), all arriving at the
+    first lock together."""
     barrier = threading.Barrier(len(runs), timeout=10)
-    original = QualityManager._lock_run_key
+    original = QualityManager.lock_contract_rules
 
-    def lock(db, values):
-        if not getattr(threading.current_thread(), 'waited', False):
-            threading.current_thread().waited = True
-            barrier.wait()
-        return original(db, values)
+    def lock(db, contract_id):
+        barrier.wait()
+        return original(db, contract_id)
 
-    monkeypatch.setattr(QualityManager, '_lock_run_key', staticmethod(lock))
+    monkeypatch.setattr(QualityManager, 'lock_contract_rules', staticmethod(lock))
     errors = []
 
     def post(run_id, keys):

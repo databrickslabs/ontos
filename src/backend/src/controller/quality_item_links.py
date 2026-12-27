@@ -208,19 +208,23 @@ def _run_key(item: QualityItemDb) -> dict:
 def snapshot_links(db: Session, contract_id: str) -> List[_Link]:
     """The links of measurements to the contract's rules and columns, by row id
     and by names, read before a save recreates them."""
+    # A run of the contract's rules waits for the save (and the save for a run
+    # being written): taken before the rows are read, as a run takes it before
+    # it reads the rules
+    from src.controller.quality_manager import QualityManager
+    QualityManager.lock_contract_rules(db, contract_id)
     objects = db.query(SchemaObjectDb.id).filter(SchemaObjectDb.contract_id == contract_id)
     check_ids = db.query(DataQualityCheckDb.id).filter(DataQualityCheckDb.object_id.in_(objects))
     property_ids = db.query(SchemaPropertyDb.id).filter(SchemaPropertyDb.object_id.in_(objects))
-    items = db.query(QualityItemDb).filter(or_(QualityItemDb.check_id.in_(check_ids),
-                                               QualityItemDb.property_id.in_(property_ids))).all()
+    items = db.query(QualityItemDb).populate_existing().filter(
+        or_(QualityItemDb.check_id.in_(check_ids), QualityItemDb.property_id.in_(property_ids))).all()
     if not items:  # most saves: nothing measured links to the contract
         return []
     run_rows = [_run_key(item) for item in items if item.external_run_id]
     if run_rows:
         # Taken before the save clears links (row locks), as a run takes them
-        # before its rows: a run of these keys waits for the save, and the two
-        # can't deadlock
-        from src.controller.quality_manager import QualityManager
+        # before its rows: writers of these keys through other paths (the
+        # entity endpoint, an edit) wait for the save, and none can deadlock
         QualityManager.lock_run_keys(db, run_rows)
     checks = {c.id: (c, _key(o), _key(p)) for c, _cid, o, p in contract_checks(db, [contract_id])}
     properties = _property_paths(db, contract_id)

@@ -827,6 +827,20 @@ class LLMSearchManager:
                 ctx = self._create_tool_context()
                 
                 for tc in assistant_message.tool_calls:
+                    if self._pending_clarification is not None:
+                        # The turn ends with a question: run nothing else from
+                        # this batch (it may hold a write), but answer each call
+                        # so the next request has a result per tool_call_id.
+                        self._session_store.add_message(
+                            self._db, session_id, MessageRole.TOOL,
+                            content=json.dumps({
+                                "success": False,
+                                "skipped": True,
+                                "error": "not run: the turn asks a clarification question",
+                            }),
+                            tool_call_id=tc.id,
+                        )
+                        continue
                     total_tool_calls += 1
                     tool_name = tc.function.name
                     tool_args = json.loads(tc.function.arguments) if tc.function.arguments else {}

@@ -103,6 +103,38 @@ async def test_an_ambiguous_term_ends_the_turn_with_options_and_no_guess(db_sess
 
 
 @pytest.mark.asyncio
+async def test_a_clarification_stops_the_rest_of_the_batch(db_session, monkeypatch):
+    """A write after the ambiguous search in one batch is not run, but answered."""
+    search = SimpleNamespace(id="c1", function=SimpleNamespace(
+        name="search_glossary_terms", arguments=json.dumps({"term": "revenue"})))
+    write = SimpleNamespace(id="c2", function=SimpleNamespace(
+        name="create_domain", arguments=json.dumps({"name": "Revenue"})))
+    batch = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+        content=None, tool_calls=[search, write]))])
+    llm = _ScriptedLLM([batch, _answer("unused")])
+    manager = _manager(db_session, monkeypatch, llm, TWO)
+    executed = []
+    real_execute = manager._tool_registry.execute
+
+    async def _spy(name, ctx, args):
+        executed.append(name)
+        return await real_execute(name, ctx, args)
+
+    monkeypatch.setattr(manager._tool_registry, "execute", _spy)
+
+    response = await manager.chat(
+        "Create a revenue domain", "u@example.com", caller=CALLER, allow_clarification=True
+    )
+
+    assert response.message.clarification is not None
+    assert executed == ["search_glossary_terms"]
+    stored = manager._session_store.get(db_session, response.session_id)
+    tool_results = {m.tool_call_id: m for m in stored.messages if m.tool_call_id}
+    assert set(tool_results) == {"c1", "c2"}
+    assert json.loads(tool_results["c2"].content)["skipped"] is True
+
+
+@pytest.mark.asyncio
 async def test_the_flag_off_answers_as_before(db_session, monkeypatch):
     llm = _ScriptedLLM([_search_call(), _answer("Revenue is income.")])
     manager = _manager(db_session, monkeypatch, llm, TWO)

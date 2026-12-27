@@ -42,8 +42,8 @@ def registered():
     return set(create_default_registry().list_tool_names())
 
 
-def _handler(profile=None, scopes=("*",), headers=None, audit=None):
-    settings = SimpleNamespace() if profile is None else SimpleNamespace(MCP_TOOL_PROFILE=profile)
+def _handler(profile="full", scopes=("*",), headers=None, audit=None, settings=None):
+    settings = settings or SimpleNamespace(MCP_TOOL_PROFILE=profile)
     users_manager = MagicMock()
     users_manager.get_current_user.return_value = SUE
     app = SimpleNamespace(state=SimpleNamespace(workspace_client=object(),
@@ -155,6 +155,27 @@ def test_a_malformed_definition_is_a_config_error(tmp_path, doc):
     assert e.value.code == "mcp_tool_profiles_invalid"
 
 
+@pytest.mark.parametrize("key", [True, False, 1, None])
+def test_a_profile_named_by_a_non_string_key_is_a_config_error(tmp_path, key):
+    """YAML 1.1 reads an unquoted ``on`` or ``no`` as a boolean: it must be refused,
+    not stored as 'True' where no setting could ever select it."""
+    path = _write(tmp_path, {
+        "floor": ["f"], "profiles": {"full": {"tools": "all"}, key: {"tools": ["a"]}},
+    })
+    with pytest.raises(McpToolProfileConfigError) as e:
+        load_mcp_tool_profiles(path)
+    assert e.value.code == "mcp_tool_profiles_invalid"
+    assert e.value.params["where"] == "profiles"
+    assert "quote" in str(e.value)
+
+
+def test_an_unquoted_yaml_boolean_profile_name_is_refused(tmp_path):
+    path = tmp_path / "profiles.yaml"
+    path.write_text("floor: [f]\nprofiles:\n  full: {tools: all}\n  on: {tools: [a]}\n")
+    with pytest.raises(McpToolProfileConfigError):
+        load_mcp_tool_profiles(path)
+
+
 def test_the_floor_is_added_to_every_profile(tmp_path):
     config = load_mcp_tool_profiles(_write(tmp_path, {
         "floor": ["f"], "profiles": {"full": {"tools": ["a"]}, "small": {"tools": []}},
@@ -240,10 +261,26 @@ def verified_admin(monkeypatch):
     monkeypatch.setattr(mcp_routes, "get_obo_workspace_client", lambda *a, **k: object())
 
 
-def test_listing_without_a_profile_setting_keeps_every_tool(registered, verified_admin):
+def test_listing_with_the_default_setting_keeps_every_tool(
+    registered, verified_admin, tmp_path, monkeypatch
+):
     """The default profile keeps today's exposure (a token with every scope sees all)."""
-    assert _listed(_handler(headers=FORWARDED)) == registered
+    unset = _settings(tmp_path, monkeypatch, None)
+    assert _listed(_handler(headers=FORWARDED, settings=unset)) == registered
     assert _listed(_handler("full", headers=FORWARDED)) == registered
+
+
+@pytest.mark.parametrize("settings", [
+    SimpleNamespace(),                          # no MCP_TOOL_PROFILE at all
+    SimpleNamespace(MCP_TOOL_PROFILE=None),
+    SimpleNamespace(MCP_TOOL_PROFILE=True),
+    MagicMock(),                                # a bare mock has no string profile
+])
+def test_a_handler_without_a_profile_name_fails_closed_instead_of_serving_full(settings):
+    with pytest.raises(McpToolProfileConfigError) as e:
+        _handler(settings=settings)
+    assert e.value.code == "mcp_tool_profiles_invalid"
+    assert e.value.params["where"] == "MCP_TOOL_PROFILE"
 
 
 @pytest.mark.parametrize("profile", ["read-only", "curator", "full"])
@@ -306,6 +343,30 @@ def test_the_profile_check_comes_before_the_identity_check():
     assert response.error.code == MCP_TOOL_NOT_IN_PROFILE
     actions = [c.kwargs["action"] for c in audit.log_action.call_args_list]
     assert actions == ["PROFILE_VIOLATION"]
+
+
+def test_a_profile_violation_by_a_forwarded_user_does_not_name_the_token_creator():
+    """The profile check runs before the identity is verified, so the row's username is
+    the token's creator; the forwarded email is in the details, marked unverified."""
+    audit = MagicMock()
+    headers = {**FORWARDED, "X-Forwarded-Email": "sue@example.com"}
+    handler = _handler("read-only", headers=headers, audit=audit)
+    response = _run(handler.handle(JSONRPCRequest(
+        id=1, method="tools/call", params={"name": "delete_domain", "arguments": {}},
+    )))
+    assert response.error.code == MCP_TOOL_NOT_IN_PROFILE
+    kwargs = audit.log_action.call_args.kwargs
+    assert kwargs["action"] == "PROFILE_VIOLATION"
+    assert kwargs["details"]["forwarded_user_unverified"] == "sue@example.com"
+    assert kwargs["username"] == "a@x"   # the token's creator, not a verified user
+
+
+def test_a_profile_violation_without_a_forwarded_token_has_no_forwarded_user():
+    audit = MagicMock()
+    handler = _handler("read-only", headers={"X-Forwarded-Email": "sue@example.com"}, audit=audit)
+    with pytest.raises(MCPError):
+        _call(handler, "delete_domain")
+    assert "forwarded_user_unverified" not in audit.log_action.call_args.kwargs["details"]
 
 
 def test_a_tool_inside_the_profile_still_runs():

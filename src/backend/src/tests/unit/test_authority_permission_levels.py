@@ -394,7 +394,7 @@ def _keyless_handler(scopes):
     app = SimpleNamespace(state=SimpleNamespace(workspace_client=object(), users_manager=MagicMock()))
     request = SimpleNamespace(headers={}, app=app, state=SimpleNamespace(),
                               client=SimpleNamespace(host="127.0.0.1"))
-    return MCPHandler(db=None, settings=MagicMock(),
+    return MCPHandler(db=None, settings=MagicMock(MCP_TOOL_PROFILE="full"),
                       token_info=SimpleNamespace(id="t1", name="tok", created_by="admin@x", scopes=scopes),
                       request=request, audit_manager=None, session_id="s1")
 
@@ -1014,7 +1014,8 @@ def test_read_scoped_forwarded_user_token_never_records_through_the_handler(monk
             client=SimpleNamespace(host="127.0.0.1"),
         )
         token = SimpleNamespace(name="tok", created_by="rw@x", scopes=scopes, id=None)
-        return mcp_routes.MCPHandler(db=db_session, settings=MagicMock(), token_info=token,
+        settings = MagicMock(MCP_TOOL_PROFILE="full")
+        return mcp_routes.MCPHandler(db=db_session, settings=settings, token_info=token,
                                      request=request, audit_manager=None, session_id="s")
 
     call = {"name": "resolve_authority", "arguments": {"ar_id": "any"}}

@@ -126,7 +126,7 @@ def test_mcp_exception_branch_hides_text(caplog):
     audit = MagicMock()
     handler = MCPHandler(
         db=None,
-        settings=MagicMock(),
+        settings=MagicMock(MCP_TOOL_PROFILE="full"),
         token_info=MagicMock(name="token", created_by="caller@x", scopes=["*"]),
         request=request,
         audit_manager=audit,

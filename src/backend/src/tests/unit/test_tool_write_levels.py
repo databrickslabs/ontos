@@ -406,7 +406,7 @@ def _mcp_handler(headers, audit_manager=None, user=None, me_error=None):
     request = SimpleNamespace(headers=headers, app=app, state=SimpleNamespace(),
                               client=SimpleNamespace(host='127.0.0.1'))
     return MCPHandler(
-        db=None, settings=MagicMock(),
+        db=None, settings=MagicMock(MCP_TOOL_PROFILE="full"),
         token_info=SimpleNamespace(id='t1', name='tok', created_by='admin@example.com',
                                    scopes=['*']),
         request=request, audit_manager=audit_manager, session_id='s1',

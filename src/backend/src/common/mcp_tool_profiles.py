@@ -82,12 +82,19 @@ def _parse(doc: Any) -> McpToolProfiles:
         raise McpToolProfileConfigError("No profile is defined", where="profiles")
     profiles: Dict[str, Optional[FrozenSet[str]]] = {}
     for name, body in raw.items():
+        if not isinstance(name, str) or not name:
+            # YAML 1.1 reads unquoted yes/on/no/off as booleans: such a profile
+            # could never be selected, so refuse it instead of storing 'True'.
+            raise McpToolProfileConfigError(
+                f"Profile name {name!r} must be a string; quote it in the file",
+                where="profiles",
+            )
         if not isinstance(body, dict):
-            raise McpToolProfileConfigError(f"Profile '{name}' must be a mapping", where=str(name))
+            raise McpToolProfileConfigError(f"Profile '{name}' must be a mapping", where=name)
         if body.get("tools") == ALL_TOOLS:
-            profiles[str(name)] = None
+            profiles[name] = None
             continue
-        profiles[str(name)] = _names(body.get("tools"), f"profiles.{name}.tools") | floor
+        profiles[name] = _names(body.get("tools"), f"profiles.{name}.tools") | floor
     if DEFAULT_MCP_TOOL_PROFILE not in profiles:
         raise McpToolProfileConfigError(
             f"The default profile '{DEFAULT_MCP_TOOL_PROFILE}' is not defined",

@@ -43,7 +43,7 @@ from src.tools.caller import (
 )
 from src.tools.registry import create_default_registry
 from src.common.mcp_tool_profiles import (
-    DEFAULT_MCP_TOOL_PROFILE,
+    McpToolProfileConfigError,
     normalize_mcp_tool_profile,
     resolve_mcp_tool_profile,
 )
@@ -193,9 +193,12 @@ class MCPHandler:
         self._tool_registry = create_default_registry()
         # The profile narrows first (MCP_TOOL_PROFILE); scopes and roles gate what is left.
         configured = getattr(settings, "MCP_TOOL_PROFILE", None)
-        self._profile_name = normalize_mcp_tool_profile(
-            configured if isinstance(configured, str) else DEFAULT_MCP_TOOL_PROFILE
-        )
+        if not isinstance(configured, str):
+            # Fail closed: a settings object without a profile name never serves ``full``.
+            raise McpToolProfileConfigError(
+                "MCP_TOOL_PROFILE is not set to a profile name", where="MCP_TOOL_PROFILE"
+            )
+        self._profile_name = normalize_mcp_tool_profile(configured)
         self._profile_tools = resolve_mcp_tool_profile(
             self._profile_name, self._tool_registry.list_tool_names()
         )
@@ -372,16 +375,17 @@ class MCPHandler:
             return
         if tool_name in self._profile_tools:
             return
-        self._audit(
-            action="PROFILE_VIOLATION",
-            success=False,
-            details={
-                "tool_name": tool_name,
-                "profile": self._profile_name,
-                "token_name": self._token_info.name,
-                "session_id": self._session_id,
-            },
-        )
+        details: Dict[str, Any] = {
+            "tool_name": tool_name,
+            "profile": self._profile_name,
+            "token_name": self._token_info.name,
+            "session_id": self._session_id,
+        }
+        if _has_forwarded_token(self._request):
+            # The profile check runs before the identity is verified, so the audit
+            # username is the token's creator; the header names the user, unverified.
+            details["forwarded_user_unverified"] = _forwarded_email(self._request)
+        self._audit(action="PROFILE_VIOLATION", success=False, details=details)
         raise MCPError(
             MCP_TOOL_NOT_IN_PROFILE,
             f"Tool not available in the active MCP tool profile: {tool_name}",

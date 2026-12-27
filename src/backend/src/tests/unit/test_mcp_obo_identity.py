@@ -23,7 +23,7 @@ def _handler(headers: dict, audit_manager=None) -> MCPHandler:
                                client=SimpleNamespace(host="127.0.0.1"))
     return MCPHandler(
         db=None,
-        settings=MagicMock(),
+        settings=MagicMock(MCP_TOOL_PROFILE="full"),
         token_info=MagicMock(name="token", created_by="caller@x", scopes=[]),
         request=request,
         audit_manager=audit_manager,

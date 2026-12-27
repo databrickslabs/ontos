@@ -253,7 +253,7 @@ class TestDefaultsAndDescriptions:
         assert mgr._create_tool_context().default_visibility == 'readable'
         app = SimpleNamespace(state=SimpleNamespace(workspace_client=None))
         request = SimpleNamespace(headers={}, app=app, client=None)
-        handler = MCPHandler(db=None, settings=MagicMock(),
+        handler = MCPHandler(db=None, settings=MagicMock(MCP_TOOL_PROFILE="full"),
                              token_info=SimpleNamespace(name='t', created_by=None, scopes=[]),
                              request=request)
         assert handler._create_tool_context().default_visibility == 'published'

@@ -1164,6 +1164,7 @@ CERT_ENTITY_TYPE = "certification"
 CERT_ERROR_PRIVILEGE = "uc_cert_status_privilege_missing"
 CERT_ERROR_WRITE = "uc_cert_status_write_failed"
 CERT_ERROR_REMOVE = "uc_cert_status_remove_failed"
+CERT_ERROR_PREFIX = "uc_cert_status_"
 # Error classes of a missing privilege. Only the class is matched: the message can echo
 # the statement (SET TAG, UNASSIGN) or name a privilege in another error.
 _PRIVILEGE_ERROR_CLASSES = frozenset({"PERMISSION_DENIED", "INSUFFICIENT_PERMISSIONS"})
@@ -1802,6 +1803,9 @@ def reconcile_tags(
         if k not in existing or not same_tag_value(existing[k], v)
     }
     drifted_keys: set = set()
+    # One report line per system tag the call changes, added once the change is made (a
+    # dry run adds them all): a failed write is an error, not a change.
+    cert_lines: Dict[str, str] = {}
     for k in [k for k in to_upsert if k in SYSTEM_TAG_KEYS]:
         current = existing.get(k)
         if current in (None, ""):
@@ -1818,13 +1822,15 @@ def reconcile_tags(
         if action == "DRIFT":
             if cert_drift is not None:
                 cert_drift.append(line)
-        elif cert_report is not None:
-            cert_report.append(line)
-    if cert_report is not None:
-        cert_report.extend(
-            f"REMOVE {object_type} {object_name} {k}: {existing[k]} -> -"
-            for k in to_remove if k in SYSTEM_TAG_KEYS
-        )
+        else:
+            cert_lines[k] = line
+    for k in to_remove:
+        if k in SYSTEM_TAG_KEYS:
+            cert_lines[k] = f"REMOVE {object_type} {object_name} {k}: {existing[k]} -> -"
+
+    def report_cert(key: str) -> None:
+        if cert_report is not None and key in cert_lines:
+            cert_report.append(cert_lines[key])
 
     ours: Dict[str, Optional[str]] = {}
     for k, v in desired.items():
@@ -1844,6 +1850,8 @@ def reconcile_tags(
             print(f"[DRY-RUN] {object_type} {object_name} upsert={to_upsert} "
                   f"remove (recorded, will remove)={to_remove} "
                   f"kept (customer-owned)={customer_owned}")
+        for k in cert_lines:
+            report_cert(k)
         return (0, 0, [])
 
     # A tag written before the object went missing (or anything else stopped the
@@ -1853,6 +1861,7 @@ def reconcile_tags(
             try:
                 unassign_tag(spark, object_type, object_name, k)
                 removed += 1
+                report_cert(k)
             except Exception as e:
                 if is_missing_object_error(e, column_alter=object_type == "COLUMN"):
                     raise UcObjectMissing(object_type, object_name) from None
@@ -1878,6 +1887,7 @@ def reconcile_tags(
                 assign_tag(spark, object_type, object_name, k, v)
                 updated += 1
                 ours[k] = v
+                report_cert(k)
                 if key_error is not None:
                     # The tag is on the object: a warning, without the SDK text, once
                     # per key and run (a job without CREATE TAG hits it on every object).
@@ -2112,16 +2122,19 @@ def remove_delivered_tags(
         k for k in delivered if k in existing and same_tag_value(delivered[k], existing[k])
     ]
     changed = [k for k in delivered if k in existing and k not in to_remove]
-    if cert_report is not None:
-        cert_report.extend(
-            f"REMOVE {object_type} {object_name} {k}: {existing[k]} -> -"
-            for k in to_remove if k in SYSTEM_TAG_KEYS
-        )
+
+    def report_cert(key: str) -> None:
+        # Added once the tag is gone (a dry run adds them all): a failure is an error.
+        if cert_report is not None and key in SYSTEM_TAG_KEYS:
+            cert_report.append(f"REMOVE {object_type} {object_name} {key}: {existing[key]} -> -")
+
     if dry_run:
         if to_remove or changed:
             print(f"[DRY-RUN] {object_type} {object_name} "
                   f"remove (recorded, will remove)={to_remove} "
                   f"kept (customer-owned)={changed}")
+        for k in to_remove:
+            report_cert(k)
         return (0, [], {})
 
     removed = 0
@@ -2131,6 +2144,7 @@ def remove_delivered_tags(
         try:
             unassign_tag(spark, object_type, object_name, k)
             removed += 1
+            report_cert(k)
         except Exception as e:
             if is_missing_object_error(e, column_alter=object_type == "COLUMN"):
                 raise UcObjectMissing(object_type, object_name) from None
@@ -3322,6 +3336,11 @@ def main() -> None:
         print(f"\nCertification status: {len(result.cert_report)} change(s) {heading} made")
         for item in result.cert_report:
             print(f"  - {item}")
+        cert_failed = [e for e in result.errors if e.startswith(CERT_ERROR_PREFIX)]
+        if cert_failed:
+            print(f"Certification status: {len(cert_failed)} write(s) failed (not made)")
+            for item in cert_failed:
+                print(f"  - {item}")
         if result.cert_drift:
             print(f"Certification status drift: {len(result.cert_drift)} object(s) have a "
                   f"different value in Unity Catalog (left as is)")

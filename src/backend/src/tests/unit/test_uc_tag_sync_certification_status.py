@@ -388,6 +388,25 @@ def test_a_missing_privilege_is_reported_per_target_with_a_code_not_the_error_te
     assert KEY not in result.delivered["TABLE"].get(TABLE, {})
 
 
+@pytest.mark.parametrize("step", ["set", "remove", "unlink"])
+def test_a_failed_write_is_not_reported_as_a_change(ts, uc, step):
+    first = _run(ts, [_dataset(ts, product_certification_level=2)], previous={},
+                 configs=[CERT_CFG])
+    uc["deny"]["on"] = True
+
+    if step == "set":
+        uc[("TABLE", TABLE)].clear()
+        result = _run(ts, [_dataset(ts, product_certification_level=2)], previous={},
+                      configs=[CERT_CFG])
+    elif step == "remove":  # still linked, no longer certified
+        result = _run(ts, [_dataset(ts)], previous=first.delivered, configs=[CERT_CFG])
+    else:  # the table lost its link
+        result = _run(ts, [], previous=first.delivered, configs=[CERT_CFG])
+
+    assert result.cert_report == []
+    assert [e.split(":")[0] for e in result.errors] == ["uc_cert_status_privilege_missing"]
+
+
 class _SparkError(Exception):
     def __init__(self, error_class, message):
         super().__init__(message)

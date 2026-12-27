@@ -63,6 +63,7 @@ DOMAIN_SYNC_MESSAGES: Dict[str, str] = {
     "anchor_not_found": "The anchor domain was not found.",
     "domain_permission_denied": "Access to Unity Catalog domains was denied. The caller needs "
                                 "the MANAGE DISCOVER permission (UC domains are account-scoped).",
+    "domain_sync_invalid_request": "The domain sync request is not valid.",
     "domain_sync_failed": "Domain sync failed; see the server log for details.",
 }
 

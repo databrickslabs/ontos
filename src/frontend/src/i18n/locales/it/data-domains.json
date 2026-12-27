@@ -238,7 +238,8 @@
       "name_matched_other_parent": "Collegato per nome al dominio Ontos esistente \"{{name}}\", che in Ontos ha un altro padre; non è stato spostato.",
       "parent_loop": "La catena dei padri del dominio in Unity Catalog forma un ciclo su sé stessa.",
       "uc_domain_taken": "Il dominio Unity Catalog \"{{tag_key}}\" è già collegato al dominio Ontos \"{{name}}\".",
-      "move_not_propagated": "Gli spostamenti non vengono propagati: il dominio Unity Catalog resta in \"{{tag_key}}\" perché il suo padre non può cambiare."
+      "move_not_propagated": "Gli spostamenti non vengono propagati: il dominio Unity Catalog resta in \"{{tag_key}}\" perché il suo padre non può cambiare.",
+      "domain_sync_invalid_request": "La richiesta di sincronizzazione dei domini non è valida."
     }
   }
 }

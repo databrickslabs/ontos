@@ -238,7 +238,8 @@
       "name_matched_other_parent": "Über den Namen mit der vorhandenen Ontos-Domäne \"{{name}}\" verknüpft, die in Ontos ein anderes Elternteil hat; sie wurde nicht verschoben.",
       "parent_loop": "Die Kette der Elterndomänen in Unity Catalog führt in einer Schleife zu sich selbst zurück.",
       "uc_domain_taken": "Die Unity-Catalog-Domäne \"{{tag_key}}\" ist bereits mit der Ontos-Domäne \"{{name}}\" verknüpft.",
-      "move_not_propagated": "Verschiebungen werden nicht übertragen: Die Unity-Catalog-Domäne bleibt bei \"{{tag_key}}\", weil sich ihr Elternteil nicht ändern kann."
+      "move_not_propagated": "Verschiebungen werden nicht übertragen: Die Unity-Catalog-Domäne bleibt bei \"{{tag_key}}\", weil sich ihr Elternteil nicht ändern kann.",
+      "domain_sync_invalid_request": "Die Anfrage zur Domänensynchronisierung ist ungültig."
     }
   }
 }

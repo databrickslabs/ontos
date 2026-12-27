@@ -72,6 +72,10 @@ def _handle(exc: Exception):
         raise HTTPException(status_code=exc.status_code, detail=_detail(exc.code, **exc.params))
     if isinstance(exc, UcDomainError):
         raise HTTPException(status_code=502, detail=_detail(exc.code, **exc.params))
+    if isinstance(exc, ValueError):
+        # A bad value in the request, as before codes: a 400, without the raised text
+        logger.warning("Domain sync request refused: %s", type(exc).__name__)
+        raise HTTPException(status_code=400, detail=_detail("domain_sync_invalid_request"))
     logger.error("Domain sync failed: %s", exc, exc_info=True)
     raise HTTPException(status_code=500, detail=_detail("domain_sync_failed"))
 

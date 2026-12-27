@@ -70,3 +70,11 @@ def test_an_unexpected_error_is_a_generic_coded_500():
     assert error.status_code == 500
     assert error.detail["code"] == "domain_sync_failed"
     assert "secret" not in str(error.detail)
+
+
+def test_a_value_error_is_a_coded_400_without_its_text():
+    error = _raised(ValueError("badly formed hexadecimal UUID string 'secret'"))
+
+    assert error.status_code == 400
+    assert error.detail["code"] == "domain_sync_invalid_request"
+    assert "secret" not in str(error.detail)

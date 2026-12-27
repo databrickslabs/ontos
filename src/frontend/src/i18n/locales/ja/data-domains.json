@@ -238,7 +238,8 @@
       "name_matched_other_parent": "名前で既存の Ontos ドメイン「{{name}}」にリンクしました。Ontos では別の親の下にあり、移動はしていません。",
       "parent_loop": "Unity Catalog でこのドメインの親のつながりがループして自分自身に戻っています。",
       "uc_domain_taken": "Unity Catalog ドメイン「{{tag_key}}」はすでに Ontos ドメイン「{{name}}」にリンクされています。",
-      "move_not_propagated": "移動は反映されません。親を変更できないため、Unity Catalog ドメインは「{{tag_key}}」のままです。"
+      "move_not_propagated": "移動は反映されません。親を変更できないため、Unity Catalog ドメインは「{{tag_key}}」のままです。",
+      "domain_sync_invalid_request": "ドメイン同期のリクエストが無効です。"
     }
   }
 }

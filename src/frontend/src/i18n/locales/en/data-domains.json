@@ -238,7 +238,8 @@
       "name_matched_other_parent": "Linked by name to the existing Ontos domain \"{{name}}\", which has another parent in Ontos; it was not moved.",
       "parent_loop": "The domain's parent chain in Unity Catalog loops back on itself.",
       "uc_domain_taken": "The Unity Catalog domain \"{{tag_key}}\" is already linked to the Ontos domain \"{{name}}\".",
-      "move_not_propagated": "Moves are not propagated: the Unity Catalog domain stays at \"{{tag_key}}\" because its parent cannot change."
+      "move_not_propagated": "Moves are not propagated: the Unity Catalog domain stays at \"{{tag_key}}\" because its parent cannot change.",
+      "domain_sync_invalid_request": "The domain sync request is not valid."
     }
   }
 }

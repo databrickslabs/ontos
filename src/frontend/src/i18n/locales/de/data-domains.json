@@ -234,7 +234,8 @@
       "uc_domain_failed": "Unity Catalog hat die Domäne abgelehnt; Details stehen im Serverprotokoll.",
       "anchor_not_found": "Die Ankerdomäne wurde nicht gefunden.",
       "domain_permission_denied": "Der Zugriff auf Unity-Catalog-Domänen wurde verweigert. Der Aufrufer braucht die Berechtigung MANAGE DISCOVER (UC-Domänen gelten für das Konto).",
-      "domain_sync_failed": "Die Domänensynchronisierung ist fehlgeschlagen; Details stehen im Serverprotokoll."
+      "domain_sync_failed": "Die Domänensynchronisierung ist fehlgeschlagen; Details stehen im Serverprotokoll.",
+      "name_matched_other_parent": "Über den Namen mit der vorhandenen Ontos-Domäne \"{{name}}\" verknüpft, die in Ontos ein anderes Elternteil hat; sie wurde nicht verschoben."
     }
   }
 }

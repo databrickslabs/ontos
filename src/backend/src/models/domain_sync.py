@@ -43,6 +43,8 @@ DOMAIN_SYNC_MESSAGES: Dict[str, str] = {
     "parent_unreachable": "The domain's parent is not in the Unity Catalog domain list.",
     "name_in_use": "An Ontos domain named '{name}' already exists and is linked to another "
                    "Unity Catalog domain.",
+    "name_matched_other_parent": "Linked by name to the existing Ontos domain '{name}', which "
+                                 "has another parent in Ontos; it was not moved.",
     "rename_not_propagated": "Renames are not propagated: the Unity Catalog domain keeps the "
                              "name '{uc_name}' because its tag key cannot change.",
     "tag_policy_limit_reached": "The account reached its tag policy limit; the tag policy "

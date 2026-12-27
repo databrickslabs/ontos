@@ -176,6 +176,7 @@ class DomainSyncManager:
             if parent_ontos is not None:
                 parent_name = parent_ontos.name
             existing = by_uc_id.get(uc.domain_id)
+            by_name_match = False
             if existing is None:
                 # A name taken earlier in this run (shallower domains go first) is in use,
                 # in a preview as on apply, whether or not an Ontos domain has it yet.
@@ -186,14 +187,22 @@ class DomainSyncManager:
                     skip(uc, level, parent_name, "name_in_use", {"name": uc.name})
                     return None, False
                 existing = candidate
+                by_name_match = candidate is not None
             claimed[lower] = uc.domain_id
             parent_id = parent_ontos.id if parent_ontos else target_root_str
 
             if existing is not None:
+                # Names are unique in Ontos, so a by-name match can sit anywhere in the
+                # tree. It is linked where it is (a create would clash) and reported.
+                # A parent still being planned (preview) has no Ontos domain yet.
+                elsewhere = by_name_match and (
+                    (level > 1 and parent_ontos is None) or existing.parent_id != parent_id)
                 emit(uc, DomainSyncNode(
                     name=uc.name, level=level, action=SyncAction.MATCH,
                     parent_name=parent_name, ontos_id=UUID(existing.id),
                     uc_domain_id=uc.domain_id, tag_key=uc.tag_key,
+                    **(reason_fields("name_matched_other_parent", name=existing.name)
+                       if elsewhere else {}),
                 ))
                 if apply and not existing.uc_domain_id:
                     existing.uc_domain_id = uc.domain_id  # backfill link

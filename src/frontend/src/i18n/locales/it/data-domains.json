@@ -234,7 +234,8 @@
       "uc_domain_failed": "Unity Catalog ha rifiutato il dominio; consulta il log del server per i dettagli.",
       "anchor_not_found": "Il dominio àncora non è stato trovato.",
       "domain_permission_denied": "L'accesso ai domini di Unity Catalog è stato negato. Chi esegue ha bisogno del permesso MANAGE DISCOVER (i domini UC sono a livello di account).",
-      "domain_sync_failed": "La sincronizzazione dei domini non è riuscita; consulta il log del server per i dettagli."
+      "domain_sync_failed": "La sincronizzazione dei domini non è riuscita; consulta il log del server per i dettagli.",
+      "name_matched_other_parent": "Collegato per nome al dominio Ontos esistente \"{{name}}\", che in Ontos ha un altro padre; non è stato spostato."
     }
   }
 }

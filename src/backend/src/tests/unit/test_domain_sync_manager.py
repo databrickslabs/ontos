@@ -677,3 +677,58 @@ def test_import_preview_names_the_parent_of_a_domain_under_a_planned_one(db_sess
         ("D2", SyncAction.CREATE, "D1"),
         ("D3", SyncAction.CREATE, "D2"),
     ]
+
+
+def test_import_reports_a_by_name_match_under_another_parent(db_session: Session):
+    # Ontos names are unique, so an unlinked 'Tax' under Legal is the only candidate for
+    # Finance/Tax: it is linked where it is, and the node says so.
+    legal = _mk(db_session, "Legal")
+    _mk(db_session, "Tax", parent=legal)
+    _mk(db_session, "Finance")
+    db_session.commit()
+    client = FakeUcClient([
+        UcDomain(domain_id="f", name="Finance", tag_key="Finance"),
+        UcDomain(domain_id="f1", name="Tax", tag_key="Finance/Tax", parent_domain_id="f"),
+    ])
+    mgr = DomainSyncManager(client)
+
+    preview = mgr.preview_import(db=db_session, target_root_id=None)
+    result = mgr.execute_import(db=db_session, target_root_id=None, user_id="t")
+
+    for nodes in (preview.nodes, result.nodes):
+        finance, tax = nodes
+        assert (finance.action, finance.reason_code) == (SyncAction.MATCH, None)
+        assert (tax.action, tax.reason_code) == (SyncAction.MATCH, "name_matched_other_parent")
+        assert tax.reason_params == {"name": "Tax"}
+    tax = _by_name(db_session, "Tax")
+    assert tax.uc_domain_id == "f1" and tax.parent_id == legal.id
+
+
+def test_import_preview_reports_a_by_name_match_under_a_planned_parent(db_session: Session):
+    _mk(db_session, "Tax")
+    db_session.commit()
+    client = FakeUcClient([
+        UcDomain(domain_id="f", name="Finance", tag_key="Finance"),
+        UcDomain(domain_id="f1", name="Tax", tag_key="Finance/Tax", parent_domain_id="f"),
+    ])
+
+    preview = DomainSyncManager(client).preview_import(db=db_session, target_root_id=None)
+
+    assert [(n.action, n.reason_code) for n in preview.nodes] == [
+        (SyncAction.CREATE, None), (SyncAction.MATCH, "name_matched_other_parent"),
+    ]
+
+
+def test_import_adds_no_note_to_a_domain_linked_by_id_under_another_parent(db_session: Session):
+    # Linked earlier (by its UC id) and then moved in Ontos: a known link, not a guess
+    org = _mk(db_session, "Org")
+    _mk(db_session, "Sales", parent=org, uc_domain_id="r1")
+    db_session.commit()
+    client = FakeUcClient([UcDomain(domain_id="r1", name="Sales", tag_key="Sales")])
+
+    result = DomainSyncManager(client).execute_import(
+        db=db_session, target_root_id=None, user_id="t"
+    )
+
+    (node,) = result.nodes
+    assert (node.action, node.reason_code) == (SyncAction.MATCH, None)

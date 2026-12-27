@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from src.common.logging import get_logger
 from src.common.search_embeddings import embedding_text
 from src.controller.concept_alignment.engine import AlignmentEngine, profiles_from_concepts
-from src.controller.concept_alignment.scoring import classify, informative_score
+from src.controller.concept_alignment.scoring import classify, shown_score
 from src.controller.concept_alignment.signals import all_signals
 from src.controller.concept_alignment.types import (
     CONCEPT_ALIGNMENT_CONTEXT,
@@ -116,8 +116,10 @@ class ConceptAlignmentManager:
     # -- profiles -----------------------------------------------------------------
 
     def _engine(self) -> AlignmentEngine:
-        grouped = self._smm.get_grouped_concepts()
+        # Read the cache key first: a rebuild between the two reads can then only make the key
+        # older than the data, never newer (the engine would be rebuilt on the next call).
         concepts = getattr(self._smm, "_cached_concepts", None)
+        grouped = self._smm.get_grouped_concepts()
         with ConceptAlignmentManager._cache_lock:
             cached = ConceptAlignmentManager._cache
             if concepts is not None and cached is not None and cached[0] is concepts:
@@ -231,7 +233,7 @@ class ConceptAlignmentManager:
             concept_iri=concept_iri,
             concept_label=source.label,
             suggestions=[_suggestion_out(s, collections) for s in found],
-            accepted=[self._decision_out(engine, d) for d in accepted],
+            accepted=[self._decision_out(engine, d, relative_to=concept_iri) for d in accepted],
             rejected_count=len(rejected),
             run=AlignmentRun(
                 embedding_used=bool(sims),
@@ -308,6 +310,7 @@ class ConceptAlignmentManager:
     def _decision_out(
         self, engine: AlignmentEngine, d: Any, relative_to: Optional[str] = None
     ) -> AlignmentDecisionRead:
+        # The label names the other end of the link, whichever side the decision was made from.
         other = d.target_iri
         if relative_to and d.target_iri == relative_to:
             other = d.source_iri
@@ -317,6 +320,7 @@ class ConceptAlignmentManager:
             source_iri=d.source_iri,
             target_iri=d.target_iri,
             target_label=profile.label if profile else None,
+            concept_missing=profile is None,
             decision=d.decision,
             link_type=d.link_type,
             score=d.score,
@@ -343,7 +347,7 @@ class ConceptAlignmentManager:
             raise AlignmentError(
                 "link_type_required", "The pair is below every band: choose a link type", {}
             )
-        score, coverage = informative_score(signals)
+        score, coverage = shown_score(signals)
         return {
             "link_type": chosen,
             "score": score,
@@ -379,7 +383,9 @@ class ConceptAlignmentManager:
         target = engine.by_iri.get(target_iri)
         if target is None:
             raise AlignmentError("concept_not_found", "Concept not found", {"iri": target_iri}, 404)
-        ev = self._evaluate(engine, source, target, link_type)
+        # With the type chosen the embedding signal only feeds the stored evidence: skip the
+        # extra call to the serving endpoint.
+        ev = self._evaluate(engine, source, target, link_type, use_embeddings=link_type is None)
 
         previous = concept_alignments_repo.get_pair(self._db, source_iri, target_iri)
         retract: Optional[Tuple[str, str, str]] = None
@@ -449,7 +455,7 @@ class ConceptAlignmentManager:
                 409,
             )
         signals = all_signals(source, target, None)
-        score, coverage = informative_score(signals)
+        score, coverage = shown_score(signals)
         try:
             row = concept_alignments_repo.save(
                 self._db,
@@ -496,7 +502,7 @@ class ConceptAlignmentManager:
         self._smm.forget_concept_alignment(*triple)
         return True
 
-    def reset_rejections(self, concept_iri: Optional[str]) -> int:
+    def reset_rejections(self, concept_iri: str) -> int:
         try:
             n = concept_alignments_repo.delete_rejections(self._db, concept_iri)
             self._db.commit()

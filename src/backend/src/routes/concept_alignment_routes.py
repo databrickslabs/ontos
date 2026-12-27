@@ -8,6 +8,10 @@
   POST   /api/concept-alignments/reset-rejections        suggest rejected pairs again
 
 Errors carry ``detail = {code, message, params}`` so the UI can translate them.
+
+The handlers are plain ``def``: the manager is synchronous (profile build, scoring, SQLAlchemy and
+the embedding call to the serving endpoint), so FastAPI runs them in its threadpool instead of
+holding the event loop.
 """
 
 from typing import Any, Callable, Dict, Optional
@@ -71,7 +75,7 @@ def _failed(what: str) -> HTTPException:
 
 
 @router.get("/concept", response_model=ConceptAlignmentResponse)
-async def suggestions_for_concept(
+def suggestions_for_concept(
     manager: ConceptAlignmentManager = Depends(get_manager),
     iri: str = Query(..., min_length=1, description="Concept IRI"),
     limit: int = Query(SUGGESTIONS_PER_CONCEPT, ge=1, le=50),
@@ -90,7 +94,7 @@ async def suggestions_for_concept(
 
 
 @router.get("/collection", response_model=CollectionAlignmentResponse)
-async def suggestions_for_collection(
+def suggestions_for_collection(
     manager: ConceptAlignmentManager = Depends(get_manager),
     iri: str = Query(..., min_length=1, description="Collection IRI"),
     offset: int = Query(0, ge=0),
@@ -149,7 +153,7 @@ def _audited(
 
 
 @router.post("/accept", response_model=AlignmentDecisionRead)
-async def accept_alignment(
+def accept_alignment(
     payload: AcceptRequest,
     request: Request,
     db: DBSessionDep,
@@ -175,7 +179,7 @@ async def accept_alignment(
 
 
 @router.post("/reject", response_model=AlignmentDecisionRead)
-async def reject_alignment(
+def reject_alignment(
     payload: RejectRequest,
     request: Request,
     db: DBSessionDep,
@@ -198,7 +202,7 @@ async def reject_alignment(
 
 
 @router.delete("/accepted", status_code=204)
-async def remove_accepted_alignment(
+def remove_accepted_alignment(
     request: Request,
     db: DBSessionDep,
     user: AuditCurrentUserDep,
@@ -208,28 +212,26 @@ async def remove_accepted_alignment(
     manager: ConceptAlignmentManager = Depends(get_manager),
     _: bool = WRITE,
 ):
-    removed = _audited(
+    def run() -> None:
+        # Raised inside the audited call, so a missing link is not logged as a successful REMOVE.
+        if not manager.remove_accepted(source_iri, target_iri):
+            raise AlignmentError(
+                "alignment_not_found", "No accepted alignment for this pair", {}, 404
+            )
+
+    _audited(
         "remove",
         request,
         audit_manager,
         db,
         user,
         {"params": {"source_iri": source_iri, "target_iri": target_iri}},
-        lambda: manager.remove_accepted(source_iri, target_iri),
+        run,
     )
-    if not removed:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "alignment_not_found",
-                "message": "No accepted alignment for this pair",
-                "params": {},
-            },
-        )
 
 
 @router.post("/reset-rejections", response_model=ResetResult)
-async def reset_rejections(
+def reset_rejections(
     payload: ResetRequest,
     request: Request,
     db: DBSessionDep,

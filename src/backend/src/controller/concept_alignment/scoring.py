@@ -42,6 +42,20 @@ def informative_score(signals: List[SignalResult]) -> Tuple[float, float]:
     return round(score, 4), round(weight / TOTAL_WEIGHT, 4)
 
 
+def shown_score(signals: List[SignalResult]) -> Tuple[float, float]:
+    """(score, evidence_coverage) as the steward sees them in a suggestion: ``informative_score``,
+    with a different name not counted against a pair that two or more other signals support
+    ("Vendor" / "Supplier"): the label then counts as neutral, not as a veto. What a decision
+    stores, so the audit trail matches what was shown."""
+    score, coverage = informative_score(signals)
+    others = [s for s in signals if s.informative and s.name != "label"]
+    if len(others) >= 2:
+        others_score, _ = informative_score(others)
+        if others_score > score:
+            score = others_score
+    return score, coverage
+
+
 def broader_hint(src: ConceptProfile, tgt: ConceptProfile) -> Optional[str]:
     """Why the target may be a broader concept of the source, else None: its label is a
     strict part of the source label ("Savings Account" -> "Account"), or it is named like
@@ -87,14 +101,7 @@ def classify(
     A pair that fails the same-name check keeps its type at most closeMatch and is
     ranked lower, with the reason, instead of being hidden.
     """
-    score, coverage = informative_score(signals)
-    # A different name is not evidence against a pair that two or more other signals
-    # support ("Vendor" / "Supplier"): the label then counts as neutral, not as a veto.
-    others = [s for s in signals if s.informative and s.name != "label"]
-    if len(others) >= 2:
-        others_score, _ = informative_score(others)
-        if others_score > score:
-            score = others_score
+    score, coverage = shown_score(signals)
     if score < max(min_score, BROAD_MIN):
         return None
     demotions = same_name_checks(signals)

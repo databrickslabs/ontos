@@ -46,7 +46,10 @@ class AlignmentDecisionRead(BaseModel):
     id: str
     source_iri: str
     target_iri: str
+    # The label of the other end of the link (not of the concept the list is read from).
     target_label: Optional[str] = None
+    # The other concept is not in the loaded concept list (its collection was deleted).
+    concept_missing: bool = False
     decision: Literal["accepted", "rejected"]
     link_type: Optional[LinkType] = None
     score: Optional[float] = None
@@ -103,7 +106,8 @@ class RejectRequest(BaseModel):
 
 
 class ResetRequest(BaseModel):
-    concept_iri: Optional[str] = None  # None = every rejection
+    # Required: an empty body must not clear every rejection of every concept.
+    concept_iri: str = Field(..., min_length=1)
 
 
 class ResetResult(BaseModel):

@@ -1,6 +1,7 @@
 """REST surface of the concept alignment suggestions (#2189) and the read-only MCP tool."""
 
 import asyncio
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -181,3 +182,64 @@ class TestTool:
         tool = create_default_registry().get("list_concept_alignment_suggestions")
         assert tool.required_scope == "semantic:read"
         assert tool.required_permission == ("semantic-models", FeatureAccessLevel.READ_ONLY)
+
+
+def test_every_handler_runs_off_the_event_loop(api, monkeypatch):
+    """The manager is synchronous (SQL, scoring, the embedding call): a handler must not run on
+    the event loop, or one slow request freezes every other one."""
+    from src.routes import concept_alignment_routes as routes
+
+    handlers = [r.endpoint for r in routes.router.routes]
+    assert len(handlers) == 6
+    assert not [h.__name__ for h in handlers if inspect.iscoroutinefunction(h)]
+
+    seen = []
+
+    def on_loop() -> bool:
+        try:
+            asyncio.get_running_loop()
+            return True
+        except RuntimeError:
+            return False
+
+    from src.controller.concept_alignment_manager import ConceptAlignmentManager as M
+
+    real = M.suggest_for_concept
+
+    def spy(self, *a, **k):
+        seen.append(on_loop())
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(M, "suggest_for_concept", spy)
+    assert api.get(f"{BASE}/concept", params={"iri": CUSTOMER}).status_code == 200
+    assert seen == [False]
+
+
+def test_removing_a_missing_link_is_audited_as_a_failure(api):
+    r = api.delete(f"{BASE}/accepted", params={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER})
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "alignment_not_found"
+    call = api.audit.log_action.call_args
+    assert call.kwargs["action"] == "REMOVE" and call.kwargs["success"] is False
+    assert call.kwargs["details"]["error_code"] == "alignment_not_found"
+
+
+def test_reset_needs_a_concept_and_never_clears_every_rejection(api, db_session):
+    api.post(f"{BASE}/reject", json={"source_iri": CUSTOMER, "target_iri": FIBO_CUSTOMER})
+    for body in ({}, {"concept_iri": ""}):
+        assert api.post(f"{BASE}/reset-rejections", json=body).status_code == 422
+    assert db_session.query(ConceptAlignmentDecisionDb).count() == 1
+    assert not [c for c in api.audit.log_action.call_args_list if c.kwargs["action"] == "RESET"]
+
+
+def test_the_accepted_list_names_the_other_end_over_rest(api):
+    api.post(
+        f"{BASE}/accept",
+        json={"source_iri": FIBO_CUSTOMER, "target_iri": CUSTOMER, "link_type": "skos:broadMatch"},
+    )
+    body = api.get(f"{BASE}/concept", params={"iri": CUSTOMER}).json()
+    assert [(a["source_iri"], a["target_iri"]) for a in body["accepted"]] == [
+        (FIBO_CUSTOMER, CUSTOMER)
+    ]
+    assert body["accepted"][0]["target_label"] == "Customer" and not body["accepted"][0][
+        "concept_missing"
+    ]

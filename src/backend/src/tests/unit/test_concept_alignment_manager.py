@@ -405,6 +405,80 @@ class TestDirection:
         assert len(ctx) == 0
 
 
+class TestSeenFromTheOtherEnd:
+    """The accepted list names the other end of a link, whichever side it was made from."""
+
+    SAVINGS, ACCOUNT = "http://fibo/Savings", "http://mine/Account"
+
+    def test_a_link_made_from_the_other_side_names_the_other_concept(self, db_session, smm):
+        m = _mgr(db_session, smm)
+        m.accept(self.SAVINGS, self.ACCOUNT, "skos:broadMatch", "ann")  # made from Savings
+        from_account = m.suggest_for_concept(self.ACCOUNT).accepted
+        assert [(d.target_label, d.concept_missing) for d in from_account] == [
+            ("Savings Account", False)
+        ]
+        # the row still names the direction of the stored link
+        assert (from_account[0].source_iri, from_account[0].target_iri) == (
+            self.SAVINGS,
+            self.ACCOUNT,
+        )
+        from_savings = m.suggest_for_concept(self.SAVINGS).accepted
+        assert [d.target_label for d in from_savings] == ["Account"]
+
+    def test_a_link_to_a_concept_that_is_gone_is_flagged(self, db_session, smm):
+        m = _mgr(db_session, smm)
+        m.accept(A, B, "skos:closeMatch", "ann")
+        # the collection of B is deleted: the link and its row stay
+        smm._graph.remove_context(smm._graph.get_context(URIRef(FIBO)))
+        smm._cached_concepts = smm._compute_all_concepts()
+        accepted = m.suggest_for_concept(A).accepted
+        assert [(d.target_iri, d.target_label, d.concept_missing) for d in accepted] == [
+            (B, None, True)
+        ]
+        assert m.remove_accepted(A, B) is True  # and it can still be taken back
+
+
+class TestStoredScoreIsTheShownScore:
+    @staticmethod
+    def _signals(*a, **k):
+        from src.controller.concept_alignment.types import SignalResult
+
+        return [
+            SignalResult("label", 0.0, 0.35),
+            SignalResult("synonym", 0.9, 0.20, "x ~ y"),
+            SignalResult("definition", 0.9, 0.15, "x ~ y"),
+        ]
+
+    def test_accept_and_reject_store_the_lifted_score(self, db_session, smm):
+        from src.controller.concept_alignment.scoring import informative_score
+
+        signals = self._signals()
+        raw, _ = informative_score(signals)
+        assert raw < 0.5  # the plain mean would be low: the different name pulls it down
+        m = _mgr(db_session, smm)
+        with patch("src.controller.concept_alignment_manager.all_signals", self._signals):
+            m.accept(A, B, "skos:closeMatch", "ann")
+            accepted = db_session.query(ConceptAlignmentDecisionDb).one().score
+            m.remove_accepted(A, B)
+            m.reject(A, B, None, "ann")
+            rejected = db_session.query(ConceptAlignmentDecisionDb).one().score
+        assert accepted == pytest.approx(0.9)
+        assert rejected == pytest.approx(0.9)
+
+
+class TestEmbeddingCalls:
+    def test_accept_with_a_chosen_type_makes_no_embedding_call(self, db_session, smm):
+        search, backend = _semantic_search({B: 0.9})
+        m = _mgr(db_session, smm, search)
+        m.accept(A, B, "skos:closeMatch", "ann")
+        backend.vector_rank.assert_not_called()
+
+    def test_accept_without_a_type_needs_the_embedding_for_the_proposal(self, db_session, smm):
+        search, backend = _semantic_search({B: 0.9})
+        _mgr(db_session, smm, search).accept(A, B, None, "ann")
+        assert backend.vector_rank.call_count == 1
+
+
 def test_alignments_do_not_touch_the_caches(db_session, smm):
     concepts = smm._cached_concepts
     smm._cache["x"] = "kept"

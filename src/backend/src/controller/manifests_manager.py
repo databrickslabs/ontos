@@ -29,6 +29,7 @@ from src.common.manifest_builder import (
     ManifestDefinition,
     ManifestEvidence,
 )
+from src.common.manifest_canonicalization import CanonicalizationError
 from src.common.manifest_signing import (
     DatabricksSecretKeyProvider,
     KeyProviderError,
@@ -567,11 +568,20 @@ class ManifestsManager:
         """Sections of the current definition that differ from the sealed digests."""
         try:
             current = self.collect_content(row.product_id)
-        except ManifestError as e:
+        except (ManifestError, CanonicalizationError) as e:
+            # The product can't be sealed as it is now (gone, or a float): not comparable
             return {'modified': None, 'sections': [], 'reason': e.code}
+        except Exception:
+            # A strict export that failed (dataset hierarchy): reported, not a 500
+            logger.exception('Live content drift of %s not computed', row.product_id)
+            return {'modified': None, 'sections': [], 'reason': 'export_failed'}
         sealed = row.envelope['digests']
         now = current['digests']
         sections = [s for s in ('odps', 'semantic_links', 'owners', 'tags') if sealed[s] != now[s]]
+        # Domains have no section digest: compared on the sealed definition itself
+        sealed_domains = row.envelope['content']['definition'].get('domains')
+        if sealed_domains != current['content']['definition'].get('domains'):
+            sections.append('domains')
         changed_odcs = sorted(
             cid for cid in set(sealed['odcs']) | set(now['odcs'])
             if sealed['odcs'].get(cid) != now['odcs'].get(cid))

@@ -160,7 +160,22 @@ def test_a_table_that_cannot_be_read_now_is_unavailable_not_drifted():
     drift = compare_assets(_sealed(), _now(error=NotFound('gone')))
 
     assert drift['unavailable'][0]['reason'] == 'not_found'
-    assert drift['data_drift']['changed'] is False
+    # Nothing could be compared: not "no drift"
+    assert drift['data_drift']['changed'] is None and drift['schema_drift']['changed'] is None
+
+
+def test_one_readable_table_is_still_compared_when_another_is_unavailable():
+    sealed = _sealed() + [{**_sealed()[0], 'port': 'gone', 'asset_identifier': 'main.x.gone'}]
+    readable = _now()
+
+    def now(was):
+        if was['port'] == 'gone':
+            return _now(error=NotFound('gone'))(was)
+        return readable(was)
+
+    drift = compare_assets(sealed, now)
+
+    assert drift['data_drift']['changed'] is False and len(drift['unavailable']) == 1
 
 
 def test_nothing_digested_means_nothing_to_compare():

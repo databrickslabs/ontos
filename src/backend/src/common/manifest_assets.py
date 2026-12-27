@@ -139,7 +139,8 @@ def compare_assets(
     ``data_drift``: the table was recreated (new ``table_id``) or its Delta version or last
     commit moved. ``schema_drift``: the physical schema (or a view's definition) differs.
     Each lists ``{port, asset_identifier, reason}``; an asset that can't be read now is in
-    ``unavailable`` and counts as neither.
+    ``unavailable`` and counts as neither; ``changed`` is None when nothing could be
+    compared (no asset digested at the seal, or none readable now).
     """
     data: List[Dict[str, Any]] = []
     schema: List[Dict[str, Any]] = []
@@ -158,9 +159,10 @@ def compare_assets(
             data.append({**ref, 'reason': 'data_changed'})
         if any(now.get(f) != was.get(f) for f in SCHEMA_FIELDS):
             schema.append({**ref, 'reason': 'schema_changed'})
-    checked = [a for a in sealed if a.get('status') == 'digested']
+    # Only assets digested at the seal and readable now are compared: with none, None
+    compared = sum(1 for a in sealed if a.get('status') == 'digested') - len(unavailable)
     return {
-        'data_drift': {'changed': bool(data) if checked else None, 'assets': data},
-        'schema_drift': {'changed': bool(schema) if checked else None, 'assets': schema},
+        'data_drift': {'changed': bool(data) if compared else None, 'assets': data},
+        'schema_drift': {'changed': bool(schema) if compared else None, 'assets': schema},
         'unavailable': unavailable,
     }

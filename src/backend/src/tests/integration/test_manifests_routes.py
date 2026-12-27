@@ -555,6 +555,49 @@ def test_a_tampered_stored_envelope_fails_verification(client, enabled, db_sessi
     assert verdict['content_hash_valid'] is False and verdict['verified'] is False
 
 
+def test_a_domain_change_is_reported_as_its_own_section(client, enabled, db_session):
+    from src.db_models.data_domains import DataDomain
+    from src.repositories.entity_domain_association_repository import entity_domain_repo
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    domain = DataDomain(
+        id=str(uuid.uuid4()), name=f'Sales {uuid.uuid4().hex[:6]}', created_by='admin')
+    db_session.add(domain)
+    db_session.flush()
+    entity_domain_repo.set_domains_for_entity(
+        db_session, entity_type='data_product', entity_id=product_id, domain_ids=[domain.id])
+    db_session.commit()
+
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+
+    assert verdict['content_drift']['modified'] is True
+    assert 'domains' in verdict['content_drift']['sections']
+
+
+def test_a_product_that_can_no_longer_be_sealed_is_reported_not_failed(
+        client, enabled, monkeypatch):
+    product_id = _product(client)
+    manifest = _seal(client, product_id).json()['manifest']
+    path = f"/api/manifests/{manifest['manifest_hash']}/verify?live=true"
+    _edit(client, product_id, customProperties=[{'property': 'ratio', 'value': 0.5}])
+
+    floated = client.get(path)
+
+    assert floated.status_code == 200, floated.text
+    assert floated.json()['content_drift'] == {
+        'modified': None, 'sections': [], 'contracts': [], 'reason': 'float_not_allowed'}
+    assert floated.json()['verified'] is True
+
+    def _broken(*args, **kwargs):
+        raise RuntimeError('dataset hierarchy unavailable')
+
+    monkeypatch.setattr(app.state.data_products_manager, 'build_odps_export', _broken)
+    failed = client.get(path)
+
+    assert failed.status_code == 200, failed.text
+    assert failed.json()['content_drift']['reason'] == 'export_failed'
+
+
 def test_an_older_manifest_is_valid_but_not_the_head(client, enabled):
     product_id = _product(client)
     first = _seal(client, product_id).json()['manifest']
@@ -801,7 +844,7 @@ def test_a_table_gone_after_the_seal_is_unavailable_not_drift(client, enabled, c
 
     assert verdict['unavailable_assets'] == [{
         'port': 'orders', 'asset_identifier': 'main.sales.orders', 'reason': 'not_found'}]
-    assert verdict['data_drift']['changed'] is False
+    assert verdict['data_drift']['changed'] is None
 
 
 def test_the_drift_checks_only_run_when_live(client, enabled, catalog):

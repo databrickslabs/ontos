@@ -662,3 +662,128 @@ def test_a_failed_tag_read_decides_not_has_tag_on_the_asset_tag(db_session, uc_d
     assert report.levels[0].gates[0].evaluated is True
     assert report.achieved_level_order is None
     assert report.stored is True
+
+
+# --- A missing field that doesn't decide the gate leaves its result (#2129 review) ------
+
+_ORDERS_OR_LINEAGE = "ASSERT obj.name = 'orders' OR obj.upstream_count > 0"
+
+
+def _evaluate_stored(db, asset_id, fake):
+    return MaturityEvaluator(fake.ws).evaluate(
+        db, entity_type='Asset', entity_id=asset_id, persist=True,
+    )
+
+
+@pytest.mark.parametrize('enabled,warehouse,fail', [
+    (False, 'wh-1', None),              # the setting off (the default)
+    (True, '', None),                   # no SQL warehouse
+    (True, 'wh-1', {enr.LINEAGE: 'boom'}),  # a failed read
+], ids=['setting-off', 'no-warehouse', 'failed-read'])
+def test_a_gate_that_passes_without_the_missing_field_is_met(
+        db_session, monkeypatch, enabled, warehouse, fail):
+    _set_config(monkeypatch, enabled, warehouse)
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Named', [_ORDERS_OR_LINEAGE])
+    fake = FakeWorkspace(tables=[_orders()], fail=fail)
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    gate = _gate(report, 'Named gate 0')
+    assert (gate.passed, gate.evaluated, gate.message_code) == (True, True, None)
+    assert report.achieved_level_order == 1
+    assert report.stored is True
+    assert report.notices == []
+
+
+@pytest.mark.parametrize('rule', [
+    "ASSERT NOT (obj.name = 'other' AND obj.upstream_count > 0)",
+    "ASSERT CASE WHEN obj.name = 'orders' THEN True ELSE obj.upstream_count > 0 END",
+    "ASSERT obj.upstream_count > 0 OR obj.name IN ['orders', 'clicks']",
+], ids=['not', 'case', 'or-first'])
+@pytest.mark.parametrize('enabled,fail', [
+    (False, None), (True, {enr.LINEAGE: 'boom'}),
+], ids=['setting-off', 'failed-read'])
+def test_not_case_and_or_are_met_when_the_missing_field_does_not_decide(
+        db_session, monkeypatch, rule, enabled, fail):
+    _set_config(monkeypatch, enabled, 'wh-1')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Named', [rule])
+    fake = FakeWorkspace(tables=[_orders()], fail=fail)
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    gate = _gate(report, 'Named gate 0')
+    assert (gate.passed, gate.evaluated, gate.message_code) == (True, True, None)
+    assert report.achieved_level_order == 1
+
+
+def test_the_setting_off_gives_its_code_only_to_a_gate_that_fails(db_session, monkeypatch):
+    _set_config(monkeypatch, False, 'wh-1')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Named', ["ASSERT obj.name = 'other' OR obj.upstream_count > 0"])
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    gate = _gate(report, 'Named gate 0')
+    assert (gate.passed, gate.evaluated) == (False, True)
+    assert gate.message_code == 'maturity_uc_data_disabled'
+    assert report.stored is True
+
+
+def test_a_failed_read_that_could_change_the_gate_is_not_evaluated(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Named', ["ASSERT obj.name = 'other' OR obj.upstream_count > 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.LINEAGE: 'boom'})
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    # The uncertain level isn't in the report, and the stored level stays
+    assert report.levels == []
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable',
+                                                'maturity_level_partial']
+    assert report.stored is False
+
+
+def test_a_failed_read_decides_a_gate_the_missing_field_cannot_save(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Named', ["ASSERT obj.name = 'other' AND obj.upstream_count > 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.LINEAGE: 'boom'})
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    gate = _gate(report, 'Named gate 0')
+    assert (gate.passed, gate.evaluated, gate.message_code) == (False, True, None)
+    assert report.achieved_level_order is None
+    assert report.stored is True
+
+
+def test_an_unreadable_table_passes_a_tag_the_asset_has(db_session, uc_data_on):
+    # The table's tags only add to the asset's own: its tag decides HAS_TAG, readable or not
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    fake = FakeWorkspace(unreadable=True)
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    gate = _gate(report, 'Owned gate 0')
+    assert (gate.passed, gate.evaluated, gate.message_code) == (True, True, None)
+    assert report.achieved_level_order == 1
+    assert report.stored is True
+    assert [n.code for n in report.notices] == ['maturity_uc_table_unreadable']
+
+
+def test_an_unreadable_table_keeps_a_gate_its_fields_could_change_uncertain(
+        db_session, uc_data_on):
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team') AND obj.column_count > 0"])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(unreadable=True)
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    assert report.levels == []
+    assert report.stored is False

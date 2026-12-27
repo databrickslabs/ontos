@@ -12,10 +12,23 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 
 from src.common.api_errors import CodedValueError
-from src.common.compliance_dsl import FunctionCall, Literal, TokenType, UnaryOp, parse_rule
+from src.common.compliance_dsl import (
+    UNKNOWN,
+    ASTNode,
+    BinaryOp,
+    CaseExpression,
+    Evaluator,
+    FunctionCall,
+    PropertyAccess,
+    TokenType,
+    UnaryOp,
+    parse_assert_expression,
+    parse_rule,
+)
 from src.common.logging import get_logger
 from src.common.run_identity import RunIdentity
 from src.common.uc_table_enrichment import (
+    COLUMN_TAG_FUNCTIONS,
     COLUMN_TAGS,
     LINEAGE,
     REASON_DISABLED,
@@ -154,6 +167,14 @@ def uc_data_groups(levels: Iterable[Any]) -> Set[str]:
     return groups & UC_DATA_GROUPS
 
 
+def _assert_ast(rule: Optional[str]) -> Optional[ASTNode]:
+    """The rule's ASSERT, parsed as the gate itself is evaluated (None when it doesn't parse)."""
+    try:
+        return parse_assert_expression(rule or "")
+    except Exception:
+        return None
+
+
 def _assert_fields(rule: Optional[str]) -> Set[str]:
     """The entity fields the rule's ASSERT reads (none when the rule doesn't parse)."""
     try:
@@ -176,48 +197,122 @@ def _uc_data_notice(reason: str, table_name: Optional[str]) -> MaturityNotice:
 def _gate_notice(
     rule: Optional[str], entity: Dict[str, Any], uc_notice: Optional[MaturityNotice],
     uc_data_on: bool,
-) -> Optional[MaturityNotice]:
-    """Why a gate can't be evaluated on its asset's UC fields, or None when it can.
+) -> Tuple[Optional[MaturityNotice], Set[str]]:
+    """Why a gate may lack UC fields, and the fields whose value is open.
 
     The table's own fields (and, when the UC data setting is on, its tags and
-    lineage) depend on the table being readable: when it isn't, ``uc_notice`` says so.
-    Otherwise a UC data field that wasn't loaded gives its reason here.
+    lineage) depend on the table being readable: when it isn't, ``uc_notice`` says so
+    and they are all open. Otherwise a UC data field that wasn't loaded gives its
+    reason: open after a failed read, which the next one may give; read as null (no
+    open field) for a configuration state (``UC_DATA_SETTLED_CODES``).
+
+    The notice is returned whenever the rule reads such a field; ``evaluate`` keeps it
+    only where it explains the result (``_gate_outcome``).
     """
     fields = _assert_fields(rule)
     table_fields = UC_DATA_FIELDS if uc_data_on else UC_DATA_FIELDS - {"tags"}
     if uc_notice is not None and (_UC_FIELD_IN_RULE.search(rule or "") or fields & table_fields):
-        return uc_notice
+        return uc_notice, set(UC_TABLE_FIELDS) | table_fields
     missing = unavailable_fields_read(entity, sorted(fields & UC_DATA_FIELDS))
     if not missing:
-        return None
-    if _own_tag_verdict(rule, entity) is not None:
-        # The asset's own tag settles it: the gate is evaluated on those tags
-        return None
-    first = sorted(missing)[0]
-    return _uc_data_notice(missing[first]["reason"], entity.get("uc_table_name"))
+        return None, set()
+    open_fields = {f for f, m in missing.items() if m["reason"] not in _SETTLED_READ_REASONS}
+    first = sorted(open_fields or missing)[0]
+    return _uc_data_notice(missing[first]["reason"], entity.get("uc_table_name")), open_fields
 
 
-def _own_tag_verdict(rule: Optional[str], entity: Dict[str, Any]) -> Optional[bool]:
-    """The verdict of a rule that is ``HAS_TAG('k')`` or ``NOT HAS_TAG('k')``, when the
-    asset's own tags decide it; None when the table's tags could still change it.
+def _gate_outcome(
+    rule: Optional[str], entity: Dict[str, Any], passed: bool, errored: bool,
+    notice: Optional[MaturityNotice], open_fields: Set[str],
+) -> Tuple[bool, bool, Optional[MaturityNotice], bool]:
+    """``(passed, errored, notice, certain)`` of a gate evaluated with its missing UC
+    fields read as null (``passed``, ``errored``).
 
-    The table's tags only add to the asset's tags (the union), so a tag the asset has is
-    always there: ``HAS_TAG`` is then true and ``NOT HAS_TAG`` false. Without that tag
-    the table's tags could give it, so the verdict is open.
+    A configuration state keeps the fields null until an admin changes it: the result
+    stands, and the notice only says why a gate isn't met. A failed read leaves fields
+    open: the result stands when no value of them could change it, else the gate is
+    not evaluated (uncertain) and keeps the notice.
     """
+    if notice is None:
+        return passed, errored, None, True
+    if not open_fields:
+        if passed:
+            return True, False, None, True
+        return False, False, notice, True
+    if _open_verdict(rule, entity, open_fields) is passed:
+        return passed, errored, None, True
+    return False, False, notice, False
+
+
+class _OpenFieldsEvaluator(Evaluator):
+    """Evaluates an ASSERT whose ``open_fields`` could hold any value: what reads them
+    is UNKNOWN, combined with Kleene logic (``UNKNOWN OR TRUE`` is TRUE); the other
+    fields keep the general DSL semantics.
+
+    An open ``tags`` is the asset's own tags plus the table's unread ones: ``HAS_TAG``
+    of an own tag is TRUE, any other tag read is UNKNOWN (the table's value wins).
+    """
+
+    def __init__(self, obj: Dict[str, Any], open_fields: Set[str]):
+        super().__init__(obj)
+        self.open_fields = open_fields
+
+    def evaluate(self, node: ASTNode) -> Any:
+        if isinstance(node, PropertyAccess) and node.property in self.open_fields:
+            return UNKNOWN
+        return super().evaluate(node)
+
+    def evaluate_function(self, node: FunctionCall) -> Any:
+        args = [self.evaluate(a) for a in node.args]
+        if any(a is UNKNOWN for a in args):
+            return UNKNOWN
+        if "tags" in self.open_fields and node.name == "HAS_TAG":
+            return True if args and args[0] in (self.obj.get("tags") or {}) else UNKNOWN
+        if "tags" in self.open_fields and node.name == "TAG":
+            return UNKNOWN
+        if "column_tags" in self.open_fields and node.name in COLUMN_TAG_FUNCTIONS:
+            return UNKNOWN
+        return super().evaluate_function(node)
+
+    def evaluate_unary_op(self, node: UnaryOp) -> Any:
+        if node.op == TokenType.NOT and self.evaluate(node.operand) is UNKNOWN:
+            return UNKNOWN
+        return super().evaluate_unary_op(node)
+
+    def evaluate_binary_op(self, node: BinaryOp) -> Any:
+        if node.op in (TokenType.AND, TokenType.OR):
+            return self._kleene(node.op, node)
+        left, right = self.evaluate(node.left), self.evaluate(node.right)
+        if left is UNKNOWN or right is UNKNOWN or (
+                isinstance(right, list) and any(v is UNKNOWN for v in right)):
+            return UNKNOWN
+        return super().evaluate_binary_op(node)
+
+    def evaluate_case(self, node: CaseExpression) -> Any:
+        subject = self.evaluate(node.subject) if node.subject else None
+        if subject is UNKNOWN:
+            return UNKNOWN
+        for condition, result in node.when_clauses:
+            value = self.evaluate(condition)
+            if value is UNKNOWN:
+                return UNKNOWN
+            if (subject == value) if node.subject else value:
+                return self.evaluate(result)
+        return self.evaluate(node.else_clause) if node.else_clause else None
+
+
+def _open_verdict(rule: Optional[str], entity: Dict[str, Any],
+                  open_fields: Set[str]) -> Optional[bool]:
+    """The rule's result whatever its ``open_fields`` hold, or None when they could change
+    it (or it can't be told: an evaluation error counts as could)."""
+    ast = _assert_ast(rule)
+    if ast is None:
+        return None
     try:
-        node = parse_rule(rule or "").get("assert_clause")
+        result = _OpenFieldsEvaluator(entity, open_fields).evaluate(ast)
+        return None if result is UNKNOWN else bool(result)
     except Exception:
         return None
-    negated = isinstance(node, UnaryOp) and node.op == TokenType.NOT
-    if negated:
-        node = node.operand
-    if not (isinstance(node, FunctionCall) and node.name == "HAS_TAG" and len(node.args) == 1
-            and isinstance(node.args[0], Literal) and isinstance(node.args[0].value, str)):
-        return None
-    if node.args[0].value not in (entity.get("tags") or {}):
-        return None
-    return not negated
 
 
 def _uc_table_view(entity: Dict[str, Any]) -> Dict[str, Any]:
@@ -453,13 +548,14 @@ class MaturityEvaluator:
                 passed, message, errored = self._evaluate_gate(
                     policy.rule, entity_dict, policy_name=policy.name,
                 )
-                notice = _gate_notice(policy.rule, entity_dict, uc_notice, uc_data_on)
-                # A settled state is a certain "not met"; a failed read is uncertain (not
-                # evaluated) and keeps the stored level, as an unreadable table does
-                settled = notice is not None and notice.code in UC_DATA_SETTLED_CODES
-                uses_uc_fields = notice is not None and not settled
-                if notice is not None:
-                    passed, errored = False, False
+                notice, open_fields = _gate_notice(
+                    policy.rule, entity_dict, uc_notice, uc_data_on)
+                # Evaluated with the missing fields as null. A settled state makes that a
+                # certain result; a failed read is uncertain (not evaluated, keeping the
+                # stored level, as an unreadable table does) where the fields could change it
+                passed, errored, notice, certain = _gate_outcome(
+                    policy.rule, entity_dict, passed, errored, notice, open_fields)
+                uses_uc_fields = not certain
                 if uses_uc_fields and all(n.code != notice.code for n in entity_notices):
                     entity_notices.append(notice)
                 if uses_uc_fields and gate.required:

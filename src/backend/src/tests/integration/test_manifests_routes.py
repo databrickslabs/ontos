@@ -509,6 +509,73 @@ def test_unchanged_content_is_sealed_again_after_its_key_is_revoked(client, enab
     assert verdict['verified'] is True and verdict['key_status'] == 'active'
 
 
+def test_a_retired_key_restored_in_the_provider_is_not_reactivated(client, enabled, provider):
+    product_id = _product(client)
+    old_key = provider.key
+    _seal(client, product_id)
+    provider.rotate()
+    _edit(client, product_id, description={'purpose': 'Revenue analytics'})
+    _seal(client, product_id)
+    provider.key = old_key
+    _edit(client, product_id, description={'purpose': 'Churn analytics'})
+
+    refused = _seal(client, product_id)
+
+    assert refused.status_code == 503, refused.text
+    assert refused.json()['detail']['code'] == 'signing_key_retired'
+    keys = client.get('/api/manifests/keys').json()
+    assert keys['signature'] is None and keys['signature_error'] == 'signing_key_retired'
+    assert sorted(k['status'] for k in keys['keys']) == ['active', 'retired']
+
+
+def test_the_key_list_is_served_when_the_workspace_client_fails(client, enabled, db_session):
+    settings = SimpleNamespace(**{**vars(enabled), 'MANIFEST_KEY_PROVIDER': 'databricks_secrets'})
+
+    def _no_client():
+        raise RuntimeError('workspace unreachable')
+
+    manager = ManifestsManager(
+        db_session, settings, app.state.data_products_manager,
+        app.state.data_contracts_manager, workspace_client_factory=_no_client)
+
+    keys = manager.get_key_list()
+
+    assert keys['signature'] is None and keys['signature_error'] == 'key_provider_error'
+
+
+def test_a_concurrent_revoke_of_the_same_key_is_a_409(client, enabled, provider, db_session):
+    from src.controller.manifests_manager import ManifestError
+    key_id = _seal(client, _product(client)).json()['manifest']['key_id']
+    manager = ManifestsManager(
+        db_session, enabled, app.state.data_products_manager,
+        app.state.data_contracts_manager, key_provider=provider)
+    stale = manager._key_states()
+    # The other request revokes it between this one's read and its write
+    client.post(f'/api/manifests/keys/{key_id}/revoke', json={'reason': 'first'})
+    manager._key_states = lambda: stale
+
+    with pytest.raises(ManifestError) as raised:
+        manager.revoke_key(key_id, 'second', 'admin')
+
+    assert raised.value.code == 'key_already_revoked'
+
+
+def test_an_attestation_names_a_manifest_of_its_own_product(
+        client, enabled, provider, db_session):
+    from src.controller.manifests_manager import ManifestError
+    manifest = _seal(client, _product(client)).json()['manifest']
+    other = _product(client, name='Invoices')
+    manager = ManifestsManager(
+        db_session, enabled, app.state.data_products_manager,
+        app.state.data_contracts_manager, key_provider=provider)
+
+    with pytest.raises(ManifestError) as raised:
+        manager.attest(other, 'published', manifest['manifest_hash'], 'owner')
+
+    assert raised.value.code == 'manifest_not_found'
+    assert manifests_repo.get_attestation_head(db_session, other) is None
+
+
 # ------------------------------------------------------------------- verify
 
 def test_a_fresh_manifest_verifies(client, enabled):

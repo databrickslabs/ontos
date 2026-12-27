@@ -64,6 +64,13 @@ class SigningKeyRevokedError(KeyProviderError):
     code = 'signing_key_revoked'
 
 
+class SigningKeyRetiredError(KeyProviderError):
+    """The key the provider returns was retired (an older secret restored): it isn't
+    reactivated, sealing stops until a new key is set."""
+
+    code = 'signing_key_retired'
+
+
 def _iso(value: Optional[datetime]) -> Optional[str]:
     if value is None:
         return None
@@ -155,7 +162,14 @@ class ManifestsManager:
                 raise KeyProviderError(
                     'No workspace client for the Databricks Secrets key provider',
                     provider='databricks_secrets')
-            self._provider = DatabricksSecretKeyProvider(self._ws_factory(), self._settings)
+            try:
+                workspace_client = self._ws_factory()
+            except Exception as e:
+                # Reported like a provider failure: the key list is still served unsigned
+                raise KeyProviderError(
+                    'No workspace client for the Databricks Secrets key provider',
+                    provider='databricks_secrets') from e
+            self._provider = DatabricksSecretKeyProvider(workspace_client, self._settings)
         else:
             raise KeyProviderError(
                 f'Unknown MANIFEST_KEY_PROVIDER {kind!r}', provider=kind)
@@ -190,7 +204,8 @@ class ManifestsManager:
             logger.debug('Key event %s/%s already recorded', kwargs['key_id'], kwargs['status'])
 
     def _signing_key(self) -> SigningKey:
-        """The provider's key, registered as active (older active keys retire on rotation)."""
+        """The provider's key, registered as active (older active keys retire on rotation).
+        A revoked or retired key is refused: a retired one is never reactivated."""
         key = self._key_provider().get_signing_key()
         public_key = env.b64url(key.public_key_bytes)
         states = self._key_states()
@@ -204,6 +219,10 @@ class ManifestsManager:
         elif states[key.key_id]['status'] == 'revoked':
             raise SigningKeyRevokedError(
                 f'Signing key {key.key_id} was revoked', provider=type(self._provider).__name__,
+                key_id=key.key_id)
+        elif states[key.key_id]['status'] == 'retired':
+            raise SigningKeyRetiredError(
+                f'Signing key {key.key_id} was retired', provider=type(self._provider).__name__,
                 key_id=key.key_id)
         return key
 
@@ -243,9 +262,15 @@ class ManifestsManager:
         if state['status'] == 'revoked':
             raise ManifestError(
                 'key_already_revoked', f'Signing key {key_id} is already revoked', key_id=key_id)
-        self._repo.add_key_event(
-            self._db, key_id=key_id, public_key=state['public_key'], status='revoked',
-            reason=reason, changed_by=revoked_by)
+        try:
+            self._repo.add_key_event(
+                self._db, key_id=key_id, public_key=state['public_key'], status='revoked',
+                reason=reason, changed_by=revoked_by)
+        except IntegrityError as e:
+            # A concurrent revoke of the same key recorded it first
+            raise ManifestError(
+                'key_already_revoked', f'Signing key {key_id} is already revoked',
+                key_id=key_id) from e
         self._db.commit()
         return self._key_states()[key_id]
 
@@ -389,7 +414,8 @@ class ManifestsManager:
                 'invalid_attestation_type', f'Unknown attestation type {attestation_type}',
                 attestation_type=attestation_type)
         manifest = self._repo.get_manifest(self._db, manifest_hash)
-        if manifest is None:
+        if manifest is None or manifest.product_id != product_id:
+            # A manifest of another product is not this product's to attest
             raise ManifestError(
                 'manifest_not_found', 'Manifest not found', manifest_hash=manifest_hash)
         key = self._signing_key()

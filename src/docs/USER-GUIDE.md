@@ -692,8 +692,9 @@ to set.
 - Each table gets one tag per linked domain it belongs to, primary and additional
   domains alike (a table in *Sales* and *Finance* gets both tags).
 - Only domains linked to a Unity Catalog domain are used. The tag key is the domain name
-  exactly as written, which is the Unity Catalog tag key of a top-level domain. A
-  subdomain's tag key is `{parent tag}/{name}`, so this job tags with top-level linked domains only and gives a linked subdomain no tag yet.
+  exactly as written, which is the tag key of a Unity Catalog root domain. A Unity Catalog
+  subdomain's tag key is `{parent tag}/{name}`, which this job doesn't build yet, so the tag
+  of a linked subdomain doesn't make the table a member of that subdomain.
 - A linked domain whose name can't be a tag key (it has `, . : - / = '` a backtick or a
   backslash, spaces at either end, or more than 255 characters) gets no tag, and the run output
   warns with the name. Rename the domain to fix it.

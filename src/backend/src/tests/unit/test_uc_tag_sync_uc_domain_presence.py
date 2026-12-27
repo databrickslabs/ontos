@@ -272,10 +272,10 @@ def test_linked_domain_names_are_read_from_uc_domain_id(tag_sync):
     assert "uc_domain_id IS NOT NULL" in str(conn.execute.call_args.args[0])
 
 
-def test_a_linked_subdomain_gets_no_presence_tag_but_a_linked_root_does(tag_sync):
-    # An imported subdomain is named by its last tag segment ('Tax'), while its UC tag
-    # is 'Finance/Tax'. Tagging 'Tax' would mark tables as members of an unrelated root
-    # domain 'Tax', so only top-level linked domains are read (subdomains: #2033).
+def test_a_linked_uc_root_under_an_ontos_parent_keeps_its_presence_tag(tag_sync):
+    # Export with an anchor (and import under a target root) links UC root domains whose
+    # Ontos parent_id is set. They must still be read as linked: a tag whose link is gone
+    # counts as lost, and the job removes it from the domain's tables.
     from sqlalchemy import create_engine, text
 
     engine = create_engine("sqlite://")
@@ -285,18 +285,17 @@ def test_a_linked_subdomain_gets_no_presence_tag_but_a_linked_root_does(tag_sync
         ))
         conn.execute(text(
             "INSERT INTO data_domains VALUES "
-            "('1', 'Finance', NULL, 'uc-1'), ('2', 'Tax', '1', 'uc-2'), "
-            "('3', 'Unlinked', NULL, NULL)"
+            "('a', 'Anchor', NULL, NULL), ('1', 'Finance', 'a', 'uc-1'), "
+            "('2', 'Sales', NULL, 'uc-2'), ('3', 'Unlinked', 'a', NULL), "
+            "('4', 'Blank', NULL, '')"
         ))
 
     linked = tag_sync.read_uc_linked_domain_names(engine)
 
-    assert linked == {"Finance"}
-    tables = [
-        _dataset(tag_sync, domain="Finance", additional=("Tax",)),
-    ]
+    assert linked == {"Finance", "Sales"}
+    tables = [_dataset(tag_sync, domain="Finance", additional=("Sales", "Unlinked"))]
     tag_sync.mark_uc_linked_domains(tables, linked)
-    assert tag_sync.uc_domain_tag_keys(tables[0]) == ["Finance"]
+    assert tag_sync.uc_domain_tag_keys(tables[0]) == ["Finance", "Sales"]
 
 
 def test_the_yaml_default_is_a_disabled_data_domain_mapping():

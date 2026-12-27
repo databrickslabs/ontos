@@ -717,7 +717,12 @@ class DeliveryService:
             )
             statement = self._wait_for_statement(ws, statement, fqn)
         except Exception:
+            # The warehouse may have run it before the error (a transport error on the
+            # answer): when the view already has the proposed definition it applied
             logger.error("Direct delivery of the metric view %s failed", fqn, exc_info=True)
+            if self._has_definition(ws, fqn, definition):
+                return result(True, message="Applied", details={
+                    'dry_run': False, 'read_back_definition': definition})
             return failed('metric_view_delivery_statement_failed',
                           'The statement could not be run.')
         state = self._statement_state(statement)

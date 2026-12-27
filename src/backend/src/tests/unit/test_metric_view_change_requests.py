@@ -798,6 +798,30 @@ class TestDecisionAndDelivery:
         assert row.status == 'delivered'
         assert row.delivery_details['direct']['read_back'] == 'matches'
 
+    def test_a_transport_error_after_the_warehouse_ran_it_counts_as_applied(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        execute = app_ws.statement_execution.execute_statement
+        applies = execute.side_effect
+
+        def applied_then_lost(**kw):
+            applies(**kw)
+            raise ConnectionError('connection reset by peer')
+
+        execute.side_effect = applied_then_lost
+        MetricViewBaselinesManager(db_session).check(
+            VIEW, parse_metric_view_definition(BASE), asset_id=asset.id)
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'delivered' and row.delivered_at is not None
+        assert row.delivery_details['direct']['read_back'] == 'matches'
+        assert db_session.query(MetricViewBaselineDb).one().digest == row.proposed_digest
+
     def test_direct_never_delivers_the_own_approval_of_the_requester(
         self, db_session, manager, asset, ws, review, delivery, app_ws
     ):

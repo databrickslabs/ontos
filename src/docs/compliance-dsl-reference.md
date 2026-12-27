@@ -191,7 +191,7 @@ Catalog stores it, as for `HAS_TAG`; a tag without a value counts. See [Table an
 and Lineage](#table-and-view-tags-and-lineage) for where the column tags come from. Where they
 aren't read at all (other entity types), both functions give an evaluation error, so the rule
 fails (also under `!=` or `NOT`) instead of passing on tags nobody read. On an asset, a maturity
-gate that needs them is not met while `MATURITY_UC_DATA_ENABLED` is off.
+gate that depends on them is not met while `MATURITY_UC_DATA_ENABLED` is off.
 
 `TAG(key)` is `null` on an entity without that tag, and `null != ''` is true: `ASSERT
 TAG('data_classification') != ''` passes every untagged entity, and an entity with the tag
@@ -635,14 +635,19 @@ and the one running are not waited for (reason `timed_out`):
 In an asset's maturity gates these fields are read the same way when `MATURITY_UC_DATA_ENABLED`
 is on (a deployment setting, off by default). A bulk run reads each catalog's chunk of up to 500
 assets once per field group (`tags`, `column_tags`, lineage); a single evaluation reads each group
-it needs at most once. With the setting off, a gate that needs `column_tags` or lineage is not met (code
-`maturity_uc_data_disabled`), and `HAS_TAG` / `TAG` on an asset check its own tags only. With it on, `HAS_TAG` / `TAG` also check the table's tags, and the table's value wins
-on a name both have. Without a SQL warehouse, `HAS_TAG` / `TAG` on an asset check its own tags only (a notice says
-the table's tags weren't read), and a gate on column tags or lineage is not met (code
-`maturity_uc_data_no_warehouse`). A statement that failed leaves a gate not evaluated (code
-`maturity_uc_data_unavailable`), and a level that depends on it is not stored, except that a
-`HAS_TAG('k')` the asset's own tag `k` satisfies passes, and a `NOT HAS_TAG('k')` that tag fails,
-since the table's tags can't change either.
+it needs at most once. With the setting off, `column_tags` and lineage aren't read: they are
+missing, as in a rule on another entity type, so a gate that depends on them is not met (code
+`maturity_uc_data_disabled`) and a gate the rest of its rule decides keeps its result
+(`obj.name = 'orders' OR obj.upstream_count > 0`). `HAS_TAG` / `TAG` on an asset then check its
+own tags only. With it on, `HAS_TAG` / `TAG` also check the table's tags, and the table's value
+wins on a name both have. Without a SQL warehouse, `HAS_TAG` / `TAG` on an asset check its own
+tags only (a notice says the table's tags weren't read), and column tags and lineage are
+missing as with the setting off (code `maturity_uc_data_no_warehouse` on a gate that fails). A
+statement that failed (a missing grant included) leaves a gate not evaluated when the fields it
+couldn't read could change its result (code `maturity_uc_data_unavailable`), and a level that
+depends on it is not stored. Where they can't, the gate keeps its result: a `HAS_TAG('k')` the
+asset's own tag `k` satisfies passes, and a `NOT HAS_TAG('k')` that tag fails, since the
+table's tags only add to the asset's.
 
 Lineage counts only events of the last 90 days and only table-to-table lineage (rows whose
 source or target is a path, a notebook or a dashboard are not counted); a table with no event

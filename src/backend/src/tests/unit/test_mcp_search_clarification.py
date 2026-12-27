@@ -66,6 +66,16 @@ def test_mcp_search_does_not_ask_unless_the_client_opts_in(handler):
     assert [t["iri"] for t in data["terms"]] == [FIN, MKT]
 
 
+@pytest.mark.parametrize("flag", ["false", "False", "0", "", "no", 0, None])
+def test_a_false_string_flag_does_not_opt_in(handler, flag):
+    data = _call(handler, allow_clarification=flag)
+    assert "needs_clarification" not in data and "clarification" not in data
+
+
+def test_a_true_string_flag_opts_in(handler):
+    assert _call(handler, allow_clarification="true")["needs_clarification"] is True
+
+
 def test_an_opted_in_client_gets_options_and_still_the_results(handler):
     data = _call(handler, allow_clarification=True)
     assert data["needs_clarification"] is True

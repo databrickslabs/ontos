@@ -89,6 +89,13 @@ class Outcome:
     choice: Optional[str] = None
 
 
+def _opted_in(value: Any) -> bool:
+    """True only for a real opt-in: ``True`` or the string ``"true"`` (MCP clients may send strings)."""
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return value is True
+
+
 def resolve_policy(
     ctx: Any, allow_clarification: Optional[bool], clarification_choice: Optional[str]
 ) -> ClarificationPolicy:
@@ -103,7 +110,7 @@ def resolve_policy(
         return fixed
     choice = (clarification_choice or "").strip() or None
     return ClarificationPolicy(
-        allowed=bool(allow_clarification) or choice is not None,
+        allowed=_opted_in(allow_clarification) or choice is not None,
         used=choice is not None,
         choice=choice,
     )

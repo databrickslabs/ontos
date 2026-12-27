@@ -39,6 +39,15 @@ export interface QualityItem {
   checks_passed?: number | null;
   checks_total?: number | null;
   measured_at: string;
+  /** The rule measured (a contract's quality check id, #898); a rule's measurement has its column. */
+  check_id?: string | null;
+  /** The column measured (a contract schema property id). */
+  property_id?: string | null;
+  /** Read-only: the rule's fingerprint when measured (kept after the rule is deleted). */
+  check_fingerprint?: string | null;
+  /** Read-only: the names of the linked rule and column. */
+  check_name?: string | null;
+  property_name?: string | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
@@ -56,9 +65,30 @@ export interface QualityItemCreate {
   checks_passed?: number | null;
   checks_total?: number | null;
   measured_at?: string | null;
+  check_id?: string | null;
+  property_id?: string | null;
 }
 
 export interface QualityItemUpdate extends Partial<Omit<QualityItemCreate, 'entity_id' | 'entity_type'>> {}
+
+/** One rule's result in a run (POST /api/data-contracts/{id}/quality-results, #898). */
+export interface QualityCheckResult {
+  check_id?: string | null;
+  fingerprint?: string | null;
+  score_percent?: number | null;
+  checks_passed?: number | null;
+  checks_total?: number | null;
+  passed?: boolean | null;
+  dimension?: QualityDimension | null;
+  title?: string | null;
+  description?: string | null;
+}
+
+export interface QualityRunResults {
+  source?: QualitySource;
+  measured_at?: string | null;
+  results: QualityCheckResult[];
+}
 
 export interface QualitySummary {
   overall_score_percent: number;

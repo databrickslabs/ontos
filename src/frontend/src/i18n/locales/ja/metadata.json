@@ -223,6 +223,11 @@
       "deleted": "測定値を削除しました",
       "deleteFailed": "削除に失敗しました",
       "saveFailed": "保存に失敗しました"
+    },
+    "target": {
+      "rule": "ルール: {{name}}",
+      "column": "列: {{name}}",
+      "ruleRemoved": "ルールは削除されました"
     }
   },
   "ratings": {

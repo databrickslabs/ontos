@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, Dict
+from typing import Dict, List, Optional
 from uuid import UUID
 from datetime import datetime
 
@@ -25,6 +25,9 @@ class QualityItemBase(BaseModel):
     checks_passed: Optional[int] = Field(None, ge=0)
     checks_total: Optional[int] = Field(None, ge=0)
     measured_at: Optional[datetime] = None
+    # The rule and the column measured (#898): a rule's measurement gets its column
+    check_id: Optional[str] = Field(None, max_length=128)
+    property_id: Optional[str] = Field(None, max_length=128)
 
 
 class QualityItemCreate(QualityItemBase):
@@ -40,10 +43,17 @@ class QualityItemUpdate(BaseModel):
     checks_passed: Optional[int] = Field(None, ge=0)
     checks_total: Optional[int] = Field(None, ge=0)
     measured_at: Optional[datetime] = None
+    # Sent (also as null) to change the links; a rule's column follows the rule
+    check_id: Optional[str] = Field(None, max_length=128)
+    property_id: Optional[str] = Field(None, max_length=128)
 
 
 class QualityItem(QualityItemBase):
     id: UUID
+    # Read-only (#898): the rule's fingerprint when measured, the names linked now
+    check_fingerprint: Optional[str] = None
+    check_name: Optional[str] = None
+    property_name: Optional[str] = None
     created_by: Optional[str] = None
     updated_by: Optional[str] = None
     created_at: datetime
@@ -60,3 +70,26 @@ class QualitySummary(BaseModel):
     by_dimension: Dict[str, float]
     by_source: Dict[str, float]
     measured_at: Optional[datetime] = None
+
+
+class CheckResult(BaseModel):
+    """One rule's result in a run (#898): the rule by row id or fingerprint, and
+    a score, a pass/total count, or passed."""
+
+    check_id: Optional[str] = Field(None, max_length=128)
+    fingerprint: Optional[str] = Field(None, max_length=64)
+    score_percent: Optional[float] = Field(None, ge=0.0, le=100.0)
+    checks_passed: Optional[int] = Field(None, ge=0)
+    checks_total: Optional[int] = Field(None, ge=0)
+    passed: Optional[bool] = None
+    dimension: Optional[str] = Field(None, pattern=_DIM_PATTERN)
+    title: Optional[str] = Field(None, max_length=255)
+    description: Optional[str] = Field(None, max_length=2000)
+
+
+class QualityRunResults(BaseModel):
+    """A run's results for a contract's rules: one measurement per rule."""
+
+    source: str = Field("external", pattern=_SRC_PATTERN)
+    measured_at: Optional[datetime] = None
+    results: List[CheckResult] = Field(..., min_length=1, max_length=1000)

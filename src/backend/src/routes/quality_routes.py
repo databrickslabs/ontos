@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
+from src.common.api_errors import CodedValueError, coded_http_error
 from src.common.dependencies import DBSessionDep, CurrentUserDep, AuditManagerDep, AuditCurrentUserDep
 from src.common.features import FeatureAccessLevel
 from src.common.authorization import PermissionChecker
@@ -12,7 +13,7 @@ from src.controller.authorization_manager import AuthorizationManager
 from src.common.logging import get_logger
 from src.controller.quality_manager import QualityManager
 from src.models.data_products import DataProduct
-from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualitySummary
+from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualityRunResults, QualitySummary
 from src.routes.data_product_routes import readable_product
 
 logger = get_logger(__name__)
@@ -132,6 +133,7 @@ async def create_quality_item(
             "score_percent": payload.score_percent,
         }
     }
+    error = None
     try:
         if payload.entity_type != entity_type or payload.entity_id != entity_id:
             raise HTTPException(status_code=400, detail="Entity path does not match body")
@@ -141,6 +143,9 @@ async def create_quality_item(
         return result
     except HTTPException:
         raise
+    except CodedValueError as e:  # a link to a rule or column that isn't the entity's (#898)
+        details["exception"] = {"type": type(e).__name__, "code": e.code}
+        error = coded_http_error("quality-items", e)
     except Exception as e:
         logger.exception("Failed creating quality item for %s/%s", entity_type, entity_id)
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
@@ -155,6 +160,7 @@ async def create_quality_item(
             success=success,
             details=details,
         )
+    raise error
 
 
 @router.get(
@@ -203,6 +209,7 @@ async def update_quality_item(
 ):
     success = False
     details = {"params": {"quality_item_id": id}}
+    error = None
     try:
         updated = manager.update(db, id=item_id, data=payload, user_email=current_user.email)
         if not updated:
@@ -211,6 +218,9 @@ async def update_quality_item(
         return updated
     except HTTPException:
         raise
+    except CodedValueError as e:  # a link to a rule or column that isn't the entity's (#898)
+        details["exception"] = {"type": type(e).__name__, "code": e.code}
+        error = coded_http_error("quality-items", e)
     except Exception as e:
         logger.exception("Failed updating quality item %s", id)
         details["exception"] = {"type": type(e).__name__, "message": str(e)}
@@ -225,6 +235,7 @@ async def update_quality_item(
             success=success,
             details=details,
         )
+    raise error
 
 
 @router.delete("/quality-items/{id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -295,3 +306,54 @@ async def product_quality_summary(
 def register_routes(app):
     app.include_router(router)
     logger.info("Quality routes registered with prefix /api")
+
+
+# ── run results (#898) ───────────────────────────────────────────────────
+
+
+@router.post(
+    "/data-contracts/{contract_id}/quality-results",
+    response_model=List[QualityItem],
+    status_code=status.HTTP_201_CREATED,
+)
+async def record_quality_results(
+    contract_id: str,
+    payload: QualityRunResults,
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
+    audit_manager: AuditManagerDep,
+    audit_user: AuditCurrentUserDep,
+    auth_manager: AuthorizationManager = Depends(get_auth_manager),
+    manager: QualityManager = Depends(get_quality_manager),
+    _: bool = Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+):
+    """A run's results for the contract's rules: one measurement of the contract
+    per rule, linked to the rule and its column. The gates are those of creating a
+    quality item of the contract."""
+    await readable_quality_entity("data_contract", contract_id, request, db, current_user, auth_manager)
+    success = False
+    details = {"params": {"contract_id": contract_id, "source": payload.source,
+                          "results": len(payload.results)}}
+    error = None
+    try:
+        items = manager.record_check_results(
+            db, contract_id=contract_id, source=payload.source, measured_at=payload.measured_at,
+            results=payload.results, user_email=current_user.email)
+        success = True
+        details["quality_item_ids"] = [str(i.id) for i in items]
+        return items
+    except Exception as e:  # coded refusals keep their code; others are logged with an error id
+        details["exception"] = {"type": type(e).__name__, "code": getattr(e, "code", None)}
+        error = coded_http_error("quality-results", e)
+    finally:
+        audit_manager.log_action(
+            db=db,
+            username=audit_user.username,
+            ip_address=request.client.host if request.client else None,
+            feature="quality",
+            action="CREATE",
+            success=success,
+            details=details,
+        )
+    raise error

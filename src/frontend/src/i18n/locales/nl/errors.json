@@ -36,5 +36,11 @@
   },
   "tagValueNotAllowed": "\"{{value}}\" is geen toegestane waarde voor tag \"{{tag}}\". Toegestaan: {{allowed}}.",
   "qualityRuleOriginInvalid": "Onbekende herkomst \"{{origin}}\" van een kwaliteitsregel. Gebruik een van: {{allowed}}.",
-  "qualityRuleArgumentsInvalid": "De argumenten van een kwaliteitsregel moeten een JSON-object zijn."
+  "qualityRuleArgumentsInvalid": "De argumenten van een kwaliteitsregel moeten een JSON-object zijn.",
+  "qualityItemCheckNotFound": "De kwaliteitsregel \"{{check}}\" van de meting is niet gevonden.",
+  "qualityItemPropertyNotFound": "De kolom \"{{property}}\" van de meting is niet gevonden.",
+  "qualityItemPropertyMismatch": "De kolom van de meting is niet de kolom van de regel.",
+  "qualityItemLinkOtherEntity": "De regel of kolom van de meting hoort bij een ander contract dan het gemeten contract.",
+  "qualityItemLinkNotSupported": "Alleen metingen van datacontracten en dataproducten noemen een regel of kolom.",
+  "qualityResultScoreMissing": "Resultaat {{index}} van de run heeft geen score: stuur een score, geslaagd/totaal of geslaagd."
 }

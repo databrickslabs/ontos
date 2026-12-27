@@ -223,6 +223,11 @@
       "deleted": "Measurement deleted",
       "deleteFailed": "Delete failed",
       "saveFailed": "Save failed"
+    },
+    "target": {
+      "rule": "Rule: {{name}}",
+      "column": "Column: {{name}}",
+      "ruleRemoved": "Rule removed"
     }
   },
   "ratings": {

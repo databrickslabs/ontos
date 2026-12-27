@@ -223,6 +223,11 @@
       "deleted": "Medición eliminada",
       "deleteFailed": "Error al eliminar",
       "saveFailed": "Error al guardar"
+    },
+    "target": {
+      "rule": "Regla: {{name}}",
+      "column": "Columna: {{name}}",
+      "ruleRemoved": "Regla eliminada"
     }
   },
   "ratings": {

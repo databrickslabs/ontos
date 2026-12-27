@@ -223,6 +223,11 @@
       "deleted": "Messung gelöscht",
       "deleteFailed": "Löschen fehlgeschlagen",
       "saveFailed": "Speichern fehlgeschlagen"
+    },
+    "target": {
+      "rule": "Regel: {{name}}",
+      "column": "Spalte: {{name}}",
+      "ruleRemoved": "Regel entfernt"
     }
   },
   "ratings": {

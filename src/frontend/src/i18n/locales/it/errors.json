@@ -36,5 +36,11 @@
   },
   "tagValueNotAllowed": "\"{{value}}\" non è un valore consentito per il tag \"{{tag}}\". Valori consentiti: {{allowed}}.",
   "qualityRuleOriginInvalid": "Origine della regola di qualità sconosciuta \"{{origin}}\". Usa una di: {{allowed}}.",
-  "qualityRuleArgumentsInvalid": "Gli argomenti di una regola di qualità devono essere un oggetto JSON."
+  "qualityRuleArgumentsInvalid": "Gli argomenti di una regola di qualità devono essere un oggetto JSON.",
+  "qualityItemCheckNotFound": "La regola di qualità \"{{check}}\" della misurazione non è stata trovata.",
+  "qualityItemPropertyNotFound": "La colonna \"{{property}}\" della misurazione non è stata trovata.",
+  "qualityItemPropertyMismatch": "La colonna della misurazione non è la colonna della sua regola.",
+  "qualityItemLinkOtherEntity": "La regola o la colonna della misurazione appartiene a un contratto diverso da quello misurato.",
+  "qualityItemLinkNotSupported": "Solo le misurazioni di contratti e prodotti di dati indicano una regola o una colonna.",
+  "qualityResultScoreMissing": "Il risultato {{index}} dell'esecuzione non ha un punteggio: invia un punteggio, superati/totale o superato."
 }

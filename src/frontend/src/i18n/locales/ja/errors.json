@@ -36,5 +36,11 @@
   },
   "tagValueNotAllowed": "\"{{value}}\" はタグ \"{{tag}}\" に設定できる値ではありません。設定可能な値: {{allowed}}",
   "qualityRuleOriginInvalid": "品質ルールの出所「{{origin}}」は不明です。次のいずれかを使用してください: {{allowed}}。",
-  "qualityRuleArgumentsInvalid": "品質ルールの引数は JSON オブジェクトである必要があります。"
+  "qualityRuleArgumentsInvalid": "品質ルールの引数は JSON オブジェクトである必要があります。",
+  "qualityItemCheckNotFound": "測定の品質ルール「{{check}}」が見つかりません。",
+  "qualityItemPropertyNotFound": "測定の列「{{property}}」が見つかりません。",
+  "qualityItemPropertyMismatch": "測定の列がそのルールの列ではありません。",
+  "qualityItemLinkOtherEntity": "測定のルールまたは列は、測定対象とは別の契約に属しています。",
+  "qualityItemLinkNotSupported": "ルールや列を指定できるのは、データ契約とデータプロダクトの測定のみです。",
+  "qualityResultScoreMissing": "実行の結果 {{index}} にスコアがありません。スコア、合格数/総数、または合否を送信してください。"
 }

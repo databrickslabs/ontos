@@ -380,6 +380,10 @@ class ConceptAlignmentManager:
             },
         }
 
+    def _release_pair(self) -> None:
+        """Nothing was written: end the transaction, which releases the pair lock."""
+        self._db.commit()
+
     def accept(
         self, source_iri: str, target_iri: str, link_type: Optional[str], decided_by: Optional[str]
     ) -> AlignmentDecisionRead:
@@ -396,6 +400,8 @@ class ConceptAlignmentManager:
         # embedding signal the suggestion showed, also when the steward chose the link type.
         ev = self._evaluate(engine, source, target, link_type)
 
+        # Taken after the embedding call, so the lock is never held over a network round trip.
+        concept_alignments_repo.lock_pair(self._db, source_iri, target_iri)
         previous = concept_alignments_repo.get_pair(self._db, source_iri, target_iri)
         retract: Optional[Tuple[str, str, str]] = None
         if previous is not None and previous.decision == ACCEPTED:
@@ -405,7 +411,9 @@ class ConceptAlignmentManager:
                 ev["link_type"],
             )
             if same:
-                return self._decision_out(engine, previous)
+                out = self._decision_out(engine, previous)
+                self._release_pair()
+                return out
             # The triple was written in the direction the row names (``save`` keeps them equal).
             retract = (previous.source_iri, LINK_TYPE_IRIS[previous.link_type], previous.target_iri)
         try:
@@ -455,15 +463,18 @@ class ConceptAlignmentManager:
         target = engine.by_iri.get(target_iri)
         if target is None:
             raise AlignmentError("concept_not_found", "Concept not found", {"iri": target_iri}, 404)
+        ev = self._evaluate(engine, source, target, None, require_link_type=False)
+        concept_alignments_repo.lock_pair(self._db, source_iri, target_iri)
         previous = concept_alignments_repo.get_pair(self._db, source_iri, target_iri)
         if previous is not None and previous.decision == ACCEPTED:
+            accepted_type = previous.link_type
+            self._release_pair()
             raise AlignmentError(
                 "already_accepted",
                 "The pair was accepted; remove the link first",
-                {"link_type": previous.link_type},
+                {"link_type": accepted_type},
                 409,
             )
-        ev = self._evaluate(engine, source, target, None, require_link_type=False)
         try:
             row = concept_alignments_repo.save(
                 self._db,
@@ -485,8 +496,10 @@ class ConceptAlignmentManager:
 
     def remove_accepted(self, source_iri: str, target_iri: str) -> bool:
         """Take an accepted link back (the pair can be suggested again)."""
+        concept_alignments_repo.lock_pair(self._db, source_iri, target_iri)
         row = concept_alignments_repo.get_pair(self._db, source_iri, target_iri)
         if row is None or row.decision != ACCEPTED:
+            self._release_pair()
             return False
         triple = (row.source_iri, LINK_TYPE_IRIS[row.link_type], row.target_iri)
         try:

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from src.db_models.concept_alignments import ConceptAlignmentDecisionDb
@@ -14,6 +14,27 @@ class ConceptAlignmentsRepository:
     """Decisions on suggested concept alignments (not a CRUDBase: keyed by the pair)."""
 
     model = ConceptAlignmentDecisionDb
+
+    @staticmethod
+    def pair_lock_key(a: str, b: str) -> str:
+        """The same key for (a, b) and (b, a)."""
+        lo, hi = sorted((a, b))
+        return f"concept-alignment|{lo}|{hi}"
+
+    def lock_pair(self, db: Session, a: str, b: str) -> None:
+        """Serialize decisions on the pair, in either direction, until this transaction ends.
+
+        The unique constraint covers the ordered pair only: two accepts made at once from
+        either side (A -> B and B -> A) would both find no row and both insert one, and the
+        row and the stored link could then name different directions. With the lock the
+        second one waits and reads the first one's committed row. Postgres only; on SQLite
+        this is a no-op (one writer at a time).
+        """
+        if db.get_bind().dialect.name != "postgresql":
+            return
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": self.pair_lock_key(a, b)}
+        )
 
     def get_pair(self, db: Session, a: str, b: str) -> Optional[ConceptAlignmentDecisionDb]:
         """The decision on the pair, whichever direction it was made in."""

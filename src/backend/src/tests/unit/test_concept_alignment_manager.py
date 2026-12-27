@@ -405,6 +405,52 @@ class TestDirection:
         assert len(ctx) == 0
 
 
+class TestPairLock:
+    """Opposite-direction decisions at once: each one locks the unordered pair before it reads
+    it (the wait itself is pinned on Postgres in test_concept_alignment_pair_lock_pg)."""
+
+    def _spy(self, monkeypatch):
+        from src.repositories import concept_alignments_repository as repo_mod
+
+        calls = []
+        repo = repo_mod.concept_alignments_repo
+        real_get = repo.get_pair
+        monkeypatch.setattr(repo, "lock_pair", lambda db, a, b: calls.append(("lock", {a, b})))
+
+        def get(db, a, b):
+            calls.append(("read", {a, b}))
+            return real_get(db, a, b)
+
+        monkeypatch.setattr(repo, "get_pair", get)
+        return calls
+
+    def test_accept_reject_and_remove_lock_the_pair_before_reading_it(
+        self, db_session, smm, monkeypatch
+    ):
+        calls = self._spy(monkeypatch)
+        m = _mgr(db_session, smm)
+        m.accept(B, A, "skos:closeMatch", "ann")
+        m.remove_accepted(A, B)
+        m.reject(A, B, None, "ann")
+        locks = [i for i, c in enumerate(calls) if c[0] == "lock"]
+        reads = [i for i, c in enumerate(calls) if c[0] == "read"]
+        assert len(locks) == 3 and all(c[1] == {A, B} for c in calls)
+        # every read of the pair comes after a lock taken in the same call
+        assert all(any(lk < r for lk in locks) for r in reads)
+        assert calls[0][0] == "lock"
+
+    def test_the_key_is_the_same_from_either_side(self):
+        from src.repositories.concept_alignments_repository import concept_alignments_repo as r
+
+        assert r.pair_lock_key(A, B) == r.pair_lock_key(B, A)
+        assert r.pair_lock_key(A, B) != r.pair_lock_key(A, "http://other/C")
+
+    def test_the_lock_is_a_noop_on_sqlite(self, db_session):
+        from src.repositories.concept_alignments_repository import concept_alignments_repo as r
+
+        r.lock_pair(db_session, A, B)  # no advisory locks on SQLite: nothing is sent
+
+
 class TestSeenFromTheOtherEnd:
     """The accepted list names the other end of a link, whichever side it was made from."""
 

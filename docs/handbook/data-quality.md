@@ -272,7 +272,19 @@ dimension and rule, even when the same run is posted twice at the same time.
 Editing a measurement so that its run would get a second row is refused
 with a `409` (`quality_item_run_duplicate`).
 `POST /api/data-contracts/{id}/quality-results` takes an `external_run_id`
-for the whole run, and the same rules apply to each rule's measurement.
+for the whole run, and the same rules apply to each rule's measurement. It
+answers `201` when the run wrote a new row and `200` when it wrote none. A run
+with two results for one rule and dimension is refused with a `400`
+(`quality_result_check_duplicate`), since it has one measurement of each.
+
+Deleting a rule keeps its measurements and clears their link. Such a row
+keeps the rule's fingerprint and leaves the run index, so deleting several
+measured rules of one run, or a contract save that recreates them, works.
+A save links the rows to the recreated rules again. If two rows of one run
+would go to the same rule (two rules with one fingerprint, one of them
+kept), the first gets it and the other stays without a rule. Posting the
+run again for a recreated rule links its old row to it, so no new row is
+added.
 
 Crucially, a data product does **not** own quality directly. The product's
 Quality panel is a view over the contracts it binds. If you want quality

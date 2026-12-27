@@ -54,6 +54,17 @@ def _dimension(*candidates: Optional[str]) -> str:
     return 'other'
 
 
+class QualityResultCheckDuplicateError(CodedValueError):
+    """A run with two results for one rule and dimension."""
+
+    code = 'quality_result_check_duplicate'
+
+    def __init__(self, first: int, second: int):
+        # positions from 1, as a person counts the results
+        super().__init__('Two results of the run measure the same rule and dimension: send one result '
+                         'per rule and dimension.', first=first + 1, second=second + 1)
+
+
 class QualityItemRunDuplicateError(CodedValueError):
     """A change that would give a run of a source two rows for one dimension and rule."""
 
@@ -129,8 +140,12 @@ class QualityManager:
             QualityItemDb.dimension == values['dimension'],
         )
         check_id = values.get('check_id')
-        return q.filter(QualityItemDb.check_id == check_id) if check_id \
-            else q.filter(QualityItemDb.check_id.is_(None))
+        if check_id:
+            return q.filter(QualityItemDb.check_id == check_id)
+        # no rule: the rows that never named one. A row whose rule was deleted
+        # keeps the rule's fingerprint; it is that rule's history, not this key's
+        # (ux_quality_items_run leaves it out too)
+        return q.filter(QualityItemDb.check_id.is_(None), QualityItemDb.check_fingerprint.is_(None))
 
     def _insert(self, db: Session, values: dict):
         values = dict(values)
@@ -156,18 +171,63 @@ class QualityManager:
         return obj, CREATED
 
     @staticmethod
+    def _run_lock(values: dict) -> int:
+        """The advisory lock of an (entity, source, dimension): its rules' run rows."""
+        import hashlib
+        key = '\0'.join(str(values.get(n) or '') for n in ('entity_type', 'entity_id', 'source', 'dimension'))
+        return int.from_bytes(hashlib.sha256(key.encode('utf-8')).digest()[:8], 'big', signed=True)
+
+    @staticmethod
     def _lock_run_key(db: Session, values: dict) -> None:
-        """Serializes writers of one (entity, source, dimension, rule) on Postgres
-        until the transaction ends: two first runs don't both insert, and of two
-        newer runs the later one wins (``pg_advisory_xact_lock``)."""
+        """Serializes writers of one (entity, source, dimension) on Postgres until
+        the transaction ends: two first runs don't both insert, of two newer runs
+        the later one wins, and a contract save doesn't link a row onto a rule a
+        run is writing (``pg_advisory_xact_lock``; taking it again is free)."""
+        if db.get_bind().dialect.name != 'postgresql':
+            return
+        from sqlalchemy import text as sql_text
+        db.execute(sql_text('SELECT pg_advisory_xact_lock(:lock)'), {'lock': QualityManager._run_lock(values)})
+
+    @staticmethod
+    def lock_contract_rules(db: Session, contract_id: str) -> None:
+        """Serializes, on Postgres, a run of a contract's rules with a save that
+        may recreate them: taken before either reads the rules (and before any
+        ``lock_run_keys``), so a run doesn't write rows for rules a save is
+        deleting, and a save sees the rows a run wrote."""
         if db.get_bind().dialect.name != 'postgresql':
             return
         import hashlib
-        key = '\0'.join(str(values.get(n) or '') for n in
-                         ('entity_type', 'entity_id', 'source', 'dimension', 'check_id'))
-        lock = int.from_bytes(hashlib.sha256(key.encode('utf-8')).digest()[:8], 'big', signed=True)
         from sqlalchemy import text as sql_text
+        key = f'quality-rules\0{contract_id}'
+        lock = int.from_bytes(hashlib.sha256(key.encode('utf-8')).digest()[:8], 'big', signed=True)
         db.execute(sql_text('SELECT pg_advisory_xact_lock(:lock)'), {'lock': lock})
+
+    @classmethod
+    def lock_run_keys(cls, db: Session, rows: Iterable[dict]) -> None:
+        """The locks of all the rows' keys, in one order (by lock), before any is
+        read: two runs (or a run and a save) naming the same keys in other orders
+        can't deadlock."""
+        locks = {}
+        for values in rows:
+            locks.setdefault(cls._run_lock(values), values)
+        for lock in sorted(locks):
+            cls._lock_run_key(db, locks[lock])
+
+    @staticmethod
+    def _orphan_of_run(db: Session, values: dict) -> Optional[QualityItemDb]:
+        """The run's row of the rule's fingerprint whose rule was deleted (its
+        ``check_id`` cleared), if the rule is named."""
+        if not values.get('check_id') or not values.get('check_fingerprint'):
+            return None
+        return db.query(QualityItemDb).filter(
+            QualityItemDb.entity_type == values['entity_type'],
+            QualityItemDb.entity_id == values['entity_id'],
+            QualityItemDb.source == values['source'],
+            QualityItemDb.dimension == values['dimension'],
+            QualityItemDb.external_run_id == values['external_run_id'],
+            QualityItemDb.check_id.is_(None),
+            QualityItemDb.check_fingerprint == values['check_fingerprint'],
+        ).order_by(QualityItemDb.measured_at.desc()).first()
 
     def _upsert(self, db: Session, values: dict, user_email: Optional[str]) -> Tuple[QualityItemDb, str]:
         """A measurement written (#1102). Without a run id it is appended, as
@@ -183,10 +243,21 @@ class QualityManager:
         same = rows.filter(QualityItemDb.external_run_id == run_id).first()
         if same is not None:
             return same, UNCHANGED
-        if values['source'].lower() in self.history_sources:
+        history = values['source'].lower() in self.history_sources
+        current = None if history else (rows.filter(QualityItemDb.external_run_id.isnot(None))
+                                        .order_by(QualityItemDb.measured_at.desc()).first())
+        orphan = self._orphan_of_run(db, values) if history or current is None else None
+        if orphan is not None:
+            # the run's row of this rule from before the rule was deleted and
+            # created again: linked to it, so a re-post adds nothing. Not when
+            # the rule has a row of another run already (a source without
+            # history keeps one): that row decides, as below
+            orphan.check_id, orphan.property_id = values['check_id'], values.get('property_id')
+            orphan.updated_by = user_email
+            db.flush()
+            return orphan, UPDATED
+        if history:
             return self._insert(db, values)
-        current = (rows.filter(QualityItemDb.external_run_id.isnot(None))
-                   .order_by(QualityItemDb.measured_at.desc()).first())
         if current is None:
             return self._insert(db, values)
         measured_at = values.get('measured_at')
@@ -249,10 +320,12 @@ class QualityManager:
                           if links.check_id != db_obj.check_id else db_obj.check_fingerprint or links.check_fingerprint)
         values.pop('id', None)
         run_id = db_obj.external_run_id
-        if run_id:
-            # A run has one row per source, dimension and rule (ux_quality_items_run)
-            target = {name: values.get(name, getattr(db_obj, name))
-                      for name in ('entity_type', 'entity_id', 'source', 'dimension', 'check_id')}
+        target = {name: values.get(name, getattr(db_obj, name))
+                  for name in ('entity_type', 'entity_id', 'source', 'dimension', 'check_id', 'check_fingerprint')}
+        if run_id and (target['check_id'] or not target['check_fingerprint']):
+            # A run has one row per source, dimension and rule (ux_quality_items_run;
+            # a row of a deleted rule is not in it)
+            self._lock_run_key(db, target)
             clash = self._run_rows(db, target).filter(QualityItemDb.external_run_id == run_id,
                                                       QualityItemDb.id != db_obj.id).first()
             if clash is not None:
@@ -281,6 +354,19 @@ class QualityManager:
         contract per rule, linked to the rule and its column. The rule is named by
         row id or by fingerprint; nothing is written when one is not found or has
         no score."""
+        return self.record_run(db, contract_id=contract_id, source=source, measured_at=measured_at,
+                               results=results, user_email=user_email, external_run_id=external_run_id)[0]
+
+    def record_run(
+        self, db: Session, *, contract_id: str, source: str, measured_at,
+        results: List[CheckResult], user_email: Optional[str], external_run_id: Optional[str] = None,
+    ) -> Tuple[List[QualityItem], bool]:
+        """``record_check_results``, and whether it created a row (a re-post of a
+        run, or a newer run of a source updated in place, creates none). A run
+        (``external_run_id``) with two results for one rule and dimension is
+        refused: it has one measurement of each."""
+        if external_run_id:
+            self.lock_contract_rules(db, contract_id)
         checks = contract_checks(db, [contract_id])
         by_id = {c.id: (c, o, p) for c, _cid, o, p in checks}
         by_fingerprint: Dict[str, List[tuple]] = {}
@@ -320,6 +406,14 @@ class QualityManager:
                 'measured_at': measured_at,
             }
             rows.append(values)
+        if external_run_id:
+            seen: Dict[tuple, int] = {}
+            for index, values in enumerate(rows):
+                key = (values['check_id'], values['dimension'])
+                if key in seen:
+                    raise QualityResultCheckDuplicateError(seen[key], index)
+                seen[key] = index
+            self.lock_run_keys(db, rows)
         written = [self._upsert(db, values, user_email) for values in rows]
         db.commit()
         for obj, _outcome in written:
@@ -328,7 +422,7 @@ class QualityManager:
         if outcomes - {UNCHANGED}:
             self._log_change(db, entity_type='data_contract', entity_id=contract_id,
                              action="CREATE" if CREATED in outcomes else "UPDATE", username=user_email)
-        return self._api_list(db, [obj for obj, _outcome in written])
+        return self._api_list(db, [obj for obj, _outcome in written]), CREATED in outcomes
 
     def delete(self, db: Session, *, id: str, user_email: Optional[str]) -> bool:
         db_obj = self._repo.get(db, id=id)

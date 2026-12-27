@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
+from rdflib import RDF, URIRef
 from rdflib.namespace import SKOS
 from sqlalchemy.orm import Session
 
@@ -61,6 +62,7 @@ SUGGESTIONS_PER_CONCEPT = 10
 ALL_SUGGESTIONS = LEXICAL_CANDIDATES + EMBEDDING_CANDIDATES
 SEARCH_TYPE = "glossary-term"
 SEARCH_FEATURE = "semantic-models"
+TAXONOMY_PREFIX = "urn:taxonomy:"
 
 
 class AlignmentError(Exception):
@@ -144,14 +146,21 @@ class ConceptAlignmentManager:
             if concepts is not None and cached is not None and cached[0] is concepts:
                 return cached[1]
         flat = [c for group in grouped.values() for c in group]
-        # A concept's source_context is the collection's short key (the name after ``urn:<kind>:``).
-        skip = {
+        # A profile's context is the full graph name of its collection ("urn:glossary:finance"),
+        # so a user collection whose short key equals an internal or bundled one's is not taken
+        # for it. The short keys only apply to a concept whose graph could not be resolved.
+        skip = set(INTERNAL_BLOCKED_CONTEXTS) | {
             k
             for k in (self._smm._extract_source_context(c) for c in INTERNAL_BLOCKED_CONTEXTS)
             if k
         }
         engine = AlignmentEngine(
-            profiles_from_concepts(flat, skip_contexts=skip, alt_labels=self._alt_labels())
+            profiles_from_concepts(
+                flat,
+                skip_contexts=skip,
+                alt_labels=self._alt_labels(),
+                contexts=self._context_names(flat),
+            )
         )
         snapshot = _Snapshot(engine, self._collections(), set(self._smm.bundled_taxonomy_names()))
         if concepts is not None:
@@ -169,30 +178,73 @@ class ConceptAlignmentManager:
             logger.warning("Could not read synonyms for concept alignment", exc_info=True)
         return out
 
+    def _context_names(self, concepts: List[Any]) -> Dict[Tuple[str, str], str]:
+        """(concept IRI, short key) -> the full name of the graph it is defined in.
+
+        The concept list only carries the short key of a concept's graph (the name after
+        ``urn:<kind>:``), and graphs of different kinds can share it ("urn:glossary:x" and
+        "urn:taxonomy:x"). A key held by one graph names it; for a shared key, the graph that
+        types the concept does. A concept whose graph is not found keeps its short key."""
+        by_key: Dict[str, List[str]] = {}
+        graph = self._smm._graph
+        try:
+            for g in graph.contexts():
+                name = str(g.identifier)
+                key = self._smm._extract_source_context(name)
+                if key:
+                    by_key.setdefault(key, []).append(name)
+        except Exception:
+            logger.warning("Could not list the graphs for concept alignment", exc_info=True)
+        out: Dict[Tuple[str, str], str] = {}
+        for c in concepts:
+            key = c.source_context or ""
+            names = by_key.get(key, [])
+            if len(names) == 1:
+                out[(c.iri, key)] = names[0]
+            elif names:
+                subject = URIRef(c.iri)
+                out[(c.iri, key)] = next(
+                    (
+                        n
+                        for n in sorted(names)
+                        if (subject, RDF.type, None) in graph.get_context(URIRef(n))
+                    ),
+                    key,
+                )
+        return out
+
     def _context_key(self, collection_iri: str) -> str:
         return self._smm._extract_source_context(collection_iri) or collection_iri.split(":")[-1]
 
     def _collections(self) -> Dict[str, Dict[str, str]]:
-        """Collection key -> {iri, label}, for naming the collection of a suggestion."""
+        """Collection IRI -> {iri, label}, for naming the collection of a suggestion. A short key
+        held by one collection only is also a key (for a concept whose graph was not resolved)."""
         out: Dict[str, Dict[str, str]] = {}
+        by_key: Dict[str, List[Dict[str, str]]] = {}
         try:
             for c in self._smm.get_collections():
                 iri = c.get("iri")
                 if iri:
-                    out[self._context_key(iri)] = {"iri": iri, "label": c.get("label") or iri}
+                    info = {"iri": iri, "label": c.get("label") or iri}
+                    out[iri] = info
+                    by_key.setdefault(self._context_key(iri), []).append(info)
         except Exception:
             logger.warning("Could not list collections for concept alignment", exc_info=True)
+        for key, infos in by_key.items():
+            if len(infos) == 1:
+                out.setdefault(key, infos[0])
         return out
 
     @staticmethod
     def _origin_of(snapshot: _Snapshot):
-        iris = {k: v.get("iri", "") for k, v in snapshot.collections.items()}
-        return lambda key: (
-            "bundled"
-            if key in snapshot.bundled
-            and iris.get(key, "urn:taxonomy:").startswith("urn:taxonomy:")
-            else "collection"
-        )
+        """Bundled for a concept of a bundled ontology's own graph (``urn:taxonomy:<name>``)."""
+
+        def origin(context: str) -> str:
+            iri = (snapshot.collections.get(context) or {}).get("iri") or context
+            name = iri[len(TAXONOMY_PREFIX) :] if iri.startswith(TAXONOMY_PREFIX) else None
+            return "bundled" if name in snapshot.bundled else "collection"
+
+        return origin
 
     def _source(self, engine: AlignmentEngine, iri: str) -> ConceptProfile:
         profile = engine.by_iri.get(iri)
@@ -274,9 +326,11 @@ class ConceptAlignmentManager:
     ) -> CollectionAlignmentResponse:
         snapshot = self._snapshot()
         engine, collections = snapshot.engine, snapshot.collections
-        key = self._context_key(collection_iri)
+        # A profile's context is the collection IRI (its short key only when it was not resolved)
+        names = {collection_iri, self._context_key(collection_iri)}
         members = sorted(
-            (p for p in engine.profiles if p.context == key), key=lambda p: (p.label.lower(), p.iri)
+            (p for p in engine.profiles if p.context in names),
+            key=lambda p: (p.label.lower(), p.iri),
         )
         if not members:
             raise AlignmentError(

@@ -147,17 +147,20 @@ def profiles_from_concepts(
     concepts: Iterable,
     skip_contexts: Iterable[str] = (),
     alt_labels: Optional[Dict[str, List[str]]] = None,
+    contexts: Optional[Dict[Tuple[str, str], str]] = None,
 ) -> List[ConceptProfile]:
     """ConceptProfile list from the cached ``OntologyConcept`` list of the semantic models
     manager (the same data concept search serves). That list does not carry skos:altLabel,
-    so ``alt_labels`` (IRI -> labels) adds them."""
+    so ``alt_labels`` (IRI -> labels) adds them; nor the full name of a concept's graph, so
+    ``contexts`` ((IRI, source_context) -> graph name) gives it (else the short key is kept)."""
     extra = alt_labels or {}
+    graph_of = contexts or {}
     skip = set(skip_contexts)
     concepts = list(concepts)
     labels = {c.iri: (c.label or c.iri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]) for c in concepts}
     out: List[ConceptProfile] = []
     for c in concepts:
-        ctx = c.source_context or ""
+        ctx = graph_of.get((c.iri, c.source_context or "")) or c.source_context or ""
         if ctx in skip or c.concept_type == "individual":
             continue
         status = getattr(c.status, "value", c.status)

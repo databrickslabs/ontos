@@ -169,6 +169,57 @@ def test_unknown_concept_is_a_coded_error(db_session, smm):
     assert e.value.code == "concept_not_found" and e.value.status == 404
 
 
+class TestFullContextNames:
+    """Collections are told apart by their full graph name, not the short key after
+    ``urn:<kind>:``, which graphs of different kinds can share."""
+
+    TTL = """
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix ex: <http://{ns}/> .
+ex:Supplier a skos:Concept ; skos:prefLabel "Supplier" ;
+  skos:definition "A company that supplies goods to the business" .
+"""
+
+    def _add(self, smm, context, ns, label=None):
+        smm._graph.get_context(URIRef(context)).parse(data=self.TTL.format(ns=ns), format="turtle")
+        listed = smm.get_collections()
+        smm.get_collections = lambda **k: [
+            *listed,
+            {"iri": context, "label": label or context.rsplit(":", 1)[-1].title()},
+        ]
+        smm._cached_concepts = smm._compute_all_concepts()
+
+    def test_a_user_collection_named_like_a_bundled_ontology_is_not_bundled(self, db_session, smm):
+        self._add(smm, "urn:glossary:industry", "usr", "My industry")
+        search, _ = _semantic_search({"http://bundled/Supplier": 0.91, "http://usr/Supplier": 0.91})
+        got = _mgr(db_session, smm, search).suggest_for_concept("http://mine/Vendor")
+        by = {s.target_iri: s for s in got.suggestions}
+        assert by["http://bundled/Supplier"].target_origin == "bundled"
+        assert by["http://bundled/Supplier"].target_collection_iri == BUNDLED
+        mine = by["http://usr/Supplier"]
+        assert mine.target_origin == "collection"
+        assert mine.target_collection_iri == "urn:glossary:industry"
+        assert mine.target_collection == "My industry"
+
+    def test_a_collection_page_lists_only_its_own_kind(self, db_session, smm):
+        self._add(smm, "urn:glossary:industry", "usr")
+        search, _ = _semantic_search({"http://mine/Vendor": 0.91})
+        m = _mgr(db_session, smm, search)
+        got = m.suggest_for_collection("urn:glossary:industry")
+        assert got.concepts_total == 1
+        assert [i.concept_iri for i in got.items] == ["http://usr/Supplier"]
+        assert m.suggest_for_collection(BUNDLED).concepts_total == 1
+
+    def test_a_user_collection_named_like_an_internal_one_is_aligned(self, db_session, smm):
+        self._add(smm, "urn:taxonomy:ontos-ontology", "app")  # the app's own ontology
+        self._add(smm, "urn:glossary:ontos-ontology", "usr")
+        search, _ = _semantic_search({"http://usr/Supplier": 0.91, "http://app/Supplier": 0.91})
+        got = _mgr(db_session, smm, search).suggest_for_concept("http://mine/Vendor")
+        iris = [s.target_iri for s in got.suggestions]
+        assert "http://usr/Supplier" in iris
+        assert "http://app/Supplier" not in iris  # the internal graph is still left out
+
+
 class TestAccept:
     def test_writes_the_typed_link_and_remembers_the_decision(self, db_session, smm):
         m = _mgr(db_session, smm)

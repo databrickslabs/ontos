@@ -1602,22 +1602,42 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
     WORKFLOWS_NOT_REDEPLOYED = 'workflows_not_redeployed'
 
-    def _redeploy_installed_workflows(
-        self, workflow_ids: List[str], cluster_id: Optional[str],
-    ) -> Optional[Dict[str, Any]]:
-        """Upload the code of workflows installed before the deployment path changed
-        and point their jobs at it; a warning naming those that failed."""
+    @staticmethod
+    def _normalized_deployment_path(value: Any) -> Optional[str]:
+        """A saved Workspace Deployment Path: trimmed, without a trailing slash, None if empty."""
+        path = (value or '').strip().rstrip('/') if isinstance(value, str) else None
+        return path or None
+
+    def _validate_job_code_reachable(self, settings: dict) -> None:
+        """Refuse a Jobs save that would install a workflow whose job can't read its code
+        (a deployed app without a Workspace Deployment Path), before anything is saved (#238)."""
+        jobs = getattr(self, '_jobs', None)
+        if 'enabled_jobs' not in settings or not jobs:
+            return
+        path = (self._normalized_deployment_path(settings.get('workspace_deployment_path'))
+                if 'workspace_deployment_path' in settings
+                else getattr(self._settings, 'WORKSPACE_DEPLOYMENT_PATH', None))
+        if not jobs.deployment_path_required(path):
+            return
+        available = {w['id'] for w in jobs.list_available_workflows()}
+        installed = {i.workflow_id for i in workflow_installation_repo.get_all_installed(self._db)}
+        to_install = sorted(set(settings.get('enabled_jobs') or []) & available - installed)
+        if to_install:
+            from src.controller.jobs_manager import WorkspaceDeploymentPathRequiredError
+            raise WorkspaceDeploymentPathRequiredError(to_install[0])
+
+    def _redeploy_installed_workflows(self, deployment_path: str) -> Optional[Dict[str, Any]]:
+        """Upload the code of installed workflows whose jobs run code from outside the
+        deployment path and point them at it; a warning naming those that failed."""
         if not getattr(self, '_jobs', None):
             return None
-        if cluster_id in ('cluster-id', ''):
-            cluster_id = None
         failed: List[str] = []
-        for workflow_id in workflow_ids:
-            installation = workflow_installation_repo.get_by_workflow_id(self._db, workflow_id=workflow_id)
-            if installation is None:  # removed by this save
+        for installation in workflow_installation_repo.get_all_installed(self._db):
+            workflow_id = installation.workflow_id
+            if not self._jobs.job_code_outside(int(installation.job_id), deployment_path):
                 continue
             try:
-                self._jobs.redeploy_workflow(workflow_id, installation.job_id, job_cluster_id=cluster_id)
+                self._jobs.redeploy_workflow(workflow_id, int(installation.job_id))
                 logger.info("Redeployed workflow '%s' to the new deployment path", workflow_id)
             except Exception as e:
                 logger.warning("Could not redeploy workflow '%s' to the new deployment path: %s",
@@ -1635,6 +1655,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
     def _apply_job_changes(self, desired_enabled: List[str], desired_cluster_id: Optional[str]) -> None:
         """Install and remove Databricks jobs so the installed set matches ``desired_enabled``."""
+        from src.controller.jobs_manager import WorkspaceDeploymentPathRequiredError
         # Compute job enable/disable delta against current state from DB (source of truth)
         try:
             enabled_installations = workflow_installation_repo.get_all_installed(self._db)
@@ -1645,10 +1666,6 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
         to_install = sorted(list(set(desired_enabled) - set(current_enabled)))
         to_remove = sorted(list(set(current_enabled) - set(desired_enabled)))
-        # A job without its code can only fail: refuse before changing anything (#238)
-        if to_install and self._jobs and self._jobs.deployment_path_required():
-            from src.controller.jobs_manager import WorkspaceDeploymentPathRequiredError
-            raise WorkspaceDeploymentPathRequiredError(to_install[0])
 
         logger.info(f"Current enabled: {current_enabled}, Desired enabled: {desired_enabled}")
         logger.info(f"To install: {to_install}, To remove: {to_remove}")
@@ -1717,6 +1734,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
                         self._jobs.install_workflow(job_id, job_cluster_id=cluster_id_to_use)
                         logger.info(f"Successfully installed workflow '{job_id}' with cluster_id={cluster_id_to_use or 'serverless'}")
+                except WorkspaceDeploymentPathRequiredError:
+                    raise  # coded (e.g. a reinstall of a job deleted in Databricks)
                 except Exception as e:
                     error_msg = f"Failed to install workflow '{job_id}': {str(e)}"
                     errors.append(error_msg)
@@ -1959,6 +1978,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         ui = self._validate_ui_settings(settings)
         self._validate_volume_settings(settings)
         auto_commit = self._validate_auto_commit_settings(settings)
+        self._validate_job_code_reachable(settings)
         git_values_before = self._git_setting_values()
         # Persist configured cluster ID string; do not scan clusters
         cluster_in_payload = 'job_cluster_id' in settings
@@ -1972,15 +1992,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
         # Handle workspace_deployment_path BEFORE workflow changes so the deployer
         # is initialized when install_workflow runs
-        redeploy_ids: List[str] = []
-        if 'workspace_deployment_path' in settings:
-            new_path = settings.get('workspace_deployment_path')
-            if new_path == '':
-                new_path = None
-            if new_path and new_path != self._settings.WORKSPACE_DEPLOYMENT_PATH:
-                # The installed jobs still point at the old location (or the app
-                # container): redeploy them once the job changes are applied (#238)
-                redeploy_ids = [i.workflow_id for i in workflow_installation_repo.get_all_installed(self._db)]
+        path_in_payload = 'workspace_deployment_path' in settings
+        if path_in_payload:
+            new_path = self._normalized_deployment_path(settings.get('workspace_deployment_path'))
             app_settings_repo.set(self._db, 'WORKSPACE_DEPLOYMENT_PATH', new_path)
             self._settings.WORKSPACE_DEPLOYMENT_PATH = new_path
             logger.info(f"Updated WORKSPACE_DEPLOYMENT_PATH to: {new_path}")
@@ -2023,9 +2037,11 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         jobs_in_payload = 'enabled_jobs' in settings
         if jobs_in_payload:
             self._apply_job_changes(desired_enabled, desired_cluster_id)
-        if redeploy_ids:
-            warning = self._redeploy_installed_workflows(
-                redeploy_ids, desired_cluster_id if cluster_in_payload else self._settings.job_cluster_id)
+        if path_in_payload and self._settings.WORKSPACE_DEPLOYMENT_PATH:
+            # Installed jobs whose code isn't under the path (the app container, an
+            # earlier path) get it uploaded there and point at it (#238). Checked on
+            # every Jobs save, so saving the same path again repairs what failed.
+            warning = self._redeploy_installed_workflows(self._settings.WORKSPACE_DEPLOYMENT_PATH)
             if warning:
                 warnings.append(warning)
 

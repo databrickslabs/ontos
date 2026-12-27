@@ -288,13 +288,16 @@ workspace first.
    `/Workspace/Shared/<app-name>-workflows`. When you enable a workflow, Ontos uploads its
    code there and the job runs it from there. The value is stored in the app's database
    (`app_settings`), so it survives restarts.
-   - On a deployed app, Ontos refuses to enable or start a workflow while the path is
-     empty (`workspace_deployment_path_required`), instead of creating a job that fails.
-   - Saving a new path redeploys the code of the workflows that are already installed and
-     points their jobs at it. A job installed before the path was set therefore works
-     after the save, without disabling and re-enabling it. If a redeploy fails (e.g. the
-     service principal can't write to the folder), the save says which workflows to
-     disable and re-enable.
+   - On a deployed app, Ontos refuses to enable a workflow while the path is empty, and to
+     start a job whose code is still in the app container
+     (`workspace_deployment_path_required`), instead of creating or running a job that fails.
+   - Saving the Jobs screen with a path uploads the code of every installed workflow whose
+     job runs code from elsewhere (the app container, or an earlier path) and points that
+     job's tasks at it; the job's schedule, compute and other settings stay as they are. A
+     job installed before the path was set therefore works after the save, without
+     disabling and re-enabling it. If a redeploy fails (e.g. the service principal can't
+     write to the folder), the save says which workflows to disable and re-enable; saving
+     again retries them.
 2. **Grant the app's service principal access to the data the jobs use.** The jobs run as
    the app's service principal (`run_as`, its application ID). Grant it `USE CATALOG` and
    `USE SCHEMA` on the catalogs and schemas the workflows work on, and `SELECT` on the

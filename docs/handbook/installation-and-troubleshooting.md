@@ -408,8 +408,8 @@ job cluster can't read. Fix: under **Settings → Jobs**, set the Workspace
 Deployment Path to a workspace folder the app's service principal can write
 to (e.g. `/Workspace/Shared/<app-name>-workflows`) and save. Ontos uploads
 the installed workflows' code there and points their jobs at it; start the
-job again. On a deployed app, Ontos now refuses to enable or start a
-workflow while the path is empty. If the run then fails reading data, grant
+job again. On a deployed app, Ontos now refuses to enable a workflow while
+the path is empty, and to start a job whose code is still in the container. If the run then fails reading data, grant
 the app's service principal `USE CATALOG`, `USE SCHEMA` and `SELECT` on what
 the job reads. See "Background Jobs Setup" in `CONFIGURING.md`.
 

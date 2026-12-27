@@ -469,12 +469,6 @@ class MaturityEvaluator:
                 and entity_dict.get("uc_table_status") == UC_TABLE_UNAUTHENTICATED):
             raise MaturityUcAuthenticationError(entity_dict.get("uc_table_name"))
 
-        if persist and entity_type == "Asset":
-            # Two evaluations of one asset (two quick edits) run one after the other:
-            # the second reads the snapshot the first stored, so it can't fire the same
-            # change. Taken after the dict is built, so the lock doesn't span the UC read.
-            _lock_asset_row(db, entity_id)
-
         entity_name = entity_dict.get("name")
         uc_notice = _uc_notice(entity_dict)
 
@@ -494,6 +488,13 @@ class MaturityEvaluator:
         tags_notice = None
         if entity_type == "Asset":
             tags_notice = self._add_uc_data(entity_dict, uc_data_groups(levels), uc_rows)
+
+        if persist and entity_type == "Asset":
+            # Two evaluations of one asset (two quick edits) run one after the other:
+            # the second reads the snapshot the first stored, so it can't fire the same
+            # change. Taken after the dict and its UC data are read, so the lock spans
+            # neither the table read nor the warehouse statements.
+            _lock_asset_row(db, entity_id)
 
         level_results = []
         achieved_order = None

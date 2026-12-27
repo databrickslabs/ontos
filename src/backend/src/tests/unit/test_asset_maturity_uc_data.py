@@ -807,3 +807,22 @@ def test_a_gate_parsed_only_by_its_evaluation_still_gets_its_code(db_session, mo
     gate = _gate(report, 'Linked gate 0')
     assert (gate.passed, gate.evaluated) == (False, True)
     assert gate.message_code == 'maturity_uc_data_disabled'
+
+
+def test_the_row_lock_is_taken_after_the_warehouse_statements(db_session, uc_data_on,
+                                                              monkeypatch):
+    # The FOR UPDATE must not span the statements (a cold warehouse would hold edits)
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Linked', ['ASSERT obj.upstream_count > 0'])
+    fake = FakeWorkspace(tables=[_orders()], lineage=[_lineage('orders', 1)])
+    calls = []
+    execute = fake.ws.statement_execution.execute_statement.side_effect
+    fake.ws.statement_execution.execute_statement.side_effect = (
+        lambda **kw: calls.append('statement') or execute(**kw))
+    real_lock = evaluator_module._lock_asset_row
+    monkeypatch.setattr(evaluator_module, '_lock_asset_row',
+                        lambda db, asset_id: calls.append('lock') or real_lock(db, asset_id))
+
+    _evaluate_stored(db_session, asset, fake)
+
+    assert calls == ['statement', 'lock']

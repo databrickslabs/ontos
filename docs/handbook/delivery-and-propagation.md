@@ -178,8 +178,9 @@ It can also publish certification and deprecation as the Unity Catalog system
 tag `system.certification_status` (`certified` / `deprecated`), which Discover,
 search and Genie read. This is an entry of type `certification` in the job's
 tag configuration, off by default. A table is `certified` when its data
-product, contract or asset has a certification level at or above `min_level`
-that has not expired (`certification_expires_at` after the run's start), and
+product, contract or asset has an effective certification level (the higher of
+its own and the inherited one, as Ontos shows it) at or above `min_level` and its
+certification has not expired (`certification_expires_at` after the run's start), and
 `deprecated` when the product or contract has a status in
 `deprecated_statuses` (default `deprecated`, `retired`); deprecated wins. The
 job needs `ASSIGN` on the tag and `APPLY TAG` (or ownership) on the tables. It

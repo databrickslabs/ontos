@@ -279,15 +279,19 @@ def certification_expired(expires_at: Any, now: datetime) -> bool:
 
 
 def certification_level(data: Dict[str, Any], entity: str, now: datetime) -> Optional[int]:
-    """The live certification level of a product, contract or asset in a reader row.
+    """The effective certification level of a product, contract or asset in a reader row.
 
-    ``<entity>_certification_level``, unless ``<entity>_certification_expires_at`` is at
-    or before ``now`` (the run's start): an expired certification is not certified, as
-    the maturity gate in the app counts it.
+    As in the app: ``max(own, inherited)`` (``<entity>_certification_level`` and
+    ``<entity>_inherited_certification_level``), and none when
+    ``<entity>_certification_expires_at`` is at or before ``now`` (the run's start), as
+    the maturity gate counts an expired certification.
     """
     if certification_expired(data.get(f"{entity}_certification_expires_at"), now):
         return None
-    return _level(data.get(f"{entity}_certification_level"))
+    levels = [level for level in (_level(data.get(f"{entity}_certification_level")),
+                                  _level(data.get(f"{entity}_inherited_certification_level")))
+              if level is not None]
+    return max(levels) if levels else None
 
 
 def _product_fields(r: Dict[str, Any]) -> Dict[str, Any]:
@@ -311,6 +315,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                c.status AS contract_status,
                c.certification_level AS contract_certification_level,
                c.certification_expires_at AS contract_certification_expires_at,
+               c.inherited_certification_level AS contract_inherited_certification_level,
                c.data_product AS product_name_from_contract,
                o.id   AS object_id,
                o.name AS schema_name,
@@ -331,6 +336,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                p.status AS product_status,
                p.certification_level AS product_certification_level,
                p.certification_expires_at AS product_certification_expires_at,
+               p.inherited_certification_level AS product_inherited_certification_level,
                pd.name AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -384,12 +390,16 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
                 "contract_status": r.get("contract_status"),
                 "contract_certification_level": r.get("contract_certification_level"),
                 "contract_certification_expires_at": r.get("contract_certification_expires_at"),
+                "contract_inherited_certification_level":
+                    r.get("contract_inherited_certification_level"),
                 "product_id": r.get("product_id"),
                 "product_name": r.get("product_name") or r.get("product_name_from_contract"),
                 "product_version": r.get("product_version"),
                 "product_status": r.get("product_status"),
                 "product_certification_level": r.get("product_certification_level"),
                 "product_certification_expires_at": r.get("product_certification_expires_at"),
+                "product_inherited_certification_level":
+                    r.get("product_inherited_certification_level"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
                 "contract_additional_domains": r.get("contract_additional_domains") or [],
@@ -495,14 +505,17 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
                c.status      AS contract_status,
                c.certification_level AS contract_certification_level,
                c.certification_expires_at AS contract_certification_expires_at,
+               c.inherited_certification_level AS contract_inherited_certification_level,
                a.certification_level AS asset_certification_level,
                a.certification_expires_at AS asset_certification_expires_at,
+               a.inherited_certification_level AS asset_inherited_certification_level,
                p.id          AS product_id,
                p.name        AS product_name,
                p.version     AS product_version,
                p.status      AS product_status,
                p.certification_level AS product_certification_level,
                p.certification_expires_at AS product_certification_expires_at,
+               p.inherited_certification_level AS product_inherited_certification_level,
                pd.name       AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -573,14 +586,20 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
                 "contract_status": r.get("contract_status"),
                 "contract_certification_level": r.get("contract_certification_level"),
                 "contract_certification_expires_at": r.get("contract_certification_expires_at"),
+                "contract_inherited_certification_level":
+                    r.get("contract_inherited_certification_level"),
                 "asset_certification_level": r.get("asset_certification_level"),
                 "asset_certification_expires_at": r.get("asset_certification_expires_at"),
+                "asset_inherited_certification_level":
+                    r.get("asset_inherited_certification_level"),
                 "product_id": r.get("product_id"),
                 "product_name": r.get("product_name"),
                 "product_version": r.get("product_version"),
                 "product_status": r.get("product_status"),
                 "product_certification_level": r.get("product_certification_level"),
                 "product_certification_expires_at": r.get("product_certification_expires_at"),
+                "product_inherited_certification_level":
+                    r.get("product_inherited_certification_level"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
                 "asset_additional_domains": r.get("asset_additional_domains") or [],
@@ -806,6 +825,7 @@ def read_output_ports_without_contract(
                p.status AS product_status,
                p.certification_level AS product_certification_level,
                p.certification_expires_at AS product_certification_expires_at,
+               p.inherited_certification_level AS product_inherited_certification_level,
                pd.name AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3

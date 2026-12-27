@@ -205,6 +205,27 @@ def test_an_expired_certification_is_not_certified(ts, entity, expires_at, expec
     assert d.certification_status == expected
 
 
+@pytest.mark.parametrize("entity", ["product", "contract", "asset"])
+@pytest.mark.parametrize("own, inherited, expires_at, expected", [
+    (None, 2, None, 2),  # certified only through inheritance
+    (1, 3, None, 3),  # max(own, inherited), as in the app
+    (3, 1, None, 3),
+    (None, 2, NOW - timedelta(days=1), None),  # expired: not certified at all
+])
+def test_the_effective_level_is_max_of_own_and_inherited(ts, entity, own, inherited,
+                                                          expires_at, expected):
+    source, rows = _rows(entity, expires_at)
+    rows[0][f"{entity}_certification_level"] = own
+    rows[0][f"{entity}_inherited_certification_level"] = inherited
+    build = ts.build_asset_tag_infos if source == "asset" else ts.build_dataset_tag_infos
+
+    [d] = build(rows, None, None, now=NOW)
+
+    assert getattr(d, f"{entity}_certification_level") == expected
+    ts.apply_certification_status([d], ts.CertificationMapping())
+    assert d.certification_status == ("certified" if expected else None)
+
+
 def test_an_output_port_product_whose_certification_expired_is_not_certified(ts):
     row = {"physical_name": TABLE, "product_id": "p1", "product_name": "orders",
            "product_status": "active", "product_certification_level": 2,

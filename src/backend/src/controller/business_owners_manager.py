@@ -141,8 +141,8 @@ class BusinessOwnersManager:
             # Reload with role
             db_owner = self._owner_repo.get_with_role(db, db_owner.id)
             logger.info(
-                f"Assigned {assignee} as '{db_role.name}' "
-                f"for {owner_in.object_type}:{owner_in.object_id}"
+                "Assigned %s as '%s' for %s:%s",
+                assignee, db_role.name, owner_in.object_type, owner_in.object_id,
             )
             return self._to_read(db_owner)
         except IntegrityError as e:

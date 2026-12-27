@@ -111,7 +111,7 @@ class BusinessOwnerRepository(CRUDBase[BusinessOwnerDb, BusinessOwnerCreate, Bus
                 .first()
             )
         except SQLAlchemyError as e:
-            logger.error(f"Database error checking existing group ownership: {e}", exc_info=True)
+            logger.error("Database error checking existing group ownership: %s", e, exc_info=True)
             db.rollback()
             raise
 

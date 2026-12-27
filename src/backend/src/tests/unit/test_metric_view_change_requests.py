@@ -535,6 +535,26 @@ class TestDecisionAndDelivery:
         assert [a['action'] for a in audits][-2:] == [
             'METRIC_VIEW_CHANGE_REQUEST_DELIVERED', 'METRIC_VIEW_CHANGE_REQUEST_APPLIED']
 
+    def test_direct_runs_its_statement_with_no_database_transaction_open(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        # The statement can wait minutes for a warehouse: no pooled connection is held
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        delivery.settings.DELIVERY_MODE_INDIRECT = True
+        execute = app_ws.statement_execution.execute_statement
+        applies = execute.side_effect
+        seen = []
+        execute.side_effect = lambda **kw: (seen.append(db_session.in_transaction()),
+                                            applies(**kw))[1]
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        assert seen == [False]
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'delivered' and row.delivery_mode == 'direct,indirect,manual'
+        assert len(_notifications(db_session, module.MANUAL_TITLE_KEY)) == 1
+
     def test_direct_with_a_read_back_that_differs_is_delivered_but_not_the_baseline(
         self, db_session, manager, asset, ws, review, delivery, app_ws
     ):

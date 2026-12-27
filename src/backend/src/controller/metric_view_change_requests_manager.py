@@ -41,6 +41,7 @@ asset. Ontos proposes; only Direct delivery (opt-in) applies a definition itself
   view's FQN and the digests of the base and proposed definitions.
 """
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
@@ -103,6 +104,21 @@ class _DeliveryError(Exception):
         self.code = code
         self.message = message
         self.params = params
+
+
+@dataclass(frozen=True)
+class _DirectTarget:
+    """What Direct delivery needs of a request, read before the session lets go of it."""
+    id: str
+    fqn: str
+    requested_by: str
+    proposed_definition: str
+    base_digest: str
+
+    @classmethod
+    def of(cls, row: MetricViewChangeRequestDb) -> '_DirectTarget':
+        return cls(id=str(row.id), fqn=row.metric_view_fqn, requested_by=row.requested_by,
+                   proposed_definition=row.proposed_definition, base_digest=row.base_digest)
 
 
 def _now() -> datetime:
@@ -691,16 +707,21 @@ class MetricViewChangeRequestsManager:
         references: List[str] = []
         read_back: Optional[str] = None
         try:
+            if 'direct' in modes:
+                # Outside the savepoint, with the transaction ended first: the statement
+                # can wait minutes for a warehouse to start and needs no database, so no
+                # pooled connection is held meanwhile. Still first, as nothing undoes it.
+                target = _DirectTarget.of(row)
+                self._db.commit()
+                direct = self._deliver_direct(target, ddl)
+                read_back = direct.pop('read_back_definition', None)
+                details['direct'] = direct
+                if not direct['dry_run']:
+                    references.append(target.fqn)
             # A savepoint: a failed delivery drops the notifications it created. The
             # files of Indirect come last (it puts them back itself when a write
             # fails), so no later step can fail and leave them behind.
             with self._db.begin_nested():
-                if 'direct' in modes:
-                    direct = self._deliver_direct(row, ddl)
-                    read_back = direct.pop('read_back_definition', None)
-                    details['direct'] = direct
-                    if not direct['dry_run']:
-                        references.append(row.metric_view_fqn)
                 if 'manual' in modes:
                     recipients = self._deliver_manual(row, ddl)
                     details['manual'] = {'recipients': recipients}
@@ -784,7 +805,7 @@ class MetricViewChangeRequestsManager:
             logger.warning("Could not record the baseline of %s after Direct delivery",
                            row.metric_view_fqn, exc_info=True)
 
-    def _check_base_unchanged(self, service: Any, row: MetricViewChangeRequestDb) -> None:
+    def _check_base_unchanged(self, service: Any, target: _DirectTarget) -> None:
         """Refuse to replace a definition other than the one the reviewers approved against.
 
         Read as the app, which applies the statement, right before it. Fails closed:
@@ -802,23 +823,23 @@ class MetricViewChangeRequestsManager:
                                  'Direct delivery is not available.')
         current = None
         try:
-            table = ws.tables.get(full_name=row.metric_view_fqn)
+            table = ws.tables.get(full_name=target.fqn)
             definition = getattr(table, 'view_definition', None) or ''
             current = parse_metric_view_definition(definition)
         except Exception:
-            logger.warning("Could not read %s before Direct delivery", row.metric_view_fqn,
+            logger.warning("Could not read %s before Direct delivery", target.fqn,
                            exc_info=True)
         if current is None:
             raise _DeliveryError(
                 'metric_view_delivery_base_unreadable',
                 'The current definition could not be read, so nothing was applied.')
-        if _digest(current) != row.base_digest:
+        if _digest(current) != target.base_digest:
             raise _DeliveryError(
                 'metric_view_base_stale',
                 'The metric view changed in Unity Catalog since this change was written, '
                 'so nothing was applied. Write a new draft.')
 
-    def _deliver_direct(self, row: MetricViewChangeRequestDb, ddl: str) -> Dict[str, Any]:
+    def _deliver_direct(self, target: _DirectTarget, ddl: str) -> Dict[str, Any]:
         """The ``ALTER VIEW`` run on a SQL warehouse (``DeliveryService`` Direct mode)."""
         from src.controller.delivery_service import (
             DeliveryChangeType, DeliveryMode, DeliveryPayload, get_delivery_service,
@@ -828,12 +849,12 @@ class MetricViewChangeRequestsManager:
         except RuntimeError:
             raise _DeliveryError('metric_view_delivery_direct_unavailable',
                                  'Direct delivery is not available.')
-        self._check_base_unchanged(service, row)
+        self._check_base_unchanged(service, target)
         results = service.deliver(DeliveryPayload(
             change_type=DeliveryChangeType.METRIC_VIEW_UPDATE, entity_type='MetricView',
-            entity_id=row.metric_view_fqn, user=row.requested_by,
-            data={'request_id': str(row.id), 'fqn': row.metric_view_fqn, 'ddl': ddl,
-                  'definition': row.proposed_definition},
+            entity_id=target.fqn, user=target.requested_by,
+            data={'request_id': target.id, 'fqn': target.fqn, 'ddl': ddl,
+                  'definition': target.proposed_definition},
         ), modes=[DeliveryMode.DIRECT]).results
         result = results[0] if results else None
         if result is None or not result.success:

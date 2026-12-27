@@ -292,9 +292,20 @@ export type QualityRuleConflict = {
   winner_check_ids: string[]
   contract_required: boolean | null
 }
+/** A rule DQX can't run, with the code of the reason (`dqx_*`, #2235) */
+export type QualityRuleNotExecutable = {
+  check_id: string | null
+  name: string | null
+  schema_object: string | null
+  property: string | null
+  code: string
+  params: Record<string, unknown>
+}
 export type QualityRuleValidation = {
   unknown_rules: QualityRuleUnknown[]
   conflicts: QualityRuleConflict[]
+  /** Absent from servers before #2235 */
+  not_executable?: QualityRuleNotExecutable[]
 }
 
 // ODCS compliant quality rule (matches backend QualityRule model)

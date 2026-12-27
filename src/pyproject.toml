@@ -42,6 +42,28 @@ dependencies = [
     "fpdf2>=2.8.0",
 ]
 
+# DQX, for tests only: validates the ODCS -> DQX translator's output against
+# DQX's own check validator (#2235). The backend emits plain dicts and never
+# imports DQX, and DQX pins sqlalchemy<2.1 while the backend runs 2.1, so DQX
+# goes in this env only, without its dependencies (its validator doesn't use
+# sqlalchemy). Run: `hatch -e dqx run test`. Keep the DQX pin equal to the
+# data_quality_checks job environment's.
+[tool.hatch.envs.dqx]
+template = "dev"
+extra-dependencies = [
+    "databricks-labs-blueprint>=0.10.2,<=0.13",
+    "zstandard>=0.25.0",
+]
+# pyspark-client (Spark Connect, no JVM) gives DQX's check functions their
+# signatures. 4.0.x: its protobuf code matches the backend's protobuf 5 (4.1 on
+# need protobuf 6); its grpcio-status minimum isn't needed to import.
+post-install-commands = [
+    "pip install --no-deps databricks-labs-dqx==0.17.2 pyspark-client==4.0.5",
+]
+
+[tool.hatch.envs.dqx.scripts]
+test = "pytest --no-cov -p no:cacheprovider -q backend/src/tests/unit/test_odcs_dqx_translator_dqx_schema.py {args}"
+
 [tool.hatch.metadata]
 allow-direct-references = true
 

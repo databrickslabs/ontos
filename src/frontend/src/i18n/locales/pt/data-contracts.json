@@ -1187,7 +1187,28 @@
       "requiredButNullable": "{{target}} é obrigatório no contrato, mas uma regra de {{origin}} permite nulos. O contrato prevalece.",
       "nullableButRequired": "{{target}} permite nulos no contrato, mas uma regra de {{origin}} exige um valor. O contrato prevalece.",
       "thresholds": "{{target}}: limites diferentes para {{metric}} de fontes diferentes.",
-      "wins": "usada nos gates"
+      "wins": "usada nos gates",
+      "notExecutableRule": "\"{{name}}\" ({{target}}) não é executada no DQX: {{reason}}",
+      "notExecutable": {
+        "fallback": "motivo {{code}}.",
+        "dqx_rule_text": "uma regra de texto descreve uma regra e não tem nada para executar.",
+        "dqx_rule_type_unsupported": "o tipo de regra \"{{type}}\" não é suportado.",
+        "dqx_level_contract": "uma regra no nível do contrato não tem uma única tabela onde ser executada.",
+        "dqx_metric_missing": "a regra não tem métrica.",
+        "dqx_metric_unknown": "\"{{rule}}\" não é uma métrica ODCS.",
+        "dqx_metric_legacy": "o nome legado \"{{rule}}\" não tem uma métrica única; reescreva a regra com uma métrica e argumentos.",
+        "dqx_metric_level": "{{metric}} não se aplica a este nível ({{level}}).",
+        "dqx_threshold_missing": "a regra não tem limite (mustBe, mustBeLessThan, ...).",
+        "dqx_threshold_invalid": "o limite {{field}} não é um número nem um intervalo válido ({{value}}).",
+        "dqx_unit_unsupported": "{{metric}} não pode ser medida em \"{{unit}}\".",
+        "dqx_arguments_invalid": "o argumento \"{{argument}}\" está ausente ou não é uma lista de valores.",
+        "dqx_pattern_invalid": "o padrão não é uma expressão regular válida ou tem mais de 200 caracteres.",
+        "dqx_sql_query_missing": "a regra SQL não tem consulta.",
+        "dqx_sql_query_invalid": "a consulta deve ser uma única instrução SELECT (um marcador ${property} precisa de uma coluna).",
+        "dqx_sql_query_unsafe": "a consulta contém uma instrução que altera dados.",
+        "dqx_custom_engine_unsupported": "regras personalizadas só são executadas com o motor \"dqx\" (esta: \"{{engine}}\").",
+        "dqx_custom_implementation_invalid": "a implementação não tem um check DQX válido (check.function, arguments, criticality error ou warn)."
+      }
     }
   },
   "dqx": {

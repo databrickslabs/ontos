@@ -1187,7 +1187,28 @@
       "requiredButNullable": "{{target}} ist im Vertrag erforderlich, aber eine Regel aus {{origin}} erlaubt Nullwerte. Der Vertrag gilt.",
       "nullableButRequired": "{{target}} darf im Vertrag leer sein, aber eine Regel aus {{origin}} verlangt einen Wert. Der Vertrag gilt.",
       "thresholds": "{{target}}: unterschiedliche Schwellenwerte für {{metric}} aus verschiedenen Quellen.",
-      "wins": "für Gates verwendet"
+      "wins": "für Gates verwendet",
+      "notExecutableRule": "„{{name}}“ ({{target}}) läuft nicht in DQX: {{reason}}",
+      "notExecutable": {
+        "fallback": "Grund {{code}}.",
+        "dqx_rule_text": "eine Textregel beschreibt eine Regel und enthält nichts Ausführbares.",
+        "dqx_rule_type_unsupported": "der Regeltyp „{{type}}“ wird nicht unterstützt.",
+        "dqx_level_contract": "eine Regel auf Vertragsebene hat keine einzelne Tabelle, auf der sie laufen kann.",
+        "dqx_metric_missing": "die Regel hat keine Metrik.",
+        "dqx_metric_unknown": "„{{rule}}“ ist keine ODCS-Metrik.",
+        "dqx_metric_legacy": "der Altname „{{rule}}“ hat keine eindeutige Metrik; schreiben Sie die Regel mit Metrik und Argumenten neu.",
+        "dqx_metric_level": "{{metric}} gilt nicht auf dieser Ebene ({{level}}).",
+        "dqx_threshold_missing": "die Regel hat keinen Schwellenwert (mustBe, mustBeLessThan, ...).",
+        "dqx_threshold_invalid": "der Schwellenwert {{field}} ist keine Zahl und kein gültiger Bereich ({{value}}).",
+        "dqx_unit_unsupported": "{{metric}} kann nicht in „{{unit}}“ gemessen werden.",
+        "dqx_arguments_invalid": "das Argument „{{argument}}“ fehlt oder ist keine Werteliste.",
+        "dqx_pattern_invalid": "das Muster ist kein gültiger regulärer Ausdruck oder länger als 200 Zeichen.",
+        "dqx_sql_query_missing": "die SQL-Regel hat keine Abfrage.",
+        "dqx_sql_query_invalid": "die Abfrage muss eine einzelne SELECT-Anweisung sein (ein ${property}-Platzhalter braucht eine Spalte).",
+        "dqx_sql_query_unsafe": "die Abfrage enthält eine Anweisung, die Daten ändert.",
+        "dqx_custom_engine_unsupported": "benutzerdefinierte Regeln laufen nur mit der Engine „dqx“ (diese: „{{engine}}“).",
+        "dqx_custom_implementation_invalid": "die Implementierung enthält keinen gültigen DQX-Check (check.function, arguments, criticality error oder warn)."
+      }
     }
   },
   "dqx": {

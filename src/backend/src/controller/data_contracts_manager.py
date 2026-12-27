@@ -6604,18 +6604,26 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
     def quality_rule_validation(self, db, contract_id: str) -> Dict[str, Any]:
         """Unknown rule names and conflicts between sources on a contract's quality
-        rules (#1101). The caller has checked the contract may be read."""
+        rules (#1101), and the rules DQX can't run, with the code of the reason
+        (#2235). The caller has checked the contract may be read."""
         from dataclasses import asdict
+        from src.utils.odcs_dqx_translator import RuleTarget as DqxTarget, translate_rules
         from src.utils.quality_rule_model import RuleTarget, find_conflicts, unknown_rules
 
+        rows = self._contract_quality_checks(db, contract_id)
         targets = [
             RuleTarget(check=check, schema_object=object_name, property=property_name,
                        property_required=required if property_name is not None else None)
-            for check, object_name, property_name, required in self._contract_quality_checks(db, contract_id)
+            for check, object_name, property_name, required in rows
         ]
+        translation = translate_rules(
+            (check, DqxTarget(schema_object=object_name, property=property_name, contract_id=contract_id))
+            for check, object_name, property_name, _required in rows
+        )
         return {
             'unknown_rules': [asdict(u) for u in unknown_rules(targets)],
             'conflicts': [asdict(c) for c in find_conflicts(targets)],
+            'not_executable': [asdict(u) for u in translation.unmappable],
         }
 
     @staticmethod

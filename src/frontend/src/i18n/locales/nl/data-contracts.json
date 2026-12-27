@@ -1187,7 +1187,28 @@
       "requiredButNullable": "{{target}} is verplicht in het contract, maar een regel uit {{origin}} staat lege waarden toe. Het contract geldt.",
       "nullableButRequired": "{{target}} mag leeg zijn in het contract, maar een regel uit {{origin}} vereist een waarde. Het contract geldt.",
       "thresholds": "{{target}}: verschillende drempels voor {{metric}} uit verschillende bronnen.",
-      "wins": "gebruikt voor gates"
+      "wins": "gebruikt voor gates",
+      "notExecutableRule": "\"{{name}}\" ({{target}}) wordt niet uitgevoerd in DQX: {{reason}}",
+      "notExecutable": {
+        "fallback": "reden {{code}}.",
+        "dqx_rule_text": "een tekstregel beschrijft een regel en heeft niets om uit te voeren.",
+        "dqx_rule_type_unsupported": "het regeltype \"{{type}}\" wordt niet ondersteund.",
+        "dqx_level_contract": "een regel op contractniveau heeft geen enkele tabel om op te draaien.",
+        "dqx_metric_missing": "de regel heeft geen metriek.",
+        "dqx_metric_unknown": "\"{{rule}}\" is geen ODCS-metriek.",
+        "dqx_metric_legacy": "de verouderde naam \"{{rule}}\" heeft geen eenduidige metriek; herschrijf de regel met een metriek en argumenten.",
+        "dqx_metric_level": "{{metric}} geldt niet op dit niveau ({{level}}).",
+        "dqx_threshold_missing": "de regel heeft geen drempelwaarde (mustBe, mustBeLessThan, ...).",
+        "dqx_threshold_invalid": "de drempelwaarde {{field}} is geen getal en geen geldig bereik ({{value}}).",
+        "dqx_unit_unsupported": "{{metric}} kan niet in \"{{unit}}\" worden gemeten.",
+        "dqx_arguments_invalid": "het argument \"{{argument}}\" ontbreekt of is geen lijst met waarden.",
+        "dqx_pattern_invalid": "het patroon is geen geldige reguliere expressie of is langer dan 200 tekens.",
+        "dqx_sql_query_missing": "de SQL-regel heeft geen query.",
+        "dqx_sql_query_invalid": "de query moet één SELECT-statement zijn (een ${property}-plaatshouder heeft een kolom nodig).",
+        "dqx_sql_query_unsafe": "de query bevat een statement dat gegevens wijzigt.",
+        "dqx_custom_engine_unsupported": "aangepaste regels draaien alleen met de engine \"dqx\" (deze: \"{{engine}}\").",
+        "dqx_custom_implementation_invalid": "de implementatie bevat geen geldige DQX-check (check.function, arguments, criticality error of warn)."
+      }
     }
   },
   "dqx": {

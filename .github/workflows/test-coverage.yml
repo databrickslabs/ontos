@@ -66,6 +66,21 @@ jobs:
             --cov-report=html \
             -v
 
+      - name: Validate the ODCS -> DQX translator output with DQX
+        working-directory: ./src
+        # DQX lives in its own hatch env (it pins sqlalchemy<2.1; the backend
+        # doesn't import it), see [tool.hatch.envs.dqx] in pyproject.toml.
+        env:
+          DATABRICKS_HOST: https://test.databricks.com
+          DATABRICKS_WAREHOUSE_ID: test_warehouse_id
+          DATABRICKS_CATALOG: test_catalog
+          DATABRICKS_SCHEMA: test_schema
+          DATABRICKS_VOLUME: test_volume
+          APP_AUDIT_LOG_DIR: /tmp/audit_logs
+        run: |
+          hatch -e dqx run pip install --require-hashes -r backend/requirements.txt
+          hatch -e dqx run test
+
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:

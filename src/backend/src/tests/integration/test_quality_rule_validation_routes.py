@@ -238,3 +238,34 @@ def test_an_editor_save_of_a_v30_contract_keeps_metric_legacy_name_and_arguments
     (rule,) = client.get(f"/api/data-contracts/{contract['cid']}").json()['qualityRules']
     assert (rule['metric'], rule['rule'], rule['arguments'], rule['origin']) == \
         ('invalidValues', 'unique', {'validValues': ['kg']}, 'ontology')
+
+
+# ── rules DQX can't run (#2235) ─────────────────────────────────────────────
+
+def test_rules_dqx_cannot_run_are_listed_with_the_code_of_the_reason(client, db_session, contract):
+    _add(db_session, contract, name='rows', type='library', metric='rowCount', must_be_gt='0')
+    _add(db_session, contract, name='no nulls', type='library', metric='nullValues', must_be='0',
+         property_id=contract['required'])
+    text = _add(db_session, contract, name='be nice', type='text', description='be nice')
+    legacy = _add(db_session, contract, name='sides', type='library', rule='enumValues', must_be='BUY,SELL',
+                  property_id=contract['nullable'])
+    no_threshold = _add(db_session, contract, name='unique', type='library', rule='unique',
+                        metric='duplicateValues', property_id=contract['required'])
+
+    body = _validation(client, contract['cid'])
+
+    listed = {(x['check_id'], x['code'], x['property']) for x in body['not_executable']}
+    assert listed == {
+        (text, 'dqx_rule_text', None),
+        (legacy, 'dqx_metric_legacy', 'note'),
+        (no_threshold, 'dqx_threshold_missing', 'order_id'),
+    }
+    by_id = {x['check_id']: x for x in body['not_executable']}
+    assert by_id[legacy]['params'] == {'rule': 'enumValues'}
+    assert by_id[legacy]['schema_object'] == 'orders'
+    assert by_id[legacy]['name'] == 'sides'
+
+
+def test_a_contract_whose_rules_all_run_lists_none(client, db_session, contract):
+    _add(db_session, contract, name='rows', type='library', metric='rowCount', must_be_ge='1')
+    assert _validation(client, contract['cid'])['not_executable'] == []

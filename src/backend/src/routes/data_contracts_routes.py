@@ -2534,7 +2534,8 @@ async def get_quality_rule_validation(
 ):
     """Unknown rule names and conflicts between sources on the contract's quality
     rules (#1101). For gating, the contract's rule (or the column's ``required``
-    flag) wins; the list says which."""
+    flag) wins; the list says which. ``not_executable`` lists the rules DQX can't
+    run, each with the code of the reason (#2235)."""
     error = None
     try:
         return manager.quality_rule_validation(db, contract_id)

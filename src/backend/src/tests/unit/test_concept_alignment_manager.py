@@ -479,6 +479,37 @@ class TestEmbeddingCalls:
         assert backend.vector_rank.call_count == 1
 
 
+def test_an_accepted_alignment_is_not_a_cross_scheme_conflict(db_session, smm):
+    """Re-importing the collection of an aligned concept must not fail on the alignment context."""
+    from rdflib import Graph
+
+    from src.repositories.rdf_triples_repository import rdf_triples_repo
+
+    # the concept as an import stored it, in its own collection
+    rdf_triples_repo.add_triple(
+        db_session,
+        subject_uri=A,
+        predicate_uri=str(RDF.type),
+        object_value="http://www.w3.org/2004/02/skos/core#Concept",
+        object_is_uri=True,
+        context_name=MINE,
+    )
+    _mgr(db_session, smm).accept(A, B, "skos:closeMatch", "ann")
+    incoming = Graph()
+    incoming.add((URIRef(A), RDF.type, URIRef("http://www.w3.org/2004/02/skos/core#Concept")))
+    assert smm._detect_cross_scheme_iri_conflicts(incoming, MINE) == []
+    # a real second scheme is still a conflict
+    rdf_triples_repo.add_triple(
+        db_session,
+        subject_uri=A,
+        predicate_uri=str(RDF.type),
+        object_value="http://www.w3.org/2004/02/skos/core#Concept",
+        object_is_uri=True,
+        context_name=FIBO,
+    )
+    assert smm._detect_cross_scheme_iri_conflicts(incoming, MINE) == [(A, FIBO)]
+
+
 def test_alignments_do_not_touch_the_caches(db_session, smm):
     concepts = smm._cached_concepts
     smm._cache["x"] = "kept"

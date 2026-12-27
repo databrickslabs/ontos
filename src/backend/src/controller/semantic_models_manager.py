@@ -46,6 +46,7 @@ from src.models.ontology import (
     ConceptSearchResult
 )
 from src.repositories.semantic_models_repository import semantic_models_repo
+from src.controller.concept_alignment.types import CONCEPT_ALIGNMENT_CONTEXT
 from src.repositories.rdf_triples_repository import rdf_triples_repo
 from src.repositories.app_settings_repository import app_settings_repo
 from src.common.app_state import get_app_state_manager
@@ -7191,7 +7192,12 @@ class SemanticModelsManager(SearchableAsset):
             other_contexts = {
                 row.context_name
                 for row in existing_rows
-                if row.context_name and row.context_name != target_context
+                # The alignment links of a concept live in an internal context of their own
+                # (#2189): they are not a second scheme holding the concept. The other internal
+                # contexts hold entity or collection subjects, never a typed concept.
+                if row.context_name
+                and row.context_name != target_context
+                and row.context_name != CONCEPT_ALIGNMENT_CONTEXT
             }
             for other in sorted(other_contexts):
                 conflicts.append((subject_uri, other))

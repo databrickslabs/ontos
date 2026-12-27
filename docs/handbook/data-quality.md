@@ -188,10 +188,11 @@ saves, new versions and clones:
 A rule's **fingerprint** is the SHA-256 of its target (schema object and
 column, any letter case) and its normalized rule: the type; for library
 rules the metric (a legacy name through the alias table) and the
-arguments (keys sorted, value lists as sets); for SQL rules the query
-without its layout; for custom rules the engine and implementation; the
-operators, with numbers compared as numbers; and the unit (`rows` when
-none). Name, description, severity, dimension, schedule and origin are
+arguments (keys sorted, value lists as sets, JSON types kept, so the
+valid values `"01"`, `"1"` and `1` are three different rules); for SQL
+rules the query without its layout; for custom rules the engine and
+implementation; the operators, with numbers compared as numbers (`1000`
+equals `1000.0`); and the unit (`rows` when none). Name, description, severity, dimension, schedule and origin are
 not part of it, so the same rule arriving from two sources gets the same
 fingerprint.
 

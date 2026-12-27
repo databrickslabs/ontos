@@ -137,6 +137,34 @@ def test_numbers_compare_as_numbers():
         qrm.rule_fingerprint(_check(metric='rowCount', must_be_gt='1000.0'), 't', None)
 
 
+def test_numeric_text_in_arguments_keeps_its_json_type():
+    """Valid values with leading zeros (state or zip codes) are text: "01", "1"
+    and 1 are three different rules, and so are "1.0" and "1"."""
+    def fp(values):
+        return qrm.rule_fingerprint(
+            _check(metric='invalidValues', arguments={'validValues': values}, must_be='0'), 't', 'c')
+
+    prints = [fp(['01', '02']), fp(['1', '2']), fp([1, 2]), fp(['1.0']), fp(['1'])]
+    assert len(set(prints)) == len(prints)
+    # JSON numbers still compare as numbers, and the order of a value set doesn't matter
+    assert fp([1, 2]) == fp([2.0, 1])
+
+
+def test_numeric_text_in_a_custom_implementation_keeps_its_json_type():
+    a = _check(type='custom', engine='dqx', implementation='{"allowed": ["01"]}', must_be='0')
+    b = _check(type='custom', engine='dqx', implementation='{"allowed": ["1"]}', must_be='0')
+    assert qrm.rule_fingerprint(a, 't', 'c') != qrm.rule_fingerprint(b, 't', 'c')
+
+
+def test_leading_zero_valid_values_are_no_threshold_conflict():
+    zero = _check(id='z', origin='contract', metric='invalidValues',
+                  arguments={'validValues': ['01', '02']}, must_be='0')
+    plain = _check(id='p', origin='ontology', metric='invalidValues',
+                   arguments='{"validValues": ["1", "2"]}', must_be='5')
+    targets = [qrm.RuleTarget(check=c, schema_object='orders', property='state') for c in (zero, plain)]
+    assert qrm.find_conflicts(targets) == []
+
+
 def test_argument_key_order_and_value_set_order_do_not_matter():
     a = _check(metric='invalidValues', arguments={'validValues': ['b', 'a'], 'x': 1}, must_be='0')
     b = _check(metric='invalidValues', arguments='{"x": 1, "validValues": ["a", "b"]}', must_be='0')

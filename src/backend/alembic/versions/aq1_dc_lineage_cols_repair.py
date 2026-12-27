@@ -64,17 +64,22 @@ def upgrade() -> None:
             op.execute(f'CREATE INDEX IF NOT EXISTS {index_name} ON {_TABLE} ({column})')
 
     has_parent_fk = any(
-        fk['constrained_columns'] == ['parent_contract_id'] for fk in insp.get_foreign_keys(_TABLE)
+        fk['constrained_columns'] == ['parent_contract_id'] and fk['referred_table'] == _TABLE
+        for fk in insp.get_foreign_keys(_TABLE)
     )
     if not has_parent_fk:
+        # One statement, so one transaction even under AUTOCOMMIT, and the table locked
+        # against writes first: no dangling link can be written between the cleanup
+        # and the key.
         op.execute(
+            f'DO $$ BEGIN '
+            f'LOCK TABLE {_TABLE} IN SHARE ROW EXCLUSIVE MODE; '
             f'UPDATE {_TABLE} SET parent_contract_id = NULL '
             f'WHERE parent_contract_id IS NOT NULL '
-            f'AND parent_contract_id NOT IN (SELECT id FROM {_TABLE})'
-        )
-        op.execute(
+            f'AND parent_contract_id NOT IN (SELECT id FROM {_TABLE}); '
             f'ALTER TABLE {_TABLE} ADD CONSTRAINT {_FK_NAME} FOREIGN KEY (parent_contract_id) '
-            f'REFERENCES {_TABLE} (id) ON DELETE SET NULL'
+            f'REFERENCES {_TABLE} (id) ON DELETE SET NULL; '
+            f'END $$'
         )
 
 

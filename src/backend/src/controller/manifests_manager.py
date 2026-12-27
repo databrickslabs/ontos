@@ -256,7 +256,8 @@ class ManifestsManager:
 
     def collect_content(self, product_id: str) -> Dict[str, Any]:
         """The ``(content, digests, subject)`` of the product's current state, from strict
-        exports (a partial export is never sealed). Raises ``CanonicalizationError`` on a
+        exports (a partial export is never sealed) with full read access to the product's
+        compliance template values. Raises ``CanonicalizationError`` on a
         float or other value the ADR rejects."""
         from src.repositories.data_products_repository import data_product_repo
         from src.repositories.entity_domain_association_repository import entity_domain_repo
@@ -269,8 +270,13 @@ class ManifestsManager:
             raise ManifestError(
                 'product_not_found', f'Data product {product_id} not found',
                 product_id=product_id)
+        from src.controller.compliance_template_exchange import ValuesReadAccess
+
         product = self._products.get_product(product_id)
-        odps = self._products.build_odps_export(product_id, self._db, strict=True)
+        # A system serializer (as the product's Git file): the seal carries the compliance
+        # template values whoever seals, so a change to them is content drift
+        odps = self._products.build_odps_export(
+            product_id, self._db, compliance_read=ValuesReadAccess(values=True), strict=True)
 
         odcs: Dict[str, Any] = {}
         for port in odps.get('outputPorts') or []:

@@ -232,6 +232,40 @@ def test_sealing_an_unknown_product_is_404(client, enabled):
     assert _seal(client, str(uuid.uuid4())).status_code == 404
 
 
+def test_the_seal_carries_the_compliance_template_values(client, enabled, db_session):
+    from src.controller.compliance_templates_manager import compliance_templates_manager
+    from src.models.compliance_templates import (
+        ComplianceFieldCreate,
+        ComplianceTemplateCreate,
+        ComplianceValueWrite,
+    )
+    for old in compliance_templates_manager.list_templates(db_session, entity_type='data_product'):
+        compliance_templates_manager.delete_template(db_session, template_id=old.id)
+    template = compliance_templates_manager.create_template(
+        db_session, payload=ComplianceTemplateCreate(
+            name='Governance', entity_type='data_product',
+            fields=[ComplianceFieldCreate(key='tier', label='Tier', reference_id='tier')]),
+        user_email='admin@example.com')
+    template = compliance_templates_manager.set_active(
+        db_session, template_id=template.id, active=True)
+    product_id = _product(client)
+
+    def _set_tier(value):
+        compliance_templates_manager.replace_values(
+            db_session, entity_type='data_product', entity_id=product_id,
+            writes=[ComplianceValueWrite(field_id=template.fields[0].id, value=value)],
+            user_email='admin@example.com')
+
+    _set_tier('gold-tier-value')
+    manifest = _seal(client, product_id).json()['manifest']
+    assert 'gold-tier-value' in str(manifest['envelope']['content']['definition']['odps'])
+
+    _set_tier('silver-tier-value')
+    verdict = client.get(f"/api/manifests/{manifest['manifest_hash']}/verify?live=true").json()
+    assert verdict['content_drift']['modified'] is True
+    assert 'odps' in verdict['content_drift']['sections']
+
+
 def test_a_float_in_the_product_fails_the_seal_with_422_and_its_path(client, enabled):
     product_id = _product(client)
     _edit(client, product_id, customProperties=[{'property': 'ratio', 'value': 0.5}])

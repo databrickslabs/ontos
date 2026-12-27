@@ -81,6 +81,12 @@ export const QUALITY_RULE_ERROR_KEYS: Record<string, string> = {
   quality_result_check_ambiguous: 'errors:qualityResultCheckAmbiguous',
   quality_result_check_duplicate: 'errors:qualityResultCheckDuplicate',
   quality_item_run_duplicate: 'errors:qualityItemRunDuplicate',
+  // runs of the authored rules (#2236)
+  quality_run_no_executable_rules: 'errors:qualityRunNoExecutableRules',
+  quality_run_in_progress: 'errors:qualityRunInProgress',
+  quality_run_job_not_enabled: 'errors:qualityRunJobNotEnabled',
+  quality_run_jobs_unavailable: 'errors:qualityRunJobsUnavailable',
+  quality_run_job_start_failed: 'errors:qualityRunJobStartFailed',
 };
 
 /**

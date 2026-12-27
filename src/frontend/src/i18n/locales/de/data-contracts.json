@@ -1210,6 +1210,30 @@
         "dqx_custom_implementation_invalid": "die Implementierung enthält keinen gültigen DQX-Check (check.function, arguments, criticality error oder warn).",
         "dqx_rule_invalid": "die Regel enthält einen Wert, den der Übersetzer nicht lesen kann; bearbeiten und speichern Sie die Regel erneut."
       }
+    },
+    "runs": {
+      "title": "Qualitätsprüfungsläufe",
+      "run": "Prüfungen ausführen",
+      "started": "Qualitätsprüfungen gestartet",
+      "startFailed": "Die Qualitätsprüfungen konnten nicht gestartet werden",
+      "loadFailed": "Die Qualitätsprüfungsläufe konnten nicht geladen werden.",
+      "none": "Die erstellten Regeln sind noch nicht gelaufen.",
+      "inProgress": "Die Prüfungen laufen.",
+      "result": "{{passed}} von {{total}} Regeln bestanden",
+      "status": {
+        "pending": "Ausstehend",
+        "running": "Läuft",
+        "succeeded": "Erfolgreich",
+        "failed": "Fehlgeschlagen"
+      },
+      "endCodes": {
+        "quality_run_not_started": "Der Joblauf wurde nie gestartet.",
+        "quality_start_failed": "Der Job konnte nicht gestartet werden.",
+        "quality_job_failed": "Der Joblauf ist fehlgeschlagen.",
+        "quality_job_canceled": "Der Joblauf wurde abgebrochen.",
+        "quality_run_lost": "Databricks meldet den Joblauf nicht mehr.",
+        "quality_run_failed": "Die Prüfungen sind während der Ausführung fehlgeschlagen."
+      }
     }
   },
   "dqx": {

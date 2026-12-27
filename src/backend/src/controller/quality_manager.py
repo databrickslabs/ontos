@@ -108,7 +108,8 @@ class QualityManager:
 
     # ── helpers ──────────────────────────────────────────────────────────
 
-    def _log_change(self, db: Session, *, entity_type: str, entity_id: str, action: str, username: Optional[str]) -> None:
+    def _log_change(self, db: Session, *, entity_type: str, entity_id: str, action: str, username: Optional[str],
+                    commit: bool = True) -> None:
         entry = ChangeLogDb(
             entity_type=f"{entity_type}:quality_item",
             entity_id=entity_id,
@@ -116,7 +117,10 @@ class QualityManager:
             username=username,
         )
         db.add(entry)
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
 
     # ── CRUD ─────────────────────────────────────────────────────────────
 
@@ -349,17 +353,21 @@ class QualityManager:
     def record_check_results(
         self, db: Session, *, contract_id: str, source: str, measured_at,
         results: List[CheckResult], user_email: Optional[str], external_run_id: Optional[str] = None,
+        commit: bool = True,
     ) -> List[QualityItem]:
         """A run's results for a contract's rules (#898): one measurement of the
         contract per rule, linked to the rule and its column. The rule is named by
         row id or by fingerprint; nothing is written when one is not found or has
-        no score."""
+        no score. With ``commit=False`` the rows are only flushed: the caller
+        commits them with its own writes (#2236)."""
         return self.record_run(db, contract_id=contract_id, source=source, measured_at=measured_at,
-                               results=results, user_email=user_email, external_run_id=external_run_id)[0]
+                               results=results, user_email=user_email, external_run_id=external_run_id,
+                               commit=commit)[0]
 
     def record_run(
         self, db: Session, *, contract_id: str, source: str, measured_at,
         results: List[CheckResult], user_email: Optional[str], external_run_id: Optional[str] = None,
+        commit: bool = True,
     ) -> Tuple[List[QualityItem], bool]:
         """``record_check_results``, and whether it created a row (a re-post of a
         run, or a newer run of a source updated in place, creates none). A run
@@ -415,13 +423,17 @@ class QualityManager:
                 seen[key] = index
             self.lock_run_keys(db, rows)
         written = [self._upsert(db, values, user_email) for values in rows]
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         for obj, _outcome in written:
             db.refresh(obj)
         outcomes = {outcome for _obj, outcome in written}
         if outcomes - {UNCHANGED}:
             self._log_change(db, entity_type='data_contract', entity_id=contract_id,
-                             action="CREATE" if CREATED in outcomes else "UPDATE", username=user_email)
+                             action="CREATE" if CREATED in outcomes else "UPDATE", username=user_email,
+                             commit=commit)
         return self._api_list(db, [obj for obj, _outcome in written]), CREATED in outcomes
 
     def delete(self, db: Session, *, id: str, user_email: Optional[str]) -> bool:

@@ -1,8 +1,13 @@
 import os
 import re
+import sys
 import json
 import argparse
+import shutil
+import tempfile
+from io import BytesIO
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -14,6 +19,120 @@ from sqlalchemy import text, create_engine
 from sqlalchemy.engine import Engine
 
 from databricks.sdk import WorkspaceClient
+
+# The authored rules (#2236) run with the backend's code: its package parent for
+# local and file-based execution, else the deployed archive (main()).
+_entry_file = globals().get("__file__")
+if _entry_file is not None:
+    try:
+        sys.path.insert(0, str(Path(_entry_file).parent.parent.parent.parent))
+    except Exception as _exc:  # pragma: no cover - defensive; must never abort import
+        print(f"WARNING: data_quality_checks sys.path bootstrap failed: {_exc}", file=sys.stderr)
+
+_extracted_backend_sources: Dict[str, str] = {}
+
+
+def _add_backend_source_path(backend_source_path: Optional[str]) -> Optional[str]:
+    if not backend_source_path:
+        return None
+
+    source_path = Path(backend_source_path)
+    cached_path = _extracted_backend_sources.get(str(source_path))
+    if cached_path and Path(cached_path).is_dir():
+        import_path = cached_path
+        source_description = f"cached extraction of {source_path}"
+    elif source_path.is_dir():
+        import_path = str(source_path)
+        source_description = "source directory"
+    elif source_path.suffix.lower() == ".zip":
+        if not source_path.is_file():
+            print(f"WARNING: backend source archive not found: {source_path}", file=sys.stderr)
+            return None
+
+        extracted_path = tempfile.mkdtemp(prefix="ontos-dq-checks-backend-")
+        try:
+            with source_path.open("rb") as archive_file:
+                archive_bytes = archive_file.read()
+            with ZipFile(BytesIO(archive_bytes)) as archive:
+                root = Path(extracted_path).resolve()
+                for member in archive.infolist():
+                    member_dest = (root / member.filename).resolve()
+                    if not member_dest.is_relative_to(root):
+                        raise RuntimeError(
+                            f"unsafe zip member escapes extraction root: {member.filename}"
+                        )
+                archive.extractall(extracted_path)
+            if not (Path(extracted_path) / "src" / "__init__.py").is_file():
+                raise RuntimeError("archive does not contain the src package")
+        except (BadZipFile, OSError, RuntimeError) as exc:
+            shutil.rmtree(extracted_path, ignore_errors=True)
+            raise RuntimeError(
+                f"Failed to extract backend source archive {source_path}: {exc}"
+            ) from exc
+
+        import_path = extracted_path
+        _extracted_backend_sources[str(source_path)] = import_path
+        source_description = f"local extraction of {source_path}"
+    else:
+        print(f"WARNING: unsupported backend source path: {source_path}", file=sys.stderr)
+        return None
+
+    while import_path in sys.path:
+        sys.path.remove(import_path)
+    sys.path.insert(0, import_path)
+    print(f"Backend source added to sys.path: {import_path} ({source_description})")
+    return import_path
+
+
+def run_authored_checks(
+    spark: SparkSession,
+    ws: WorkspaceClient,
+    engine: Engine,
+    contract_ids: List[str],
+    job_run_id: str,
+    quality_run_id: Optional[str],
+    default_catalog: Optional[str],
+    default_schema: Optional[str],
+) -> Tuple[int, int]:
+    """Run the authored quality rules of the contracts with DQX (#2236): one run
+    per contract, its results and one measurement per rule (``quality_check_runs``).
+    Returns (runs that succeeded, runs that failed)."""
+    from sqlalchemy.orm import sessionmaker
+    from src.common.workflow_config import initialize_application_config
+    from src.controller.dq_executor import DqxExecutor
+    from src.controller.quality_check_runs import execute_run
+
+    initialize_application_config(ws)
+    executor = DqxExecutor(spark, ws)
+    session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    succeeded = failed = 0
+    for contract_id in contract_ids:
+        db = session()
+        try:
+            run = execute_run(
+                db, contract_id=contract_id, executor=executor, job_run_id=job_run_id,
+                run_id=quality_run_id, default_catalog=default_catalog, default_schema=default_schema,
+            )
+            if run is None:
+                print(f"[DQX] {contract_id}: no run to execute")
+                if quality_run_id:  # the on-demand run wasn't found: the job run fails
+                    failed += 1
+                continue
+            print(f"[DQX] {contract_id}: run {run.id} {run.status} "
+                  f"passed={run.checks_passed} failed={run.checks_failed} score={run.score}")
+            # a run that wasn't executed here (it ended already) counts as what it is
+            if run.status == 'succeeded':
+                succeeded += 1
+            else:
+                failed += 1
+        except Exception as e:
+            print(f"[ERROR] {contract_id}: the authored checks failed: {type(e).__name__}: {e}")
+            failed += 1
+        finally:
+            db.close()
+    return succeeded, failed
+
+
 
 
 # ============================================================================
@@ -556,6 +675,12 @@ def main() -> None:
     parser.add_argument("--schema", type=str, default=os.environ.get("DATABRICKS_SCHEMA"))
     parser.add_argument("--contract_statuses", type=str, default='["active", "certified"]')
     parser.add_argument("--verbose", type=str, default="false")
+    # The authored rules (#2236): an on-demand run of one contract, the job run
+    # (its id is the measurements' run), and the backend code
+    parser.add_argument("--contract_id", type=str, default="")
+    parser.add_argument("--quality_run_id", type=str, default="")
+    parser.add_argument("--job_run_id", type=str, default="")
+    parser.add_argument("--backend_source_path", type=str, default=None)
 
     # Database connection parameters
     parser.add_argument("--lakebase_instance_name", type=str, required=True)
@@ -575,6 +700,16 @@ def main() -> None:
     except Exception:
         contract_statuses = ["active", "certified"]
     verbose = args.verbose.lower() == "true"
+    def _param(value: Optional[str]) -> str:
+        value = (value or "").strip()
+        return "" if value.startswith("{{") else value  # an unresolved template is none
+
+    on_demand_contract = _param(args.contract_id)
+    on_demand_run = _param(args.quality_run_id) or None
+    job_run_id = _param(args.job_run_id) or f"local-{uuid4()}"  # run outside a job: its own run id
+    if isinstance(contract_statuses, str):
+        contract_statuses = [contract_statuses]
+    _add_backend_source_path(args.backend_source_path)
 
     spark = SparkSession.builder.appName("Ontos-DataQuality-Checks").getOrCreate()
 
@@ -582,9 +717,12 @@ def main() -> None:
     default_catalog = args.catalog or os.environ.get("DATABRICKS_CATALOG")
     default_schema = args.schema or os.environ.get("DATABRICKS_SCHEMA")
 
-    if not default_catalog or not default_schema:
-        print("Catalog/schema not provided; set --catalog/--schema or DATABRICKS_CATALOG/SCHEMA.")
-        return
+    builtin = True
+    if not on_demand_contract and (not default_catalog or not default_schema):
+        # the built-in checks read the contracts from UC: they need both
+        print("Catalog/schema not provided; set --catalog/--schema or DATABRICKS_CATALOG/SCHEMA. "
+              "Skipping the built-in checks.")
+        builtin = False
 
     # Initialize workspace client
     print("\nInitializing workspace client...")
@@ -603,17 +741,27 @@ def main() -> None:
     )
     print("  ✓ Database connection established")
 
-    # Load from Lakehouse federated UC tables
-    print(f"\nLoading contracts with statuses: {contract_statuses}")
-    try:
-        contracts = load_active_contracts_from_uc(spark, default_catalog, default_schema, contract_statuses)
-    except Exception as e:
-        print(f"Failed loading contracts from UC: {e}")
+    if on_demand_contract:
+        # "Run checks" on one contract: its authored rules only
+        print(f"\nRunning the authored quality rules of contract {on_demand_contract} (job run {job_run_id})")
+        ok_runs, failed_runs = run_authored_checks(
+            spark, ws, engine, [on_demand_contract], job_run_id,
+            on_demand_run, default_catalog, default_schema)
+        if failed_runs or not ok_runs:  # a run that wasn't executed fails the job run too
+            raise SystemExit(1)  # the job run fails, and with it the Ontos run
         return
 
+    # Load from Lakehouse federated UC tables
+    print(f"\nLoading contracts with statuses: {contract_statuses}")
+    contracts: List[Dict[str, Any]] = []
+    if builtin:
+        try:
+            contracts = load_active_contracts_from_uc(spark, default_catalog, default_schema, contract_statuses)
+        except Exception as e:
+            print(f"Failed loading contracts from UC: {e}")
+
     if not contracts:
-        print("No contracts found matching criteria. Exiting.")
-        return
+        print("No contracts found for the built-in checks.")
 
     print(f"Found {len(contracts)} contracts to check")
 
@@ -630,6 +778,21 @@ def main() -> None:
             print(f"[ERROR] Contract {name} failed with error: {e}")
             total_failed += 1
 
+    # The authored rules of the contracts in scope (#2236), next to the built-in
+    # checks above
+    authored_ok = authored_failed = 0
+    try:
+        from sqlalchemy.orm import Session as _Session
+        from src.controller.quality_check_runs import contracts_in_scope
+        with _Session(engine) as scope_db:
+            authored = contracts_in_scope(scope_db, contract_statuses)
+        print(f"\nRunning the authored quality rules of {len(authored)} contracts (job run {job_run_id})")
+        authored_ok, authored_failed = run_authored_checks(
+            spark, ws, engine, authored, job_run_id, None, default_catalog, default_schema)
+    except Exception as e:  # the built-in checks above are done: report, don't lose them
+        print(f"[ERROR] The authored quality rules could not run: {type(e).__name__}: {e}")
+        authored_failed += 1
+
     total = max(1, total_passed + total_failed)
     overall_score = round(100.0 * (total_passed / total), 2)
 
@@ -639,6 +802,7 @@ def main() -> None:
     print(f"Total checks passed: {total_passed}")
     print(f"Total checks failed: {total_failed}")
     print(f"Overall score: {overall_score}%")
+    print(f"Authored rules: {authored_ok} contract runs succeeded, {authored_failed} failed")
     print("")
 
 

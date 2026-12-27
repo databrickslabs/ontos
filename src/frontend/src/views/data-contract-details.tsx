@@ -55,6 +55,7 @@ import DataContractBasicFormDialog from '@/components/data-contracts/data-contra
 import SchemaFormDialog from '@/components/data-contracts/schema-form-dialog'
 import QualityRuleFormDialog from '@/components/data-contracts/quality-rule-form-dialog'
 import QualityRuleValidationPanel from '@/components/data-contracts/quality-rule-validation'
+import QualityChecksRun from '@/components/data-contracts/quality-checks-run'
 import TeamMemberFormDialog from '@/components/data-contracts/team-member-form-dialog'
 import ServerConfigFormDialog from '@/components/data-contracts/server-config-form-dialog'
 import SLAFormDialog from '@/components/data-contracts/sla-form-dialog'
@@ -339,6 +340,8 @@ export default function DataContractDetails() {
   const [selectedCertifyLevel, setSelectedCertifyLevel] = useState<number | null>(null)
   const [selectedPublishScope, setSelectedPublishScope] = useState<PublicationScope>('organization')
   const [lifecycleActionSubmitting, setLifecycleActionSubmitting] = useState(false)
+  // Runs of the authored quality rules that ended (#2236): reloads the measurements
+  const [qualityRunsEnded, setQualityRunsEnded] = useState(0)
 
   // Admin permission check — admins can edit/delete regardless of status
   const contractPermissionLevel = getPermissionLevel('data-contracts')
@@ -2906,6 +2909,10 @@ export default function DataContractDetails() {
               {contract.qualityRules && contract.qualityRules.length > 0 && (
                 <QualityRuleValidationPanel contractId={contract.id} reloadKey={contract.qualityRules} />
               )}
+              {contract.qualityRules && contract.qualityRules.length > 0 && (
+                <QualityChecksRun contractId={contract.id} canRun={canWriteContracts}
+                  onRunEnded={() => setQualityRunsEnded((n) => n + 1)} />
+              )}
             </CardContent>
           </Card>
           )
@@ -3325,7 +3332,7 @@ export default function DataContractDetails() {
       <SectionGate section="quality" resetKey={contract.id} render={sectionRender('quality')}>
         {(onContentState) => (
           contract.id && (
-            <EntityQualityPanel entityId={contract.id} entityType="data_contract" onContentState={onContentState} />
+            <EntityQualityPanel key={qualityRunsEnded} entityId={contract.id} entityType="data_contract" onContentState={onContentState} />
           )
         )}
       </SectionGate>

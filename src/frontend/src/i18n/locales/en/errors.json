@@ -45,5 +45,10 @@
   "qualityResultScoreMissing": "Result {{index}} of the run has no score: send a score, a passed/total count, or passed.",
   "qualityResultCheckAmbiguous": "More than one rule of the contract has the fingerprint of result \"{{fingerprint}}\". Name the rule by its check_id.",
   "qualityResultCheckDuplicate": "Results {{first}} and {{second}} of the run measure the same rule and dimension. Send one result per rule and dimension.",
-  "qualityItemRunDuplicate": "Run \"{{run}}\" already has a measurement of this source, dimension and rule."
+  "qualityItemRunDuplicate": "Run \"{{run}}\" already has a measurement of this source, dimension and rule.",
+  "qualityRunNoExecutableRules": "The contract has no quality rule that DQX can run. The rule validation of the contract says why.",
+  "qualityRunInProgress": "A quality check run of this contract is in progress. Wait for it to end.",
+  "qualityRunJobNotEnabled": "The Data Quality Checks job is not enabled. Ask an administrator to enable it under Settings > Jobs.",
+  "qualityRunJobsUnavailable": "Background jobs are not available, so the quality checks cannot run.",
+  "qualityRunJobStartFailed": "The Data Quality Checks job could not be started. See the server log."
 }

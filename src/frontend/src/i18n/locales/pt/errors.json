@@ -45,5 +45,10 @@
   "qualityResultScoreMissing": "O resultado {{index}} da execução não tem pontuação: envie uma pontuação, aprovados/total ou aprovado.",
   "qualityResultCheckAmbiguous": "Mais de uma regra do contrato tem a impressão digital \"{{fingerprint}}\" do resultado. Indique a regra pelo seu check_id.",
   "qualityResultCheckDuplicate": "Os resultados {{first}} e {{second}} da execução medem a mesma regra e dimensão. Envie um resultado por regra e dimensão.",
-  "qualityItemRunDuplicate": "A execução \"{{run}}\" já tem uma medição desta fonte, dimensão e regra."
+  "qualityItemRunDuplicate": "A execução \"{{run}}\" já tem uma medição desta fonte, dimensão e regra.",
+  "qualityRunNoExecutableRules": "O contrato não tem nenhuma regra de qualidade que o DQX possa executar. A validação de regras do contrato indica o motivo.",
+  "qualityRunInProgress": "Há uma execução de verificações de qualidade deste contrato em andamento. Aguarde até que termine.",
+  "qualityRunJobNotEnabled": "O job \"Data Quality Checks\" não está habilitado. Peça a um administrador para habilitá-lo em Configurações > Jobs.",
+  "qualityRunJobsUnavailable": "Os jobs em segundo plano não estão disponíveis, então as verificações de qualidade não podem ser executadas.",
+  "qualityRunJobStartFailed": "Não foi possível iniciar o job \"Data Quality Checks\". Consulte o log do servidor."
 }

@@ -1210,6 +1210,30 @@
         "dqx_custom_implementation_invalid": "de implementatie bevat geen geldige DQX-check (check.function, arguments, criticality error of warn).",
         "dqx_rule_invalid": "de regel bevat een waarde die de vertaler niet kan lezen; bewerk de regel en sla hem opnieuw op."
       }
+    },
+    "runs": {
+      "title": "Kwaliteitscontroles",
+      "run": "Controles uitvoeren",
+      "started": "Kwaliteitscontroles gestart",
+      "startFailed": "De kwaliteitscontroles konden niet starten",
+      "loadFailed": "De kwaliteitscontroles konden niet worden geladen.",
+      "none": "De opgestelde regels zijn nog niet uitgevoerd.",
+      "inProgress": "De controles worden uitgevoerd.",
+      "result": "{{passed}} van {{total}} regels geslaagd",
+      "status": {
+        "pending": "In afwachting",
+        "running": "Bezig",
+        "succeeded": "Geslaagd",
+        "failed": "Mislukt"
+      },
+      "endCodes": {
+        "quality_run_not_started": "De jobrun is nooit gestart.",
+        "quality_start_failed": "De job kon niet worden gestart.",
+        "quality_job_failed": "De jobrun is mislukt.",
+        "quality_job_canceled": "De jobrun is geannuleerd.",
+        "quality_run_lost": "Databricks meldt de jobrun niet meer.",
+        "quality_run_failed": "De controles zijn tijdens de uitvoering mislukt."
+      }
     }
   },
   "dqx": {

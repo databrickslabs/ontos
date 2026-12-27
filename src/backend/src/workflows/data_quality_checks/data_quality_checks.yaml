@@ -1,11 +1,23 @@
 name: "Data Quality Checks"
 description: "Run data quality checks on active data contracts"
 format: "MULTI_TASK"
+# The authored rules run with the backend's code (#2236)
+deploy_backend_source: true
 environments:
   - environment_key: "dq-checks-env"
     spec:
       dependencies:
+        # DQX runs the authored rules (#2236). Pinned here only: the backend
+        # translates rules to plain dicts and doesn't import DQX. Keep equal to
+        # the dqx hatch env's pin (src/pyproject.toml), which validates them.
+        - "databricks-labs-dqx==0.17.2"
         - "databricks-sdk>=0.81.0"
+        - "alembic"
+        - "fastapi"
+        - "gitpython"
+        - "pydantic[email]"
+        - "pydantic-settings"
+        - "pyyaml"
         - "sqlalchemy"
         - "psycopg2-binary"
 tasks:
@@ -21,6 +33,14 @@ tasks:
         - "{{job.parameters.contract_statuses}}"
         - "--verbose"
         - "{{job.parameters.verbose}}"
+        - "--contract_id"
+        - "{{job.parameters.contract_id}}"
+        - "--quality_run_id"
+        - "{{job.parameters.quality_run_id}}"
+        - "--job_run_id"
+        - "{{job.run_id}}"
+        - "--backend_source_path"
+        - "{{job.parameters.backend_source_path}}"
         - "--lakebase_instance_name"
         - "{{job.parameters.lakebase_instance_name}}"
         - "--postgres_host"
@@ -48,6 +68,11 @@ parameters:
   schema: ""
   contract_statuses: '["active", "certified"]'
   verbose: "false"
+  # An on-demand run of one contract's authored rules ("Run checks", #2236);
+  # empty on the schedule: the contracts of contract_statuses
+  contract_id: ""
+  quality_run_id: ""
+  backend_source_path: ""
   lakebase_instance_name: ""
   postgres_host: ""
   postgres_db: ""

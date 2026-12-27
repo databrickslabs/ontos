@@ -1612,6 +1612,11 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
         to_install = sorted(list(set(desired_enabled) - set(current_enabled)))
         to_remove = sorted(list(set(current_enabled) - set(desired_enabled)))
+        # Installed but no longer packaged (e.g. Data Product Sync, #1239): the Jobs
+        # screen doesn't list them, so it never sends them, and they are removed.
+        retired = [job_id for job_id in to_remove if job_id not in self._available_jobs]
+        if retired:
+            logger.info("Removing installed workflows that are no longer packaged: %s", retired)
 
         logger.info(f"Current enabled: {current_enabled}, Desired enabled: {desired_enabled}")
         logger.info(f"To install: {to_install}, To remove: {to_remove}")
@@ -1622,6 +1627,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             if getattr(self, '_jobs', None) and to_remove:
                 statuses = self._jobs.get_workflow_statuses(to_remove)
                 for wid, st in (statuses or {}).items():
+                    if wid in retired:
+                        # Its code isn't packaged, so a run can't do anything useful.
+                        continue
                     try:
                         if st and st.get('is_running'):
                             running_blockers.append(wid)
@@ -1692,7 +1700,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         for job_id in to_remove:
             logger.info(f"Processing removal of workflow '{job_id}'")
 
-            if job_id in self._available_jobs:
+            # Removing a job needs only its installation, not its definition.
+            if job_id in self._available_jobs or job_id in retired:
                 try:
                     if self._jobs:
                         # Look up from database instead of Databricks (much faster)

@@ -15,7 +15,10 @@ export function displayParams(params: Record<string, unknown>): Record<string, s
     else out[key] = String(value);
   }
   if (Array.isArray(params?.members)) {
-    out.cycle = (params.members as unknown[]).map(shortName).join(' -> ');
+    // The classes of a cycle, as a set: the order says nothing about the path.
+    const shown = (params.members as unknown[]).map(shortName).join(', ');
+    const more = Number(params.total ?? 0) - (params.members as unknown[]).length;
+    out.cycle = more > 0 ? `${shown}, … (+${more})` : shown;
   }
   return out;
 }

@@ -124,7 +124,7 @@ describe('OntologyLintPanel', () => {
     expect(screen.getByTestId('lint-summary').textContent).toBe('4 open, 0 accepted, 0 dismissed');
     expect(screen.getByText('The domain Ghost is not a declared class.')).toBeTruthy();
     expect(
-      screen.getByText('This class is its own ancestor through subclass links: A -> C.'),
+      screen.getByText('This class is its own ancestor through subclass links: A, C.'),
     ).toBeTruthy();
     expect(screen.getAllByText(/Suggested fix/).length).toBe(4);
   });
@@ -235,6 +235,26 @@ describe('OntologyLintPanel', () => {
     expect(calls()[1].url).toContain('include_dismissed=true');
   });
 
+  it('keeps the newest answer when an older run finishes last', async () => {
+    render(<OntologyLintPanel collectionIri={IRI} canDecide />);
+    await runChecks();
+    expect(screen.getAllByTestId(/^lint-finding-/).length).toBe(4);
+
+    // Two quick toggles start two runs; the first one answers after the second.
+    let releaseFirst!: (res: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => { releaseFirst = resolve; }),
+    );
+    fetchMock.mockImplementationOnce(async () => json(result([finding({})])));
+    await userEvent.click(screen.getByLabelText('Show dismissed'));
+    await userEvent.click(screen.getByLabelText(en.lint.includeThirdParty));
+    await waitFor(() => expect(screen.getAllByTestId(/^lint-finding-/).length).toBe(1));
+
+    releaseFirst(json(result(FINDINGS)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getAllByTestId(/^lint-finding-/).length).toBe(1);
+  });
+
   it('shows no decision buttons without write access', async () => {
     render(<OntologyLintPanel collectionIri={IRI} canDecide={false} />);
     await runChecks();
@@ -283,7 +303,7 @@ describe('OntologyLintPanel', () => {
 });
 
 describe('displayParams', () => {
-  it('shortens IRIs, joins lists and builds the cycle path', () => {
+  it('shortens IRIs, joins lists and shows a cycle as a set', () => {
     expect(
       displayParams({
         target: `${NS}Ghost`,
@@ -299,7 +319,7 @@ describe('displayParams', () => {
       value: '',
       characteristics: 'functional, transitive',
       members: 'A, B',
-      cycle: 'A -> B',
+      cycle: 'A, B, … (+1)',
       total: '3',
     });
   });

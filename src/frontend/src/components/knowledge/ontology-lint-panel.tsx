@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
@@ -57,6 +57,7 @@ export function OntologyLintPanel({ collectionIri, canDecide }: OntologyLintPane
   const [includeDismissed, setIncludeDismissed] = useState(false);
   const [includeThirdParty, setIncludeThirdParty] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const latestRun = useRef(0);
 
   const errorText = useCallback(
     (code: string | null | undefined, fallback?: string | null) =>
@@ -70,11 +71,14 @@ export function OntologyLintPanel({ collectionIri, canDecide }: OntologyLintPane
     async (opts?: { dismissed?: boolean; thirdParty?: boolean }) => {
       const dismissed = opts?.dismissed ?? includeDismissed;
       const thirdParty = opts?.thirdParty ?? includeThirdParty;
+      const mine = ++latestRun.current;
       setRunning(true);
       const query = `include_dismissed=${dismissed}&include_third_party=${thirdParty}`;
       const res = await get<LintResult>(
         `/api/knowledge/collections/${encodeURIComponent(collectionIri)}/lint?${query}`,
       );
+      // A newer run was started meanwhile: its answer is the one to show.
+      if (mine !== latestRun.current) return;
       setRunning(false);
       if (res.error) {
         toast({

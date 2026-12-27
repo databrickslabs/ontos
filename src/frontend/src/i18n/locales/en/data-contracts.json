@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} FK",
       "fkCount_other": "{{count}} FKs",
       "openInCatalogCommander": "Open {{name}} in Catalog Commander",
-      "pagination": "Showing {{from}}–{{to}} of {{total}} columns"
+      "pagination": "Showing {{from}}–{{to}} of {{total}} columns",
+      "profilingWaiting": "DQX profiling is waiting to start (started {{time}}).",
+      "profilingRunningSince": "DQX profiling in progress since {{time}}... Results will appear here when complete.",
+      "cancelProfiling": "Cancel",
+      "cancellingProfiling": "Cancelling...",
+      "profilingFailed": "The last DQX profiling run failed: {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "the profiling job could not be started.",
+        "profiling_run_not_started": "the profiling job run was never started.",
+        "profiling_job_failed": "the profiling job run ended without success.",
+        "profiling_job_canceled": "it was cancelled.",
+        "profiling_run_lost": "Databricks no longer reports its job run.",
+        "unknown": "see the job logs for details."
+      }
     },
     "authDefs": {
       "title": "Authoritative Definitions",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "Failed to notify administrators",
       "dqxNotifyFailedDesc": "Could not submit the request",
       "contractLinkedTitle": "Contract Linked",
-      "contractLinkedDesc": "Contract successfully linked to product deliverable."
+      "contractLinkedDesc": "Contract successfully linked to product deliverable.",
+      "dqxCancelledTitle": "DQX profiling cancelled",
+      "dqxCancelFailedTitle": "Could not cancel DQX profiling"
     },
     "errors": {
       "loadContractFailed": "Failed to load contract",

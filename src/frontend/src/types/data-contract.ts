@@ -412,6 +412,11 @@ export type DataProfilingRun = {
   started_at: string
   completed_at?: string
   error_message?: string
+  /** Why the app ended the run (#72): profiling_start_failed, profiling_run_not_started,
+   * profiling_job_failed, profiling_job_canceled, profiling_run_lost; null when the job ended it */
+  error_code?: string | null
+  /** The Databricks job run's life cycle state of a run in progress (PENDING, QUEUED, RUNNING...) */
+  job_state?: string | null
   triggered_by?: string
   suggestion_counts?: {
     pending: number

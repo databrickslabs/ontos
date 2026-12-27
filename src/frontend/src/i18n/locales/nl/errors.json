@@ -34,5 +34,12 @@
   "subscription": {
     "productNotSubscribable": "U kunt zich niet abonneren op '{{productName}}': de status is '{{status}}'. Alleen actieve producten accepteren nieuwe abonnementen."
   },
-  "tagValueNotAllowed": "\"{{value}}\" is geen toegestane waarde voor tag \"{{tag}}\". Toegestaan: {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" is geen toegestane waarde voor tag \"{{tag}}\". Toegestaan: {{allowed}}.",
+  "profilingSchemaNamesRequired": "Selecteer minstens één schema om te profileren.",
+  "profilingJobsUnavailable": "Achtergrondjobs zijn niet beschikbaar, dus de profilering kan niet starten.",
+  "profilingJobStartFailed": "De DQX-profileringsjob kon niet worden gestart. Zie het serverlog.",
+  "profilingRunInProgress": "Er loopt een DQX-profilering van dit contract. Wacht erop of annuleer hem.",
+  "profilingRunNotFound": "Profileringsrun niet gevonden.",
+  "profilingRunNotActive": "De profileringsrun is niet bezig (hij is {{status}}).",
+  "profilingCancelFailed": "De jobrun van de DQX-profilering kon niet worden geannuleerd. Zie het serverlog."
 }

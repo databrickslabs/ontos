@@ -422,6 +422,10 @@ class DataProfilingRunDb(Base):
     started_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     error_message = Column(Text, nullable=True)
+    # Why the app ended the run (#72), for the UI: profiling_start_failed,
+    # profiling_run_not_started, profiling_job_failed, profiling_job_canceled,
+    # profiling_run_lost; None when the job ended it
+    error_code = Column(String(64), nullable=True)
     triggered_by = Column(String, nullable=True)  # Username
     
     contract = relationship("DataContractDb", back_populates="profiling_runs")

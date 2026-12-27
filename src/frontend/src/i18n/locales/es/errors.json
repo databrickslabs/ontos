@@ -34,5 +34,12 @@
   "subscription": {
     "productNotSubscribable": "No se puede suscribir a '{{productName}}': su estado es '{{status}}'. Solo los productos activos aceptan nuevas suscripciones."
   },
-  "tagValueNotAllowed": "\"{{value}}\" no es un valor permitido para la etiqueta \"{{tag}}\". Permitidos: {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" no es un valor permitido para la etiqueta \"{{tag}}\". Permitidos: {{allowed}}.",
+  "profilingSchemaNamesRequired": "Seleccione al menos un esquema para generar su perfil.",
+  "profilingJobsUnavailable": "Los jobs en segundo plano no están disponibles, así que la generación de perfiles no puede empezar.",
+  "profilingJobStartFailed": "No se pudo iniciar el job de generación de perfiles DQX. Consulte el log del servidor.",
+  "profilingRunInProgress": "Hay una generación de perfiles DQX en curso para este contrato. Espere a que termine o cancélela.",
+  "profilingRunNotFound": "No se encontró la ejecución de generación de perfiles.",
+  "profilingRunNotActive": "La ejecución de generación de perfiles no está en curso (está {{status}}).",
+  "profilingCancelFailed": "No se pudo cancelar la ejecución del job de generación de perfiles DQX. Consulte el log del servidor."
 }

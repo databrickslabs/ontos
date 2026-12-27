@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} FK",
       "fkCount_other": "{{count}} FK",
       "openInCatalogCommander": "Ouvrir {{name}} dans Catalog Commander",
-      "pagination": "Affichage de {{from}}–{{to}} sur {{total}} colonnes"
+      "pagination": "Affichage de {{from}}–{{to}} sur {{total}} colonnes",
+      "profilingWaiting": "Le profilage DQX attend de démarrer (lancé {{time}}).",
+      "profilingRunningSince": "Profilage DQX en cours depuis {{time}}... Les résultats apparaîtront ici une fois terminé.",
+      "cancelProfiling": "Annuler",
+      "cancellingProfiling": "Annulation...",
+      "profilingFailed": "La dernière exécution du profilage DQX a échoué : {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "le job de profilage n'a pas pu être démarré.",
+        "profiling_run_not_started": "l'exécution du job de profilage n'a jamais démarré.",
+        "profiling_job_failed": "l'exécution du job de profilage s'est terminée sans succès.",
+        "profiling_job_canceled": "elle a été annulée.",
+        "profiling_run_lost": "Databricks ne signale plus l'exécution de son job.",
+        "unknown": "consultez les logs du job pour plus de détails."
+      }
     },
     "authDefs": {
       "title": "Définitions de référence",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "Échec de la notification des administrateurs",
       "dqxNotifyFailedDesc": "Impossible d'envoyer la demande",
       "contractLinkedTitle": "Contrat lié",
-      "contractLinkedDesc": "Contrat lié avec succès au livrable du produit."
+      "contractLinkedDesc": "Contrat lié avec succès au livrable du produit.",
+      "dqxCancelledTitle": "Profilage DQX annulé",
+      "dqxCancelFailedTitle": "Impossible d'annuler le profilage DQX"
     },
     "errors": {
       "loadContractFailed": "Échec du chargement du contrat",

@@ -96,6 +96,8 @@ import { ApprovalEntity } from '@/types/settings'
 import { apiErrorOf, statusChangeErrorText } from '@/lib/status-change-error'
 import { odcsApiVersionErrorText } from '@/lib/odcs-api-version-error'
 import { ActionSpinner } from '@/components/ui/action-spinner'
+import { DqxProfilingStatus, profilingFailureReason } from '@/components/data-contracts/dqx-profiling-status'
+import { serverErrorText } from '@/lib/server-error-text'
 
 
 // View mode for filtering contract details sections
@@ -427,6 +429,7 @@ export default function DataContractDetails() {
   const [latestProfileRun, setLatestProfileRun] = useState<DataProfilingRun | null>(null)
   const [pendingSuggestionsCount, setPendingSuggestionsCount] = useState(0)
   const [isProfilingRunning, setIsProfilingRunning] = useState(false)
+  const [isCancellingProfiling, setIsCancellingProfiling] = useState(false)
   const [isRequestingDqxJob, setIsRequestingDqxJob] = useState(false)
 
   // The DQX profiling button is backed by a background job an admin has to enable;
@@ -705,11 +708,13 @@ export default function DataContractDetails() {
       if (res.ok) {
         const runs: DataProfilingRun[] = await res.json()
         if (runs.length > 0) {
-          const latest = runs[0]
+          // A run in progress first, also an older one (two could be started before
+          // #72): it blocks a new start, so it must be shown and cancellable
+          const latest = runs.find((run) => run.status === 'running' || run.status === 'pending') ?? runs[0]
           const wasRunning = isProfilingRunning
           
           setLatestProfileRun(latest)
-          setPendingSuggestionsCount(latest.suggestion_counts?.pending || 0)
+          setPendingSuggestionsCount(runs[0].suggestion_counts?.pending || 0)
           
           // Check if profiling is still running. Nothing can advance a run while the
           // DQX job is not installed, so a lingering 'pending'/'running' record is
@@ -732,10 +737,11 @@ export default function DataContractDetails() {
                 description: t('data-contracts:detailsView.toast.dqxNoSuggestions', 'Profiling completed but no suggestions were generated.')
               })
             }
-          } else if (wasRunning && !isRunning && latest.status === 'failed') {
+          } else if (wasRunning && !isRunning && latest.status === 'failed'
+            && latest.error_code !== 'profiling_job_canceled') {  // a cancel has its own toast
             toast({
               title: t('data-contracts:detailsView.toast.dqxFailedTitle', 'DQX Profiling Failed'),
-              description: latest.error_message || t('data-contracts:detailsView.toast.dqxFailedDesc', 'Profiling failed. Check the job logs for details.'),
+              description: profilingFailureReason(latest, t),
               variant: 'destructive'
             })
           }
@@ -1616,6 +1622,30 @@ export default function DataContractDetails() {
     }
   };
 
+  // Cancel the profiling run in progress (#72): its Databricks job run, then the run
+  const handleCancelProfiling = async () => {
+    if (!contractId || !latestProfileRun) return
+    setIsCancellingProfiling(true)
+    try {
+      const res = await fetch(`/api/data-contracts/${contractId}/profile-runs/${latestProfileRun.id}/cancel`, { method: 'POST' })
+      const body = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(serverErrorText(body) || t('data-contracts:detailsView.toast.dqxCancelFailedTitle'))
+      }
+      toast({ title: t('data-contracts:detailsView.toast.dqxCancelledTitle') })
+      setIsProfilingRunning(false)
+      fetchProfileRuns()
+    } catch (e) {
+      toast({
+        title: t('data-contracts:detailsView.toast.dqxCancelFailedTitle'),
+        description: e instanceof Error ? e.message : undefined,
+        variant: 'destructive',
+      })
+    } finally {
+      setIsCancellingProfiling(false)
+    }
+  }
+
   const handleStartProfiling = async (selectedSchemaNames: string[]) => {
     if (!contractId) return
     try {
@@ -1628,7 +1658,10 @@ export default function DataContractDetails() {
         // The backend returns an actionable `detail` (e.g. the DQX job is not enabled);
         // prefer it over the raw response body.
         const errorDetail = await res.json().catch(() => null)
-        throw new Error(errorDetail?.detail || t('data-contracts:detailsView.errors.startProfilingFailed', 'Failed to start profiling'))
+        // A coded refusal (#72) in the UI language, else a plain detail
+        throw new Error(serverErrorText(errorDetail)
+          || (typeof errorDetail?.detail === 'string' ? errorDetail.detail : null)
+          || t('data-contracts:detailsView.errors.startProfilingFailed', 'Failed to start profiling'))
       }
       await res.json()
       toast({
@@ -2269,16 +2302,13 @@ export default function DataContractDetails() {
               </div>
             </CardHeader>
             <CardContent>
-              {isProfilingRunning && (
-                <Alert className="mb-4">
-                  <ActionSpinner />
-                  <AlertDescription className="flex items-center justify-between">
-                    <span>
-                      {t('data-contracts:detailsView.schemas.profilingInProgress', 'DQX profiling in progress... Results will appear here when complete.')}
-                    </span>
-                  </AlertDescription>
-                </Alert>
-              )}
+              <DqxProfilingStatus
+                run={latestProfileRun}
+                isRunning={isProfilingRunning}
+                canCancel={canWriteContracts}
+                isCancelling={isCancellingProfiling}
+                onCancel={handleCancelProfiling}
+              />
               {!isProfilingRunning && pendingSuggestionsCount > 0 && (
                 <Alert className="mb-4">
                   <Sparkles className="h-4 w-4" />

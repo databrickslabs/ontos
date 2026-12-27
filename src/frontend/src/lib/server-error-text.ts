@@ -65,10 +65,38 @@ export function tagValueNotAllowedText(body: unknown): string | null {
   return String(i18n.t('errors:tagValueNotAllowed', { ...params, allowed, defaultValue: english }));
 }
 
+/** Coded refusals of the DQX profiling routes (#72) and their `errors:` keys. */
+export const PROFILING_ERROR_KEYS: Record<string, string> = {
+  profiling_schema_names_required: 'profilingSchemaNamesRequired',
+  profiling_jobs_unavailable: 'profilingJobsUnavailable',
+  profiling_job_start_failed: 'profilingJobStartFailed',
+  profiling_run_in_progress: 'profilingRunInProgress',
+  profiling_run_not_found: 'profilingRunNotFound',
+  profiling_run_not_active: 'profilingRunNotActive',
+  profiling_cancel_failed: 'profilingCancelFailed',
+};
+
 /**
- * An app-wide server error (an unexpected error, a missing user token) or a refused
- * tag value, in the user's language, or `null` for any other error.
+ * The text of a refused DQX profiling request (`{detail: {code, message, params}}`)
+ * in the user's language, or `null` for any other error.
+ */
+export function profilingErrorText(body: unknown): string | null {
+  const error = parsed(body);
+  const detail = error && typeof error === 'object' ? error.detail : null;
+  const key = detail && typeof detail === 'object' ? PROFILING_ERROR_KEYS[detail.code] : undefined;
+  if (!key) return null;
+  const english = typeof detail.message === 'string' ? detail.message : '';
+  if (!i18n.isInitialized) return english || null;
+  const params = detail.params && typeof detail.params === 'object' ? detail.params : {};
+  return String(i18n.t(`errors:${key}`, { ...params, defaultValue: english }));
+}
+
+/**
+ * An app-wide server error (an unexpected error, a missing user token), a refused
+ * tag value or a refused profiling request, in the user's language, or `null` for
+ * any other error.
  */
 export function serverErrorText(body: unknown): string | null {
-  return internalErrorText(body) ?? userTokenRequiredText(body) ?? tagValueNotAllowedText(body);
+  return internalErrorText(body) ?? userTokenRequiredText(body) ?? tagValueNotAllowedText(body)
+    ?? profilingErrorText(body);
 }

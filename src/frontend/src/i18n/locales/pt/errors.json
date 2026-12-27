@@ -34,5 +34,12 @@
   "subscription": {
     "productNotSubscribable": "Não é possível assinar '{{productName}}': o status é '{{status}}'. Apenas produtos ativos aceitam novas assinaturas."
   },
-  "tagValueNotAllowed": "\"{{value}}\" não é um valor permitido para a tag \"{{tag}}\". Permitidos: {{allowed}}."
+  "tagValueNotAllowed": "\"{{value}}\" não é um valor permitido para a tag \"{{tag}}\". Permitidos: {{allowed}}.",
+  "profilingSchemaNamesRequired": "Selecione pelo menos um esquema para criar o perfil.",
+  "profilingJobsUnavailable": "Os jobs em segundo plano não estão disponíveis, então a criação de perfis não pode iniciar.",
+  "profilingJobStartFailed": "Não foi possível iniciar o job de criação de perfis DQX. Veja o log do servidor.",
+  "profilingRunInProgress": "Há uma criação de perfis DQX em andamento para este contrato. Aguarde ou cancele-a.",
+  "profilingRunNotFound": "Execução de criação de perfis não encontrada.",
+  "profilingRunNotActive": "A execução de criação de perfis não está em andamento (está {{status}}).",
+  "profilingCancelFailed": "Não foi possível cancelar a execução do job de criação de perfis DQX. Veja o log do servidor."
 }

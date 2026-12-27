@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} FK",
       "fkCount_other": "{{count}} FK",
       "openInCatalogCommander": "Apri {{name}} in Catalog Commander",
-      "pagination": "Visualizzazione {{from}}–{{to}} di {{total}} colonne"
+      "pagination": "Visualizzazione {{from}}–{{to}} di {{total}} colonne",
+      "profilingWaiting": "La profilazione DQX è in attesa di avvio (avviata {{time}}).",
+      "profilingRunningSince": "Profilazione DQX in corso da {{time}}... I risultati appariranno qui al termine.",
+      "cancelProfiling": "Annulla",
+      "cancellingProfiling": "Annullamento...",
+      "profilingFailed": "L'ultima esecuzione della profilazione DQX non è riuscita: {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "non è stato possibile avviare il job di profilazione.",
+        "profiling_run_not_started": "l'esecuzione del job di profilazione non è mai stata avviata.",
+        "profiling_job_failed": "l'esecuzione del job di profilazione è terminata senza successo.",
+        "profiling_job_canceled": "è stata annullata.",
+        "profiling_run_lost": "Databricks non segnala più l'esecuzione del suo job.",
+        "unknown": "consulta i log del job per i dettagli."
+      }
     },
     "authDefs": {
       "title": "Definizioni Autoritative",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "Impossibile notificare gli amministratori",
       "dqxNotifyFailedDesc": "Impossibile inviare la richiesta",
       "contractLinkedTitle": "Contratto Collegato",
-      "contractLinkedDesc": "Contratto collegato con successo al deliverable del prodotto."
+      "contractLinkedDesc": "Contratto collegato con successo al deliverable del prodotto.",
+      "dqxCancelledTitle": "Profilazione DQX annullata",
+      "dqxCancelFailedTitle": "Impossibile annullare la profilazione DQX"
     },
     "errors": {
       "loadContractFailed": "Impossibile caricare il contratto",

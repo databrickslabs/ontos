@@ -329,7 +329,20 @@
       "fkCount_one": "{{count}} FK",
       "fkCount_other": "{{count}} FK",
       "openInCatalogCommander": "Abrir {{name}} en Catalog Commander",
-      "pagination": "Mostrando {{from}}–{{to}} de {{total}} columnas"
+      "pagination": "Mostrando {{from}}–{{to}} de {{total}} columnas",
+      "profilingWaiting": "La generación de perfiles DQX está esperando para empezar (iniciada {{time}}).",
+      "profilingRunningSince": "Generación de perfiles DQX en curso desde {{time}}... Los resultados aparecerán aquí cuando termine.",
+      "cancelProfiling": "Cancelar",
+      "cancellingProfiling": "Cancelando...",
+      "profilingFailed": "La última ejecución de generación de perfiles DQX falló: {{reason}}",
+      "profilingRunErrors": {
+        "profiling_start_failed": "no se pudo iniciar el job de generación de perfiles.",
+        "profiling_run_not_started": "la ejecución del job de generación de perfiles nunca se inició.",
+        "profiling_job_failed": "la ejecución del job de generación de perfiles terminó sin éxito.",
+        "profiling_job_canceled": "se canceló.",
+        "profiling_run_lost": "Databricks ya no informa de la ejecución de su job.",
+        "unknown": "consulte los logs del job para ver los detalles."
+      }
     },
     "authDefs": {
       "title": "Definiciones autorizadas",
@@ -487,7 +500,9 @@
       "dqxNotifyFailedTitle": "Error al notificar a los administradores",
       "dqxNotifyFailedDesc": "No se pudo enviar la solicitud",
       "contractLinkedTitle": "Contrato vinculado",
-      "contractLinkedDesc": "Contrato vinculado correctamente al entregable del producto."
+      "contractLinkedDesc": "Contrato vinculado correctamente al entregable del producto.",
+      "dqxCancelledTitle": "Generación de perfiles DQX cancelada",
+      "dqxCancelFailedTitle": "No se pudo cancelar la generación de perfiles DQX"
     },
     "errors": {
       "loadContractFailed": "Error al cargar el contrato",

@@ -57,7 +57,7 @@ from src.models.data_contracts_api import (
     DataContractCommentCreate,
     DataContractCommentRead,
 )
-from src.common.api_errors import CodedValueError, InvalidStatusTransitionError, PersonalDraftNotInDraftError
+from src.common.api_errors import CodedValueError, InvalidStatusTransitionError, PersonalDraftNotInDraftError, coded_http_error
 from src.common.odcs_validation import validate_odcs_contract, ODCSValidationError
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import has_feature_permission, can_waive_separation_of_duties
@@ -2489,39 +2489,88 @@ async def start_profiling(
     payload: dict = Body(...),
     manager: DataContractsManager = Depends(get_data_contracts_manager),
     jobs_manager = Depends(get_jobs_manager),
-    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    _contract: DataContractDb = Depends(readable_contract),
 ):
-    """Start DQX profiling for selected schemas in a contract."""
+    """Start DQX profiling for selected schemas in a contract.
+
+    Coded refusals (#72): ``profiling_schema_names_required`` (400),
+    ``profiling_run_in_progress`` (409), ``profiling_jobs_unavailable`` (503),
+    ``profiling_job_start_failed`` (502: the job couldn't be started; the run is
+    failed, not left in progress). 409 with a message when the DQX job is not
+    enabled. The contract must be readable by the caller (404 otherwise).
+    """
+    schema_names = payload.get('schema_names', [])
+    error = None
+    success = False
     try:
         result = manager.start_profiling(
             db=db,
             contract_id=contract_id,
-            schema_names=payload.get('schema_names', []),
+            schema_names=schema_names,
             triggered_by=current_user.username if current_user else 'unknown',
             jobs_manager=jobs_manager
         )
-        
+        success = True
+        return result
+    except HTTPException as e:
+        # Includes ConflictError raised when the DQX background job is not enabled;
+        # its message is actionable, so let it reach the client unchanged.
+        error = e
+    except Exception as e:  # coded refusals keep their code; others get an error id
+        error = coded_http_error('start-profiling', e)
+    finally:
         audit_manager.log_action(
             db=db,
             username=current_user.username if current_user else 'unknown',
             ip_address=request.client.host if request.client else None,
             feature='data-contracts',
             action='START_PROFILING',
-            success=True,
-            details={'contract_id': contract_id, 'schema_names': payload.get('schema_names', [])}
+            success=success,
+            details={'contract_id': contract_id, 'schema_names': schema_names},
         )
-        
+    raise error
+
+
+@router.post('/data-contracts/{contract_id}/profile-runs/{run_id}/cancel')
+async def cancel_profile_run(
+    contract_id: str,
+    run_id: str,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    manager: DataContractsManager = Depends(get_data_contracts_manager),
+    jobs_manager = Depends(get_jobs_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    _contract: DataContractDb = Depends(readable_contract),
+):
+    """Cancel a DQX profiling run in progress (#72): its Databricks job run, then
+    the run, which is failed with ``profiling_job_canceled``. Coded refusals:
+    ``profiling_run_not_found`` (404, also for a run of another contract),
+    ``profiling_run_not_active`` (409), ``profiling_cancel_failed`` (502)."""
+    error = None
+    success = False
+    try:
+        result = manager.cancel_profile_run(
+            db=db, contract_id=contract_id, run_id=run_id, jobs_manager=jobs_manager,
+            cancelled_by=current_user.username if current_user else None,
+        )
+        success = True
         return result
-    except HTTPException:
-        # Includes ConflictError raised when the DQX background job is not enabled;
-        # its message is actionable, so let it reach the client unchanged.
-        raise
-    except ValueError as e:
-        logger.error("Validation error starting profiling for contract %s: %s", contract_id, e)
-        raise HTTPException(status_code=400, detail="Invalid profiling request")
     except Exception as e:
-        logger.error("Failed to start profiling for contract %s", contract_id, exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to start profiling")
+        error = coded_http_error('cancel-profile-run', e)
+    finally:
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else 'unknown',
+            ip_address=request.client.host if request.client else None,
+            feature='data-contracts',
+            action='CANCEL_PROFILING',
+            success=success,
+            details={'contract_id': contract_id, 'profile_run_id': run_id},
+        )
+    raise error
 
 
 @router.get('/data-contracts/{contract_id}/profile-runs')

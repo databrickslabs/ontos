@@ -50,6 +50,13 @@ def upgrade() -> None:
         "ON data_products (version_family_id)"
     )
 
+    # The backfill walks parent_contract_id, which no migration created: a database
+    # stamped before it entered the model doesn't have it (#813). Add it so the walk
+    # works; aq1_dc_lineage_cols_repair adds its index and foreign key.
+    op.execute(
+        "ALTER TABLE data_contracts ADD COLUMN IF NOT EXISTS parent_contract_id VARCHAR"
+    )
+
     # 3. Backfill via recursive CTE.
     # roots = anchor (parent IS NULL); recursion adds each child carrying the
     # root's id. Orphans (broken chain) fall through the COALESCE and get

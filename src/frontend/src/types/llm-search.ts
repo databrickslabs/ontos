@@ -74,6 +74,8 @@ export interface ChatMessage {
   error_params?: Record<string, unknown> | null;
   /** Set on an assistant message that asks which reading of an ambiguous term is meant. */
   clarification?: Clarification | null;
+  /** Client side only: the option a reworded user message chose, sent again on rerun. */
+  clarification_reply?: { option_id: string };
 }
 
 export interface ChatMessageCreate {

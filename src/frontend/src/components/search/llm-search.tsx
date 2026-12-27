@@ -50,7 +50,7 @@ import { ActionSpinner } from '@/components/ui/action-spinner';
 interface MessageProps {
   message: ChatMessage;
   debugInfo?: DebugInfo | null;
-  onRerun?: (content: string) => void;
+  onRerun?: (content: string, clarificationReply?: { option_id: string }) => void;
   onCopyToInput?: (content: string) => void;
   /** The user picked an option of the message's clarification. */
   onChooseClarification?: (option: ClarificationOption) => void;
@@ -169,7 +169,7 @@ function Message({
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                onClick={() => onRerun?.(message.content || '')}
+                onClick={() => onRerun?.(message.content || '', message.clarification_reply)}
                 title={t('search:llm.rerun')}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -543,6 +543,11 @@ export default function LLMSearch() {
     loadInitialData();
   }, []);
 
+  // A clarification choice made before consent, sent once consent is given.
+  const pendingChoiceRef = useRef<
+    { content: string; clarificationReply: { option_id: string } } | null
+  >(null);
+
   // Handle sending a message
   const handleSend = async () => {
     const messageContent = input.trim();
@@ -617,7 +622,12 @@ export default function LLMSearch() {
 
     // Show consent dialog on first use if not already consented
     if (!hasLLMConsent(llmConfig)) {
-      setInput(content);
+      if (clarificationReply) {
+        // A chosen reading is sent as soon as consent is given (#2188).
+        pendingChoiceRef.current = { content, clarificationReply };
+      } else {
+        setInput(content);
+      }
       setShowConsentDialog(true);
       return;
     }
@@ -627,6 +637,8 @@ export default function LLMSearch() {
       role: 'user',
       content,
       timestamp: new Date().toISOString(),
+      // Kept so that rerunning this message sends the same choice.
+      ...(clarificationReply ? { clarification_reply: clarificationReply } : {}),
     };
 
     setMessages((prev) => [...prev, userMessage]);
@@ -752,6 +764,14 @@ export default function LLMSearch() {
 
   // Handle consent accepted - continue with the pending message
   const handleConsentAccepted = () => {
+    const pending = pendingChoiceRef.current;
+    pendingChoiceRef.current = null;
+    if (pending) {
+      setTimeout(() => {
+        handleRerun(pending.content, pending.clarificationReply);
+      }, 100);
+      return;
+    }
     // If there's input, send it after consent
     if (input.trim()) {
       // Small delay to let dialog close
@@ -766,7 +786,10 @@ export default function LLMSearch() {
       {/* LLM Consent Dialog */}
       <LLMConsentDialog
         open={showConsentDialog}
-        onOpenChange={setShowConsentDialog}
+        onOpenChange={(open) => {
+          if (!open) pendingChoiceRef.current = null;
+          setShowConsentDialog(open);
+        }}
         onAccept={handleConsentAccepted}
         llmConfig={llmConfig}
       />

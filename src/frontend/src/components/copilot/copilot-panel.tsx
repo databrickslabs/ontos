@@ -184,6 +184,8 @@ export default function CopilotPanel() {
   );
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  // A clarification option chosen before consent, sent once consent is given.
+  const pendingChoiceRef = useRef<ClarificationOption | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
@@ -237,7 +239,13 @@ export default function CopilotPanel() {
 
   // The user picked one reading of an ambiguous term: ask again with it (#2188).
   const handleChooseClarification = (option: ClarificationOption) => {
-    if (isLoading || !hasLLMConsent(llmConfig)) return;
+    if (isLoading) return;
+    if (!hasLLMConsent(llmConfig)) {
+      // Sent as soon as consent is given, instead of doing nothing.
+      pendingChoiceRef.current = option;
+      setShowConsentDialog(true);
+      return;
+    }
     void submitMessage(option.reworded_query, { option_id: option.id });
   };
 
@@ -286,6 +294,14 @@ export default function CopilotPanel() {
   };
 
   const handleConsentAccepted = () => {
+    const pending = pendingChoiceRef.current;
+    pendingChoiceRef.current = null;
+    if (pending) {
+      setTimeout(() => {
+        void submitMessage(pending.reworded_query, { option_id: pending.id });
+      }, 100);
+      return;
+    }
     if (input.trim()) {
       setTimeout(() => handleSend(), 100);
     }
@@ -342,7 +358,10 @@ export default function CopilotPanel() {
     <>
       <LLMConsentDialog
         open={showConsentDialog}
-        onOpenChange={setShowConsentDialog}
+        onOpenChange={(open) => {
+          if (!open) pendingChoiceRef.current = null;
+          setShowConsentDialog(open);
+        }}
         onAccept={handleConsentAccepted}
         llmConfig={llmConfig}
       />

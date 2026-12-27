@@ -194,6 +194,12 @@ export default function JobsSettings() {
     });
   };
 
+  // A coded error of a job action in the user's language (#238), else the server's text
+  const jobErrorText = (code: string | null | undefined, params: Record<string, unknown> | null | undefined, fallback: string) =>
+    code === 'workspace_deployment_path_required'
+      ? String(t(`settings:jobs.errors.${code}`, { ...(params || {}), defaultValue: fallback }))
+      : fallback;
+
   const handleSave = async () => {
     if (currentEnabledIds.length > 0 && !hasPath) {
       toast({
@@ -211,18 +217,32 @@ export default function JobsSettings() {
         workspace_deployment_path: trimmedPath || null,
         enabled_jobs: currentEnabledIds,
       };
-      const response = await put('/api/settings', payload);
+      const response = await put<{ warnings?: { code: string; params?: Record<string, unknown>; message?: string }[] }>(
+        '/api/settings', payload);
       if (response.error) {
-        toast({ title: t('common:status.error'), description: response.error, variant: 'destructive' });
+        toast({
+          title: t('common:status.error'),
+          description: jobErrorText(response.errorCode, response.errorParams, response.error),
+          variant: 'destructive',
+        });
         return;
       }
+      // Saved; what didn't apply comes as coded warnings ({code, params, message})
+      const warnings = Array.isArray(response.data?.warnings) ? response.data.warnings : [];
       // Refresh snapshot to the persisted values so isDirty resets to false.
       setSnapshot({
         jobClusterId,
         workspaceDeploymentPath: trimmedPath,
         enabledJobIds: currentEnabledIds,
       });
-      toast({ title: t('common:status.success'), description: t('settings:jobs.messages.saveSuccess') });
+      toast({
+        title: t('common:status.success'),
+        description: warnings.length > 0
+          ? warnings
+              .map((w) => String(t(`settings:jobs.warnings.${w.code}`, { ...(w.params || {}), defaultValue: w.message || '' })))
+              .join(' ')
+          : t('settings:jobs.messages.saveSuccess'),
+      });
     } catch (e: any) {
       toast({ title: t('common:status.error'), description: e?.message || t('settings:jobs.messages.saveFailed'), variant: 'destructive' });
     } finally {
@@ -237,7 +257,7 @@ export default function JobsSettings() {
   const startRun = async (workflowId: string) => {
     try {
       const res = await post(`/api/jobs/workflows/${encodeURIComponent(workflowId)}/start`, {});
-      if (res.error) throw new Error(res.error);
+      if (res.error) throw new Error(jobErrorText(res.errorCode, res.errorParams, res.error));
       toast({ title: t('common:status.success'), description: t('settings:jobs.messages.startedRun') });
     } catch (e: any) {
       toast({ title: t('common:status.error'), description: e?.message || t('settings:jobs.messages.startFailed'), variant: 'destructive' });
@@ -408,7 +428,8 @@ export default function JobsSettings() {
             placeholder={t('settings:jobs.workspaceDeploymentPath.placeholder')}
           />
           <p className="text-sm text-muted-foreground">
-            {t('settings:jobs.workspaceDeploymentPath.help')}
+            {t('settings:jobs.workspaceDeploymentPath.help')}{' '}
+            {t('settings:jobs.workspaceDeploymentPath.details')}
           </p>
           {!hasPath && (
             <Alert variant="default">

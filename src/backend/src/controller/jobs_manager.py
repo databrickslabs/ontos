@@ -112,6 +112,23 @@ class WorkflowConfigPushError(Exception):
         )
 
 
+class WorkspaceDeploymentPathRequiredError(RuntimeError):
+    """A deployed Databricks App has no WORKSPACE_DEPLOYMENT_PATH (#238).
+
+    Its jobs would run the code in the app container, which a job cluster can't
+    read ("Cannot read the python file"). ``code``/``params`` are the API error.
+    """
+    code = "workspace_deployment_path_required"
+
+    def __init__(self, workflow_id: str):
+        super().__init__(
+            "Set the Workspace Deployment Path under Settings > Jobs before enabling or "
+            "starting workflows: without it the job would run code from the app's "
+            "container, which a job cluster can't read."
+        )
+        self.params = {"workflowId": workflow_id}
+
+
 class JobRunAsError(RuntimeError):
     """The app's service principal isn't known, so a job can't be created or updated
     with run_as. Raised before any job call (fail closed)."""
@@ -390,7 +407,24 @@ class JobsManager(ThreadBoundDb):
             )
         return jobs.JobRunAs(service_principal_name=str(client_id).strip())
 
+    def deployment_path_required(self) -> bool:
+        """Whether jobs can't reach their code: a deployed Databricks App without
+        WORKSPACE_DEPLOYMENT_PATH (or WORKSPACE_APP_PATH). A local run derives the
+        path from this file, as before."""
+        if self._settings is None:
+            return False
+        if getattr(self._settings, 'WORKSPACE_DEPLOYMENT_PATH', None) or getattr(
+                self._settings, 'WORKSPACE_APP_PATH', None):
+            return False
+        from src.common.config import running_on_databricks_app
+        return running_on_databricks_app() is not None
+
+    def _require_deployment_path(self, workflow_id: str) -> None:
+        if self.deployment_path_required():
+            raise WorkspaceDeploymentPathRequiredError(workflow_id)
+
     def install_workflow(self, workflow_id: str, *, job_cluster_id: Optional[str] = None) -> int:
+        self._require_deployment_path(workflow_id)
         run_as = self._run_as()  # before any code deploy or job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
         self._deploy_workflow_code(workflow_id, wf_def)
@@ -545,7 +579,17 @@ class JobsManager(ThreadBoundDb):
             return None
         return jobs.QueueSettings(enabled=bool(queue['enabled']))
 
+    def redeploy_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
+        """Upload an installed workflow's code to the deployment path and point its
+        job at it, e.g. after WORKSPACE_DEPLOYMENT_PATH was set or changed (#238)."""
+        self._require_deployment_path(workflow_id)
+        self._run_as()  # before the code deploy, as install_workflow does
+        wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
+        self._deploy_workflow_code(workflow_id, wf_def)
+        self.update_workflow(workflow_id, job_id, job_cluster_id=job_cluster_id)
+
     def update_workflow(self, workflow_id: str, job_id: int, *, job_cluster_id: Optional[str] = None) -> None:
+        self._require_deployment_path(workflow_id)
         run_as = self._run_as()  # before any job call
         wf_def = self._get_workflow_definition(workflow_id, job_cluster_id=job_cluster_id)
 
@@ -733,6 +777,8 @@ class JobsManager(ThreadBoundDb):
         Returns:
             run_id: Databricks run ID
         """
+        # Every Ontos job runs packaged workflow code: refuse before a run that can't read it
+        self._require_deployment_path(workflow_id or job_name or str(job_id))
         # Prepare run_now arguments
         run_now_kwargs = {"job_id": job_id}
         

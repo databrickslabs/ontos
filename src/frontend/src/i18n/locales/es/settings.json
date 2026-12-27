@@ -338,7 +338,8 @@
       "label": "Ruta de despliegue del workspace",
       "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
       "help": "Ruta en el workspace de Databricks donde se despliegan los archivos de workflow para jobs en segundo plano.",
-      "requiredHint": "Establece la ruta de despliegue arriba para habilitar los workflows."
+      "requiredHint": "Establece la ruta de despliegue arriba para habilitar los workflows.",
+      "details": "Obligatorio cuando Ontos se ejecuta como Databricks App. Ontos sube el código de cada flujo de trabajo a esta carpeta y sus jobs lo ejecutan desde allí; al guardar una ruta nueva se vuelven a desplegar los flujos de trabajo instalados. Use una carpeta en la que pueda escribir el service principal de la app, por ejemplo /Workspace/Shared/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Workflows disponibles",
@@ -378,6 +379,12 @@
       "status": "Estado",
       "success": "Éxito",
       "timedOut": "Tiempo agotado"
+    },
+    "errors": {
+      "workspace_deployment_path_required": "Defina arriba la Workspace Deployment Path antes de habilitar o iniciar flujos de trabajo. Sin ella, un job ejecuta código del contenedor de la app, que un clúster de jobs no puede leer."
+    },
+    "warnings": {
+      "workflows_not_redeployed": "Se guardó la nueva Workspace Deployment Path, pero estos flujos de trabajo instalados no se pudieron volver a desplegar en ella: {{workflows}}. Deshabilítelos y vuelva a habilitarlos, o compruebe que el service principal de la app puede escribir en la ruta."
     }
   },
   "jobsActions": {
@@ -410,7 +417,8 @@
     },
     "expandDetails": "Expandir detalles",
     "collapseDetails": "Contraer detalles",
-    "stateMessage": "Mensaje de estado:"
+    "stateMessage": "Mensaje de estado:",
+    "codeNotFoundHint": "El job no pudo leer su código. Defina la Workspace Deployment Path en Configuración → Jobs y guarde: Ontos sube entonces allí el código de los flujos de trabajo instalados y apunta sus jobs a él."
   },
   "roles": {
     "title": "Control de acceso basado en roles",

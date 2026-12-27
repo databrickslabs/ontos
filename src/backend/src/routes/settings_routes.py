@@ -43,6 +43,7 @@ from ..common.authorization import (
 )
 from ..common.features import FeatureAccessLevel
 from ..common.api_errors import CodedValueError
+from src.controller.jobs_manager import WorkspaceDeploymentPathRequiredError
 
 # Configure logging
 from src.common.logging import get_logger, redact_sensitive_keys
@@ -188,6 +189,11 @@ async def update_settings(
         success = True
         # Saved, with what didn't apply ({code, params, message}; the UI translates the code)
         return {**updated.to_dict(), 'warnings': warnings}
+    except WorkspaceDeploymentPathRequiredError as e:
+        details['exception'] = {'type': 'WorkspaceDeploymentPathRequiredError', 'code': e.code}
+        raise HTTPException(
+            status_code=400, detail={'code': e.code, 'message': str(e), 'params': e.params},
+        )
     except ValueError as e:
         # Validation errors from manager (e.g. invalid branding URL, name too long)
         logger.warning(f"Settings validation error: {e}")

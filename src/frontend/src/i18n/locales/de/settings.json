@@ -338,7 +338,8 @@
       "label": "Workspace-Bereitstellungspfad",
       "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
       "help": "Pfad im Databricks-Workspace, in dem Workflow-Dateien für Hintergrund-Jobs bereitgestellt werden.",
-      "requiredHint": "Legen Sie oben den Bereitstellungspfad fest, um Workflows zu aktivieren."
+      "requiredHint": "Legen Sie oben den Bereitstellungspfad fest, um Workflows zu aktivieren.",
+      "details": "Erforderlich, wenn Ontos als Databricks App läuft. Ontos lädt den Code jedes Workflows in diesen Ordner hoch, und seine Jobs führen ihn von dort aus; beim Speichern eines neuen Pfads werden die installierten Workflows neu bereitgestellt. Verwenden Sie einen Ordner, in den der Service Principal der App schreiben kann, zum Beispiel /Workspace/Shared/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Verfügbare Workflows",
@@ -378,6 +379,12 @@
       "status": "Status",
       "success": "Erfolgreich",
       "timedOut": "Zeitüberschreitung"
+    },
+    "errors": {
+      "workspace_deployment_path_required": "Legen Sie oben den Workspace Deployment Path fest, bevor Sie Workflows aktivieren oder starten. Ohne ihn führt ein Job Code aus dem Container der App aus, den ein Job-Cluster nicht lesen kann."
+    },
+    "warnings": {
+      "workflows_not_redeployed": "Der neue Workspace Deployment Path wurde gespeichert, aber diese installierten Workflows konnten nicht dorthin neu bereitgestellt werden: {{workflows}}. Deaktivieren und aktivieren Sie sie erneut oder prüfen Sie, ob der Service Principal der App in den Pfad schreiben kann."
     }
   },
   "jobsActions": {
@@ -410,7 +417,8 @@
     },
     "expandDetails": "Details ausklappen",
     "collapseDetails": "Details einklappen",
-    "stateMessage": "Statusmeldung:"
+    "stateMessage": "Statusmeldung:",
+    "codeNotFoundHint": "Der Job konnte seinen Code nicht lesen. Legen Sie unter Einstellungen → Jobs den Workspace Deployment Path fest und speichern Sie: Ontos lädt dann den Code der installierten Workflows dorthin hoch und richtet ihre Jobs darauf aus."
   },
   "roles": {
     "title": "Rollenbasierte Zugriffskontrolle",

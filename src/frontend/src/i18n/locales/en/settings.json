@@ -345,7 +345,8 @@
       "label": "Workspace Deployment Path",
       "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
       "help": "Path in Databricks workspace where workflow files are deployed for background jobs.",
-      "requiredHint": "Set the deployment path above to enable workflows."
+      "requiredHint": "Set the deployment path above to enable workflows.",
+      "details": "Required when Ontos runs as a Databricks App. Ontos uploads each workflow's code to this folder and its jobs run it from there; saving a new path redeploys the installed workflows. Use a folder the app's service principal can write to, for example /Workspace/Shared/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Available Workflows",
@@ -385,6 +386,12 @@
       "status": "Status",
       "success": "Success",
       "timedOut": "Timed Out"
+    },
+    "errors": {
+      "workspace_deployment_path_required": "Set the Workspace Deployment Path above before enabling or starting workflows. Without it a job runs code from the app's container, which a job cluster can't read."
+    },
+    "warnings": {
+      "workflows_not_redeployed": "The new Workspace Deployment Path was saved, but these installed workflows could not be redeployed to it: {{workflows}}. Disable and re-enable them, or check that the app's service principal can write to the path."
     }
   },
   "jobsActions": {
@@ -417,7 +424,8 @@
     },
     "expandDetails": "Expand details",
     "collapseDetails": "Collapse details",
-    "stateMessage": "State Message:"
+    "stateMessage": "State Message:",
+    "codeNotFoundHint": "The job could not read its code. Set the Workspace Deployment Path under Settings → Jobs and save: Ontos then uploads the code of the installed workflows there and points their jobs at it."
   },
   "roles": {
     "title": "Role Based Access Control",

@@ -29,6 +29,10 @@ import { RelativeDate } from '@/components/common/relative-date';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
 
 // Stands in for the runs while they load (see ContentSkeleton)
+// Databricks' message for a task whose code it can't read, e.g. a job installed
+// without the Workspace Deployment Path, pointing into the app container (#238)
+const CODE_NOT_FOUND = /cannot read the python file|cannot read the notebook/i;
+
 const SAMPLE_RUNS: WorkflowJobRun[] = [
   {
     id: 'sample-1', workflow_installation_id: 'sample', run_id: 1042, run_name: 'Metadata sync',
@@ -185,6 +189,11 @@ export function JobRunsDialog({ workflowId, workflowName, open, onOpenChange }: 
                               <div className="mt-1 p-2 bg-white dark:bg-gray-900 rounded border border-gray-200 dark:border-gray-700 font-mono text-xs whitespace-pre-wrap">
                                 {run.state_message}
                               </div>
+                              {CODE_NOT_FOUND.test(run.state_message || '') && (
+                                <p className="mt-2 text-sm text-amber-700 dark:text-amber-400" data-testid="code-not-found-hint">
+                                  {t('settings:jobRuns.codeNotFoundHint')}
+                                </p>
+                              )}
                             </div>
                           </TableCell>
                         </TableRow>

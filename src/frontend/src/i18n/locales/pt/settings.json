@@ -345,7 +345,8 @@
       "label": "Caminho de implantação no workspace",
       "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
       "help": "Caminho no workspace do Databricks onde os arquivos de fluxo de trabalho são implantados para jobs em segundo plano.",
-      "requiredHint": "Defina o caminho de implantação acima para ativar os fluxos de trabalho."
+      "requiredHint": "Defina o caminho de implantação acima para ativar os fluxos de trabalho.",
+      "details": "Obrigatório quando o Ontos é executado como Databricks App. O Ontos carrega o código de cada fluxo de trabalho para esta pasta e os seus jobs executam-no a partir daí; guardar um novo caminho volta a implementar os fluxos de trabalho instalados. Utilize uma pasta na qual o service principal da app possa escrever, por exemplo /Workspace/Shared/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Fluxos de trabalho disponíveis",
@@ -385,6 +386,12 @@
       "status": "Status",
       "success": "Sucesso",
       "timedOut": "Tempo esgotado"
+    },
+    "errors": {
+      "workspace_deployment_path_required": "Defina o Workspace Deployment Path acima antes de ativar ou iniciar fluxos de trabalho. Sem ele, um job executa código do contentor da app, que um cluster de jobs não consegue ler."
+    },
+    "warnings": {
+      "workflows_not_redeployed": "O novo Workspace Deployment Path foi guardado, mas estes fluxos de trabalho instalados não puderam ser implementados novamente nele: {{workflows}}. Desative-os e volte a ativá-los, ou verifique se o service principal da app consegue escrever no caminho."
     }
   },
   "jobsActions": {
@@ -417,7 +424,8 @@
     },
     "expandDetails": "Expandir detalhes",
     "collapseDetails": "Recolher detalhes",
-    "stateMessage": "Mensagem de estado:"
+    "stateMessage": "Mensagem de estado:",
+    "codeNotFoundHint": "O job não conseguiu ler o seu código. Defina o Workspace Deployment Path em Definições → Jobs e guarde: o Ontos carrega então para lá o código dos fluxos de trabalho instalados e aponta os seus jobs para ele."
   },
   "roles": {
     "title": "Controle de acesso baseado em papéis",

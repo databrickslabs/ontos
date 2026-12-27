@@ -397,6 +397,22 @@ deeper, re-sync from `src/`. Also check for missing required env
 vars in `app.yaml` — a missing env binding can stall the container
 the same way.
 
+##### Background job fails with "Cannot read the python file" {#job-cannot-read-python-file}
+
+A job's run history (Settings → Jobs → History) shows *"Cannot read the
+python file /app/python/source_code/backend/src/workflows/.../....py.
+Either it does not exist, or the identity used to run this job lacks the
+required permissions."* The job was installed while the **Workspace
+Deployment Path** was empty, so it points at the app's container, which a
+job cluster can't read. Fix: under **Settings → Jobs**, set the Workspace
+Deployment Path to a workspace folder the app's service principal can write
+to (e.g. `/Workspace/Shared/<app-name>-workflows`) and save. Ontos uploads
+the installed workflows' code there and points their jobs at it; start the
+job again. On a deployed app, Ontos now refuses to enable or start a
+workflow while the path is empty. If the run then fails reading data, grant
+the app's service principal `USE CATALOG`, `USE SCHEMA` and `SELECT` on what
+the job reads. See "Background Jobs Setup" in `CONFIGURING.md`.
+
 ##### Ask Ontos returns "I don't have authoritative information" for everything conceptual {#corpus-not-found}
 
 The `docs/handbook/` tree wasn't packaged into the deployment. The

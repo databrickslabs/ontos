@@ -2784,10 +2784,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         The ontos* lifecycle properties are never stored as custom properties:
         on import (``apply_lifecycle``) they set the lifecycle columns, which
         are returned; on a regular update they're ignored, since those columns
-        only change through a status transition.
+        only change through a status transition. The compliance values entries
+        (``contract_compliance_exchange``) are dropped too.
         """
         columns: Dict[str, Any] = {}
         lifecycle_props = pop_lifecycle_custom_properties(custom_props)
+        # Nor the compliance values entries: only an import writes them, under the values rules
+        contract_compliance_exchange.pop_entries(custom_props)
         if lifecycle_props and apply_lifecycle:
             columns = imported_lifecycle_columns(
                 db, 'data_contract', contract_id, lifecycle_props,
@@ -3412,6 +3415,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         current_user: Optional[str] = None,
         background_tasks: Optional[Any] = None,
         gate_executions: Optional[List[Any]] = None,
+        may_read_compliance_values: bool = False,
     ) -> DataContractDb:
         """
         Update a contract with all nested relations. Manages transaction.
@@ -3425,6 +3429,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             gate_executions: The executions of the before_update gates the update
                 passed (``run_update_gates``): their tag steps' changes are written
                 after the update's own tags, in the same commit
+            may_read_compliance_values: The caller may read compliance values, so was
+                shown the unmatched-values custom property: a custom properties edit
+                without it removes it (``keep_unmatched``)
             
         Returns:
             Updated DataContractDb instance
@@ -3788,15 +3795,20 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 # Remove existing custom properties
                 existing.delete()
 
+                # The compliance values entries are never written by an update
+                sent = contract_compliance_exchange.pop_entries(data_dict['customProperties'])
                 # Add new custom properties (handles both ODCS array and legacy dict formats)
                 if data_dict['customProperties']:
                     self._create_custom_properties(
                         db, contract_id, data_dict['customProperties'],
                         previous=previous)
-                # The page may not have been shown the compliance values an import couldn't
-                # write (no values access): an edit doesn't drop the stored entry
+                # The stored entry of the values an import couldn't write stays, unless a
+                # caller who was shown it (values read) removed it
                 contract_compliance_exchange.keep_unmatched(
-                    db, contract_id, previous, data_dict['customProperties'])
+                    db, contract_id, previous,
+                    sent=contract_compliance_exchange.UNMATCHED_VALUES_PROPERTY in sent,
+                    may_read_values=may_read_compliance_values,
+                )
             
             # The tag changes of the before_update gates' tag steps, on top of the
             # update's tags (as the gates saw them) and in its commit; a failed
@@ -4659,6 +4671,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         contract = data_contract_repo.get(db, id=contract_id)
         if not contract:
             raise ValueError("Contract not found")
+        # The compliance values entries are written by an import only
+        contract_compliance_exchange.check_writable_property(property_data.get('property'))
         
         try:
             new_prop = custom_property_repo.create_property(
@@ -4702,6 +4716,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         contract = data_contract_repo.get(db, id=contract_id)
         if not contract:
             raise ValueError("Contract not found")
+        # Neither renamed to nor edited as a compliance values entry (an import's only)
+        contract_compliance_exchange.check_writable_property(property_data.get('property'))
+        current = db.get(DataContractCustomPropertyDb, property_id)
+        if current is not None and current.contract_id == contract_id:
+            contract_compliance_exchange.check_writable_property(current.property)
         
         try:
             updated_prop = custom_property_repo.update_property(
@@ -8908,12 +8927,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return results
     
     def _build_contract_api_model(
-        self, db, db_contract, *, show_compliance_unmatched: bool = False,
+        self, db, db_contract, *, show_compliance_entries: bool = False,
     ) -> 'DataContractRead':
         """Build DataContractRead API model from normalized database models.
 
-        ``show_compliance_unmatched``: include the custom property of the compliance values
-        an import couldn't write; only for a caller who may read compliance values.
+        ``show_compliance_entries``: include the compliance values custom properties (the
+        values an import couldn't write, or a stored values entry); only for a caller who
+        may read compliance values.
         
         Args:
             db: Database session
@@ -9070,8 +9090,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         custom_properties = {}
         if getattr(db_contract, 'custom_properties', None):
             for cp in db_contract.custom_properties:
-                if (cp.property == contract_compliance_exchange.UNMATCHED_VALUES_PROPERTY
-                        and not show_compliance_unmatched):
+                if (contract_compliance_exchange.is_entry_property(cp.property)
+                        and not show_compliance_entries):
                     continue
                 # Text without its JSON quoting; other values as JSON text
                 custom_properties[cp.property] = page_text(cp.value)

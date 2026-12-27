@@ -112,3 +112,15 @@ def test_export_without_live_values_removes_a_stale_entry():
     doc = {"customProperties": [{"property": VALUES, "value": {"stale": 1}}]}
     exchange.apply_to_document(doc, None, readable=True)
     assert "customProperties" not in doc
+
+
+@pytest.mark.parametrize("props, found, left", [
+    ([{"property": "tier", "value": "gold"}, {"property": VALUES, "value": {"a": 1}},
+      {"property": UNMATCHED, "value": {"b": 2}}], [VALUES, UNMATCHED],
+     [{"property": "tier", "value": "gold"}]),
+    ({"tier": "gold", UNMATCHED: "{}"}, [UNMATCHED], {"tier": "gold"}),
+    (None, [], None),
+])
+def test_pop_entries_removes_both_entries_in_place(props, found, left):
+    assert sorted(exchange.pop_entries(props)) == sorted(found)
+    assert props == left

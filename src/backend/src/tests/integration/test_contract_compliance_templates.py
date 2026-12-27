@@ -46,8 +46,7 @@ def as_persona(client):
     return _switch
 
 
-@pytest.fixture
-def template(db_session):
+def _active_template(db_session):
     """An active contract template: a mandatory string field, a mandatory enum, an optional one."""
     created = compliance_templates_manager.create_template(
         db_session,
@@ -64,6 +63,12 @@ def template(db_session):
         user_email="admin@example.com",
     )
     compliance_templates_manager.set_active(db_session, template_id=created.id, active=True)
+    return created
+
+
+@pytest.fixture
+def template(db_session):
+    created = _active_template(db_session)
     yield created
     compliance_templates_manager.set_active(db_session, template_id=created.id, active=False)
 
@@ -587,11 +592,15 @@ def test_a_failing_rights_lookup_denies_the_write(as_persona, db_session, templa
 # ----- The unmatched-values entry follows the values read rule ------------------------------
 
 UNMATCHED = "ontosComplianceValuesUnmatched"
+VALUES = "ontosComplianceValues"
 
 
-def _with_unmatched(db, cid):
+def _with_unmatched(db, cid, *, values_entry=False):
     db.add(DataContractCustomPropertyDb(
         contract_id=cid, property=UNMATCHED, value='{"old": "x"}'))
+    if values_entry:  # a copy no write stores any more (data from before the fix)
+        db.add(DataContractCustomPropertyDb(
+            contract_id=cid, property=VALUES, value='{"usage": "secret"}'))
     db.add(DataContractCustomPropertyDb(contract_id=cid, property="tier", value="gold"))
     db.commit()
 
@@ -621,19 +630,20 @@ def values_access(monkeypatch):
 
 
 @pytest.mark.parametrize("allowed", [True, False])
-def test_the_contract_api_shows_the_unmatched_entry_only_to_a_values_reader(
-    client, db_session, values_access, allowed,
+@pytest.mark.parametrize("entry", [UNMATCHED, VALUES])
+def test_the_contract_api_shows_the_entries_only_to_a_values_reader(
+    client, db_session, values_access, allowed, entry,
 ):
     cid = _contract(db_session, status="active")
-    _with_unmatched(db_session, cid)
+    _with_unmatched(db_session, cid, values_entry=True)
     values_access(allowed)
 
     body = client.get(f"/api/data-contracts/{cid}").json()
     listed = client.get(f"/api/data-contracts/{cid}/custom-properties").json()
 
-    assert (UNMATCHED in body["customProperties"]) is allowed
+    assert (entry in body["customProperties"]) is allowed
     assert body["customProperties"]["tier"] == "gold"
-    assert (UNMATCHED in [p["property"] for p in listed]) is allowed
+    assert (entry in [p["property"] for p in listed]) is allowed
     assert "tier" in [p["property"] for p in listed]
 
 
@@ -647,7 +657,7 @@ def test_the_unmatched_entry_is_hidden_from_the_assistant_tools_model(db_session
     row = data_contract_repo.get_with_all(db_session, id=cid)
 
     assert UNMATCHED not in manager._build_contract_api_model(db_session, row).customProperties
-    shown = manager._build_contract_api_model(db_session, row, show_compliance_unmatched=True)
+    shown = manager._build_contract_api_model(db_session, row, show_compliance_entries=True)
     assert UNMATCHED in shown.customProperties
 
 
@@ -667,18 +677,67 @@ def test_an_edit_by_a_user_who_never_saw_the_entry_keeps_it(client, db_session, 
     assert props["tier"] == "platinum" and props[UNMATCHED] == '{"old": "x"}'
 
 
-def test_a_values_reader_who_sends_the_entry_back_edits_it(client, db_session, values_access):
+@pytest.mark.parametrize("allowed", [True, False])
+def test_an_edit_never_writes_the_entries_it_sends(client, db_session, values_access, allowed):
+    """Only an import writes them: a forged copy in a PUT is dropped, the stored one stays."""
+    cid = _contract(db_session, status="draft")
+    _with_unmatched(db_session, cid)
+    values_access(allowed)
+
+    shown = client.get(f"/api/data-contracts/{cid}").json()["customProperties"]
+    res = client.put(f"/api/data-contracts/{cid}", json={"customProperties": {
+        **shown, UNMATCHED: '{"forged": 1}', VALUES: '{"usage": "forged"}'}})
+    assert res.status_code == 200, res.text
+
+    props = _stored_props(db_session, cid)
+    assert props[UNMATCHED] == '{"old": "x"}'
+    assert VALUES not in props
+
+
+def test_an_edit_never_creates_the_entries(client, db_session, values_access):
+    cid = _contract(db_session, status="draft")
+    values_access(False)
+
+    res = client.put(f"/api/data-contracts/{cid}", json={"customProperties": {
+        "tier": "gold", UNMATCHED: '{"forged": 1}', VALUES: '{"usage": "forged"}'}})
+    assert res.status_code == 200, res.text
+
+    assert _stored_props(db_session, cid) == {"tier": "gold"}
+
+
+def test_a_values_reader_who_leaves_the_entry_out_removes_it(client, db_session, values_access):
+    """The reader was shown the entry: an edit without it (deleted in the table) removes it."""
     cid = _contract(db_session, status="draft")
     _with_unmatched(db_session, cid)
     values_access(True)
 
     shown = client.get(f"/api/data-contracts/{cid}").json()["customProperties"]
     assert UNMATCHED in shown
-    res = client.put(f"/api/data-contracts/{cid}",
-                     json={"customProperties": {**shown, UNMATCHED: '{"new": 1}'}})
+    kept = {k: v for k, v in shown.items() if k != UNMATCHED}
+    res = client.put(f"/api/data-contracts/{cid}", json={"customProperties": kept})
     assert res.status_code == 200, res.text
-    props = _stored_props(db_session, cid)
-    assert props[UNMATCHED] == '{"new": 1}'
+
+    assert _stored_props(db_session, cid) == {"tier": "gold"}
+
+
+@pytest.mark.parametrize("entry", [UNMATCHED, VALUES])
+def test_the_custom_property_routes_refuse_the_entries(client, db_session, entry):
+    db_session.connection().begin_nested()  # a refused request rolls its session back
+    cid = _contract(db_session, status="draft")
+    _with_unmatched(db_session, cid)
+    url = f"/api/data-contracts/{cid}/custom-properties"
+    rows = {p["property"]: p["id"] for p in client.get(url).json()}
+
+    created = client.post(url, json={"property": entry, "value": '{"forged": 1}'})
+    renamed = client.put(f"{url}/{rows['tier']}", json={"property": entry})
+    edited = client.put(f"{url}/{rows[UNMATCHED]}", json={"value": '{"forged": 1}'})
+
+    for res in (created, renamed, edited):
+        assert res.status_code == 400, res.text
+        assert res.json()["detail"]["code"] == "reserved_custom_property"
+    assert _stored_props(db_session, cid) == {UNMATCHED: '{"old": "x"}', "tier": "gold"}
+    # Other properties are still written
+    assert client.post(url, json={"property": "region", "value": "eu"}).status_code == 201
 
 
 def test_a_new_version_copies_the_unmatched_entry(client, db_session):

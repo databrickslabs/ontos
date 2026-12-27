@@ -302,7 +302,7 @@ async def get_contract(
 
     return manager._build_contract_api_model(
         db, contract,
-        show_compliance_unmatched=await _may_read_compliance_values(request, current_user),
+        show_compliance_entries=await _may_read_compliance_values(request, current_user),
     )
 
 
@@ -1743,6 +1743,7 @@ async def update_contract(
             background_tasks=background_tasks,
             # The gates' tag steps write their changes with the update
             gate_executions=pre_executions,
+            may_read_compliance_values=await _may_read_compliance_values(request, current_user),
         )
 
         success = True
@@ -1764,7 +1765,7 @@ async def update_contract(
         updated_with_relations = data_contract_repo.get_with_all(db, id=contract_id)
         return manager._build_contract_api_model(
             db, updated_with_relations,
-            show_compliance_unmatched=await _may_read_compliance_values(request, current_user),
+            show_compliance_entries=await _may_read_compliance_values(request, current_user),
         )
 
     except CodedValueError as e:
@@ -2774,7 +2775,7 @@ async def get_custom_properties(
         shown = await _may_read_compliance_values(request, current_user)
         return [
             CustomPropertyRead.model_validate(prop).model_dump() for prop in properties
-            if shown or prop.property != contract_compliance_exchange.UNMATCHED_VALUES_PROPERTY
+            if shown or not contract_compliance_exchange.is_entry_property(prop.property)
         ]
     except Exception as e:
         logger.error("Error fetching custom properties for contract %s", contract_id, exc_info=True)
@@ -2816,6 +2817,9 @@ async def create_custom_property(
         )
 
         return CustomPropertyRead.model_validate(new_prop).model_dump()
+    except contract_compliance_exchange.ReservedCustomPropertyError as e:
+        # A compliance values entry: written by an ODCS import only (400, coded)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Validation error creating custom property for contract %s: %s", contract_id, e)
         raise HTTPException(status_code=404, detail="Contract not found")
@@ -2859,6 +2863,9 @@ async def update_custom_property(
         )
 
         return CustomPropertyRead.model_validate(updated_prop).model_dump()
+    except contract_compliance_exchange.ReservedCustomPropertyError as e:
+        # A compliance values entry: written by an ODCS import only (400, coded)
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except ValueError as e:
         logger.error("Validation error updating custom property %s for contract %s: %s", property_id, contract_id, e)
         raise HTTPException(status_code=404, detail="Property not found")

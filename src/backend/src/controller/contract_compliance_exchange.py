@@ -13,6 +13,9 @@ when the importer may write values, and dropped otherwise. That entry is exporte
 and never written as values on a later import, so the importer can still see what was not
 written and fix the template or the file.
 
+Neither entry is ever written by a regular contract write (create, update, the custom-property
+routes: ``pop_entries``), and the contract API shows them only to a user who may read values.
+
 The values live in the polymorphic ``compliance_template_values`` rows, keyed by the contract
 id: they are not copied by a contract clone (see the contracts manager).
 """
@@ -22,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from src.common.api_errors import CodedValueError
 from src.common.compliance_value_types import ValueTypeError, coerce_value
 from src.common.logging import get_logger
 from src.db_models.compliance_templates import ComplianceTemplateValueDb
@@ -38,6 +42,22 @@ CONTRACT_ENTITY_TYPE = "data_contract"
 # An entry larger than this is ignored on import (not written, not kept).
 MAX_ENTRY_KEYS = 200
 MAX_ENTRY_BYTES = 64 * 1024
+
+
+class ReservedCustomPropertyError(CodedValueError):
+    """A custom-property route asked to write a compliance values entry (answered 400)."""
+
+    code = 'reserved_custom_property'
+    http_status = 400
+
+
+def check_writable_property(name: Any) -> None:
+    """Refuse a custom-property write that names (or targets) a compliance values entry."""
+    if is_entry_property(name):
+        raise ReservedCustomPropertyError(
+            f"The custom property {name} is reserved: it is written by an ODCS import only.",
+            property=name,
+        )
 
 
 @dataclass
@@ -112,6 +132,32 @@ def without_entries(custom_props: Any) -> Any:
     if isinstance(custom_props, list):
         return [p for p in custom_props if not any(_is_prop(p, n) for n in _ENTRY_PROPERTIES)]
     return custom_props
+
+
+def pop_entries(custom_props: Any) -> List[str]:
+    """Remove the values and unmatched-values entries from a ``customProperties`` payload
+    (list or dict form), in place, and return the names found.
+
+    A regular contract write (create, update, the custom-property routes) never stores
+    either: only an ODCS import does (``take_entries``), under the values rules."""
+    found: List[str] = []
+    if isinstance(custom_props, dict):
+        for name in _ENTRY_PROPERTIES:
+            if name in custom_props:
+                custom_props.pop(name)
+                found.append(name)
+    elif isinstance(custom_props, list):
+        for item in list(custom_props):
+            for name in _ENTRY_PROPERTIES:
+                if _is_prop(item, name):
+                    custom_props.remove(item)
+                    found.append(name)
+    return found
+
+
+def is_entry_property(name: Any) -> bool:
+    """Whether a custom property name is the values or the unmatched-values entry."""
+    return name in _ENTRY_PROPERTIES
 
 
 def _with_prop(custom_props: Any, name: str, values: Dict[str, Any]) -> Any:
@@ -262,17 +308,18 @@ def import_contract_values(
 
 
 def keep_unmatched(
-    db: Session, contract_id: str, previous: Dict[str, tuple], incoming: Any
+    db: Session, contract_id: str, previous: Dict[str, tuple], *, sent: bool,
+    may_read_values: bool,
 ) -> None:
-    """A custom property edit replaces all rows: put the stored unmatched entry back unless
-    the edit sends it (a reader without values access never sees it, so never sends it)."""
+    """A custom property edit replaces all rows and never writes the unmatched entry (its
+    copy in the payload is dropped, ``pop_entries``): put the stored entry back.
+
+    ``sent``: the payload named the entry. A caller who may read the values is shown the
+    entry, so one who left it out removed it; a caller who may not never sees it, and the
+    entry is always kept.
+    """
     stored = previous.get(UNMATCHED_VALUES_PROPERTY)
-    if stored is None:
-        return
-    names = incoming.keys() if isinstance(incoming, dict) else {
-        p.get("property") for p in (incoming or []) if isinstance(p, dict)
-    }
-    if UNMATCHED_VALUES_PROPERTY in names:
+    if stored is None or (may_read_values and not sent):
         return
     stable_id, value = stored
     db.add(DataContractCustomPropertyDb(

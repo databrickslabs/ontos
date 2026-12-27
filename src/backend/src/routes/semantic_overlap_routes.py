@@ -24,6 +24,7 @@ from src.common.dependencies import CurrentUserDep, DBSessionDep
 from src.common.features import FeatureAccessLevel
 from src.common.logging import get_logger
 from src.common.manager_dependencies import get_auth_manager
+from src.controller.metric_view_consistency_manager import MetricViewAssetNotFoundError
 from src.controller.semantic_links_manager import SemanticLinksManager
 from src.controller.semantic_overlap_manager import (
     CandidateNotFoundError, DecisionInvalidError, DecisionNotAllowedError, RunNotFoundError,
@@ -48,6 +49,7 @@ _ASSETS_WRITE = PermissionChecker('assets', FeatureAccessLevel.READ_WRITE)
 _STATUS = {
     CandidateNotFoundError: status.HTTP_404_NOT_FOUND,
     RunNotFoundError: status.HTTP_404_NOT_FOUND,
+    MetricViewAssetNotFoundError: status.HTTP_404_NOT_FOUND,
     DecisionInvalidError: 422,
     DecisionNotAllowedError: status.HTTP_409_CONFLICT,
 }
@@ -77,11 +79,15 @@ def create_run(
     _: bool = Depends(_WRITE),
 ):
     """Run the detection now, over the whole catalog or one metric view asset."""
+    # Outside the try: a 503 of the assets manager stays a 503
+    manager = _manager(request, db)
     try:
-        return _manager(request, db).run_detection(
+        return manager.run_detection(
             triggered_by=getattr(user, 'email', None) or getattr(user, 'username', None),
-            asset_id=payload.asset_id,
+            asset_id=str(payload.asset_id) if payload.asset_id else None,
         )
+    except CodedValueError as e:
+        raise _http_error(e) from e
     except Exception:
         raise _failed("Failed to run the KPI consistency detection")
 
@@ -113,8 +119,9 @@ def list_candidates(
     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
     _: bool = Depends(_READ),
 ):
+    manager = _manager(request, db)
     try:
-        return _manager(request, db).list_candidates(
+        return manager.list_candidates(
             _readable_as_user(request), status=status_filter, verdict=verdict,
             asset_id=asset_id, search=search, limit=limit, offset=offset,
         )
@@ -144,10 +151,11 @@ async def decide_batch(
 ):
     """The same decision on several candidates; the ones that fail come back in ``errors``."""
     await _check_action_permission(request, payload.action, user_details)
+    manager = _manager(request, db)
     try:
         # Database and Unity Catalog reads stay off the event loop
         return await run_in_threadpool(
-            _manager(request, db).decide_batch,
+            manager.decide_batch,
             payload, getattr(user, 'email', None) or getattr(user, 'username', None),
             _readable_as_user(request),
         )
@@ -165,9 +173,10 @@ async def decide(
     the duplicate metric view asset, or reopen. 404 unknown candidate, 422 missing input,
     409 wrong state."""
     await _check_action_permission(request, payload.action, user_details)
+    manager = _manager(request, db)
     try:
         return await run_in_threadpool(
-            _manager(request, db).decide,
+            manager.decide,
             candidate_id, payload, getattr(user, 'email', None) or getattr(user, 'username', None),
             _readable_as_user(request),
         )

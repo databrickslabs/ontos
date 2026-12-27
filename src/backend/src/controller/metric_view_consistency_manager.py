@@ -146,6 +146,7 @@ class _Measure:
     asset_name: Optional[str] = None
     concepts: Set[str] = field(default_factory=set)
     deprecated: bool = False
+    retired: bool = False
 
     @property
     def full(self) -> Optional[str]:
@@ -163,6 +164,20 @@ class _Measure:
     def definition(self) -> Optional[MeasureDefinition]:
         components = self.record.get('components')
         return MeasureDefinition(**components) if components else None
+
+
+def _one_per_location(measures: List[_Measure]) -> List[_Measure]:
+    """One measure per lower-case entity id: the one of the asset with the lowest id.
+
+    Two assets can share a location (``uq_asset_identity`` includes the name), and the
+    pairs are keyed by entity id: a measure would be paired with itself and a pair
+    would come twice.
+    """
+    first: Dict[str, _Measure] = {}
+    for m in sorted(measures, key=lambda m: m.asset_id or ''):
+        first.setdefault(m.entity_id.lower(), m)
+    kept = {id(m) for m in first.values()}
+    return [m for m in measures if id(m) in kept]
 
 
 def _diffs(differences: List[Dict[str, Any]]) -> List[ComponentDiff]:
@@ -211,6 +226,7 @@ class MetricViewConsistencyManager:
                     record=record, view=view, entity_id=f"{view}.{record['name']}",
                     asset_id=str(asset.id), asset_name=asset.name,
                     deprecated=getattr(asset, 'status', None) == 'deprecated',
+                    retired=getattr(asset, 'status', None) == 'retired',
                 ))
         by_entity: Dict[str, List[_Measure]] = {}
         for m in measures:
@@ -238,11 +254,13 @@ class MetricViewConsistencyManager:
 
         Pairs are blocked, not all compared: measures sharing a full digest, a
         source column (or a table, for measures that read no column), or a
-        normalized name. Measures of deprecated assets are left out. With
+        normalized name. Measures of deprecated and retired assets are left out. With
         ``asset_id``, only pairs with a measure of that asset. ``compared`` is the
         number of pairs classified. Each pair comes once, ordered by entity id.
         """
-        measures = [m for m in self._index() if m.full is not None and not m.deprecated]
+        measures = _one_per_location(
+            [m for m in self._index()
+             if m.full is not None and not (m.deprecated or m.retired)])
         buckets: Dict[Tuple[str, str], List[int]] = {}
         for i, m in enumerate(measures):
             keys = [('full', m.full)]
@@ -265,6 +283,8 @@ class MetricViewConsistencyManager:
                         continue
                     seen.add((i, j))
                     a, b = measures[i], measures[j]
+                    if a.entity_id.lower() == b.entity_id.lower():
+                        continue
                     if asset_id is not None and asset_id not in (a.asset_id, b.asset_id):
                         continue
                     compared += 1

@@ -8,6 +8,7 @@ from src.controller.metric_view_consistency_manager import store_metric_view
 from src.controller.semantic_overlap_manager import (
     CandidateNotFoundError, DecisionInvalidError, DecisionNotAllowedError, SemanticOverlapManager,
 )
+from src.controller.metric_view_consistency_manager import MetricViewAssetNotFoundError
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.semantic_overlap import SemanticOverlapCandidateDb, SemanticOverlapRunDb
 from src.models.assets import METRIC_VIEW_ASSET_TYPE
@@ -191,6 +192,96 @@ class TestDetection:
         assert 'unrecognized_duplicate' not in {
             c.verdict for c in _by_verdict(manager).values()}
 
+    def test_two_assets_at_one_location_neither_pair_with_themselves_nor_twice(
+            self, db_session, views, metric_view_type, manager):
+        # uq_asset_identity includes the name: a renamed copy is a second asset at the location
+        copy = AssetDb(name='revenue_net copy', asset_type_id=metric_view_type.id,
+                       platform='databricks', location='main.sales.revenue_net')
+        db_session.add(copy)
+        db_session.flush()
+        store_metric_view(db_session, copy, parse_metric_view_definition(NET))
+
+        run = manager.run_detection()
+
+        assert run.status == 'completed'
+        keys = [(r.subject_a_id, r.subject_b_id)
+                for r in db_session.query(SemanticOverlapCandidateDb).all()]
+        assert keys and len(keys) == len(set(keys))
+        assert all(a != b for a, b in keys)
+        # The same pairs as without the copy
+        assert len(keys) == 3
+        again = manager.run_detection()
+        assert (again.status, again.stats['new']) == ('completed', 0)
+
+    def test_a_pair_key_found_twice_in_a_run_is_stored_once(
+            self, db_session, views, manager, monkeypatch):
+        from src.controller import metric_view_consistency_manager as module
+
+        real = module.MetricViewConsistencyManager.find_pairs
+
+        def doubled(self, asset_id=None):
+            measures, pairs, compared = real(self, asset_id)
+            return measures, pairs + pairs, compared
+
+        monkeypatch.setattr(module.MetricViewConsistencyManager, 'find_pairs', doubled)
+
+        run = manager.run_detection()
+
+        assert run.status == 'completed'
+        assert run.stats['new'] == db_session.query(SemanticOverlapCandidateDb).count()
+
+    def test_measures_of_retired_assets_are_left_out(self, db_session, views, manager):
+        views['twin'].status = 'retired'
+        db_session.flush()
+
+        manager.run_detection()
+
+        assert 'unrecognized_duplicate' not in {
+            c.verdict for c in _by_verdict(manager).values()}
+
+    def test_a_scoped_run_closes_the_pairs_of_a_measure_that_was_removed(
+            self, db_session, views, manager):
+        manager.run_detection()
+        assert _pair(_by_verdict(manager, 'pending'), 'unrecognized_duplicate')
+        _restore(db_session, views['twin'], _yaml(
+            'main.sales.orders', [('Another name', 'SUM(quantity)', '')]))
+
+        run = manager.run_detection(asset_id=str(views['twin'].id))
+
+        assert run.stats['closed'] == 1
+        closed = _by_verdict(manager, 'resolved')
+        assert [c.verdict for c in closed.values()] == ['unrecognized_duplicate']
+
+    def test_a_scoped_run_closes_the_pairs_of_an_asset_deprecated_since(
+            self, db_session, views, manager):
+        manager.run_detection()
+        views['twin'].status = 'deprecated'
+        db_session.flush()
+
+        run = manager.run_detection(asset_id=str(views['twin'].id))
+
+        assert run.stats['closed'] == 1
+        # The other assets' pairs stay
+        assert len(_by_verdict(manager, 'pending')) == 2
+
+    def test_a_scoped_run_leaves_the_pairs_of_other_assets_alone(
+            self, db_session, views, manager):
+        manager.run_detection()
+        _restore(db_session, views['net'], _yaml(
+            'main.sales.orders', [('Another name', 'SUM(quantity)', '')]))
+
+        run = manager.run_detection(asset_id=str(views['twin'].id))
+
+        assert run.stats['closed'] == 0
+        assert manager.run_detection().stats['closed'] == 2
+
+    def test_a_run_of_an_unknown_asset_is_refused(self, db_session, views, manager):
+        from uuid import uuid4
+
+        with pytest.raises(MetricViewAssetNotFoundError):
+            manager.run_detection(asset_id=str(uuid4()))
+        assert db_session.query(SemanticOverlapRunDb).count() == 0
+
 
 class TestDecisions:
     def _first(self, manager, verdict):
@@ -368,6 +459,146 @@ class TestDecisions:
             'overlap_decision_not_allowed', 'overlap_candidate_not_found'}
         assert all(c.status == 'distinct' for c in result.decided)
 
+    def test_a_batch_reads_access_once_per_view(self, db_session, views, manager):
+        manager.run_detection()
+        ids = [c.id for c in manager.list_candidates(_everyone).items]
+        assert len(ids) >= 3
+        asked = []
+
+        def counting(fqn):
+            asked.append(fqn)
+            return True
+
+        result = manager.decide_batch(BatchDecisionRequest(
+            action='dismiss', candidate_ids=ids), 'u', counting)
+
+        assert len(result.decided) == len(ids)
+        assert len(asked) == len(set(asked)) == 3
+
+    def test_a_batch_reports_the_state_after_its_decisions(self, db_session, views, manager):
+        manager.run_detection()
+        ids = [c.id for c in manager.list_candidates(_everyone).items]
+        concepts = []
+
+        def link(payload, created_by=None, commit=True):
+            from src.db_models.semantic_links import EntitySemanticLinkDb
+            concepts.append(payload.entity_id)
+            db_session.add(EntitySemanticLinkDb(
+                entity_type='uc_column', entity_id=payload.entity_id, iri=payload.iri))
+            db_session.flush()
+
+        manager._links_manager.add.side_effect = link
+
+        result = manager.decide_batch(BatchDecisionRequest(
+            action='link_concept', canonical_iri=CANONICAL, candidate_ids=ids), 'u', _everyone)
+
+        assert concepts
+        assert all(CANONICAL in side.measure.concepts
+                   for c in result.decided for side in (c.a, c.b)
+                   if side.measure.entity_id in concepts)
+
+    def test_deprecate_leaves_the_search_index_for_after_the_commit(
+            self, db_session, views, manager):
+        candidate = self._first(manager, 'unrecognized_duplicate')
+        target = 'a' if candidate.a.measure.view == 'main.finance.sales_mv' else 'b'
+        assets = manager._assets_manager
+        assets.upsert_search_index_for.side_effect = (
+            lambda db, ids: assets.committed_before_index.append(True))
+        assets.committed_before_index = []
+
+        manager.decide(candidate.id, DecisionRequest(
+            action='deprecate', target=target), 'steward', _everyone)
+
+        assert assets.update_asset.call_args.kwargs['reindex'] is False
+        [(_, ids)] = [c.args[1:] if len(c.args) == 3 else c.args
+                      for c in assets.upsert_search_index_for.call_args_list]
+        assert [str(i) for i in ids] == [str(views['twin'].id)]
+
+    def test_a_rolled_back_deprecate_never_reaches_the_search_index(
+            self, db_session, views, manager):
+        candidate = self._first(manager, 'unrecognized_duplicate')
+        target = 'a' if candidate.a.measure.view == 'main.finance.sales_mv' else 'b'
+
+        def fails_after_update(*args, **kwargs):
+            raise RuntimeError('boom')
+
+        manager._assets_manager.update_asset.side_effect = fails_after_update
+        with pytest.raises(RuntimeError):
+            manager.decide(candidate.id, DecisionRequest(
+                action='deprecate', target=target), 'steward', _everyone)
+        manager._assets_manager.update_asset.side_effect = None
+        other = _pair(_by_verdict(manager), 'variant')
+        manager.decide(other.id, DecisionRequest(action='dismiss'), 'u', _everyone)
+
+        manager._assets_manager.upsert_search_index_for.assert_not_called()
+
+    def test_a_deprecate_batch_commits_each_candidate_on_its_own(
+            self, db_session, views, manager):
+        # AssetsManager.update_asset rolls the whole session back on an IntegrityError:
+        # a candidate decided before it must already be committed
+        manager.run_detection()
+        dup = _pair(_by_verdict(manager), 'unrecognized_duplicate')
+        target = 'a' if dup.a.measure.view == 'main.finance.sales_mv' else 'b'
+        other = _pair(_by_verdict(manager), 'conflict')
+        committed = []
+        real_commit = manager._commit
+
+        def tracking():
+            committed.append(len(manager._assets_manager.update_asset.call_args_list))
+            real_commit()
+
+        manager._commit = tracking
+
+        manager.decide_batch(BatchDecisionRequest(
+            action='deprecate', target=target, candidate_ids=[dup.id, other.id]),
+            'steward', _everyone)
+
+        # One commit right after the first update_asset, before the second candidate's
+        assert committed[0] == 1 and len(committed) >= 2
+
+    def test_a_batch_of_other_decisions_commits_once(self, db_session, views, manager):
+        manager.run_detection()
+        ids = [c.id for c in manager.list_candidates(_everyone).items]
+        committed = []
+        real_commit = manager._commit
+        manager._commit = lambda: (committed.append(1), real_commit())
+
+        manager.decide_batch(BatchDecisionRequest(action='dismiss', candidate_ids=ids),
+                             'u', _everyone)
+
+        assert len(committed) == 1
+
+    def test_graph_changes_of_a_failed_candidate_are_dropped(self, db_session, views):
+        from src.controller.semantic_links_manager import SemanticLinksManager
+
+        links = SemanticLinksManager(db_session, semantic_models_manager=MagicMock())
+        manager = SemanticOverlapManager(db_session, links_manager=links,
+                                         assets_manager=MagicMock())
+        manager.run_detection()
+        ids = [c.id for c in manager.list_candidates(_everyone).items]
+        calls = []
+
+        def add(payload, created_by=None, commit=True):
+            calls.append(payload.entity_id)
+            if len(calls) == 4:
+                # The second link of the second candidate fails after the first was queued
+                raise RuntimeError('fails')
+            links._pending_graph_changes.append(
+                ('add', payload.entity_type, payload.entity_id, payload.iri, created_by))
+
+        links.add = add
+        applied = []
+        links._add_to_graph = lambda *args: applied.append(args[1])
+        links._remove_from_graph = lambda *args: None
+
+        result = manager.decide_batch(BatchDecisionRequest(
+            action='link_concept', canonical_iri=CANONICAL, candidate_ids=ids[:2]),
+            'u', _everyone)
+
+        assert len(result.errors) == 1
+        # Only the first candidate's two links reach the graph
+        assert applied == calls[:2] and len(calls) == 4
+
 
 class TestVisibility:
     def test_definitions_and_differences_need_read_access_to_both_views(
@@ -433,6 +664,16 @@ class TestVisibility:
         page = manager.list_candidates(_everyone, limit=1, offset=1)
         assert (len(page.items), page.total) == (1, total)
         assert page.counts_by_status['pending'] == total
+
+    def test_the_search_text_matches_literally(self, db_session, views, manager):
+        manager.run_detection()
+        total = manager.list_candidates(_everyone).total
+
+        assert manager.list_candidates(_everyone, search='%').total == 0
+        assert manager.list_candidates(_everyone, search='sales_mv').total == 1
+        assert manager.list_candidates(_everyone, search='salesXmv').total == 0
+        assert manager.list_candidates(_everyone, search='sales.revenue').total == total
+        assert manager.list_candidates(_everyone, search='back\\slash').total == 0
 
 
 def test_storing_a_definition_checks_it_only_when_the_setting_is_on(

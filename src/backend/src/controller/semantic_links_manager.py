@@ -57,9 +57,16 @@ class SemanticLinksManager:
             else:
                 self._remove_from_graph(entity_type, entity_id, iri)
 
-    def discard_graph_changes(self) -> None:
-        """Forget the pending graph changes (the caller rolled the links back)."""
-        self._pending_graph_changes = []
+    def pending_graph_changes(self) -> int:
+        """How many graph changes are waiting: a mark for ``discard_graph_changes(since=...)``."""
+        return len(self._pending_graph_changes)
+
+    def discard_graph_changes(self, since: int = 0) -> None:
+        """Forget the pending graph changes (the caller rolled the links back).
+
+        ``since``: only those queued after that many (a ``pending_graph_changes`` mark),
+        for a caller that rolls back one savepoint of a larger transaction."""
+        del self._pending_graph_changes[since:]
 
     def _resolve_entity_name(self, entity_id: str, entity_type: str) -> Optional[str]:
         """Resolve the readable name for an entity based on its type and ID."""

@@ -27,7 +27,8 @@ from src.common.logging import get_logger
 from src.common.metric_views import metric_view_entity_id
 from src.controller.change_log_manager import change_log_manager
 from src.controller.metric_view_consistency_manager import (
-    _VERDICT_ORDER, MetricViewConsistencyManager, Readable, _CachedReadable, _diffs, _Measure,
+    _VERDICT_ORDER, MetricViewAssetNotFoundError, MetricViewConsistencyManager, Readable,
+    _CachedReadable, _diffs, _Measure,
 )
 from src.db_models.assets import AssetDb
 from src.db_models.semantic_overlap import (
@@ -84,6 +85,11 @@ class ReopenHasSideEffectsError(DecisionNotAllowedError):
     code = 'overlap_reopen_has_side_effects'
 
 
+def _like_escape(text: str) -> str:
+    """``text`` for a LIKE pattern with ``escape='\\'``: ``%`` and ``_`` match themselves."""
+    return text.replace('\\', '\\\\').replace('%', r'\%').replace('_', r'\_')
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -103,6 +109,8 @@ class SemanticOverlapManager:
         self._db = db
         self._links_manager = links_manager
         self._assets_manager = assets_manager
+        # Assets a decision changed, for the search index once the transaction is committed
+        self._to_reindex: List[UUID] = []
 
     # ------------------------------------------------------------------ runs
 
@@ -121,7 +129,12 @@ class SemanticOverlapManager:
         self, triggered_by: Optional[str] = None, asset_id: Optional[str] = None,
         commit: bool = True,
     ) -> RunRead:
-        """Detect the pairs and update the candidates. ``asset_id``: only that asset's pairs."""
+        """Detect the pairs and update the candidates. ``asset_id``: only that asset's pairs.
+
+        Raises ``MetricViewAssetNotFoundError`` for an ``asset_id`` that doesn't exist."""
+        if asset_id is not None and self._db.get(AssetDb, UUID(str(asset_id))) is None:
+            raise MetricViewAssetNotFoundError(
+                'The asset was not found.', assetId=str(asset_id))
         run = SemanticOverlapRunDb(
             kind=KIND_MEASURE_MEASURE, scope={'asset_id': asset_id} if asset_id else {},
             status=RUN_RUNNING, stats={}, triggered_by=triggered_by,
@@ -155,6 +168,9 @@ class SemanticOverlapManager:
         found = set()
         for a, b, verdict in pairs:
             key = (a.entity_id.lower(), b.entity_id.lower())
+            if key in found:
+                # Never twice in a run: the key is unique in the table
+                continue
             found.add(key)
             signals = {
                 'first_level': verdict['first_level'], 'differences': verdict['differences'],
@@ -186,13 +202,12 @@ class SemanticOverlapManager:
             row.run_id = run.id
             row.fingerprint_a, row.fingerprint_b = a.full, b.full
             row.verdict, row.score, row.signals = verdict['verdict'], verdict['score'], signals
-        scope_ids = None
-        if asset_id is not None:
-            scope_ids = {m.entity_id.lower() for m in measures if m.asset_id == asset_id}
+        prefix = self._scope_prefix(asset_id)
         for key, row in existing.items():
             if row.status != STATUS_PENDING or key in found:
                 continue
-            if scope_ids is not None and not ({key[0], key[1]} & scope_ids):
+            if asset_id is not None and (prefix is None or not (
+                    key[0].startswith(prefix) or key[1].startswith(prefix))):
                 continue
             row.status = STATUS_RESOLVED
             row.decision_action = NO_LONGER_DETECTED
@@ -202,6 +217,16 @@ class SemanticOverlapManager:
         stats['candidates'] = len(pairs)
         self._db.flush()
         return stats
+
+    def _scope_prefix(self, asset_id: Optional[str]) -> Optional[str]:
+        """For a scoped run, the lower-case ``catalog.schema.view.`` its pairs start with.
+
+        From the asset's location, as the worklist filter does, so a pair of a measure that
+        was renamed or removed, or of an asset deprecated since, is closed too. None
+        without an asset or a location: such a run closes nothing."""
+        asset = self._db.get(AssetDb, UUID(str(asset_id))) if asset_id else None
+        fqn = self._asset_view(asset) if asset is not None else None
+        return f'{fqn}.'.lower() if fqn else None
 
     @staticmethod
     def _clear_decision(row: SemanticOverlapCandidateDb) -> None:
@@ -245,16 +270,16 @@ class SemanticOverlapManager:
             if fqn is None:
                 query = query.filter(False)
             else:
-                prefix = f'{fqn}.'.lower().replace('%', r'\%').replace('_', r'\_')
+                prefix = _like_escape(f'{fqn}.'.lower())
                 query = query.filter(or_(
                     SemanticOverlapCandidateDb.subject_a_id.like(f'{prefix}%', escape='\\'),
                     SemanticOverlapCandidateDb.subject_b_id.like(f'{prefix}%', escape='\\'),
                 ))
         if search:
-            needle = f'%{search.lower()}%'
+            needle = f'%{_like_escape(search.lower())}%'
             query = query.filter(or_(
-                SemanticOverlapCandidateDb.subject_a_id.like(needle),
-                SemanticOverlapCandidateDb.subject_b_id.like(needle),
+                SemanticOverlapCandidateDb.subject_a_id.like(needle, escape='\\'),
+                SemanticOverlapCandidateDb.subject_b_id.like(needle, escape='\\'),
             ))
         total = query.count()
         # Verdict rank (unknown last), score high first (no score = 0), then the ids
@@ -360,57 +385,105 @@ class SemanticOverlapManager:
         """Apply one decision. Raises ``CandidateNotFoundError``, ``DecisionInvalidError`` or
         ``DecisionNotAllowedError``; on an error nothing of this decision is kept."""
         row = self._candidate(candidate_id)
-        with self._db.begin_nested():
-            self._apply(row, request, decided_by)
+        self._decide_one(row, request, decided_by, commit=commit)
         if commit:
-            self._db.commit()
-            self._after_commit()
             self._db.refresh(row)
         return self._to_read(row, self._measure_index([row]), _CachedReadable(readable))
+
+    def _decide_one(
+        self, row: SemanticOverlapCandidateDb, request: DecisionRequest,
+        decided_by: Optional[str], index: Optional[Dict[str, _Measure]] = None,
+        commit: bool = True,
+    ) -> None:
+        """One decision in a savepoint: on an error nothing of it is kept, neither rows
+        nor the graph changes and search entries it queued."""
+        graph_mark = (self._links_manager.pending_graph_changes()
+                      if self._links_manager is not None else 0)
+        reindex_mark = len(self._to_reindex)
+        try:
+            with self._db.begin_nested():
+                self._apply(row, request, decided_by, index)
+        except Exception:
+            if self._links_manager is not None:
+                self._links_manager.discard_graph_changes(since=graph_mark)
+            del self._to_reindex[reindex_mark:]
+            raise
+        if commit:
+            self._commit()
+
+    def _commit(self) -> None:
+        self._db.commit()
+        self._after_commit()
 
     def decide_batch(
         self, request: BatchDecisionRequest, decided_by: Optional[str], readable: Readable,
     ) -> BatchDecisionResult:
-        """The same decision on several candidates; one that fails doesn't stop the others."""
+        """The same decision on several candidates; one that fails doesn't stop the others.
+
+        One cache of the caller's read access and one index of the views for the whole batch."""
         result = BatchDecisionResult()
         single = DecisionRequest(**request.model_dump(exclude={'candidate_ids'}))
+        rows: List[SemanticOverlapCandidateDb] = []
         for candidate_id in dict.fromkeys(request.candidate_ids):
             try:
-                result.decided.append(
-                    self.decide(candidate_id, single, decided_by, readable, commit=False))
+                rows.append(self._candidate(candidate_id))
             except CodedValueError as e:
                 result.errors.append(DecisionError(
                     candidate_id=str(candidate_id), code=e.code, message=str(e), params=e.params))
+        # Taken before any decision: the ids and assets it names don't change by deciding
+        index = self._measure_index(rows)
+        # A deprecate goes through the assets manager, whose error handling can roll the
+        # session back: each of those commits on its own, so a later failure can't undo it
+        commit_each = single.action == 'deprecate'
+        decided: List[SemanticOverlapCandidateDb] = []
+        for row in rows:
+            candidate_id = str(row.id)
+            try:
+                self._decide_one(row, single, decided_by, index, commit=commit_each)
+                decided.append(row)
+            except CodedValueError as e:
+                result.errors.append(DecisionError(
+                    candidate_id=candidate_id, code=e.code, message=str(e), params=e.params))
             except Exception:
                 # The candidate's savepoint is rolled back; the others still count
                 logger.exception("Decision on KPI consistency candidate %s failed", candidate_id)
                 result.errors.append(DecisionError(
-                    candidate_id=str(candidate_id), code=DecisionFailedError.code,
+                    candidate_id=candidate_id, code=DecisionFailedError.code,
                     message='The decision could not be applied.',
                 ))
-        self._db.commit()
-        self._after_commit()
+        self._commit()
+        # After the commit: the links and the asset status the decisions wrote
+        fresh = self._measure_index(decided)
+        cached = _CachedReadable(readable)
+        result.decided = [self._to_read(r, fresh, cached) for r in decided]
         return result
 
     def _after_commit(self) -> None:
-        """Put the links written in this transaction into the knowledge graph."""
+        """Put what the decisions wrote into the knowledge graph and the search index."""
         if self._links_manager is not None:
             try:
                 self._links_manager.apply_graph_changes()
             except Exception:
                 logger.warning("Could not update the knowledge graph after a decision",
                                exc_info=True)
+        asset_ids, self._to_reindex = self._to_reindex, []
+        if asset_ids and self._assets_manager is not None:
+            try:
+                self._assets_manager.upsert_search_index_for(self._db, asset_ids)
+            except Exception:
+                logger.warning("Could not update the search index after a decision",
+                               exc_info=True)
 
     def _apply(
         self, row: SemanticOverlapCandidateDb, request: DecisionRequest,
-        decided_by: Optional[str],
+        decided_by: Optional[str], index: Optional[Dict[str, _Measure]] = None,
     ) -> None:
         action = request.action
         if action == 'reopen':
             if row.status == STATUS_PENDING:
                 raise DecisionNotAllowedError('The candidate is already pending.',
                                               candidateId=str(row.id), status=row.status)
-            if self._side_effect_remains(row):
+            if self._side_effect_remains(row, index):
                 # The asset is still deprecated or the links are still there: undo first
                 raise ReopenHasSideEffectsError(
                     'This decision changed an asset or links; undo that before reopening.',
@@ -443,7 +516,7 @@ class SemanticOverlapManager:
             if not request.canonical_iri:
                 raise DecisionInvalidError('Linking needs the canonical concept.',
                                            field='canonical_iri')
-            self._link_both(row, request.canonical_iri, decided_by)
+            self._link_both(row, request.canonical_iri, decided_by, index)
             row.status = STATUS_RESOLVED
             row.canonical_iri = request.canonical_iri
             row.decision_reason = reason
@@ -453,7 +526,7 @@ class SemanticOverlapManager:
                 raise DecisionInvalidError('Say which metric view is the duplicate.',
                                            field='target')
             subject = row.subject_a_id if request.target == 'a' else row.subject_b_id
-            asset_id = self._deprecate(subject, decided_by)
+            asset_id = self._deprecate(subject, decided_by, index)
             row.signals = dict(row.signals or {}, deprecated_subject=subject)
             row.status = STATUS_RESOLVED
             row.decision_reason = reason
@@ -464,7 +537,9 @@ class SemanticOverlapManager:
         self._db.flush()
         self._audit(row, action, decided_by, details)
 
-    def _side_effect_remains(self, row: SemanticOverlapCandidateDb) -> bool:
+    def _side_effect_remains(
+        self, row: SemanticOverlapCandidateDb, index: Optional[Dict[str, _Measure]] = None,
+    ) -> bool:
         """Whether what a deprecate or link decision did is still in place (now, not then)."""
         if row.decision_action == 'link_concept':
             return any(
@@ -475,27 +550,43 @@ class SemanticOverlapManager:
             )
         if row.decision_action == 'deprecate':
             subject = (row.signals or {}).get('deprecated_subject')
-            measure = self._measure_index(subject_ids=[subject]).get(subject) if subject else None
+            measure = (self._known(index, subject_ids=[subject]).get(subject)
+                       if subject else None)
             return measure is not None and measure.deprecated
         return False
 
-    def _link_both(self, row: SemanticOverlapCandidateDb, iri: str, user: Optional[str]) -> None:
+    def _link_both(
+        self, row: SemanticOverlapCandidateDb, iri: str, user: Optional[str],
+        index: Optional[Dict[str, _Measure]] = None,
+    ) -> None:
         if self._links_manager is None:
             raise DecisionNotAllowedError('Links can\'t be written now.', reason='no_links_manager')
-        for entity_id in self._display_ids(row):
+        for entity_id in self._display_ids(row, index):
             self._links_manager.add(
                 EntitySemanticLinkCreate(entity_id=entity_id, entity_type=MEASURE_TYPE, iri=iri),
                 created_by=user, commit=False,
             )
 
-    def _display_ids(self, row: SemanticOverlapCandidateDb) -> List[str]:
+    def _known(
+        self, index: Optional[Dict[str, _Measure]], rows: Optional[
+            List[SemanticOverlapCandidateDb]] = None, subject_ids: Optional[List[str]] = None,
+    ) -> Dict[str, _Measure]:
+        """The batch's ``index`` when there is one, else the index of ``rows`` / ``subject_ids``."""
+        return index if index is not None else self._measure_index(rows, subject_ids)
+
+    def _display_ids(
+        self, row: SemanticOverlapCandidateDb, index: Optional[Dict[str, _Measure]] = None,
+    ) -> List[str]:
         """The measures' ids with their stored case (the candidate keeps them lowercased)."""
-        index = self._measure_index([row])
+        index = self._known(index, [row])
         return [index[i].entity_id if i in index else i
                 for i in (row.subject_a_id, row.subject_b_id)]
 
-    def _deprecate(self, subject_id: str, user: Optional[str]) -> str:
-        m = self._measure_index(subject_ids=[subject_id]).get(subject_id)
+    def _deprecate(
+        self, subject_id: str, user: Optional[str],
+        index: Optional[Dict[str, _Measure]] = None,
+    ) -> str:
+        m = self._known(index, subject_ids=[subject_id]).get(subject_id)
         if m is None or m.asset_id is None:
             raise DecisionNotAllowedError(
                 'The metric view asset of this measure is not known.', entityId=subject_id)
@@ -506,7 +597,10 @@ class SemanticOverlapManager:
         self._assets_manager.update_asset(
             self._db, asset_id=UUID(m.asset_id), asset_in=AssetUpdate(status='deprecated'),
             current_user_id=user or 'system', commit=False,
+            # The index is updated after the commit: a rolled-back decision leaves no entry
+            reindex=False,
         )
+        self._to_reindex.append(UUID(m.asset_id))
         return m.asset_id
 
     def _audit(

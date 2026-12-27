@@ -185,3 +185,42 @@ def test_decisions_run_off_the_event_loop(client, views, user_ws, monkeypatch, s
 
     assert response.status_code == 200, response.text
     assert seen == {'on_loop': False}
+
+
+def test_a_run_of_one_asset_needs_a_real_asset_id(client, views, user_ws, db_session):
+    gross = db_session.query(AssetDb).filter_by(location=GROSS_VIEW).one()
+
+    assert client.post(f'{BASE}/runs', json={'asset_id': 'nope'}, headers=TOKEN
+                       ).status_code == 422
+    missing = client.post(f'{BASE}/runs', headers=TOKEN,
+                          json={'asset_id': '00000000-0000-0000-0000-000000000000'})
+    assert missing.status_code == 404
+    assert missing.json()['detail']['code'] == 'metric_view_asset_not_found'
+    upper = client.post(f'{BASE}/runs', json={'asset_id': str(gross.id).upper()}, headers=TOKEN)
+    assert upper.status_code == 201, upper.text
+    assert upper.json()['scope'] == {'asset_id': str(gross.id)}
+    assert upper.json()['stats']['new'] == 1
+
+
+def test_the_search_text_is_not_a_pattern(client, views, user_ws):
+    _run(client)
+
+    assert _candidates(client, search='%')['total'] == 0
+    assert _candidates(client, search='revenue_net')['total'] == 1
+    assert _candidates(client, search='revenueXnet')['total'] == 0
+
+
+def test_a_503_of_the_assets_manager_stays_a_503(client, views, user_ws, monkeypatch):
+    from fastapi import HTTPException
+
+    from src.routes import assets_routes
+
+    def unavailable(request):
+        raise HTTPException(status_code=503, detail='Assets manager not available')
+
+    monkeypatch.setattr(assets_routes, 'get_assets_manager', unavailable)
+
+    assert client.post(f'{BASE}/runs', json={}, headers=TOKEN).status_code == 503
+    assert client.get(f'{BASE}/candidates', headers=TOKEN).status_code == 503
+    assert client.post(f'{BASE}/candidates/decisions', headers=TOKEN, json={
+        'action': 'dismiss', 'candidate_ids': ['x']}).status_code == 503

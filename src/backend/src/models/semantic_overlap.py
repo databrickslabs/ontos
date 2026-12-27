@@ -7,6 +7,7 @@ Errors are coded (``CodedValueError``) and translated by the UI.
 """
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -34,7 +35,7 @@ class RunRead(BaseModel):
 
 class RunCreate(BaseModel):
     """Start a detection run: the whole catalog, or the pairs of one metric view asset."""
-    asset_id: Optional[str] = None
+    asset_id: Optional[UUID] = None
 
 
 class CandidateSide(BaseModel):

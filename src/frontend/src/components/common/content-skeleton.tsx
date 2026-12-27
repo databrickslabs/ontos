@@ -30,6 +30,12 @@ interface BaseProps {
   emptyMessage?: ReactNode;
   /** Read to screen readers while loading; defaults to "Loading…" */
   label?: string;
+  /**
+   * False leaves out the loading status, for a skeleton repeated many times
+   * on a page (one per row or port), where one status each would flood screen
+   * readers. The region is still aria-busy.
+   */
+  announce?: boolean;
   /** Classes of the wrapping div, which is the same loading or not */
   className?: string;
   /** Classes of the inner div around the content, e.g. to continue a flex layout */
@@ -121,11 +127,17 @@ function measureBones(root: HTMLElement, origin: HTMLElement): Bone[] {
 
 export function ContentSkeleton<T>(props: ContentSkeletonProps<T>) {
   const { t } = useTranslation('common');
-  const { error, empty, emptyMessage, label, className, contentClassName } = props;
+  const { error, empty, emptyMessage, label, announce = true, className, contentClassName } = props;
   const isLoading = props.loading ?? props.data == null;
   const ref = useRef<HTMLDivElement>(null);
   const outerRef = useRef<HTMLDivElement>(null);
   const [bones, setBones] = useState<Bone[]>([]);
+  // The status mounts empty and gets its text after mount, as in LoadingSkeleton:
+  // many screen readers announce a live region when its content changes, not
+  // when it appears
+  const [mounted, setMounted] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the update after mount is the point
+  useEffect(() => setMounted(true), []);
 
   // Measure the laid-out sample, and again when its size changes
   useLayoutEffect(() => {
@@ -165,7 +177,9 @@ export function ContentSkeleton<T>(props: ContentSkeletonProps<T>) {
   // One tree for both states, so the content isn't remounted when loading ends
   return (
     <div ref={outerRef} className={cn('relative', className)} aria-busy={isLoading || undefined}>
-      <span className="sr-only" role="status">{isLoading ? label ?? t('states.loading') : ''}</span>
+      {announce && (
+        <span className="sr-only" role="status">{mounted && isLoading ? label ?? t('states.loading') : ''}</span>
+      )}
       <div
         ref={ref}
         className={contentClassName}

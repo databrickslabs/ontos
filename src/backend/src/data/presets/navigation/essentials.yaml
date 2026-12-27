@@ -17,8 +17,9 @@ roles:
     shown: [data-catalog, assets, semantic-models]
     home_sections: [JOURNEY]
   Data Steward:
-    shown: [data-catalog, assets, semantic-models, data-asset-reviews]
+    shown: [data-catalog, assets, semantic-models, data-asset-reviews, authority-resolution]
     home_sections: [JOURNEY]
   Data Governance Officer:
-    shown: [data-catalog, assets, semantic-models, data-asset-reviews, compliance]
+    shown: [data-catalog, assets, semantic-models, data-asset-reviews, compliance,
+      authority-resolution]
     home_sections: [JOURNEY]

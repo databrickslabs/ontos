@@ -4,6 +4,12 @@
   "addNew": "Adicionar papel",
   "editRole": "Editar papel",
   "deleteRole": "Excluir papel",
+  "deleteInUse": "Este papel ainda é usado por {{usage}}, por isso não pode ser excluído. Defina-o como {{status}} em vez disso: papéis descontinuados deixam de aparecer em novas atribuições e listas de aprovadores, e o histórico continua funcionando.",
+  "deleteInUseOwners_one": "{{count}} atribuição de responsável",
+  "deleteInUseOwners_other": "{{count}} atribuições de responsável",
+  "deleteInUseWorkflows_one": "{{count}} workflow",
+  "deleteInUseWorkflows_other": "{{count}} workflows",
+  "deleteInUseAnd": " e ",
   "systemBadge": "Sistema",
   "openMenu": "Abrir menu",
   "table": {
@@ -42,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "Excluir papel de negócio?",
-    "description": "Esta ação não pode ser desfeita. Atribuições de responsáveis existentes que usam este papel podem ficar órfãs.",
+    "description": "Esta ação não pode ser desfeita. Um papel que ainda é usado por atribuições de responsável ou workflows não pode ser excluído; defina-o como {{status}} em vez disso.",
     "cancel": "Cancelar",
     "delete": "Excluir"
   },

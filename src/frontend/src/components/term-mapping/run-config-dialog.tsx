@@ -1,5 +1,6 @@
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Sparkles, Info, Check, ChevronsUpDown, X } from 'lucide-react';
+import { Sparkles, Info, Check, ChevronsUpDown, X } from 'lucide-react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import {
@@ -46,6 +47,7 @@ import {
   SHIPPED_OPT_IN_CONTEXTS,
   TARGET_ENTITY_TYPE_LABELS,
 } from '@/types/term-mapping';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /**
  * A selectable concept-scheme mapping source, as returned by
@@ -347,10 +349,9 @@ export default function RunConfigDialog({
               </Badge>
             </div>
             {modelsLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t('runConfig.loadingOntologies')}
-              </div>
+              <LoadingSkeleton label={t('runConfig.loadingOntologies')}>
+                <ListItemSkeleton count={2} height="h-8" className="space-y-2" />
+              </LoadingSkeleton>
             ) : modelsError ? (
               <Alert variant="destructive">
                 <AlertDescription>{modelsError}</AlertDescription>
@@ -524,10 +525,9 @@ export default function RunConfigDialog({
                       />
                       <CommandList className="max-h-60">
                         {assetTypesLoading ? (
-                          <div className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            {t('runConfig.assetTypesLoading', 'Loading asset types...')}
-                          </div>
+                          <LoadingSkeleton label={t('runConfig.assetTypesLoading', 'Loading asset types...')} className="p-2">
+                            <ListItemSkeleton count={3} height="h-6" className="space-y-1.5" />
+                          </LoadingSkeleton>
                         ) : (
                           <>
                             <CommandEmpty>
@@ -634,7 +634,7 @@ export default function RunConfigDialog({
           <Button onClick={handleSubmit} disabled={submitting || modelsLoading}>
             {submitting ? (
               <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                <ActionSpinner className="mr-2" />
                 {t('runConfig.submitting')}
               </>
             ) : (

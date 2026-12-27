@@ -746,6 +746,36 @@ class GitService:
     ORPHANS_FILE = 'ontos-orphans.json'
 
     @_one_at_a_time
+    def requeue_unpushed_commits(self) -> int:
+        """Turn the commits of the branch that the remote doesn't have back into
+        staged changes, so the next ``commit_and_push`` sends them: a commit whose
+        push failed is otherwise left behind, with nothing pending to push again.
+        The number of commits taken back (0 while the remote has no such branch)."""
+        if not self.is_cloned:
+            return 0
+        repo = self._repo
+        git_dir = Path(repo.git_dir)
+        if repo.head.is_detached or (git_dir / 'rebase-merge').exists() or (git_dir / 'rebase-apply').exists():
+            # A leftover rebase: undone by the push's abort, not taken back here
+            return 0
+        # The branch checked out, not the setting (it may have changed before a re-clone)
+        upstream = f"origin/{repo.active_branch.name}"
+        try:
+            ahead = int(repo.git.rev_list('--count', f'{upstream}..HEAD').strip() or 0)
+            if not ahead:
+                return 0
+            # Only when the remote branch is behind HEAD: on a remote that moved on, the
+            # reset would stage a revert of its commits (the push's pull --rebase sends
+            # the commits instead)
+            repo.git.merge_base('--is-ancestor', upstream, 'HEAD')
+            repo.git.reset('--soft', upstream)
+        except (git.GitCommandError, ValueError):
+            return 0  # an empty remote, no commit yet, or a remote that moved on
+        if ahead:
+            logger.info("Taking back %d unpushed commit(s) to push them again", ahead)
+        return ahead
+
+    @_one_at_a_time
     def record_orphans(self, paths: List[str]) -> None:
         """Add ``paths`` to the orphans Sync All deleted (kept in ``.git``, so not
         exported, and across restarts) until the next push."""

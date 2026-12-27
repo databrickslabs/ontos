@@ -4,6 +4,12 @@
   "addNew": "Añadir rol",
   "editRole": "Editar rol",
   "deleteRole": "Eliminar rol",
+  "deleteInUse": "Este rol sigue en uso por {{usage}}, por lo que no se puede eliminar. Cámbielo a {{status}} en su lugar: los roles obsoletos dejan de ofrecerse en nuevas asignaciones y listas de aprobadores, y el historial se conserva.",
+  "deleteInUseOwners_one": "{{count}} asignación de propietario",
+  "deleteInUseOwners_other": "{{count}} asignaciones de propietario",
+  "deleteInUseWorkflows_one": "{{count}} flujo de trabajo",
+  "deleteInUseWorkflows_other": "{{count}} flujos de trabajo",
+  "deleteInUseAnd": " y ",
   "systemBadge": "Sistema",
   "openMenu": "Abrir menú",
   "table": {
@@ -42,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "¿Eliminar el rol de negocio?",
-    "description": "Esta acción no se puede deshacer. Las asignaciones de propietario existentes que usan este rol pueden quedar huérfanas.",
+    "description": "Esta acción no se puede deshacer. Un rol que sigue en uso por asignaciones de propietario o flujos de trabajo no se puede eliminar; cámbielo a {{status}} en su lugar.",
     "cancel": "Cancelar",
     "delete": "Eliminar"
   },

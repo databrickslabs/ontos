@@ -95,6 +95,10 @@
     "name": "Acerca de",
     "description": "Información sobre la aplicación y sus características."
   },
+  "authority-resolution": {
+    "name": "Resolución de autoridad",
+    "description": "Cree Relaciones de autoridad (ARF) y resuelva decisiones de agentes contra ellas."
+  },
   "metadata-generation": {
     "name": "Generación de metadatos",
     "description": "Genere, revise y aplique descripciones de Unity Catalog con dbxmetagen."

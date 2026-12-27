@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, PlusCircle, AlertCircle, Briefcase, ChevronDown, Loader2 } from 'lucide-react';
+import { MoreHorizontal, PlusCircle, AlertCircle, Briefcase, ChevronDown } from 'lucide-react';
 import { ListViewSkeleton } from '@/components/common/list-view-skeleton';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/data-table';
@@ -22,6 +22,7 @@ import { FeatureAccessLevel } from '@/types/settings';
 import SettingsPageWrapper from '@/components/settings/settings-page-wrapper';
 import { useTranslation } from 'react-i18next';
 import { BusinessRoleFormDialog } from '@/components/business-roles/business-role-form-dialog';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 export default function BusinessRolesView() {
   const [roles, setRoles] = useState<BusinessRoleRead[]>([]);
@@ -71,10 +72,22 @@ export default function BusinessRolesView() {
     setIsDeleteDialogOpen(true);
   };
 
+  // The 409 of a role still used by owner assignments or workflows, with its counts
+  const inUseText = (params: Record<string, unknown> | null | undefined): string => {
+    const owners = Number(params?.owner_assignments ?? 0);
+    const workflows = Array.isArray(params?.workflows) ? params.workflows.length : 0;
+    const usage = [
+      owners > 0 ? t('deleteInUseOwners', { count: owners }) : null,
+      workflows > 0 ? t('deleteInUseWorkflows', { count: workflows }) : null,
+    ].filter(Boolean).join(t('deleteInUseAnd'));
+    return t('deleteInUse', { usage, status: t('statuses.deprecated') });
+  };
+
   const handleDeleteConfirm = async () => {
     if (!deletingId || !canAdmin) return;
     try {
       const response = await apiDelete(`/api/business-roles/${deletingId}`);
+      if (response.errorCode === 'business_role_in_use') throw new Error(inUseText(response.errorParams));
       if (response.error) throw new Error(response.error);
       toast({ title: t('messages.deleted'), description: t('messages.deletedSuccess') });
       fetchRoles();
@@ -216,12 +229,12 @@ export default function BusinessRolesView() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('deleteDialog.title')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('deleteDialog.description')}</AlertDialogDescription>
+            <AlertDialogDescription>{t('deleteDialog.description', { status: t('statuses.deprecated') })}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => setDeletingId(null)}>{t('deleteDialog.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={handleDeleteConfirm} className="bg-red-600 hover:bg-red-700" disabled={apiIsLoading}>
-              {apiIsLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} {t('deleteDialog.delete')}
+              {apiIsLoading ? <ActionSpinner className="mr-2" /> : null} {t('deleteDialog.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

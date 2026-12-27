@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from src.common.repository import CRUDBase
 from src.db_models.projects import ProjectDb, project_team_association
 from src.db_models.teams import TeamDb
@@ -15,6 +17,20 @@ class ProjectRepository(CRUDBase[ProjectDb, ProjectCreate, ProjectUpdate]):
     def __init__(self):
         super().__init__(ProjectDb)
         logger.info("ProjectRepository initialized.")
+
+    def get_names_by_ids(self, db: Session, *, ids: Iterable[str]) -> dict[str, str]:
+        """Fetch names without loading project objects or their team relationships."""
+        # Projects use exact String keys, including legacy non-UUID identifiers.
+        project_ids = list(dict.fromkeys(project_id for project_id in ids if project_id))
+        names: dict[str, str] = {}
+        for offset in range(0, len(project_ids), 500):
+            rows = (
+                db.query(self.model.id, self.model.name)
+                .filter(self.model.id.in_(project_ids[offset:offset + 500]))
+                .all()
+            )
+            names.update((row.id, row.name) for row in rows)
+        return names
 
     def get_with_teams(self, db: Session, id: str) -> Optional[ProjectDb]:
         """Gets a single project by ID, eager loading teams and owner team."""

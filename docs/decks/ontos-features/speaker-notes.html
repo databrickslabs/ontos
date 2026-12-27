@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="assets/ontos-logo.svg" />
+  <title>Speaker notes · Ontos features</title>
+  <style>
+    /* THEME:START — notes have their own small palette; nothing here depends on the deck's theme */
+    :root {
+      --font-display: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --bg: #F5F4F0; --panel: #FFFFFF; --line: #DEDBD3; --ink: #1C2330; --muted: #5B6472; --dim: #8A919C;
+      --accent: #2F6FDF; --accent-soft: rgba(47, 111, 223, .1); --hot: #E0663A; --hot-soft: rgba(224, 102, 58, .1); --focus: #2F6FDF;
+    }
+    /* THEME:END */
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--ink); font: 400 15px/1.5 var(--font-body); }
+    button { font: inherit; }
+    button:focus { outline: none; }
+    button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .bar { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
+    .crumb { color: var(--dim); font: 700 10.5px/1.2 var(--font-display); letter-spacing: .13em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .crumb b { color: var(--accent); }
+    .count { font: 600 13px/1 var(--font-mono); color: var(--ink); text-align: right; }
+    .ctrls { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .btn { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; height: 30px; padding: 0 12px; cursor: pointer; font-weight: 600; font-size: 12.5px; }
+    .btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .modes { margin-left: auto; display: inline-flex; gap: 4px; }
+    .hint { color: var(--dim); font: 400 11.5px/1 var(--font-mono); }
+    main { padding: 18px 20px 40px; display: flex; flex-direction: column; gap: 14px; }
+    h1 { margin: 0; font: 700 21px/1.25 var(--font-display); letter-spacing: -.01em; }
+    .onscreen { color: var(--muted); font-size: 13.5px; }
+    .onscreen b { color: var(--dim); font: 700 10px/1 var(--font-display); letter-spacing: .13em; text-transform: uppercase; margin-right: 8px; }
+    .block { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+    .label { color: var(--accent); font: 700 10.5px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; }
+    .cues { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 18px; }
+    .cues h4 { margin: 0 0 4px; font: 700 12px/1.2 var(--font-display); color: var(--muted); }
+    .cues ul { margin: 0; padding-left: 18px; font-size: 14px; }
+    .say p { margin: 0; font-size: 17.5px; line-height: 1.55; }
+    .bullets { display: grid; gap: 10px; }
+    .bullets h4 { margin: 0 0 2px; font: 700 12px/1.2 var(--font-display); color: var(--muted); }
+    .bullets p { margin: 0; font-size: 14.5px; }
+    .transition { order: 99; color: var(--accent); font-weight: 600; font-size: 15px; border-left: 3px solid var(--accent); padding-left: 10px; }
+    .fact { background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
+    .fact.missing { background: var(--hot-soft); color: var(--hot); }
+    body[data-mode="cues"] .say, body[data-mode="cues"] .bullets { display: none; }
+    body[data-mode="full"] .cues-block { display: none; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body data-mode="both">
+  <header class="bar">
+    <div class="crumb" id="crumb"></div>
+    <div class="count" id="count"></div>
+    <div class="ctrls">
+      <button type="button" class="btn" id="prev">← Prev</button>
+      <button type="button" class="btn" id="next">Next →</button>
+      <span class="hint">← → · M mode</span>
+      <span class="modes" role="group" aria-label="Notes mode">
+        <button type="button" class="btn" data-mode="both" aria-pressed="true">Both</button>
+        <button type="button" class="btn" data-mode="cues" aria-pressed="false">Cues</button>
+        <button type="button" class="btn" data-mode="full" aria-pressed="false">Full</button>
+      </span>
+    </div>
+  </header>
+  <main class="notes-main" id="notes-main">
+    <h1 id="n-title"></h1>
+    <div class="onscreen" id="n-onscreen"></div>
+    <section class="block cues-block"><div class="label">Cues</div><div class="cues" id="n-cues"></div></section>
+    <section class="block say"><div class="label">Say this</div><p id="n-say"></p></section>
+    <section class="block bullets" id="n-bullets"></section>
+    <div class="transition" id="n-transition"></div>
+  </main>
+
+  <script>
+  // Must match the deck's DECK_CFG (static_checks.py compares them).
+  const CHANNEL = 'ontos-features-deck';
+  const STORAGE_KEY = 'ontos-features-slide';
+
+  // Mirrors the deck's OUTLINE verbatim; static_checks.py fails if they differ.
+  const OUTLINE = [
+    ['Opening',   [['Cover', [0]]]],
+    ['Platform',  [['Feature map', [1]], ['Governance kit', [2]]]],
+    ['Lifecycle', [['Data products', [3]]]],
+    ['AI',        [['MCP tools', [4]]]],
+    ['Momentum',  [['Feature work', [5]]]],
+    ['Close',     [['Questions', [6]]]],
+  ];
+
+  // One entry per slide, same order, id = the slide's data-slide-id. {{key}} tokens resolve from the deck's FACTS.
+  /* NOTES:START */
+  const NOTES = [
+    {
+      id: 'cover',
+      title: 'One governance layer for data products, contracts and meaning',
+      onscreen: 'Title, the headline counts read from the code at commit {{src.commit}}, and a quiet motif of the feature network with its two hubs in orange.',
+      cues: [['Open', ['{{net.features.n}} features', '{{api.total}} API endpoints', '{{mcp.n}} MCP tools']], ['Promise', ['Every number comes from the repository']]],
+      say: 'Ontos is one governance layer on top of Unity Catalog: data products, data contracts, and the semantic meaning that ties them together. Rather than a feature list, this deck reads the product straight from its own code. {{net.features.n}} features, {{api.total}} API endpoints and {{mcp.n}} MCP tools, all counted at commit {{src.commit}}. The motif on the right is the feature network we open with; the two orange nodes are the hubs the next slide is about.',
+      bullets: [
+        ['Purpose', 'Set the frame: a tour of the major features, backed by numbers computed from the repository rather than a marketing list.'],
+        ['Key nuance', 'Counts reflect the development branch at one commit. Re-running the extraction script refreshes every number in the deck and the notes together.'],
+        ['Discovery', 'Which of these features does your team use today, and which have you not opened yet?'],
+        ['How to demo live', 'Press → to advance. The orange nodes in the motif are data contracts and workflows.'],
+      ],
+      transition: 'Transition: "So how do those features fit together?"',
+    },
+    {
+      id: 'feature-map',
+      title: "Data contracts and workflows are the most connected of Ontos's {{net.features.n}} features",
+      onscreen: 'One persistent network of {{net.features.n}} features with four lens buttons, a side panel per lens, and a launch point for the publish-request walk-through.',
+      cues: [
+        ['Lenses', ['1 · Structure', '2 · Bridges', '3 · Communities · Q {{net.q}}', '4 · Reached by MCP']],
+        ['Numbers', ['{{net.edges.n}} links at ≥ {{net.edgeMin}} imports', 'contracts {{net.contracts.deg}} · workflows {{net.workflows.deg}}', 'MCP reaches {{net.reach.n}}']],
+      ],
+      say: 'Each node is a feature, and a line means the two features import each other at least {{net.edgeMin}} times in the backend. {{net.top1}} and {{net.top2}} have the most lines, {{net.contracts.deg}} and {{net.workflows.deg}}: contracts are the unit everything else attaches to, and workflows are how anything changes. The Bridges lens sizes nodes by betweenness; {{net.bridge}} bridges the most, because its tools call into many feature managers. Communities regroups the same nodes into {{net.groups.n}} groups. And Reached by MCP shows that AI assistants touch {{net.reach.n}} of {{net.features.n}} features directly today.',
+      bullets: [
+        ['Purpose', 'Give the audience one map of the product before the deck zooms into governance, lifecycle and AI.'],
+        ['Key nuance', 'Coupling is measured from import statements, not from runtime calls; shared plumbing such as the database layer and permission checks is left out on purpose.'],
+        ['Discovery', 'Which link on this map surprises you, and which one did you expect to see?'],
+        ['How to demo live', 'Click Structure, Bridges, Communities, then Reached by MCP. Open "See how a publish request flows" in the side panel; Esc returns to this slide on the same lens.'],
+      ],
+      transition: 'Transition: "What does an entity actually get from all these features?"',
+    },
+    {
+      id: 'governance-kit',
+      title: 'Data products and contracts carry the full kit: {{gm.top.n}} of {{gm.caps.n}} shared capabilities each',
+      onscreen: 'A capability × entity matrix from the entity panel matrix rule; every cell is a button and the drawer names the table and panel behind it.',
+      cues: [
+        ['Read', ['Products and contracts: {{gm.top.n}} of {{gm.caps.n}}', 'Dashed cells: parity gaps']],
+        ['Drawer', ['Stated: what the matrix says', 'Suggested: parity or design intent']],
+      ],
+      say: 'Rows are the shared capabilities: costs, quality, comments, tags, semantic links, ownership, lineage and so on. Columns are entity types. Data products and data contracts each carry {{gm.top.n}} of the {{gm.caps.n}}, more than anything else. Each capability is one polymorphic table and one shared panel, so adding it to another entity is mostly wiring. The dashed cells are the {{gm.gaps.n}} parity gaps on tables and datasets: {{gm.gaps.list}}. Click any cell and the drawer separates what the matrix states from what we infer.',
+      bullets: [
+        ['Purpose', 'Show the governance kit every managed entity gets, and where the kit is still incomplete.'],
+        ['Key nuance', 'The matrix is the stated source of truth in the repository rules; whether every Y is wired in the UI is a separate check.'],
+        ['Discovery', 'Which capability would you most like on an entity that lacks it today?'],
+        ['How to demo live', 'The drawer opens on access grants for data products, the one row where products and contracts differ. Then click a dashed cell in the Table column.'],
+      ],
+      transition: 'Transition: "Those capabilities attach to an entity that changes status over time. How is that change governed?"',
+    },
+    {
+      id: 'product-lifecycle',
+      title: '{{lc.gates.word}} default workflows gate a data product between its first review and retirement',
+      onscreen: 'A row of {{lc.statuses.n}} status boxes with one data product token, and a card lane below with the default workflows of each stage and their happy-path steps.',
+      cues: [
+        ['Stages', ['1 · Draft', '2 · Review', '3 · Activate', '4 · Publish & certify', '5 · Retire']],
+        ['Numbers', ['{{lc.gates.n}} default workflows', 'none on create']],
+      ],
+      say: 'This is the status model a data product moves through, read from the lifecycle module. A draft can try things out in a sandbox, and no default workflow fires yet. Requesting a review opens a review task and an approval. Moving from approved to active runs its own validation and approval. Once active, publishing to the marketplace and certification are separate requests, each with a steward approval. Deprecation and retirement go through a status-change request. That is {{lc.gates.n}} default workflows in all, and every one of them can be edited or replaced.',
+      bullets: [
+        ['Purpose', 'Make governance concrete: show where people approve, and where the system only notifies.'],
+        ['Key nuance', 'These are the shipped defaults from default_workflows.yaml; organizations can add gates, such as a before_create check, without code.'],
+        ['Discovery', 'Where in this lifecycle does your organization need an approval that is not here today?'],
+        ['How to demo live', 'Click the five stage buttons in order; the token moves and the cards change. Point at the orange approve chips.'],
+      ],
+      transition: 'Transition: "People drive these workflows from the UI. What can an AI assistant do?"',
+    },
+    {
+      id: 'mcp-tools',
+      title: 'AI assistants get {{mcp.n}} MCP tools, and {{mcp.writes}} of them can change governed metadata',
+      onscreen: 'One dot per tool in the default MCP registry, regrouped by domain, writes colored orange, then ranked by write share.',
+      cues: [
+        ['Steps', ['1 · the registry', '2 · by domain', '3 · writes in orange', '4 · ranked']],
+        ['Numbers', ['{{mcp.n}} tools', '{{mcp.writes}} write', 'top: {{mcp.topWrite}}']],
+      ],
+      say: 'Ontos is also an MCP server, so assistants such as Genie or Claude can work with governed metadata directly. Each dot is one of the {{mcp.n}} tools in the default registry. Stacked by domain, tags, semantic models and catalog tools have the most. Now the writes turn orange: {{mcp.writes}} tools create, update, link or delete. Ranked by write share, {{mcp.topWrite}} lead, while catalog, analytics and search stay read-only. An assistant can draft a data product, but it does so as a draft.',
+      bullets: [
+        ['Purpose', 'Show that the AI surface is real and substantial, and that it can write, not just answer questions.'],
+        ['Key nuance', 'Create tools make drafts; whether MCP writes should pass the same approval workflows as UI writes is an open design question, not a shipped behavior.'],
+        ['Discovery', 'Which tasks would you hand to an assistant first: search, drafting, or tagging?'],
+        ['How to demo live', 'Click the four arrangement buttons in order. Hover a dot to see the tool name.'],
+      ],
+      transition: 'Transition: "Where has the team been putting its effort?"',
+    },
+    {
+      id: 'feature-timeline',
+      title: 'Workflows and governance drew the most feature work in 2026: {{tl.top.n}} of {{tl.n}} feature commits',
+      onscreen: 'Six fixed lanes by feature area, ten month columns, one dot per feat commit, revealed quarter by quarter.',
+      cues: [
+        ['Steps', ['1 · Q1', '2 · Q2', '3 · Q3', '4 · October']],
+        ['Numbers', ['{{tl.n}} feat commits', '{{tl.top.label}}: {{tl.top.n}}']],
+      ],
+      say: 'Each dot is one feature commit on the development branch, in its area and month. The first half of the year is dense across every lane. The third quarter is the quietest. October picks up again, mostly governance, AI and catalog work. Across the year, {{tl.top.label}} took {{tl.top.n}} of the {{tl.n}} feature commits, which matches the map: workflows are the most connected process in the product.',
+      bullets: [
+        ['Purpose', 'Show momentum and where investment went, using the commit history rather than a roadmap slide.'],
+        ['Key nuance', 'Lanes come from the conventional-commit scope; commits without a scope fall into Platform & UI. A commit is a unit of change, not a unit of value.'],
+        ['Discovery', 'Does this mix of investment match where your organization needs Ontos to grow?'],
+        ['How to demo live', 'Click Q1, Q2, Q3, then October; the lane totals update. Hover a dot for its commit and scope.'],
+      ],
+      transition: 'Transition: "So what should come next?"',
+    },
+    {
+      id: 'next-questions',
+      title: 'The next features should close parity gaps and put AI writes behind the same workflows',
+      onscreen: 'Five computed findings on the left, four open questions on the right.',
+      cues: [
+        ['Findings', ['contracts {{net.contracts.deg}} · workflows {{net.workflows.deg}}', '{{gm.top.n}} of {{gm.caps.n}} · {{gm.gaps.n}} gaps', '{{lc.gates.n}} default workflows', '{{mcp.writes}} of {{mcp.n}} tools write']],
+        ['Questions', ['Which gaps first?', 'Gate MCP writes?', 'What should MCP reach next?', 'A gate on create?']],
+      ],
+      say: 'Five findings, each computed on an earlier slide. Contracts and workflows hold the product together. Products and contracts carry {{gm.top.n}} of {{gm.caps.n}} shared capabilities, and {{gm.gaps.n}} gaps remain on tables and datasets. {{lc.gates.n}} default workflows gate a data product, none on create. {{mcp.writes}} of {{mcp.n}} MCP tools write, and MCP reaches {{net.reach.n}} of {{net.features.n}} features. And governance took the largest share of this year\'s feature work. The questions on the right are where that leaves the roadmap.',
+      bullets: [
+        ['Purpose', 'Turn the tour into decisions the audience can weigh in on.'],
+        ['Key nuance', 'The title is a recommendation drawn from the findings, not a committed roadmap.'],
+        ['Discovery', 'Which of the four questions matters most for your rollout?'],
+        ['How to demo live', 'Leave this slide up during the discussion. Home returns to the cover; the rail jumps to any section.'],
+      ],
+      transition: 'Transition: "Which question should we take first?"',
+    },
+  ];
+  /* NOTES:END */
+
+  (() => {
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null;
+    const $ = id => document.getElementById(id);
+    let index = 0, FACTS = {};
+    try { FACTS = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:facts`) || '{}'); } catch (_) {}
+
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    // Resolve {{key}} from the deck's facts; an unresolved token stays visible and marked, never silently blank.
+    const fill = s => esc(s).replace(/\{\{([\w.]+)\}\}/g, (m, k) => (k in FACTS ? `<span class="fact">${esc(FACTS[k])}</span>` : `<span class="fact missing">${m}</span>`));
+    const where = i => {
+      for (const [sec, subs] of OUTLINE) for (const [sub, ix] of subs) if (ix.includes(i)) return [sec, sub];
+      return ['', ''];
+    };
+
+    function render() {
+      const n = NOTES[index];
+      if (!n) return;
+      const [sec, sub] = where(index);
+      $('crumb').innerHTML = `${esc(sec)} › <b>${esc(sub)}</b>`;
+      $('count').textContent = `${String(index + 1).padStart(2, '0')} / ${String(NOTES.length).padStart(2, '0')}`;
+      $('n-title').innerHTML = fill(n.title);
+      $('n-onscreen').innerHTML = `<b>On screen</b>${fill(n.onscreen)}`;
+      $('n-cues').innerHTML = n.cues.map(([label, items]) => `<div><h4>${esc(label)}</h4><ul>${items.map(t => `<li>${fill(t)}</li>`).join('')}</ul></div>`).join('');
+      $('n-say').innerHTML = fill(n.say);
+      $('n-bullets').innerHTML = n.bullets.map(([label, text]) => `<div><h4>${esc(label)}</h4><p>${fill(text)}</p></div>`).join('');
+      $('n-transition').innerHTML = fill(n.transition);
+      document.title = `${String(index + 1).padStart(2, '0')} · Speaker notes`;
+      window.__notesIndex = index;
+      window.NOTES_BO_RENDER?.();
+    }
+    function go(i, { broadcast = true } = {}) {
+      index = Math.max(0, Math.min(NOTES.length - 1, i));
+      history.replaceState(null, '', `#${index + 1}`);
+      render();
+      if (broadcast) {
+        try { localStorage.setItem(STORAGE_KEY, String(index)); } catch (_) {}
+        bc?.postMessage({ slideIndex: index, source: 'notes' });
+      }
+    }
+
+    bc?.addEventListener('message', ev => {
+      const d = ev.data || {};
+      if (d.source === 'deck' && d.facts) { FACTS = d.facts; render(); }
+      if (d.source === 'deck' && typeof d.slideIndex === 'number' && d.slideIndex !== index) go(d.slideIndex, { broadcast: false });
+      if (d.source === 'bo') window.NOTES_BO_STATE?.(d.bo);
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === STORAGE_KEY && ev.newValue != null && Number(ev.newValue) !== index) go(Number(ev.newValue), { broadcast: false });
+      if (ev.key === `${STORAGE_KEY}:facts` && ev.newValue) { try { FACTS = JSON.parse(ev.newValue); render(); } catch (_) {} }
+      if (ev.key === `${STORAGE_KEY}:bo` && ev.newValue) { try { window.NOTES_BO_STATE?.(JSON.parse(ev.newValue)); } catch (_) {} }
+    });
+
+    $('prev').addEventListener('click', () => go(index - 1));
+    $('next').addEventListener('click', () => go(index + 1));
+    const setMode = m => {
+      document.body.dataset.mode = m;
+      document.querySelectorAll('.modes .btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+      try { localStorage.setItem(`${STORAGE_KEY}:notes-mode`, m); } catch (_) {}
+    };
+    document.querySelectorAll('.modes .btn').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+    document.addEventListener('keyup', ev => {
+      if (ev.target.closest('input, textarea')) return;
+      if (window.NOTES_BO_KEY?.(ev)) return;
+      if (ev.key === 'ArrowRight' || ev.key === 'PageDown') go(index + 1);
+      else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') go(index - 1);
+      else if (ev.key === 'm' || ev.key === 'M') {
+        const order = ['both', 'cues', 'full'];
+        setMode(order[(order.indexOf(document.body.dataset.mode) + 1) % order.length]);
+      }
+    });
+
+    let saved = 'both';
+    try { saved = localStorage.getItem(`${STORAGE_KEY}:notes-mode`) || 'both'; } catch (_) {}
+    setMode(saved);
+    let start = Number(location.hash.slice(1)) - 1;
+    if (!Number.isFinite(start) || start < 0) { try { start = Number(localStorage.getItem(STORAGE_KEY)) || 0; } catch (_) { start = 0; } }
+    go(start, { broadcast: false });
+    bc?.postMessage({ source: 'notes', hello: true, bo: 'hello' });
+    window.__notes = { NOTES, OUTLINE, go, index: () => index, facts: () => FACTS };
+    window.__notesReady = true;
+  })();
+  </script>
+
+  <!-- BO:NOTES START -->
+  <style>
+    .bo-notes { background: var(--panel); border: 2px solid var(--hot); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; }
+    .bo-notes[hidden] { display: none; }
+    .bo-notes-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .bo-notes-head .label { color: var(--hot); margin: 0; }
+    .bo-notes-head .bo-notes-ctrls { margin-left: auto; display: inline-flex; gap: 4px; }
+    .bo-notes h2 { margin: 0; font: 700 17px/1.3 var(--font-display); }
+    .bo-notes ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+    .bo-notes li { color: var(--muted); font-size: 14px; }
+    .bo-notes li.is-now { color: var(--ink); font-weight: 600; }
+    .bo-notes li.is-now::marker { color: var(--hot); }
+    .bo-notes .bo-notes-say { margin: 0; font-size: 17px; line-height: 1.5; }
+  </style>
+  <aside class="bo-notes" id="bo-notes" hidden aria-live="polite">
+    <div class="bo-notes-head">
+      <div class="label">Blowout open</div><span class="hint" id="bo-notes-count"></span>
+      <span class="bo-notes-ctrls">
+        <button type="button" class="btn" data-bo-cmd="prev">← Beat</button>
+        <button type="button" class="btn" data-bo-cmd="next">Beat →</button>
+        <button type="button" class="btn" data-bo-cmd="close">Close</button>
+      </span>
+    </div>
+    <h2 id="bo-notes-title"></h2>
+    <p class="bo-notes-say" id="bo-notes-say"></p>
+    <ol id="bo-notes-beats"></ol>
+  </aside>
+  <script>
+  /* Blowout notes sit above the slide's notes while a blowout is open, with the current beat highlighted.
+     Hooks the core notes script calls if present: NOTES_BO_STATE(state), NOTES_BO_RENDER(), NOTES_BO_KEY(event). */
+  (() => {
+    const BO_NOTES = {
+      publish: {
+        title: 'Publication request walk-through: the default "{{pub.workflow}}" workflow',
+        beats: [
+          ['Request', 'Someone asks to publish a data product. The request fires the publication trigger in workflows; nothing has changed on the product yet.'],
+          ['Validate', 'The first step checks the status with a compliance-DSL rule: only approved contracts and active products may be published.'],
+          ['Notify owner', 'The entity owner is told that publication was requested, before anyone decides.'],
+          ['Approve', 'Data stewards approve or deny. This is the only human decision in the flow.'],
+          ['Publish', 'On approval, an entity action applies the publication with the scope the requester asked for.'],
+          ['Confirm', 'The requester is notified. In all, the request crossed {{pub.features.word}} features, and the numbered badges match the list in the panel.'],
+        ],
+      },
+    };
+    const CMD_KEY = `${STORAGE_KEY}:bo-cmd`;
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL) : null;
+    const box = document.getElementById('bo-notes'), $ = id => document.getElementById(id);
+    document.getElementById('notes-main').prepend(box);
+    let state = { open: false };
+
+    const fill = s => {
+      const facts = window.__notes?.facts() || {};
+      return String(s).replace(/\{\{([\w.]+)\}\}/g, (m, k) => (k in facts ? `<span class="fact">${facts[k]}</span>` : `<span class="fact missing">${m}</span>`));
+    };
+    let seq = 0;
+    const send = cmd => {
+      const id = `${Date.now()}-${++seq}`;   // the deck runs each id once, whichever channel delivers it first
+      bc?.postMessage({ source: 'notes', bo: cmd, id });
+      try { localStorage.setItem(CMD_KEY, JSON.stringify({ bo: cmd, id })); } catch (_) {}
+    };
+    function render() {
+      const spec = state.open && BO_NOTES[state.id];
+      box.hidden = !spec;
+      window.__notesBo = state;
+      if (!spec) return;
+      $('bo-notes-title').innerHTML = fill(spec.title);
+      $('bo-notes-count').textContent = `beat ${state.beat + 1} / ${state.beats}`;
+      $('bo-notes-say').innerHTML = fill(spec.beats[state.beat]?.[1] || '');
+      $('bo-notes-beats').innerHTML = spec.beats.map(([name], i) => `<li class="${i === state.beat ? 'is-now' : ''}">${name}</li>`).join('');
+    }
+    box.addEventListener('click', ev => { const b = ev.target.closest('[data-bo-cmd]'); if (b) send(b.dataset.boCmd); });
+    window.NOTES_BO_STATE = s => { state = s || { open: false }; render(); };
+    window.NOTES_BO_RENDER = render;
+    // While a blowout is open, ← → step its beats and Esc closes it.
+    window.NOTES_BO_KEY = ev => {
+      if (!state.open) return false;
+      if (ev.key === 'ArrowRight' || ev.key === 'PageDown') send('next');
+      else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') send('prev');
+      else if (ev.key === 'Escape') send('close');
+      else return false;
+      return true;
+    };
+    try { state = JSON.parse(localStorage.getItem(`${STORAGE_KEY}:bo`) || '{"open":false}'); } catch (_) {}
+    render();
+  })();
+  </script>
+  <!-- BO:NOTES END -->
+</body>
+</html>

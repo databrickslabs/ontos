@@ -5,7 +5,7 @@ import signal
 import sys
 import time
 import argparse
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
 from dataclasses import dataclass, field
 from uuid import uuid4
 
@@ -185,6 +185,9 @@ class DatasetTagInfo:
     additional_domain_names: List[str] = field(default_factory=list)
     # Internal: the domain is the product's (the contract or asset has none of its own).
     domain_from_product: bool = False
+    # The domain names (primary and additional) that are linked to a native UC domain
+    # (``data_domains.uc_domain_id`` set). Filled by mark_uc_linked_domains after the merge.
+    uc_domain_names: List[str] = field(default_factory=list)
 
 
 # Shared tables ---------------------------------------------------------------
@@ -1033,6 +1036,71 @@ def sanitize_tag_key(key: str) -> str:
     return sanitized
 
 
+# A native UC domain marks its members with a governed tag whose key is the domain's
+# tag_key and whose value is empty (``SET TAGS ('Sales')``; a value is rejected). Ontos
+# creates and links those domains with ``tag_key = name`` (common/uc_domains_client.py),
+# so the Ontos name of a linked domain is its tag key. The entry that turns this on is a
+# ``data_domain`` entry with this mapping id; it has no key or value format.
+UC_DOMAIN_PRESENCE_MAPPING = "uc_domain_presence"
+UC_TAG_KEY_INVALID_CHARS = (",", ".", ":", "-", "/", "`", "=", "'", "\\")
+UC_TAG_KEY_MAX_LENGTH = 255
+
+
+def is_uc_domain_presence(config: Dict[str, Any]) -> bool:
+    """True for the ``data_domain`` entry that tags datasets with their UC domains."""
+    return (
+        config.get("entity_type") == "data_domain"
+        and config.get("mapping") == UC_DOMAIN_PRESENCE_MAPPING
+    )
+
+
+def uc_domain_presence_configured(tag_sync_configs: List[Dict[str, Any]]) -> bool:
+    """True when the UC domain presence entry is enabled (it is off by default)."""
+    return any(
+        is_uc_domain_presence(c) and c.get("enabled", False) for c in tag_sync_configs
+    )
+
+
+def is_valid_uc_tag_key(name: str) -> bool:
+    """True when a domain name can be used as it is as a UC tag key.
+
+    The key is never sanitized: another key would not match the domain's tag_key. Besides
+    the characters UC rejects in a key (see sanitize_tag_key), quotes and backslashes are
+    refused so the key is safe inside the SQL string literal.
+    """
+    if not name or name != name.strip() or len(name) > UC_TAG_KEY_MAX_LENGTH:
+        return False
+    if any(ch in name for ch in UC_TAG_KEY_INVALID_CHARS):
+        return False
+    return all(ch.isprintable() for ch in name)
+
+
+def uc_domain_tag_keys(d: DatasetTagInfo) -> List[str]:
+    """The presence tag keys of a dataset: its UC-linked domains with a valid name."""
+    return sorted({n for n in d.uc_domain_names if is_valid_uc_tag_key(n)})
+
+
+def read_uc_linked_domain_names(engine: Engine) -> Set[str]:
+    """Names of the Ontos domains that are linked to a native UC domain."""
+    sql = "SELECT name FROM data_domains WHERE uc_domain_id IS NOT NULL AND uc_domain_id <> ''"
+    with engine.connect() as conn:
+        return {str(r[0]) for r in conn.execute(text(sql)) if r[0]}
+
+
+def mark_uc_linked_domains(datasets: List[DatasetTagInfo], linked: Set[str]) -> None:
+    """Set ``uc_domain_names`` of each dataset: its primary and additional domains in ``linked``."""
+    for d in datasets:
+        names = ([d.domain_name] if d.domain_name else []) + list(d.additional_domain_names)
+        d.uc_domain_names = [n for n in dict.fromkeys(names) if n in linked]
+
+
+def invalid_uc_domain_keys(datasets: List[DatasetTagInfo]) -> List[str]:
+    """Linked domain names that can't be a UC tag key (skipped, reported once per run)."""
+    return sorted({
+        n for d in datasets for n in d.uc_domain_names if not is_valid_uc_tag_key(n)
+    })
+
+
 # Tag ownership --------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -1400,10 +1468,17 @@ def _run_tag_sql(spark: SparkSession, sql: str, *, attempts: int,
 
 
 def assign_tag(spark: SparkSession, object_type: str, object_name: str, key: str, value: Optional[str]) -> None:
-    v = value if value is not None else ""
-    escaped = v.replace("'", "''")
+    """Set one tag. A None value is a presence tag: ``SET TAGS ('key')``, stored as an
+    empty value. A native UC domain tag accepts nothing else (``'key' = ''`` is not
+    the same statement)."""
+    k = key.replace("'", "''")
+    if value is None:
+        tag = f"'{k}'"
+    else:
+        escaped = value.replace("'", "''")
+        tag = f"'{k}' = '{escaped}'"
     _run_tag_sql(
-        spark, f"ALTER {alter_target(object_type, object_name)} SET TAGS ('{key}' = '{escaped}')",
+        spark, f"ALTER {alter_target(object_type, object_name)} SET TAGS ({tag})",
         attempts=TAG_SQL_ATTEMPTS, backoffs=TAG_SQL_BACKOFFS, sleep=TAG_SQL_SLEEP,
     )
 
@@ -1416,7 +1491,7 @@ def unassign_tag(spark: SparkSession, object_type: str, object_name: str, key: s
 
 
 def same_tag_value(a: Optional[str], b: Optional[str]) -> bool:
-    """A tag set to None is stored as an empty value."""
+    """A tag set to None (a presence tag) is stored as an empty value."""
     return (a or "") == (b or "")
 
 
@@ -1470,7 +1545,11 @@ def reconcile_tags(
         k for k in existing
         if k not in desired and k not in to_remove and (ownership.owns(k) or k in recorded)
     ]
-    to_upsert = {k: v for k, v in desired.items() if existing.get(k) != v}
+    # A presence tag (None) equals an existing tag with an empty value, not a missing one.
+    to_upsert = {
+        k: v for k, v in desired.items()
+        if k not in existing or not same_tag_value(existing[k], v)
+    }
 
     ours: Dict[str, Optional[str]] = {}
     for k, v in desired.items():
@@ -1533,7 +1612,8 @@ def reconcile_tags(
                 if key_error is not None:
                     print(f"[WARN] {key_error}")
                     errors.append(key_error)
-                msg = f"Failed to assign tag {k}={v} to {object_type} {object_name}: {e}"
+                shown = k if v is None else f"{k}={v}"
+                msg = f"Failed to assign tag {shown} to {object_type} {object_name}: {e}"
                 print(f"[WARN] {msg}")
                 errors.append(msg)
                 if k in recorded and k in existing and same_tag_value(recorded[k], existing[k]):
@@ -2455,7 +2535,11 @@ def aggregate_parent_desired(
     schema_to_tags: Dict[str, Dict[str, set]] = {}
     catalog_to_tags: Dict[str, Dict[str, set]] = {}
     # Maturity is a table tag: a schema or catalog doesn't get its tables' levels.
-    parent_configs = [c for c in tag_sync_configs if not uses_asset_maturity(c)]
+    # Nor is a domain presence tag: a schema's UC domain is assigned to the schema itself.
+    parent_configs = [
+        c for c in tag_sync_configs
+        if not uses_asset_maturity(c) and not is_uc_domain_presence(c)
+    ]
 
     for d in dataset_items:
         schema_fqn = f"{d.catalog}.{d.schema}"
@@ -2516,6 +2600,12 @@ def build_desired_for_dataset(d: DatasetTagInfo, tag_sync_configs: List[Dict[str
         enabled = config.get("enabled", True)
 
         if not enabled:
+            continue
+
+        if is_uc_domain_presence(config):
+            # One presence tag (no value) per UC-linked domain, keyed by its exact name.
+            for key in uc_domain_tag_keys(d):
+                desired[key] = None
             continue
 
         tag_key_format = config.get("tag_key_format", "")
@@ -2795,6 +2885,15 @@ def main() -> None:
 
     datasets = merge_dataset_tag_infos(contract_datasets + port_datasets, asset_datasets,
                                        direct.tables)
+
+    if uc_domain_presence_configured(tag_sync_configs):
+        print("Reading the domains linked to Unity Catalog domains...")
+        linked_domains = read_uc_linked_domain_names(engine)
+        mark_uc_linked_domains(datasets, linked_domains)
+        print(f"  {len(linked_domains)} linked domain(s)")
+        for name in invalid_uc_domain_keys(datasets):
+            print(f"[WARN] Domain {name!r} is linked to a UC domain but its name can't be "
+                  f"a UC tag key: it gets no domain tag. Rename the domain.")
 
     print("\nReading the previous UC tag delivery state...")
     previous = read_delivery_state(engine)

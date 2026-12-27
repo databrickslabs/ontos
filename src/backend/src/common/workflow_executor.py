@@ -27,6 +27,8 @@ from src.common.api_errors import CodedValueError
 from src.common.timestamps import utc_now
 from src.db_models.process_workflows import WorkflowStepDb, WorkflowExecutionDb
 from src.models.process_workflows import (
+    coerce_flag,
+    is_best_effort_step_type,
     ProcessWorkflow,
     WorkflowStep,
     WorkflowExecution,
@@ -273,6 +275,9 @@ class StepResult:
     # Set by a Conditional that evaluated cleanly: the step passed, and its
     # result picks on_pass (True) or on_fail (False). None: follow ``passed``.
     branch: Optional[bool] = None
+    # A failure the run went on past (a best-effort step with fail_flow_on_failure off).
+    # The step is recorded as failed, but the run succeeded: the UI shows it as non-fatal.
+    non_fatal: bool = False
 
     def takes_pass_branch(self) -> bool:
         return self.passed if self.branch is None else self.branch
@@ -282,14 +287,35 @@ class StepResult:
         entry: Dict[str, Any] = {'passed': self.passed, 'message': self.message, 'data': self.data}
         if self.branch is not None:
             entry['branch'] = 'true' if self.branch else 'false'
+        if self.non_fatal:
+            entry['non_fatal'] = True
         return entry
 
 
-def _next_step_id(workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: StepResult) -> Optional[str]:
+# Key of a step execution's result data that marks a non-fatal failure (see StepResult.non_fatal)
+NON_FATAL_DATA_KEY = 'non_fatal'
+
+
+def _recorded_data(result: StepResult, data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The result data stored with a step execution, with the non-fatal marker when set.
+
+    ``data`` is what the step records (the pause record's data for a blocking step).
+    """
+    if not result.non_fatal:
+        return data
+    return {**(data or {}), NON_FATAL_DATA_KEY: True}
+
+
+def _next_step_id(
+    workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: StepResult,
+    continue_on_failure: bool = False,
+) -> Optional[str]:
     """The step to run after ``step``: none after a Pass or Fail step, else its branch.
 
     A conditional's branches are its true and false results, so a condition that
-    couldn't be evaluated has no branch: the run ends there, failed.
+    couldn't be evaluated has no branch: the run ends there, failed. A non-fatal
+    failure (``continue_on_failure``) continues via ``on_pass``; a fatal failure
+    follows its ``on_fail`` as before.
     """
     if ends_process_run(getattr(workflow, 'workflow_type', None), step.step_type):
         return None
@@ -299,6 +325,8 @@ def _next_step_id(workflow: 'ProcessWorkflow', step: 'WorkflowStep', result: Ste
         return None
     if is_conditional_step_type(step.step_type) and result.branch is None:
         return None
+    if continue_on_failure and not result.passed:
+        return step.on_pass
     return step.on_pass if result.takes_pass_branch() else step.on_fail
 
 
@@ -1233,112 +1261,54 @@ def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
     )
 
 
-def _scim_quote(value: str) -> str:
-    """``value`` as a quoted SCIM string literal (backslash and double quote escaped)."""
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+def _group_member_user_names(
+    groups: List[Any], on_resolved: Optional[Callable[[Any], None]] = None,
+) -> List[str]:
+    """User names of the members of the groups, nested groups included (#1789).
 
-
-# After a failed owner-group lookup, the workspace isn't asked again for this long
-_GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
-# The whole expansion (every group and member) gives up after this long
-_GROUP_LOOKUP_DEADLINE_SECONDS = 15.0
-# time.monotonic() until which owner-group lookups are skipped
-_group_lookup_down_until = 0.0
-
-
-def _reset_group_lookup_backoff() -> None:
-    """Forget an earlier failed lookup (tests)."""
-    global _group_lookup_down_until
-    _group_lookup_down_until = 0.0
-
-
-def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
-    """Back off after a failed lookup; the groups add nobody (``[]``)."""
-    global _group_lookup_down_until
-    _group_lookup_down_until = time.monotonic() + _GROUP_LOOKUP_BACKOFF_SECONDS
-    logger.warning(
-        "Owner groups %s not expanded: %s (not asked again for %ss)",
-        group_names, reason, _GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
-    )
-    return []
-
-
-def _group_member_user_names(group_names: List[str]) -> List[str]:
-    """User names of the direct members of the groups, looked up in the workspace.
-
-    The same lookup as the reviewer of a role (``ws.groups`` then ``ws.users``).
-    When the groups can't be read, they add nobody, not part of their members: the
-    caller then falls back to the stewards and admins (a part would leave the other
-    members without the approval, and skip the fallback).
-
-    This runs while recipients resolve, holding the step's DB session, so it must
-    not wait for long: the client gives up after a few seconds
-    (``get_directory_lookup_client``), the whole expansion after
-    ``_GROUP_LOOKUP_DEADLINE_SECONDS``, and after a failure the lookup is skipped for
-    ``_GROUP_LOOKUP_BACKOFF_SECONDS`` instead of waiting for the workspace again on
-    every step. A member the workspace doesn't have (``NotFound``) is only skipped.
+    ``groups`` are names or ``GroupRef``s (with their stored ids, read by id first).
+    Read from the workspace and cached (``GroupDirectory``). When a group can't be
+    read in full, the groups add nobody, not part of their members: the caller then
+    falls back to the stewards and admins (#1865 review). The reads have short
+    timeouts and a deadline, so the step (and its DB session) doesn't wait long.
+    ``on_resolved`` gets the ids of a name-only group found by its name (#1990).
     """
-    from databricks.sdk.errors import NotFound
+    from src.common.group_membership import get_group_directory
 
-    from src.common.workspace_client import get_directory_lookup_client
-
-    started = time.monotonic()
-    if started < _group_lookup_down_until:
-        logger.info("Owner groups %s not expanded: an earlier lookup failed", group_names)
-        return []
-    try:
-        ws = get_directory_lookup_client()
-    except Exception:
-        return _group_lookup_failed('no workspace client', group_names)
-    deadline = started + _GROUP_LOOKUP_DEADLINE_SECONDS
-    user_names: List[str] = []
-    for group_name in group_names:
-        try:
-            groups = list(ws.groups.list(
-                filter=f'displayName eq {_scim_quote(group_name)}', attributes='members',
-            ))
-        except Exception:
-            return _group_lookup_failed('the group lookup failed', group_names)
-        if not groups:
-            logger.info("Owner group %s not found in the workspace: it adds nobody", group_name)
-        for group in groups[:1]:
-            for member in getattr(group, 'members', None) or []:
-                member_id = getattr(member, 'value', None)
-                if not member_id:
-                    continue
-                if time.monotonic() > deadline:
-                    return _group_lookup_failed('the lookup ran out of time', group_names)
-                try:
-                    user = ws.users.get(member_id)
-                except NotFound:
-                    logger.warning("A member of owner group %s was not found", group_name)
-                    continue
-                except Exception:
-                    return _group_lookup_failed('a member lookup failed', group_names)
-                if user and user.user_name:
-                    user_names.append(user.user_name)
-    return user_names
+    return get_group_directory().member_user_names(
+        groups, complete_only=True, on_resolved=on_resolved,
+    )
 
 
 def _with_group_owner_members(
     db: Session, entity_type: str, entity_id: str, emails: List[str],
 ) -> List[str]:
-    """``emails`` plus the direct members of the owner team's groups (#1784).
+    """``emails`` plus the members of the owner team's groups (#1784), at any depth (#1789).
 
     A group is not a user: the approval addressed to it would reach nobody, and
     ``resolve_owner_emails`` skips it. Its members are the owners instead.
+
+    A group the team stores by its name only gets the ids found on this lookup
+    (lazy backfill, #1990), so the next lookup reads it by id. A group that
+    couldn't be read stays name-only and is tried again after the back-off.
     """
-    from src.repositories.entity_owners_repository import resolve_owner_group_names
+    from src.repositories.entity_owners_repository import (
+        resolve_owner_group_names,
+        store_owner_group_ids,
+    )
 
     group_names = resolve_owner_group_names(db, entity_type, entity_id)
     if not group_names:
         return list(emails)
+    resolved: List[Any] = []
     merged = list(emails)
     seen = {email.lower() for email in merged}
-    for user_name in _group_member_user_names(group_names):
+    for user_name in _group_member_user_names(group_names, on_resolved=resolved.append):
         if user_name.lower() not in seen:
             seen.add(user_name.lower())
             merged.append(user_name)
+    if resolved:
+        store_owner_group_ids(db, entity_type, entity_id, resolved)
     return merged
 
 
@@ -1506,8 +1476,15 @@ def _resolve_role_to_users(
         return [(user if '@' in user else _USER_PREFIX + user, None)]
 
     if role_spec.startswith(_GROUP_PREFIX):
-        group = _decode_group_name(role_spec[len(_GROUP_PREFIX):]).strip()
-        return [(_GROUP_PREFIX + group, None)] if group else []
+        # The stored ids (``;id=..;ext=..``, #1789) stay with the group: the
+        # notification's recipient carries them, so membership is read by id
+        from src.common.group_principals import GroupRef, format_group_principal, split_group_ids
+
+        ref = split_group_ids(role_spec[len(_GROUP_PREFIX):])
+        group = _decode_group_name(ref.name).strip()
+        if not group:
+            return []
+        return [(format_group_principal(GroupRef(group, ref.group_id, ref.external_id)), None)]
 
     if '@' in role_spec:
         # Pre-comma-split single email -- treat as a direct recipient.
@@ -1554,6 +1531,11 @@ def _resolve_role_to_users(
     owner_approver = _OWNER_APPROVER_TOKENS.get(role_spec.lower().replace(' ', '').replace('_', ''))
     if owner_approver:
         return _owner_approvers(db, owner_approver, context, token=role_spec)
+
+    if role_spec == 'reviewers':
+        # Every named reviewer of an Authority Relation review (entity_data.reviewers)
+        reviewers = (context.entity or {}).get('reviewers') or []
+        return [(r['principal'], None) for r in reviewers if isinstance(r, dict) and r.get('principal')]
 
     if role_spec == 'reviewer':
         # Reviewer chosen by the requester (e.g. concept submit-for-review puts
@@ -4379,6 +4361,8 @@ class WorkflowExecutor:
             start_time = time.time()
             result = self._execute_step(step, context)
             duration_ms = (time.time() - start_time) * 1000
+            # Decided before the result is recorded: a failure the run goes on past is marked non_fatal
+            route_passed = self._route_after(step, result)
             
             # Record step execution
             step_status = StepExecutionStatus.SUCCEEDED if result.passed else StepExecutionStatus.FAILED
@@ -4390,7 +4374,9 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=_pause_result_data(result, context) if result.blocking else result.data,
+                result_data=_recorded_data(
+                    result, _pause_result_data(result, context) if result.blocking else result.data,
+                ),
                 error_message=result.error,
                 message=result.message,
                 duration_ms=duration_ms,
@@ -4419,11 +4405,13 @@ class WorkflowExecutor:
                 break
             
             # Determine next step
-            current_step_id = _next_step_id(workflow, step, result)
-            
+            current_step_id = _next_step_id(
+                workflow, step, result, continue_on_failure=route_passed,
+            )
+
             # If no next step, we're done
             if not current_step_id:
-                if result.passed:
+                if route_passed:
                     final_status = ExecutionStatus.SUCCEEDED
                 else:
                     final_status = ExecutionStatus.FAILED
@@ -5218,6 +5206,8 @@ class WorkflowExecutor:
             start_time = time.time()
             result = self._execute_step(step, context)
             duration_ms = (time.time() - start_time) * 1000
+            # Decided before the result is recorded: a failure the run goes on past is marked non_fatal
+            route_passed = self._route_after(step, result)
             
             # Record step execution
             step_status = StepExecutionStatus.SUCCEEDED if result.passed else StepExecutionStatus.FAILED
@@ -5229,7 +5219,9 @@ class WorkflowExecutor:
                 step_name=step.name,
                 status=step_status.value,
                 passed=result.passed,
-                result_data=_pause_result_data(result, context) if result.blocking else result.data,
+                result_data=_recorded_data(
+                    result, _pause_result_data(result, context) if result.blocking else result.data,
+                ),
                 error_message=result.error,
                 message=result.message,
                 duration_ms=duration_ms,
@@ -5258,11 +5250,13 @@ class WorkflowExecutor:
                 break
             
             # Determine next step
-            next_step_id = _next_step_id(workflow, step, result)
-            
+            next_step_id = _next_step_id(
+                workflow, step, result, continue_on_failure=route_passed,
+            )
+
             # If no next step, we're done
             if not next_step_id:
-                if result.passed:
+                if route_passed:
                     final_status = ExecutionStatus.SUCCEEDED
                 else:
                     final_status = ExecutionStatus.FAILED
@@ -5665,6 +5659,40 @@ class WorkflowExecutor:
             logger.error(f"Error updating entity status after workflow completion: {e}", exc_info=True)
             # Don't fail the workflow for status update issues
     
+    def _step_fail_flow(self, step: WorkflowStep) -> bool:
+        """Whether a failure of this step fails the whole flow.
+
+        ``fail_flow_on_failure: false`` is honoured only on best-effort steps
+        (notification, webhook): an approval, gate or script always fails the run
+        (#859 review B9). It is read as a boolean, so the string ``"false"`` counts (N7).
+        """
+        if not is_best_effort_step_type(step.step_type):
+            return True
+        config = step.config or {}
+        if isinstance(config, str):
+            try:
+                config = json.loads(config)
+            except Exception:
+                config = {}
+        return coerce_flag(config.get("fail_flow_on_failure", True), default=True)
+
+    def _route_after(self, step: WorkflowStep, result: StepResult) -> bool:
+        """Whether the run goes on past this step's result.
+
+        A failed best-effort step whose flag is off doesn't fail the run: the result
+        is marked ``non_fatal`` and the run continues via its ``on_pass``.
+        """
+        if result.passed:
+            return True
+        if is_conditional_step_type(step.step_type) or self._step_fail_flow(step):
+            return False
+        result.non_fatal = True
+        logger.warning(
+            f"Step '{step.step_id}' failed but is non-fatal "
+            f"(fail_flow_on_failure=false); continuing. Error: {result.error}"
+        )
+        return True
+
     # A reviewed product goes active through the lifecycle steps it still
     # needs (lifecycle_service.review_activation_steps), or back to its reject
     # stage; each step is a transition_status call.

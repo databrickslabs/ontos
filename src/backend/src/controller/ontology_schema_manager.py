@@ -352,6 +352,7 @@ class OntologySchemaManager:
 
         outgoing: List[RelationshipDefinition] = []
         incoming: List[RelationshipDefinition] = []
+        asset_iris: Optional[set] = None
 
         for prop in self._graph.subjects(RDF.type, OWL.ObjectProperty):
             domains = set(self._graph.objects(prop, RDFS.domain))
@@ -367,6 +368,8 @@ class OntologySchemaManager:
             if domains & target_classes:
                 for rng in ranges:
                     rng_label = self._get_label(rng, RDFS.label, lang) or _str_or_none(self._graph.value(rng, RDFS.label))
+                    if asset_iris is None:
+                        asset_iris = {t.iri for t in self.get_entity_types(tier="asset")}
                     outgoing.append(RelationshipDefinition(
                         property_iri=str(prop),
                         property_name=_local_name(str(prop)),
@@ -379,6 +382,7 @@ class OntologySchemaManager:
                         cardinality=cardinality,
                         display_context=display_ctx,
                         direction="outgoing",
+                        target_asset_types=self.get_target_asset_types(str(rng), asset_iris),
                     ))
 
             if ranges & target_classes:
@@ -522,6 +526,46 @@ class OntologySchemaManager:
                     ancestors.add(parent)
                     queue.append(parent)
         return ancestors
+
+    def _get_descendant_classes(self, cls: URIRef) -> set:
+        """Walk rdfs:subClassOf chain downward, collecting all subclass IRIs."""
+        descendants: set = set()
+        queue = [cls]
+        while queue:
+            current = queue.pop()
+            for child in self._graph.subjects(RDFS.subClassOf, current):
+                if isinstance(child, URIRef) and child not in descendants and child != cls:
+                    descendants.add(child)
+                    queue.append(child)
+        return descendants
+
+    def is_valid_target(self, range_iri: str, target_iri: str) -> bool:
+        """True if *target_iri* is the declared range or one of its subclasses."""
+        if target_iri == range_iri:
+            return True
+        return URIRef(range_iri) in self._get_ancestor_classes(URIRef(target_iri))
+
+    def get_target_asset_types(
+        self, range_iri: str, asset_iris: Optional[set] = None
+    ) -> List[str]:
+        """Asset type names a relationship with this range accepts.
+
+        The declared range plus all its subclasses, restricted to asset types and
+        named the way ``sync_asset_types`` names them (the class label). Callers
+        that loop over many ranges can pass the asset class IRIs to avoid a rescan.
+        """
+        if asset_iris is None:
+            asset_iris = {t.iri for t in self.get_entity_types(tier="asset")}
+        rng = URIRef(range_iri)
+        valid = [rng, *sorted(self._get_descendant_classes(rng))]
+        names: List[str] = []
+        for cls in valid:
+            if str(cls) not in asset_iris:
+                continue
+            name = self._get_label(cls, RDFS.label) or _local_name(str(cls))
+            if name not in names:
+                names.append(name)
+        return names
 
     # ------------------------------------------------------------------
     # Asset Type Sync

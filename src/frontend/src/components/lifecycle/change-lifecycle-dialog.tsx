@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -137,7 +138,7 @@ export default function ChangeLifecycleDialog({
             {t('common:actions.cancel')}
           </Button>
           <Button onClick={confirm} disabled={!target || saving}>
-            {saving && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+            {saving && <ActionSpinner className="mr-1" />}
             {t('lifecycle:change.confirm')}
           </Button>
         </DialogFooter>

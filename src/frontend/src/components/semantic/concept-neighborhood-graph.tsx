@@ -1,3 +1,4 @@
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ReactFlow, {
@@ -11,7 +12,6 @@ import ReactFlow, {
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 import { Card } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useApi } from '@/hooks/use-api'
 import { OntologyConcept } from '@/types/ontology'
@@ -385,9 +385,9 @@ function ConceptNeighborhoodGraphInner({
         aria-live="polite"
       >
         <span className="sr-only">{t('semantic-models:neighborhood.loading')}</span>
-        <Skeleton className="absolute left-1/2 top-1/2 h-12 w-28 -translate-x-1/2 -translate-y-1/2 rounded-lg" />
-        <Skeleton className="absolute left-6 top-8 h-10 w-24 rounded-lg" />
-        <Skeleton className="absolute bottom-8 right-6 h-10 w-24 rounded-lg" />
+        <SkeletonLine height="h-12" width="w-28" className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-lg" />
+        <SkeletonLine height="h-10" width="w-24" className="absolute left-6 top-8 rounded-lg" />
+        <SkeletonLine height="h-10" width="w-24" className="absolute bottom-8 right-6 rounded-lg" />
       </div>
     )
   }

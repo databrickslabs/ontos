@@ -13,7 +13,7 @@
  *   />
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Users2, History, UserPlus, Loader2, Trash2, ChevronDown, ChevronRight, Import, Copy, AlertTriangle } from 'lucide-react';
+import { Users2, History, UserPlus, Trash2, ChevronDown, ChevronRight, Import, Copy, AlertTriangle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,6 +29,8 @@ import { useToast } from '@/hooks/use-toast';
 import { useTranslation } from 'react-i18next';
 import type { BusinessOwnerRead, OwnerObjectType } from '@/types/business-owner';
 import { ContentSkeleton } from '@/components/common/content-skeleton';
+import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 export interface ImportedContact {
   username?: string;
@@ -370,7 +372,7 @@ export function OwnershipPanel({
               {t('removeDialog.cancel')}
             </Button>
             <Button variant="destructive" onClick={handleRemove} disabled={isRemoving}>
-              {isRemoving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              {isRemoving && <ActionSpinner className="mr-2" />}
               {t('removeDialog.remove')}
             </Button>
           </DialogFooter>
@@ -388,9 +390,8 @@ export function OwnershipPanel({
           </DialogHeader>
           <div className="py-4 max-h-[300px] overflow-y-auto">
             {teamMembersLoading ? (
-              <div className="flex items-center justify-center py-4">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
+              // Shaped like the member rows below
+              <ListItemSkeleton count={3} height="h-12" className="space-y-2" />
             ) : teamMembers.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-4">{t('common:ownership.noTeamMembers')}</p>
             ) : (

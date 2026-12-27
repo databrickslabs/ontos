@@ -75,9 +75,13 @@ EXPECTED = {
     'remove_semantic_link': ('semantic-models', RW),
     # Reads, but admins only: POST /semantic-models/query (Read/Write), one level up
     'execute_sparql_query': ('semantic-models', ADMIN),
+    # Authority Resolution: computing the DNA-Coefficient writes the AR's measurement,
+    # so Read-write. Its Read-only tools (resolve_authority, find_authority_for_concept,
+    # get_authority_relation) are checked in test_tool_read_rules.py.
+    'compute_dna_coefficient': ('authority-resolution', RW),
 }
 WRITE_PREFIXES = ('create_', 'update_', 'delete_', 'add_', 'remove_', 'assign_', 'set_')
-BELOW = {RW: RO, ADMIN: RW}
+BELOW = {RW: RO, ADMIN: RW, RO: FeatureAccessLevel.NONE}
 
 
 def _run(coro):

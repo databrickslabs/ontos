@@ -1,3 +1,4 @@
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -44,7 +45,6 @@ import {
   // RefreshCw - unused
   Database,
   GitCompare,
-  Loader2,
   AlertCircle,
   Sparkles,
   ArrowLeftRight,
@@ -60,6 +60,7 @@ import {
   MdmMatchType,
   SurvivorshipStrategy,
 } from '@/types/mdm';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface MdmMatchReviewProps {
   assetFqn: string; // mdm://config_id/run_id/candidate_id
@@ -386,10 +387,9 @@ export default function MdmMatchReview({
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center p-8">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        <span className="ml-2 text-muted-foreground">{t('mdm:matchReview.loadingDetails')}</span>
-      </div>
+      <LoadingSkeleton label={t('mdm:matchReview.loadingDetails')} className="p-4">
+        <ListItemSkeleton count={4} height="h-16" className="space-y-3" />
+      </LoadingSkeleton>
     );
   }
 
@@ -644,7 +644,7 @@ export default function MdmMatchReview({
                     disabled={saving}
                   >
                     {saving ? (
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      <ActionSpinner className="mr-2" />
                     ) : (
                       <X className="h-4 w-4 mr-2" />
                     )}
@@ -657,7 +657,7 @@ export default function MdmMatchReview({
                     disabled={saving}
                   >
                     {saving ? (
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      <ActionSpinner className="mr-2" />
                     ) : (
                       <Check className="h-4 w-4 mr-2" />
                     )}
@@ -672,7 +672,7 @@ export default function MdmMatchReview({
                       disabled={saving}
                     >
                       {saving ? (
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        <ActionSpinner className="mr-2" />
                       ) : (
                         <ChevronRight className="h-4 w-4 mr-2" />
                       )}

@@ -10,10 +10,13 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
+from src.common.entity_metadata_access import ENTITY_TYPES
 from src.models.costs import CostItemCreate
 from src.models.metadata import DocumentCreate, LinkCreate, RichTextCreate
 
-METADATA_ENTITY_TYPES = ["data_domain", "data_product", "data_contract", "dataset", "asset"]
+METADATA_ENTITY_TYPES = [
+    "data_domain", "data_product", "data_contract", "dataset", "asset", "authority_relation",
+]
 COST_ENTITY_TYPES = ["data_domain", "data_product", "data_contract"]
 
 
@@ -65,3 +68,9 @@ def test_cost_item_accepts_supported_entity_types(entity_type):
 def test_cost_item_rejects_unsupported_entity_type(entity_type):
     with pytest.raises(ValidationError):
         _cost_item(entity_type)
+
+
+def test_route_allowlist_serves_authority_relation_metadata():
+    # The Authority Relation detail page's metadata panel calls the entity routes
+    # with this type; the route allowlist used to 422 it (#1773).
+    assert "authority_relation" in ENTITY_TYPES

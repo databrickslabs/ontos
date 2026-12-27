@@ -65,6 +65,9 @@ Backward compatibility endpoint for the user guide.
 | `user-guide` | USER-GUIDE.md | user-guide | Complete user guide |
 | `compliance-dsl-guide` | compliance-dsl-guide.md | reference | DSL quick guide |
 | `compliance-dsl-reference` | compliance-dsl-reference.md | reference | DSL complete reference |
+| `authority-resolution-guide` | authority-resolution-guide.md | user-guide | Authority Resolution (ARF) concepts, lifecycle, permissions, beta limits |
+| `authority-resolution-mcp` | authority-resolution-mcp.md | reference | Authority Resolution MCP tools, scopes and example calls |
+| `authority-resolution-adm-setup` | authority-resolution-adm-schema-setup.md | tutorial | Shared ADM evidence schema: DDL, grants, conformance check |
 
 ## File Structure
 

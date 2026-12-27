@@ -4,6 +4,12 @@
   "addNew": "ロールを追加",
   "editRole": "ロールを編集",
   "deleteRole": "ロールを削除",
+  "deleteInUse": "この役割は {{usage}} で使用中のため削除できません。代わりに「{{status}}」に設定してください。非推奨の役割は新しい割り当てと承認者の一覧に表示されなくなり、履歴はそのまま残ります。",
+  "deleteInUseOwners_one": "オーナー割り当て {{count}} 件",
+  "deleteInUseOwners_other": "オーナー割り当て {{count}} 件",
+  "deleteInUseWorkflows_one": "ワークフロー {{count}} 件",
+  "deleteInUseWorkflows_other": "ワークフロー {{count}} 件",
+  "deleteInUseAnd": " と ",
   "systemBadge": "システム",
   "openMenu": "メニューを開く",
   "table": {
@@ -42,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "ビジネスロールを削除しますか？",
-    "description": "この操作は元に戻せません。このロールを使用している既存の所有者割り当ては、参照先を失う可能性があります。",
+    "description": "この操作は元に戻せません。オーナー割り当てやワークフローで使用中の役割は削除できません。代わりに「{{status}}」に設定してください。",
     "cancel": "キャンセル",
     "delete": "削除"
   },

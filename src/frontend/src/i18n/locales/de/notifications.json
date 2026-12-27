@@ -214,6 +214,9 @@
         "notify-approved": "Ihre Änderung an der Metric View '{{entity_name}}' wurde genehmigt und wird ausgeliefert.",
         "notify-rejected": "Ihre Änderung an der Metric View '{{entity_name}}' wurde abgelehnt."
       },
+      "authority-relation-review-request": {
+        "notify-reviewer": "Sie wurden gebeten, die Authority Relation '{{entity_name}}' zu prüfen. Schließen Sie Ihre Asset Review ab, um zu bestätigen, dass sie die Realität abbildet."
+      },
       "metadata-generation-review": {
         "notify-requester": "Ihre generierten Beschreibungen wurden zur Prüfung eingereicht.",
         "notify-approved": "Der Prüfer hat Ihre generierten Beschreibungen genehmigt.",
@@ -306,6 +309,10 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}}, die Sie nicht sehen können"
+  },
+  "workflowGroupGone": {
+    "title": "Genehmigergruppe nicht mehr im Workspace",
+    "description": "Workflow „{{workflow}}“, Schritt „{{step}}“: Die Gruppe „{{group}}“ (ID {{groupId}}) existiert nicht mehr im Workspace. Ihre ausstehenden Genehmigungen erreichen niemanden und müssen neu zugewiesen werden: Ändern Sie die Genehmiger des Schritts und entscheiden oder starten Sie die wartenden Anfragen dann neu."
   },
   "metadataGeneration": {
     "reviewAssigned": {

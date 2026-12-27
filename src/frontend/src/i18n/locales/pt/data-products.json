@@ -270,12 +270,13 @@
       "deleteTitle": "Excluir entregável",
       "linkAsset": "Vincular ativo",
       "linkAssetsTitle": "Vincular ativos a \"{{portName}}\"",
-      "linkAssetsDescription": "Somente tipos de ativos entregáveis (tabela, view, conjunto de dados, endpoint de API, modelo de ML) podem ser vinculados a uma porta de saída.",
+      "linkAssetsDescription": "Somente os tipos de ativo que a ontologia permite para uma porta de saída podem ser vinculados.",
       "linkedToPort": "vinculado à porta",
       "assetsLinkedTitle": "Ativos vinculados",
       "assetsLinked": "{{count}} ativo(s) vinculado(s) a {{portName}}",
       "assetUnlinked": "Ativo desvinculado",
       "linkAssetsFailed": "Falha ao vincular ativos",
+      "linkAssetTypesFailed": "Não foi possível carregar os tipos de ativo que esta porta pode vincular. Tente novamente.",
       "unlinkAssetFailed": "Falha ao desvincular ativo"
     },
     "description": {

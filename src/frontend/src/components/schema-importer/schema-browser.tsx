@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import {
   ChevronRight,
   ChevronDown,
-  Loader2,
   Database,
   Table2,
   Eye,
@@ -18,6 +17,7 @@ import {
   Search,
   AlertCircle,
 } from 'lucide-react';
+import { HierarchyTreeSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -30,6 +30,7 @@ import {
 import { useApi } from '@/hooks/use-api';
 import { parseSearchQuery, matchesSegment } from '@/lib/uc-search-parser';
 import type { BrowseNode, BrowseResponse } from '@/types/schema-import';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 interface TreeNode extends BrowseNode {
   children?: TreeNode[];
@@ -435,7 +436,7 @@ export default function SchemaBrowser({
               className="p-0.5 hover:bg-muted rounded"
             >
               {node.isLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                <ActionSpinner className="h-3.5 w-3.5 text-muted-foreground" />
               ) : node.isExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
               ) : (
@@ -495,10 +496,9 @@ export default function SchemaBrowser({
 
   if (isInitialLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
-        <span className="ml-2 text-sm text-muted-foreground">{t('common:states.loading')}</span>
-      </div>
+      <LoadingSkeleton>
+        <HierarchyTreeSkeleton />
+      </LoadingSkeleton>
     );
   }
 

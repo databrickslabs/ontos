@@ -43,7 +43,11 @@ from src.controller.notifications_manager import NotificationsManager
 from src.common.workflow_executor import (
     ClarifyNotSupportedError, WorkflowExecutor, public_result_data,
 )
-from src.repositories.process_workflows_repository import process_workflow_repo, workflow_execution_repo
+from src.repositories.process_workflows_repository import (
+    WorkflowBusinessRoleMissingError,
+    process_workflow_repo,
+    workflow_execution_repo,
+)
 from src.controller.workflows_manager import is_maturity_step
 from src.db_models.compliance import CompliancePolicyDb
 from src.db_models.notifications import NotificationDb
@@ -264,7 +268,7 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     "before_status_change": ["data_contract", "data_product"],
     "before_publish": ["data_contract", "data_product"],
     # Request flow — process side
-    "on_request_review": ["data_contract", "data_product", "data_asset_review", "metadata_generation_run", "access_policy"],
+    "on_request_review": ["data_contract", "data_product", "data_asset_review", "metadata_generation_run", "access_policy", "authority_relation"],
     "on_request_access": ["access_grant", "project", "role"],
     "on_request_publish": ["data_contract", "data_product"],
     "on_request_deploy": ["data_contract"],
@@ -952,7 +956,12 @@ async def create_workflow(
     if conflicts and not confirm_overlap:
         raise HTTPException(status_code=409, detail=_activation_overlap_detail(conflicts))
     
-    result = manager.create_workflow(workflow, created_by=user_email)
+    try:
+        result = manager.create_workflow(workflow, created_by=user_email)
+    except WorkflowBusinessRoleMissingError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written.
+        # Only this one: any other error of the save is answered as before.
+        raise HTTPException(status_code=409, detail=str(e)) from e
     
     audit_manager.log_action(
         db=db,
@@ -1054,7 +1063,12 @@ async def update_workflow(
     if conflicts and not confirm_overlap:
         raise HTTPException(status_code=409, detail=_activation_overlap_detail(conflicts))
     
-    result = manager.update_workflow(workflow_id, workflow, updated_by=user_email)
+    try:
+        result = manager.update_workflow(workflow_id, workflow, updated_by=user_email)
+    except WorkflowBusinessRoleMissingError as e:
+        # A step's business role was deleted meanwhile: refused, the save is not written.
+        # Only this one: any other error of the save is answered as before.
+        raise HTTPException(status_code=409, detail=str(e)) from e
     if not result:
         raise HTTPException(status_code=404, detail="Workflow not found")
     

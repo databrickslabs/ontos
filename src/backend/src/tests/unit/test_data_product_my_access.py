@@ -69,7 +69,7 @@ def test_data_products_admin_can_write_any_product():
 def test_app_admin_with_write_can_write_like_put(monkeypatch):
     # update_product_with_auth lets configured app admins past the ownership rule
     monkeypatch.setattr(
-        "src.common.authorization.is_user_admin", lambda groups, settings: "ops" in groups,
+        "src.common.authorization.is_user_admin", lambda groups, settings, **_: "ops" in groups,
     )
     assert _call(RW, _draft(), "ops@example.com", groups=["ops"]) == {"can_write": True}
 

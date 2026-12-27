@@ -1,3 +1,4 @@
+import { SkeletonLine } from '@/components/common/list-view-skeleton';
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -8,7 +9,6 @@ import {
   Link as LinkIcon,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
   Collapsible,
   CollapsibleContent,
@@ -277,8 +277,8 @@ export default function ConceptRelationsPanel({
           aria-live="polite"
         >
           <span className="sr-only">{t('semantic-models:relations.loading')}</span>
-          <Skeleton className="h-8 w-full rounded-md" />
-          <Skeleton className="h-8 w-3/4 rounded-md" />
+          <SkeletonLine height="h-8" width="w-full" className="rounded-md" />
+          <SkeletonLine height="h-8" width="w-3/4" className="rounded-md" />
         </div>
       ) : relations.length === 0 ? (
         <p className="text-sm text-muted-foreground py-2 px-2">

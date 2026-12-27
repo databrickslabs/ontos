@@ -116,6 +116,14 @@ configurable_parameters:
         enabled: false
         tag_key_format: "ontos_maturity"
         tag_value_format: "{ASSET.MATURITY}"
+      # Presence tag of each native UC domain a table belongs to (primary and additional
+      # domains linked to UC). The key is the domain name, the value stays empty
+      # (SET TAGS ('Sales')), as a UC domain requires. Key and value formats are unused.
+      - entity_type: "data_domain"
+        mapping: "uc_domain_presence"
+        enabled: false
+        tag_key_format: ""
+        tag_value_format: ""
 
   - name: "prefix"
     type: "string"

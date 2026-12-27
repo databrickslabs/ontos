@@ -4,6 +4,12 @@
   "addNew": "Rol Toevoegen",
   "editRole": "Rol Bewerken",
   "deleteRole": "Rol Verwijderen",
+  "deleteInUse": "Deze rol wordt nog gebruikt door {{usage}} en kan daarom niet worden verwijderd. Zet hem in plaats daarvan op {{status}}: verouderde rollen worden niet meer aangeboden bij nieuwe toewijzingen en goedkeurders, en de geschiedenis blijft behouden.",
+  "deleteInUseOwners_one": "{{count}} eigenaartoewijzing",
+  "deleteInUseOwners_other": "{{count}} eigenaartoewijzingen",
+  "deleteInUseWorkflows_one": "{{count}} workflow",
+  "deleteInUseWorkflows_other": "{{count}} workflows",
+  "deleteInUseAnd": " en ",
   "systemBadge": "Systeem",
   "openMenu": "Menu openen",
   "table": {
@@ -42,7 +48,7 @@
   },
   "deleteDialog": {
     "title": "Bedrijfsrol Verwijderen?",
-    "description": "Deze actie kan niet ongedaan worden gemaakt. Bestaande eigenaartoewijzingen die deze rol gebruiken, kunnen verweesd raken.",
+    "description": "Deze actie kan niet ongedaan worden gemaakt. Een rol die nog wordt gebruikt door eigenaartoewijzingen of workflows kan niet worden verwijderd; zet hem in plaats daarvan op {{status}}.",
     "cancel": "Annuleren",
     "delete": "Verwijderen"
   },

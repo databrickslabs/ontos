@@ -194,6 +194,64 @@ def build_data_contract_dicts(db: Session, contract_ids: Iterable[Any]) -> Dict[
     return result
 
 
+def build_authority_relation_dict(db: Session, relation_id: str) -> Optional[Dict[str, Any]]:
+    """Build an enriched dict for an Authority Relation (ARF).
+
+    Exposes the fields the ARF maturity gates assert on: object resolution,
+    evidence binding, DNA-Coefficient measurement + ceiling, and N-functional
+    affirmation completeness.
+    """
+    from src.db_models.authority_resolution import AuthorityRelationDb, AuthorityAffirmationDb
+    relation = db.get(AuthorityRelationDb, relation_id)
+    if not relation:
+        return None
+
+    base = _extract_base_fields(relation)
+    base["entity_type"] = "AuthorityRelation"
+
+    # Object resolution
+    base["has_object"] = bool(relation.object_id)
+
+    # Evidence (ARF 1.2.0 slice 4): the AR declares a slice of the shared ADM schema.
+    slice_codes = (relation.evidence_slice or {}).get("action_codes") or []
+    base["evidence_source_count"] = 1 if slice_codes else 0
+    base["has_evidence"] = bool(slice_codes)
+
+    # DNA-Coefficient (divergence; 0.0 = best). Measured = a run has landed.
+    base["dna_measured"] = relation.dna_magnitude is not None
+    ceiling = relation.dna_max_threshold if relation.dna_max_threshold is not None else 0.3
+    base["dna_within_ceiling"] = relation.dna_magnitude is not None and relation.dna_magnitude <= ceiling
+
+    # N-functional affirmation: every required approver has affirmed.
+    affs = (
+        db.query(AuthorityAffirmationDb)
+        .filter(AuthorityAffirmationDb.relation_id == relation_id)
+        .all()
+    )
+    required_approvers = [a for a in affs if a.required and getattr(a, "is_approver", True)]
+    base["affirmer_count"] = sum(1 for a in affs if getattr(a, "is_approver", True))
+    base["reviewer_count"] = sum(1 for a in affs if getattr(a, "is_reviewer", False))
+    # The manager's check: an affirmation of an earlier definition does not count (review #5).
+    from src.controller.authority_resolution_manager import AuthorityResolutionManager
+    from src.common.authority_resolution_dna import AFFIRMATION_FUNCTIONS
+    manager = AuthorityResolutionManager()
+    current_hash = manager.definition_hash(db, relation)
+    fully, functions = manager.approval_state(db, relation_id, current_hash=current_hash)
+    base["fully_affirmed"] = fully
+    # Level four's own input: an affirmer of each function. Kept apart from fully_affirmed, which
+    # is the approval gate (the L2 policy reads it).
+    base["affirmation_functions"] = functions
+    base["functions_covered"] = set(AFFIRMATION_FUNCTIONS) <= set(functions)
+    base["is_active"] = relation.status == "active"
+
+    # ARF 1.2.0: the cited policy reference's validity, for Compliance and Maturity
+    # checks (policy_ref.cited / valid_from / valid_to / expired), computed now.
+    from src.controller.authority_policy_manager import AuthorityPolicyManager
+    base["policy_ref"] = AuthorityPolicyManager().policy_ref(db, relation)
+
+    return base
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

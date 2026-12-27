@@ -24,7 +24,7 @@ const FIXES = [
 ];
 const ERROR_CODES = [
   'collection_not_found', 'semantic_model_not_found', 'unknown_lint_rule',
-  'unknown_lint_action', 'ontology_lint_failed', 'generic',
+  'unknown_lint_action', 'lint_finding_not_found', 'ontology_lint_failed', 'generic',
 ];
 
 function keys(messages: Messages, prefix = ''): string[] {

@@ -28,6 +28,9 @@ class QualityItemBase(BaseModel):
     # The rule and the column measured (#898): a rule's measurement gets its column
     check_id: Optional[str] = Field(None, max_length=128)
     property_id: Optional[str] = Field(None, max_length=128)
+    # The source's run (#1102): a re-post of the run changes nothing, a newer run
+    # updates the measurement in place (unless the source keeps history)
+    external_run_id: Optional[str] = Field(None, min_length=1, max_length=255)
 
 
 class QualityItemCreate(QualityItemBase):
@@ -92,4 +95,6 @@ class QualityRunResults(BaseModel):
 
     source: str = Field("external", pattern=_SRC_PATTERN)
     measured_at: Optional[datetime] = None
+    # The run (#1102): posting it again changes nothing
+    external_run_id: Optional[str] = Field(None, min_length=1, max_length=255)
     results: List[CheckResult] = Field(..., min_length=1, max_length=1000)

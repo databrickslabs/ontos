@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from src.common.api_errors import CodedValueError, coded_http_error
 from src.common.dependencies import DBSessionDep, CurrentUserDep, AuditManagerDep, AuditCurrentUserDep
@@ -11,7 +11,7 @@ from src.common.authorization import PermissionChecker
 from src.common.manager_dependencies import get_auth_manager
 from src.controller.authorization_manager import AuthorizationManager
 from src.common.logging import get_logger
-from src.controller.quality_manager import QualityManager
+from src.controller.quality_manager import CREATED, QualityManager
 from src.models.data_products import DataProduct
 from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualityRunResults, QualitySummary
 from src.routes.data_product_routes import readable_product
@@ -115,6 +115,7 @@ async def create_quality_item(
     entity_id: str,
     payload: QualityItemCreate,
     request: Request,
+    response: Response,
     db: DBSessionDep,
     current_user: CurrentUserDep,
     audit_manager: AuditManagerDep,
@@ -131,15 +132,20 @@ async def create_quality_item(
             "dimension": payload.dimension,
             "source": payload.source,
             "score_percent": payload.score_percent,
+            "external_run_id": payload.external_run_id,
         }
     }
     error = None
     try:
         if payload.entity_type != entity_type or payload.entity_id != entity_id:
             raise HTTPException(status_code=400, detail="Entity path does not match body")
-        result = manager.create(db, data=payload, user_email=current_user.email)
+        result, outcome = manager.create_measurement(db, data=payload, user_email=current_user.email)
         success = True
         details["quality_item_id"] = str(result.id)
+        details["outcome"] = outcome
+        if outcome != CREATED:
+            # a run posted again, or a newer run of the source (#1102): no new row
+            response.status_code = status.HTTP_200_OK
         return result
     except HTTPException:
         raise
@@ -334,12 +340,13 @@ async def record_quality_results(
     await readable_quality_entity("data_contract", contract_id, request, db, current_user, auth_manager)
     success = False
     details = {"params": {"contract_id": contract_id, "source": payload.source,
-                          "results": len(payload.results)}}
+                          "results": len(payload.results), "external_run_id": payload.external_run_id}}
     error = None
     try:
         items = manager.record_check_results(
             db, contract_id=contract_id, source=payload.source, measured_at=payload.measured_at,
-            results=payload.results, user_email=current_user.email)
+            results=payload.results, user_email=current_user.email,
+            external_run_id=payload.external_run_id)
         success = True
         details["quality_item_ids"] = [str(i.id) for i in items]
         return items

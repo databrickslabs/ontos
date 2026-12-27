@@ -48,6 +48,8 @@ export interface QualityItem {
   /** Read-only: the names of the linked rule and column. */
   check_name?: string | null;
   property_name?: string | null;
+  /** The source's run (#1102): a re-post of it changes nothing, a newer run updates the row. */
+  external_run_id?: string | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
@@ -67,9 +69,10 @@ export interface QualityItemCreate {
   measured_at?: string | null;
   check_id?: string | null;
   property_id?: string | null;
+  external_run_id?: string | null;
 }
 
-export interface QualityItemUpdate extends Partial<Omit<QualityItemCreate, 'entity_id' | 'entity_type'>> {}
+export interface QualityItemUpdate extends Partial<Omit<QualityItemCreate, 'entity_id' | 'entity_type' | 'external_run_id'>> {}
 
 /** One rule's result in a run (POST /api/data-contracts/{id}/quality-results, #898). */
 export interface QualityCheckResult {
@@ -87,6 +90,7 @@ export interface QualityCheckResult {
 export interface QualityRunResults {
   source?: QualitySource;
   measured_at?: string | null;
+  external_run_id?: string | null;
   results: QualityCheckResult[];
 }
 

@@ -108,6 +108,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
 
   const overallPct = summary?.overall_score_percent ?? 0;
   const byDim = summary?.by_dimension || {};
+  const bySource = summary?.by_source || {};
 
   // Circular gauge via conic-gradient (score portion colored, rest grey)
   const gaugeStyle: React.CSSProperties = {
@@ -233,6 +234,14 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
               <div className="text-lg font-semibold" style={{ color: scoreColor(overallPct) }}>
                 {overallPct.toFixed(1)}%
               </div>
+              {Object.keys(bySource).length > 0 && (
+                // each source's own score (#1102): the overall score combines them
+                <div className="text-xs text-muted-foreground" data-testid="quality-by-source"
+                  title={t('metadata:quality.bySourceHint')}>
+                  {t('metadata:quality.bySource')}:{' '}
+                  {Object.entries(bySource).map(([src, v]) => `${src} ${v.toFixed(1)}%`).join(' · ')}
+                </div>
+              )}
             </div>
             <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-2" /> {t('metadata:quality.addMeasurement')}</Button>
           </div>

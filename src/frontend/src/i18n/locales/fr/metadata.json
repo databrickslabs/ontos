@@ -228,7 +228,9 @@
       "rule": "Règle : {{name}}",
       "column": "Colonne : {{name}}",
       "ruleRemoved": "Règle supprimée"
-    }
+    },
+    "bySource": "Par source",
+    "bySourceHint": "Les dernières valeurs de chaque source. Le score d’une dimension est la moyenne des sources, chacune comptant une fois."
   },
   "ratings": {
     "title": "Évaluations",

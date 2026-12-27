@@ -228,7 +228,9 @@
       "rule": "Regola: {{name}}",
       "column": "Colonna: {{name}}",
       "ruleRemoved": "Regola rimossa"
-    }
+    },
+    "bySource": "Per fonte",
+    "bySourceHint": "Gli ultimi valori di ogni fonte. Il punteggio di una dimensione è la media delle fonti, ognuna conta una volta."
   },
   "ratings": {
     "title": "Valutazioni",

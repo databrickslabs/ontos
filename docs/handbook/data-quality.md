@@ -223,19 +223,55 @@ The row carries:
 - `dimension` — same enum as the contract-check dimension
 - `source` — one of `manual`, `dbt`, `dqx`, `great_expectations`, `soda`,
   `external`. (See [external sources](#external-sources) above.)
+- `external_run_id` — the source's run (optional, see [runs](#runs))
 
-`QualityManager.aggregate_for_product` is the rollup that the Data Product
-detail page reads. The logic is:
+#### The rollup rule {#rollup}
 
-1. Find the contracts bound to the product (via output ports → contract
-   ID).
-2. Pull all `QualityItemDb` rows for those contract IDs.
-3. Keep the **latest** measurement per `(entity_type, entity_id,
-   dimension)` tuple. Stale measurements drop out — only the freshest
-   reading per dimension survives.
-4. Average per-dimension and per-source.
-5. Return a `QualitySummary` with `overall_score_percent`,
-   `by_dimension`, and `by_source`.
+One rule computes the entity summary (`GET .../quality-items/summary`) and
+the product rollup (`GET /api/data-products/{id}/quality-summary`). It lives in
+`src/backend/src/utils/quality_rollup.py` and is unit-tested there:
+
+1. **Latest.** For each entity, source, dimension and rule (`check_id`; none
+   for a measurement of no rule), only the latest measurement counts.
+   Measurements taken at the same moment are averaged.
+2. **A source's score** for a dimension of an entity is the average of its
+   latest values, one per rule.
+3. **A dimension's score** is the average of the source scores. Each source
+   counts once per entity, however many rules it reports. One engine
+   reporting a dimension after another doesn't hide the other's value:
+   `dqx` at 90 % and `dbt` at 70 % give `completeness` 80 %.
+4. **By source** is each source's average over its dimension scores.
+5. **Overall** is the average of the dimension scores.
+
+For a product, the rows of the product and of the contracts on its output
+ports go in together. Each (entity, source) pair counts once per dimension.
+The Quality panel shows the overall score, the scores by dimension (in its
+tooltip) and the scores by source.
+
+#### Runs: idempotent posts {#runs}
+
+A measurement may carry the source's `external_run_id`. Measurements with a
+run id are written per (entity, source, dimension, rule):
+
+- **The same run posted again** changes nothing. The answer is `200` with
+  the stored measurement, and no new row is written.
+- **A newer run** of the source updates the source's measurement in place,
+  also with `200`. Newer means its `measured_at` is not before the stored
+  one, and a missing `measured_at` counts as now. An older run that arrives
+  late changes nothing.
+- **Sources that keep history** append one row per run instead. Re-posts of
+  a run are still ignored. They are listed, comma-separated, in the
+  `QUALITY_HISTORY_SOURCES` setting (e.g. `dbt,soda`). The rollup still takes
+  each source's latest run.
+- **Without a run id** (manual entries, and every row written before this
+  existed), measurements are appended as before. A run never updates them.
+
+A unique index (`ux_quality_items_run`) keeps a run at one row per source,
+dimension and rule, even when the same run is posted twice at the same time.
+Editing a measurement so that its run would get a second row is refused
+with a `409` (`quality_item_run_duplicate`).
+`POST /api/data-contracts/{id}/quality-results` takes an `external_run_id`
+for the whole run, and the same rules apply to each rule's measurement.
 
 Crucially, a data product does **not** own quality directly. The product's
 Quality panel is a view over the contracts it binds. If you want quality

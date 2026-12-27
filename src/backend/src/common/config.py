@@ -377,6 +377,10 @@ class Settings(BaseSettings):
     ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION: Optional[str] = Field(None, env='ACCESS_POLICIES_ABAC_ROW_FILTER_FUNCTION')
     ACCESS_POLICIES_SPATIAL_COLUMN_TAG: str = Field('region', env='ACCESS_POLICIES_SPATIAL_COLUMN_TAG')
 
+    # Quality measurement sources that keep one row per run (#1102), comma-separated
+    # (e.g. "dbt,soda"). Other sources' runs update their measurement in place.
+    QUALITY_HISTORY_SOURCES: str = Field('', env='QUALITY_HISTORY_SOURCES')
+
     # Manifest Signing settings
     # Ed25519 private keys for signing data product manifests (ADR Decision 7).
     # Read through Settings so values from the .env file and from the process

@@ -43,5 +43,6 @@
   "qualityItemLinkOtherEntity": "Regel oder Spalte der Messung gehören zu einem anderen Vertrag als dem gemessenen.",
   "qualityItemLinkNotSupported": "Nur Messungen von Datenverträgen und Datenprodukten nennen eine Regel oder Spalte.",
   "qualityResultScoreMissing": "Ergebnis {{index}} des Laufs hat keine Bewertung: Senden Sie eine Bewertung, bestanden/gesamt oder bestanden.",
-  "qualityResultCheckAmbiguous": "Mehr als eine Regel des Vertrags hat den Fingerabdruck „{{fingerprint}}“ des Ergebnisses. Nennen Sie die Regel über ihre check_id."
+  "qualityResultCheckAmbiguous": "Mehr als eine Regel des Vertrags hat den Fingerabdruck „{{fingerprint}}“ des Ergebnisses. Nennen Sie die Regel über ihre check_id.",
+  "qualityItemRunDuplicate": "Der Lauf „{{run}}“ hat bereits eine Messung dieser Quelle, Dimension und Regel."
 }

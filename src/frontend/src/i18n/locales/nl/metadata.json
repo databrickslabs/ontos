@@ -228,7 +228,9 @@
       "rule": "Regel: {{name}}",
       "column": "Kolom: {{name}}",
       "ruleRemoved": "Regel verwijderd"
-    }
+    },
+    "bySource": "Per bron",
+    "bySourceHint": "De nieuwste waarden van elke bron. De score van een dimensie is het gemiddelde van de bronnen; elke bron telt één keer."
   },
   "ratings": {
     "title": "Beoordelingen",

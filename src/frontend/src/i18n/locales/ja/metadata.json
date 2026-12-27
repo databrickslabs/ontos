@@ -228,7 +228,9 @@
       "rule": "ルール: {{name}}",
       "column": "列: {{name}}",
       "ruleRemoved": "ルールは削除されました"
-    }
+    },
+    "bySource": "ソース別",
+    "bySourceHint": "各ソースの最新値。ディメンションのスコアはソースの平均で、各ソースは 1 回だけ数えられます。"
   },
   "ratings": {
     "title": "評価",

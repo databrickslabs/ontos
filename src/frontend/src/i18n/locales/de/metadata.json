@@ -228,7 +228,9 @@
       "rule": "Regel: {{name}}",
       "column": "Spalte: {{name}}",
       "ruleRemoved": "Regel entfernt"
-    }
+    },
+    "bySource": "Nach Quelle",
+    "bySourceHint": "Die neuesten Werte jeder Quelle. Der Wert einer Dimension ist der Mittelwert der Quellen; jede zählt einmal."
   },
   "ratings": {
     "title": "Bewertungen",

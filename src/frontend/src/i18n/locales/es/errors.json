@@ -43,5 +43,6 @@
   "qualityItemLinkOtherEntity": "La regla o la columna de la medición pertenece a un contrato distinto del medido.",
   "qualityItemLinkNotSupported": "Solo las mediciones de contratos y productos de datos indican una regla o una columna.",
   "qualityResultScoreMissing": "El resultado {{index}} de la ejecución no tiene puntuación: envíe una puntuación, aprobados/total o aprobado.",
-  "qualityResultCheckAmbiguous": "Más de una regla del contrato tiene la huella «{{fingerprint}}» del resultado. Indique la regla por su check_id."
+  "qualityResultCheckAmbiguous": "Más de una regla del contrato tiene la huella «{{fingerprint}}» del resultado. Indique la regla por su check_id.",
+  "qualityItemRunDuplicate": "La ejecución «{{run}}» ya tiene una medición de esta fuente, dimensión y regla."
 }

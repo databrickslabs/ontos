@@ -9,11 +9,11 @@ const item = (over: Record<string, unknown>) => ({
   updated_at: '2026-12-27T06:00:00Z', ...over,
 });
 
-function mockApi(items: unknown[]) {
+function mockApi(items: unknown[], bySource: Record<string, number> = {}) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
     ok: true,
     json: async () => (url.includes('/summary')
-      ? { overall_score_percent: 99, items_count: items.length, by_dimension: {}, by_source: {}, measured_at: null }
+      ? { overall_score_percent: 99, items_count: items.length, by_dimension: {}, by_source: bySource, measured_at: null }
       : items),
   })));
 }
@@ -33,5 +33,22 @@ describe('EntityQualityPanel measured rule and column (#898)', () => {
       'Rule: no nulls · Column: order_id',
       'Rule removed · Column: order_id',
     ]);
+  });
+});
+
+describe('EntityQualityPanel by source (#1102)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows each source's score", async () => {
+    mockApi([item({ title: 'm' })], { dqx: 90, dbt: 70 });
+    render(<EntityQualityPanel entityId="c1" entityType="data_contract" />);
+    expect((await screen.findByTestId('quality-by-source')).textContent).toBe('By source: dqx 90.0% · dbt 70.0%');
+  });
+
+  it('shows nothing without sources', async () => {
+    mockApi([]);
+    render(<EntityQualityPanel entityId="c1" entityType="data_contract" />);
+    await screen.findByText(/No measurements recorded|no measurements/i).catch(() => undefined);
+    expect(screen.queryByTestId('quality-by-source')).toBeNull();
   });
 });

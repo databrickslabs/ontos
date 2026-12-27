@@ -6,7 +6,7 @@ keyed by (model, rule, IRI) so the same finding stays quiet on the next run.
 Reopening a finding deletes its row.
 """
 
-from sqlalchemy import Column, DateTime, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import Column, DateTime, String, Text, UniqueConstraint, func
 from uuid import uuid4
 
 from src.common.database import Base
@@ -30,8 +30,8 @@ class OntologyLintDecisionDb(Base):
     decided_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     __table_args__ = (
+        # Also serves the lookups by model_iri: no separate index.
         UniqueConstraint("model_iri", "rule_id", "iri", name="uq_ontology_lint_decision"),
-        Index("ix_ontology_lint_decisions_model", "model_iri"),
     )
 
     def __repr__(self):

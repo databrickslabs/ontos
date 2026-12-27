@@ -223,7 +223,7 @@ class ConceptAlignmentManager:
         sims = self._embedding_similarities(source) if use_embeddings else {}
         decided = concept_alignments_repo.decided_pairs(self._db, [concept_iri])
         collections = self._collections()
-        found = engine.suggest(
+        found, scored = engine.suggest_scored(
             source,
             embedding_similarities=sims,
             excluded_pairs=decided,
@@ -245,7 +245,7 @@ class ConceptAlignmentManager:
             run=AlignmentRun(
                 embedding_used=bool(sims),
                 embedding_skipped=skipped,
-                candidates_considered=len(engine.profiles),
+                candidates_considered=scored,
             ),
         )
 
@@ -277,10 +277,11 @@ class ConceptAlignmentManager:
         origin = self._origin_of(collections)
         items: List[CollectionAlignmentItem] = []
         used = False
+        scored = 0
         for p in page:
             sims = self._embedding_similarities(p) if use_emb else {}
             used = used or bool(sims)
-            found = engine.suggest(
+            found, n = engine.suggest_scored(
                 p,
                 embedding_similarities=sims,
                 excluded_pairs=decided,
@@ -288,6 +289,7 @@ class ConceptAlignmentManager:
                 origin_of=origin,
                 limit=per_concept,
             )
+            scored += n
             if found:
                 items.append(
                     CollectionAlignmentItem(
@@ -308,7 +310,7 @@ class ConceptAlignmentManager:
             run=AlignmentRun(
                 embedding_used=used,
                 embedding_skipped=skipped,
-                candidates_considered=len(engine.profiles),
+                candidates_considered=scored,
             ),
         )
 

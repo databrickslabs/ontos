@@ -65,6 +65,7 @@ class AlignmentRun(BaseModel):
     embedding_used: bool
     # Why the embedding signal was left out: embeddings_unavailable | collection_too_large
     embedding_skipped: Optional[str] = None
+    # Candidates that were scored (for a collection page: summed over its concepts).
     candidates_considered: int = 0
 
 

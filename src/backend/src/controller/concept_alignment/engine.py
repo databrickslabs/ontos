@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from itertools import combinations
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .scoring import BROAD_MIN, classify
-from .signals import all_signals, lexical_prefilter_score, tokens_of
+from .signals import all_signals, lexical_prefilter_score, name_keys_of, tokens_of
 from .types import AlignmentSuggestion, ConceptProfile
 
 LEXICAL_CANDIDATES = 60  # best lexical matches kept for full scoring
-MAX_POSTING = 3000  # a word shared by more concepts than this recalls nothing useful
+MAX_POSTING = 3000  # a word shared by more concepts than this recalls nothing on its own
 DEFAULT_LIMIT = 10
+# Lifecycle states of a concept that is on its way out: never offered as a target.
+INACTIVE_STATUSES = frozenset({"retired", "deprecated", "archived"})
 
 
 class AlignmentEngine:
@@ -19,21 +22,70 @@ class AlignmentEngine:
         self.profiles: List[ConceptProfile] = list(profiles)
         self.by_iri: Dict[str, ConceptProfile] = {p.iri: p for p in self.profiles}
         self._index: Dict[str, List[int]] = defaultdict(list)
+        # The whole name (label or synonym, words joined): the same name always recalls, however
+        # common or short its words are ("ID", "Account" in a vocabulary of thousands).
+        self._names: Dict[str, List[int]] = defaultdict(list)
         for i, p in enumerate(self.profiles):
             for token in set(tokens_of(p)):
                 self._index[token].append(i)
+            for key in set(name_keys_of(p)):
+                self._names[key].append(i)
 
-    def lexical_candidates(self, source: ConceptProfile) -> List[ConceptProfile]:
+    @staticmethod
+    def is_candidate(
+        source: ConceptProfile,
+        target: ConceptProfile,
+        *,
+        excluded_pairs: Optional[Set[Tuple[str, str]]] = None,
+        include_same_collection: bool = False,
+    ) -> bool:
+        """Whether ``target`` may be suggested for ``source`` at all (before any scoring)."""
+        if target.iri == source.iri or target.kind != source.kind:
+            return False
+        if target.status in INACTIVE_STATUSES:
+            return False
+        if not include_same_collection and target.context == source.context:
+            return False
+        excluded = excluded_pairs or ()
+        return (source.iri, target.iri) not in excluded and (target.iri, source.iri) not in excluded
+
+    def lexical_candidates(
+        self,
+        source: ConceptProfile,
+        eligible: Callable[[ConceptProfile], bool] = lambda p: True,
+    ) -> List[ConceptProfile]:
+        """The best lexical matches among the eligible targets. Ineligible ones (same collection,
+        decided, retired, ...) are dropped before the cut, so they never take a place."""
         hits: Set[int] = set()
+        common: List[List[int]] = []
         for token in set(tokens_of(source)):
             posting = self._index.get(token, [])
             if len(posting) <= MAX_POSTING:
                 hits.update(posting)
-        scored = [(lexical_prefilter_score(source, self.profiles[i]), i) for i in hits]
+            else:
+                common.append(posting)
+        # Words too common to recall alone still recall together: the concepts that share two
+        # of them ("Customer" and "Account" for "Customer Bank Account").
+        if len(common) >= 2:
+            sets = [set(p) for p in common]
+            for a, b in combinations(sets, 2):
+                both = a & b
+                if len(both) <= MAX_POSTING:
+                    hits.update(both)
+        for key in set(name_keys_of(source)):
+            hits.update(self._names.get(key, []))
+        scored = [
+            (lexical_prefilter_score(source, self.profiles[i]), i)
+            for i in hits
+            if eligible(self.profiles[i])
+        ]
         scored.sort(key=lambda t: (-t[0], t[1]))
         return [self.profiles[i] for s, i in scored[:LEXICAL_CANDIDATES] if s > 0.0]
 
-    def suggest(
+    def suggest(self, source: ConceptProfile, **kwargs) -> List[AlignmentSuggestion]:
+        return self.suggest_scored(source, **kwargs)[0]
+
+    def suggest_scored(
         self,
         source: ConceptProfile,
         *,
@@ -43,24 +95,28 @@ class AlignmentEngine:
         origin_of: Callable[[str], str] = lambda ctx: "collection",
         limit: int = DEFAULT_LIMIT,
         min_score: float = BROAD_MIN,
-    ) -> List[AlignmentSuggestion]:
+    ) -> Tuple[List[AlignmentSuggestion], int]:
+        """(the suggestions, best first and cut to ``limit``; how many candidates were scored)."""
         sims = embedding_similarities or {}
-        excluded = excluded_pairs or set()
-        pool: Dict[str, ConceptProfile] = {c.iri: c for c in self.lexical_candidates(source)}
+
+        def eligible(tgt: ConceptProfile) -> bool:
+            return self.is_candidate(
+                source,
+                tgt,
+                excluded_pairs=excluded_pairs,
+                include_same_collection=include_same_collection,
+            )
+
+        pool: Dict[str, ConceptProfile] = {
+            c.iri: c for c in self.lexical_candidates(source, eligible)
+        }
         for iri in sims:
-            if iri in self.by_iri:
-                pool.setdefault(iri, self.by_iri[iri])
+            tgt = self.by_iri.get(iri)
+            if tgt is not None and eligible(tgt):
+                pool.setdefault(iri, tgt)
 
         out: List[AlignmentSuggestion] = []
         for tgt in pool.values():
-            if tgt.iri == source.iri or tgt.kind != source.kind:
-                continue
-            if tgt.status in ("retired",):
-                continue
-            if not include_same_collection and tgt.context == source.context:
-                continue
-            if (source.iri, tgt.iri) in excluded or (tgt.iri, source.iri) in excluded:
-                continue
             signals = all_signals(source, tgt, sims.get(tgt.iri))
             verdict = classify(source, tgt, signals, min_score=min_score)
             if verdict is None:
@@ -84,7 +140,7 @@ class AlignmentEngine:
                 )
             )
         out.sort(key=lambda s: (-s.rank_score, s.target_label.lower(), s.target_iri))
-        return out[: max(1, limit)]
+        return out[: max(1, limit)], len(pool)
 
 
 def profiles_from_concepts(

@@ -142,8 +142,20 @@ def lexical_prefilter_score(src: ConceptProfile, tgt: ConceptProfile) -> float:
     return best
 
 
+# Words of one letter carry no meaning on their own; two-letter ones do ("ID", "PO", "KG").
+MIN_TOKEN_LENGTH = 2
+
+
 def tokens_of(profile: ConceptProfile) -> Iterable[str]:
     for text, _ in _all_labels(profile):
         for t in label_tokens(text):
-            if len(t) > 2 and t not in _STOP:
+            if len(t) >= MIN_TOKEN_LENGTH and t not in _STOP:
                 yield t
+
+
+def name_keys_of(profile: ConceptProfile) -> Iterable[str]:
+    """The whole label and each synonym as one key (words joined, as ``label_key``)."""
+    for text, _ in _all_labels(profile):
+        key = label_key(text)
+        if key:
+            yield key

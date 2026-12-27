@@ -98,6 +98,13 @@ def test_candidates_come_from_other_collections_and_bundled_ontologies(db_sessio
     assert top.evidence_coverage == pytest.approx(0.70)
 
 
+def test_the_run_reports_the_candidates_scored_not_every_concept(db_session, smm):
+    got = _mgr(db_session, smm).suggest_for_concept("http://mine/Customer")
+    # Customer of the other collection only: the same collection and unrelated names are not
+    # candidates (the concept list holds every concept of the three collections)
+    assert got.run.candidates_considered == 1
+
+
 def test_bundled_ontology_is_a_target_when_embeddings_say_so(db_session, smm):
     search, backend = _semantic_search({"http://bundled/Supplier": 0.91})
     got = _mgr(db_session, smm, search).suggest_for_concept("http://mine/Vendor")

@@ -2,7 +2,12 @@
 
 import pytest
 
-from src.controller.concept_alignment.engine import AlignmentEngine, profiles_from_concepts
+from src.controller.concept_alignment.engine import (
+    LEXICAL_CANDIDATES,
+    MAX_POSTING,
+    AlignmentEngine,
+    profiles_from_concepts,
+)
 from src.controller.concept_alignment.scoring import (
     DEMOTE_DEFINITIONS,
     DEMOTE_PARENTS,
@@ -337,6 +342,78 @@ class TestEngine:
             + [P("s", "Customer", context="urn:mine")]
         )
         assert len(eng.suggest(eng.by_iri["s"], limit=3)) == 3
+
+
+class TestRecall:
+    """Lexical recall: what can take a place among the candidates, and what is recalled at all."""
+
+    def test_ineligible_targets_do_not_take_the_places(self):
+        # More same-collection twins than there are places: the other collection's one still counts
+        twins = [P(f"s:{i}", "Customer", context="urn:mine") for i in range(LEXICAL_CANDIDATES + 5)]
+        eng = AlignmentEngine(
+            [P("s", "Customer", context="urn:mine"), *twins, P("t", "Customers", context="urn:b")]
+        )
+        assert [x.target_iri for x in eng.suggest(eng.by_iri["s"])] == ["t"]
+
+    def test_decided_pairs_do_not_take_the_places(self):
+        others = [
+            P(f"o:{i}", "Customer", context=f"urn:o{i}") for i in range(LEXICAL_CANDIDATES + 5)
+        ]
+        eng = AlignmentEngine(
+            [P("s", "Customer", context="urn:mine"), *others, P("t", "Customers", context="urn:b")]
+        )
+        decided = {("s", o.iri) for o in others}
+        assert [x.target_iri for x in eng.suggest(eng.by_iri["s"], excluded_pairs=decided)] == ["t"]
+
+    @pytest.mark.parametrize("status", ["retired", "deprecated", "archived"])
+    def test_concepts_on_their_way_out_are_not_targets(self, status):
+        eng = AlignmentEngine(
+            [
+                P("s", "Customer", context="urn:mine"),
+                P("old", "Customer", context="urn:b", status=status),
+                P("t", "Customer", context="urn:c", status="published"),
+            ]
+        )
+        assert [x.target_iri for x in eng.suggest(eng.by_iri["s"])] == ["t"]
+
+    def test_two_letter_words_recall(self):
+        eng = AlignmentEngine(
+            [P("s", "PO Line", context="urn:a"), P("t", "PO Header", context="urn:b")]
+        )
+        assert "t" in [c.iri for c in eng.lexical_candidates(eng.by_iri["s"])]
+
+    def test_the_same_name_recalls_however_common_its_word(self):
+        noise = [P(f"n:{i}", "Savings Account", context="urn:n") for i in range(MAX_POSTING + 1)]
+        eng = AlignmentEngine(
+            [P("s", "Account", context="urn:a"), *noise, P("t", "Account", context="urn:b")]
+        )
+        assert "t" in [x.target_iri for x in eng.suggest(eng.by_iri["s"])]
+
+    def test_common_words_recall_together(self):
+        n = MAX_POSTING + 1
+        noise = [P(f"c:{i}", "Customer Segment", context="urn:n") for i in range(n)]
+        noise += [P(f"a:{i}", "Bank Account", context="urn:n") for i in range(n)]
+        eng = AlignmentEngine(
+            [
+                P("s", "Customer Bank Account", context="urn:a"),
+                *noise,
+                P("t", "Customer Account", context="urn:b"),
+            ]
+        )
+        assert "t" in [c.iri for c in eng.lexical_candidates(eng.by_iri["s"])]
+
+    def test_reports_how_many_candidates_were_scored(self):
+        eng = AlignmentEngine(
+            [
+                P("s", "Customer", context="urn:mine"),
+                P("t1", "Customer", context="urn:b"),
+                P("t2", "Customers", context="urn:c"),
+                P("same", "Customer", context="urn:mine"),
+                P("x", "Shipment", context="urn:b"),
+            ]
+        )
+        found, scored = eng.suggest_scored(eng.by_iri["s"], limit=1)
+        assert len(found) == 1 and scored == 2
 
 
 def test_profiles_from_concepts_resolves_parent_labels():

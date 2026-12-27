@@ -1174,7 +1174,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 logger.info(f"Created Admin Team with id: {admin_team.id}")
                 
                 # Add admin groups as team members
-                for group_name in admin_groups:
+                # Trimmed: the role lookup matches lower(trim()), which drops spaces only
+                for group_name in [str(g).strip() for g in admin_groups if g and str(g).strip()]:
                     try:
                         member = TeamMemberDb(
                             team_id=admin_team.id,

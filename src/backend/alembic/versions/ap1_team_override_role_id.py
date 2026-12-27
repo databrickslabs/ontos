@@ -13,7 +13,8 @@ Names are matched to roles exactly, after trimming, as the resolver read them. A
 that matches no role leaves the override empty and is logged; the resolver already
 ignored such names. Member identifiers are trimmed too. One whose trimmed form is
 already another entry of the same team stays padded (tabs and newlines in the padding
-become spaces) and is logged; the resolver finds
+become spaces) and is logged; of padded twins with no unpadded entry, the first by id
+is trimmed and the others stay padded. The resolver finds
 override entries through ``lower(trim(member_identifier))`` (indexed), so such an entry
 still grants its role, as when the resolver read whole teams and trimmed them.
 Downgrade writes the current role names back; it doesn't restore the padding.
@@ -78,18 +79,22 @@ def _trim_member_identifiers(conn) -> None:
     """Trim padded identifiers, unless the trimmed one is already another entry of the
     same team (case-insensitive): that would make two entries for one user or group.
     Those stay padded and are logged for review; the lookup ignores the padding, so
-    they keep granting their roles."""
-    rows = conn.execute(sa.text("SELECT id, team_id, member_identifier FROM team_members")).all()
-    keys: dict = {}
-    for _, team_id, identifier in rows:
-        key = (team_id, (identifier or '').strip().lower())
-        keys[key] = keys.get(key, 0) + 1
+    they keep granting their roles. Among padded twins with no unpadded entry, the
+    first (by id) is trimmed, since that duplicates nothing."""
+    rows = conn.execute(sa.text("SELECT id, team_id, member_identifier FROM team_members ORDER BY id")).all()
+    # The (team, trimmed identifier) keys that already have an unpadded entry
+    taken = {
+        (team_id, identifier.lower())
+        for _, team_id, identifier in rows
+        if identifier and identifier == identifier.strip()
+    }
     trimmed = 0
     for member_id, team_id, identifier in rows:
         clean = (identifier or '').strip()
         if clean == identifier or not clean:
             continue
-        if keys[(team_id, clean.lower())] > 1:
+        key = (team_id, clean.lower())
+        if key in taken:
             logger.warning(
                 "Team %s member %s: identifier '%s' kept as is; trimmed, it would duplicate another "
                 "entry of the team. Review the team's entries.", team_id, member_id, identifier,
@@ -103,6 +108,7 @@ def _trim_member_identifiers(conn) -> None:
                     {'identifier': spaced, 'id': member_id},
                 )
             continue
+        taken.add(key)
         conn.execute(
             sa.text("UPDATE team_members SET member_identifier = :identifier WHERE id = :id"),
             {'identifier': clean, 'id': member_id},

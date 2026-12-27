@@ -104,8 +104,8 @@ export default function QualityRuleValidationPanel({ contractId, reloadKey }: Pr
                   </span>
                 </li>
               ))}
-              {(data.not_executable ?? []).map((rule) => (
-                <li key={`x-${rule.check_id}`} className="text-sm text-muted-foreground flex items-start gap-2" data-testid="quality-rule-not-executable" data-code={rule.code}>
+              {(data.not_executable ?? []).map((rule, index) => (
+                <li key={`x-${rule.check_id ?? index}-${index}`} className="text-sm text-muted-foreground flex items-start gap-2" data-testid="quality-rule-not-executable" data-code={rule.code}>
                   <Info className="h-4 w-4 mt-0.5 shrink-0" />
                   <span>{notExecutableText(rule)}</span>
                 </li>

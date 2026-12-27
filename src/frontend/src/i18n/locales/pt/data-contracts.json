@@ -1204,10 +1204,11 @@
         "dqx_arguments_invalid": "o argumento \"{{argument}}\" está ausente ou não é uma lista de valores.",
         "dqx_pattern_invalid": "o padrão não é uma expressão regular válida ou tem mais de 200 caracteres.",
         "dqx_sql_query_missing": "a regra SQL não tem consulta.",
-        "dqx_sql_query_invalid": "a consulta deve ser uma única instrução SELECT (um marcador ${property} precisa de uma coluna).",
+        "dqx_sql_query_invalid": "a consulta deve ser uma única instrução SELECT que retorna um valor (um marcador ${property} precisa de uma coluna).",
         "dqx_sql_query_unsafe": "a consulta contém uma instrução que altera dados.",
         "dqx_custom_engine_unsupported": "regras personalizadas só são executadas com o motor \"dqx\" (esta: \"{{engine}}\").",
-        "dqx_custom_implementation_invalid": "a implementação não tem um check DQX válido (check.function, arguments, criticality error ou warn)."
+        "dqx_custom_implementation_invalid": "a implementação não tem um check DQX válido (check.function, arguments, criticality error ou warn).",
+        "dqx_rule_invalid": "a regra tem um valor que o tradutor não consegue ler; edite e salve a regra novamente."
       }
     }
   },

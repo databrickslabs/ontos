@@ -214,6 +214,26 @@ def test_the_physical_column_name_is_checked():
     assert rule['user_metadata']['property'] == 'Status'
 
 
+def test_a_column_name_with_a_dot_is_one_name():
+    target = tr.RuleTarget(schema_object='orders', property='a.b')
+    [rule] = _ok(_check(metric='nullValues', must_be='0'), target)
+    assert rule['check']['arguments'] == {'column': '`a.b`'}
+    [agg] = _ok(_check(metric='nullValues', must_be_le='1'), target)
+    assert agg['check']['arguments']['column'] == '(CASE WHEN `a.b` IS NULL THEN 1 END)'
+
+
+def test_the_checks_of_a_rule_do_not_share_their_metadata():
+    rules = _ok(_check(metric='invalidValues', arguments='{"validValues": ["a"], "pattern": "^a$"}', must_be='0'))
+    rules[0]['user_metadata']['x'] = '1'
+    assert 'x' not in rules[1]['user_metadata']
+
+
+@pytest.mark.parametrize('pattern', [r'\p{L}+', r'a++', r'(?<year>\d{4})', r'(?>ab)', r'(?<=a)b', r'\h+'])
+def test_java_regex_syntax_is_accepted(pattern):
+    [rule] = _ok(_check(metric='invalidValues', arguments=json.dumps({'pattern': pattern}), must_be='0'))
+    assert rule['check']['arguments']['regex'] == pattern
+
+
 def test_string_literals_are_escaped():
     [rule] = _ok(_check(metric='invalidValues', arguments='{"validValues": ["it\'s"]}', must_be_le='1'))
     assert "NOT IN ('it\\'s')" in rule['check']['arguments']['column']
@@ -272,7 +292,7 @@ def test_a_sql_rule_compares_its_value_with_each_comparator(operators, field, _a
     [rule] = _ok(_check(type='sql', query=query, **operators))
     function, args = _fn(rule)
     assert function == 'sql_query'
-    measure = '(SELECT COUNT(*) FROM {{ input_view }} WHERE `status` IS NULL)'
+    measure = '(SELECT COUNT(*) FROM {{ input_view }} WHERE `status` IS NULL\n)'
     violation = {
         'mustBe': 'M <> 5', 'mustNotBe': 'M = 5', 'mustBeGreaterOrEqualTo': 'M < 5',
         'mustBeLessOrEqualTo': 'M > 5', **VIOLATIONS,
@@ -283,7 +303,20 @@ def test_a_sql_rule_compares_its_value_with_each_comparator(operators, field, _a
 
 def test_a_sql_rule_on_a_table_may_name_the_table():
     [rule] = _ok(_check(type='sql', query='select count(*) from main.s.orders', must_be_gt='0'), TABLE)
-    assert rule['check']['arguments']['query'] == 'SELECT (select count(*) from main.s.orders) <= 0 AS condition'
+    assert rule['check']['arguments']['query'] == 'SELECT (select count(*) from main.s.orders\n) <= 0 AS condition'
+
+
+def test_a_trailing_line_comment_does_not_swallow_the_comparison():
+    [rule] = _ok(_check(type='sql', query='SELECT COUNT(*) FROM t -- note', must_be_gt='0'), TABLE)
+    assert rule['check']['arguments']['query'] == 'SELECT (SELECT COUNT(*) FROM t -- note\n) <= 0 AS condition'
+
+
+def test_placeholders_need_the_dollar_and_are_not_replaced_in_literals_or_comments():
+    query = "SELECT COUNT(*) FROM ${object} WHERE note <> '${object}' AND x = '{object}' /* ${property} */"
+    [rule] = _ok(_check(type='sql', query=query, must_be='0'), TABLE)
+    assert rule['check']['arguments']['query'] == (
+        "SELECT (SELECT COUNT(*) FROM {{ input_view }} WHERE note <> '${object}' AND x = '{object}' "
+        "/* ${property} */\n) <> 0 AS condition")
 
 
 # ── custom rules (engine dqx) ───────────────────────────────────────────────
@@ -297,6 +330,14 @@ def test_a_dqx_custom_rule_passes_its_check_through():
     assert (rule['name'], rule['criticality'], rule['filter']) == ('amount_ok', 'warn', "region = 'EU'")
     assert rule['user_metadata']['team'] == 'x'
     assert rule['user_metadata']['check_id'] == 'c1'  # provenance is Ontos's
+
+
+def test_a_dqx_custom_rule_may_be_yaml_and_keeps_nested_metadata_as_json():
+    impl = ('name: in range\ncheck:\n  function: is_in_range\n  arguments: {column: a, min_limit: 1, max_limit: 2}\n'
+            'user_metadata: {tags: [x, y]}\n')
+    [rule] = _ok(_check(type='custom', engine='dqx', implementation=impl))
+    assert rule['check']['function'] == 'is_in_range'
+    assert rule['user_metadata']['tags'] == '["x", "y"]'
 
 
 def test_a_dqx_custom_rule_without_criticality_uses_the_severity():
@@ -354,6 +395,8 @@ UNMAPPABLE = [
      COLUMN, tr.UNMAPPABLE_ARGUMENTS, {'argument': 'pattern'}),
     ('pattern not a regex', _check(metric='invalidValues', arguments='{"pattern": "(["}', must_be='0'),
      COLUMN, tr.UNMAPPABLE_PATTERN, {'problem': 'invalid'}),
+    ('pattern python-only', _check(metric='invalidValues', arguments='{"pattern": "(?P<n>a)"}', must_be='0'),
+     COLUMN, tr.UNMAPPABLE_PATTERN, {'problem': 'invalid'}),
     ('pattern too long', _check(metric='invalidValues', arguments='{"pattern": "' + 'a' * 201 + '"}', must_be='0'),
      COLUMN, tr.UNMAPPABLE_PATTERN, {'problem': 'too_long'}),
     ('duplicate key missing', _check(metric='duplicateValues', must_be='0'), TABLE,
@@ -382,6 +425,8 @@ UNMAPPABLE = [
     ('custom dqx bad criticality', _check(type='custom', engine='dqx', implementation=(
         '{"criticality": "fatal", "check": {"function": "is_not_null", "arguments": {"column": "a"}}}')), TABLE,
      tr.UNMAPPABLE_CUSTOM_IMPLEMENTATION, {'criticality': 'fatal'}),
+    ('a value of the wrong type', _check(metric='nullValues', must_be='0', unit=5), COLUMN,
+     tr.UNMAPPABLE_RULE_INVALID, {}),
     ('custom dqx unsafe filter', _check(type='custom', engine='dqx', implementation=(
         '{"filter": "1=1; drop table t", "check": {"function": "is_not_null", "arguments": {"column": "a"}}}')),
      TABLE, tr.UNMAPPABLE_SQL_UNSAFE, {}),

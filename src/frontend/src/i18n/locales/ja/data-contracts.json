@@ -1204,10 +1204,11 @@
         "dqx_arguments_invalid": "引数「{{argument}}」がないか、値のリストではありません。",
         "dqx_pattern_invalid": "パターンが有効な正規表現でないか、200 文字を超えています。",
         "dqx_sql_query_missing": "SQL ルールにクエリがありません。",
-        "dqx_sql_query_invalid": "クエリは単一の SELECT 文である必要があります (${property} プレースホルダーには列が必要です)。",
+        "dqx_sql_query_invalid": "クエリは 1 つの値を返す単一の SELECT 文である必要があります (${property} プレースホルダーには列が必要です)。",
         "dqx_sql_query_unsafe": "クエリにデータを変更する文が含まれています。",
         "dqx_custom_engine_unsupported": "カスタムルールはエンジン「dqx」でのみ実行されます (このルール: 「{{engine}}」)。",
-        "dqx_custom_implementation_invalid": "実装に有効な DQX チェックがありません (check.function、arguments、criticality は error または warn)。"
+        "dqx_custom_implementation_invalid": "実装に有効な DQX チェックがありません (check.function、arguments、criticality は error または warn)。",
+        "dqx_rule_invalid": "ルールにトランスレーターが読み取れない値があります。ルールを編集して保存し直してください。"
       }
     }
   },

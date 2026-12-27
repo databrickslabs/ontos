@@ -37,6 +37,7 @@ checks-file export (#1107). Pure: no database, no I/O.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from dataclasses import dataclass, field
@@ -73,6 +74,7 @@ UNMAPPABLE_SQL_INVALID = 'dqx_sql_query_invalid'       # not a single SELECT
 UNMAPPABLE_SQL_UNSAFE = 'dqx_sql_query_unsafe'         # a statement that changes data
 UNMAPPABLE_CUSTOM_ENGINE = 'dqx_custom_engine_unsupported'  # custom rule not for engine dqx
 UNMAPPABLE_CUSTOM_IMPLEMENTATION = 'dqx_custom_implementation_invalid'  # no usable check
+UNMAPPABLE_RULE_INVALID = 'dqx_rule_invalid'           # a stored rule the translator can't read
 
 UNMAPPABLE_CODES: Tuple[str, ...] = (
     UNMAPPABLE_TEXT, UNMAPPABLE_TYPE, UNMAPPABLE_LEVEL_CONTRACT, UNMAPPABLE_METRIC_MISSING,
@@ -80,6 +82,7 @@ UNMAPPABLE_CODES: Tuple[str, ...] = (
     UNMAPPABLE_THRESHOLD_MISSING, UNMAPPABLE_THRESHOLD_INVALID, UNMAPPABLE_UNIT,
     UNMAPPABLE_ARGUMENTS, UNMAPPABLE_PATTERN, UNMAPPABLE_SQL_MISSING, UNMAPPABLE_SQL_INVALID,
     UNMAPPABLE_SQL_UNSAFE, UNMAPPABLE_CUSTOM_ENGINE, UNMAPPABLE_CUSTOM_IMPLEMENTATION,
+    UNMAPPABLE_RULE_INVALID,
 )
 
 CRITICALITY_ERROR = 'error'
@@ -130,10 +133,18 @@ _SQL_COMMENT_OR_LITERAL = re.compile(
     r"|`(?:[^`]|``)*`",
     re.DOTALL,
 )
-_OBJECT_PLACEHOLDER = re.compile(r'\$?\{\s*object\s*\}', re.IGNORECASE)
-_PROPERTY_PLACEHOLDER = re.compile(r'\$?\{\s*property\s*\}', re.IGNORECASE)
+# ODCS placeholders of a sql rule: ``${object}`` (the table) and ``${property}`` (the column)
+_OBJECT_PLACEHOLDER = re.compile(r'\$\{\s*object\s*\}', re.IGNORECASE)
+_PROPERTY_PLACEHOLDER = re.compile(r'\$\{\s*property\s*\}', re.IGNORECASE)
+# Python regex syntax Spark's Java engine rejects, and Java syntax Python's re
+# rejects, rewritten to an equivalent for the syntax check (as DQX does)
+_PYTHON_ONLY_GROUPS = ('(?P', '(?#', '(?(')
+_JAVA_GROUP_REWRITES = (('(?>', '(?:'), ('(?<=', '(?:'), ('(?<!', '(?:'), ('(?<', '(?P<'))
+_JAVA_ONLY = re.compile(r'\\[pP]\{[^}]*\}|\\[hHRXGe]|(?<=[*+?}])\+')
 
 Number = Any  # int | float
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -252,8 +263,15 @@ def _scalar(value: Any) -> bool:
 
 
 def _sql_identifier(column: str) -> str:
-    """Back-quote each segment of a (dotted) column path."""
-    return '.'.join('`' + part.replace('`', '``') + '`' for part in column.split('.'))
+    """A column name back-quoted as one identifier (a name with a dot is a name,
+    not a struct path: Ontos names a column, not a path)."""
+    return '`' + column.replace('`', '``') + '`'
+
+
+def _column_arg(column: str) -> str:
+    """A column for a row-level check's ``column`` argument: DQX reads a dot as a
+    struct path, so a name with one is back-quoted."""
+    return _sql_identifier(column) if '.' in column else column
 
 
 def _sql_literal(value: Any) -> str:
@@ -280,13 +298,34 @@ def sql_query_safe(query: str) -> bool:
 
 
 def _pattern_problem(pattern: str) -> Optional[str]:
+    """Why Spark can't run a pattern, or None. Spark uses Java regular expressions:
+    Python-only group syntax is refused; Java-only syntax (atomic groups,
+    lookbehinds, named groups, possessive quantifiers, ``\\p{...}``) is rewritten
+    to a Python equivalent before the syntax check."""
     if len(pattern) > _MAX_PATTERN_LENGTH:
         return 'too_long'
+    if any(prefix in pattern for prefix in _PYTHON_ONLY_GROUPS):
+        return 'invalid'
+    probe = pattern
+    for java, python in _JAVA_GROUP_REWRITES:
+        probe = probe.replace(java, python)
+    probe = _JAVA_ONLY.sub(lambda m: '' if m.group() == '+' else '.', probe)
     try:
-        re.compile(pattern)
+        re.compile(probe)
     except re.error:
         return 'invalid'
     return None
+
+
+def _outside_literals(query: str, pattern: 're.Pattern[str]', replacement: str) -> str:
+    """``pattern`` replaced in ``query`` except inside literals, quoted names and comments."""
+    out, last = [], 0
+    for match in _SQL_COMMENT_OR_LITERAL.finditer(query):
+        out.append(pattern.sub(lambda _m: replacement, query[last:match.start()]))
+        out.append(match.group())
+        last = match.end()
+    out.append(pattern.sub(lambda _m: replacement, query[last:]))
+    return ''.join(out)
 
 
 # ── thresholds ──────────────────────────────────────────────────────────────
@@ -379,18 +418,18 @@ def _plan(metric: str, arguments: Dict[str, Any], column: Optional[str], unit: s
     if metric == 'nullValues':
         quoted = _sql_identifier(column)
         return _bad_row_plan(f"{quoted} IS NULL", unit,
-                             [('', {'function': 'is_not_null', 'arguments': {'column': column}})])
+                             [('', {'function': 'is_not_null', 'arguments': {'column': _column_arg(column)}})])
 
     if metric == 'missingValues':
         sentinels = _scalar_list(arguments, 'missingValues', allow_null=True)
         quoted = _sql_identifier(column)
         values = [v for v in sentinels if v is not None]
         predicate = f"{quoted} IS NULL"
-        zero = [('null', {'function': 'is_not_null', 'arguments': {'column': column}})]
+        zero = [('null', {'function': 'is_not_null', 'arguments': {'column': _column_arg(column)}})]
         if values:
             predicate += f" OR {quoted} IN ({', '.join(_sql_literal(v) for v in values)})"
             zero.append(('sentinel', {'function': 'is_not_in_list', 'arguments': {
-                'column': column, 'forbidden': [_in_list_literal(v) for v in values],
+                'column': _column_arg(column), 'forbidden': [_in_list_literal(v) for v in values],
                 'case_sensitive': True}}))
         return _bad_row_plan(predicate, unit, zero)
 
@@ -410,10 +449,12 @@ def _plan(metric: str, arguments: Dict[str, Any], column: Optional[str], unit: s
         if valid is not None:
             clauses.append(f"{quoted} NOT IN ({', '.join(_sql_literal(v) for v in valid)})")
             zero.append(('allowed', {'function': 'is_in_list', 'arguments': {
-                'column': column, 'allowed': [_in_list_literal(v) for v in valid], 'case_sensitive': True}}))
+                'column': _column_arg(column), 'allowed': [_in_list_literal(v) for v in valid],
+                'case_sensitive': True}}))
         if pattern is not None:
             clauses.append(f"NOT ({quoted} RLIKE {_sql_literal(pattern)})")
-            zero.append(('pattern', {'function': 'regex_match', 'arguments': {'column': column, 'regex': pattern}}))
+            zero.append(('pattern', {'function': 'regex_match',
+                                     'arguments': {'column': _column_arg(column), 'regex': pattern}}))
         return _bad_row_plan(' OR '.join(clauses), unit, zero)
 
     # duplicateValues: values (or key combinations) that occur more than once
@@ -433,7 +474,8 @@ def _plan(metric: str, arguments: Dict[str, Any], column: Optional[str], unit: s
     else:
         measure = duplicates
     return _Plan(None, measure, False,
-                 (('', {'function': 'is_unique', 'arguments': {'columns': list(keys)}}),), metadata)
+                 (('', {'function': 'is_unique', 'arguments': {'columns': [_column_arg(k) for k in keys]}}),),
+                 metadata)
 
 
 def _threshold_check(plan: _Plan, threshold: Threshold) -> Dict[str, Any]:
@@ -454,6 +496,16 @@ def criticality(severity: Optional[str]) -> str:
     if severity is None or not str(severity).strip():
         return CRITICALITY_ERROR
     return CRITICALITY_ERROR if str(severity).strip().lower() == 'error' else CRITICALITY_WARN
+
+
+def _yaml_object(text: str) -> Optional[Dict[str, Any]]:
+    """An implementation written as YAML (DQX's usual form; JSON is YAML too)."""
+    try:
+        import yaml
+        value = yaml.safe_load(text)
+    except Exception:  # yaml.YAMLError, or no yaml
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _slug(text: str) -> str:
@@ -498,7 +550,7 @@ class _Rule:
             'name': name,
             'criticality': rule_criticality or criticality(getattr(self.check, 'severity', None)),
             'check': check,
-            'user_metadata': metadata,
+            'user_metadata': dict(metadata),  # each check its own
         }
         if row_filter:
             out['filter'] = row_filter
@@ -560,19 +612,21 @@ class _Rule:
         if ';' in without_literals or not re.match(r'^\s*(select|with)\b', without_literals, re.IGNORECASE):
             raise _Unmappable(UNMAPPABLE_SQL_INVALID)
         column = _column_name(target)
-        if _PROPERTY_PLACEHOLDER.search(query):
+        if _PROPERTY_PLACEHOLDER.search(_SQL_COMMENT_OR_LITERAL.sub(' ', query)):
             if column is None:
                 raise _Unmappable(UNMAPPABLE_SQL_INVALID, placeholder='property')
-            query = _PROPERTY_PLACEHOLDER.sub(lambda _m: _sql_identifier(column), query)
-        query = _OBJECT_PLACEHOLDER.sub(lambda _m: INPUT_VIEW, query)
+            query = _outside_literals(query, _PROPERTY_PLACEHOLDER, _sql_identifier(column))
+        query = _outside_literals(query, _OBJECT_PLACEHOLDER, INPUT_VIEW)
         thresholds = _thresholds(check)
 
         base = self.base_name('sql')
         several = len(thresholds) > 1
         dimension = (getattr(check, 'dimension', None) or '').strip() or None
         rules = []
+        # a newline before ")": a trailing line comment can't swallow it
+        wrapped = '(' + query + '\n)'
         for threshold in thresholds:
-            condition = f"SELECT {threshold.violation_sql('(' + query + ')')} AS condition"
+            condition = f"SELECT {threshold.violation_sql(wrapped)} AS condition"
             metadata = self.metadata(rule_type='sql', threshold_field=threshold.field,
                                      threshold=threshold.metadata_value(), dimension=dimension)
             rules.append(self.rule_dict(
@@ -588,10 +642,7 @@ class _Rule:
             raise _Unmappable(UNMAPPABLE_CUSTOM_ENGINE, engine=engine[:32])
         impl = odcs_implementation(getattr(check, 'implementation', None))
         if isinstance(impl, str):
-            try:
-                impl = json.loads(impl)
-            except ValueError:
-                impl = None
+            impl = _yaml_object(impl)
         inner = impl.get('check') if isinstance(impl, dict) else None
         if not (isinstance(inner, dict) and isinstance(inner.get('function'), str) and inner['function'].strip()
                 and isinstance(inner.get('arguments', {}), dict)):
@@ -604,7 +655,8 @@ class _Rule:
             raise _Unmappable(UNMAPPABLE_SQL_UNSAFE)
         own = impl.get('user_metadata') if isinstance(impl.get('user_metadata'), dict) else {}
         # the implementation's metadata may add keys, never replace Ontos provenance
-        metadata = {**{str(k): str(v) for k, v in own.items() if v is not None},
+        metadata = {**{str(k): json.dumps(v) if isinstance(v, (dict, list)) else str(v)
+                       for k, v in own.items() if v is not None},
                     **self.metadata(rule_type='custom', function=inner['function'])}
         name = impl.get('name') if isinstance(impl.get('name'), str) and impl.get('name').strip() else None
         return [self.rule_dict(dict(inner), _slug(name) if name else self.base_name(inner['function']),
@@ -638,15 +690,21 @@ def translate_rule(check: Any, target: RuleTarget, taken_names: Optional[Set[str
                    ) -> Tuple[Optional[TranslatedRule], Optional[UnmappableRule]]:
     """One stored rule as DQX checks, or why it can't be. ``taken_names``: names
     already used (updated), so check names stay unique across a contract."""
-    rule = _Rule(check, target)
-    try:
-        checks = rule.translate()
-    except _Unmappable as e:
+    def unmappable(code: str, params: Dict[str, Any]) -> Tuple[None, UnmappableRule]:
         return None, UnmappableRule(
             check_id=getattr(check, 'id', None), name=getattr(check, 'name', None),
             schema_object=target.schema_object, property=target.property,
-            code=e.code, params=dict(e.params),
+            code=code, params=params,
         )
+
+    try:
+        rule = _Rule(check, target)
+        checks = rule.translate()
+    except _Unmappable as e:
+        return unmappable(e.code, dict(e.params))
+    except Exception:  # a stored value of an unexpected type: listed, not a 500
+        logger.warning('Could not translate quality rule %s', getattr(check, 'id', None), exc_info=True)
+        return unmappable(UNMAPPABLE_RULE_INVALID, {})
     _unique_names(checks, taken_names if taken_names is not None else set())
     return TranslatedRule(getattr(check, 'id', None), rule.fingerprint, checks), None
 

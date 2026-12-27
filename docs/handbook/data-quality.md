@@ -253,7 +253,17 @@ contract page shows them under *Rule validation* (`not_executable` in
 | `dqx_custom_engine_unsupported`, `dqx_custom_implementation_invalid` | a custom rule for another engine; an implementation without a usable `check` |
 
 A rule is translated whole or not at all: one unusable threshold makes the
-whole rule not executable. The tests validate the checks with DQX's own
+whole rule not executable.
+
+Where ODCS leaves room, the translator reads a rule as DQX does: `missingValues`
+always counts NULL, whether or not the list names it; `duplicateValues` counts
+the values (or key combinations) that occur more than once, not the rows that
+hold them (`[A, A, A, B, B, C]` has 2); the SQL safety check refuses the same
+statement keywords DQX's `sql_query` refuses (`replace` and `use` too, so a
+`REPLACE(...)` call is refused). A pattern runs as a Java regular expression in
+Spark: Java syntax is fine, Python-only syntax (`(?P<name>...)`) is refused. A
+`sql` rule's query must return one value; one that returns more rows or columns
+fails when it runs. The tests validate the checks with DQX's own
 validator, in a separate env (`hatch -e dqx run test`), since the backend
 doesn't depend on DQX.
 

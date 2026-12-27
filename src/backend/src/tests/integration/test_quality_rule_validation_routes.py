@@ -251,6 +251,7 @@ def test_rules_dqx_cannot_run_are_listed_with_the_code_of_the_reason(client, db_
                   property_id=contract['nullable'])
     no_threshold = _add(db_session, contract, name='unique', type='library', rule='unique',
                         metric='duplicateValues', property_id=contract['required'])
+    unknown = _add(db_session, contract, name='positive', type='library', rule='amount > 0', must_be='0')
 
     body = _validation(client, contract['cid'])
 
@@ -260,6 +261,8 @@ def test_rules_dqx_cannot_run_are_listed_with_the_code_of_the_reason(client, db_
         (legacy, 'dqx_metric_legacy', 'note'),
         (no_threshold, 'dqx_threshold_missing', 'order_id'),
     }
+    # an unknown name is listed once, under unknown_rules
+    assert [u['check_id'] for u in body['unknown_rules']] == [unknown]
     by_id = {x['check_id']: x for x in body['not_executable']}
     assert by_id[legacy]['params'] == {'rule': 'enumValues'}
     assert by_id[legacy]['schema_object'] == 'orders'

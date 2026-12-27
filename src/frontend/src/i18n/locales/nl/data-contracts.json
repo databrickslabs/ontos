@@ -1204,10 +1204,11 @@
         "dqx_arguments_invalid": "het argument \"{{argument}}\" ontbreekt of is geen lijst met waarden.",
         "dqx_pattern_invalid": "het patroon is geen geldige reguliere expressie of is langer dan 200 tekens.",
         "dqx_sql_query_missing": "de SQL-regel heeft geen query.",
-        "dqx_sql_query_invalid": "de query moet één SELECT-statement zijn (een ${property}-plaatshouder heeft een kolom nodig).",
+        "dqx_sql_query_invalid": "de query moet één SELECT-statement zijn dat één waarde teruggeeft (een ${property}-plaatshouder heeft een kolom nodig).",
         "dqx_sql_query_unsafe": "de query bevat een statement dat gegevens wijzigt.",
         "dqx_custom_engine_unsupported": "aangepaste regels draaien alleen met de engine \"dqx\" (deze: \"{{engine}}\").",
-        "dqx_custom_implementation_invalid": "de implementatie bevat geen geldige DQX-check (check.function, arguments, criticality error of warn)."
+        "dqx_custom_implementation_invalid": "de implementatie bevat geen geldige DQX-check (check.function, arguments, criticality error of warn).",
+        "dqx_rule_invalid": "de regel bevat een waarde die de vertaler niet kan lezen; bewerk de regel en sla hem opnieuw op."
       }
     }
   },

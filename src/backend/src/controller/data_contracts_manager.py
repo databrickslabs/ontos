@@ -6607,7 +6607,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         rules (#1101), and the rules DQX can't run, with the code of the reason
         (#2235). The caller has checked the contract may be read."""
         from dataclasses import asdict
-        from src.utils.odcs_dqx_translator import RuleTarget as DqxTarget, translate_rules
+        from src.utils.odcs_dqx_translator import (
+            UNMAPPABLE_METRIC_UNKNOWN, RuleTarget as DqxTarget, translate_rules,
+        )
         from src.utils.quality_rule_model import RuleTarget, find_conflicts, unknown_rules
 
         rows = self._contract_quality_checks(db, contract_id)
@@ -6623,7 +6625,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         return {
             'unknown_rules': [asdict(u) for u in unknown_rules(targets)],
             'conflicts': [asdict(c) for c in find_conflicts(targets)],
-            'not_executable': [asdict(u) for u in translation.unmappable],
+            # an unknown name is listed above already
+            'not_executable': [asdict(u) for u in translation.unmappable if u.code != UNMAPPABLE_METRIC_UNKNOWN],
         }
 
     @staticmethod

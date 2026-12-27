@@ -61,6 +61,10 @@ post-install-commands = [
     "pip install --no-deps databricks-labs-dqx==0.17.2 pyspark-client==4.0.5",
 ]
 
+[tool.hatch.envs.dqx.env-vars]
+# the DQX tests fail, not skip, when DQX can't be imported here
+ONTOS_DQX_REQUIRED = "1"
+
 [tool.hatch.envs.dqx.scripts]
 test = "pytest --no-cov -p no:cacheprovider -q backend/src/tests/unit/test_odcs_dqx_translator_dqx_schema.py {args}"
 

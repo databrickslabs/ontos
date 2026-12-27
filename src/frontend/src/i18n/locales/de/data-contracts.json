@@ -1204,10 +1204,11 @@
         "dqx_arguments_invalid": "das Argument „{{argument}}“ fehlt oder ist keine Werteliste.",
         "dqx_pattern_invalid": "das Muster ist kein gültiger regulärer Ausdruck oder länger als 200 Zeichen.",
         "dqx_sql_query_missing": "die SQL-Regel hat keine Abfrage.",
-        "dqx_sql_query_invalid": "die Abfrage muss eine einzelne SELECT-Anweisung sein (ein ${property}-Platzhalter braucht eine Spalte).",
+        "dqx_sql_query_invalid": "die Abfrage muss eine einzelne SELECT-Anweisung sein, die einen Wert liefert (ein ${property}-Platzhalter braucht eine Spalte).",
         "dqx_sql_query_unsafe": "die Abfrage enthält eine Anweisung, die Daten ändert.",
         "dqx_custom_engine_unsupported": "benutzerdefinierte Regeln laufen nur mit der Engine „dqx“ (diese: „{{engine}}“).",
-        "dqx_custom_implementation_invalid": "die Implementierung enthält keinen gültigen DQX-Check (check.function, arguments, criticality error oder warn)."
+        "dqx_custom_implementation_invalid": "die Implementierung enthält keinen gültigen DQX-Check (check.function, arguments, criticality error oder warn).",
+        "dqx_rule_invalid": "die Regel enthält einen Wert, den der Übersetzer nicht lesen kann; bearbeiten und speichern Sie die Regel erneut."
       }
     }
   },

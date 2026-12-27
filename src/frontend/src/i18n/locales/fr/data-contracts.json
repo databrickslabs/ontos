@@ -1204,10 +1204,11 @@
         "dqx_arguments_invalid": "l’argument « {{argument}} » est absent ou n’est pas une liste de valeurs.",
         "dqx_pattern_invalid": "le motif n’est pas une expression régulière valide ou dépasse 200 caractères.",
         "dqx_sql_query_missing": "la règle SQL n’a pas de requête.",
-        "dqx_sql_query_invalid": "la requête doit être une seule instruction SELECT (un espace réservé ${property} nécessite une colonne).",
+        "dqx_sql_query_invalid": "la requête doit être une seule instruction SELECT qui renvoie une valeur (un espace réservé ${property} nécessite une colonne).",
         "dqx_sql_query_unsafe": "la requête contient une instruction qui modifie des données.",
         "dqx_custom_engine_unsupported": "les règles personnalisées ne s’exécutent qu’avec le moteur « dqx » (celle-ci : « {{engine}} »).",
-        "dqx_custom_implementation_invalid": "l’implémentation ne contient pas de check DQX valide (check.function, arguments, criticality error ou warn)."
+        "dqx_custom_implementation_invalid": "l’implémentation ne contient pas de check DQX valide (check.function, arguments, criticality error ou warn).",
+        "dqx_rule_invalid": "la règle contient une valeur que le traducteur ne peut pas lire ; modifiez et enregistrez à nouveau la règle."
       }
     }
   },

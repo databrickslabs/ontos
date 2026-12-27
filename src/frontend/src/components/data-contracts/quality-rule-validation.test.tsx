@@ -54,7 +54,7 @@ describe('QualityRuleValidationPanel rules DQX cannot run (#2235)', () => {
       'dqx_metric_unknown', 'dqx_metric_legacy', 'dqx_metric_level', 'dqx_threshold_missing',
       'dqx_threshold_invalid', 'dqx_unit_unsupported', 'dqx_arguments_invalid', 'dqx_pattern_invalid',
       'dqx_sql_query_missing', 'dqx_sql_query_invalid', 'dqx_sql_query_unsafe',
-      'dqx_custom_engine_unsupported', 'dqx_custom_implementation_invalid', 'fallback',
+      'dqx_custom_engine_unsupported', 'dqx_custom_implementation_invalid', 'dqx_rule_invalid', 'fallback',
     ];
     for (const lng of ['en', 'de', 'es', 'fr', 'it', 'ja', 'nl', 'pt']) {
       for (const code of codes) {

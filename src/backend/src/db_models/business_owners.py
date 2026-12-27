@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, String, Text, Boolean, TIMESTAMP, ForeignKey
+from sqlalchemy import Column, String, Text, Boolean, TIMESTAMP, ForeignKey, CheckConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -34,6 +34,16 @@ class BusinessOwnerDb(Base):
 
     # Relationships
     role = relationship("BusinessRoleDb")
+
+    # A user row has an email and no group id, a group row a group id and no email
+    # (#1795; the same rule as migration ad5_owner_group_principal)
+    __table_args__ = (
+        CheckConstraint(
+            "(principal_type = 'user' AND user_email IS NOT NULL AND group_id IS NULL) "
+            "OR (principal_type = 'group' AND group_id IS NOT NULL AND user_email IS NULL)",
+            name="ck_business_owners_principal",
+        ),
+    )
 
     def __repr__(self):
         return f"<BusinessOwnerDb(id={self.id}, object='{self.object_type}:{self.object_id}', user='{self.user_email}', role_id='{self.role_id}')>"

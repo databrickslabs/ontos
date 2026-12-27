@@ -109,6 +109,22 @@ def _workspace(groups):
 
 
 class TestOwnerRows:
+    @pytest.mark.parametrize('principal, email, group_id', [
+        ('user', None, None), ('user', 'a@example.com', 'g-1'),
+        ('group', None, None), ('group', 'a@example.com', 'g-1'),
+    ])
+    def test_a_row_must_match_its_principal(self, db_session, principal, email, group_id):
+        from sqlalchemy.exc import IntegrityError
+
+        db_session.add(BusinessOwnerDb(
+            id=uuid.uuid4(), object_type='data_contract', object_id=CONTRACT,
+            principal_type=principal, user_email=email, group_id=group_id,
+            role_id=_role(db_session).id,
+        ))
+        with pytest.raises(IntegrityError):
+            db_session.flush()
+        db_session.rollback()
+
     def test_a_group_owner_is_no_email_owner(self, db_session):
         role = _role(db_session)
         _owner(db_session, 'data_contract', CONTRACT, role, group_id='g-1', name='Ops')

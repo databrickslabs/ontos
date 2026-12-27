@@ -130,19 +130,24 @@ to, a message and a suggested fix. The rules of the first slice:
 | `property_missing_domain`, `property_missing_range` | info | a property without `rdfs:domain` or `rdfs:range` (annotation properties are exempt) |
 | `property_unknown_domain`, `property_unknown_range` | warning | a domain or range that no loaded model declares as a class or datatype |
 | `subclass_cycle` | error | a class that is its own ancestor through `rdfs:subClassOf` |
-| `unconnected_class` | info | a class with no relation to any other class or property |
+| `unconnected_class` | info | a class with no relation to any other class or property, and no individual of its type |
 | `invalid_datatype` | error | an unknown XSD datatype, or a literal that is not valid for its XSD datatype |
 | `contradictory_characteristics` | error | for example a property both transitive and functional |
-| `disjoint_subclass` | error | a class that is a subclass of one it is declared disjoint with |
+| `disjoint_subclass` | error | a class below one it is declared disjoint with, or below two classes declared disjoint (one finding per class) |
 | `duplicate_label` | warning | two or more terms with the same label (same language) |
 
 Findings only report: they never block saving, publishing or approving. A finding
 can be **accepted** (acknowledged, still listed) or **dismissed** (not a problem
 here, hidden until you tick **Show dismissed**), and **reopened**. The decision is
-stored per collection, rule and IRI, so it survives a re-run and a restart.
+stored per collection, rule and IRI, so it survives a re-run and a restart. Accept
+and dismiss need a current finding (`lint_finding_not_found` otherwise); reopen
+takes any IRI.
 Imported industry-library models, bundled taxonomies and imported vocabularies are
 not checked by default (they are noisy); tick **Include third-party vocabularies**
-or pass `include_third_party=true` to check them anyway.
+or pass `include_third_party=true` to check them anyway. One of more than 100,000
+triples is not checked even then (`too_large: true`): a run on a graph that size
+holds the server's CPU for seconds. Your own collections, uploaded models and the
+ontologies the generator saves have no size limit.
 
 Agents can run the same checks with the read-only MCP tool `lint_ontology`
 (scope `semantic:read`), for example to review their own generated model.

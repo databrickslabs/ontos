@@ -144,3 +144,41 @@ def test_runs_and_decisions_of_a_demo_relation_go_with_it(db_session):
     assert db_session.get(AuthorityRelationDb, demo_id) is None
     assert db_session.get(AuthorityDnaRunDb, kept_run_id) is not None
     assert db_session.query(AuthorityDecisionDb).filter_by(relation_id=users_id).count() == 1
+
+
+def test_rule_spellings_of_the_same_gate():
+    from src.repositories.maturity_repository import _asserted_field
+
+    for rule in ("ASSERT obj.functions_covered = True",
+                 "MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true",
+                 "MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered == TRUE;",
+                 "ASSERT x.functions_covered = true -- level four"):
+        assert _asserted_field(rule) == "functions_covered", rule
+    assert _asserted_field("ASSERT obj.functions_covered = False") is None
+    assert _asserted_field(None) is None
+
+
+def test_an_inactive_or_optional_gate_doesnt_count(db_session):
+    levels, policy, gate = _demo_ladder(db_session)
+    policy.is_active = False
+    db_session.flush()
+
+    maturity_repo.seed_authority_defaults(db_session)
+    db_session.flush()
+
+    added = db_session.query(CompliancePolicyDb).filter_by(slug=FUNCTIONS_SLUG).one()
+    assert db_session.query(MaturityGateDb).filter_by(
+        maturity_level_id=levels[3].id, compliance_policy_id=added.id).count() == 1
+
+
+def test_a_later_ladder_still_gets_the_gate_when_the_old_seeds_policy_was_left(db_session):
+    """After a clear, the policy the old seed added for a demo level is left; a new
+    ladder seeded later reuses it for its level-four gate."""
+    left = _policy(db_session, "ASSERT obj.functions_covered = True", slug=FUNCTIONS_SLUG)
+
+    levels = maturity_repo.seed_authority_defaults(db_session)   # no AR levels: the full seed
+    db_session.flush()
+
+    level4 = next(lv for lv in levels if lv.level_order == 4)
+    assert db_session.query(MaturityGateDb).filter_by(
+        maturity_level_id=level4.id, compliance_policy_id=left.id).count() == 1

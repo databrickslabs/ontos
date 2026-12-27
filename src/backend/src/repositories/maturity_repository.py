@@ -12,8 +12,10 @@ from src.common.logging import get_logger
 
 logger = get_logger(__name__)
 
-# "ASSERT obj.functions_covered = True", "MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true"
-_ASSERTED_FIELD = re.compile(r"\bASSERT\s+\w+\.(\w+)\s*=\s*true\s*$", re.IGNORECASE)
+# "ASSERT obj.functions_covered = True", "MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true",
+# also with "==", a trailing ";" or a "--" / "#" comment
+_ASSERTED_FIELD = re.compile(
+    r"\bASSERT\s+\w+\.(\w+)\s*==?\s*true\s*;?\s*(?:(?:--|#).*)?$", re.IGNORECASE)
 
 
 def _asserted_field(rule: Optional[str]) -> Optional[str]:
@@ -494,6 +496,7 @@ class MaturityLevelRepository:
         slug = f"ar-maturity-{level_order}-{gate_name.lower().replace(' ', '-')}"
         if db.query(CompliancePolicyDb).filter(CompliancePolicyDb.slug == slug).first() is not None:
             return
+        # One level per entity type and order (unique constraint)
         level = db.query(MaturityLevelDb).filter(
             MaturityLevelDb.entity_type == "AuthorityRelation",
             MaturityLevelDb.level_order == level_order,
@@ -502,12 +505,10 @@ class MaturityLevelRepository:
             return
         # The level may have the gate already under another policy (the ARF demo preset
         # ships it as "MATCH (ar:AuthorityRelation) ASSERT ar.functions_covered = true"):
-        # a second one would only duplicate it (#2152).
+        # a second one would only duplicate it (#2152). Only a required gate of an
+        # active policy counts.
         wanted = _asserted_field(rule)
-        if wanted and any(
-            _asserted_field(getattr(gate.compliance_policy, "rule", None)) == wanted
-            for gate in (level.gates or [])
-        ):
+        if wanted and self._has_gate_asserting(db, level.id, wanted):
             return
         policy = CompliancePolicyDb(
             id=str(_uuid.uuid4()), slug=slug,
@@ -518,9 +519,24 @@ class MaturityLevelRepository:
         )
         db.add(policy)
         db.flush()
+        gate_count = db.query(MaturityGateDb).filter(MaturityGateDb.maturity_level_id == level.id).count()
         self.add_gate(db, maturity_level_id=level.id, compliance_policy_id=policy.id, required=True,
-                      display_order=len(level.gates) if getattr(level, "gates", None) else 99)
+                      display_order=gate_count)
         logger.info("Added AR maturity gate '%s' to level %s", gate_name, level_order)
+
+    @staticmethod
+    def _has_gate_asserting(db: Session, level_id: Any, field: str) -> bool:
+        """Whether a level has a required gate of an active policy asserting ``field``."""
+        from src.db_models.compliance import CompliancePolicyDb
+
+        rules = db.query(CompliancePolicyDb.rule).join(
+            MaturityGateDb, MaturityGateDb.compliance_policy_id == CompliancePolicyDb.id,
+        ).filter(
+            MaturityGateDb.maturity_level_id == level_id,
+            MaturityGateDb.required.is_(True),
+            CompliancePolicyDb.is_active.is_(True),
+        ).all()
+        return any(_asserted_field(r) == field for (r,) in rules)
 
     def seed_authority_defaults(self, db: Session) -> List[MaturityLevelDb]:
         """Seed the ARF-specific 4-level Authority Maturity ladder + gates.

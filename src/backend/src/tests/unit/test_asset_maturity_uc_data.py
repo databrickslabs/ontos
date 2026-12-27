@@ -192,6 +192,13 @@ def test_a_level_loads_only_the_groups_its_gates_read(rule, groups):
     assert uc_data_groups(_levels(rule)) == groups
 
 
+def test_the_groups_come_from_the_assert_the_gate_evaluates():
+    # parse_rule reads no ASSERT here; the gate's own evaluation reads one
+    rule = 'FOR x ASSERT obj.upstream_count > 0'
+
+    assert uc_data_groups(_levels(rule)) == {enr.LINEAGE}
+
+
 def test_a_gate_without_a_policy_reads_nothing():
     levels = [SimpleNamespace(gates=[SimpleNamespace(compliance_policy=None)])]
 
@@ -787,3 +794,16 @@ def test_an_unreadable_table_keeps_a_gate_its_fields_could_change_uncertain(
 
     assert report.levels == []
     assert report.stored is False
+
+
+def test_a_gate_parsed_only_by_its_evaluation_still_gets_its_code(db_session, monkeypatch):
+    _set_config(monkeypatch, False, 'wh-1')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Linked', ['FOR x ASSERT obj.upstream_count > 0'])
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    gate = _gate(report, 'Linked gate 0')
+    assert (gate.passed, gate.evaluated) == (False, True)
+    assert gate.message_code == 'maturity_uc_data_disabled'

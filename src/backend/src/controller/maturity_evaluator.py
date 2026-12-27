@@ -23,7 +23,6 @@ from src.common.compliance_dsl import (
     TokenType,
     UnaryOp,
     parse_assert_expression,
-    parse_rule,
 )
 from src.common.logging import get_logger
 from src.common.run_identity import RunIdentity
@@ -177,11 +176,7 @@ def _assert_ast(rule: Optional[str]) -> Optional[ASTNode]:
 
 def _assert_fields(rule: Optional[str]) -> Set[str]:
     """The entity fields the rule's ASSERT reads (none when the rule doesn't parse)."""
-    try:
-        parsed = parse_rule(rule or "")
-    except Exception:
-        return set()
-    return fields_read(parsed.get("assert_clause"))
+    return fields_read(_assert_ast(rule))
 
 
 def _uc_data_notice(reason: str, table_name: Optional[str]) -> MaturityNotice:

@@ -432,8 +432,9 @@ class MaturityEvaluator:
         Only for a table that was read: the fields are about it. With the setting off,
         column tags and lineage are marked unavailable (``disabled``) and the tags stay
         the asset's own. ``uc_rows`` is the catalog's rows from a bulk run; without
-        it the table's own statements are sent. Returns the notice that the table's tags
-        were not read because of a configuration state, else None.
+        it, or when they don't cover the table or ``groups``, the table's own statements
+        are sent. Returns the notice that the table's tags were not read because of a
+        configuration state, else None.
         """
         if not groups or entity.get("uc_table_status") != UC_TABLE_READ:
             return None
@@ -444,7 +445,9 @@ class MaturityEvaluator:
                     mark_unavailable([entity], group, REASON_DISABLED)
             return None
         view = _uc_table_view(entity)
-        if uc_rows is None:
+        if uc_rows is None or not uc_rows.covers(view["catalog"], view["schema"], groups):
+            # No run rows, or rows that don't hold this table (it moved during the run) or
+            # these groups (a gate edited during the run): the table's own are read
             uc_rows = self.load_catalog_rows(view["catalog"], {view["schema"]}, groups)
         uc_rows.apply([view])
         _merge_uc_view(entity, view, groups)

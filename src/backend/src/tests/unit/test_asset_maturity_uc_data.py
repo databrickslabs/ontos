@@ -873,3 +873,74 @@ def test_the_column_tags_merge_into_the_asset_columns():
                          'tags': {'reviewed': True, 'data_classification': 'pii'}}
     assert email_column == {'name': 'email', 'tags': {}}
     assert entity['column_tags'] == {'id': id_column['tags'], 'email': {}}
+
+
+# --- Run rows that don't hold the asset's table or groups (#2129 review) ----------------
+
+def test_an_asset_moved_during_a_run_reads_its_own_rows(db_session, uc_data_on):
+    # The run read the asset's old schema; it now points to main.sales.orders
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Linked', ['ASSERT obj.upstream_count > 0'])
+    fake = FakeWorkspace(tables=[_orders()], lineage=[_lineage('orders', 2)])
+    evaluator = MaturityEvaluator(fake.ws)
+    run_rows = evaluator.load_catalog_rows(CATALOG, {'finance'}, {enr.LINEAGE})
+
+    report = evaluator.evaluate(db_session, entity_type='Asset', entity_id=asset,
+                                persist=False, uc_rows=run_rows)
+
+    assert _gate(report, 'Linked gate 0').passed is True
+    assert fake.statements_of(enr.LINEAGE)[-1] == {'catalog': CATALOG, 's0': 'sales'}
+
+
+def test_a_gate_added_during_a_run_reads_its_group_for_the_asset(db_session, uc_data_on):
+    # The run loaded the tags only; a lineage gate was added after it started
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Linked', ['ASSERT obj.upstream_count > 0'])
+    fake = FakeWorkspace(tables=[_orders()], lineage=[_lineage('orders', 2)])
+    evaluator = MaturityEvaluator(fake.ws)
+    run_rows = evaluator.load_catalog_rows(CATALOG, {'sales'}, {enr.TAGS})
+
+    report = evaluator.evaluate(db_session, entity_type='Asset', entity_id=asset,
+                                persist=False, uc_rows=run_rows)
+
+    assert _gate(report, 'Linked gate 0').passed is True
+    assert len(fake.statements_of(enr.LINEAGE)) == 1
+
+
+def test_run_rows_cover_only_their_catalog_schemas_and_groups():
+    rows = enr.CatalogRows('Main', {'Sales'}, {enr.TAGS, enr.LINEAGE}, None)
+
+    assert rows.covers('main', 'sales', {enr.TAGS})
+    assert rows.covers('MAIN', 'SALES', {enr.TAGS, enr.LINEAGE})
+    assert not rows.covers('main', 'finance', {enr.TAGS})
+    assert not rows.covers('lake', 'sales', {enr.TAGS})
+    assert not rows.covers('main', 'sales', {enr.COLUMN_TAGS})
+
+
+def test_a_bulk_run_that_reuses_its_rows_sends_no_statement_per_asset(db_session, uc_data_on):
+    for location in ('main.sales.orders', 'main.sales.revenue'):
+        _asset(db_session, location)
+    _level(db_session, 1, 'Linked', ['ASSERT obj.upstream_count >= 0'])
+    tables = [TableInfo(name=loc.split('.')[-1], full_name=loc, catalog_name='main',
+                        schema_name='sales', columns=[]) for loc in
+              ('main.sales.orders', 'main.sales.revenue')]
+    fake = FakeWorkspace(tables=tables)
+    scope = bulk.normalize_scope(None, None, None)
+
+    snapshot = bulk.start_run(scope, started_by='admin@example.com', max_workers=1)
+    bulk.execute_run(snapshot['id'], scope, evaluated_by='admin@example.com',
+                     session_factory=lambda: _same_session(db_session),
+                     evaluator_factory=lambda: MaturityEvaluator(fake.ws))
+
+    assert len(fake.statements) == 1
+
+
+def test_a_failed_prefetch_still_covers_its_chunk():
+    # Its assets get the failed read, instead of each sending its own statements
+    broken = MagicMock()
+    broken.load_catalog_rows.side_effect = RuntimeError('boom')
+
+    rows = bulk._prefetch_uc_rows(lambda: broken, 'main', {'sales'}, {enr.LINEAGE})
+
+    assert rows.covers('main', 'sales', {enr.LINEAGE})
+    assert rows.failed == {enr.LINEAGE: enr.REASON_QUERY_FAILED}

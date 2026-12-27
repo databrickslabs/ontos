@@ -619,6 +619,7 @@ class CatalogRows:
         runner: Optional[SqlRunner], *, unavailable_reason: str = REASON_NO_WAREHOUSE,
     ):
         self.catalog = catalog
+        self.schemas = {str(s).lower() for s in schemas}
         wanted = set(groups)
         self.groups = [g for g in _SQL_STATEMENTS if g in wanted]
         self.failed: Dict[str, str] = {}
@@ -642,6 +643,14 @@ class CatalogRows:
             for row in rows:
                 by_table.setdefault(_row_key(group, row), []).append(row)
             self._rows[group] = by_table
+
+    def covers(self, catalog: str, schema: str, groups: Iterable[str]) -> bool:
+        """Whether these rows hold the SQL ``groups`` of the tables of ``catalog.schema``
+        (read or failed): a table outside the scope read here, or a group not asked
+        for, has no rows in them."""
+        return (str(catalog).lower() == str(self.catalog).lower()
+                and str(schema).lower() in self.schemas
+                and {g for g in groups if g in _SQL_STATEMENTS} <= set(self.groups))
 
     def apply(self, entities: List[Dict[str, Any]]) -> None:
         """Add the loaded groups to each table entity (in place); the failed ones are

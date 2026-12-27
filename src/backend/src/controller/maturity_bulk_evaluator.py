@@ -330,7 +330,8 @@ def _prefetch_uc_rows(
     except Exception:
         logger.warning("Could not read the UC data of catalog %s for a bulk run", catalog,
                        exc_info=True)
-        return CatalogRows(catalog, (), groups, None, unavailable_reason=REASON_QUERY_FAILED)
+        return CatalogRows(catalog, schemas, groups, None,
+                           unavailable_reason=REASON_QUERY_FAILED)
 
 
 def _aware(value: Optional[datetime]) -> Optional[datetime]:

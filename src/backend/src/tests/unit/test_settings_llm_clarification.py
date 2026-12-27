@@ -56,3 +56,16 @@ def test_only_a_boolean_is_accepted(db_session, value):
         manager.update_settings({'llm_clarification_enabled': value})
 
     assert manager.get_settings()['llm_clarification_enabled'] is True
+
+
+def test_a_bad_value_leaves_the_other_keys_of_the_save_unchanged(db_session):
+    manager = _manager(db_session, _settings())
+    before = manager.get_settings()['llm_system_prompt']
+
+    with pytest.raises(ValueError):
+        manager.update_settings(
+            {'llm_system_prompt': 'Changed', 'llm_clarification_enabled': 'yes'}
+        )
+
+    assert manager.get_settings()['llm_system_prompt'] == before
+    assert app_settings_repo.get_by_key(db_session, 'LLM_SYSTEM_PROMPT') != 'Changed'

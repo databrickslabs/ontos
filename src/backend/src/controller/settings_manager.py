@@ -1935,6 +1935,10 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         ui = self._validate_ui_settings(settings)
         self._validate_volume_settings(settings)
         auto_commit = self._validate_auto_commit_settings(settings)
+        if 'llm_clarification_enabled' in settings and not isinstance(
+            settings['llm_clarification_enabled'], bool
+        ):
+            raise ValueError("llm_clarification_enabled must be true or false")
         git_values_before = self._git_setting_values()
         # Persist configured cluster ID string; do not scan clusters
         cluster_in_payload = 'job_cluster_id' in settings
@@ -2064,8 +2068,6 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         
         if 'llm_clarification_enabled' in settings:
             raw = settings.get('llm_clarification_enabled')
-            if not isinstance(raw, bool):
-                raise ValueError("llm_clarification_enabled must be true or false")
             app_settings_repo.set(self._db, 'LLM_CLARIFICATION_ENABLED', str(raw).lower())
             self._settings.LLM_CLARIFICATION_ENABLED = raw
             logger.info("Updated LLM_CLARIFICATION_ENABLED to: %s", raw)

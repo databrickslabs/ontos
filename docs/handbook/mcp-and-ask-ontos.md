@@ -157,7 +157,10 @@ decide which *changes* an agent can make through `/api/mcp` and how:
   example `update_data_product,assign_tag_to_entity`), `tools/list` shows only those write
   tools and a call to any other is refused with `write_tool_not_enabled`. Read tools are
   never affected. Unset, every write tool the token's scopes and the user's role allow stays
-  available, as before.
+  available, as before. `resolve_authority` counts as a write tool, because it records the
+  decision for a caller with the Use level. A list without it also removes the verdict-only
+  lookup that Read-only callers use ("may I approve this?"), so name it whenever agents should
+  ask Authority Resolution.
 - **Preview, then apply, for deletions.** With `MCP_CONFIRM_DESTRUCTIVE` on, the tools that
   delete or remove something (`delete_data_product`, `delete_data_contract`, `delete_domain`,
   `delete_team`, `delete_project`, `delete_tag`, `remove_tag_from_entity`,

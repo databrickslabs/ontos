@@ -851,3 +851,62 @@ def test_export_matches_a_linked_domain_renamed_with_a_slash_by_its_id(db_sessio
         ("Tax", SyncAction.CREATE, None),
     ]
     assert client.calls == [("policy", "Sales/Tax"), ("domain", "Sales/Tax")]
+
+
+def test_export_reports_a_domain_moved_in_ontos_as_not_propagated(db_session: Session):
+    # Tax was linked under Finance, then moved under Legal in Ontos
+    _mk(db_session, "Finance", uc_domain_id="f")
+    legal = _mk(db_session, "Legal", uc_domain_id="l")
+    _mk(db_session, "Tax", parent=legal, uc_domain_id="f1")
+    db_session.commit()
+    client = FakeUcClient([
+        UcDomain(domain_id="f", name="Finance", tag_key="Finance"),
+        UcDomain(domain_id="l", name="Legal", tag_key="Legal"),
+        UcDomain(domain_id="f1", name="Tax", tag_key="Finance/Tax", parent_domain_id="f"),
+    ])
+
+    for run in ("preview_export", "execute_export"):
+        kwargs = {"user_id": "t"} if run == "execute_export" else {}
+        result = getattr(DomainSyncManager(client), run)(
+            db=db_session, anchor_domain_id=None, **kwargs)
+        tax = next(n for n in result.nodes if n.name == "Tax")
+        assert (tax.action, tax.reason_code) == (SyncAction.MATCH, "move_not_propagated")
+        assert tax.reason_params["tag_key"] == "Finance/Tax"
+        assert [n.reason_code for n in result.nodes if n.name != "Tax"] == [None, None]
+    assert client.calls == []
+
+
+def test_export_reports_a_top_level_domain_linked_to_a_uc_subdomain_as_moved(db_session: Session):
+    _mk(db_session, "Tax", uc_domain_id="f1")
+    db_session.commit()
+    client = FakeUcClient([
+        UcDomain(domain_id="f", name="Finance", tag_key="Finance"),
+        UcDomain(domain_id="f1", name="Tax", tag_key="Finance/Tax", parent_domain_id="f"),
+    ])
+
+    (node,) = DomainSyncManager(client).preview_export(db=db_session, anchor_domain_id=None).nodes
+
+    assert (node.level, node.reason_code) == (2, "move_not_propagated")
+
+
+def test_export_counts_levels_in_uc_below_a_parent_that_sits_deeper_there(db_session: Session):
+    # Ontos A (level 1) is linked to a UC domain at level 4: B is UC level 5, C would be 6
+    a = _mk(db_session, "A", uc_domain_id="w")
+    b = _mk(db_session, "B", parent=a)
+    _mk(db_session, "C", parent=b)
+    db_session.commit()
+    chain = _uc_chain(3) + [
+        UcDomain(domain_id="w", name="A", tag_key="D1/D2/D3/A", parent_domain_id="uc3"),
+    ]
+    client = FakeUcClient(chain)
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    assert [(n.name, n.level, n.action, n.reason_code) for n in result.nodes] == [
+        ("A", 4, SyncAction.MATCH, "move_not_propagated"),
+        ("B", 5, SyncAction.CREATE, None),
+        ("C", 6, SyncAction.SKIP, "too_deep"),
+    ]
+    assert [d.tag_key for d in client.created] == ["D1/D2/D3/A/B"]

@@ -237,7 +237,8 @@
       "domain_sync_failed": "Het synchroniseren van domeinen is mislukt; zie het serverlogboek voor details.",
       "name_matched_other_parent": "Op naam gekoppeld aan het bestaande Ontos-domein \"{{name}}\", dat in Ontos een ander bovenliggend domein heeft; het is niet verplaatst.",
       "parent_loop": "De keten van bovenliggende domeinen in Unity Catalog loopt in een lus terug naar zichzelf.",
-      "uc_domain_taken": "Het Unity Catalog-domein \"{{tag_key}}\" is al gekoppeld aan het Ontos-domein \"{{name}}\"."
+      "uc_domain_taken": "Het Unity Catalog-domein \"{{tag_key}}\" is al gekoppeld aan het Ontos-domein \"{{name}}\".",
+      "move_not_propagated": "Verplaatsingen worden niet doorgevoerd: het Unity Catalog-domein blijft op \"{{tag_key}}\", omdat het bovenliggende domein niet kan veranderen."
     }
   }
 }

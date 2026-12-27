@@ -50,6 +50,8 @@ DOMAIN_SYNC_MESSAGES: Dict[str, str] = {
                        "domain '{name}'.",
     "rename_not_propagated": "Renames are not propagated: the Unity Catalog domain keeps the "
                              "name '{uc_name}' because its tag key cannot change.",
+    "move_not_propagated": "Moves are not propagated: the Unity Catalog domain stays at "
+                           "'{tag_key}' because its parent cannot change.",
     "tag_policy_limit_reached": "The account reached its tag policy limit; the tag policy "
                                 "'{tag_key}' was not created.",
     "tag_policy_missing": "The tag policy '{tag_key}' does not exist in Unity Catalog.",

@@ -369,11 +369,15 @@ class DomainSyncManager:
         for dom, level in planned:
             parent = by_id.get(dom.parent_id) if level > 1 else None
             parent_name = parent.name if parent else None
+            # The UC level, not the Ontos one: a matched parent can sit deeper in UC than
+            # in Ontos. Its tag key holds every level above it.
+            parent_placed = parent is not None and parent.id in placed
+            node_level = tag_key_depth(placed[parent.id][1]) + 1 if parent_placed else level
 
             def add(action, code=None, **kw):
                 params = kw.pop("params", {})
                 node = DomainSyncNode(
-                    name=dom.name, level=level, action=action, parent_name=parent_name,
+                    name=dom.name, level=node_level, action=action, parent_name=parent_name,
                     ontos_id=UUID(dom.id),
                     **(reason_fields(code, **params) if code else {}), **kw,
                 )
@@ -382,15 +386,16 @@ class DomainSyncManager:
                     unplaced[dom.id] = (action, code or "")
                 return node
 
-            if level > MAX_DOMAIN_DEPTH:
-                add(SyncAction.SKIP, "too_deep", params={"level": level, "max": MAX_DOMAIN_DEPTH})
+            if node_level > MAX_DOMAIN_DEPTH:
+                add(SyncAction.SKIP, "too_deep",
+                    params={"level": node_level, "max": MAX_DOMAIN_DEPTH})
                 too_deep[0] += 1
                 continue
 
             parent_tag = None
             parent_uc_id = None
             if level > 1:
-                if parent is None or parent.id not in placed:
+                if not parent_placed:
                     p_action, p_code = unplaced.get(
                         parent.id if parent else "", (SyncAction.ERROR, ""))
                     if p_code == "general_domain":
@@ -428,10 +433,18 @@ class DomainSyncManager:
                     continue
                 # Tag keys match without case, so names are compared the same way.
                 renamed = (match.name or "").lower() != (dom.name or "").lower()
+                # A UC parent can't change either: a domain moved in Ontos stays in place.
+                # (Under a parent still being planned, the UC parent is a new domain.)
+                moved = (match.parent_domain_id or None) != parent_uc_id
+                node_level = tag_key_depth(match.tag_key)
+                code = None
+                if renamed:
+                    code = "rename_not_propagated"
+                elif moved:
+                    code = "move_not_propagated"
                 node = add(
-                    SyncAction.MATCH,
-                    "rename_not_propagated" if renamed else None,
-                    params={"uc_name": match.name, "name": dom.name},
+                    SyncAction.MATCH, code,
+                    params={"uc_name": match.name, "name": dom.name, "tag_key": match.tag_key},
                     uc_domain_id=match.domain_id, tag_key=match.tag_key,
                 )
                 placed[dom.id] = (match.domain_id, match.tag_key or key)

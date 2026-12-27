@@ -676,9 +676,12 @@ the account.
   reached, or a policy is missing, or UC rejects the key pattern, the domain is listed with
   that error and the rest of the run continues. A policy created for a domain that then
   failed stays in place and is reused by the next run. Ontos never deletes tag policies.
-- **Renames are not propagated.** The tag key can't change, so renaming a domain in Ontos
-  doesn't rename it in UC. The sync keeps matching by the stored UC domain id and flags the
-  domain as "rename not propagated"; the UC name stays as it was.
+- **Renames and moves are not propagated.** The tag key and the parent of a UC domain can't
+  change, so renaming or moving a domain in Ontos doesn't rename or move it in UC. The sync
+  keeps matching by the stored UC domain id and flags the domain as "rename not propagated"
+  or "move not propagated"; the UC domain stays as it was. Levels are counted in UC, so a
+  subdomain of a domain that sits deeper in UC than in Ontos can pass the five-level limit
+  and be skipped.
 - **General domain.** The default `system.general_domain` is managed by UC and is never
   imported, exported, renamed or used as a parent; it is listed as skipped.
 

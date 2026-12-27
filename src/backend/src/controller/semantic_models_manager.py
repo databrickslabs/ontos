@@ -5730,10 +5730,14 @@ class SemanticModelsManager(SearchableAsset):
         # drop out of list_current. Fall back to copying the subject's COMPLETE
         # current view into v2, stamped with the new version id, so v2 is never
         # empty. Skip the new version's own rows (there are none yet) and skip
-        # any row already owned by new_cv.id.
+        # any row already owned by new_cv.id. Accepted alignment links
+        # (urn:concept-alignments) are not part of the concept: they stay
+        # unowned, so a version never carries (or freezes) them.
         if copied == 0:
             for r in rdf_triples_repo.list_current_by_subject(self._db, concept_iri):
                 if r.concept_version_id == new_cv.id:
+                    continue
+                if r.context_name == CONCEPT_ALIGNMENT_CONTEXT:
                     continue
                 rdf_triples_repo.add_triple(
                     self._db,

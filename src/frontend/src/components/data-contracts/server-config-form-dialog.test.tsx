@@ -66,6 +66,45 @@ describe('ServerConfigFormDialog', () => {
     expect(sent.region).toBe('eu-west-1');
   });
 
+  it('edits the stored catalog in the Database/Catalog field', async () => {
+    const onSubmit = renderDialog(STORED);
+
+    const field = await screen.findByDisplayValue('main');
+    await userEvent.clear(field);
+    await userEvent.type(field, 'analytics');
+    await userEvent.click(saveButton());
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const sent = onSubmit.mock.calls[0][0];
+    expect(sent.catalog).toBe('analytics');
+    expect(sent.database).toBeUndefined();
+  });
+
+  it('drops the previous type\'s hidden fields when the type changes', async () => {
+    // Radix Select needs these in jsdom
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+    const onSubmit = renderDialog(STORED);
+
+    await screen.findByDisplayValue('Production');
+    await userEvent.click(screen.getByRole('combobox', { name: /type/i }));
+    await userEvent.click(await screen.findByRole('option', { name: 'postgres' }));
+    await userEvent.click(saveButton());
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const sent = onSubmit.mock.calls[0][0];
+    expect(sent.type).toBe('postgres');
+    for (const key of ['catalog', 'project', 'account', 'region'] as const) {
+      expect(sent[key], key).toBeUndefined();
+    }
+    // The shown catalog value moves to the new type's database; the rest is kept
+    expect(sent.database).toBe('main');
+    expect(sent.roles).toEqual(STORED.roles);
+    expect(sent.customProperties).toEqual(STORED.customProperties);
+    expect(sent.id).toBe('srv-1');
+  });
+
   it('sends only the form fields for a new server', async () => {
     const onSubmit = renderDialog();
 

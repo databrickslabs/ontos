@@ -25,6 +25,14 @@ const SERVER_TYPES = [
 
 const ENVIRONMENTS = ['production', 'staging', 'development', 'test']
 
+// Fields of one server type that the form neither shows nor clears; switching the
+// type drops them, so the server doesn't keep values of its previous type.
+const TYPE_SPECIFIC_HIDDEN = ['catalog', 'project', 'account', 'region'] as const
+
+// The "Database/Catalog" field edits the stored server's `catalog` when that is what
+// it has (e.g. an imported Databricks server), its `database` otherwise.
+const catalogField = (server?: ServerConfig) => !!server?.catalog && !server?.database
+
 export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit, initial }: ServerConfigFormProps) {
   const { t } = useTranslation(['data-contracts', 'common'])
   const { toast } = useToast()
@@ -49,7 +57,7 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
       setEnvironment(initial.environment || 'production')
       setHost(initial.host || '')
       setPort(initial.port?.toString() || '')
-      setDatabase(initial.database || '')
+      setDatabase(catalogField(initial) ? initial.catalog || '' : initial.database || '')
       setSchema(initial.schema || '')
       setLocation(initial.location || '')
       setProperties(initial.properties || {})
@@ -75,10 +83,15 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
 
     setIsSubmitting(true)
     try {
+      const kept: ServerConfig = { ...initial }
+      if (initial && type !== initial.type) {
+        TYPE_SPECIFIC_HIDDEN.forEach((key) => { delete kept[key] })
+      }
+      const editsCatalog = initial ? catalogField(initial) && type === initial.type : false
       const serverConfig: ServerConfig = {
         // An edited server keeps what the form doesn't show (catalog, project, account,
         // region, roles, customProperties ...), so the export still carries it (#1267)
-        ...initial,
+        ...kept,
         // Keep the ODCS id of an edited server, so the export still carries it
         id: initial?.id || undefined,
         server: server.trim(),
@@ -87,7 +100,8 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
         environment: environment || undefined,
         host: host.trim() || undefined,
         port: port ? parseInt(port, 10) : undefined,
-        database: database.trim() || undefined,
+        database: editsCatalog ? undefined : database.trim() || undefined,
+        ...(editsCatalog ? { catalog: database.trim() || undefined } : {}),
         schema: schema.trim() || undefined,
         location: location.trim() || undefined,
         properties: Object.keys(properties).length > 0 ? properties : undefined,

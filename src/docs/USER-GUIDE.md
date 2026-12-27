@@ -665,7 +665,8 @@ the account.
   tag is its name; a subdomain's tag is `{parent tag}/{name}` (for example `Finance/Tax`). On
   import the Ontos name is the last segment (`Tax`). Because Ontos domain names are unique,
   a subdomain whose last segment is already taken by another UC domain is skipped and
-  reported; rename one of them in UC or Ontos and sync again. A domain name that contains `/`
+  reported (the domain nearer the top keeps the name, and the preview shows the same);
+  rename one of them in UC or Ontos and sync again. A domain name that contains `/`
   can't be exported.
 - **Export creates tag policies.** UC requires a tag policy with the exact tag key before it
   creates a domain, so the export creates the policy first (and reuses one that exists), then

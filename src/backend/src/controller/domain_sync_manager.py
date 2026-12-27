@@ -23,6 +23,7 @@ accounts prove large, the async run pattern from the Schema Importer
 (``schema_import_runs_manager``) can be layered on later.
 """
 
+from collections import deque
 from typing import Dict, List, Optional, Set, Tuple
 from uuid import UUID
 
@@ -150,37 +151,46 @@ class DomainSyncManager:
 
         target_root_str = str(target_root_id) if target_root_id else None
         nodes: List[DomainSyncNode] = []
+        node_of: Dict[str, DomainSyncNode] = {}  # UC domain id -> its node
         warnings: List[DomainSyncMessage] = []
         visited: Set[str] = set()
         too_deep = [0]  # domains below the deepest level UC supports
 
+        def emit(uc: UcDomain, node: DomainSyncNode) -> DomainSyncNode:
+            nodes.append(node)
+            node_of[uc.domain_id] = node
+            return node
+
         def skip(uc: UcDomain, level: int, parent_name: Optional[str], code: str, params=None):
-            nodes.append(DomainSyncNode(
+            emit(uc, DomainSyncNode(
                 name=uc.name, level=level, action=SyncAction.SKIP,
                 parent_name=parent_name, uc_domain_id=uc.domain_id, tag_key=uc.tag_key,
                 **reason_fields(code, **(params or {})),
             ))
 
-        def resolve(uc: UcDomain, parent_ontos: Optional[DataDomain], level: int):
+        def resolve(uc: UcDomain, parent_ontos: Optional[DataDomain], parent_name, level: int):
             """Match or create the Ontos domain for a UC domain. Returns
-            ``(ontos_domain_or_None, ok)``; ``ok`` is False when the domain was skipped."""
+            ``(ontos_domain_or_None, ok)``; ``ok`` is False when the domain was skipped.
+            ``parent_name`` is the UC parent's name, shown while the parent is only planned."""
             lower = (uc.name or "").lower()
-            parent_name = parent_ontos.name if parent_ontos else None
+            if parent_ontos is not None:
+                parent_name = parent_ontos.name
             existing = by_uc_id.get(uc.domain_id)
             if existing is None:
+                # A name taken earlier in this run (shallower domains go first) is in use,
+                # in a preview as on apply, whether or not an Ontos domain has it yet.
                 candidate = by_name.get(lower)
-                if candidate is not None and candidate.uc_domain_id not in (None, "", uc.domain_id):
+                if claimed.get(lower, uc.domain_id) != uc.domain_id or (
+                        candidate is not None
+                        and candidate.uc_domain_id not in (None, "", uc.domain_id)):
                     skip(uc, level, parent_name, "name_in_use", {"name": uc.name})
                     return None, False
                 existing = candidate
-            if existing is None and claimed.get(lower, uc.domain_id) != uc.domain_id:
-                skip(uc, level, parent_name, "name_in_use", {"name": uc.name})
-                return None, False
             claimed[lower] = uc.domain_id
             parent_id = parent_ontos.id if parent_ontos else target_root_str
 
             if existing is not None:
-                nodes.append(DomainSyncNode(
+                emit(uc, DomainSyncNode(
                     name=uc.name, level=level, action=SyncAction.MATCH,
                     parent_name=parent_name, ontos_id=UUID(existing.id),
                     uc_domain_id=uc.domain_id, tag_key=uc.tag_key,
@@ -192,11 +202,10 @@ class DomainSyncManager:
                 return existing, True
 
             # create
-            node = DomainSyncNode(
+            node = emit(uc, DomainSyncNode(
                 name=uc.name, level=level, action=SyncAction.CREATE,
                 parent_name=parent_name, uc_domain_id=uc.domain_id, tag_key=uc.tag_key,
-            )
-            nodes.append(node)
+            ))
             if not apply:
                 return None, True
             created = DataDomain(
@@ -215,7 +224,13 @@ class DomainSyncManager:
             node.ontos_id = UUID(created.id)
             return created, True
 
-        def walk(uc: UcDomain, parent_ontos, parent_name, level: int, parent_skipped: bool):
+        # Breadth-first, so a shallower domain claims its name before a deeper one with
+        # the same last segment (root Tax before Finance/Tax), whatever the sort order.
+        queue = deque((uc_root, None, None, 1, False) for uc_root in roots)
+        while queue:
+            uc, parent_ontos, parent_name, level, parent_skipped = queue.popleft()
+            if uc.domain_id in visited:
+                continue
             visited.add(uc.domain_id)
             ontos_dom, ok = None, False
             if level > MAX_DOMAIN_DEPTH:
@@ -226,14 +241,10 @@ class DomainSyncManager:
             elif parent_skipped:
                 skip(uc, level, parent_name, "parent_skipped")
             else:
-                ontos_dom, ok = resolve(uc, parent_ontos, level)
+                ontos_dom, ok = resolve(uc, parent_ontos, parent_name, level)
             for child in uc_children.get(uc.domain_id, []):
-                if child.domain_id in visited:
-                    continue
-                walk(child, ontos_dom, uc.name, level + 1, not ok)
-
-        for uc_root in roots:
-            walk(uc_root, None, None, 1, False)
+                if child.domain_id not in visited:
+                    queue.append((child, ontos_dom, uc.name, level + 1, not ok))
 
         # Domains no root reaches (parent missing from the list, or a loop).
         by_id = {d.domain_id: d for d in uc_domains}
@@ -249,7 +260,26 @@ class DomainSyncManager:
         if apply:
             db.commit()
 
-        return self._preview(SyncDirection.IMPORT_FROM_UC, nodes, warnings)
+        return self._preview(
+            SyncDirection.IMPORT_FROM_UC, self._tree_order(nodes, node_of, roots, uc_children),
+            warnings)
+
+    @staticmethod
+    def _tree_order(nodes, node_of, roots, uc_children) -> List[DomainSyncNode]:
+        """The nodes in tree order (each domain right above its subdomains), as the page
+        shows them; the domains no root reaches come last, in list order."""
+        ordered: List[DomainSyncNode] = []
+        seen: Set[str] = set()
+        stack = list(reversed(roots))
+        while stack:
+            uc = stack.pop()
+            if uc.domain_id in seen or uc.domain_id not in node_of:
+                continue
+            seen.add(uc.domain_id)
+            ordered.append(node_of[uc.domain_id])
+            stack.extend(reversed(uc_children.get(uc.domain_id, [])))
+        placed = {id(n) for n in ordered}
+        return ordered + [n for n in nodes if id(n) not in placed]
 
     # ==================================================================
     # Export: Ontos -> UC

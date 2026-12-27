@@ -615,3 +615,65 @@ def test_a_round_trip_of_a_five_level_tree_is_stable(db_session: Session):
 
     assert (again.created, again.matched) == (0, 5)
     assert (imported.created, imported.matched, imported.skipped) == (0, 5, 0)
+
+
+# ======================================================================
+# Review of #2197: import claims, preview parents
+# ======================================================================
+
+def _uc_two_taxes():
+    return [
+        UcDomain(domain_id="f", name="Finance", tag_key="Finance"),
+        UcDomain(domain_id="l", name="Legal", tag_key="Legal"),
+        UcDomain(domain_id="f1", name="Tax", tag_key="Finance/Tax", parent_domain_id="f"),
+        UcDomain(domain_id="l1", name="Tax", tag_key="Legal/Tax", parent_domain_id="l"),
+    ]
+
+
+def test_import_preview_and_apply_agree_on_a_duplicate_leaf_name(db_session: Session):
+    # An unlinked Ontos 'Tax': only the first UC 'Tax' can take it, in the preview too
+    _mk(db_session, "Tax")
+    db_session.commit()
+    mgr = DomainSyncManager(FakeUcClient(_uc_two_taxes()))
+
+    preview = mgr.preview_import(db=db_session, target_root_id=None)
+    result = mgr.execute_import(db=db_session, target_root_id=None, user_id="t")
+
+    def plan(nodes):
+        return [(n.uc_domain_id, n.action, n.reason_code) for n in nodes]
+
+    assert plan(preview.nodes) == plan(result.nodes)
+    clash = next(n for n in preview.nodes if n.uc_domain_id == "l1")
+    assert clash.action == SyncAction.SKIP and clash.reason_code == "name_in_use"
+    assert preview.to_match == 1
+
+
+def test_import_gives_a_name_to_the_root_before_a_deeper_domain(db_session: Session):
+    # Depth-first, Finance/Tax would take 'Tax' before the root Tax is reached
+    client = FakeUcClient([
+        UcDomain(domain_id="f", name="Finance", tag_key="Finance"),
+        UcDomain(domain_id="f1", name="Tax", tag_key="Finance/Tax", parent_domain_id="f"),
+        UcDomain(domain_id="t", name="Tax", tag_key="Tax"),
+    ])
+
+    result = DomainSyncManager(client).execute_import(
+        db=db_session, target_root_id=None, user_id="t"
+    )
+
+    assert _by_name(db_session, "Tax").uc_domain_id == "t"
+    sub = next(n for n in result.nodes if n.uc_domain_id == "f1")
+    assert sub.action == SyncAction.SKIP and sub.reason_code == "name_in_use"
+    # still listed in tree order: each domain right above its subdomains
+    assert [n.uc_domain_id for n in result.nodes] == ["f", "f1", "t"]
+
+
+def test_import_preview_names_the_parent_of_a_domain_under_a_planned_one(db_session: Session):
+    preview = DomainSyncManager(FakeUcClient(_uc_chain(3))).preview_import(
+        db=db_session, target_root_id=None
+    )
+
+    assert [(n.name, n.action, n.parent_name) for n in preview.nodes] == [
+        ("D1", SyncAction.CREATE, None),
+        ("D2", SyncAction.CREATE, "D1"),
+        ("D3", SyncAction.CREATE, "D2"),
+    ]

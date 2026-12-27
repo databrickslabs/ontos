@@ -335,3 +335,25 @@ def test_downgrade_leaves_a_column_that_is_still_there_alone(tmp_path, migration
 
         (raw,) = conn.execute(text("SELECT tags FROM assets WHERE id = 'a1'")).one()
         assert json.loads(raw) == ['kept']
+
+
+def test_an_asset_id_stored_without_dashes_is_read_in_its_canonical_form(tmp_path, migration):
+    """SQLAlchemy's Uuid stores 32 hex digits on SQLite, while the app reads
+    ``str(asset.id)``, the dashed form: the read id is the canonical UUID text, so a
+    row already stored under it stays, and an entry is assigned under it."""
+    asset = uuid.uuid4()
+    engine = create_engine(f"sqlite:///{tmp_path / 's4hex.db'}")
+    with engine.begin() as conn:
+        _create_schema(conn)
+        conn.execute(text("INSERT INTO tag_namespaces VALUES ('ns-default', 'default', '', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-pii', 'pii', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO tags VALUES ('t-gold', 'gold', 'active', 'ns-default', 'system')"))
+        conn.execute(text("INSERT INTO assets VALUES (:a, :tags)"), {'a': asset.hex, 'tags': json.dumps(['gold'])})
+        conn.execute(text(
+            "INSERT INTO entity_tag_associations VALUES ('e1', 't-pii', :id, 'asset', 'v', 'alice')"
+        ), {'id': str(asset)})
+
+        _apply(conn, migration.upgrade)
+
+        assert _rows(conn, 't-pii') == [('asset', str(asset), 'v')]
+        assert _rows(conn, 't-gold') == [('asset', str(asset), None)]

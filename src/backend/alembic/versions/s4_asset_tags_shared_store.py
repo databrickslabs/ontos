@@ -77,8 +77,11 @@ def _asset_key(value):
 
 
 def _asset_ids(bind) -> dict:
-    """Each asset's id as the app reads it (``str(asset.id)``), by its canonical key."""
-    return {_asset_key(aid): str(aid) for (aid,) in bind.execute(sa.text("SELECT id FROM assets")).all()}
+    """Each asset's id as the app reads it (``str(asset.id)``, the canonical UUID text), by
+    its canonical key. Not the raw value: a dialect without a UUID type may store 32 hex
+    digits without dashes (SQLAlchemy's Uuid on SQLite)."""
+    keys = [_asset_key(aid) for (aid,) in bind.execute(sa.text("SELECT id FROM assets")).all()]
+    return {key: key for key in keys}
 
 
 def _normalise_asset_assignment_ids(bind, asset_ids: dict) -> None:
@@ -257,7 +260,7 @@ def upgrade() -> None:
             bind.execute(sa.text(
                 f"INSERT INTO entity_tag_associations (id, tag_id, entity_id, entity_type, assigned_by) "
                 f"VALUES ({uuid_param.format('id')}, {uuid_param.format('tag')}, :entity, :entity_type, 'system')"
-            ), {'id': str(uuid.uuid4()), 'tag': tag_id, 'entity': str(asset_id), 'entity_type': _ENTITY_TYPE})
+            ), {'id': str(uuid.uuid4()), 'tag': tag_id, 'entity': _asset_key(asset_id), 'entity_type': _ENTITY_TYPE})
             assigned.add((_asset_key(asset_id), tag_id))
 
     with op.batch_alter_table('assets') as batch:

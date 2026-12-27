@@ -236,7 +236,8 @@
       "domain_permission_denied": "Toegang tot Unity Catalog-domeinen is geweigerd. De aanroeper heeft de machtiging MANAGE DISCOVER nodig (UC-domeinen gelden voor het account).",
       "domain_sync_failed": "Het synchroniseren van domeinen is mislukt; zie het serverlogboek voor details.",
       "name_matched_other_parent": "Op naam gekoppeld aan het bestaande Ontos-domein \"{{name}}\", dat in Ontos een ander bovenliggend domein heeft; het is niet verplaatst.",
-      "parent_loop": "De keten van bovenliggende domeinen in Unity Catalog loopt in een lus terug naar zichzelf."
+      "parent_loop": "De keten van bovenliggende domeinen in Unity Catalog loopt in een lus terug naar zichzelf.",
+      "uc_domain_taken": "Het Unity Catalog-domein \"{{tag_key}}\" is al gekoppeld aan het Ontos-domein \"{{name}}\"."
     }
   }
 }

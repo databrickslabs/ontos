@@ -236,7 +236,8 @@
       "domain_permission_denied": "Der Zugriff auf Unity-Catalog-Domänen wurde verweigert. Der Aufrufer braucht die Berechtigung MANAGE DISCOVER (UC-Domänen gelten für das Konto).",
       "domain_sync_failed": "Die Domänensynchronisierung ist fehlgeschlagen; Details stehen im Serverprotokoll.",
       "name_matched_other_parent": "Über den Namen mit der vorhandenen Ontos-Domäne \"{{name}}\" verknüpft, die in Ontos ein anderes Elternteil hat; sie wurde nicht verschoben.",
-      "parent_loop": "Die Kette der Elterndomänen in Unity Catalog führt in einer Schleife zu sich selbst zurück."
+      "parent_loop": "Die Kette der Elterndomänen in Unity Catalog führt in einer Schleife zu sich selbst zurück.",
+      "uc_domain_taken": "Die Unity-Catalog-Domäne \"{{tag_key}}\" ist bereits mit der Ontos-Domäne \"{{name}}\" verknüpft."
     }
   }
 }

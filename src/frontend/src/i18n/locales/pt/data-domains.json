@@ -236,7 +236,8 @@
       "domain_permission_denied": "O acesso aos domínios do Unity Catalog foi negado. Quem executa precisa da permissão MANAGE DISCOVER (os domínios do UC são da conta).",
       "domain_sync_failed": "A sincronização de domínios falhou; veja o log do servidor para detalhes.",
       "name_matched_other_parent": "Vinculado pelo nome ao domínio do Ontos existente \"{{name}}\", que tem outro pai no Ontos; ele não foi movido.",
-      "parent_loop": "A cadeia de pais do domínio no Unity Catalog forma um ciclo e volta a si mesma."
+      "parent_loop": "A cadeia de pais do domínio no Unity Catalog forma um ciclo e volta a si mesma.",
+      "uc_domain_taken": "O domínio do Unity Catalog \"{{tag_key}}\" já está vinculado ao domínio do Ontos \"{{name}}\"."
     }
   }
 }

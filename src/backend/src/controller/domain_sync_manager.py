@@ -359,6 +359,12 @@ class DomainSyncManager:
         # domain a child can hang under; ``unplaced`` -> the action that kept a domain out.
         placed: Dict[str, Tuple[Optional[str], str]] = {}
         unplaced: Dict[str, Tuple[SyncAction, str]] = {}
+        # UC domain id -> the Ontos domain that holds it: stored links first (by name, the
+        # order of the run), then each tag key match. One UC domain, one Ontos domain.
+        owner: Dict[str, DataDomain] = {}
+        for d in sorted(ontos, key=lambda d: (d.name or "").lower()):
+            if d.uc_domain_id in uc_by_id:
+                owner.setdefault(d.uc_domain_id, d)
 
         for dom, level in planned:
             parent = by_id.get(dom.parent_id) if level > 1 else None
@@ -412,15 +418,23 @@ class DomainSyncManager:
                     add(SyncAction.SKIP, "general_domain", uc_domain_id=match.domain_id,
                         tag_key=match.tag_key)
                     continue
+                holder = owner.setdefault(match.domain_id, dom)
+                if holder is not dom:
+                    add(SyncAction.SKIP, "uc_domain_taken",
+                        params={"tag_key": match.tag_key, "name": holder.name},
+                        uc_domain_id=match.domain_id, tag_key=match.tag_key)
+                    continue
+                # Tag keys match without case, so names are compared the same way.
+                renamed = (match.name or "").lower() != (dom.name or "").lower()
                 node = add(
                     SyncAction.MATCH,
-                    "rename_not_propagated" if match.name != dom.name else None,
+                    "rename_not_propagated" if renamed else None,
                     params={"uc_name": match.name, "name": dom.name},
                     uc_domain_id=match.domain_id, tag_key=match.tag_key,
                 )
                 placed[dom.id] = (match.domain_id, match.tag_key or key)
-                if apply and not dom.uc_domain_id:
-                    dom.uc_domain_id = match.domain_id
+                if apply and dom.uc_domain_id != match.domain_id:
+                    dom.uc_domain_id = match.domain_id  # new link, or a stale one replaced
                     db.add(dom)
                 continue
 

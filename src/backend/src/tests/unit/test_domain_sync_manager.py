@@ -762,3 +762,75 @@ def test_import_reports_a_parent_loop_as_a_loop(db_session: Session):
         ("X", 2, "parent_loop"), ("Y", 2, "parent_loop"), ("Z", 3, "parent_loop"),
     ]
     assert db_session.query(DataDomain).count() == 0
+
+
+# ======================================================================
+# Review of #2197: export matching
+# ======================================================================
+
+def test_export_replaces_a_stale_link_when_the_tag_key_matches(db_session: Session):
+    # The stored UC id no longer exists (domain deleted and created again in UC)
+    _mk(db_session, "Sales", uc_domain_id="gone")
+    db_session.commit()
+    client = FakeUcClient([UcDomain(domain_id="r2", name="Sales", tag_key="Sales")])
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    assert (result.matched, result.created) == (1, 0)
+    assert _by_name(db_session, "Sales").uc_domain_id == "r2"
+
+
+def test_export_matches_a_name_that_differs_only_in_case_without_a_rename(db_session: Session):
+    _mk(db_session, "sales")
+    _mk(db_session, "finance", uc_domain_id="r2")
+    db_session.commit()
+    client = FakeUcClient([
+        UcDomain(domain_id="r1", name="Sales", tag_key="Sales"),
+        UcDomain(domain_id="r2", name="Finance", tag_key="Finance"),
+    ])
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    assert [(n.name, n.action, n.reason_code) for n in result.nodes] == [
+        ("finance", SyncAction.MATCH, None), ("sales", SyncAction.MATCH, None),
+    ]
+
+
+def test_export_lets_only_one_ontos_domain_take_a_uc_domain(db_session: Session):
+    # 'Turnover' holds r1 by its stored id; 'Sales' comes first and would match r1 again
+    # by tag key. The stored link wins.
+    _mk(db_session, "Turnover", uc_domain_id="r1")
+    _mk(db_session, "Sales")
+    db_session.commit()
+    client = FakeUcClient([UcDomain(domain_id="r1", name="Sales", tag_key="Sales")])
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    sales, turnover = result.nodes
+    assert (sales.action, sales.reason_code) == (SyncAction.SKIP, "uc_domain_taken")
+    assert sales.reason_params == {"tag_key": "Sales", "name": "Turnover"}
+    assert (turnover.action, turnover.reason_code) == (
+        SyncAction.MATCH, "rename_not_propagated")
+    assert _by_name(db_session, "Sales").uc_domain_id is None
+    assert client.calls == []
+
+
+def test_export_lets_only_the_first_of_two_copies_of_a_link_take_it(db_session: Session):
+    _mk(db_session, "Alpha", uc_domain_id="r1")
+    _mk(db_session, "Beta", uc_domain_id="r1")
+    db_session.commit()
+    client = FakeUcClient([UcDomain(domain_id="r1", name="Alpha", tag_key="Alpha")])
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    assert [(n.name, n.action, n.reason_code) for n in result.nodes] == [
+        ("Alpha", SyncAction.MATCH, None), ("Beta", SyncAction.SKIP, "uc_domain_taken"),
+    ]

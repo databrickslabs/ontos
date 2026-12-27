@@ -311,13 +311,13 @@ class TestCommentAudienceWithoutAuthorizationManager:
 class TestAdminTeamSeeding:
     """The Admin Team is seeded only once the Admin role exists, so its entries carry the override."""
 
-    def _settings_manager(self, db_session, tmp_path):
+    def _settings_manager(self, db_session, tmp_path, groups='["admins", "ops"]'):
         from src.common.config import Settings
         from src.controller.settings_manager import SettingsManager
 
         settings = Settings(
             _env_file=None, DATABRICKS_HOST="https://test.example.com", DATABRICKS_WAREHOUSE_ID="wh",
-            APP_AUDIT_LOG_DIR=str(tmp_path), ENV="TEST", APP_ADMIN_DEFAULT_GROUPS='["admins", "ops"]',
+            APP_AUDIT_LOG_DIR=str(tmp_path), ENV="TEST", APP_ADMIN_DEFAULT_GROUPS=groups,
         )
         return SettingsManager(db=db_session, settings=settings, workspace_client=None)
 
@@ -349,6 +349,16 @@ class TestAdminTeamSeeding:
         members = db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id).all()
         assert sorted(m.member_identifier for m in members) == ["admins", "ops"]
         assert {m.app_role_override_id for m in members} == {roles.admin.id}
+
+    def test_padded_admin_groups_are_stored_trimmed(self, db_session, roles, tmp_path):
+        # The lookup's SQL trim() drops spaces only: a tab or newline would stop the entry matching
+        self._clear(db_session)
+
+        self._settings_manager(db_session, tmp_path, groups='["\\tadmins\\n", " ", "ops "]').ensure_default_team_and_project()
+
+        team = db_session.query(TeamDb).filter(TeamDb.name == "Admin Team").one()
+        members = db_session.query(TeamMemberDb).filter(TeamMemberDb.team_id == team.id).all()
+        assert sorted(m.member_identifier for m in members) == ["admins", "ops"]
 
 
 def test_a_legacy_role_name_token_resolves_without_a_settings_manager(db_session, roles):

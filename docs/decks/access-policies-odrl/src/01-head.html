@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Access Policies in Ontos · W3C ODRL</title>
+  <script src="assets/d3.v7.min.js"></script>
+  <style>
+    /* THEME:START — swap this block to rebrand. JS reads these variables at boot (references/theming.md). */
+    :root {
+      --font-display: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --canvas: #F5F4F0;
+      --canvas-2: #EAE8E2;
+      --panel: #FFFFFF;
+      --line: #DEDBD3;
+      --ink: #1C2330;
+      --body-ink: #353B47;
+      --muted: #5B6270;
+      --dim: #858B96;
+      --accent: #2F6FDF;
+      --accent-soft: rgba(47, 111, 223, .14);
+      --ok: #138A5E;
+      --warn: #B7791F;
+      --bad: #C2413A;
+      --focus: rgba(47, 111, 223, .75);
+      --hover: #9AA1AD;
+      --stage: #161C27;
+      --stage-ink: #E9EDF3;
+      --stage-muted: #9AA5B6;
+      --stage-faint: rgba(233, 237, 243, .16);
+      --stage-grid: rgba(233, 237, 243, .08);
+      --viz-1: #7CC0F5;
+      --viz-2: #F2C14E;
+      --viz-3: #8FDDB0;
+      --viz-4: #C3A6F2;
+      --viz-5: #F59E8B;
+      --viz-hot: #FF8A5C;
+      --viz-ok: #6FD3A0;
+      --viz-bad: #FF7A6B;
+      --illus: #E3A93B;
+      --shadow: 0 2px 6px rgba(28, 35, 48, .07), 0 8px 20px rgba(28, 35, 48, .07);
+      --radius: 14px;
+    }
+    /* THEME:END */
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--canvas); color: var(--body-ink); }
+    body { font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+    .deck { position: relative; width: 100%; height: 100%; }
+    .slide {
+      position: absolute; inset: 0;
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+      padding: clamp(24px, 3.2vw, 56px) clamp(36px, 4.8vw, 88px) 22px;
+      opacity: 0; visibility: hidden; transform: translateX(28px);
+      transition: opacity .32s ease, transform .42s cubic-bezier(.2, .75, .2, 1), visibility .32s;
+    }
+    .slide.active { opacity: 1; visibility: visible; transform: none; z-index: 2; }
+    .slide.past { transform: translateX(-28px); }
+    .eyebrow {
+      display: flex; align-items: center; gap: 14px; height: 34px;
+      color: var(--accent); text-transform: uppercase; letter-spacing: .16em; font: 700 13px/1 var(--font-display);
+    }
+    .eyebrow .num {
+      width: 34px; height: 34px; display: grid; place-items: center; flex: none;
+      border: 1px solid var(--accent-soft); border-radius: 50%; letter-spacing: 0; color: var(--ink);
+    }
+    .content { align-self: center; width: 100%; max-width: 1760px; min-height: 0; }
+    .content.fill { align-self: stretch; height: 100%; padding-top: 12px; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+    h1, h2, h3, p { margin-top: 0; }
+    h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.02em; color: var(--ink); }
+    h1 { font-size: clamp(38px, 4.4vw, 62px); line-height: 1.05; max-width: 980px; margin-bottom: 16px; font-weight: 700; }
+    h2 { font-size: clamp(24px, 2.2vw, 38px); line-height: 1.1; margin-bottom: 8px; max-width: 1320px; font-weight: 700; }
+    .lead { font-size: clamp(14px, 1.1vw, 17px); line-height: 1.4; color: var(--muted); max-width: 1180px; margin-bottom: 10px; }
+    .accent { color: var(--accent); }
+    .mono { font-family: var(--font-mono); }
+    .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 8px; color: var(--dim); font-size: 13px; letter-spacing: .04em; }
+    .footer .brand { color: var(--ink); font-weight: 700; }
+    .counter { font-variant-numeric: tabular-nums; }
+    .progress { position: fixed; left: 0; bottom: 0; height: 3px; background: var(--accent); z-index: 20; transition: width .3s ease; }
+    .nav-hint { position: fixed; right: calc(clamp(36px, 4.8vw, 88px) + 78px); bottom: 15px; z-index: 21; color: var(--dim); font-size: 11px; letter-spacing: .08em; display: flex; gap: 14px; align-items: center; }
+    .home-link { text-decoration: none; display: inline-flex; align-items: center; }
+    .home-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) { .home-link:hover { border-color: var(--hover); } }
+    .notes-link { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 700 11px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+
+    /* ── Cover ── */
+    .title-slide .content { align-self: center; }
+    .cover-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(28px, 4vw, 72px); align-items: center; }
+    .overline { color: var(--accent); font: 700 13px/1 var(--font-display); letter-spacing: .16em; text-transform: uppercase; margin-bottom: 18px; }
+    .accent-bar { width: 64px; height: 6px; background: var(--accent); border-radius: 3px; margin: 16px 0 26px; }
+    .subtitle { max-width: 720px; color: var(--muted); font-size: clamp(16px, 1.5vw, 20px); line-height: 1.45; }
+    .meta { margin-top: 30px; display: flex; gap: 28px; color: var(--dim); letter-spacing: .04em; font-size: 13px; }
+    .cover-art { position: relative; background: var(--stage); border-radius: 18px; aspect-ratio: 1.6; box-shadow: var(--shadow); overflow: hidden; }
+    .cover-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    /* ── Shared figure chrome ── */
+    .fig { display: grid; min-height: 0; min-width: 0; gap: 10px; }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; height: 38px; min-width: 0; }
+    .ctrl-label { color: var(--dim); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; margin-right: 6px; }
+    .state-btn {
+      appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; white-space: nowrap;
+      height: 34px; padding: 0 13px 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font: 500 14px/1 var(--font-body);
+      transition: background .2s ease, color .2s ease, border-color .2s ease;
+    }
+    .state-btn i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--canvas-2); color: var(--ink); font: 700 11px/1 var(--font-display); }
+    .state-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .state-btn.active i { background: var(--accent); color: #fff; }
+    .illus-tag { margin-left: auto; color: var(--dim); font: 500 12px/1 var(--font-mono); white-space: nowrap; }
+    .illus-tag::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--illus); margin-right: 7px; }
+    .stage { position: relative; background: var(--stage); border-radius: var(--radius); overflow: hidden; min-height: 0; min-width: 0; box-shadow: var(--shadow); }
+    .stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .stage svg text, .cover-art svg text { font-family: var(--font-body); }
+    .stage svg .mono, .cover-art svg .mono { font-family: var(--font-mono); }
+    .caption-band {
+      background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); padding: 8px 18px; min-width: 0;
+      display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: center; overflow: hidden;
+    }
+    .cb-what { color: var(--ink); font-size: 13.5px; line-height: 1.34; height: calc(2 * 1.34em); overflow: hidden; display: flex; align-items: center; }
+    .cb-num { color: var(--muted); font: 400 12px/1.38 var(--font-mono); border-left: 2px solid var(--accent); padding-left: 12px; height: calc(2 * 1.38em); overflow: hidden; display: flex; align-items: center; }
+    .cb-what > span, .cb-num > span { display: block; }
+    .cb-num b { color: var(--accent); font-weight: 600; }
+    .side-panel { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
+    .sp-kicker { color: var(--accent); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .side-panel h3 { margin: 0; font: 700 16px/1.25 var(--font-display); color: var(--ink); letter-spacing: -.01em; height: 2.5em; flex: none; overflow: hidden; }
+    .side-panel p { margin: 0; color: var(--body-ink); font-size: 13px; line-height: 1.4; }
+    .sp-label { color: var(--dim); font: 700 9.5px/1.2 var(--font-display); letter-spacing: .13em; text-transform: uppercase; margin-top: 2px; }
+    .sp-foot { margin-top: auto; color: var(--dim); font-size: 12px; line-height: 1.4; border-top: 1px solid var(--line); padding-top: 8px; }
+    .kv { width: 100%; border-collapse: collapse; font: 400 12.5px/1.25 var(--font-mono); table-layout: fixed; }
+    .kv td { padding: 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow: hidden; white-space: nowrap; text-overflow: clip; }
+    .kv td:first-child { color: var(--dim); padding-right: 10px; width: 44%; }
+    .kv td:last-child { color: var(--ink); text-align: right; }
+    .kv tr.hot td:last-child { color: var(--accent); font-weight: 600; }
+    .prov { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 8px; border-radius: 999px; font: 600 10.5px/1 var(--font-mono); letter-spacing: .02em; white-space: nowrap; }
+    .prov.stated { background: var(--ink); color: #fff; border: 1px solid var(--ink); }
+    .prov.suggested { background: transparent; color: var(--muted); border: 1px dashed var(--muted); }
+    .prov.computed { background: var(--accent-soft); color: var(--accent); border: 1px solid transparent; }
+
+    /* Mouse clicks never leave a ring; only keyboard focus draws one. Hover is neutral so a stale :hover never reads as a selection. */
+    .deck button:focus, .rail button:focus { outline: none; }
+    .deck button:focus-visible, .rail button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) {
+      .state-btn:not(.active):hover, .mx-cell:not(.active):hover, .notes-link:hover { border-color: var(--hover); }
+    }
+
+    /* ── 01 facsimile: the JSON-LD of one policy beside a fixed-slot panel ── */
+    .fac-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .fac-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 23vw, 360px); gap: 14px; min-height: 0; min-width: 0; }
+    .fac-side p { height: calc(5 * 1.4em); flex: none; overflow: hidden; }
+    .fac-side ol { margin: 0; padding: 0; list-style: none; display: grid; grid-auto-rows: 2.6em; gap: 5px; font-size: 12.5px; height: calc(3 * 2.6em + 2 * 5px); flex: none; overflow: hidden; }
+    /* Each reference gets two lines; the badge is centred on them and never clipped. */
+    .fac-side li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: center; line-height: 1.3; color: var(--body-ink); min-height: 0; }
+    .fac-side li > span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .fac-side li .badge { flex: none; align-self: center; }
+    .fac-side li[hidden] { display: grid; visibility: hidden; }
+    .badge { width: 22px; height: 22px; border-radius: 50%; background: var(--viz-hot); color: var(--stage); font: 700 11.5px/22px var(--font-display); text-align: center; }
+
+    /* ── 02 network with lenses ── */
+    .net-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .net-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 21vw, 340px); gap: 14px; min-height: 0; min-width: 0; }
+    .net-side p { height: calc(5 * 1.4em); flex: none; overflow: hidden; }
+
+    /* ── 03 matrix + drawer ── */
+    .matrix-fig { grid-template-columns: minmax(0, 1fr) clamp(320px, 25vw, 400px); gap: 16px; }
+    .mx-wrap { background: var(--stage); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px 16px; display: grid; grid-template-rows: 20px minmax(0, 1fr); gap: 10px; min-height: 0; min-width: 0; }
+    .mx-legend { display: flex; align-items: center; gap: 14px; color: var(--stage-muted); font: 500 11.5px/1 var(--font-mono); white-space: nowrap; min-width: 0; }
+    .mx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .mx-legend i { width: 12px; height: 12px; border-radius: 3px; }
+    .mx-legend .illus-tag { color: var(--stage-muted); }
+    .mx-grid { display: grid; grid-template-columns: clamp(96px, 8vw, 132px) repeat(7, minmax(0, 1fr)); grid-template-rows: 36px repeat(6, minmax(0, 1fr)); gap: 6px; min-height: 0; }
+    .mx-th { color: var(--stage-ink); font: 700 10px/1.2 var(--font-display); letter-spacing: .08em; text-transform: uppercase; align-self: end; padding: 0 2px 6px; border-bottom: 1px solid var(--stage-faint); white-space: nowrap; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
+    .mx-th span { font: 500 10px/1.2 var(--font-mono); letter-spacing: 0; text-transform: none; color: var(--stage-muted); overflow: hidden; }
+    .mx-rh { color: var(--stage-ink); font: 700 13px/1.2 var(--font-display); display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 8px; border-radius: 9px; background: rgba(255, 255, 255, .05); min-height: 0; overflow: hidden; }
+    .mx-rh span { font: 500 10px/1.15 var(--font-mono); color: var(--stage-muted); white-space: nowrap; overflow: hidden; }
+    .mx-cell {
+      appearance: none; cursor: pointer; border: 1px solid var(--stage-faint); border-radius: 9px; color: var(--stage-ink); min-height: 0; min-width: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-family: var(--font-mono); overflow: hidden;
+      transition: border-color .2s ease, box-shadow .2s ease;
+    }
+    .mx-cell b { font: 600 13px/1 var(--font-mono); }
+    .mx-cell span { font: 500 10px/1 var(--font-mono); color: var(--stage-muted); }
+    .mx-cell.active { border-color: var(--stage-ink); box-shadow: inset 0 0 0 2px var(--stage-ink); }
+    .drawer .dr-chips { display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; height: 53px; overflow: hidden; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--canvas-2); color: var(--ink); font: 500 11px/1 var(--font-mono); white-space: nowrap; max-width: 100%; overflow: hidden; }
+    .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+    .chip.prohibit { background: rgba(194, 65, 58, .1); color: var(--bad); }
+    .chip.prohibit i { background: var(--bad); }
+    .chip.pending { background: rgba(183, 121, 31, .12); color: var(--warn); }
+    .chip.pending i { background: var(--warn); }
+    .prov-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 12.5px; line-height: 1.38; color: var(--body-ink); height: calc(3 * 1.38em); overflow: hidden; }
+
+    /* ── 04 pipeline rows, 05 ledger ── */
+    .pipe-fig, .ledger-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+
+    /* ── 06 discussion ── */
+    .discuss { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(20px, 2.4vw, 40px); margin-top: 6px; align-self: start; }
+    .discuss .col { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: clamp(18px, 1.8vw, 26px) clamp(20px, 2vw, 30px); }
+    .discuss .col.q { background: var(--stage); }
+    .discuss .kicker { color: var(--accent); font: 700 12px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .discuss .col.q .kicker { color: var(--viz-hot); }
+    .discuss ol { margin: 14px 0 0; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 10px; }
+    .discuss li { counter-increment: n; display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: baseline; font-size: clamp(14.5px, 1.2vw, 17px); line-height: 1.4; color: var(--body-ink); }
+    .discuss li::before { content: counter(n, decimal-leading-zero); color: var(--accent); font: 700 14px/1 var(--font-display); }
+    .discuss .col.q li { color: var(--stage-ink); }
+    .discuss .col.q li::before { color: var(--viz-hot); }
+
+    /* ── Position rail: one OUTLINE renders sections › subsections › pips. The box is pinned; contents grow inside it. ── */
+    .rail {
+      --rail-w: 1060px; --rail-gutter: clamp(36px, 4.8vw, 88px);
+      position: fixed; z-index: 15; top: clamp(24px, 3.2vw, 56px);
+      left: calc(100vw - var(--rail-gutter) - var(--rail-w)); right: var(--rail-gutter);
+      height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 13px; overflow: hidden;
+    }
+    .rail.is-hidden { visibility: hidden; }
+    .rail-sec { display: flex; align-items: center; gap: 9px; flex: none; }
+    .rail-sname { position: relative; appearance: none; background: none; cursor: pointer; border: 0; border-radius: 2px; padding: 0 0 7px; white-space: nowrap; flex: none; font: 700 9.5px/1 var(--font-display); letter-spacing: .13em; text-transform: uppercase; color: var(--dim); transition: color .22s ease; }
+    .rail-sname::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(28, 35, 48, .09); border-radius: 2px; }
+    .rail-fill { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; z-index: 1; background: var(--hover); border-radius: 2px; transition: width .3s ease, background .22s ease; }
+    .rail-sec.is-past .rail-sname { color: var(--muted); }
+    .rail-sec.is-open .rail-sname { color: var(--accent); }
+    .rail-sec.is-open .rail-fill { background: var(--accent); }
+    .rail-subs { display: none; }
+    .rail-sec.is-open .rail-subs { display: flex; align-items: center; gap: 8px; flex: none; }
+    .rail-sec.is-open .rail-subs::before { content: "\203a"; flex: none; font: 400 13px/1 var(--font-display); color: var(--accent); opacity: .6; }
+    .rail-sub { display: flex; align-items: center; gap: 6px; flex: none; padding: 3px 0; border: 1px solid transparent; border-radius: 999px; }
+    .rail-sub.is-open { background: rgba(255, 255, 255, .75); border-color: var(--line); padding: 3px 7px 3px 10px; }
+    .rail-uname { appearance: none; border: 0; background: none; cursor: pointer; flex: none; padding: 0; white-space: nowrap; border-radius: 2px; font: 500 11.5px/1 var(--font-body); color: var(--dim); }
+    .rail-sub.is-past .rail-uname { color: var(--muted); }
+    .rail-sub.is-open .rail-uname { color: var(--ink); font-weight: 600; }
+    .rail-pips { display: none; }
+    .rail-sub.is-open .rail-pips { display: flex; align-items: center; }
+    .rail-pip { appearance: none; border: 0; background: none; cursor: pointer; width: 12px; height: 18px; padding: 0; border-radius: 4px; display: grid; place-items: center; }
+    .rail-pip i { width: 5px; height: 5px; border-radius: 50%; background: rgba(28, 35, 48, .22); }
+    .rail-pip.is-past i { background: var(--hover); }
+    .rail-pip.is-here i { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .rail-sec.is-appendix .rail-sname { padding-bottom: 0; font-size: 8.5px; letter-spacing: .1em; }
+    .rail-sec.is-appendix .rail-sname::after, .rail-sec.is-appendix .rail-fill { display: none; }
+    @media (max-width: 1480px) { .rail { left: auto; gap: 10px; } .rail-sec.is-open .rail-subs { display: none; } }
+
+    /* Compact presenting size (1280x720 and similar): tighten type inside fixed tracks, never the tracks' existence. */
+    @media (max-height: 800px) {
+      .side-panel { padding: 11px 14px; gap: 6px; }
+      .side-panel h3 { font-size: 14.5px; }
+      .side-panel p, .prov-row { font-size: 12px; line-height: 1.34; }
+      .fac-side ol { font-size: 11.5px; }
+      .kv { font-size: 11.5px; }
+      .kv td { padding: 3px 0; }
+      .mx-cell b { font-size: 12px; }
+      .mx-rh { font-size: 12px; }
+      .chip { height: 22px; font-size: 10.5px; }
+      .drawer .dr-chips { height: 49px; }
+    }
+    @media (max-width: 900px) { .slide { padding: 28px 30px 24px; } .rail { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .slide, .rail-fill, .progress, .state-btn { transition: none; } }
+    @media print {
+      html, body { overflow: visible; height: auto; }
+      .slide { position: relative; opacity: 1; visibility: visible; transform: none; page-break-after: always; height: 100vh; }
+      .rail, .nav-hint, .progress { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- retired-slide-ids: (none yet) — append ids here when a slide is deleted; they are never reused -->
+  <main class="deck">
+
+    <!-- 00 · Opening · layout: cover — title, subtitle and a quiet motif of the wiring graph the deck builds toward -->
+    <section class="slide title-slide active" data-slide-id="cover" aria-label="Title">
+      <div></div>
+      <div class="content">
+        <div class="cover-grid">
+          <div>
+            <div class="overline">Ontos · Access Policies · W3C ODRL 2.2</div>
+            <h1>Who may do what on which data, <span class="accent">authored once and compiled to grants</span></h1>
+            <div class="accent-bar" aria-hidden="true"></div>
+            <p class="subtitle">How ODRL policies, audiences and asset collections fit together in Ontos, and how they become reviewed, delivered and tracked Unity Catalog grants. Every verdict and count in this deck is computed by Ontos itself from its retail demo example.</p>
+            <div class="meta"><span>Ontos demo example</span><span><span data-fact="cover.policies"></span> policies · <span data-fact="cover.audiences"></span> audiences · <span data-fact="cover.collections"></span> asset collections</span></div>
+          </div>
+          <div class="cover-art" id="cover-art" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 01 · ODRL · layout: facsimile — the real JSON-LD export of one policy, its parts highlighted in four steps -->
+    <section class="slide viz" data-slide-id="odrl-rule" data-sample="illustrative" aria-label="Anatomy of an ODRL policy">
+      <div class="eyebrow"><span class="num"></span> ODRL in one policy</div>
+      <div class="content fill">
+        <h2>An ODRL rule says who may do what on which asset, and names its groups by IRI</h2>
+        <p class="lead">This is the JSON-LD Ontos exports for <span data-fact="rule.name"></span>. Step through its parts: the policy, a permission, a prohibition, and the references that point at an audience and two asset collections.</p>
+        <div class="fig fac-fig">
+          <div class="controls" role="group" aria-label="Part of the policy">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Policy</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Permission</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Prohibition</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>References</button>
+            <span class="illus-tag">Illustrative · Ontos demo example</span>
+          </div>
+          <div class="fac-main">
+            <div class="stage" id="stage-fac"></div>
+            <div class="side-panel fac-side" aria-live="polite">
+              <div class="sp-kicker" id="fac-kicker"></div>
+              <h3 id="fac-head"></h3>
+              <p id="fac-body"></p>
+              <ol id="fac-refs"></ol>
+              <table class="kv" id="fac-kv"></table>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="fac-what"></div><div class="cb-num" id="fac-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 02 · Ontos · layout: network-lens — principals → audiences → policies → assets → target, re-read through four lenses -->
+    <section class="slide viz" data-slide-id="wiring" data-sample="illustrative" aria-label="How policies, audiences and asset collections are wired">
+      <div class="eyebrow"><span class="num"></span> How the parts are wired</div>
+      <div class="content fill">
+        <h2>Policies hold the rules; audiences and asset collections are the reusable who and what they point at</h2>
+        <p class="lead">Every node is an entity of the demo example; every line is a reference stored in a policy body or a collection. The lenses re-read the same graph: who resolves to which principals, what expands to which assets, and what compiles for the target.</p>
+        <div class="fig net-fig">
+          <div class="controls" role="group" aria-label="Lens">
+            <span class="ctrl-label">Lens</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>References</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Who · audiences</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>What · assets</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Compiles for the target</button>
+            <span class="illus-tag">Illustrative · Ontos demo example</span>
+          </div>
+          <div class="net-main">
+            <div class="stage" id="stage-net"></div>
+            <div class="side-panel net-side" aria-live="polite">
+              <div class="sp-kicker" id="net-kicker"></div>
+              <h3 id="net-head"></h3>
+              <p id="net-body"></p>
+              <table class="kv" id="net-kv"></table>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="net-what"></div><div class="cb-num" id="net-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 03 · Ontos · layout: matrix-drawer — persona × request verdicts from the evaluator, each cell explained in a drawer -->
+    <section class="slide viz" data-slide-id="verdicts" data-sample="illustrative" aria-label="Check-access verdicts per persona and request">
+      <div class="eyebrow"><span class="num"></span> Check access</div>
+      <div class="content fill">
+        <h2>Only <span data-fact="mx.applies"></span> of <span data-fact="mx.cells"></span> requests meet a rule, and a prohibition beats a permission for the same person</h2>
+        <p class="lead">Six personas ask for seven things. Each cell is the verdict Ontos's evaluator returns for that request. Click a cell: the drawer lists the rules that matched and the evaluator's own explanation.</p>
+        <div class="fig matrix-fig">
+          <div class="mx-wrap">
+            <div class="mx-legend">
+              <span><i id="lg-allow"></i>allow</span>
+              <span><i id="lg-pending"></i>pending duties</span>
+              <span><i id="lg-deny"></i>deny</span>
+              <span><i id="lg-none"></i>no rule</span>
+              <span class="illus-tag">Illustrative · Ontos demo example</span>
+            </div>
+            <div class="mx-grid" id="mx-grid" role="group" aria-label="Verdicts by persona and request"></div>
+          </div>
+          <div class="side-panel drawer" id="mx-drawer" aria-live="polite">
+            <div class="sp-kicker" id="dr-kicker"></div>
+            <h3 id="dr-head"></h3>
+            <table class="kv" id="dr-kv"></table>
+            <div class="sp-label">Rules that matched · color = effect</div>
+            <div class="dr-chips" id="dr-chips"></div>
+            <div class="prov-row"><span class="prov computed">Computed</span><span id="dr-why"></span></div>
+            <div class="prov-row"><span class="prov stated">Stated</span><span id="dr-who"></span></div>
+            <div class="sp-foot">Verdicts from <span class="mono">check_access</span> on the active policies; drafts are not evaluated.</div>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 04 · Delivery · layout: pipeline-rows — one release token moves compile → review → deliver → ledger → reconcile -->
+    <section class="slide viz" data-slide-id="release-pipeline" data-sample="illustrative" aria-label="From active policies to tracked grants">
+      <div class="eyebrow"><span class="num"></span> Compile and deliver</div>
+      <div class="content fill">
+        <h2>Active policies compile to <span data-fact="pipe.grants"></span> grants that ship as a reviewed release and stay tracked</h2>
+        <p class="lead">One Policy Release for the demo's Unity Catalog target, followed stage by stage. Each readout is the output of that stage in Ontos.</p>
+        <div class="fig pipe-fig">
+          <div class="controls" role="group" aria-label="Stage">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Compile</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Review</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Deliver</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Ledger</button>
+            <button type="button" class="state-btn" data-state="4" aria-pressed="false"><i>5</i>Reconcile</button>
+            <span class="illus-tag">Illustrative · Ontos demo example</span>
+          </div>
+          <div class="stage" id="stage-pipe"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="pipe-what"></div><div class="cb-num" id="pipe-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 05 · Delivery · layout: ledger — the Grant Ledger's rows; one highlight per state, drift marked in place -->
+    <section class="slide viz" data-slide-id="grant-ledger" data-sample="illustrative" aria-label="The Grant Ledger and drift">
+      <div class="eyebrow"><span class="num"></span> Grant Ledger</div>
+      <div class="content fill">
+        <h2>The ledger knows every grant Ontos made, so drift on the platform shows up as a diff, not a surprise</h2>
+        <p class="lead">The <span data-fact="led.rows"></span> statements of the release, grouped as the runbook ships them. Implied parent grants, time-bound grants and a reconcile against a live state are highlighted in turn.</p>
+        <div class="fig ledger-fig">
+          <div class="controls" role="group" aria-label="Highlight">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>As compiled</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Implied USE</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Time-bound</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Drift</button>
+            <span class="illus-tag">Illustrative · live state for the drift step</span>
+          </div>
+          <div class="stage" id="stage-led"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="led-what"></div><div class="cb-num" id="led-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 06 · Close · layout: discussion — what the wiring buys beside the questions still open -->
+    <section class="slide" data-slide-id="next-steps" aria-label="What it buys and what is open">
+      <div class="eyebrow"><span class="num"></span> Discussion</div>
+      <div class="content fill">
+        <h2>One rule model drives the verdict, the grant and the drift report, and a few gaps remain open</h2>
+        <p class="lead">Three findings from the demo example, each computed on an earlier slide, and the questions that decide what comes next.</p>
+        <div class="discuss">
+          <div class="col">
+            <div class="kicker">What the example shows</div>
+            <ol>
+              <li><span>Audiences and asset collections are referenced by IRI, so <b data-fact="net.audRefs"></b> rules reuse <span data-fact="cover.audiences"></span> audiences instead of repeating principals.</span></li>
+              <li><span>The evaluator answers <b data-fact="mx.applies"></b> of <span data-fact="mx.cells"></span> requests; the Offer alone makes <b data-fact="mx.offerOnly"></b> of them conditional.</span></li>
+              <li><span>The release ships <b data-fact="pipe.grants"></b> tracked grants, and reconcile finds <b data-fact="drift.summary"></b>.</span></li>
+            </ol>
+          </div>
+          <div class="col q">
+            <div class="kicker">Questions to answer next</div>
+            <ol>
+              <li>Should dynamic audiences resolve from IdP attributes as well as Ontos business roles?</li>
+              <li>Which data products should publish an Offer, so consumers agree to terms before they get access?</li>
+              <li>Should drift stay report-only, or may a target revert unmanaged grants on its own?</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos Access Policies</span><span class="counter"></span></div>
+    </section>
+
+  </main>
+
+  <div class="progress" aria-hidden="true"></div>
+  <nav class="rail" aria-label="Where you are in the deck"></nav>
+  <div class="nav-hint">
+    <a class="notes-link home-link" href="../" aria-label="Back to all decks">← All decks</a>
+    <button type="button" class="notes-link" id="open-notes">Open speaker notes</button>
+    <span>← → slides · ↑ ↓ or 1–9 steps</span>
+  </div>

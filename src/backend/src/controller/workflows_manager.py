@@ -38,6 +38,8 @@ from src.models.process_workflows import (
     TemplateVarGroup,
     TemplateVarsResponse,
     ends_process_run,
+    coerce_flag,
+    is_best_effort_step_type,
     is_conditional_step_type,
 )
 from src.repositories.process_workflows_repository import process_workflow_repo
@@ -189,11 +191,50 @@ def _missing(step: WorkflowStepCreate, text: str, fields: List[str]) -> CodedMes
                         step=step.step_id, fields=fields)
 
 
+def _with_group_ids(workflow: Any) -> Any:
+    """``workflow`` with the ids of the ``group:`` principals of its steps (#1789).
+
+    A group approver or recipient is stored with its workspace id and IdP id
+    (``group:<name>;id=..;ext=..``, see ``group_principals``), looked up by its name
+    when saved, so a later rename of the group doesn't cut it off. A principal that
+    has ids keeps them; a group the workspace can't resolve stays name-only (warned).
+    """
+    from src.common.group_principals import (
+        config_group_names,
+        resolve_group_names,
+        with_group_ids_in_config,
+    )
+    from src.common.workflow_executor import _decode_group_name
+
+    steps = getattr(workflow, 'steps', None)
+    if not steps:
+        return workflow
+    names = [name for step in steps for name in config_group_names(step.config)]
+    if not names:
+        return workflow
+    resolved = resolve_group_names(names, decode=_decode_group_name)
+    return workflow.model_copy(update={'steps': [
+        step.model_copy(update={'config': with_group_ids_in_config(step.config, resolved)})
+        if config_group_names(step.config) else step
+        for step in steps
+    ]})
+
+
 def _schedules_changed() -> None:
     """Tell the workflow scheduler to re-read the scheduled workflows (#941)."""
     from src.controller.workflow_scheduler import notify_schedules_changed
 
     notify_schedules_changed()
+
+
+def _fail_flow_ignored(step: WorkflowStepCreate) -> CodedMessage:
+    """``fail_flow_on_failure: false`` on a step that always fails the run (B9): a warning, the flag is ignored."""
+    step_type = getattr(step.step_type, 'value', step.step_type)
+    return CodedMessage(
+        f"Step '{step.step_id}': fail_flow_on_failure: false is ignored; a failure of this step fails the run. "
+        "It applies only to notification and webhook steps",
+        'fail_flow_on_failure_ignored', step=step.step_id, step_type=step_type,
+    )
 
 
 def _step_issue(step: WorkflowStepCreate, issue: Dict[str, Any]) -> CodedMessage:
@@ -393,7 +434,8 @@ class WorkflowsManager:
                             steps=steps,
                         )
                         process_workflow_repo.update(
-                            self._db, existing.id, update_data, updated_by='system', customized=False,
+                            self._db, existing.id, _with_group_ids(update_data),
+                            updated_by='system', customized=False,
                         )
                         result['updated'] += 1
                         logger.info(f"Updated default workflow: {name}")
@@ -419,7 +461,7 @@ class WorkflowsManager:
                 
                 process_workflow_repo.create(
                     self._db,
-                    workflow,
+                    _with_group_ids(workflow),
                     is_default=wf_data.get('is_default', True),
                     created_by='system',
                 )
@@ -475,6 +517,7 @@ class WorkflowsManager:
         created_by: Optional[str] = None,
     ) -> ProcessWorkflow:
         """Create a new workflow."""
+        workflow = _with_group_ids(workflow)
         db_workflow = process_workflow_repo.create(
             self._db,
             workflow,
@@ -492,6 +535,7 @@ class WorkflowsManager:
         updated_by: Optional[str] = None,
     ) -> Optional[ProcessWorkflow]:
         """Update an existing workflow (a user's change: marks a default as customized)."""
+        workflow = _with_group_ids(workflow)
         db_workflow = process_workflow_repo.update(
             self._db,
             workflow_id,
@@ -880,6 +924,16 @@ class WorkflowsManager:
                         f"a {branch} condition ends the workflow as succeeded",
                         'conditional_branch_missing', step=step.step_id, branch=branch,
                     ))
+
+        # fail_flow_on_failure: false on a step that always fails the run is ignored at run time (B9)
+        for step in workflow.steps:
+            config = step.config or {}
+            if (
+                'fail_flow_on_failure' in config
+                and not is_best_effort_step_type(step.step_type)
+                and not coerce_flag(config['fail_flow_on_failure'], default=True)
+            ):
+                warnings.append(_fail_flow_ignored(step))
 
         # Check for unreachable steps (warning only)
         reachable = set()

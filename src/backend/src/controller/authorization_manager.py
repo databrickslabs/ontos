@@ -8,6 +8,7 @@ from src.common.features import (
     FeatureAccessLevel, ACCESS_LEVEL_ORDER, NAV_ENTRY_FEATURES, get_feature_config,
 )
 from src.common.logging import get_logger
+from src.common.group_principals import assigned_groups_name_user
 
 logger = get_logger(__name__)
 
@@ -52,7 +53,12 @@ def role_matches(
     role_users = {
         (u or '').strip().lower() for u in (getattr(role, 'assigned_users', None) or [])
     }
-    return bool(identities.intersection(role_users))
+    if identities.intersection(role_users):
+        return True
+    # The user's email (a service principal's: its id) in ``assigned_groups`` names
+    # that user (#1789); of their user name (#1842) only an email-shaped one does: a
+    # group may be named like someone's user name
+    return assigned_groups_name_user(role_groups, user_email_norm, identities)
 
 
 class AuthorizationManager:

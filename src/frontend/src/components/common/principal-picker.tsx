@@ -27,8 +27,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Loader2, Search, Users, User, UserSquare, X } from 'lucide-react';
+import { Search, Users, User, UserSquare, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ListItemSkeleton, LoadingSkeleton } from '@/components/common/list-view-skeleton';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -83,6 +84,12 @@ interface CommonProps {
    * its id; the Workflow Designer prefixes groups (``group:<name>``).
    */
   pickValue?: (p: Principal) => string;
+  /**
+   * Text shown for a stored value no pick resolved (and the key two values are the
+   * same principal by). Defaults to the value; the Workflow Designer leaves out a
+   * group's stored ids (``group:<name>;id=..``).
+   */
+  valueLabel?: (value: string) => string;
 }
 
 type SingleProps = CommonProps & {
@@ -137,6 +144,7 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
     className,
     multiple,
     pickValue = principalId,
+    valueLabel,
   } = props as PrincipalPickerProps & { multiple?: boolean };
   const { t } = useTranslation('common');
   const inputId = useId();
@@ -187,23 +195,35 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
     [multiple, props],
   );
 
+  // Already selected: the same value, or the same principal by ``valueLabel`` (a
+  // group the designer stored with its ids is the group picked again by name)
+  const isSelected = useCallback(
+    (value: string) => {
+      if (selectedIds.includes(value)) return true;
+      if (!valueLabel) return false;
+      const label = valueLabel(value);
+      return selectedIds.some((id) => valueLabel(id) === label);
+    },
+    [selectedIds, valueLabel],
+  );
+
   const addPrincipal = useCallback(
     (p: Principal) => {
       const value = pickValue(p);
-      if (selectedIds.includes(value)) return;
+      if (isSelected(value)) return;
       remember(value, p);
       emit(multiple ? [...selectedIds, value] : [value]);
     },
-    [selectedIds, multiple, emit, remember, pickValue],
+    [selectedIds, isSelected, multiple, emit, remember, pickValue],
   );
 
   const addManual = useCallback(
     (raw: string) => {
       const trimmed = raw.trim();
-      if (!trimmed || selectedIds.includes(trimmed)) return;
+      if (!trimmed || isSelected(trimmed)) return;
       emit(multiple ? [...selectedIds, trimmed] : [trimmed]);
     },
-    [selectedIds, multiple, emit],
+    [selectedIds, isSelected, multiple, emit],
   );
 
   const removeId = useCallback(
@@ -234,6 +254,7 @@ export function PrincipalPicker(props: PrincipalPickerProps) {
         resolved={resolved}
         disabled={disabled}
         onRemove={removeId}
+        valueLabel={valueLabel}
       />
       <div className="flex gap-1">
         {configured ? (
@@ -299,9 +320,10 @@ interface SelectionBadgesProps {
   resolved: Record<string, Principal>;
   disabled?: boolean;
   onRemove: (id: string) => void;
+  valueLabel?: (value: string) => string;
 }
 
-function SelectionBadges({ ids, resolved, disabled, onRemove }: SelectionBadgesProps) {
+function SelectionBadges({ ids, resolved, disabled, onRemove, valueLabel }: SelectionBadgesProps) {
   const { t } = useTranslation('common');
   if (ids.length === 0) return null;
   return (
@@ -309,7 +331,7 @@ function SelectionBadges({ ids, resolved, disabled, onRemove }: SelectionBadgesP
       <div className="flex flex-wrap gap-1.5">
         {ids.map((id) => {
           const p = resolved[id];
-          const displayName = p?.display_name ?? id;
+          const displayName = p?.display_name ?? (valueLabel ? valueLabel(id) : id);
           // Tooltip exposes the sub_label so users can confirm the
           // underlying email / GUID. Falls back to the id itself for
           // pre-existing values where we have no resolved Principal.
@@ -432,10 +454,9 @@ function ConfiguredInput({
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {loading ? (
-          <div className="flex items-center gap-2 px-2 py-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            {t('common:principalPicker.searching')}
-          </div>
+          <LoadingSkeleton label={t('common:principalPicker.searching')}>
+            <ListItemSkeleton count={3} height="h-9" className="space-y-1" />
+          </LoadingSkeleton>
         ) : visible.length === 0 ? (
           <div className="px-2 py-2 text-sm text-muted-foreground">{t('common:states.noMatches')}</div>
         ) : (
@@ -686,15 +707,14 @@ function PrincipalPickerDialog({
             data-testid="principal-picker-dialog-input"
           />
           <div className="max-h-72 overflow-y-auto rounded-md border">
-            {loading ? (
-              <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t('common:principalPicker.searching')}
-              </div>
-            ) : debouncedQuery.trim().length < 2 ? (
+            {debouncedQuery.trim().length < 2 ? (
               <div className="px-3 py-2 text-sm text-muted-foreground">
                 {t('common:principalPicker.typeAtLeast2')}
               </div>
+            ) : loading ? (
+              <LoadingSkeleton label={t('common:principalPicker.searching')}>
+                <ListItemSkeleton count={4} height="h-9" className="space-y-1 p-1" />
+              </LoadingSkeleton>
             ) : visible.length === 0 ? (
               <div className="px-3 py-2 text-sm text-muted-foreground">{t('common:states.noMatches')}</div>
             ) : (

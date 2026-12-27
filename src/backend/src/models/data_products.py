@@ -82,6 +82,13 @@ def _read_port_properties(data, fields: Dict[str, str]):
     data['customProperties'] = [cp for cp in props if cp not in ours] or None
     return data
 
+# Custom property holding the compliance template values an import couldn't
+# write (see controller/compliance_template_exchange.py). Readers of a product
+# don't see it unless they may read compliance values: the product's API
+# serialization leaves it out unless the dump context sets this key.
+COMPLIANCE_UNMATCHED_PROPERTY = "ontosComplianceValuesUnmatched"
+SHOW_COMPLIANCE_UNMATCHED = "show_compliance_unmatched"
+
 
 # ============================================================================
 # ODPS v1.0.0 Enums
@@ -486,6 +493,14 @@ class DataProduct(BaseModel):
     # ``${entity.consumer_principals}``.
     consumer_principals: Optional[List[ConsumerPrincipal]] = Field(default_factory=list, description="Typed principals (groups by default) representing expected consumers")
 
+    @field_serializer('customProperties')
+    def _hide_compliance_unmatched(self, props, info):
+        # Compliance values an import couldn't write follow the values read
+        # rule, not the product's: shown only when the caller asked for them.
+        if not props or (info.context or {}).get(SHOW_COMPLIANCE_UNMATCHED):
+            return props
+        return [p for p in props if p.property != COMPLIANCE_UNMATCHED_PROPERTY]
+
     # Audit fields (not in ODPS, but useful)
     created_at: Optional[datetime] = Field(None, description="Record creation timestamp")
     updated_at: Optional[datetime] = Field(None, description="Record update timestamp")
@@ -629,10 +644,12 @@ class DataProduct(BaseModel):
 
     @model_validator(mode='wrap')
     @classmethod
-    def _fill_status_category(cls, data: Any, handler: Any):
+    def _fill_status_category(cls, data: Any, handler: Any, info: Any):
         # Through the session of the ORM row validated from, when there is one
         from src.controller.lifecycle_service import lifecycle_service
-        return lifecycle_service.fill_status_category(handler(data), data)
+        source = (info.context.get("_data_product_orm_source", data)
+                  if isinstance(info.context, dict) else data)
+        return lifecycle_service.fill_status_category(handler(data), source)
 
     model_config = {
         "from_attributes": True,

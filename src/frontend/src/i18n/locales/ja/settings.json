@@ -1155,6 +1155,12 @@
         "valueNeedsVariable": "キーまたは値に {ASSET.MATURITY} か {ASSET.MATURITY_ORDER} を使用してください。",
         "tablesOnlyHint": "タグが付くのは Unity Catalog 名を持つテーブルとビューだけで、スキーマやカタログには付きません。実行の出力に、スキップしたアセットの数と理由が表示されます。",
         "prefixHint": "テーブルがレベルを失ったときにジョブがタグを削除できるよう、キーは他の有効なキーと同じプレフィックス (既定は ontos_) で始めてください。"
+      },
+      "ucDomain": {
+        "title": "Unity Catalog ドメインのタグ",
+        "description": "各テーブルに、そのテーブルが属する Unity Catalog ドメイン(Unity Catalog にリンクされたプライマリドメインと追加ドメイン)のタグを付けます。キーはドメイン名で、Unity Catalog ドメインの要件に従い、タグに値はありません。キーと値の形式は適用されません。",
+        "invalidNameHint": "名前をタグキーにできないドメイン(たとえばハイフンやピリオドを含む)にはタグが付かず、実行の出力にその名前が表示されます。ドメイン名を変更して修正してください。",
+        "tablesOnlyHint": "テーブルのみ: スキーマとカタログには、このジョブによるドメインタグは付きません。"
       }
     },
     "entityPatterns": {
@@ -1385,6 +1391,12 @@
     "indirect": {
       "description": "CI/CD 連携のために、変更を Git リポジトリの YAML ファイルとして保存します。",
       "gitInfo": "Git タブで Git リポジトリを設定してください。変更は設定された UC ボリュームの /git-export/ 配下にエクスポートされます。",
+      "autoCommit": {
+        "label": "自動コミット",
+        "description": "エクスポートされた変更を一定間隔でコミットしてプッシュします。オフの場合は、管理者が Git タブで確認してプッシュします。",
+        "interval": "間隔（秒）",
+        "intervalInvalid": "{{min}} から {{max}} までの整数の秒数を入力してください。"
+      },
       "label": "インダイレクトモード"
     },
     "manual": {
@@ -1456,25 +1468,6 @@
       "data_product_type_seeded": "「{{key}}」は組み込みタイプのため削除できません。代わりに無効にしてください。",
       "data_product_type_default_inactive": "「{{key}}」をデフォルトかつ無効にすることはできません。先に別のタイプをデフォルトにしてください。"
     }
-  },
-  "delivery": {
-    "description": "ガバナンスの変更を外部システムに伝播する方法を設定します。複数のモードを同時に有効にできます。",
-    "direct": {
-      "description": "SDK 経由で Unity Catalog に変更を直接適用します（GRANT、タグの割り当て）。",
-      "dryRun": "ドライランモード（適用せずに変更をログに記録）",
-      "label": "ダイレクトモード"
-    },
-    "indirect": {
-      "description": "CI/CD 連携のために、変更を Git リポジトリの YAML ファイルとして保存します。",
-      "gitInfo": "Git タブで Git リポジトリを設定してください。変更は設定された UC ボリュームの /git-export/ 配下にエクスポートされます。",
-      "label": "インダイレクトモード"
-    },
-    "manual": {
-      "description": "管理者が外部システムで手動で変更を適用するための通知を生成します。",
-      "label": "手動モード"
-    },
-    "saveButton": "配信設定を正常に保存しました",
-    "title": "配信モード"
   },
   "certificationLevels": {
     "title": "認定レベル",
@@ -1572,13 +1565,16 @@
       "iconLabel": "アイコン",
       "colorLabel": "色",
       "previewLabel": "プレビュー",
-      "levelNamePreview": "レベル名"
+      "levelNamePreview": "レベル名",
+      "entityTypeHelp": "デフォルトは、独自の段階を持たないすべての種類（データプロダクトとコントラクト）に適用されます。独自のレベルを定義する種類（例: Authority Relation）では、デフォルトは無視されます。"
     },
     "entityTypes": {
       "all": "データプロダクトとデータ契約",
       "Asset": "アセット（テーブル、ビュー、メトリックビュー）",
       "DataProduct": "データプロダクト",
-      "DataContract": "データ契約"
+      "DataContract": "データ契約",
+      "AuthorityRelation": "Authority Relation",
+      "default": "デフォルト"
     },
     "delete": {
       "title": "成熟度レベルを削除しますか？",
@@ -1601,7 +1597,15 @@
       "loaded_other": "{{count}} 件のアセットレベルを作成しました",
       "alreadyLoaded": "アセットのレベルは既に存在します。何も変更されていません",
       "loadFailed": "アセットの既定レベルを読み込めませんでした"
-    }
+    },
+    "noLevelsForKind": "この種類の成熟度レベルはありません。フィルターを変更するか、追加してください。",
+    "filter": {
+      "allKinds": "すべて"
+    },
+    "noPoliciesAvailable": "利用可能なポリシーがありません",
+    "descriptionPerKind": "エンティティの種類（データプロダクト、コントラクト、Authority Relation）ごとに成熟度の段階を定義します。各レベルはコンプライアンスポリシーによって制御され、順序は種類ごとに設定されます。",
+    "levelCount_one": "{{count}} レベル",
+    "levelCount_other": "{{count}} レベル"
   },
   "directory": {
     "title": "ディレクトリ",
@@ -1812,6 +1816,9 @@
       "hintPlaceholder": "ヒント文（任意）",
       "defaultPlaceholder": "既定値（任意）",
       "referencePlaceholder": "参照ID（自動）",
+      "duplicateReferenceId": "別のフィールドに参照ID「{{id}}」があります。どちらかを変更してください。",
+      "compliance_field_duplicate_reference_id": "このテンプレートの別のフィールドに参照ID「{{referenceId}}」があります。",
+      "compliance_field_duplicate_key": "このテンプレートの別のフィールドにキー「{{key}}」があります。ラベルを変更してください。",
       "mandatory": "必須",
       "mandatoryWithDefault": "この項目は必須ですが既定値があります。既定値が要件を満たすため、担当者は変更せずに公開できます。",
       "cancel": "キャンセル",

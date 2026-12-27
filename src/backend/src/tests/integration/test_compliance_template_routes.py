@@ -197,6 +197,33 @@ def test_add_field_refuses_a_vocabulary_that_does_not_fit_the_type(client, templ
     assert [f["key"] for f in stored["fields"]] == ["tier"]
 
 
+@pytest.mark.parametrize("second, code, params", [
+    (_field(key="other"), "compliance_field_duplicate_reference_id", {"referenceId": "tier"}),
+    (_field(reference_id="other"), "compliance_field_duplicate_key", {"key": "tier"}),
+])
+def test_create_refuses_a_duplicate_id_with_a_code(client, db_session, second, code, params):
+    db_session.connection().begin_nested()
+    body = dict(NEW_TEMPLATE, name="Duplicate ids", fields=[_field(), second])
+
+    response = client.post(TEMPLATE_URL, json=body)
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert (detail["code"], detail["params"]) == (code, params)
+    assert all(t["name"] != "Duplicate ids" for t in client.get(TEMPLATE_URL).json())
+
+
+@pytest.mark.parametrize("field, code", [
+    (_field(key="other"), "compliance_field_duplicate_reference_id"),
+    (_field(reference_id="other"), "compliance_field_duplicate_key"),
+])
+def test_add_field_refuses_a_duplicate_id_with_a_code(client, template, field, code):
+    response = client.post(f"{TEMPLATE_URL}/{template['id']}/fields", json=field)
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == code
+
+
 def test_create_and_add_field_accept_an_enum_with_values(client, db_session):
     db_session.connection().begin_nested()
     body = dict(NEW_TEMPLATE, name="Good vocabulary",

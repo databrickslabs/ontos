@@ -1,7 +1,6 @@
 from typing import Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -106,6 +105,7 @@ class BusinessRolesManager:
         the query finds the steps that hold the id in any case, and the token is
         checked on those.
         """
+        from sqlalchemy import func
         from src.db_models.process_workflows import WorkflowStepDb, ProcessWorkflowDb
         from src.repositories.process_workflows_repository import business_role_refs
 

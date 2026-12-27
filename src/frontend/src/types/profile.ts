@@ -1,3 +1,5 @@
+import type { IdentityIssue } from '@/types/user';
+
 export interface TeamRead {
   id: string;
   name: string;
@@ -29,6 +31,7 @@ export interface UserProfileData {
   user: string | null;
   ip: string | null;
   groups: string[] | null;
+  identity_issue?: IdentityIssue | null;
   role: {
     id: string;
     name: string;

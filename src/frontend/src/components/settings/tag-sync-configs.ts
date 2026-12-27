@@ -86,6 +86,28 @@ export function defaultLifecycleEntry(entityType: string): TagSyncConfig {
   };
 }
 
+/**
+ * Data domain entry with `mapping: 'uc_domain_presence'`: tags each table with the
+ * presence tag (no value) of every Unity Catalog domain it belongs to. It has no key or
+ * value format; the job uses the domain names as keys.
+ */
+export const UC_DOMAIN_PRESENCE_MAPPING = 'uc_domain_presence';
+
+export function supportsUcDomainMapping(entityType: string): boolean {
+  return entityType === 'data_domain';
+}
+
+/** Same as the YAML default: disabled until an admin turns it on. */
+export function defaultUcDomainEntry(): TagSyncConfig {
+  return {
+    entity_type: 'data_domain',
+    mapping: UC_DOMAIN_PRESENCE_MAPPING,
+    enabled: false,
+    tag_key_format: '',
+    tag_value_format: '',
+  };
+}
+
 /** Return a new list with the entry at `index` (or `fallback`, appended) updated. */
 export function upsertEntry(
   configs: TagSyncConfig[],

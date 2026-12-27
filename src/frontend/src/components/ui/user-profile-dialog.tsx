@@ -11,9 +11,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { DialogSkeleton } from '@/components/common/list-view-skeleton';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { User, Users, FolderKanban, Shield } from 'lucide-react';
+import { User, Users, FolderKanban, Shield, AlertTriangle } from 'lucide-react';
 import { UserProfileData, TeamRead, ProjectRead } from '@/types/profile';
 
 interface UserProfileDialogProps {
@@ -243,6 +243,14 @@ export default function UserProfileDialog({ open, onOpenChange }: UserProfileDia
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        {profileData?.identity_issue && (
+          <Alert className="border-amber-500/50 [&>svg]:text-amber-500" data-testid="identity-issue-alert">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>{t(`common:userProfile.identityIssue.${profileData.identity_issue}.title`)}</AlertTitle>
+            <AlertDescription>{t(`common:userProfile.identityIssue.${profileData.identity_issue}.description`)}</AlertDescription>
           </Alert>
         )}
 

@@ -1,3 +1,4 @@
+import { DialogSkeleton } from '@/components/common/list-view-skeleton';
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link as RouterLink } from 'react-router-dom';
@@ -20,7 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Check, XCircle, ExternalLink, ChevronDown } from 'lucide-react';
+import { Check, XCircle, ExternalLink, ChevronDown } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useApi } from '@/hooks/use-api';
 import { useToast } from '@/hooks/use-toast';
@@ -29,6 +30,7 @@ import { approvalEntityTypeLabel, approvalFieldLabel, approvalFieldValue, isEmpt
 import { getUnderlyingEntityDetailPath } from '@/lib/entity-detail-path';
 import { useKnowledgeGraphStore } from '@/stores/knowledge-graph-store';
 import { useDefaultWorkflowText } from '@/lib/workflow-default-texts';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /** Built from GET /api/workflows/for-trigger/for_approval_response (first step used for dialog). */
 interface DefaultResponseWorkflowStep {
@@ -525,8 +527,8 @@ export default function WorkflowApprovalResponseDialog({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {loadingConfig ? (
-          <div className="flex flex-1 items-center justify-center py-8">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          <div className="flex-1 py-8">
+            <DialogSkeleton rows={4} />
           </div>
         ) : (
           <>
@@ -653,7 +655,7 @@ export default function WorkflowApprovalResponseDialog({
                 onClick={() => handleSubmit(false)}
               >
                 {submitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <ActionSpinner />
                 ) : (
                   <XCircle className="h-4 w-4" />
                 )}
@@ -666,7 +668,7 @@ export default function WorkflowApprovalResponseDialog({
                 onClick={() => handleSubmit(true)}
               >
                 {submitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <ActionSpinner />
                 ) : (
                   <Check className="h-4 w-4" />
                 )}

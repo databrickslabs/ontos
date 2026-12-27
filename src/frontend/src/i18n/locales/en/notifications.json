@@ -214,6 +214,9 @@
         "notify-approved": "Your change to the metric view '{{entity_name}}' has been approved and is being delivered.",
         "notify-rejected": "Your change to the metric view '{{entity_name}}' has been rejected."
       },
+      "authority-relation-review-request": {
+        "notify-reviewer": "You have been asked to review Authority Relation '{{entity_name}}'. Complete your Asset Review to confirm it reflects reality."
+      },
       "metadata-generation-review": {
         "notify-requester": "Your generated descriptions have been submitted for review.",
         "notify-approved": "The reviewer approved your generated descriptions.",
@@ -306,6 +309,10 @@
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} you can't see"
+  },
+  "workflowGroupGone": {
+    "title": "Approver group no longer in the workspace",
+    "description": "Workflow \"{{workflow}}\", step \"{{step}}\": the group \"{{group}}\" (id {{groupId}}) no longer exists in the workspace. Its pending approvals reach nobody and need reassigning: change the step's approvers, then decide or restart the waiting requests."
   },
   "metadataGeneration": {
     "reviewAssigned": {

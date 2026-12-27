@@ -51,7 +51,7 @@ def _ids(conn):
 
 def test_revision_chains_onto_the_development_head(migration):
     assert migration.revision == _NAME
-    assert migration.down_revision == 'o6_compliance_value_is_default'
+    assert migration.down_revision == 't3_group_principal_ids'
     assert len(migration.revision) <= 32
 
 
@@ -197,3 +197,23 @@ def test_a_kept_twin_padded_with_tabs_still_grants_its_role(tmp_path, migration)
         identifiers = dict(conn.execute(text("SELECT id, member_identifier FROM team_members")).all())
         assert identifiers['m-tab'] == ' A@example.com '  # still distinct from m-padded's entry
         assert _override_role_ids(conn, '\tA@Example.com ') == ['role-steward', 'role-admin']
+
+
+def test_padded_twins_without_an_unpadded_entry_trim_the_first(tmp_path, migration, caplog):
+    # Trimming one of them duplicates nothing; the second would, so it stays padded
+    engine = create_engine(f"sqlite:///{tmp_path / 'ap1-twins.db'}")
+    with engine.begin() as conn:
+        _create_tables(conn)
+        conn.execute(text(
+            "INSERT INTO team_members VALUES "
+            "('m-p1', 't3', 'user', ' e@example.com', 'Admin'), "
+            "('m-p2', 't3', 'user', 'E@example.com  ', 'Data Steward')"
+        ))
+
+        with caplog.at_level(logging.WARNING, logger='alembic.runtime.migration'):
+            _apply(conn, migration.upgrade)
+
+        identifiers = dict(conn.execute(text("SELECT id, member_identifier FROM team_members")).all())
+        assert identifiers['m-p1'] == 'e@example.com'
+        assert identifiers['m-p2'] == 'E@example.com  '
+        assert 'm-p2' in caplog.text and 'm-p1' not in caplog.text

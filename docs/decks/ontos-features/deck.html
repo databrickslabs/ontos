@@ -1,0 +1,1722 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="assets/ontos-logo.svg" />
+  <title>Ontos · major features</title>
+  <script src="assets/d3.v7.min.js"></script>
+  <style>
+    /* THEME:START — swap this block to rebrand. JS reads these variables at boot (references/theming.md). */
+    :root {
+      --font-display: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --canvas: #F5F4F0;
+      --canvas-2: #EAE8E2;
+      --panel: #FFFFFF;
+      --line: #DEDBD3;
+      --ink: #1C2330;
+      --body-ink: #353B47;
+      --muted: #5B6270;
+      --dim: #858B96;
+      --accent: #2F6FDF;
+      --accent-soft: rgba(47, 111, 223, .14);
+      --ok: #138A5E;
+      --warn: #B7791F;
+      --bad: #C2413A;
+      --focus: rgba(47, 111, 223, .75);
+      --hover: #9AA1AD;
+      --stage: #161C27;
+      --stage-ink: #E9EDF3;
+      --stage-muted: #9AA5B6;
+      --stage-faint: rgba(233, 237, 243, .16);
+      --stage-grid: rgba(233, 237, 243, .08);
+      --viz-1: #7CC0F5;
+      --viz-2: #F2C14E;
+      --viz-3: #8FDDB0;
+      --viz-4: #C3A6F2;
+      --viz-5: #F59E8B;
+      --viz-hot: #FF8A5C;
+      --viz-ok: #6FD3A0;
+      --viz-bad: #FF7A6B;
+      --illus: #E3A93B;
+      --shadow: 0 2px 6px rgba(28, 35, 48, .07), 0 8px 20px rgba(28, 35, 48, .07);
+      --radius: 14px;
+    }
+    /* THEME:END */
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--canvas); color: var(--body-ink); }
+    body { font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+    .deck { position: relative; width: 100%; height: 100%; }
+    .slide {
+      position: absolute; inset: 0;
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+      padding: clamp(24px, 3.2vw, 56px) clamp(36px, 4.8vw, 88px) 22px;
+      opacity: 0; visibility: hidden; transform: translateX(28px);
+      transition: opacity .32s ease, transform .42s cubic-bezier(.2, .75, .2, 1), visibility .32s;
+    }
+    .slide.active { opacity: 1; visibility: visible; transform: none; z-index: 2; }
+    .slide.past { transform: translateX(-28px); }
+    .eyebrow {
+      display: flex; align-items: center; gap: 14px; height: 34px;
+      color: var(--accent); text-transform: uppercase; letter-spacing: .16em; font: 700 13px/1 var(--font-display);
+    }
+    .eyebrow .num {
+      width: 34px; height: 34px; display: grid; place-items: center; flex: none;
+      border: 1px solid var(--accent-soft); border-radius: 50%; letter-spacing: 0; color: var(--ink);
+    }
+    .content { align-self: center; width: 100%; max-width: 1760px; min-height: 0; }
+    .content.fill { align-self: stretch; height: 100%; padding-top: 12px; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+    h1, h2, h3, p { margin-top: 0; }
+    h1, h2, h3 { font-family: var(--font-display); letter-spacing: -.02em; color: var(--ink); }
+    h1 { font-size: clamp(38px, 4.4vw, 62px); line-height: 1.05; max-width: 980px; margin-bottom: 16px; font-weight: 700; }
+    h2 { font-size: clamp(24px, 2.2vw, 38px); line-height: 1.1; margin-bottom: 8px; max-width: 1320px; font-weight: 700; }
+    .lead { font-size: clamp(14px, 1.1vw, 17px); line-height: 1.4; color: var(--muted); max-width: 1180px; margin-bottom: 10px; }
+    .accent { color: var(--accent); }
+    .mono { font-family: var(--font-mono); }
+    .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 8px; color: var(--dim); font-size: 13px; letter-spacing: .04em; }
+    .footer .brand { color: var(--ink); font-weight: 700; }
+    .counter { font-variant-numeric: tabular-nums; }
+    .progress { position: fixed; left: 0; bottom: 0; height: 3px; background: var(--accent); z-index: 20; transition: width .3s ease; }
+    .nav-hint { position: fixed; right: calc(clamp(36px, 4.8vw, 88px) + 78px); bottom: 15px; z-index: 21; color: var(--dim); font-size: 11px; letter-spacing: .08em; display: flex; gap: 14px; align-items: center; }
+    .notes-link { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 700 11px/1 var(--font-display); letter-spacing: .08em; text-transform: uppercase; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+
+    /* ── Cover ── */
+    .title-slide .content { align-self: center; }
+    .cover-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(28px, 4vw, 72px); align-items: center; }
+    .overline { color: var(--accent); font: 700 13px/1 var(--font-display); letter-spacing: .16em; text-transform: uppercase; margin-bottom: 18px; }
+    .accent-bar { width: 64px; height: 6px; background: var(--accent); border-radius: 3px; margin: 16px 0 26px; }
+    .subtitle { max-width: 720px; color: var(--muted); font-size: clamp(16px, 1.5vw, 20px); line-height: 1.45; }
+    .meta { margin-top: 30px; display: flex; gap: 28px; color: var(--dim); letter-spacing: .04em; font-size: 13px; }
+    .cover-art { position: relative; background: var(--stage); border-radius: 18px; aspect-ratio: 1.6; box-shadow: var(--shadow); overflow: hidden; }
+    .cover-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    /* ── Shared figure chrome ── */
+    .fig { display: grid; min-height: 0; min-width: 0; gap: 10px; }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; height: 38px; min-width: 0; }
+    .ctrl-label { color: var(--dim); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; margin-right: 6px; }
+    .state-btn {
+      appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; white-space: nowrap;
+      height: 34px; padding: 0 13px 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font: 500 14px/1 var(--font-body);
+      transition: background .2s ease, color .2s ease, border-color .2s ease;
+    }
+    .state-btn i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--canvas-2); color: var(--ink); font: 700 11px/1 var(--font-display); }
+    .state-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .state-btn.active i { background: var(--accent); color: #fff; }
+    .illus-tag { margin-left: auto; color: var(--dim); font: 500 12px/1 var(--font-mono); white-space: nowrap; }
+    .illus-tag::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--illus); margin-right: 7px; }
+    .stage { position: relative; background: var(--stage); border-radius: var(--radius); overflow: hidden; min-height: 0; min-width: 0; box-shadow: var(--shadow); }
+    .stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .stage svg text, .cover-art svg text { font-family: var(--font-body); }
+    .stage svg .mono, .cover-art svg .mono { font-family: var(--font-mono); }
+    .caption-band {
+      background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); padding: 8px 18px; min-width: 0;
+      display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: center; overflow: hidden;
+    }
+    .cb-what { color: var(--ink); font-size: 13.5px; line-height: 1.34; max-height: calc(2 * 1.34em); overflow: hidden; }
+    .cb-num { color: var(--muted); font: 400 12px/1.38 var(--font-mono); border-left: 2px solid var(--accent); padding-left: 12px; max-height: calc(2 * 1.38em); overflow: hidden; }
+    .cb-num b { color: var(--accent); font-weight: 600; }
+    .side-panel { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
+    .sp-kicker { color: var(--accent); font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .side-panel h3 { margin: 0; font: 700 16px/1.25 var(--font-display); color: var(--ink); letter-spacing: -.01em; height: 2.5em; flex: none; overflow: hidden; }
+    .side-panel p { margin: 0; color: var(--body-ink); font-size: 13px; line-height: 1.4; }
+    .sp-label { color: var(--dim); font: 700 9.5px/1.2 var(--font-display); letter-spacing: .13em; text-transform: uppercase; margin-top: 2px; }
+    .sp-foot { margin-top: auto; color: var(--dim); font-size: 12px; line-height: 1.4; border-top: 1px solid var(--line); padding-top: 8px; }
+    .kv { width: 100%; border-collapse: collapse; font: 400 12.5px/1.25 var(--font-mono); }
+    .kv td { padding: 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .kv td:first-child { color: var(--dim); padding-right: 10px; white-space: nowrap; }
+    .kv td:last-child { color: var(--ink); text-align: right; }
+    .kv tr.hot td:last-child { color: var(--accent); font-weight: 600; }
+    .prov { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 8px; border-radius: 999px; font: 600 10.5px/1 var(--font-mono); letter-spacing: .02em; white-space: nowrap; }
+    .prov.stated { background: var(--ink); color: #fff; border: 1px solid var(--ink); }
+    .prov.suggested { background: transparent; color: var(--muted); border: 1px dashed var(--muted); }
+    .prov.computed { background: var(--accent-soft); color: var(--accent); border: 1px solid transparent; }
+
+    /* step track (overlay beats; reusable for any stepped figure) */
+    .step-track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; position: relative; }
+    .step-track::before { content: ""; position: absolute; left: 10%; right: 10%; top: 17px; height: 2px; background: var(--line); }
+    .step { appearance: none; border: 0; background: none; cursor: pointer; position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0 2px; font-family: var(--font-body); min-width: 0; }
+    .step i { font-style: normal; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--panel); border: 1.5px solid var(--line); color: var(--ink); font: 700 13px/1 var(--font-display); transition: background .2s ease, border-color .2s ease, color .2s ease; }
+    .step span { font: 500 12.5px/1.1 var(--font-body); color: var(--muted); white-space: nowrap; }
+    .step.done i { background: var(--canvas-2); border-color: var(--hover); }
+    .step.active i { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 0 0 4px var(--accent-soft); }
+    .step.active span { color: var(--ink); font-weight: 700; }
+
+    /* Mouse clicks never leave a ring; only keyboard focus draws one. Hover is neutral so a stale :hover never reads as a selection. */
+    .deck button:focus, .rail button:focus { outline: none; }
+    .deck button:focus-visible, .rail button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (hover: hover) {
+      .state-btn:not(.active):hover, .mx-cell:not(.active):hover, .notes-link:hover { border-color: var(--hover); }
+      .step:not(.active):hover i { border-color: var(--hover); }
+    }
+
+    /* ── 02 matrix + drawer ── */
+    .matrix-fig { grid-template-columns: minmax(0, 1fr) clamp(290px, 24vw, 380px); gap: 16px; }
+    .mx-wrap { background: var(--stage); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px 16px; display: grid; grid-template-rows: 20px minmax(0, 1fr); gap: 10px; min-height: 0; min-width: 0; }
+    .mx-legend { display: flex; align-items: center; gap: 16px; color: var(--stage-muted); font: 500 11.5px/1 var(--font-mono); white-space: nowrap; min-width: 0; }
+    .mx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .mx-legend i { width: 12px; height: 12px; border-radius: 3px; }
+    .mx-legend .illus-tag { color: var(--stage-muted); }
+    .mx-grid { display: grid; grid-template-columns: clamp(86px, 7.4vw, 124px) repeat(4, minmax(0, 1fr)) clamp(70px, 5.6vw, 92px); grid-template-rows: 24px repeat(6, minmax(0, 1fr)); gap: 6px; min-height: 0; }
+    .mx-th { color: var(--stage-ink); font: 700 10.5px/1 var(--font-display); letter-spacing: .12em; text-transform: uppercase; align-self: end; padding: 0 4px 6px; border-bottom: 1px solid var(--stage-faint); white-space: nowrap; }
+    .mx-rh { color: var(--stage-ink); font: 700 13px/1.2 var(--font-display); display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 10px; border-radius: 9px; background: rgba(255, 255, 255, .05); min-height: 0; }
+    .mx-rh span, .mx-total span { font: 500 10.5px/1 var(--font-mono); color: var(--stage-muted); }
+    .mx-cell {
+      appearance: none; cursor: pointer; border: 1px solid var(--stage-faint); border-radius: 9px; color: var(--stage-ink); min-height: 0; min-width: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-family: var(--font-mono);
+      transition: border-color .2s ease, box-shadow .2s ease;
+    }
+    .mx-cell b { font: 600 17px/1 var(--font-mono); }
+    .mx-cell span { font: 500 10.5px/1 var(--font-mono); color: var(--stage-muted); }
+    .mx-cell.active { border-color: var(--stage-ink); box-shadow: inset 0 0 0 2px var(--stage-ink); }
+    .mx-total { color: var(--stage-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: 600 14px/1 var(--font-mono); }
+    .drawer .dr-chips { display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; height: 53px; overflow: hidden; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--canvas-2); color: var(--ink); font: 500 11.5px/1 var(--font-mono); white-space: nowrap; }
+    .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+    .chip.late { background: rgba(194, 65, 58, .1); color: var(--bad); }
+    .chip.late i { background: var(--bad); }
+    .prov-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 12.5px; line-height: 1.38; color: var(--body-ink); height: calc(3 * 1.38em); overflow: hidden; }
+
+    /* ── 01 feature map (network with lenses) ── */
+    .net-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+    .net-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 21vw, 340px); gap: 14px; min-height: 0; min-width: 0; }
+    .net-side p { height: calc(4 * 1.4em); flex: none; overflow: hidden; }
+    .sp-launch { margin-top: auto; height: 32px; flex: none; display: flex; align-items: center; }
+    .prov-tag { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--dim); font: 500 12px/1 var(--font-mono); white-space: nowrap; }
+
+    /* ── 02 governance matrix (matrix + drawer) ── */
+    .gm-fig { grid-template-columns: minmax(0, 1fr) clamp(290px, 24vw, 380px); gap: 16px; }
+    .gm-grid { display: grid; grid-template-columns: clamp(104px, 8.4vw, 150px) repeat(8, minmax(0, 1fr)) clamp(46px, 3.8vw, 64px); grid-template-rows: 30px repeat(16, minmax(0, 1fr)); gap: 3px 4px; min-height: 0; }
+    .gm-th { color: var(--stage-ink); font: 700 10px/1.1 var(--font-display); letter-spacing: .05em; text-transform: uppercase; align-self: end; text-align: center; padding: 0 2px 4px; border-bottom: 1px solid var(--stage-faint); white-space: nowrap; overflow: hidden; display: flex; flex-direction: column; gap: 3px; align-items: center; }
+    .gm-th span { font: 500 9.5px/1 var(--font-mono); color: var(--stage-muted); letter-spacing: 0; text-transform: none; }
+    .gm-th.hot { color: var(--viz-hot); }
+    .gm-rh { color: var(--stage-ink); font: 600 11.5px/1 var(--font-display); display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: rgba(255, 255, 255, .05); min-height: 0; white-space: nowrap; overflow: hidden; }
+    .gm-cell {
+      appearance: none; cursor: pointer; border: 1px solid var(--stage-faint); border-radius: 6px; background: rgba(255, 255, 255, .03); color: var(--stage-muted);
+      min-height: 0; min-width: 0; padding: 0; display: grid; place-items: center; font: 600 12px/1 var(--font-mono);
+      transition: border-color .2s ease, box-shadow .2s ease;
+    }
+    .gm-cell.y { background: rgba(124, 192, 245, .26); color: var(--stage-ink); }
+    .gm-cell.s { background: rgba(124, 192, 245, .1); color: var(--viz-1); }
+    .gm-cell.active { border-color: var(--stage-ink); box-shadow: inset 0 0 0 2px var(--stage-ink); }
+    .gm-cell.gap { border-style: dashed; border-color: var(--viz-hot); }
+    .gm-total { color: var(--stage-muted); display: flex; align-items: center; justify-content: center; font: 500 11px/1 var(--font-mono); }
+    .side-panel.gm-drawer .dr-chips { display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start; height: 81px; flex: none; overflow: hidden; }
+    .gm-drawer .chip i { background: var(--accent); }
+    .gm-drawer .chip.off { background: transparent; color: var(--dim); border: 1px dashed var(--line); }
+    .gm-drawer .chip.off i { background: var(--line); }
+    .gm-drawer .kv td:last-child { white-space: nowrap; }
+
+    /* ── 03 lifecycle (pipeline rows) ── */
+    .lc-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+
+    /* ── 04 MCP tools (stepped morph) ── */
+    .mt-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+
+    /* ── 05 feature timeline ── */
+    .tl-fig { grid-template-rows: 38px minmax(0, 1fr) 58px; }
+
+    /* ── 06 discussion ── */
+    .discuss { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(20px, 2.4vw, 40px); margin-top: 6px; align-self: start; }
+    .discuss .col { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: clamp(18px, 1.8vw, 26px) clamp(20px, 2vw, 30px); }
+    .discuss .col.q { background: var(--stage); }
+    .discuss .kicker { color: var(--accent); font: 700 12px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }
+    .discuss .col.q .kicker { color: var(--viz-hot); }
+    .discuss ol { margin: 14px 0 0; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 10px; }
+    .discuss li { counter-increment: n; display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: baseline; font-size: clamp(14px, 1.15vw, 17px); line-height: 1.4; color: var(--body-ink); }
+    .discuss li::before { content: counter(n, decimal-leading-zero); color: var(--accent); font: 700 14px/1 var(--font-display); }
+    .discuss .col.q li { color: var(--stage-ink); }
+    .discuss .col.q li::before { color: var(--viz-hot); }
+    @media (hover: hover) { .gm-cell:not(.active):hover { border-color: var(--hover); } }
+    @media (max-height: 800px) { .side-panel.gm-drawer .dr-chips { height: 76px; } }
+    /* ── Position rail: one OUTLINE renders sections › subsections › pips. The box is pinned; contents grow inside it. ── */
+    .rail {
+      --rail-w: 1060px; --rail-gutter: clamp(36px, 4.8vw, 88px);
+      position: fixed; z-index: 15; top: clamp(24px, 3.2vw, 56px);
+      left: calc(100vw - var(--rail-gutter) - var(--rail-w)); right: var(--rail-gutter);
+      height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 13px; overflow: hidden;
+    }
+    .rail.is-hidden { visibility: hidden; }
+    .rail-sec { display: flex; align-items: center; gap: 9px; flex: none; }
+    .rail-sname { position: relative; appearance: none; background: none; cursor: pointer; border: 0; border-radius: 2px; padding: 0 0 7px; white-space: nowrap; flex: none; font: 700 9.5px/1 var(--font-display); letter-spacing: .13em; text-transform: uppercase; color: var(--dim); transition: color .22s ease; }
+    .rail-sname::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(28, 35, 48, .09); border-radius: 2px; }
+    .rail-fill { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; z-index: 1; background: var(--hover); border-radius: 2px; transition: width .3s ease, background .22s ease; }
+    .rail-sec.is-past .rail-sname { color: var(--muted); }
+    .rail-sec.is-open .rail-sname { color: var(--accent); }
+    .rail-sec.is-open .rail-fill { background: var(--accent); }
+    .rail-subs { display: none; }
+    .rail-sec.is-open .rail-subs { display: flex; align-items: center; gap: 8px; flex: none; }
+    .rail-sec.is-open .rail-subs::before { content: "\203a"; flex: none; font: 400 13px/1 var(--font-display); color: var(--accent); opacity: .6; }
+    .rail-sub { display: flex; align-items: center; gap: 6px; flex: none; padding: 3px 0; border: 1px solid transparent; border-radius: 999px; }
+    .rail-sub.is-open { background: rgba(255, 255, 255, .75); border-color: var(--line); padding: 3px 7px 3px 10px; }
+    .rail-uname { appearance: none; border: 0; background: none; cursor: pointer; flex: none; padding: 0; white-space: nowrap; border-radius: 2px; font: 500 11.5px/1 var(--font-body); color: var(--dim); }
+    .rail-sub.is-past .rail-uname { color: var(--muted); }
+    .rail-sub.is-open .rail-uname { color: var(--ink); font-weight: 600; }
+    .rail-pips { display: none; }
+    .rail-sub.is-open .rail-pips { display: flex; align-items: center; }
+    .rail-pip { appearance: none; border: 0; background: none; cursor: pointer; width: 12px; height: 18px; padding: 0; border-radius: 4px; display: grid; place-items: center; }
+    .rail-pip i { width: 5px; height: 5px; border-radius: 50%; background: rgba(28, 35, 48, .22); }
+    .rail-pip.is-past i { background: var(--hover); }
+    .rail-pip.is-here i { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .rail-sec.is-appendix .rail-sname { padding-bottom: 0; font-size: 8.5px; letter-spacing: .1em; }
+    .rail-sec.is-appendix .rail-sname::after, .rail-sec.is-appendix .rail-fill { display: none; }
+    @media (max-width: 1480px) { .rail { left: auto; gap: 10px; } .rail-sec.is-open .rail-subs { display: none; } }
+
+    /* Compact presenting size (1280x720 and similar): tighten type inside fixed tracks, never the tracks' existence. */
+    @media (max-height: 800px) {
+      .side-panel { padding: 11px 14px; gap: 6px; }
+      .side-panel h3 { font-size: 14.5px; }
+      .side-panel p, .prov-row { font-size: 12px; line-height: 1.34; }
+      .kv { font-size: 11.5px; }
+      .kv td { padding: 3px 0; }
+      .mx-cell b { font-size: 15px; }
+      .chip { height: 22px; font-size: 11px; }
+      .drawer .dr-chips { height: 49px; }
+    }
+    @media (max-width: 900px) { .slide { padding: 28px 30px 24px; } .rail { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .slide, .rail-fill, .progress, .state-btn, .step i { transition: none; } }
+    @media print {
+      html, body { overflow: visible; height: auto; }
+      .slide { position: relative; opacity: 1; visibility: visible; transform: none; page-break-after: always; height: 100vh; }
+      .rail, .nav-hint, .progress { display: none; }
+    }
+    /* BO:CSS START — "See how it works" blowouts. Every selector carries bo-; no shared rule changes.
+       Stacking: rail 15 < overlay 19 < progress 20 < nav hint 21, so "Open speaker notes" stays usable. */
+    .bo-overlay {
+      position: fixed; inset: 0; z-index: 19; background: var(--canvas);
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+      padding: clamp(24px, 3.2vw, 56px) clamp(36px, 4.8vw, 88px) 22px;
+      opacity: 0; visibility: hidden; transform: translateY(10px);
+      transition: opacity .26s ease, transform .36s cubic-bezier(.2, .75, .2, 1), visibility 0s linear .36s;
+    }
+    .bo-overlay.is-open { opacity: 1; visibility: visible; transform: none; transition: opacity .26s ease, transform .36s cubic-bezier(.2, .75, .2, 1), visibility 0s; }
+    .bo-overlay.no-anim { transition: none; }
+    .bo-overlay:focus { outline: none; }
+    .bo-overlay button:focus { outline: none; }
+    .bo-overlay button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    .bo-eyebrow { min-width: 0; }
+    .bo-eyebrow .bo-crumb { color: var(--dim); letter-spacing: .14em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; padding: 3px 0; margin: -3px 0; }
+    .bo-eyebrow .prov { text-transform: none; letter-spacing: .02em; }
+    .bo-close {
+      appearance: none; flex: none; margin-left: auto; height: 32px; padding: 0 8px 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+      color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font: 500 13.5px/1 var(--font-body); letter-spacing: 0; text-transform: none; white-space: nowrap;
+    }
+    .bo-close kbd { font: 500 11px/1 var(--font-mono); color: var(--muted); background: var(--canvas-2); border-radius: 5px; padding: 4px 6px; }
+    .bo-fig { display: grid; grid-template-rows: 50px minmax(0, 1fr) 58px; gap: 10px; min-height: 0; }
+    .bo-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 21vw, 340px); gap: 14px; min-height: 0; }
+    .bo-body { display: flex; flex-direction: column; gap: 7px; min-height: 0; }
+    .bo-launch {
+      appearance: none; height: 30px; padding: 0 10px 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+      color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+      font: 700 10.5px/1 var(--font-display); letter-spacing: .12em; text-transform: uppercase; transition: border-color .2s ease;
+    }
+    .bo-launch svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .bo-launch[hidden] { display: inline-flex; visibility: hidden; }
+    .bo-body p { margin: 0; }
+    .bo-list { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 7px; }
+    .bo-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 9px; align-items: center; font-size: 13px; line-height: 1.3; color: var(--body-ink); }
+    .bo-badge { width: 22px; height: 22px; border-radius: 50%; background: var(--viz-hot); color: var(--stage); font: 700 11.5px/22px var(--font-display); text-align: center; }
+    @media (hover: hover) { .bo-launch:hover, .bo-close:hover { border-color: var(--hover); } }
+    @media (prefers-reduced-motion: reduce) { .bo-overlay { transition: none; } }
+    @media print { .bo-overlay { display: none; } }
+    /* BO:CSS END */
+  </style>
+</head>
+<body>
+  <!-- retired-slide-ids: (none yet) — append ids here when a slide is deleted; they are never reused -->
+  <main class="deck">
+
+    <!-- 00 · Opening · layout: cover — title, the feature counts, and a quiet motif of the feature network the deck opens with -->
+    <section class="slide title-slide active" data-slide-id="cover" aria-label="Title">
+      <div></div>
+      <div class="content">
+        <div class="cover-grid">
+          <div>
+            <div class="overline">Ontos · major features</div>
+            <h1>One governance layer for <span class="accent">data products, contracts and meaning</span></h1>
+            <div class="accent-bar" aria-hidden="true"></div>
+            <p class="subtitle"><span data-fact="net.features.n"></span> features, <span data-fact="api.total"></span> API endpoints and <span data-fact="mcp.n"></span> MCP tools, read straight from the code. Every number in this deck is computed from the repository at commit <span class="mono" data-fact="src.commit"></span>.</p>
+            <div class="meta"><span>Runs as a Databricks App</span><span>Open source · databrickslabs/ontos</span></div>
+          </div>
+          <div class="cover-art" id="cover-art" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 01 · Platform · layout: network-lens — the feature network re-read through four lenses, with the publication walk-through as a blowout -->
+    <section class="slide viz" data-slide-id="feature-map" data-sample="real" aria-label="Ontos features as one network">
+      <div class="eyebrow"><span class="num"></span> Feature map</div>
+      <div class="content fill">
+        <h2>Data contracts and workflows are the most connected of Ontos's <span data-fact="net.features.n"></span> features</h2>
+        <p class="lead">Each node is a feature; a line joins two features whose backend modules import each other at least <span data-fact="net.edgeMin"></span> times. Lenses restyle or regroup the same nodes; positions were solved offline.</p>
+        <div class="fig net-fig">
+          <div class="controls" role="group" aria-label="Lens">
+            <span class="ctrl-label">Lens</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Structure</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Bridges</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Communities</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Reached by MCP</button>
+            <span class="prov-tag"><span class="prov computed">Computed</span>from imports at <span data-fact="src.commit"></span></span>
+          </div>
+          <div class="net-main">
+            <div class="stage" id="stage-net"></div>
+            <div class="side-panel net-side" aria-live="polite">
+              <div class="sp-kicker" id="net-kicker"></div>
+              <h3 id="net-head"></h3>
+              <p id="net-body"></p>
+              <table class="kv" id="net-kv"></table>
+              <div class="sp-launch">
+                <button type="button" class="bo-launch" data-bo-launch="publish" aria-haspopup="dialog" hidden>See how a publish request flows<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button>
+              </div>
+            </div>
+          </div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="net-what"></div><div class="cb-num" id="net-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 02 · Platform · layout: matrix-drawer — capability × entity matrix from the panel matrix rule, each cell opens a fixed-slot drawer -->
+    <section class="slide viz" data-slide-id="governance-kit" data-sample="real" aria-label="Governance capabilities by entity">
+      <div class="eyebrow"><span class="num"></span> Governance kit</div>
+      <div class="content fill">
+        <h2>Data products and contracts carry the full kit: <span data-fact="gm.top.n"></span> of <span data-fact="gm.caps.n"></span> shared capabilities each</h2>
+        <p class="lead">Rows are cross-cutting capabilities, columns are entity types, as stated in the entity panel matrix. Click any cell: the drawer names the table and panel behind it.</p>
+        <div class="fig gm-fig">
+          <div class="mx-wrap">
+            <div class="mx-legend">
+              <span><i class="lg-y"></i>supported</span>
+              <span><i class="lg-s"></i>summary only (Σ)</span>
+              <span><i class="lg-n"></i>not offered</span>
+              <span><i class="lg-gap"></i>missing where products and contracts have it</span>
+            </div>
+            <div class="gm-grid" id="gm-grid" role="group" aria-label="Capabilities by entity type"></div>
+          </div>
+          <div class="side-panel drawer gm-drawer" id="gm-drawer" aria-live="polite">
+            <div class="sp-kicker" id="gm-kicker"></div>
+            <h3 id="gm-head"></h3>
+            <table class="kv" id="gm-kv"></table>
+            <div class="sp-label">Entity types that carry it</div>
+            <div class="dr-chips" id="gm-chips"></div>
+            <div class="prov-row"><span class="prov stated">Stated</span><span id="gm-stated"></span></div>
+            <div class="prov-row"><span class="prov suggested">Suggested</span><span id="gm-suggested"></span></div>
+            <div class="sp-foot">Source: the entity panel matrix rule, the single source of truth for which shared panels each entity shows.</div>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 03 · Lifecycle · layout: pipeline-rows — one data product token moves along the status row while the default workflows of each stage light up below -->
+    <section class="slide viz" data-slide-id="product-lifecycle" data-sample="real" aria-label="Data product lifecycle and its default workflows">
+      <div class="eyebrow"><span class="num"></span> Lifecycle</div>
+      <div class="content fill">
+        <h2><span data-fact="lc.gates.word"></span> default workflows gate a data product between its first review and retirement</h2>
+        <p class="lead">The top row is the status model a data product moves through. Step through the stages: the cards below are the default workflows that fire there, with each workflow's happy-path steps.</p>
+        <div class="fig lc-fig">
+          <div class="controls" role="group" aria-label="Stage">
+            <span class="ctrl-label">Stage</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Draft</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Review</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Activate</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Publish &amp; certify</button>
+            <button type="button" class="state-btn" data-state="4" aria-pressed="false"><i>5</i>Retire</button>
+            <span class="prov-tag"><span class="prov stated">Stated</span>default_workflows.yaml</span>
+          </div>
+          <div class="stage" id="stage-lc"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="lc-what"></div><div class="cb-num" id="lc-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 04 · AI · layout: stepped-morph — one dot per MCP tool, regrouped by domain, writes colored, then ranked -->
+    <section class="slide viz" data-slide-id="mcp-tools" data-sample="real" aria-label="MCP tools, read and write">
+      <div class="eyebrow"><span class="num"></span> MCP tools</div>
+      <div class="content fill">
+        <h2>AI assistants get <span data-fact="mcp.n"></span> MCP tools, and <span data-fact="mcp.writes"></span> of them can change governed metadata</h2>
+        <p class="lead">Each dot is one tool in the default MCP registry. The same dots regroup by domain, then the tools that create, update, link or delete turn orange.</p>
+        <div class="fig mt-fig">
+          <div class="controls" role="group" aria-label="Arrangement">
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>The registry</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>By domain</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Writes in color</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>Ranked by write share</button>
+            <span class="prov-tag"><span class="prov computed">Computed</span>tools/registry.py</span>
+          </div>
+          <div class="stage" id="stage-mt"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="mt-what"></div><div class="cb-num" id="mt-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 05 · Momentum · layout: timeline — one dot per feature commit in fixed lanes, revealed quarter by quarter -->
+    <section class="slide viz" data-slide-id="feature-timeline" data-sample="real" aria-label="Feature commits by area and month">
+      <div class="eyebrow"><span class="num"></span> Feature work</div>
+      <div class="content fill">
+        <h2>Workflows and governance drew the most feature work in 2026: <span data-fact="tl.top.n"></span> of <span data-fact="tl.n"></span> feature commits</h2>
+        <p class="lead">Each dot is one <span class="mono">feat</span> commit on the development branch, placed in its area's lane and month. Step through the quarters; the lane totals count what is revealed.</p>
+        <div class="fig tl-fig">
+          <div class="controls" role="group" aria-label="Period">
+            <span class="ctrl-label">Through</span>
+            <button type="button" class="state-btn active" data-state="0" aria-pressed="true"><i>1</i>Q1</button>
+            <button type="button" class="state-btn" data-state="1" aria-pressed="false"><i>2</i>Q2</button>
+            <button type="button" class="state-btn" data-state="2" aria-pressed="false"><i>3</i>Q3</button>
+            <button type="button" class="state-btn" data-state="3" aria-pressed="false"><i>4</i>October</button>
+            <span class="prov-tag"><span class="prov computed">Computed</span>git log · feat commits</span>
+          </div>
+          <div class="stage" id="stage-tl"></div>
+          <div class="caption-band" aria-live="polite"><div class="cb-what" id="tl-what"></div><div class="cb-num" id="tl-num"></div></div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+    <!-- 06 · Close · layout: discussion — what the code shows beside the questions it raises -->
+    <section class="slide" data-slide-id="next-questions" aria-label="Questions to answer next">
+      <div class="eyebrow"><span class="num"></span> Discussion</div>
+      <div class="content fill">
+        <h2>The next features should close parity gaps and put AI writes behind the same workflows</h2>
+        <p class="lead">Five findings, each computed on an earlier slide, and the questions they raise for the roadmap.</p>
+        <div class="discuss">
+          <div class="col">
+            <div class="kicker">What the code shows</div>
+            <ol>
+              <li><span>Data contracts and workflows are the most connected features, coupled to <b data-fact="net.contracts.deg"></b> and <b data-fact="net.workflows.deg"></b> others.</span></li>
+              <li><span>Products and contracts carry <b data-fact="gm.top.n"></b> of <span data-fact="gm.caps.n"></span> shared capabilities; <b data-fact="gm.gaps.n"></b> cells elsewhere are parity gaps.</span></li>
+              <li><span><b data-fact="lc.gates.n"></b> default workflows gate a data product's lifecycle, none of them on create.</span></li>
+              <li><span><b data-fact="mcp.writes"></b> of <span data-fact="mcp.n"></span> MCP tools write, and MCP reaches <b data-fact="net.reach.n"></b> of <span data-fact="net.features.n"></span> features directly.</span></li>
+              <li><span>Workflows and governance took <b data-fact="tl.top.n"></b> of <span data-fact="tl.n"></span> feature commits this year.</span></li>
+            </ol>
+          </div>
+          <div class="col q">
+            <div class="kicker">Questions to answer next</div>
+            <ol>
+              <li>Which of the <b data-fact="gm.gaps.n"></b> parity gaps on tables and datasets matter most to stewards?</li>
+              <li>Should an MCP write pass the same review and approval workflows as a write from the UI?</li>
+              <li>Which unreached features should MCP expose next: workflows, compliance or lineage?</li>
+              <li>Does a data product need a gate on create, or is the review request early enough?</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span class="brand">Ontos</span><span class="counter"></span></div>
+    </section>
+
+  </main>
+
+  <!-- BO:MARKUP START -->
+  <div class="bo-overlay" id="bo-overlay" role="dialog" aria-modal="true" aria-labelledby="bo-title" aria-hidden="true" tabindex="-1">
+    <div class="eyebrow bo-eyebrow">
+      <span class="num" id="bo-num"></span><span>See how it works</span><span class="bo-crumb" id="bo-crumb"></span><span class="prov" id="bo-prov"></span>
+      <button type="button" class="bo-close" aria-label="Close and return to the slide">Close<kbd>Esc</kbd></button>
+    </div>
+    <div class="content fill">
+      <h2 id="bo-title"></h2>
+      <p class="lead" id="bo-lead"></p>
+      <div class="bo-fig">
+        <div class="step-track bo-beats" id="bo-beats" role="group" aria-label="Beats"></div>
+        <div class="bo-main">
+          <div class="stage" id="bo-stage"></div>
+          <div class="side-panel bo-side" aria-live="polite">
+            <div class="sp-kicker" id="bo-kicker"></div>
+            <h3 id="bo-head"></h3>
+            <div class="bo-body" id="bo-body"></div>
+          </div>
+        </div>
+        <div class="caption-band" aria-live="polite"><div class="cb-what" id="bo-what"></div><div class="cb-num" id="bo-cnum"></div></div>
+      </div>
+    </div>
+    <div class="footer"><span class="brand">Ontos</span><span class="counter" id="bo-count"></span></div>
+  </div>
+  <!-- BO:MARKUP END -->
+  <div class="progress" aria-hidden="true"></div>
+  <nav class="rail" aria-label="Where you are in the deck"></nav>
+  <div class="nav-hint">
+    <button type="button" class="notes-link" id="open-notes">Open speaker notes</button>
+    <span>← → · Space</span>
+  </div>
+
+  <script>
+  /* ───────── Core runtime: config, theme, shared helpers. No slide-specific code here. ───────── */
+  // Must match speaker-notes.html (static_checks.py compares them).
+  window.DECK_CFG = {
+    channel: 'ontos-features-deck',
+    storageKey: 'ontos-features-slide',
+    notesFile: 'speaker-notes.html',
+    notesWindow: 'ontos-features-notes',
+  };
+
+  // Theme: every color the SVG code uses is read from the THEME block's CSS variables.
+  const COL = (() => {
+    const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+    return {
+      stage: v('--stage'), ink: v('--stage-ink'), muted: v('--stage-muted'), faint: v('--stage-faint'), grid: v('--stage-grid'),
+      accent: v('--accent'), hot: v('--viz-hot'), ok: v('--viz-ok'), bad: v('--viz-bad'), illus: v('--illus'),
+      cat: [v('--viz-1'), v('--viz-2'), v('--viz-3'), v('--viz-4'), v('--viz-5')],
+      fontBody: v('--font-body'), fontMono: v('--font-mono'),
+    };
+  })();
+
+  // Seeded PRNG: every "random" placement is identical on every load. Never call Math.random in a figure.
+  function mulberry32(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  const RM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EASE = d3.easeCubicInOut;
+  const DUR = { move: 750, fade: 380, stagger: 24 };
+  // Animated → eased transition; otherwise (re-entry, reduced motion) stop anything in flight and set the end state.
+  function T(sel, animate, dur = DUR.move, delay = 0) {
+    sel.interrupt();
+    if (!animate || RM) return sel;
+    return sel.transition().duration(dur).delay(delay).ease(EASE);
+  }
+
+  const fmtPct = x => `${Math.round(x * 100)}%`;
+  const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  const word = n => WORDS[n] ?? String(n);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const list = a => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
+
+  function svgIn(host, w, h) {
+    host.querySelectorAll('svg').forEach(s => s.remove());
+    return d3.select(host).append('svg').attr('viewBox', `0 0 ${w} ${h}`).attr('preserveAspectRatio', 'xMidYMid meet');
+  }
+  // State buttons: one handler, aria-pressed kept in sync. Mouse presses never take focus (engine), keyboard focus is kept.
+  function bindButtons(slide, selector, onPick, attr = 'state') {
+    const btns = [...slide.querySelectorAll(selector)];
+    btns.forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); onPick(b.dataset[attr]); }));
+    return (value) => {
+      btns.forEach(b => {
+        const on = b.dataset[attr] === String(value);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+    };
+  }
+  function arrowMarker(svg, id, color, size = 7) {
+    let defs = svg.select('defs');
+    if (defs.empty()) defs = svg.append('defs');
+    defs.append('marker').attr('id', id).attr('viewBox', '0 0 10 10').attr('refX', 9).attr('refY', 5)
+      .attr('markerWidth', size).attr('markerHeight', size).attr('orient', 'auto-start-reverse')
+      .append('path').attr('d', 'M0,0 L10,5 L0,10 z').attr('fill', color);
+  }
+  const halo = sel => sel.attr('paint-order', 'stroke').attr('stroke', COL.stage).attr('stroke-width', 4).attr('stroke-linejoin', 'round');
+
+  // Real SVG text measurement (viewBox units, so the result is the same at every viewport). Fonts must be loaded first.
+  const textW = (() => {
+    const cache = new Map();
+    let node = null;
+    return (s, size = 12, { weight = 400, mono = false } = {}) => {
+      const key = `${size}|${weight}|${mono}|${s}`;
+      if (cache.has(key)) return cache.get(key);
+      if (!node) {
+        const svg = d3.select(document.body).append('svg').attr('aria-hidden', 'true').attr('width', 10).attr('height', 10)
+          .style('position', 'absolute').style('left', '-10000px').style('top', '0').style('visibility', 'hidden');
+        node = svg.append('text').node();
+      }
+      node.setAttribute('font-size', size);
+      node.setAttribute('font-weight', weight);
+      node.setAttribute('font-family', mono ? COL.fontMono : COL.fontBody);
+      node.textContent = String(s);
+      const w = node.getComputedTextLength();
+      cache.set(key, w);
+      return w;
+    };
+  })();
+  function wrapLines(text, maxW, size = 12, o = {}) {
+    const lines = [];
+    let cur = '';
+    String(text).split(/\s+/).forEach(w => {
+      const next = cur ? `${cur} ${w}` : w;
+      if (cur && textW(next, size, o) > maxW) { lines.push(cur); cur = w; } else cur = next;
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  // Auto-fit: shrink until the text fits maxLines × maxW; if it never fits, truncate and report (the harness fails on console errors).
+  function fillText(t, text, { size = 13, minSize = 10, lineH = 1.3, maxW = 300, maxLines = 2, weight = 400, mono = false } = {}) {
+    let s = size, lines = wrapLines(text, maxW, s, { weight, mono });
+    while (lines.length > maxLines && s > minSize) { s -= 0.5; lines = wrapLines(text, maxW, s, { weight, mono }); }
+    if (lines.length > maxLines) {
+      console.error(`fillText: "${text.slice(0, 40)}…" needs ${lines.length} lines at ${s}px, has ${maxLines}`);
+      lines = lines.slice(0, maxLines);
+    }
+    const x = t.attr('x');
+    t.attr('font-size', s).attr('font-weight', weight).selectAll('tspan').remove();
+    lines.forEach((l, i) => t.append('tspan').attr('x', x).attr('dy', i ? s * lineH : 0).text(l));
+    return t;
+  }
+  function textBlock(g, x, y, text, o = {}) {
+    const t = g.append('text').attr('x', x).attr('y', y).attr('fill', o.fill || COL.ink).attr('text-anchor', o.anchor || 'start');
+    if (o.mono) t.attr('class', 'mono');
+    return fillText(t, text, o);
+  }
+  function illusTag(svg, x, y, text = 'Illustrative') {
+    const g = svg.append('g').attr('class', 'illus').attr('pointer-events', 'none');
+    g.append('text').attr('x', x).attr('y', y).attr('text-anchor', 'end').attr('class', 'mono').attr('font-size', 11.5).attr('fill', COL.muted).text(text);
+    g.append('rect').attr('x', x - textW(text, 11.5, { mono: true }) - 15).attr('y', y - 9).attr('width', 8).attr('height', 8).attr('rx', 2).attr('fill', COL.illus);
+    return g;
+  }
+
+  // Honest numbers: a slide asserts the claims its title and captions make; a failed claim is a console error.
+  const CLAIMS = [];
+  function claim(ok, msg) {
+    CLAIMS.push({ ok: !!ok, msg });
+    if (!ok) console.error(`claim failed: ${msg}`);
+    return !!ok;
+  }
+  // Facts: numbers and names in markup come from data via <span data-fact="key">, never typed by hand.
+  const FACTS = {};
+  const fact = (k, v) => { FACTS[k] = v; return v; };
+  function bindFacts(root = document) {
+    root.querySelectorAll('[data-fact]').forEach(el => {
+      const k = el.dataset.fact;
+      if (!(k in FACTS)) { console.error(`fact missing: ${k}`); return; }
+      el.textContent = FACTS[k];
+    });
+  }
+  </script>
+
+  <script>
+  /* ───────── Slide engine: OUTLINE rail, navigation, notes sync, viz lifecycle ───────── */
+  (() => {
+    const CFG = window.DECK_CFG;
+    const slides = [...document.querySelectorAll('.deck > .slide')];
+    const progress = document.querySelector('.progress');
+    const rail = document.querySelector('.rail');
+    // One hierarchy declaration, mirrored verbatim in speaker-notes.html. Every 0-based slide index appears once, in order.
+    const OUTLINE = [
+      ['Opening',   [['Cover', [0]]]],
+      ['Platform',  [['Feature map', [1]], ['Governance kit', [2]]]],
+      ['Lifecycle', [['Data products', [3]]]],
+      ['AI',        [['MCP tools', [4]]]],
+      ['Momentum',  [['Feature work', [5]]]],
+      ['Close',     [['Questions', [6]]]],
+    ];
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CFG.channel) : null;
+    let index = 0, touchStartX = null, lastNavAt = 0, applyingRemote = false;
+
+    // Per-slide visuals: setups queue here and run at boot, after fonts load, so text measurement is real.
+    const VIZ = {}, QUEUE = [];
+    const byId = id => slides.findIndex(s => s.dataset.slideId === id);
+    window.registerViz = (id, setup) => QUEUE.push([id, setup]);
+
+    function buildRail() {
+      const seen = new Set(), order = [], failures = [];
+      let html = '';
+      for (const [section, subs] of OUTLINE) {
+        if (!subs.length) failures.push(`section "${section}" has no subsections`);
+        const all = subs.flatMap(([, ix]) => ix);
+        for (const i of all) {
+          if (seen.has(i)) failures.push(`slide ${i} is listed twice`);
+          if (!slides[i]) failures.push(`slide ${i} does not exist`);
+          seen.add(i); order.push(i);
+        }
+        const appendix = /^appendix$/i.test(section) ? ' is-appendix' : '';
+        html += `<div class="rail-sec${appendix}" data-from="${all[0]}" data-to="${all.at(-1)}">`
+          + `<button type="button" class="rail-sname" data-slide="${all[0]}">${section}<i class="rail-fill"></i></button><div class="rail-subs">`;
+        for (const [sub, ix] of subs) {
+          if (!ix.length) failures.push(`subsection "${section} / ${sub}" has no slides`);
+          if (!ix.every((n, k) => !k || n === ix[k - 1] + 1)) failures.push(`subsection "${section} / ${sub}" is not contiguous`);
+          html += `<div class="rail-sub" data-from="${ix[0]}" data-to="${ix.at(-1)}"><button type="button" class="rail-uname" data-slide="${ix[0]}">${sub}</button><div class="rail-pips">`
+            + ix.map(i => {
+              const label = slides[i]?.querySelector('h1, h2')?.textContent.trim().replace(/\s+/g, ' ') || sub;
+              return `<button type="button" class="rail-pip" data-slide="${i}" title="${String(i + 1).padStart(2, '0')} · ${label}" aria-label="Slide ${i + 1} of ${slides.length}: ${label}"><i></i></button>`;
+            }).join('') + '</div></div>';
+        }
+        html += '</div></div>';
+      }
+      slides.forEach((_, i) => { if (!seen.has(i)) failures.push(`slide ${i} is not in OUTLINE`); });
+      if (order.some((n, k) => k && n !== order[k - 1] + 1)) failures.push('OUTLINE is not in deck order');
+      const ids = slides.map(s => s.dataset.slideId);
+      ids.forEach((id, i) => { if (!id) failures.push(`slide ${i} has no data-slide-id`); else if (ids.indexOf(id) !== i) failures.push(`data-slide-id "${id}" is used twice`); });
+      if (failures.length) {
+        const message = `deck: invalid structure\n- ${failures.join('\n- ')}`;
+        console.error(message);
+        throw new Error(message);
+      }
+      rail.innerHTML = html;
+    }
+
+    function paintRail(current) {
+      rail.classList.toggle('is-hidden', !slides[current]?.querySelector('.eyebrow'));
+      const mark = el => {
+        const from = Number(el.dataset.from), to = Number(el.dataset.to), open = current >= from && current <= to;
+        el.classList.toggle('is-open', open);
+        el.classList.toggle('is-past', current > to);
+        return { from, to, open };
+      };
+      rail.querySelectorAll('.rail-sec').forEach(sec => {
+        const { from, to, open } = mark(sec);
+        const done = open ? (current - from + 1) / (to - from + 1) : current > to ? 1 : 0;
+        sec.querySelector('.rail-fill').style.width = `${done * 100}%`;
+        sec.querySelector('.rail-sname').setAttribute('aria-current', open ? 'step' : 'false');
+      });
+      rail.querySelectorAll('.rail-sub').forEach(mark);
+      rail.querySelectorAll('.rail-pip').forEach(pip => {
+        const n = Number(pip.dataset.slide);
+        pip.classList.toggle('is-here', n === current);
+        pip.classList.toggle('is-past', n < current);
+        pip.setAttribute('aria-current', n === current ? 'true' : 'false');
+      });
+    }
+
+    function broadcastSlide(i) {
+      try { localStorage.setItem(CFG.storageKey, String(i)); } catch (_) {}
+      bc?.postMessage({ slideIndex: i, source: 'deck' });
+    }
+    function publishFacts() {
+      try { localStorage.setItem(`${CFG.storageKey}:facts`, JSON.stringify(FACTS)); } catch (_) {}
+      bc?.postMessage({ source: 'deck', facts: FACTS });
+    }
+
+    function show(next, opts = {}) {
+      VIZ[index]?.teardown?.(slides[index]);
+      if (document.activeElement?.closest?.('.deck, .rail')) document.activeElement.blur();
+      index = Math.max(0, Math.min(slides.length - 1, next));
+      slides.forEach((slide, i) => {
+        slide.classList.toggle('active', i === index);
+        slide.classList.toggle('past', i < index);
+        slide.setAttribute('aria-hidden', i === index ? 'false' : 'true');
+      });
+      progress.style.width = `${((index + 1) / slides.length) * 100}%`;
+      paintRail(index);
+      history.replaceState(null, '', `#${index + 1}`);
+      if (!opts.silent && !applyingRemote) broadcastSlide(index);
+      const shown = index;
+      requestAnimationFrame(() => { if (index === shown) VIZ[shown]?.enter?.(slides[shown]); });
+    }
+    function applyRemote(i) {
+      if (!Number.isFinite(i) || i === index) return;
+      applyingRemote = true;
+      show(i, { silent: true });
+      applyingRemote = false;
+    }
+
+    bc?.addEventListener('message', ev => {
+      const d = ev.data;
+      if (d?.source === 'notes' && d.hello) { publishFacts(); broadcastSlide(index); }
+      if (typeof d?.slideIndex === 'number') applyRemote(d.slideIndex);
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === CFG.storageKey && ev.newValue != null) applyRemote(Number(ev.newValue));
+    });
+    // A hash edit after load navigates too (replaceState in show() never fires hashchange, so no loop).
+    window.addEventListener('hashchange', () => {
+      const i = Number(location.hash.slice(1)) - 1;
+      if (Number.isFinite(i) && i >= 0 && i !== index) show(i);
+    });
+
+    document.querySelector('#open-notes')?.addEventListener('click', () => {
+      const url = new URL(CFG.notesFile, window.location.href);
+      url.hash = String(index + 1);
+      window.open(url.toString(), CFG.notesWindow, 'width=520,height=900,menubar=no,toolbar=no,location=no,status=no');
+      broadcastSlide(index);
+      publishFacts();
+    });
+
+    const swallowsKey = (target, key) => target.closest('input, textarea, select') || (key === ' ' && target.closest('button'));
+    // A mouse press never moves focus onto a deck control, so no focus ring outlives the click; keyboard focus still shows :focus-visible.
+    document.addEventListener('mousedown', ev => { if (ev.target.closest('.deck button, .rail button')) ev.preventDefault(); }, true);
+    document.addEventListener('click', ev => {
+      const btn = ev.target.closest('.deck button, .rail button');
+      if (btn && ev.detail > 0) setTimeout(() => btn.blur(), 0);
+    }, true);
+    rail.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-slide]');
+      if (t) show(Number(t.dataset.slide));
+    });
+    document.addEventListener('keydown', ev => {
+      if (swallowsKey(ev.target, ev.key)) return;
+      if (['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp', 'Home', 'End'].includes(ev.key)) ev.preventDefault();
+    });
+    document.addEventListener('keyup', ev => {
+      if (swallowsKey(ev.target, ev.key)) return;
+      const isStep = ['ArrowRight', 'PageDown', ' ', 'ArrowLeft', 'PageUp'].includes(ev.key), now = Date.now();
+      if (isStep && (ev.repeat || now - lastNavAt < 180)) return;
+      if (isStep) lastNavAt = now;
+      if (['ArrowRight', 'PageDown', ' '].includes(ev.key)) show(index + 1);
+      else if (['ArrowLeft', 'PageUp'].includes(ev.key)) show(index - 1);
+      else if (ev.key === 'Home') show(0);
+      else if (ev.key === 'End') show(slides.length - 1);
+    });
+    document.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].clientX; }, { passive: true });
+    document.addEventListener('touchend', e => {
+      if (touchStartX === null) return;
+      const delta = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(delta) > 55) show(index + (delta < 0 ? 1 : -1));
+      touchStartX = null;
+    }, { passive: true });
+
+    window.__deckBoot = async () => {
+      const pad = n => String(n).padStart(2, '0');
+      slides.forEach((slide, i) => {
+        const num = slide.querySelector('.eyebrow .num');
+        if (num) num.textContent = pad(i);
+        const counter = slide.querySelector('.footer .counter');
+        if (counter) counter.textContent = `${pad(i + 1)} / ${pad(slides.length)}`;
+      });
+      await document.fonts.ready;
+      for (const [id, setup] of QUEUE) {
+        const i = byId(id);
+        if (i < 0) { console.error(`registerViz: no slide "${id}"`); continue; }
+        VIZ[i] = setup(slides[i]) || {};
+      }
+      bindFacts();
+      buildRail();
+      publishFacts();
+      let start = Number(location.hash.slice(1)) - 1;
+      if (!Number.isFinite(start) || start < 0) {
+        try { start = Number(localStorage.getItem(CFG.storageKey)); } catch (_) { start = 0; }
+      }
+      show(Number.isFinite(start) && start >= 0 ? start : 0);
+      window.__deckReady = true;
+    };
+    window.__deckShow = i => show(i);
+    window.__deckIndex = () => index;
+  })();
+  </script>
+
+  <script>
+  /* ───────── Data: the solver block (written by scripts/solve_layout.py from data/ontos_data.json, never by hand) ───────── */
+  const VIZ_DATA = /* VIZ-DATA:BEGIN */{"edgeMin":7,"edges":[["access","workflows"],["approvals","comments"],["approvals","mdm"],["approvals","products"],["approvals","workflows"],["assets","domains"],["assets","lineage"],["assets","semantic"],["assets","workflows"],["audit","compliance"],["audit","contracts"],["audit","metadata"],["audit","products"],["contracts","delivery"],["contracts","lineage"],["contracts","notify"],["contracts","products"],["contracts","quality"],["contracts","semantic"],["contracts","teams"],["contracts","workflows"],["copilot","mcp"],["domains","mcp"],["jobs","settings"],["lineage","products"],["mcp","projects"],["mcp","search"],["mcp","tags"],["mcp","teams"],["notify","products"],["notify","workflows"],["products","teams"],["products","workflows"],["semantic","workflows"],["settings","teams"],["settings","workflows"]],"endpoints":{"byFeature":{"access":36,"approvals":20,"assets":45,"audit":3,"comments":19,"compliance":11,"contracts":92,"copilot":5,"delivery":8,"domains":10,"jobs":14,"lineage":6,"mcp":11,"mdm":18,"metadata":26,"notify":4,"other":14,"products":54,"projects":12,"quality":24,"search":2,"semantic":116,"settings":41,"tags":21,"teams":28,"workflows":30},"byVerb":{"delete":70,"get":315,"patch":5,"post":225,"put":55},"total":670},"importsCounted":602,"layout":{"base":{"access":[232,169],"approvals":[226,269],"assets":[561,367],"audit":[593,157],"comments":[85,219],"compliance":[636,84],"contracts":[448,171],"copilot":[819,432],"delivery":[398,119],"domains":[661,378],"jobs":[349,410],"lineage":[550,212],"mcp":[789,355],"mdm":[136,315],"metadata":[546,67],"notify":[358,198],"products":[431,243],"projects":[889,436],"quality":[496,116],"search":[904,299],"semantic":[489,294],"settings":[442,372],"tags":[922,368],"teams":[610,313],"workflows":[334,310]},"comm":{"access":[239,421],"approvals":[259,224],"assets":[828,62],"audit":[676,299],"comments":[259,320],"compliance":[668,419],"contracts":[135,131],"copilot":[468,430],"delivery":[137,309],"domains":[486,366],"jobs":[418,91],"lineage":[178,387],"mcp":[468,301],"mdm":[259,62],"metadata":[664,65],"notify":[233,126],"products":[195,183],"projects":[411,363],"quality":[175,69],"search":[411,430],"semantic":[850,428],"settings":[483,138],"tags":[411,295],"teams":[474,210],"workflows":[214,273]}},"lifecycle":{"active":["deprecated"],"approved":["active","draft","deprecated"],"deprecated":["retired","active"],"draft":["sandbox","proposed","deprecated"],"proposed":["draft","under_review","deprecated"],"retired":[],"sandbox":["draft","proposed","deprecated"],"under_review":["draft","approved","deprecated"]},"matrix":{"capabilities":["Costs","Quality","Comments","Ratings","Relationships","Subscriptions","Tags","Semantic Links","Metadata (rich/link/doc)","Change Log","Access Grants","Agreements / Approvals","Ownership","Lineage","Impact Analysis","Version History"],"cells":{"Access Grants":["-","Y","-","-","-","-","Y","Y"],"Agreements / Approvals":["-","Y","Y","-","-","-","-","-"],"Change Log":["-","Y","Y","-","-","-","Y","Y"],"Comments":["Y","Y","Y","Y","-","-","Y","Y"],"Costs":["S","Y","Y","-","-","-","-","-"],"Impact Analysis":["-","-","-","Y","-","-","-","-"],"Lineage":["-","Y","Y","-","-","-","Y","Y"],"Metadata (rich/link/doc)":["Y","Y","Y","Y","Y","Y","Y","Y"],"Ownership":["Y","Y","Y","-","Y","-","Y","Y"],"Quality":["S","Y","Y","-","-","-","Y","Y"],"Ratings":["-","Y","Y","-","-","-","-","Y"],"Relationships":["Y","Y","Y","-","-","-","Y","Y"],"Semantic Links":["Y","Y","Y","-","-","-","Y","Y"],"Subscriptions":["-","Y","Y","-","-","-","-","Y"],"Tags":["-","Y","Y","-","-","-","Y","Y"],"Version History":["-","-","Y","-","-","-","-","-"]},"entities":["DataDomain","DataProduct","DataContract","CompliancePolicy","Concept","Collection","Table","Dataset"]},"metrics":{"betweenness":{"access":0.0,"approvals":0.163,"assets":0.081,"audit":0.163,"comments":0.0,"compliance":0.0,"contracts":0.309,"copilot":0.0,"delivery":0.0,"domains":0.043,"jobs":0.0,"lineage":0.018,"mcp":0.326,"mdm":0.0,"metadata":0.0,"notify":0.0,"products":0.243,"projects":0.0,"quality":0.0,"search":0.0,"semantic":0.011,"settings":0.095,"tags":0.0,"teams":0.323,"workflows":0.244},"communities":[["access","approvals","comments","contracts","delivery","lineage","mdm","notify","products","quality","workflows"],["copilot","domains","jobs","mcp","projects","search","settings","tags","teams"],["audit","compliance","metadata"],["assets","semantic"]],"community":{"access":0,"approvals":0,"assets":3,"audit":2,"comments":0,"compliance":2,"contracts":0,"copilot":1,"delivery":0,"domains":1,"jobs":1,"lineage":0,"mcp":1,"mdm":0,"metadata":2,"notify":0,"products":0,"projects":1,"quality":0,"search":1,"semantic":3,"settings":1,"tags":1,"teams":1,"workflows":0},"communityCells":[[62,40,269,426],[339,40,219,426],[566,40,182,426],[756,40,182,426]],"degree":{"access":1,"approvals":4,"assets":4,"audit":4,"comments":1,"compliance":1,"contracts":9,"copilot":1,"delivery":1,"domains":2,"jobs":1,"lineage":3,"mcp":6,"mdm":1,"metadata":1,"notify":3,"products":7,"projects":1,"quality":1,"search":1,"semantic":3,"settings":3,"tags":1,"teams":4,"workflows":8},"modularity":0.293},"nodes":[{"id":"access","kind":"governance","label":"Access grants"},{"id":"approvals","kind":"governance","label":"Approvals & reviews"},{"id":"assets","kind":"entity","label":"Assets & catalog"},{"id":"audit","kind":"platform","label":"Audit & change log"},{"id":"comments","kind":"platform","label":"Comments"},{"id":"compliance","kind":"governance","label":"Compliance"},{"id":"contracts","kind":"entity","label":"Data contracts"},{"id":"copilot","kind":"ai","label":"Copilot"},{"id":"delivery","kind":"platform","label":"Delivery"},{"id":"domains","kind":"entity","label":"Domains"},{"id":"jobs","kind":"platform","label":"Jobs"},{"id":"lineage","kind":"governance","label":"Lineage"},{"id":"mcp","kind":"ai","label":"MCP server"},{"id":"mdm","kind":"governance","label":"MDM"},{"id":"metadata","kind":"platform","label":"Metadata & costs"},{"id":"notify","kind":"platform","label":"Notifications"},{"id":"products","kind":"entity","label":"Data products"},{"id":"projects","kind":"entity","label":"Projects"},{"id":"quality","kind":"governance","label":"Quality & maturity"},{"id":"search","kind":"platform","label":"Search"},{"id":"semantic","kind":"entity","label":"Semantic models"},{"id":"settings","kind":"platform","label":"Roles & settings"},{"id":"tags","kind":"governance","label":"Tags"},{"id":"teams","kind":"entity","label":"Teams & owners"},{"id":"workflows","kind":"governance","label":"Workflows"}],"publish":{"entities":["data_product","data_contract"],"flow":[{"feature":"products","name":"on_request_publish","step":"Request publication","type":"trigger"},{"feature":"compliance","name":"validate-status","step":"Validate Entity Status","type":"validation","who":null},{"feature":"notify","name":"notify-owner","step":"Notify Entity Owner","type":"notification","who":"entity_owner"},{"feature":"approvals","name":"approval-gate","step":"Publication Approval","type":"approval","who":"data_stewards"},{"feature":"products","name":"publish-entity","step":"Apply Publication","type":"entity_action","who":null},{"feature":"notify","name":"notify-approved","step":"Notify Requester (Approved)","type":"notification","who":"trigger_user"}],"hops":[["products","compliance"],["compliance","notify"],["notify","approvals"],["approvals","products"],["products","notify"]],"trigger":"on_request_publish","workflow":"Publication Request Review"},"reach":{"assets":7,"contracts":7,"domains":5,"metadata":1,"products":7,"projects":5,"search":1,"semantic":8,"tags":8,"teams":5},"solver":{"crossings":{"base":15,"comm":54},"iterations":7000,"labelsOutsidePanels":[],"seed":7,"viewBox":[1000,500]},"source":{"branch":"development","commit":"940b6900"},"timeline":{"commits":[{"id":"06d14f8e2","lane":"platform","month":"2026-01","scope":"demo"},{"id":"16f7f64cf","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"189699a3b","lane":"platform","month":"2026-01","scope":"settings"},{"id":"2e09a27be","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"2f3d7dcf5","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"2ff74d850","lane":"semantic","month":"2026-01","scope":"semantic-models"},{"id":"34662cf7f","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"35afddb3c","lane":"catalog","month":"2026-01","scope":"datasets"},{"id":"395d4e93e","lane":"governance","month":"2026-01","scope":"access-grants"},{"id":"4f380589a","lane":"ai","month":"2026-01","scope":"chat"},{"id":"529287ba1","lane":"catalog","month":"2026-01","scope":"data-catalog"},{"id":"557ec1ed5","lane":"semantic","month":"2026-01","scope":"semantic-models"},{"id":"5eba0379a","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"5efeddb8a","lane":"semantic","month":"2026-01","scope":"semantic-models"},{"id":"64819ba03","lane":"platform","month":"2026-01","scope":"ui"},{"id":"680c1dcaa","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"707e84ceb","lane":"platform","month":"2026-01","scope":"i18n"},{"id":"7bd0da468","lane":"ai","month":"2026-01","scope":"llm-search"},{"id":"82da33888","lane":"catalog","month":"2026-01","scope":"datasets"},{"id":"841fe982b","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"896c10722","lane":"platform","month":"2026-01","scope":"frontend"},{"id":"9cee918a6","lane":"platform","month":"2026-01","scope":null},{"id":"aaceafb73","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"aec094fdb","lane":"catalog","month":"2026-01","scope":"jobs"},{"id":"af8476492","lane":"governance","month":"2026-01","scope":"audit"},{"id":"b09c00e76","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"b11bc41ba","lane":"catalog","month":"2026-01","scope":"datasets"},{"id":"bc73a90d6","lane":"platform","month":"2026-01","scope":"i18n"},{"id":"c455ad497","lane":"platform","month":"2026-01","scope":"comments"},{"id":"c5aa8aaba","lane":"semantic","month":"2026-01","scope":"semantic-models"},{"id":"caf012e7e","lane":"catalog","month":"2026-01","scope":"data-catalog"},{"id":"cc00cb572","lane":"catalog","month":"2026-01","scope":"datasets"},{"id":"cc66d4602","lane":"platform","month":"2026-01","scope":"config"},{"id":"cdd62f8e0","lane":"platform","month":"2026-01","scope":"comments"},{"id":"e51eb83e3","lane":"products","month":"2026-01","scope":"marketplace"},{"id":"e918c469f","lane":"governance","month":"2026-01","scope":"workflows"},{"id":"edabeb5cb","lane":"semantic","month":"2026-01","scope":"semantic-models"},{"id":"f1d95b91f","lane":"semantic","month":"2026-01","scope":"semantic-models"},{"id":"f31ab202b","lane":"platform","month":"2026-01","scope":"config"},{"id":"f7977c703","lane":"governance","month":"2026-01","scope":"notifications"},{"id":"031d864a0","lane":"platform","month":"2026-02","scope":"ui"},{"id":"051f4ccbe","lane":"semantic","month":"2026-02","scope":"concepts"},{"id":"0d2a99c9b","lane":"semantic","month":"2026-02","scope":"hierarchy"},{"id":"14e2d7170","lane":"platform","month":"2026-02","scope":"db"},{"id":"1a2cdc947","lane":"semantic","month":"2026-02","scope":"ontology"},{"id":"27b685f43","lane":"ai","month":"2026-02","scope":"llm"},{"id":"3c4a86217","lane":"catalog","month":"2026-02","scope":"schema-import"},{"id":"527f7357e","lane":"governance","month":"2026-02","scope":"workflows"},{"id":"53fce85b1","lane":"platform","month":"2026-02","scope":null},{"id":"55bb4ed08","lane":"platform","month":"2026-02","scope":"ui"},{"id":"580b2b301","lane":"catalog","month":"2026-02","scope":"assets"},{"id":"59b0a1a2d","lane":"catalog","month":"2026-02","scope":"assets"},{"id":"70e35a846","lane":"semantic","month":"2026-02","scope":"kg-search"},{"id":"72fe79579","lane":"governance","month":"2026-02","scope":"approvals"},{"id":"748746fa8","lane":"semantic","month":"2026-02","scope":"relationships"},{"id":"89b11aa45","lane":"semantic","month":"2026-02","scope":"reference-data"},{"id":"8daa70a70","lane":"semantic","month":"2026-02","scope":"ontology"},{"id":"9bfcad7a1","lane":"semantic","month":"2026-02","scope":"semantic-models"},{"id":"a8693d699","lane":"semantic","month":"2026-02","scope":"knowledge"},{"id":"af4861435","lane":"semantic","month":"2026-02","scope":"lineage"},{"id":"b901e606e","lane":"semantic","month":"2026-02","scope":"semantic-models"},{"id":"ba5a5757d","lane":"catalog","month":"2026-02","scope":"assets"},{"id":"bad50bdae","lane":"governance","month":"2026-02","scope":"approvals"},{"id":"bed48b4ea","lane":"semantic","month":"2026-02","scope":"ontology"},{"id":"c2f4fa06c","lane":"ai","month":"2026-02","scope":"search"},{"id":"cc1ac1ed2","lane":"platform","month":"2026-02","scope":null},{"id":"cf6b8e726","lane":"semantic","month":"2026-02","scope":"ontology"},{"id":"d1553f351","lane":"products","month":"2026-02","scope":"data-contracts"},{"id":"d31eb0479","lane":"semantic","month":"2026-02","scope":"semantic-models"},{"id":"d572da519","lane":"governance","month":"2026-02","scope":"ownership"},{"id":"e5b44c9d3","lane":"catalog","month":"2026-02","scope":"connectors"},{"id":"f34f074a8","lane":"platform","month":"2026-02","scope":"nav"},{"id":"f70e12f3d","lane":"governance","month":"2026-02","scope":"requests"},{"id":"071188429","lane":"ai","month":"2026-03","scope":"copilot"},{"id":"085283495","lane":"governance","month":"2026-03","scope":"lifecycle"},{"id":"1facb7550","lane":"platform","month":"2026-03","scope":null},{"id":"26d23344d","lane":"platform","month":"2026-03","scope":"demo"},{"id":"280119583","lane":"products","month":"2026-03","scope":"data-products"},{"id":"2cc9a0857","lane":"ai","month":"2026-03","scope":"copilot"},{"id":"4ae8386e8","lane":"catalog","month":"2026-03","scope":"schema-import"},{"id":"4ceb7cc77","lane":"catalog","month":"2026-03","scope":"assets"},{"id":"5243e94b0","lane":"semantic","month":"2026-03","scope":"ontology"},{"id":"53b460a69","lane":"catalog","month":"2026-03","scope":"assets"},{"id":"71476e42b","lane":"platform","month":"2026-03","scope":"i18n"},{"id":"7634e051a","lane":"governance","month":"2026-03","scope":"roles"},{"id":"770c915e5","lane":"products","month":"2026-03","scope":"contracts"},{"id":"7b351da3a","lane":"platform","month":"2026-03","scope":"home"},{"id":"8020996e0","lane":"platform","month":"2026-03","scope":"database"},{"id":"8e087d6f4","lane":"platform","month":"2026-03","scope":"demo"},{"id":"94099243a","lane":"governance","month":"2026-03","scope":"lifecycle"},{"id":"94d69bbbb","lane":"platform","month":"2026-03","scope":"home"},{"id":"a12d88774","lane":"platform","month":"2026-03","scope":"ui"},{"id":"a3de3b4ea","lane":"ai","month":"2026-03","scope":"search"},{"id":"a7c3e0891","lane":"catalog","month":"2026-03","scope":"assets"},{"id":"aca902fa9","lane":"platform","month":"2026-03","scope":"home"},{"id":"c7fac5361","lane":"governance","month":"2026-03","scope":"workflows"},{"id":"d59407e12","lane":"platform","month":"2026-03","scope":"ui"},{"id":"d6a63fedc","lane":"products","month":"2026-03","scope":"data-products"},{"id":"d9b536c41","lane":"platform","month":"2026-03","scope":"demo-data"},{"id":"e850b84f8","lane":"ai","month":"2026-03","scope":"mcp"},{"id":"f4cd2b650","lane":"platform","month":"2026-03","scope":"home"},{"id":"f5497611d","lane":"governance","month":"2026-03","scope":"quality"},{"id":"03929dcee","lane":"semantic","month":"2026-04","scope":"semantic-models"},{"id":"05349fcbf","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"1addea25d","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"3b203822c","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"465479cc4","lane":"platform","month":"2026-04","scope":"backend"},{"id":"4c6148568","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"501cfa2c2","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"5bd154bb3","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"5f355a094","lane":"platform","month":"2026-04","scope":"startup"},{"id":"62a69cf20","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"6cfa31578","lane":"products","month":"2026-04","scope":"contracts"},{"id":"711455d83","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"894737223","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"927234fd5","lane":"platform","month":"2026-04","scope":"frontend"},{"id":"a0c6838e7","lane":"semantic","month":"2026-04","scope":"knowledge-graph"},{"id":"a9022d1d7","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"aa3bcc112","lane":"platform","month":"2026-04","scope":"frontend"},{"id":"aac4b1484","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"c98217374","lane":"platform","month":"2026-04","scope":"lakebase"},{"id":"d38e0329a","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"d82af3cdc","lane":"platform","month":"2026-04","scope":"backend"},{"id":"daaba5ed1","lane":"platform","month":"2026-04","scope":"frontend"},{"id":"e323fbaf1","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"f3e15590d","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"fc4e885c4","lane":"governance","month":"2026-04","scope":"workflows"},{"id":"0497a0b15","lane":"platform","month":"2026-05","scope":"settings"},{"id":"04e6058c8","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"0aa2714f8","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"0b794de49","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"0c318f877","lane":"catalog","month":"2026-05","scope":"data-catalog"},{"id":"0ff3d7722","lane":"products","month":"2026-05","scope":"versioning"},{"id":"139ead620","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"16312c6e7","lane":"catalog","month":"2026-05","scope":"directory"},{"id":"1d50c17e8","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"1ecc861a5","lane":"platform","month":"2026-05","scope":"alembic"},{"id":"1f3332f6c","lane":"platform","month":"2026-05","scope":"comments"},{"id":"252bc69cb","lane":"ai","month":"2026-05","scope":"copilot"},{"id":"286d89b37","lane":"platform","month":"2026-05","scope":"settings"},{"id":"3439a0bb4","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"3762718e2","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"37a233e2d","lane":"products","month":"2026-05","scope":"marketplace"},{"id":"395d494c8","lane":"ai","month":"2026-05","scope":"copilot"},{"id":"3d4b98222","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"44d080f4f","lane":"catalog","month":"2026-05","scope":"directory"},{"id":"4d6eeb32c","lane":"catalog","month":"2026-05","scope":"directory"},{"id":"4d94382b3","lane":"platform","month":"2026-05","scope":"comments"},{"id":"6568378ea","lane":"platform","month":"2026-05","scope":"demo-data"},{"id":"768e79a81","lane":"products","month":"2026-05","scope":"data-products"},{"id":"798f65558","lane":"platform","month":"2026-05","scope":"ui"},{"id":"7cb04e098","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"836b75f37","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"8502f1d99","lane":"catalog","month":"2026-05","scope":"directory"},{"id":"8609dd098","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"8fbe966db","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"952cd87a6","lane":"platform","month":"2026-05","scope":"e2e"},{"id":"9cf2b4b0c","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"9d92d3621","lane":"semantic","month":"2026-05","scope":"knowledge-graph"},{"id":"a919671d5","lane":"governance","month":"2026-05","scope":"access-grants"},{"id":"af31e99c1","lane":"platform","month":"2026-05","scope":"settings"},{"id":"b7d39cbfc","lane":"platform","month":"2026-05","scope":null},{"id":"bd4d16a51","lane":"ai","month":"2026-05","scope":"copilot"},{"id":"c9a0f3ebe","lane":"governance","month":"2026-05","scope":"roles"},{"id":"c9a7cd6f6","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"cac08b8ec","lane":"catalog","month":"2026-05","scope":"directory"},{"id":"ce5e877e6","lane":"catalog","month":"2026-05","scope":"assets"},{"id":"d42e705bf","lane":"products","month":"2026-05","scope":"versioning"},{"id":"e1262d4b5","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"e18360457","lane":"catalog","month":"2026-05","scope":"directory"},{"id":"e5ae52c09","lane":"semantic","month":"2026-05","scope":"ontology"},{"id":"e6e5af730","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"e8bd8630b","lane":"platform","month":"2026-05","scope":"testing"},{"id":"eb709acf3","lane":"products","month":"2026-05","scope":"versioning"},{"id":"ee7c44193","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"eeaacbba7","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"f582a7c60","lane":"governance","month":"2026-05","scope":"workflows"},{"id":"f9f4a47f3","lane":"semantic","month":"2026-05","scope":"concepts"},{"id":"0a795d0e0","lane":"semantic","month":"2026-06","scope":"term-mapping"},{"id":"12857a177","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"16481c727","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"265303e9a","lane":"platform","month":"2026-06","scope":"ui"},{"id":"26b969cba","lane":"governance","month":"2026-06","scope":"asset-reviews"},{"id":"31c26dfe9","lane":"platform","month":"2026-06","scope":"ui"},{"id":"3ef716965","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"6343e3195","lane":"platform","month":"2026-06","scope":"auth"},{"id":"67c025c46","lane":"governance","month":"2026-06","scope":"maturity"},{"id":"69b0c52b9","lane":"governance","month":"2026-06","scope":"workflows"},{"id":"7542b942c","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"79ae82e35","lane":"platform","month":"2026-06","scope":"frontend"},{"id":"7eea22c3e","lane":"products","month":"2026-06","scope":"marketplace"},{"id":"823c0535c","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"902dd0126","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"94b710e45","lane":"governance","month":"2026-06","scope":"workflows"},{"id":"9a00e7e19","lane":"semantic","month":"2026-06","scope":"semantic-links"},{"id":"9ce316d42","lane":"governance","month":"2026-06","scope":"workflows"},{"id":"c50abc8f6","lane":"governance","month":"2026-06","scope":"approvals"},{"id":"d17a2c4ea","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"dfde85d23","lane":"semantic","month":"2026-06","scope":"semantic-models"},{"id":"f3205571e","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"f5c2ee600","lane":"ai","month":"2026-06","scope":"copilot"},{"id":"d8a465a99","lane":"governance","month":"2026-07","scope":"workflows"},{"id":"df02b7004","lane":"platform","month":"2026-07","scope":null},{"id":"fe6757989","lane":"platform","month":"2026-07","scope":"#570"},{"id":"01375eefe","lane":"governance","month":"2026-08","scope":"dqx"},{"id":"1688c2993","lane":"products","month":"2026-08","scope":"domains"},{"id":"05d500b1b","lane":"ai","month":"2026-09","scope":"search"},{"id":"2309efdc0","lane":"catalog","month":"2026-09","scope":"schema-importer"},{"id":"6b5828c96","lane":"products","month":"2026-09","scope":"domains"},{"id":"92370f3cd","lane":"ai","month":"2026-09","scope":"search"},{"id":"e052fb320","lane":"ai","month":"2026-09","scope":"mcp"},{"id":"e24595066","lane":"catalog","month":"2026-09","scope":"schema-importer"},{"id":"e63d56ed8","lane":"catalog","month":"2026-09","scope":"schema-importer"},{"id":"f39c3a234","lane":"platform","month":"2026-09","scope":"i18n"},{"id":"05d495208","lane":"ai","month":"2026-10","scope":"mcp"},{"id":"07ee00392","lane":"catalog","month":"2026-10","scope":"uc_tag_sync"},{"id":"1125ecfe8","lane":"governance","month":"2026-10","scope":"compliance"},{"id":"13cce9d8e","lane":"catalog","month":"2026-10","scope":"import"},{"id":"155bd1d21","lane":"catalog","month":"2026-10","scope":"assets"},{"id":"19427a328","lane":"governance","month":"2026-10","scope":"workflows"},{"id":"238404d74","lane":"governance","month":"2026-10","scope":"notifications"},{"id":"3f2e3978a","lane":"governance","month":"2026-10","scope":"workflows"},{"id":"4780f6614","lane":"products","month":"2026-10","scope":"data-products"},{"id":"48e5e05b0","lane":"semantic","month":"2026-10","scope":"concepts"},{"id":"578d5ba1b","lane":"governance","month":"2026-10","scope":"lifecycle"},{"id":"5d5e0a794","lane":"platform","month":"2026-10","scope":"settings"},{"id":"6f7f74e79","lane":"ai","month":"2026-10","scope":"search"},{"id":"733e64663","lane":"ai","month":"2026-10","scope":"search"},{"id":"745158c4c","lane":"ai","month":"2026-10","scope":"mcp"},{"id":"7c7ffae7d","lane":"platform","month":"2026-10","scope":"backend"},{"id":"7dfafeea8","lane":"governance","month":"2026-10","scope":"workflows"},{"id":"92e45bdca","lane":"ai","month":"2026-10","scope":"mcp"},{"id":"940b69002","lane":"semantic","month":"2026-10","scope":"lineage"},{"id":"9913eadaa","lane":"catalog","month":"2026-10","scope":"import"},{"id":"99441869c","lane":"catalog","month":"2026-10","scope":"estates"},{"id":"bd41f94af","lane":"governance","month":"2026-10","scope":"workflows"},{"id":"c1c043152","lane":"catalog","month":"2026-10","scope":"import"},{"id":"c9710492d","lane":"catalog","month":"2026-10","scope":"import"},{"id":"df2629a83","lane":"governance","month":"2026-10","scope":"compliance"},{"id":"e99e53633","lane":"platform","month":"2026-10","scope":"testing"},{"id":"f5941db7f","lane":"platform","month":"2026-10","scope":"frontend"},{"id":"fea22cc59","lane":"ai","month":"2026-10","scope":"mcp"}],"lanes":[["governance","Workflows & governance"],["semantic","Semantic layer"],["ai","Copilot, MCP & search"],["products","Products & contracts"],["catalog","Catalog & assets"],["platform","Platform & UI"]]},"tools":[{"cls":"SearchDataProductsTool","module":"data_products","name":"search_data_products"},{"cls":"GetDataProductTool","module":"data_products","name":"get_data_product"},{"cls":"GetDataProductsBulkTool","module":"data_products","name":"get_data_products"},{"cls":"ListDataProductsTool","module":"data_products","name":"list_data_products"},{"cls":"CreateDraftDataProductTool","module":"data_products","name":"create_draft_data_product"},{"cls":"UpdateDataProductTool","module":"data_products","name":"update_data_product"},{"cls":"DeleteDataProductTool","module":"data_products","name":"delete_data_product"},{"cls":"SearchDataContractsTool","module":"data_contracts","name":"search_data_contracts"},{"cls":"GetDataContractTool","module":"data_contracts","name":"get_data_contract"},{"cls":"GetDataContractsBulkTool","module":"data_contracts","name":"get_data_contracts"},{"cls":"ListDataContractsTool","module":"data_contracts","name":"list_data_contracts"},{"cls":"CreateDraftDataContractTool","module":"data_contracts","name":"create_draft_data_contract"},{"cls":"UpdateDataContractTool","module":"data_contracts","name":"update_data_contract"},{"cls":"DeleteDataContractTool","module":"data_contracts","name":"delete_data_contract"},{"cls":"SearchDomainsTool","module":"domains","name":"search_domains"},{"cls":"GetDomainTool","module":"domains","name":"get_domain"},{"cls":"CreateDomainTool","module":"domains","name":"create_domain"},{"cls":"UpdateDomainTool","module":"domains","name":"update_domain"},{"cls":"DeleteDomainTool","module":"domains","name":"delete_domain"},{"cls":"SearchTeamsTool","module":"teams","name":"search_teams"},{"cls":"GetTeamTool","module":"teams","name":"get_team"},{"cls":"CreateTeamTool","module":"teams","name":"create_team"},{"cls":"UpdateTeamTool","module":"teams","name":"update_team"},{"cls":"DeleteTeamTool","module":"teams","name":"delete_team"},{"cls":"SearchProjectsTool","module":"projects","name":"search_projects"},{"cls":"GetProjectTool","module":"projects","name":"get_project"},{"cls":"CreateProjectTool","module":"projects","name":"create_project"},{"cls":"UpdateProjectTool","module":"projects","name":"update_project"},{"cls":"DeleteProjectTool","module":"projects","name":"delete_project"},{"cls":"SearchGlossaryTermsTool","module":"semantic_models","name":"search_glossary_terms"},{"cls":"AddSemanticLinkTool","module":"semantic_models","name":"add_semantic_link"},{"cls":"ListSemanticLinksTool","module":"semantic_models","name":"list_semantic_links"},{"cls":"RemoveSemanticLinkTool","module":"semantic_models","name":"remove_semantic_link"},{"cls":"FindEntitiesByConceptTool","module":"semantic_models","name":"find_entities_by_concept"},{"cls":"ExecuteSparqlQueryTool","module":"semantic_models","name":"execute_sparql_query"},{"cls":"GetConceptHierarchyTool","module":"semantic_models","name":"get_concept_hierarchy"},{"cls":"GetConceptNeighborsTool","module":"semantic_models","name":"get_concept_neighbors"},{"cls":"GlobalSearchTool","module":"search","name":"global_search"},{"cls":"SearchOntosHandbookTool","module":"handbook","name":"search_ontos_handbook"},{"cls":"GetAppStateTool","module":"app_state","name":"get_app_state"},{"cls":"GetTableSchemaTool","module":"analytics","name":"get_table_schema"},{"cls":"ExecuteAnalyticsQueryTool","module":"analytics","name":"execute_analytics_query"},{"cls":"ExploreCatalogSchemaTool","module":"analytics","name":"explore_catalog_schema"},{"cls":"GetDataProductCostsTool","module":"costs","name":"get_data_product_costs"},{"cls":"SearchTagsTool","module":"tags","name":"search_tags"},{"cls":"GetTagTool","module":"tags","name":"get_tag"},{"cls":"CreateTagTool","module":"tags","name":"create_tag"},{"cls":"UpdateTagTool","module":"tags","name":"update_tag"},{"cls":"DeleteTagTool","module":"tags","name":"delete_tag"},{"cls":"ListEntityTagsTool","module":"tags","name":"list_entity_tags"},{"cls":"AssignTagToEntityTool","module":"tags","name":"assign_tag_to_entity"},{"cls":"RemoveTagFromEntityTool","module":"tags","name":"remove_tag_from_entity"},{"cls":"GetCurrentUserTool","module":"unity_catalog","name":"get_current_user"},{"cls":"ListCatalogsTool","module":"unity_catalog","name":"list_catalogs"},{"cls":"GetCatalogDetailsTool","module":"unity_catalog","name":"get_catalog_details"},{"cls":"ListSchemasTool","module":"unity_catalog","name":"list_schemas"}],"weight":{"access>workflows":7,"approvals>comments":2,"approvals>mdm":2,"approvals>products":7,"approvals>workflows":12,"assets>domains":7,"assets>lineage":10,"assets>semantic":13,"assets>workflows":8,"audit>compliance":6,"audit>contracts":14,"audit>metadata":4,"audit>products":7,"contracts>delivery":6,"contracts>lineage":14,"contracts>notify":7,"contracts>products":8,"contracts>quality":9,"contracts>semantic":10,"contracts>teams":7,"contracts>workflows":40,"copilot>mcp":4,"domains>mcp":11,"jobs>settings":6,"lineage>products":12,"mcp>projects":8,"mcp>search":6,"mcp>tags":9,"mcp>teams":8,"notify>products":8,"notify>workflows":15,"products>teams":7,"products>workflows":23,"semantic>workflows":7,"settings>teams":7,"settings>workflows":12},"workflows":[{"active":true,"entities":["catalog","schema","table"],"from":null,"id":"naming-convention-check","name":"Naming Convention Validation","path":[{"approvers":null,"id":"validate-name","name":"Validate Naming Convention","recipients":null,"type":"validation"},{"approvers":null,"id":"check-owner-tag","name":"Check Owner Tag","recipients":null,"type":"validation"}],"to":null,"trigger":"on_create"},{"active":true,"entities":["data_product"],"from":"approved","id":"data-product-approval","name":"Data Product Publish Approval","path":[{"approvers":null,"id":"check-contract","name":"Check Data Contract","recipients":null,"type":"validation"},{"approvers":"domain_owners","id":"request-approval","name":"Request Domain Owner Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Approval","recipients":"requester","type":"notification"}],"to":"active","trigger":"on_status_change"},{"active":true,"entities":["data_contract"],"from":null,"id":"data-contract-validation","name":"Data Contract Schema Validation","path":[{"approvers":null,"id":"check-schema","name":"Check Schema Definition","recipients":null,"type":"validation"},{"approvers":null,"id":"check-owner","name":"Check Owner","recipients":null,"type":"validation"}],"to":null,"trigger":"on_create"},{"active":false,"entities":["table"],"from":null,"id":"pii-detection","name":"PII Detection and Classification","path":[{"approvers":null,"id":"check-pii-columns","name":"Check for PII Columns","recipients":null,"type":"conditional"},{"approvers":null,"id":"tag-pii","name":"Apply PII Tag","recipients":null,"type":"assign_tag"},{"approvers":null,"id":"notify-pii-detected","name":"Notify PII Detection","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_create"},{"active":false,"entities":["catalog","schema","table"],"from":null,"id":"pre-creation-compliance","name":"Pre-Creation Compliance Validation","path":[{"approvers":null,"id":"naming-policy-check","name":"Check Naming Convention Policy","recipients":null,"type":"policy_check"},{"approvers":null,"id":"tagging-policy-check","name":"Check Required Tags Policy","recipients":null,"type":"policy_check"}],"to":null,"trigger":"before_create"},{"active":true,"entities":["table"],"from":null,"id":"table-pre-creation","name":"Table Pre-Creation Validation","path":[{"approvers":null,"id":"validate-table-name","name":"Validate Table Name","recipients":null,"type":"validation"},{"approvers":null,"id":"validate-no-reserved-words","name":"Check Reserved Words","recipients":null,"type":"validation"}],"to":null,"trigger":"before_create"},{"active":true,"entities":["data_contract"],"from":null,"id":"contract-review-request","name":"Data Contract Review Request","path":[{"approvers":null,"id":"notify-requester","name":"Confirm Request Received","recipients":"requester","type":"notification"},{"approvers":null,"id":"create-review","name":"Create Asset Review","recipients":null,"type":"create_asset_review"},{"approvers":"DataSteward","id":"request-approval","name":"Request Data Steward Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Approval","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_request_review"},{"active":true,"entities":["data_contract"],"from":null,"id":"contract-deploy-request","name":"Data Contract Deploy Request","path":[{"approvers":null,"id":"notify-requester","name":"Confirm Deploy Request Received","recipients":"requester","type":"notification"},{"approvers":"ContractApprover","id":"request-approval","name":"Request Contract Approver Authorization","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Deploy Approved","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_request_deploy"},{"active":true,"entities":["data_product"],"from":null,"id":"product-review-request","name":"Data Product Review Request","path":[{"approvers":null,"id":"notify-requester","name":"Confirm Request Received","recipients":"requester","type":"notification"},{"approvers":null,"id":"create-review","name":"Create Asset Review","recipients":null,"type":"create_asset_review"},{"approvers":"DomainOwner","id":"request-approval","name":"Request Domain Owner Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Approval","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_request_review"},{"active":true,"entities":["access_grant"],"from":null,"id":"access-grant-request","name":"Access Grant Request","path":[{"approvers":null,"id":"notify-requester","name":"Confirm Access Request Received","recipients":"requester","type":"notification"},{"approvers":"Admin","id":"request-approval","name":"Request Admin Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Access Approved","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_request_access"},{"active":true,"entities":["data_product"],"from":null,"id":"status-change-request","name":"Status Change Request","path":[{"approvers":null,"id":"notify-requester","name":"Confirm Status Change Request","recipients":"requester","type":"notification"},{"approvers":"Admin","id":"request-approval","name":"Request Admin Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Status Change Approved","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_request_status_change"},{"active":true,"entities":["data_asset_review"],"from":null,"id":"data-asset-review-request","name":"Data Asset Review Request","path":[{"approvers":null,"id":"notify-reviewer","name":"Notify Reviewer","recipients":"owner","type":"notification"},{"approvers":"DataSteward","id":"request-approval","name":"Request Reviewer Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Review Approved","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_request_review"},{"active":true,"entities":["ontology_concept"],"from":"draft","id":"concept-review-approval","name":"Concept Reviewer Approval (Default)","path":[{"approvers":"reviewer","id":"request-approval","name":"Request Reviewer Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Concept Approved","recipients":"requester","type":"notification"}],"to":"under_review","trigger":"on_request_status_change"},{"active":true,"entities":["project"],"from":null,"id":"project-access-request","name":"Project Access Request","path":[{"approvers":null,"id":"notify-requester","name":"Confirm Request Received","recipients":"requester","type":"notification"},{"approvers":null,"id":"notify-team","name":"Notify Project Team","recipients":"owner","type":"notification"}],"to":null,"trigger":"on_request_access"},{"active":true,"entities":["role"],"from":null,"id":"role-access-request","name":"Role Access Request","path":[{"approvers":null,"id":"notify-requester","name":"Confirm Request Received","recipients":"requester","type":"notification"},{"approvers":"Admin","id":"request-approval","name":"Request Admin Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"notify-approved","name":"Notify Role Granted","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_request_access"},{"active":true,"entities":["job"],"from":null,"id":"job-failure-notification","name":"Job Failure Notification","path":[{"approvers":null,"id":"notify-admins","name":"Notify Administrators","recipients":"Admin","type":"notification"}],"to":null,"trigger":"on_job_failure"},{"active":false,"entities":["job"],"from":null,"id":"job-success-notification","name":"Job Success Notification","path":[{"approvers":null,"id":"notify-requester","name":"Notify Job Requester","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_job_success"},{"active":true,"entities":["access_grant"],"from":null,"id":"access-expiring-warning","name":"Access Expiring Warning","path":[{"approvers":null,"id":"notify-grantee","name":"Notify Grantee of Expiration","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_expiring"},{"active":true,"entities":["access_grant"],"from":null,"id":"access-revoked-notification","name":"Access Revoked Notification","path":[{"approvers":null,"id":"notify-grantee","name":"Notify of Revocation","recipients":"requester","type":"notification"}],"to":null,"trigger":"on_revoke"},{"active":true,"entities":[],"from":null,"id":"approval-response","name":"Approval response","path":[{"approvers":null,"id":"enter-reason","name":"Enter a reason","recipients":null,"type":"user_action"}],"to":null,"trigger":"for_approval_response"},{"active":true,"entities":[],"from":null,"id":"subscription","name":"Subscription Agreement","path":[{"approvers":null,"id":"review-terms","name":"Review Terms","recipients":null,"type":"legal_document"},{"approvers":null,"id":"accept-terms","name":"Accept Terms","recipients":null,"type":"acknowledgement_checklist"},{"approvers":null,"id":"subscription-details","name":"Subscription Details","recipients":null,"type":"user_action"},{"approvers":null,"id":"persist","name":"Save Agreement","recipients":null,"type":"persist_agreement"},{"approvers":null,"id":"generate-pdf","name":"Generate PDF","recipients":null,"type":"generate_pdf"},{"approvers":null,"id":"deliver-agreement","name":"Deliver Agreement","recipients":["signer","entity_owner"],"type":"deliver"}],"to":null,"trigger":"for_subscribe"},{"active":true,"entities":[],"from":null,"id":"request-review","name":"Request Review","path":[{"approvers":null,"id":"reason","name":"Provide a reason","recipients":null,"type":"user_action"}],"to":null,"trigger":"for_request_review"},{"active":true,"entities":[],"from":null,"id":"request-access","name":"Request Access","path":[{"approvers":null,"id":"reason","name":"Provide a reason","recipients":null,"type":"user_action"}],"to":null,"trigger":"for_request_access"},{"active":true,"entities":[],"from":null,"id":"request-publish","name":"Request Publish","path":[{"approvers":null,"id":"reason","name":"Provide a reason","recipients":null,"type":"user_action"}],"to":null,"trigger":"for_request_publish"},{"active":true,"entities":[],"from":null,"id":"request-status-change","name":"Request Status Change","path":[{"approvers":null,"id":"reason","name":"Provide a reason","recipients":null,"type":"user_action"}],"to":null,"trigger":"for_request_status_change"},{"active":false,"entities":["data_product","data_contract"],"from":null,"id":"before-status-change-default","name":"Status Change Gate (Default)","path":[],"to":null,"trigger":"before_status_change"},{"active":true,"entities":["data_product","data_contract"],"from":null,"id":"on-publish-notification","name":"Publish Notification","path":[{"approvers":null,"id":"notify-owner","name":"Notify Owner","recipients":"owner","type":"notification"}],"to":null,"trigger":"on_publish"},{"active":true,"entities":["data_product","data_contract"],"from":null,"id":"on-unpublish-notification","name":"Unpublish Notification","path":[{"approvers":null,"id":"notify-owner","name":"Notify Owner","recipients":"owner","type":"notification"}],"to":null,"trigger":"on_unpublish"},{"active":true,"entities":["data_product","data_contract"],"from":null,"id":"certification-request-review","name":"Certification Request Review","path":[{"approvers":null,"id":"notify-owner","name":"Notify Entity Owner","recipients":"entity_owner","type":"notification"},{"approvers":"data_stewards","id":"approval-gate","name":"Certification Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"certify-entity","name":"Apply Certification","recipients":null,"type":"entity_action"},{"approvers":null,"id":"notify-approved","name":"Notify Requester (Approved)","recipients":"trigger_user","type":"notification"}],"to":null,"trigger":"on_request_certify"},{"active":true,"entities":["data_product","data_contract"],"from":null,"id":"publication-request-review","name":"Publication Request Review","path":[{"approvers":null,"id":"validate-status","name":"Validate Entity Status","recipients":null,"type":"validation"},{"approvers":null,"id":"notify-owner","name":"Notify Entity Owner","recipients":"entity_owner","type":"notification"},{"approvers":"data_stewards","id":"approval-gate","name":"Publication Approval","recipients":null,"type":"approval"},{"approvers":null,"id":"publish-entity","name":"Apply Publication","recipients":null,"type":"entity_action"},{"approvers":null,"id":"notify-approved","name":"Notify Requester (Approved)","recipients":"trigger_user","type":"notification"}],"to":null,"trigger":"on_request_publish"},{"active":false,"entities":["user"],"from":null,"id":"first-access-welcome","name":"Welcome — Terms of Use","path":[{"approvers":null,"id":"tou","name":"Terms of Use","recipients":null,"type":"legal_document"},{"approvers":null,"id":"persist","name":"Record Acceptance","recipients":null,"type":"persist_agreement"}],"to":null,"trigger":"on_first_access"},{"active":false,"entities":["access_grant"],"from":null,"id":"on-request-access-grant-permissions-reference","name":"Reference — Grant UC SELECT to requester (on_request_access)","path":[{"approvers":null,"id":"grant","name":"Grant SELECT to requester","recipients":null,"type":"grant_permissions"}],"to":null,"trigger":"on_request_access"}]}/* VIZ-DATA:END */;
+
+  // Everything below is derived; titles, captions and notes quote these values, never retyped numbers.
+  const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  const NET = (() => {
+    const d = VIZ_DATA, node = Object.fromEntries((d.nodes || []).map(n => [n.id, n]));
+    const label = id => node[id]?.label ?? id;
+    const byDegree = [...(d.nodes || [])].sort((a, b) => d.metrics.degree[b.id] - d.metrics.degree[a.id] || a.id.localeCompare(b.id));
+    const byBtw = [...(d.nodes || [])].sort((a, b) => d.metrics.betweenness[b.id] - d.metrics.betweenness[a.id] || a.id.localeCompare(b.id));
+    // A community is named after its most connected feature.
+    const groupHead = c => [...c].sort((a, b) => d.metrics.degree[b] - d.metrics.degree[a] || d.metrics.betweenness[b] - d.metrics.betweenness[a] || a.localeCompare(b))[0];
+    return { d, node, label, lower: id => label(id).toLowerCase(), byDegree, byBtw, groupHead };
+  })();
+
+  // Governance matrix: capability rows × entity columns, values Y (supported), S (summary only), - (not offered).
+  const GM = (() => {
+    const m = VIZ_DATA.matrix;
+    const ENT = { DataDomain: 'Domain', DataProduct: 'Data product', DataContract: 'Data contract', CompliancePolicy: 'Policy',
+      Concept: 'Concept', Collection: 'Collection', Table: 'Table', Dataset: 'Dataset' };
+    const SHORT = { DataDomain: 'Domain', DataProduct: 'Product', DataContract: 'Contract', CompliancePolicy: 'Policy',
+      Concept: 'Concept', Collection: 'Collection', Table: 'Table', Dataset: 'Dataset' };
+    const CAPN = { 'Metadata (rich/link/doc)': 'Metadata', 'Agreements / Approvals': 'Agreements', 'Semantic Links': 'Semantic links',
+      'Change Log': 'Change log', 'Access Grants': 'Access grants', 'Impact Analysis': 'Impact analysis', 'Version History': 'Version history' };
+    // Backing table and frontend panel per capability, as listed in sections 1 and 2 of the same matrix rule.
+    const BACK = {
+      Costs: ['cost_items', 'EntityCostsPanel'], Quality: ['quality_items', 'EntityQualityPanel'], Comments: ['comments', 'CommentSidebar'],
+      Ratings: ['comments (ratings)', 'RatingPanel'], Relationships: ['entity_relationships', 'EntityTreePanel'],
+      Subscriptions: ['entity_subscriptions', '—'], Tags: ['entity_tag_associations', '—'], 'Semantic Links': ['entity_semantic_links', '—'],
+      'Metadata (rich/link/doc)': ['rich_text_metadata +2', 'EntityMetadataPanel'], 'Change Log': ['entity_change_log', '—'],
+      'Access Grants': ['access_grants', 'AccessGrantsPanel'], 'Agreements / Approvals': ['agreements', '—'], Ownership: ['business_owners', 'OwnershipPanel'],
+      Lineage: ['—', 'BusinessLineageGraph'], 'Impact Analysis': ['—', 'ImpactAnalysisPanel'], 'Version History': ['—', 'VersionHistoryPanel'],
+    };
+    // Entities with their own status lifecycle (DATASET_TRANSITIONS, ASSET_TRANSITIONS in models/lifecycle.py): parity with products matters there.
+    const LIFECYCLED = ['Table', 'Dataset'];
+    const ents = m.entities, caps = m.capabilities, v = (c, e) => m.cells[c][ents.indexOf(e)];
+    const count = e => caps.filter(c => v(c, e) === 'Y').length;
+    const carriers = c => ents.filter(e => v(c, e) === 'Y');
+    const isGap = (c, e) => LIFECYCLED.includes(e) && v(c, e) === '-' && v(c, 'DataProduct') === 'Y' && v(c, 'DataContract') === 'Y';
+    const gaps = caps.flatMap(c => ents.filter(e => isGap(c, e)).map(e => [c, e]));
+    return { ents, caps, v, count, carriers, isGap, gaps, ENT, SHORT, capName: c => CAPN[c] || c, BACK, LIFECYCLED };
+  })();
+
+  // Lifecycle: the data product status model and the default workflows that apply to data products.
+  const LC = (() => {
+    const T = VIZ_DATA.lifecycle;
+    const ROW = ['draft', 'proposed', 'under_review', 'approved', 'active', 'deprecated', 'retired'];
+    const ALL = [...ROW, 'sandbox'];
+    const name = s => cap(s.replace('_', ' '));
+    const wfs = VIZ_DATA.workflows.filter(w => w.active && w.entities.includes('data_product'));
+    // Which stage of the walk each trigger belongs to.
+    const STAGE_OF = { on_request_review: 1, on_status_change: 2, on_request_publish: 3, on_request_certify: 3, on_publish: 3, on_request_status_change: 4, on_unpublish: 4 };
+    const STAGES = [
+      { key: 'draft', label: 'Draft', lit: ['draft', 'sandbox'], at: 'draft' },
+      { key: 'review', label: 'Review', lit: ['proposed', 'under_review'], at: 'under_review' },
+      { key: 'activate', label: 'Activate', lit: ['approved', 'active'], at: 'active' },
+      { key: 'publish', label: 'Publish & certify', lit: ['active'], at: 'active' },
+      { key: 'retire', label: 'Retire', lit: ['deprecated', 'retired'], at: 'retired' },
+    ];
+    STAGES.forEach((s, i) => { s.wfs = wfs.filter(w => STAGE_OF[w.trigger] === i).sort((a, b) => a.name.localeCompare(b.name)); });
+    const onCreate = VIZ_DATA.workflows.filter(w => w.active && w.entities.includes('data_product') && /create/.test(w.trigger || ''));
+    return { T, ROW, ALL, name, wfs, STAGES, STAGE_OF, onCreate };
+  })();
+
+  // MCP tools: one entry per tool in the default registry, grouped by domain.
+  const MT = (() => {
+    const GROUPS = [
+      ['products', 'Data products', ['data_products']], ['contracts', 'Data contracts', ['data_contracts']], ['domains', 'Domains', ['domains']],
+      ['teams', 'Teams', ['teams']], ['projects', 'Projects', ['projects']], ['tags', 'Tags', ['tags']], ['semantic', 'Semantic models', ['semantic_models']],
+      ['catalog', 'Catalog & analytics', ['analytics', 'unity_catalog', 'costs']], ['assist', 'Search & help', ['search', 'handbook', 'app_state']],
+    ];
+    const groupOf = Object.fromEntries(GROUPS.flatMap(([k, , ms]) => ms.map(m => [m, k])));
+    const WRITE = /^(create|update|delete|add|remove|assign)_/;
+    const tools = VIZ_DATA.tools.map((t, i) => ({ ...t, i, group: groupOf[t.module], write: WRITE.test(t.name) }));
+    const rows = GROUPS.map(([k, label]) => {
+      const ts = tools.filter(t => t.group === k), w = ts.filter(t => t.write).length;
+      return { key: k, label, n: ts.length, writes: w, share: ts.length ? w / ts.length : 0 };
+    });
+    const ranked = [...rows].sort((a, b) => b.share - a.share || b.n - a.n || a.label.localeCompare(b.label));
+    const short = { products: 'products', contracts: 'contracts', domains: 'domains', teams: 'teams', projects: 'projects', tags: 'tags',
+      semantic: 'semantic', catalog: 'catalog', assist: 'search' };
+    return { GROUPS, tools, rows, ranked, short, writes: tools.filter(t => t.write) };
+  })();
+
+  // Timeline: feat commits by lane and month.
+  const TL = (() => {
+    const t = VIZ_DATA.timeline, commits = t.commits;
+    const first = commits[0]?.month, last = commits.at(-1)?.month;
+    const months = [];
+    for (let [y, m] = first.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= last; m === 12 ? (y++, m = 1) : m++) months.push(`${y}-${String(m).padStart(2, '0')}`);
+    const quarterOf = mo => Math.floor((Number(mo.slice(5)) - 1) / 3);
+    const lanes = t.lanes.map(([k, label]) => ({ key: k, label, n: commits.filter(c => c.lane === k).length }));
+    const top = [...lanes].sort((a, b) => b.n - a.n)[0];
+    return { commits, months, lanes, quarterOf, top, year: first.slice(0, 4) };
+  })();
+
+  (() => {
+    const d = VIZ_DATA, M = d.metrics, n = d.nodes.length;
+    fact('src.commit', d.source.commit);
+    fact('net.features.n', n);
+    fact('net.edgeMin', d.edgeMin);
+    fact('net.edges.n', d.edges.length);
+    fact('api.total', d.endpoints.total);
+    fact('net.contracts.deg', M.degree.contracts);
+    fact('net.workflows.deg', M.degree.workflows);
+    fact('net.top1', NET.byDegree[0].label);
+    fact('net.top2', NET.byDegree[1].label);
+    fact('net.bridge', NET.byBtw[0].label);
+    fact('net.groups.n', M.communities.length);
+    fact('net.q', M.modularity);
+    fact('net.reach.n', Object.keys(d.reach).length);
+    fact('mcp.n', MT.tools.length);
+    fact('mcp.writes', MT.writes.length);
+    fact('mcp.topWrite', MT.ranked[0].label);
+    const top = Math.max(...GM.ents.map(GM.count));
+    fact('gm.top.n', top);
+    fact('gm.caps.n', GM.caps.length);
+    fact('gm.gaps.n', GM.gaps.length);
+    fact('gm.gaps.list', list(GM.gaps.map(([c, e]) => `${GM.capName(c).toLowerCase()} on ${GM.ENT[e].toLowerCase()}s`)));
+    fact('lc.gates.n', LC.wfs.length);
+    fact('lc.gates.word', cap(word(LC.wfs.length)));
+    fact('lc.statuses.n', LC.ALL.length);
+    fact('tl.n', TL.commits.length);
+    fact('tl.top.n', TL.top.n);
+    fact('tl.top.label', TL.top.label);
+    fact('pub.workflow', d.publish.workflow);
+    fact('pub.features.word', word(new Set(d.publish.flow.map(f => f.feature)).size));
+
+    // The claims each title makes, checked against the data the slide draws.
+    claim(NET.byDegree[0].id === 'contracts' && NET.byDegree[1].id === 'workflows' && M.degree.workflows > M.degree[NET.byDegree[2].id],
+      'feature-map: data contracts and workflows are the two most connected features');
+    claim(GM.count('DataProduct') === top && GM.count('DataContract') === top && GM.ents.filter(e => GM.count(e) === top).length === 2,
+      'governance-kit: data products and contracts, and only they, carry the most capabilities');
+    claim(LC.STAGES.reduce((s, st) => s + st.wfs.length, 0) === LC.wfs.length, 'product-lifecycle: every default data-product workflow belongs to one stage');
+    claim(LC.STAGES[0].wfs.length === 0 && LC.onCreate.length === 0, 'product-lifecycle: no default workflow fires when a data product is created');
+    claim(LC.ALL.every(s => s in LC.T) && Object.keys(LC.T).every(s => LC.ALL.includes(s)), 'product-lifecycle: the row draws every status in DATA_PRODUCT_TRANSITIONS');
+    claim(MT.tools.every(t => t.group), 'mcp-tools: every registered tool belongs to a drawn domain');
+    claim(TL.lanes.every(l => l === TL.top || l.n < TL.top.n) && TL.top.key === 'governance', 'feature-timeline: workflows and governance is the busiest lane');
+    claim(TL.year === TL.commits.at(-1).month.slice(0, 4), 'feature-timeline: every feat commit falls in one calendar year');
+  })();
+  </script>
+
+  <script>
+  /* ───────── Shared feature-network drawing (cover, feature map, blowout) ───────── */
+  const NODE_R = { entity: 12, governance: 11, platform: 11, ai: 12 };   // mirrors R in scripts/solve_layout.py
+  const NODE_EXT = { entity: 1, governance: 1.3, platform: 1, ai: 1.15 }; // how far each shape reaches below its centre, in r
+  const KINDS = ['entity', 'governance', 'platform', 'ai'];
+  const KIND_NAME = { entity: 'entity', governance: 'governance', platform: 'platform', ai: 'AI' };
+  function netShape(kind, r = NODE_R[kind]) {
+    if (kind === 'platform') return `M${-r},${-r + 3}Q${-r},${-r} ${-r + 3},${-r}H${r - 3}Q${r},${-r} ${r},${-r + 3}V${r - 3}Q${r},${r} ${r - 3},${r}H${-r + 3}Q${-r},${r} ${-r},${r - 3}Z`;
+    if (kind === 'governance') { const d = r * 1.3; return `M0,${-d}L${d},0L0,${d}L${-d},0Z`; }
+    if (kind === 'ai') { const d = r * 1.15; return d3.range(6).map(k => { const a = Math.PI / 6 + k * Math.PI / 3; return `${k ? 'L' : 'M'}${(d * Math.cos(a)).toFixed(2)},${(d * Math.sin(a)).toFixed(2)}`; }).join('') + 'Z'; }
+    return `M${r},0A${r},${r} 0 1 1 ${-r},0A${r},${r} 0 1 1 ${r},0Z`;
+  }
+  const KIND_FILL = () => ({ entity: COL.cat[0], governance: COL.cat[1], platform: COL.cat[2], ai: COL.cat[3] });
+  const labelY = (n, s = 1) => NODE_R[n.kind] * NODE_EXT[n.kind] * s + 15;
+
+  /* ───────── 00 · cover: a quiet motif of the base layout ───────── */
+  registerViz('cover', slide => {
+    const host = slide.querySelector('#cover-art'), L = NET.d.layout.base, fill = KIND_FILL();
+    const svg = svgIn(host, 1000, 625), g = svg.append('g').attr('transform', 'translate(0,62)');
+    const hub = new Set([NET.byDegree[0].id, NET.byDegree[1].id]);
+    g.selectAll('line').data(NET.d.edges).join('line')
+      .attr('x1', e => L[e[0]][0]).attr('y1', e => L[e[0]][1]).attr('x2', e => L[e[1]][0]).attr('y2', e => L[e[1]][1])
+      .attr('stroke', e => (hub.has(e[0]) || hub.has(e[1]) ? COL.hot : COL.faint)).attr('stroke-width', 1.6).attr('opacity', e => (hub.has(e[0]) || hub.has(e[1]) ? 0.75 : 0.7));
+    g.selectAll('path').data(NET.d.nodes).join('path')
+      .attr('transform', n => `translate(${L[n.id]})`).attr('d', n => netShape(n.kind, NODE_R[n.kind] * 1.15))
+      .attr('fill', n => (hub.has(n.id) ? COL.hot : fill[n.kind])).attr('stroke', COL.stage).attr('stroke-width', 2);
+    return {};
+  });
+
+  /* ───────── 01 · feature-map: one persistent node set, four lenses, layouts pre-solved offline ───────── */
+  registerViz('feature-map', slide => {
+    const d = NET.d, W = d.solver.viewBox[0], H = d.solver.viewBox[1], M = d.metrics;
+    const svg = svgIn(slide.querySelector('#stage-net'), W, H), $ = id => slide.querySelector(`#${id}`);
+    const fill = KIND_FILL(), btw = M.betweenness, deg = M.degree, f3 = v => d3.format('.3f')(v).replace(/^0/, '');
+    const n = d.nodes.length, count = k => d.nodes.filter(x => x.kind === k).length;
+    const topBtw = NET.byBtw.slice(0, 3);
+    const groupName = c => NET.label(NET.groupHead(c));
+    const reach = d.reach, reached = d.nodes.filter(x => reach[x.id]);
+    const reachRank = [...reached].sort((a, b) => reach[b.id] - reach[a.id] || a.label.localeCompare(b.label));
+    const unreached = NET.byDegree.filter(x => !reach[x.id] && x.kind !== 'ai');
+
+    // Stage key (y < 40 is reserved by the solver for it) and a tag that names where positions and metrics came from.
+    const key = svg.append('g').attr('transform', 'translate(24,24)');
+    let kx = 0;
+    KINDS.forEach(k => {
+      key.append('path').datum(k).attr('class', 'key-shape').attr('transform', `translate(${kx + 8},0)`).attr('d', netShape(k, 6.5));
+      key.append('text').attr('x', kx + 20).attr('y', 4.5).attr('font-size', 12).attr('fill', COL.muted).text(KIND_NAME[k]);
+      kx += 34 + textW(KIND_NAME[k], 12);
+    });
+    const keyShapes = key.selectAll('.key-shape');
+    const tag = svg.append('text').attr('class', 'mono').attr('x', W - 22).attr('y', 28).attr('text-anchor', 'end').attr('font-size', 11.5).attr('fill', COL.muted);
+    // Community panels: the solver exports the cell each group was laid out in; the bottom band is reserved for their names.
+    const groups = svg.append('g').attr('opacity', 0).selectAll('g').data(M.communityCells).join('g');
+    groups.append('rect').attr('x', c => c[0]).attr('y', c => c[1]).attr('width', c => c[2]).attr('height', c => c[3]).attr('rx', 12)
+      .attr('fill', (_, k) => COL.cat[k]).attr('fill-opacity', 0.07).attr('stroke', (_, k) => COL.cat[k]).attr('stroke-opacity', 0.3);
+    groups.append('text').attr('x', c => c[0] + c[2] / 2).attr('y', c => c[1] + c[3] + 18).attr('text-anchor', 'middle').attr('font-size', 12)
+      .attr('font-weight', 600).attr('fill', (_, k) => COL.cat[k]).text((_, k) => `${groupName(M.communities[k])} group`);
+    const groupLayer = d3.select(groups.node().parentNode);
+
+    const edges = svg.append('g').selectAll('line').data(d.edges, e => e.join('>')).join('line').attr('stroke-width', 1.6);
+    const nodes = svg.append('g').selectAll('g').data(d.nodes, x => x.id).join('g');
+    const shapes = nodes.append('path').attr('d', x => netShape(x.kind)).attr('stroke', COL.stage).attr('stroke-width', 2);
+    const labels = nodes.append('text').attr('text-anchor', 'middle').attr('font-size', 12).attr('fill', COL.ink).text(x => x.label).call(halo);
+
+    const LENSES = [
+      { layout: 'base', tag: `layout solved offline · seed ${d.solver.seed}`,
+        kicker: 'Lens 1 · Structure', head: `${n} features of four kinds`,
+        body: 'Circles are entities, diamonds governance processes, squares platform services, hexagons AI. Shared plumbing such as the database layer is left out.',
+        kv: [['Features', n], ['Coupled pairs', d.edges.length], ['Imports counted', d.importsCounted], ['Edge crossings', d.solver.crossings.base]],
+        what: `Every feature as one network. ${NET.byDegree[0].label} and ${NET.byDegree[1].label.toLowerCase()} have the most lines.`,
+        num: `<b>${n}</b> features · ${d.edges.length} links · ${NET.byDegree[0].label.toLowerCase()} ${deg[NET.byDegree[0].id]} · ${NET.byDegree[1].label.toLowerCase()} ${deg[NET.byDegree[1].id]}` },
+      { layout: 'base', tag: 'size = betweenness, computed offline',
+        kicker: 'Lens 2 · Bridges', head: `${topBtw[0].label} bridges the most features`,
+        body: `Size is betweenness: the share of shortest paths through a feature. ${topBtw[0].label} and ${topBtw[1].label.toLowerCase()} join parts that rarely import each other.`,
+        kv: NET.byBtw.slice(0, 4).map((x, i) => [x.label, f3(btw[x.id]), i === 0]),
+        what: `Size shows betweenness. ${list(topBtw.map(x => x.label.toLowerCase()))} sit on the most shortest paths.`,
+        num: 'betweenness · ' + topBtw.map((x, i) => (i ? `${x.label.toLowerCase()} ${f3(btw[x.id])}` : `${x.label.toLowerCase()} <b>${f3(btw[x.id])}</b>`)).join(' · ') },
+      { layout: 'comm', tag: `community layout · seed ${d.solver.seed}`,
+        kicker: 'Lens 3 · Communities', head: `${cap(word(M.communities.length))} groups that import mostly from themselves`,
+        body: 'Greedy modularity on import counts. Each group is named after its most connected feature; faint dashed lines cross between groups.',
+        kv: M.communities.map((c, k) => [`${groupName(c)} group`, plural(c.length, 'feature'), false]),
+        what: `Features move into ${word(M.communities.length)} communities. Dashed lines are the links between groups.`,
+        num: `modularity Q <b>${M.modularity}</b> · ${M.communities.length} groups · sizes ${M.communities.map(c => c.length).join(', ')}` },
+      { layout: 'base', tag: 'orange = an MCP tool reads or writes it',
+        kicker: 'Lens 4 · Reached by MCP', head: `MCP tools reach ${reached.length} of ${n} features directly`,
+        body: `AI assistants work on ${list(reachRank.slice(0, 3).map(x => x.label.toLowerCase()))} and more through MCP. ${cap(list(unreached.slice(0, 2).map(x => x.label.toLowerCase())))} have no tool of their own.`,
+        kv: reachRank.slice(0, 4).map((x, i) => [x.label, plural(reach[x.id], 'tool'), i === 0]),
+        what: `Features that an MCP tool reads or writes turn orange; the rest fade. ${cap(word(unreached.length))} features have no tool.`,
+        num: `<b>${reached.length}</b> of ${n} reached · ${d.tools.length} tools · most: ${reachRank[0].label.toLowerCase()} ${reach[reachRank[0].id]}` },
+    ];
+    claim(LENSES.every(L => L.kv.length === LENSES[0].kv.length), 'feature-map: every lens has the same number of panel rows');
+
+    let lens = 0;
+    const setButtons = bindButtons(slide, '.state-btn', v => { lens = Number(v); paint(true); });
+    const scale = x => (lens === 1 ? 0.8 + 3.2 * btw[x.id] : 1);
+    const nodeFill = x => {
+      if (lens === 2) return COL.cat[M.community[x.id]];
+      if (lens === 3) return reach[x.id] ? COL.hot : x.kind === 'ai' ? fill.ai : COL.faint;
+      return fill[x.kind];
+    };
+    const nodeOpacity = x => (lens === 3 && !reach[x.id] && x.kind !== 'ai' ? 0.55 : 1);
+    const sameComm = e => M.community[e[0]] === M.community[e[1]];
+    const toMcp = e => e.includes('mcp') && (reach[e[0]] || reach[e[1]]);
+    const edgeStroke = e => (lens === 3 && toMcp(e) ? COL.hot : COL.faint);
+    const edgeOpacity = e => (lens === 2 ? (sameComm(e) ? 0.95 : 0.35) : lens === 3 ? (toMcp(e) ? 0.9 : 0.4) : 0.85);
+
+    function paint(animate) {
+      const L = LENSES[lens], P = d.layout[L.layout];
+      setButtons(lens);
+      T(groupLayer, animate, DUR.fade).attr('opacity', lens === 2 ? 1 : 0);
+      T(keyShapes, animate, DUR.fade).attr('fill', k => (lens === 2 ? COL.muted : fill[k]));
+      T(edges, animate).attr('x1', e => P[e[0]][0]).attr('y1', e => P[e[0]][1]).attr('x2', e => P[e[1]][0]).attr('y2', e => P[e[1]][1])
+        .attr('stroke', edgeStroke).attr('opacity', edgeOpacity);
+      edges.attr('stroke-dasharray', e => (lens === 2 && !sameComm(e) ? '3 5' : null));
+      T(nodes, animate).attr('transform', x => `translate(${P[x.id]})`).attr('opacity', nodeOpacity);
+      T(shapes, animate).attr('transform', x => `scale(${scale(x)})`).attr('fill', nodeFill);
+      T(labels, animate).attr('y', x => labelY(x, scale(x))).attr('font-weight', x => (lens === 1 && topBtw.includes(x) ? 700 : 400));
+      tag.text(L.tag);
+      $('net-kicker').textContent = L.kicker;
+      $('net-head').textContent = L.head;
+      $('net-body').textContent = L.body;
+      $('net-kv').innerHTML = L.kv.map(([k, v, hot]) => `<tr${hot ? ' class="hot"' : ''}><td>${k}</td><td>${v}</td></tr>`).join('');
+      $('net-what').textContent = L.what;
+      $('net-num').innerHTML = L.num;
+    }
+
+    // Blowout launch point: shown only when the module is merged and has this blowout. visibility (not display) keeps its space.
+    const launch = slide.querySelector('[data-bo-launch]');
+    if (window.bo?.has(launch.dataset.boLaunch)) {
+      launch.hidden = false;
+      launch.addEventListener('click', ev => { ev.stopPropagation(); window.bo.open(launch.dataset.boLaunch, { returnFocus: launch }); });
+    }
+
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+
+  <script>
+  /* ───────── 02 · governance-kit: capability × entity cells are buttons; the drawer has fixed-height slots ───────── */
+  registerViz('governance-kit', slide => {
+    const grid = slide.querySelector('#gm-grid'), $ = id => slide.querySelector(`#${id}`);
+    const { ents, caps, v } = GM, top = Math.max(...ents.map(GM.count));
+    const GLYPH = { Y: '●', S: 'Σ', '-': '·' }, WORD = { Y: 'Supported', S: 'Summary only', '-': 'Not offered' };
+    const [lgY, lgS, lgN, lgGap] = slide.querySelectorAll('.mx-legend i');
+    lgY.style.background = 'rgba(124, 192, 245, .26)';
+    lgS.style.background = 'rgba(124, 192, 245, .1)';
+    lgN.style.cssText = 'background: rgba(255,255,255,.03); border: 1px solid var(--stage-faint)';
+    lgGap.style.cssText = `background: transparent; border: 1px dashed ${COL.hot}`;
+    lgGap.parentNode.lastChild.textContent = 'parity gap on a table or dataset';
+
+    grid.innerHTML = '<div></div>'
+      + ents.map(e => `<div class="gm-th${GM.count(e) === top ? ' hot' : ''}">${GM.SHORT[e]}<span>${GM.count(e)} of ${caps.length}</span></div>`).join('')
+      + `<div class="gm-th">Has it<span>of ${ents.length}</span></div>`
+      + caps.map(c => `<div class="gm-rh">${GM.capName(c)}</div>`
+        + ents.map(e => {
+          const x = v(c, e), cls = x === 'Y' ? ' y' : x === 'S' ? ' s' : '';
+          return `<button type="button" class="gm-cell${cls}${GM.isGap(c, e) ? ' gap' : ''}" data-cell="${c}|${e}" aria-pressed="false"
+            aria-label="${GM.capName(c)} on ${GM.ENT[e]}: ${WORD[x].toLowerCase()}">${GLYPH[x]}</button>`;
+        }).join('')
+        + `<div class="gm-total">${GM.carriers(c).length}/${ents.length}</div>`).join('');
+
+    // Default: the capability that data products have and data contracts lack, on the product column — the one row that separates the leaders.
+    const split = caps.find(c => v(c, 'DataProduct') === 'Y' && v(c, 'DataContract') !== 'Y') || caps[0];
+    let sel = `${split}|DataProduct`;
+    const setButtons = bindButtons(slide, '.gm-cell', x => { sel = x; paint(); }, 'cell');
+
+    function paint() {
+      const [c, e] = sel.split('|'), x = v(c, e), has = GM.carriers(c), [table, panel] = GM.BACK[c] || ['—', '—'];
+      setButtons(sel);
+      $('gm-kicker').textContent = `${GM.capName(c)} · ${GM.ENT[e]}`;
+      $('gm-head').textContent = x === 'Y' ? `${GM.ENT[e]}s carry ${GM.capName(c).toLowerCase()}`
+        : x === 'S' ? `${GM.ENT[e]}s show a ${GM.capName(c).toLowerCase()} summary only` : `${GM.ENT[e]}s have no ${GM.capName(c).toLowerCase()}`;
+      $('gm-kv').innerHTML = [
+        ['Matrix says', WORD[x], x === 'Y'],
+        ['Backing table', table, false],
+        ['Shared panel', panel, false],
+      ].map(([k, val, hot]) => `<tr${hot ? ' class="hot"' : ''}><td>${k}</td><td>${val}</td></tr>`).join('');
+      $('gm-chips').innerHTML = ents.map(en => `<span class="chip${has.includes(en) ? '' : ' off'}"><i></i>${GM.SHORT[en]}</span>`).join('');
+      $('gm-stated').textContent = `The panel matrix marks ${GM.ENT[e].toLowerCase()} ${x === 'Y' ? 'Y' : x === 'S' ? 'Σ' : '—'} for ${GM.capName(c).toLowerCase()}; ${has.length} of ${ents.length} entity types carry it.`;
+      $('gm-suggested').textContent = GM.isGap(c, e)
+        ? `A parity gap: ${GM.ENT[e].toLowerCase()}s have a status lifecycle, and data products and contracts both carry it.`
+        : x === 'S' ? 'Rolls up from child products and contracts instead of holding its own items.'
+          : x === 'Y' ? (table !== '—' ? `One ${table.split(' ')[0]} table serves all ${has.length} entity types that carry it.` : `One shared panel renders it for all ${has.length} entity types.`)
+            : has.length <= 2 ? `Likely by design: only ${list(has.map(h => GM.SHORT[h].toLowerCase()))} carry it.` : `Not offered here; ${has.length} other entity types carry it.`;
+    }
+    paint();
+    return { enter: paint };
+  });
+  </script>
+
+  <script>
+  /* ───────── 03 · product-lifecycle: a status row with one token, and the default workflows of each stage as persistent cards ───────── */
+  registerViz('product-lifecycle', slide => {
+    const W = 1200, H = 430, BW = 136, BH = 64, GAP = 26, Y0 = 50;
+    const svg = svgIn(slide.querySelector('#stage-lc'), W, H);
+    const what = slide.querySelector('#lc-what'), num = slide.querySelector('#lc-num');
+    const X0 = (W - (LC.ROW.length * BW + (LC.ROW.length - 1) * GAP)) / 2;
+    const pos = Object.fromEntries(LC.ROW.map((s, i) => [s, [X0 + i * (BW + GAP), Y0]]));
+    pos.sandbox = [X0, Y0 + BH + 20];
+    const SHORT = { validation: 'validate', notification: 'notify', approval: 'approve', create_asset_review: 'review task', entity_action: 'apply',
+      policy_check: 'policy', assign_tag: 'tag', user_action: 'input', webhook: 'webhook', delivery: 'deliver', conditional: 'if' };
+    const WHO = { data_stewards: 'data stewards', entity_owner: 'the owner', trigger_user: 'the requester', domain_owners: 'domain owners', DomainOwner: 'the DomainOwner role', Admin: 'the Admin role' };
+    arrowMarker(svg, 'lc-arrow', COL.muted, 6);
+
+    // Forward connectors run between box edges on one row, so no connector crosses a box.
+    const links = svg.append('g');
+    LC.ROW.slice(1).forEach((s, i) => {
+      const a = pos[LC.ROW[i]], b = pos[s];
+      links.append('line').attr('x1', a[0] + BW + 3).attr('x2', b[0] - 5).attr('y1', Y0 + BH / 2).attr('y2', Y0 + BH / 2)
+        .attr('stroke', COL.faint).attr('stroke-width', 1.6).attr('marker-end', 'url(#lc-arrow)');
+    });
+    links.append('line').attr('x1', X0 + BW / 2).attr('x2', X0 + BW / 2).attr('y1', Y0 + BH + 3).attr('y2', pos.sandbox[1] - 5)
+      .attr('stroke', COL.faint).attr('stroke-width', 1.6).attr('stroke-dasharray', '3 4');
+
+    const boxes = svg.append('g').selectAll('g').data(LC.ALL, s => s).join('g').attr('transform', s => `translate(${pos[s]})`);
+    const rect = boxes.append('rect').attr('width', BW).attr('height', s => (s === 'sandbox' ? 40 : BH)).attr('rx', 10).attr('stroke-width', 1.5);
+    boxes.append('text').attr('x', BW / 2).attr('y', s => (s === 'sandbox' ? 25 : 28)).attr('text-anchor', 'middle').attr('font-size', 14.5).attr('font-weight', 600)
+      .attr('fill', COL.ink).text(s => LC.name(s));
+    boxes.filter(s => s !== 'sandbox').append('text').attr('class', 'mono').attr('x', BW / 2).attr('y', 48).attr('text-anchor', 'middle').attr('font-size', 11)
+      .attr('fill', COL.muted).text(s => (LC.T[s].length ? `→ ${plural(LC.T[s].length, 'next status', 'next statuses')}` : 'final'));
+    // The token is one data product; the band above the row (y < 40) is reserved for it.
+    const token = svg.append('g');
+    token.append('circle').attr('r', 9).attr('fill', COL.hot).attr('stroke', COL.stage).attr('stroke-width', 2);
+    token.append('text').attr('class', 'mono').attr('x', 16).attr('y', 4).attr('font-size', 11.5).attr('fill', COL.hot).text('one data product').call(halo);
+
+    // Card lane: every workflow card exists from the start in its stage's slot; a stage shows its own cards and fades the rest.
+    const CW = 372, CH = 172, CG = 14, CX0 = (W - (3 * CW + 2 * CG)) / 2, CY = 222;
+    svg.append('text').attr('x', CX0).attr('y', 208).attr('font-size', 12).attr('font-weight', 700).attr('letter-spacing', '.12em')
+      .attr('fill', COL.muted).text('DEFAULT WORKFLOWS THAT FIRE AT THIS STAGE');
+    const slots = svg.append('g');
+    d3.range(3).forEach(k => slots.append('rect').attr('x', CX0 + k * (CW + CG)).attr('y', CY).attr('width', CW).attr('height', CH).attr('rx', 12)
+      .attr('fill', 'none').attr('stroke', COL.grid).attr('stroke-dasharray', '4 6'));
+    const CARDS = [{ id: 'none', stage: 0, slot: 0, none: true },
+      ...LC.STAGES.flatMap((st, si) => st.wfs.map((w, k) => ({ id: w.id, stage: si, slot: k, w })))];
+    claim(CARDS.every(c => c.slot < 3), 'product-lifecycle: no stage has more workflows than card slots');
+    const cards = svg.append('g').selectAll('g').data(CARDS, c => c.id).join('g').attr('transform', c => `translate(${CX0 + c.slot * (CW + CG)},${CY})`);
+    cards.append('rect').attr('width', CW).attr('height', CH).attr('rx', 12).attr('fill', COL.stage).attr('stroke', c => (c.none ? COL.faint : COL.cat[1])).attr('stroke-width', 1.5);
+    cards.each(function (c) {
+      const g = d3.select(this);
+      if (c.none) {
+        textBlock(g, 18, 34, 'No default workflow fires while a product is a draft', { size: 15, weight: 600, maxW: CW - 36, maxLines: 2 });
+        textBlock(g, 18, 96, `From draft it can move to ${list(LC.T.draft.map(s => LC.name(s).toLowerCase()))}.`, { size: 12.5, fill: COL.muted, maxW: CW - 36, maxLines: 2 });
+        return;
+      }
+      const w = c.w;
+      textBlock(g, 18, 32, w.name, { size: 15, weight: 600, maxW: CW - 36, maxLines: 1, minSize: 12 });
+      g.append('text').attr('class', 'mono').attr('x', 18).attr('y', 56).attr('font-size', 11.5).attr('fill', COL.muted)
+        .text(w.from ? `${w.trigger} · ${w.from} → ${w.to}` : w.trigger);
+      let x = 18;
+      w.path.forEach((s, k) => {
+        const label = SHORT[s.type] || s.type, cw = textW(label, 11, { mono: true }) + 12;
+        if (k) g.append('text').attr('x', x - 7).attr('y', 98).attr('text-anchor', 'middle').attr('font-size', 11).attr('fill', COL.muted).text('›');
+        g.append('rect').attr('x', x).attr('y', 82).attr('width', cw).attr('height', 24).attr('rx', 6)
+          .attr('fill', s.type === 'approval' ? d3.color(COL.hot).copy({ opacity: 0.22 }) : COL.grid).attr('stroke', s.type === 'approval' ? COL.hot : COL.faint);
+        g.append('text').attr('class', 'mono').attr('x', x + cw / 2).attr('y', 98).attr('text-anchor', 'middle').attr('font-size', 11).attr('fill', COL.ink).text(label);
+        x += cw + 14;
+      });
+      claim(x - 14 <= CW - 18, `product-lifecycle: the steps of "${w.name}" fit their card`);
+      const appr = w.path.filter(s => s.type === 'approval').map(s => WHO[s.approvers] || s.approvers).filter(Boolean);
+      const steps = `${plural(w.path.length, 'step')} on the happy path`;
+      textBlock(g, 18, 136, appr.length ? `${steps}; approved by ${list([...new Set(appr)])}.` : `${steps}; no approval.`, { size: 12.5, fill: COL.muted, maxW: CW - 36, maxLines: 2 });
+    });
+
+    const STATES = LC.STAGES.map((st, i) => {
+      const nx = LC.T[st.at], n = st.wfs.length;
+      const whatTxt = [
+        `A new data product starts as a draft and can try things out in a sandbox. ${n ? '' : 'No default workflow fires on create.'}`,
+        `Asking for review moves it to proposed and under review. The review workflow opens a review task.`,
+        `Approval, then activation: the approved → active step has its own workflow with a validation and an approval.`,
+        `An active product can be published to the marketplace and certified; each request is its own workflow.`,
+        `Deprecation and retirement go through a status-change request; unpublishing sends a notification.`,
+      ][i];
+      return { ...st, what: whatTxt.trim(),
+        num: `${LC.name(st.at).toLowerCase()} → ${nx.length ? list(nx.map(s => LC.name(s).toLowerCase())) : 'nothing (final)'} · <b>${n}</b> ${n === 1 ? 'workflow' : 'workflows'}` };
+    });
+    claim(LC.STAGES[2].wfs.some(w => w.from === 'approved' && w.to === 'active' && w.path.some(s => s.type === 'validation') && w.path.some(s => s.type === 'approval')),
+      'product-lifecycle: the activation workflow validates and approves');
+    claim(LC.STAGES[1].wfs.some(w => w.path.some(s => s.type === 'create_asset_review')), 'product-lifecycle: the review workflow opens a review task');
+    claim(LC.STAGES[4].wfs.some(w => w.trigger === 'on_unpublish'), 'product-lifecycle: unpublishing has a notification workflow');
+
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', x => { state = Number(x); paint(true); });
+    function paint(animate) {
+      const st = STATES[state], lit = new Set(st.lit), at = pos[st.at];
+      setButtons(state);
+      T(rect, animate, DUR.fade).attr('fill', s => (lit.has(s) ? d3.color(COL.cat[0]).copy({ opacity: 0.22 }) : COL.grid))
+        .attr('stroke', s => (s === st.at ? COL.ink : lit.has(s) ? COL.cat[0] : COL.faint));
+      T(token, animate).attr('transform', `translate(${at[0] + 14},${Y0 - 20})`);
+      T(cards, animate, DUR.fade).attr('opacity', c => (c.stage === state ? 1 : 0));
+      what.textContent = st.what;
+      num.innerHTML = st.num;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+
+  <script>
+  /* ───────── 04 · mcp-tools: persistent dots keyed by tool name, four states ───────── */
+  registerViz('mcp-tools', slide => {
+    const W = 1200, H = 430, BASE = 318, STEP = 25, R = 9, COLW = 126;
+    const svg = svgIn(slide.querySelector('#stage-mt'), W, H);
+    const what = slide.querySelector('#mt-what'), num = slide.querySelector('#mt-num');
+    const byKey = Object.fromEntries(MT.rows.map(r => [r.key, r]));
+    const order0 = MT.rows.map(r => r.key), ranked = MT.ranked.map(r => r.key);
+    const colX = (order, k) => (W - (order.length - 1) * COLW) / 2 + order.indexOf(k) * COLW;
+    // Registry grid: registration order, 14 per row.
+    const PER = 14, gx = i => (W - (PER - 1) * 46) / 2 + (i % PER) * 46, gy = i => 120 + Math.floor(i / PER) * 50;
+    // Stack order inside a column is fixed from the start (writes at the bottom), so the color step only changes color.
+    const slot = {};
+    MT.rows.forEach(r => MT.tools.filter(t => t.group === r.key).sort((a, b) => b.write - a.write || a.i - b.i).forEach((t, k) => { slot[t.name] = k; }));
+
+    const reg = svg.append('g');
+    reg.append('text').attr('class', 'mono').attr('x', W / 2).attr('y', 70).attr('text-anchor', 'middle').attr('font-size', 12).attr('fill', COL.muted)
+      .text(`create_default_registry() · ${MT.tools.length} tools in registration order`);
+
+    const cols = svg.append('g').selectAll('g').data(MT.rows, r => r.key).join('g').attr('opacity', 0);
+    cols.append('line').attr('x1', -40).attr('x2', 40).attr('y1', BASE + 16).attr('y2', BASE + 16).attr('stroke', COL.faint);
+    cols.append('text').attr('class', 'mono').attr('y', BASE + 36).attr('text-anchor', 'middle').attr('font-size', 11.5).attr('fill', COL.muted).text(r => plural(r.n, 'tool'));
+    cols.each(function (r) {
+      const t = d3.select(this).append('text').attr('x', 0).attr('y', BASE + 56).attr('text-anchor', 'middle').attr('fill', COL.ink);
+      fillText(t, r.label, { size: 13, minSize: 11.5, maxW: COLW - 10, maxLines: 2, weight: 600, lineH: 1.2 });
+    });
+    const share = cols.append('text').attr('class', 'mono').attr('y', r => BASE - (r.n - 1) * STEP - 22).attr('text-anchor', 'middle')
+      .attr('font-size', 12.5).attr('font-weight', 600).attr('fill', COL.hot).text(r => `${fmtPct(r.share)} write`);
+
+    const dots = svg.append('g').selectAll('circle').data(MT.tools, t => t.name).join('circle').attr('r', R).attr('stroke', COL.stage).attr('stroke-width', 1.5);
+    dots.append('title').text(t => t.name);
+
+    const n = MT.tools.length, w = MT.writes.length, topR = MT.ranked[0];
+    const tallest = [...MT.rows].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+    const STATES = [
+      { order: order0, what: `Each dot is one tool in the default MCP registry, in the order the registry adds them.`,
+        num: `<b>${n}</b> tools · ${MT.rows.length} domains · ${VIZ_DATA.endpoints.total} REST endpoints behind them` },
+      { order: order0, what: `The same dots, stacked by domain. ${cap(list(tallest.filter(r => r.n === tallest[0].n).map(r => r.label.toLowerCase())))} have the most tools.`,
+        num: tallest.map((r, i) => (i ? `${MT.short[r.key]} ${r.n}` : `${MT.short[r.key]} <b>${r.n}</b>`)).join(' · ') },
+      { order: order0, what: 'Tools that create, update, link or delete turn orange; read tools fade. Every column keeps its height.',
+        num: `<b>${w}</b> of ${n} write · ` + MT.rows.filter(r => r.writes).sort((a, b) => b.writes - a.writes || a.label.localeCompare(b.label)).map(r => `${MT.short[r.key]} ${r.writes}`).join(', ') },
+      { order: ranked, what: `Columns re-ordered by write share. ${topR.label} lead; catalog, analytics and search stay read-only.`,
+        num: MT.ranked.filter(r => r.writes).map((r, i) => (i ? `${MT.short[r.key]} ${fmtPct(r.share)}` : `${MT.short[r.key]} <b>${fmtPct(r.share)}</b>`)).join(' · ') },
+    ];
+    claim(byKey.catalog.writes === 0 && byKey.assist.writes === 0, 'mcp-tools: catalog, analytics and search tools are read-only');
+
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', x => { state = Number(x); paint(true); });
+    function paint(animate) {
+      const st = STATES[state], stacked = state > 0, colored = state > 1;
+      setButtons(state);
+      T(reg, animate, DUR.fade).attr('opacity', stacked ? 0 : 1);
+      T(cols, animate).attr('transform', r => `translate(${colX(st.order, r.key)},0)`).attr('opacity', stacked ? 1 : 0);
+      T(share, animate, DUR.fade).attr('opacity', colored ? 1 : 0);
+      T(dots, animate, DUR.move, t => (stacked ? slot[t.name] * DUR.stagger : t.i * 6))
+        .attr('cx', t => (stacked ? colX(st.order, t.group) : gx(t.i)))
+        .attr('cy', t => (stacked ? BASE - slot[t.name] * STEP : gy(t.i)))
+        .attr('fill', t => (colored ? (t.write ? COL.hot : COL.faint) : COL.cat[3]));
+      what.textContent = st.what;
+      num.innerHTML = st.num;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+
+  <script>
+  /* ───────── 05 · feature-timeline: fixed lanes × months, one dot per feat commit, revealed by quarter ───────── */
+  registerViz('feature-timeline', slide => {
+    const W = 1200, H = 430, LX = 192, MX0 = 206, MX1 = 1186, LY0 = 40, LH = 57, PITCH = 8.8, PER = 10, R = 3.4;
+    const svg = svgIn(slide.querySelector('#stage-tl'), W, H);
+    const what = slide.querySelector('#tl-what'), num = slide.querySelector('#tl-num');
+    const MW = (MX1 - MX0) / TL.months.length, mx = mo => MX0 + TL.months.indexOf(mo) * MW;
+    const laneIx = Object.fromEntries(TL.lanes.map((l, i) => [l.key, i])), ly = k => LY0 + laneIx[k] * LH;
+    const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const QUARTERS = ['Q1', 'Q2', 'Q3', 'October'];
+    const lastQ = TL.quarterOf(TL.months.at(-1));
+    claim(TL.months.length === 10 && lastQ === 3 && TL.months.at(-1).endsWith('-10'), 'feature-timeline: the lanes cover January to October');
+
+    // Slot of each commit inside its lane × month cell, by commit order.
+    const slot = {}, cellN = {};
+    TL.commits.forEach(c => { const k = `${c.lane}|${c.month}`; slot[c.id] = cellN[k] = (cellN[k] ?? -1) + 1; });
+    const maxCell = Math.max(...Object.values(cellN)) + 1;
+    claim(Math.ceil(maxCell / PER) * PITCH <= LH - 14, `feature-timeline: the busiest cell (${maxCell} commits) fits its lane`);
+
+    const grid = svg.append('g');
+    TL.lanes.forEach((l, i) => grid.append('line').attr('x1', 16).attr('x2', MX1).attr('y1', LY0 + i * LH).attr('y2', LY0 + i * LH).attr('stroke', COL.grid));
+    grid.append('line').attr('x1', 16).attr('x2', MX1).attr('y1', LY0 + TL.lanes.length * LH).attr('y2', LY0 + TL.lanes.length * LH).attr('stroke', COL.faint);
+    // Quarter boundaries and month labels sit in the bottom band, below every lane.
+    d3.range(1, 4).forEach(q => grid.append('line').attr('x1', MX0 + q * 3 * MW).attr('x2', MX0 + q * 3 * MW).attr('y1', LY0 - 8).attr('y2', LY0 + TL.lanes.length * LH + 8)
+      .attr('stroke', COL.faint).attr('stroke-dasharray', '3 5'));
+    TL.months.forEach(mo => grid.append('text').attr('class', 'mono').attr('x', mx(mo) + MW / 2).attr('y', LY0 + TL.lanes.length * LH + 26).attr('text-anchor', 'middle')
+      .attr('font-size', 11.5).attr('fill', COL.muted).text(MONTH[Number(mo.slice(5)) - 1]));
+    QUARTERS.forEach((q, k) => grid.append('text').attr('class', 'mono').attr('x', MX0 + Math.min(k * 3 + 1.5, TL.months.length - 0.5) * MW).attr('y', LY0 - 14)
+      .attr('text-anchor', 'middle').attr('font-size', 11).attr('fill', COL.muted).text(`${q} ${TL.year}`));
+
+    const laneG = svg.append('g').selectAll('g').data(TL.lanes, l => l.key).join('g').attr('transform', l => `translate(0,${ly(l.key)})`);
+    laneG.append('text').attr('x', 18).attr('y', 24).attr('font-size', 13).attr('font-weight', 600).attr('fill', l => (l === TL.top ? COL.hot : COL.ink)).text(l => l.label);
+    const laneN = laneG.append('text').attr('class', 'mono').attr('x', 18).attr('y', 42).attr('font-size', 11.5).attr('fill', COL.muted);
+    claim(TL.lanes.every(l => textW(l.label, 13, { weight: 600 }) <= LX - 26), 'feature-timeline: lane labels fit the label column');
+
+    const dots = svg.append('g').selectAll('circle').data(TL.commits, c => c.id).join('circle').attr('r', R)
+      .attr('cx', c => mx(c.month) + 8 + (slot[c.id] % PER) * PITCH).attr('cy', c => ly(c.lane) + 12 + Math.floor(slot[c.id] / PER) * PITCH)
+      .attr('fill', c => (c.lane === TL.top.key ? COL.hot : COL.cat[0]));
+    dots.append('title').text(c => `${c.id} · feat(${c.scope ?? ''}) · ${c.month}`);
+
+    const upTo = s => TL.commits.filter(c => TL.quarterOf(c.month) <= s);
+    const inQ = s => TL.commits.filter(c => TL.quarterOf(c.month) === s);
+    const laneCount = (cs, k) => cs.filter(c => c.lane === k).length;
+    const qTotals = d3.range(4).map(s => inQ(s).length);
+    const quietest = qTotals.indexOf(Math.min(...qTotals));
+    claim(quietest === 2, 'feature-timeline: Q3 is the quietest quarter');
+    const STATES = d3.range(4).map(s => {
+      const cs = upTo(s), q = inQ(s), lead = [...TL.lanes].sort((a, b) => laneCount(q, b.key) - laneCount(q, a.key) || a.label.localeCompare(b.label))[0];
+      const whatTxt = [
+        `January to March: ${q.length} feature commits. ${lead.label} already leads with ${laneCount(q, lead.key)}.`,
+        `April to June adds ${q.length}; ${lead.label.toLowerCase()} leads again with ${laneCount(q, lead.key)}.`,
+        `July to September is the quietest quarter: ${q.length} feature commits across all lanes.`,
+        `October picks up with ${q.length}. Over the year, ${TL.top.label.toLowerCase()} totals ${laneCount(cs, TL.top.key)}.`,
+      ][s];
+      return { s, what: whatTxt,
+        num: `<b>${cs.length}</b> of ${TL.commits.length} shown · ` + [...TL.lanes].sort((a, b) => laneCount(cs, b.key) - laneCount(cs, a.key) || a.label.localeCompare(b.label)).slice(0, 3)
+          .map(l => `${l.label.split(/[ ,&]/)[0].toLowerCase()} ${laneCount(cs, l.key)}`).join(' · ') };
+    });
+
+    let state = 0;
+    const setButtons = bindButtons(slide, '.state-btn', x => { state = Number(x); paint(true); });
+    function paint(animate) {
+      const st = STATES[state], cs = upTo(state);
+      setButtons(state);
+      T(dots, animate, DUR.fade, c => (TL.quarterOf(c.month) === state ? slot[c.id] * 8 : 0)).attr('opacity', c => (TL.quarterOf(c.month) <= state ? 1 : 0.08));
+      laneN.text(l => plural(laneCount(cs, l.key), 'commit'));
+      what.textContent = st.what;
+      num.innerHTML = st.num;
+    }
+    paint(false);
+    return { enter: () => paint(false), teardown: () => svg.selectAll('*').interrupt() };
+  });
+  </script>
+
+  <!-- BO:JS START -->
+  <script>
+  /* "See how it works" blowouts: a full-stage overlay with its own beats, opened from a launch point on a slide.
+     One global (window.bo). Host contract, asserted below: d3, COL, NET, T, DUR, svgIn, halo, illusTag, netShape, NODE_R,
+     KIND_FILL, list, word, plural, window.DECK_CFG. Optional window.BO_CONFIG = { channel } overrides the sync channel (test harnesses). */
+  (() => {
+    const need = { d3: typeof d3, COL: typeof COL, NET: typeof NET, T: typeof T, svgIn: typeof svgIn, netShape: typeof netShape, list: typeof list, illusTag: typeof illusTag };
+    const missing = Object.keys(need).filter(k => need[k] === 'undefined');
+    if (missing.length) { console.error(`bo: host deck is missing ${missing.join(', ')}`); return; }
+
+    const CFG = { channel: window.DECK_CFG?.channel, storageKey: window.DECK_CFG?.storageKey, ...(window.BO_CONFIG || {}) };
+    const $ = id => document.getElementById(id);
+    const overlay = $('bo-overlay'), deck = document.querySelector('.deck'), rail = document.querySelector('.rail');
+    const bc = CFG.channel && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CFG.channel) : null;
+    const SPECS = {};
+    let cur = null;   // { id, spec, beat, painter, slide, returnFocus, keyboard, observer }
+
+    const define = (id, spec) => { SPECS[id] = spec; };
+    const has = id => id in SPECS;
+    const state = () => (cur ? { open: true, id: cur.id, beat: cur.beat, beats: cur.spec.beats.length, name: cur.spec.beats[cur.beat] } : { open: false });
+    function broadcast() {
+      const s = state();
+      try { if (CFG.storageKey) localStorage.setItem(`${CFG.storageKey}:bo`, JSON.stringify(s)); } catch (_) {}
+      bc?.postMessage({ source: 'bo', bo: s });
+    }
+
+    function renderBeat(animate) {
+      const { spec, beat, painter } = cur, n = spec.beats.length;
+      painter.paint(beat, animate);
+      $('bo-beats').querySelectorAll('.step').forEach((b, i) => {
+        b.classList.toggle('active', i === beat);
+        b.classList.toggle('done', i < beat);
+        b.setAttribute('aria-pressed', String(i === beat));
+      });
+      const p = spec.panel(beat), [what, num] = spec.caption(beat);
+      $('bo-kicker').textContent = `Beat ${beat + 1} of ${n} · ${spec.beats[beat]}`;
+      $('bo-head').textContent = p.title;
+      $('bo-body').innerHTML = p.html;
+      $('bo-what').textContent = what;
+      $('bo-cnum').innerHTML = num;
+      $('bo-count').textContent = `${String(beat + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')}`;
+      broadcast();
+    }
+    function step(b, animate = true) {
+      if (!cur) return;
+      cur.beat = Math.max(0, Math.min(cur.spec.beats.length - 1, b));
+      renderBeat(animate);
+    }
+    const next = () => { if (cur) { if (cur.beat >= cur.spec.beats.length - 1) close(); else step(cur.beat + 1); } };
+    const prev = () => { if (cur) step(cur.beat - 1); };
+
+    function open(id, { returnFocus = null, beat = 0 } = {}) {
+      const spec = SPECS[id];
+      if (!spec) { console.error(`bo: no blowout "${id}"`); return false; }
+      if (cur) close();
+      const slide = returnFocus?.closest('.slide') || document.querySelector('.deck > .slide.active');
+      // Keyboard path: the launcher had focus when it fired (a mouse press never focuses deck buttons).
+      const keyboard = !!returnFocus && document.activeElement === returnFocus;
+      $('bo-title').textContent = spec.title;
+      $('bo-lead').textContent = spec.lead;
+      $('bo-crumb').textContent = spec.crumb;
+      $('bo-num').textContent = slide?.querySelector('.eyebrow .num')?.textContent || '';
+      const prov = $('bo-prov');
+      prov.className = `prov ${spec.prov}`;
+      prov.textContent = spec.prov[0].toUpperCase() + spec.prov.slice(1);
+      $('bo-beats').innerHTML = spec.beats.map((name, i) => `<button type="button" class="step" data-beat="${i}" aria-pressed="false"><i>${i + 1}</i><span>${name}</span></button>`).join('');
+      const svg = svgIn($('bo-stage'), spec.viewBox[0], spec.viewBox[1]);
+      const observer = new MutationObserver(() => { if (cur && !cur.slide.classList.contains('active')) close(); });
+      if (slide) observer.observe(slide, { attributes: true, attributeFilter: ['class'] });
+      cur = { id, spec, beat: 0, painter: spec.build(svg), slide, returnFocus, keyboard, observer };
+      deck.inert = true;
+      if (rail) rail.inert = true;
+      overlay.classList.add('is-open');
+      overlay.setAttribute('aria-hidden', 'false');
+      overlay.focus({ preventScroll: true });
+      step(beat, false);
+      return true;
+    }
+    function close() {
+      if (!cur) return;
+      const c = cur;
+      cur = null;
+      c.observer.disconnect();
+      $('bo-stage').querySelectorAll('svg *').forEach(el => d3.select(el).interrupt());
+      overlay.classList.remove('is-open');
+      overlay.setAttribute('aria-hidden', 'true');
+      if (overlay.contains(document.activeElement)) document.activeElement.blur();
+      deck.inert = false;
+      if (rail) rail.inert = false;
+      if (c.keyboard && c.returnFocus?.isConnected) c.returnFocus.focus({ preventScroll: true });
+      broadcast();
+    }
+
+    overlay.querySelector('.bo-close').addEventListener('click', () => close());
+    $('bo-beats').addEventListener('click', ev => { const b = ev.target.closest('[data-beat]'); if (b) step(Number(b.dataset.beat)); });
+    overlay.addEventListener('mousedown', ev => { if (ev.target.closest('button')) ev.preventDefault(); });
+
+    // Keys are captured on window, before the deck's document listeners, and never reach slide navigation while open.
+    const NEXT = ['ArrowRight', 'PageDown', ' '], PREV = ['ArrowLeft', 'PageUp'], OWN = [...NEXT, ...PREV, 'Home', 'End', 'Escape', 'Tab'];
+    const nativeButtonKey = ev => (ev.key === ' ' || ev.key === 'Enter') && ev.target.closest?.('.bo-overlay button');
+    window.addEventListener('keydown', ev => {
+      if (!cur || !OWN.includes(ev.key)) return;
+      if (nativeButtonKey(ev)) { ev.stopPropagation(); return; }
+      ev.stopPropagation();
+      if (ev.key === 'Tab') {
+        const f = [...overlay.querySelectorAll('button')], i = f.indexOf(document.activeElement);
+        ev.preventDefault();
+        f[ev.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i < 0 || i === f.length - 1 ? 0 : i + 1)].focus();
+        return;
+      }
+      ev.preventDefault();
+      if (ev.key === 'Escape') close();
+    }, true);
+    let last = 0;
+    window.addEventListener('keyup', ev => {
+      if (!cur || !OWN.includes(ev.key) || ev.key === 'Escape' || ev.key === 'Tab') return;
+      ev.stopPropagation();
+      if (nativeButtonKey(ev)) return;
+      const now = Date.now();
+      if (ev.repeat || now - last < 180) return;
+      last = now;
+      if (NEXT.includes(ev.key)) next();
+      else if (PREV.includes(ev.key)) prev();
+      else if (ev.key === 'Home') step(0);
+      else if (ev.key === 'End') step(cur.spec.beats.length - 1);
+    }, true);
+
+    // Speaker-notes commands: { source: 'notes', bo: 'hello' | 'next' | 'prev' | 'close' | { beat }, id }.
+    // The same command arrives twice (BroadcastChannel and the storage fallback); the id makes it run once.
+    let lastCmd = null;
+    function command(cmd, id) {
+      if (id != null) { if (id === lastCmd) return; lastCmd = id; }
+      if (cmd === 'hello') broadcast();
+      else if (cmd === 'next') next();
+      else if (cmd === 'prev') prev();
+      else if (cmd === 'close') close();
+      else if (typeof cmd?.beat === 'number') step(cmd.beat);
+    }
+    bc?.addEventListener('message', ev => { if (ev.data?.source === 'notes' && ev.data.bo != null) command(ev.data.bo, ev.data.id); });
+    window.addEventListener('storage', ev => {
+      if (ev.key === `${CFG.storageKey}:bo-cmd` && ev.newValue) { try { const m = JSON.parse(ev.newValue); command(m.bo, m.id); } catch (_) {} }
+    });
+
+    function selfTest() {
+      const problems = [];
+      for (const [id, s] of Object.entries(SPECS)) {
+        ['name', 'title', 'lead', 'crumb', 'prov'].forEach(k => { if (!s[k]) problems.push(`${id}: missing ${k}`); });
+        if (!['stated', 'suggested', 'computed'].includes(s.prov)) problems.push(`${id}: prov must be stated, suggested or computed`);
+        if (!s.beats?.length) problems.push(`${id}: no beats`);
+        s.beats?.forEach((_, b) => {
+          const p = s.panel(b), c = s.caption(b);
+          if (!p?.title || !p?.html) problems.push(`${id} beat ${b}: empty panel`);
+          if (!Array.isArray(c) || c.length !== 2 || !c[0]) problems.push(`${id} beat ${b}: caption must be [what, num]`);
+        });
+        if (!document.querySelector(`[data-bo-launch="${id}"]`)) problems.push(`${id}: no launch point in the deck`);
+      }
+      return problems;
+    }
+
+    window.bo = {
+      define, has, open, close, next, prev, step, selfTest,
+      isOpen: () => !!cur,
+      ids: () => Object.keys(SPECS),
+      current: () => (cur ? { id: cur.id, beat: cur.beat } : null),
+      meta: id => (SPECS[id] ? { name: SPECS[id].name, title: SPECS[id].title, beats: [...SPECS[id].beats] } : null),
+      launchButton: id => document.querySelector(`[data-bo-launch="${id}"]`),
+    };
+    broadcast();   // clears any "open" state a previous session left in storage
+  })();
+
+  /* Blowout: how a publication request flows through the features, step by step, on the feature map's own base layout. */
+  window.bo?.define('publish', (() => {
+    const d = NET.d, P = d.layout.base, flow = d.publish.flow, hops = d.publish.hops;
+    const WHO = { data_stewards: 'data stewards', entity_owner: 'the entity owner', trigger_user: 'the requester' };
+    const TYPE = { trigger: 'trigger', validation: 'validation', notification: 'notification', approval: 'approval', entity_action: 'entity action' };
+    const BEATS = ['Request', 'Validate', 'Notify owner', 'Approve', 'Publish', 'Confirm'];
+    const feats = [...new Set(flow.map(f => f.feature))];
+    claim(BEATS.length === flow.length, 'publish blowout: one beat per workflow step');
+    claim(flow[0].feature === 'products' && flow.at(-2).type === 'entity_action', 'publish blowout: the request starts at data products and ends in an entity action');
+    // Hop curves bend to one side so they never sit on top of the import edge between the same two features.
+    const curve = ([a, b]) => {
+      const [x1, y1] = P[a], [x2, y2] = P[b], mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
+      const k = Math.min(70, L * 0.28), cx = mx - (dy / L) * k, cy = my + (dx / L) * k;
+      const at = t => [(1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2, (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t * t * y2];
+      // Badge position: the point along the curve whose 24-unit badge box overlaps the fewest label boxes and nodes.
+      const hit = ([bx, by]) => d.nodes.reduce((s, n) => {
+        const [nx, ny] = P[n.id], lw = textW(n.label, 12) / 2 + 2, ly = ny + labelY(n);
+        const ow = Math.min(bx + 12, nx + lw) - Math.max(bx - 12, nx - lw), oh = Math.min(by + 12, ly + 4) - Math.max(by - 12, ly - 12);
+        return s + (ow > 0 && oh > 0 ? ow * oh : 0) + (Math.hypot(bx - nx, by - ny) < 26 ? 400 : 0);
+      }, 0);
+      const best = d3.range(0.3, 0.71, 0.05).map(at).reduce((a, b) => (hit(b) < hit(a) ? b : a));
+      return { d: `M${x1},${y1}Q${cx},${cy} ${x2},${y2}`, mid: best };
+    };
+    return {
+      name: 'Publication request walk-through', prov: 'stated', viewBox: d.solver.viewBox, beats: BEATS,
+      crumb: 'Feature map · publication request',
+      title: `A publish request crosses ${word(feats.length)} features before a data product goes live`,
+      lead: `The default "${d.publish.workflow}" workflow, one step per beat, drawn on the feature map. Steps and roles come from default_workflows.yaml.`,
+      build(svg) {
+        const fill = KIND_FILL();
+        arrowMarker(svg, 'bo-hop-arrow', COL.hot, 6);
+        const edges = svg.append('g').selectAll('line').data(d.edges, e => e.join('>')).join('line').attr('stroke-width', 1.4).attr('stroke', COL.faint)
+          .attr('x1', e => P[e[0]][0]).attr('y1', e => P[e[0]][1]).attr('x2', e => P[e[1]][0]).attr('y2', e => P[e[1]][1]);
+        const C = hops.map(curve);
+        const paths = svg.append('g').selectAll('path').data(C).join('path').attr('d', c => c.d).attr('fill', 'none')
+          .attr('stroke', COL.hot).attr('stroke-width', 2.4).attr('marker-end', 'url(#bo-hop-arrow)');
+        const ring = svg.append('circle').attr('r', 24).attr('fill', 'none').attr('stroke', COL.hot).attr('stroke-width', 2);
+        const nodes = svg.append('g').selectAll('g').data(d.nodes, n => n.id).join('g').attr('transform', n => `translate(${P[n.id]})`);
+        const shapes = nodes.append('path').attr('d', n => netShape(n.kind)).attr('stroke', COL.stage).attr('stroke-width', 2);
+        nodes.append('text').attr('text-anchor', 'middle').attr('font-size', 12).attr('fill', COL.ink).attr('y', n => labelY(n)).text(n => n.label).call(halo);
+        // Numbered badges on each hop stand in for connector lines to the side panel.
+        const badges = svg.append('g').selectAll('g').data(C).join('g').attr('transform', c => `translate(${c.mid})`);
+        badges.append('circle').attr('r', 10).attr('fill', COL.hot).attr('stroke', COL.stage).attr('stroke-width', 2);
+        badges.append('text').attr('text-anchor', 'middle').attr('y', 4).attr('font-size', 11.5).attr('font-weight', 700).attr('fill', COL.stage).text((_, i) => i + 2);
+        return {
+          paint(b, animate) {
+            const seen = new Set(flow.slice(0, b + 1).map(f => f.feature)), here = flow[b].feature;
+            T(edges, animate, DUR.fade).attr('opacity', 0.3);
+            T(paths, animate, DUR.fade).attr('opacity', (_, i) => (i < b ? 1 : 0));
+            T(badges, animate, DUR.fade).attr('opacity', (_, i) => (i < b ? 1 : 0));
+            T(nodes, animate, DUR.fade).attr('opacity', n => (seen.has(n.id) ? 1 : 0.28));
+            T(shapes, animate, DUR.fade).attr('fill', n => (n.id === here ? COL.hot : fill[n.kind]));
+            T(ring, animate).attr('cx', P[here][0]).attr('cy', P[here][1]);
+          },
+        };
+      },
+      panel(b) {
+        const f = flow[b];
+        const rows = [['Step type', TYPE[f.type] || f.type], ['Feature', NET.label(f.feature)], ['Who', f.who ? WHO[f.who] || f.who : f.type === 'trigger' ? 'any editor' : '—'], ['Step id', f.name]];
+        const done = flow.slice(1, b + 1).map((s, i) => `<li><span class="bo-badge">${i + 2}</span><span>${s.step}</span></li>`).join('');
+        return { title: f.step, html: `<table class="kv">${rows.map(([k, v], i) => `<tr${i === 1 ? ' class="hot"' : ''}><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`
+          + `<ol class="bo-list">${done}</ol>` };
+      },
+      caption(b) {
+        const f = flow[b];
+        return [
+          [`Someone asks to publish a data product. The request fires the ${f.name} trigger in workflows.`, `trigger <b>${f.name}</b> · applies to ${list(d.publish.entities.map(e => e.replace('_', ' ')))}`],
+          [`Step ${b + 1} checks the status with a compliance-DSL rule: only approved contracts and active products pass.`, `${f.type} · <b>${NET.label(f.feature)}</b> · ${f.name}`],
+          [`Step ${b + 1} tells ${WHO[f.who] || f.who} that publication was requested.`, `${f.type} · <b>${NET.label(f.feature)}</b> · ${f.name}`],
+          [`Step ${b + 1} waits for ${WHO[f.who] || f.who} to approve or deny the request.`, `${f.type} · <b>${NET.label(f.feature)}</b> · ${f.name}`],
+          [`Step ${b + 1} applies the publication on the data product with the requested scope.`, `${f.type} · <b>${NET.label(f.feature)}</b> · ${f.name}`],
+          [`Step ${b + 1} confirms to ${WHO[f.who] || f.who}. The request touched ${word(feats.length)} features.`, `features <b>${feats.length}</b> · ${list(feats.map(x => NET.lower(x)))}`],
+        ][b];
+      },
+    };
+  })());
+  </script>
+  <!-- BO:JS END -->
+  <script>window.__deckBoot();</script>
+</body>
+</html>

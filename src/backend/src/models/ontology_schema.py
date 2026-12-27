@@ -63,6 +63,14 @@ class RelationshipDefinition(BaseModel):
     cardinality: str = Field("0..*", description="Cardinality constraint (0..1, 1..1, 0..*, 1..*)")
     display_context: str = Field("tab", description="Where to render: detail-page, sidebar, tab, inline")
     direction: str = Field("outgoing", description="'outgoing' (domain match) or 'incoming' (range match)")
+    target_asset_types: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Outgoing only: names of the asset types that are valid targets, i.e. the "
+            "declared range plus its subclasses (e.g. 'View' and 'Metric View'). "
+            "Empty when the range is not an asset type."
+        ),
+    )
 
 
 class EntityRelationships(BaseModel):

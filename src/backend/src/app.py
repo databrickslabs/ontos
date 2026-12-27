@@ -85,6 +85,8 @@ from src.routes import (
     maturity_routes,
     directory_routes,
     term_mapping_routes,
+    authority_resolution_routes,
+    authority_policy_routes,
     metadata_generation_routes,
 )
 
@@ -337,6 +339,13 @@ async def _startup_event():
     # A working copy of before #255 has one shared file of domains, roles and tags
     from src.file_models.legacy_migration import run_legacy_migration
     run_legacy_migration(getattr(app.state, 'git_service', None))
+
+    # Auto-commit of the Git working copy (#259): runs while GIT_AUTO_COMMIT is on
+    try:
+        from src.controller.git_auto_commit import get_auto_commit_worker
+        get_auto_commit_worker().attach(asyncio.get_running_loop())
+    except Exception as e:
+        logger.warning(f"Failed starting Git auto-commit: {e}", exc_info=True)
     
     # Demo data is loaded on-demand via POST /api/settings/demo-data/load?preset=<retail|hls|fsi|mfg|auto>
     # Each preset is a fully self-contained vertical demo (no implicit content from other packs).
@@ -347,6 +356,10 @@ async def _startup_event():
         from src.common.search_interfaces import SearchableAsset
         from src.controller.search_manager import SearchManager
         logger.info("Initializing SearchManager after data load (app.py)...")
+        # The AR manager is a module-level singleton in its routes module; expose it on
+        # app.state so it is indexed and receives the SearchManager like the others.
+        app.state.authority_resolution_manager = authority_resolution_routes.manager
+        app.state.authority_policy_manager = authority_policy_routes.manager
         searchable_managers_instances = []
         for attr_name, manager_instance in list(getattr(app.state, '_state', {}).items()):
             try:
@@ -392,6 +405,8 @@ async def shutdown_event():
     # after a fallback to memory search the Postgres worker may still be running.
     from src.controller.search_backend import PostgresBackend
     await asyncio.to_thread(PostgresBackend.stop_embedding_workers, 10)
+    from src.controller.git_auto_commit import get_auto_commit_worker
+    await get_auto_commit_worker().shutdown()
     logger.info("Application shutdown complete.")
 
 # --- FastAPI App Instantiation (AFTER defining lifecycle functions) ---
@@ -587,6 +602,8 @@ catalog_commander_routes.register_routes(app)
 # Security - Access control and security features
 security_features_routes.register_routes(app)
 access_policies_routes.register_routes(app)
+authority_resolution_routes.register_routes(app)
+authority_policy_routes.register_routes(app)
 access_grants_routes.register_routes(app)
 
 # System - Utilities, configuration, auxiliary services

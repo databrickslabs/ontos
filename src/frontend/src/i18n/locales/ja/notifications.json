@@ -214,6 +214,9 @@
         "notify-approved": "メトリックビュー '{{entity_name}}' への変更が承認され、配信中です。",
         "notify-rejected": "メトリックビュー '{{entity_name}}' への変更は却下されました。"
       },
+      "authority-relation-review-request": {
+        "notify-reviewer": "Authority Relation '{{entity_name}}' のレビューを依頼されました。Asset Review を完了して、実態を反映していることを確認してください。"
+      },
       "metadata-generation-review": {
         "notify-requester": "生成された説明がレビューに提出されました。",
         "notify-approved": "レビュー担当者が生成された説明を承認しました。",
@@ -306,6 +309,10 @@
   },
   "complianceRunVisibility": {
     "notShown": "閲覧できないもの {{count}} 件"
+  },
+  "workflowGroupGone": {
+    "title": "承認者グループがワークスペースに存在しません",
+    "description": "ワークフロー「{{workflow}}」のステップ「{{step}}」: グループ「{{group}}」(ID {{groupId}}) はワークスペースに存在しなくなりました。保留中の承認は誰にも届かないため、再割り当てが必要です。ステップの承認者を変更してから、待機中のリクエストを判断するか再開してください。"
   },
   "metadataGeneration": {
     "reviewAssigned": {

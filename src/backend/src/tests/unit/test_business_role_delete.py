@@ -198,27 +198,11 @@ class TestWorkflowSaveLocksBusinessRoles:
         assert business_role_refs([json.dumps(as_dict), None, {}]) == {role_id}
         assert business_role_refs([{"recipients": ["business:not-a-uuid"]}]) == set()
 
-    def test_existing_role_passes_and_is_locked_key_share(self, db_session):
-        from sqlalchemy import event
-
+    def test_existing_role_passes(self, db_session):
+        # The lock itself is checked by test_lock_query_asks_for_key_share_in_id_order and on Postgres
         role = _role(db_session)
-        locks = []
 
-        def _capture(state):
-            for_update = getattr(state.statement, "_for_update_arg", None)
-            if for_update is not None:
-                locks.append(for_update)
-
-        event.listen(db_session, "do_orm_execute", _capture)
-        try:
-            # No error: the referenced role exists
-            assert process_workflow_repo._lock_business_roles(db_session, {role.id}) is None
-        finally:
-            event.remove(db_session, "do_orm_execute", _capture)
-
-        assert len(locks) == 1
-        assert locks[0].key_share is True
-        assert locks[0].read is False
+        assert process_workflow_repo._lock_business_roles(db_session, {role.id}) is None
 
     @pytest.mark.parametrize("form", ["business:{id}", "Business:{ID}", "BUSINESS: {id}", "business:  {ID}"])
     def test_every_form_the_resolvers_read_is_a_reference(self, form):

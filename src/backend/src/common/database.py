@@ -1241,22 +1241,23 @@ def _clear_manager_flush_after_rollback(session, previous_transaction):
         session.info.pop("_manager_flushed", None)
 
 
-def _open_manager_scope():
+def _open_manager_scope(*, independent: bool = False):
     """A new scope, unless one is open (nested scopes share the outer one)."""
     current = _MANAGER_SCOPE.get()
-    if current is not None and not current.closed:
+    if not independent and current is not None and not current.closed:
         return None, None
     scope = _ManagerScope()
     return scope, _MANAGER_SCOPE.set(scope)
 
 
 @contextmanager
-def manager_session_scope():
+def manager_session_scope(*, independent: bool = False):
     """A scope for the managers' sessions (``ManagerSession``): the sessions opened
     in it are rolled back and closed when it ends. Nested scopes share the outer one;
     a scope that already ended (seen by a task that outlived its request) is not
-    reused, a new one is opened."""
-    scope, token = _open_manager_scope()
+    reused, a new one is opened. ``independent=True`` isolates a read unit from
+    its caller and returns its connections before the request continues."""
+    scope, token = _open_manager_scope(independent=independent)
     if scope is None:
         yield
         return

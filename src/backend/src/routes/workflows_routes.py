@@ -268,7 +268,7 @@ _TRIGGER_ENTITY_TYPES: Dict[str, List[str]] = {
     "before_status_change": ["data_contract", "data_product"],
     "before_publish": ["data_contract", "data_product"],
     # Request flow — process side
-    "on_request_review": ["data_contract", "data_product", "data_asset_review", "metadata_generation_run", "access_policy"],
+    "on_request_review": ["data_contract", "data_product", "data_asset_review", "metadata_generation_run", "access_policy", "authority_relation"],
     "on_request_access": ["access_grant", "project", "role"],
     "on_request_publish": ["data_contract", "data_product"],
     "on_request_deploy": ["data_contract"],

@@ -1,8 +1,8 @@
 from __future__ import annotations
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
-from sqlalchemy import func
 
 from src.common.repository import CRUDBase
 from src.db_models.quality import QualityItemDb
@@ -45,71 +45,29 @@ class QualityItemsRepository(CRUDBase[QualityItemDb, QualityItemCreate, QualityI
             .all()
         )
 
-    def summarize_for_entity(
-        self,
-        db: Session,
-        *,
-        entity_type: str,
-        entity_id: str,
-    ) -> Tuple[float, int, Dict[str, float], Dict[str, float], Optional[object]]:
-        """Compute a summary from the latest measurement per dimension.
+    @staticmethod
+    def _of_entities(pairs: Sequence[Tuple[str, str]]):
+        return or_(*[and_(QualityItemDb.entity_type == t, QualityItemDb.entity_id == i) for t, i in pairs])
 
-        Returns (overall_score, items_count, by_dimension, by_source, latest_measured_at).
-        """
-        # Subquery: latest measured_at per dimension for this entity
-        latest_sub = (
-            db.query(
-                QualityItemDb.dimension,
-                func.max(QualityItemDb.measured_at).label("max_measured"),
-            )
-            .filter(QualityItemDb.entity_type == entity_type, QualityItemDb.entity_id == entity_id)
-            .group_by(QualityItemDb.dimension)
-            .subquery()
-        )
+    def latest_for_entities(self, db: Session, pairs: Sequence[Tuple[str, str]]) -> List[QualityItemDb]:
+        """The latest rows per (entity, source, dimension, rule) of the entities,
+        rows of the same moment all kept: what the rollup reads (#1102). Older
+        rows (history, superseded runs) stay in the database."""
+        if not pairs:
+            return []
+        rank = func.rank().over(
+            partition_by=(QualityItemDb.entity_type, QualityItemDb.entity_id, QualityItemDb.source,
+                          QualityItemDb.dimension, func.coalesce(QualityItemDb.check_id, '')),
+            order_by=QualityItemDb.measured_at.desc(),
+        ).label('rank')
+        ranked = db.query(QualityItemDb.id.label('id'), rank).filter(self._of_entities(pairs)).subquery()
+        return (db.query(QualityItemDb).join(ranked, QualityItemDb.id == ranked.c.id)
+                .filter(ranked.c.rank == 1).all())
 
-        latest_items = (
-            db.query(QualityItemDb)
-            .join(
-                latest_sub,
-                (QualityItemDb.dimension == latest_sub.c.dimension)
-                & (QualityItemDb.measured_at == latest_sub.c.max_measured)
-                & (QualityItemDb.entity_type == entity_type)
-                & (QualityItemDb.entity_id == entity_id),
-            )
-            .all()
-        )
-
-        if not latest_items:
-            return 0.0, 0, {}, {}, None
-
-        by_dimension: Dict[str, float] = {}
-        dim_counts: Dict[str, int] = {}
-        by_source: Dict[str, float] = {}
-        source_counts: Dict[str, int] = {}
-        latest_ts = None
-
-        # A run writes one row per rule at one moment (#898): the latest rows of a
-        # dimension are averaged, not one of them taken
-        for item in latest_items:
-            by_dimension[item.dimension] = by_dimension.get(item.dimension, 0.0) + item.score_percent
-            dim_counts[item.dimension] = dim_counts.get(item.dimension, 0) + 1
-            by_source.setdefault(item.source, 0.0)
-            by_source[item.source] += item.score_percent
-            source_counts[item.source] = source_counts.get(item.source, 0) + 1
-            if latest_ts is None or item.measured_at > latest_ts:
-                latest_ts = item.measured_at
-
-        for dim in by_dimension:
-            by_dimension[dim] = round(by_dimension[dim] / dim_counts[dim], 2)
-        for src in by_source:
-            by_source[src] = round(by_source[src] / source_counts[src], 2)
-
-        overall = round(sum(by_dimension.values()) / len(by_dimension), 2) if by_dimension else 0.0
-        total_count = db.query(func.count(QualityItemDb.id)).filter(
-            QualityItemDb.entity_type == entity_type, QualityItemDb.entity_id == entity_id
-        ).scalar() or 0
-
-        return overall, int(total_count), by_dimension, by_source, latest_ts
+    def count_for_entities(self, db: Session, pairs: Sequence[Tuple[str, str]]) -> int:
+        if not pairs:
+            return 0
+        return int(db.query(func.count(QualityItemDb.id)).filter(self._of_entities(pairs)).scalar() or 0)
 
 
 quality_items_repo = QualityItemsRepository(QualityItemDb)

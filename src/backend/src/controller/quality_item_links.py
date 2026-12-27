@@ -200,16 +200,32 @@ def _property_paths(db: Session, contract_id: str) -> Dict[str, Tuple[str, str]]
     return paths
 
 
+def _run_key(item: QualityItemDb) -> dict:
+    return {'entity_type': item.entity_type, 'entity_id': item.entity_id,
+            'source': item.source, 'dimension': item.dimension}
+
+
 def snapshot_links(db: Session, contract_id: str) -> List[_Link]:
     """The links of measurements to the contract's rules and columns, by row id
     and by names, read before a save recreates them."""
+    # A run of the contract's rules waits for the save (and the save for a run
+    # being written): taken before the rows are read, as a run takes it before
+    # it reads the rules
+    from src.controller.quality_manager import QualityManager
+    QualityManager.lock_contract_rules(db, contract_id)
     objects = db.query(SchemaObjectDb.id).filter(SchemaObjectDb.contract_id == contract_id)
     check_ids = db.query(DataQualityCheckDb.id).filter(DataQualityCheckDb.object_id.in_(objects))
     property_ids = db.query(SchemaPropertyDb.id).filter(SchemaPropertyDb.object_id.in_(objects))
-    items = db.query(QualityItemDb).filter(or_(QualityItemDb.check_id.in_(check_ids),
-                                               QualityItemDb.property_id.in_(property_ids))).all()
+    items = db.query(QualityItemDb).populate_existing().filter(
+        or_(QualityItemDb.check_id.in_(check_ids), QualityItemDb.property_id.in_(property_ids))).all()
     if not items:  # most saves: nothing measured links to the contract
         return []
+    run_rows = [_run_key(item) for item in items if item.external_run_id]
+    if run_rows:
+        # Taken before the save clears links (row locks), as a run takes them
+        # before its rows: writers of these keys through other paths (the
+        # entity endpoint, an edit) wait for the save, and none can deadlock
+        QualityManager.lock_run_keys(db, run_rows)
     checks = {c.id: (c, _key(o), _key(p)) for c, _cid, o, p in contract_checks(db, [contract_id])}
     properties = _property_paths(db, contract_id)
     links = []
@@ -251,7 +267,7 @@ def restore_links(db: Session, contract_id: str, links: List[_Link]) -> int:
     # under the session's copies
     items = {i.id: i for i in db.query(QualityItemDb).populate_existing()
              .filter(QualityItemDb.id.in_([link.item_id for link in links]))}
-    changed = 0
+    targets = []
     for link in links:
         check_id = None
         if link.check_target is not None:
@@ -262,13 +278,31 @@ def restore_links(db: Session, contract_id: str, links: List[_Link]) -> int:
                 if len(same) != 1 and link.check_name:
                     same = by_name.get(link.check_target + (link.check_name,)) or []
                 check_id = same[0] if len(same) == 1 else None
+        item = items.get(link.item_id)
+        if item is not None:
+            targets.append((link, item, check_id))
+
+    # A run has one row per source, dimension and rule (ux_quality_items_run):
+    # rows that keep their rule hold it; of two rows of a run that would go to one
+    # rule (two rules of one fingerprint, one kept), the first takes it, the other
+    # stays without a rule
+    def run_key(item, check_id):
+        return (item.entity_type, item.entity_id, item.source, item.dimension, check_id, item.external_run_id)
+
+    taken = {run_key(item, item.check_id) for _link, item, check_id in targets
+             if item.external_run_id and item.check_id and item.check_id == check_id}
+    changed = 0
+    for link, item, check_id in targets:
+        if check_id is not None and item.external_run_id and item.check_id != check_id:
+            key = run_key(item, check_id)
+            if key in taken:
+                check_id = None
+            else:
+                taken.add(key)
         if check_id is not None:
             property_id = by_id[check_id].property_id
         else:
             property_id = properties.get(link.property_target) if link.property_target else None
-        item = items.get(link.item_id)
-        if item is None:
-            continue
         if (item.check_id, item.property_id) != (check_id, property_id):
             item.check_id, item.property_id = check_id, property_id
             changed += 1

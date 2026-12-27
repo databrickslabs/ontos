@@ -117,6 +117,8 @@ describe('quality measurement links (#898)', () => {
     quality_item_link_not_supported: 'qualityItemLinkNotSupported',
     quality_result_score_missing: 'qualityResultScoreMissing',
     quality_result_check_ambiguous: 'qualityResultCheckAmbiguous',
+    quality_result_check_duplicate: 'qualityResultCheckDuplicate',
+    quality_item_run_duplicate: 'qualityItemRunDuplicate',
   };
 
   it('gives a refused link in the user language, with its parameters', async () => {

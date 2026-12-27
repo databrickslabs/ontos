@@ -43,5 +43,7 @@
   "qualityItemLinkOtherEntity": "A regra ou a coluna da medição pertence a um contrato diferente do medido.",
   "qualityItemLinkNotSupported": "Somente medições de contratos e produtos de dados indicam uma regra ou uma coluna.",
   "qualityResultScoreMissing": "O resultado {{index}} da execução não tem pontuação: envie uma pontuação, aprovados/total ou aprovado.",
-  "qualityResultCheckAmbiguous": "Mais de uma regra do contrato tem a impressão digital \"{{fingerprint}}\" do resultado. Indique a regra pelo seu check_id."
+  "qualityResultCheckAmbiguous": "Mais de uma regra do contrato tem a impressão digital \"{{fingerprint}}\" do resultado. Indique a regra pelo seu check_id.",
+  "qualityResultCheckDuplicate": "Os resultados {{first}} e {{second}} da execução medem a mesma regra e dimensão. Envie um resultado por regra e dimensão.",
+  "qualityItemRunDuplicate": "A execução \"{{run}}\" já tem uma medição desta fonte, dimensão e regra."
 }

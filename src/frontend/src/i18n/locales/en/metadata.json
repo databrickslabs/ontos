@@ -228,7 +228,9 @@
       "rule": "Rule: {{name}}",
       "column": "Column: {{name}}",
       "ruleRemoved": "Rule removed"
-    }
+    },
+    "bySource": "By source",
+    "bySourceHint": "Each source's latest values. A dimension's score averages the sources, each counting once."
   },
   "ratings": {
     "title": "Ratings",

@@ -228,7 +228,9 @@
       "rule": "Regla: {{name}}",
       "column": "Columna: {{name}}",
       "ruleRemoved": "Regla eliminada"
-    }
+    },
+    "bySource": "Por fuente",
+    "bySourceHint": "Los últimos valores de cada fuente. La puntuación de una dimensión promedia las fuentes, cada una cuenta una vez."
   },
   "ratings": {
     "title": "Valoraciones",

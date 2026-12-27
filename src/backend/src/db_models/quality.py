@@ -1,10 +1,16 @@
 from uuid import uuid4
 from sqlalchemy import Column, ForeignKey, String, Text, Integer, Float, Index
 from sqlalchemy.sql import func
+from sqlalchemy import text
 from sqlalchemy import TIMESTAMP
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
 from src.common.database import Base
+
+
+# The rows ux_quality_items_run holds: those of a run that name a rule, or that
+# never named one. A rule's measurement always has the rule's fingerprint.
+RUN_INDEX_WHERE = "external_run_id IS NOT NULL AND (check_id IS NOT NULL OR check_fingerprint IS NULL)"
 
 
 class QualityItemDb(Base):
@@ -45,6 +51,12 @@ class QualityItemDb(Base):
                          nullable=True, index=True)
     check_fingerprint = Column(String(64), nullable=True)
 
+    # The run of the source that measured it (#1102). A measurement with a run id
+    # is upserted per (entity, source, dimension, rule): a re-post of the run
+    # changes nothing, a newer run updates the row (QualityManager.create).
+    # Null for manual entries and rows written before.
+    external_run_id = Column(String(255), nullable=True)
+
     # When the measurement was taken (distinct from created_at)
     measured_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
 
@@ -57,4 +69,12 @@ class QualityItemDb(Base):
     __table_args__ = (
         Index("ix_quality_items_entity", "entity_type", "entity_id"),
         Index("ix_quality_items_entity_measured", "entity_type", "entity_id", "measured_at"),
+        # One row per run of a source for a dimension and rule of an entity: a
+        # re-post can't add a second one, even in a race. A row whose rule was
+        # deleted (check_id cleared, the fingerprint kept) is not in the index:
+        # the rows of a run's rules would collide once their rules are gone
+        # (alembic dq3_quality_item_runs)
+        Index("ux_quality_items_run", "entity_type", "entity_id", "source", "dimension",
+              text("coalesce(check_id, '')"), "external_run_id", unique=True,
+              postgresql_where=text(RUN_INDEX_WHERE), sqlite_where=text(RUN_INDEX_WHERE)),
     )

@@ -43,5 +43,7 @@
   "qualityItemLinkOtherEntity": "測定のルールまたは列は、測定対象とは別の契約に属しています。",
   "qualityItemLinkNotSupported": "ルールや列を指定できるのは、データ契約とデータプロダクトの測定のみです。",
   "qualityResultScoreMissing": "実行の結果 {{index}} にスコアがありません。スコア、合格数/総数、または合否を送信してください。",
-  "qualityResultCheckAmbiguous": "契約の複数のルールが結果のフィンガープリント「{{fingerprint}}」を持っています。check_id でルールを指定してください。"
+  "qualityResultCheckAmbiguous": "契約の複数のルールが結果のフィンガープリント「{{fingerprint}}」を持っています。check_id でルールを指定してください。",
+  "qualityResultCheckDuplicate": "実行の結果 {{first}} と {{second}} は同じルールとディメンションを測定しています。ルールとディメンションごとに 1 つの結果を送信してください。",
+  "qualityItemRunDuplicate": "実行「{{run}}」には、このソース、ディメンション、ルールの測定がすでにあります。"
 }

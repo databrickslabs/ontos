@@ -218,6 +218,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                     entity=delivery_snapshot, change_type=DeliveryChangeType.TAG_DELETE, db=db,
                     user=user_email, background_tasks=background_tasks,
                 )
+            self._touch_assets(db, "asset", carrying_assets)
             db.commit()
             self._refresh_asset_search(db, carrying_assets)
             self._refresh_tagged_search_entries(db, [tuple(row) for row in affected])
@@ -377,6 +378,8 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                         )
             except Exception as log_err:
                 logger.warning(f"Failed to log change for tag set: {log_err}")
+        if changed:
+            self._touch_assets(db, entity_type, [entity_id])
 
         if commit:
             db.commit()
@@ -418,6 +421,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         # assignment changed: re-adding a tag without a value keeps it (#1420)
         stored_value = assoc.assigned_value
         if previous is None or previous[0] != stored_value:
+            self._touch_assets(db, entity_type, [entity_id])
             self._log_tag_change(db, commit, entity_type=entity_type, entity_id=str(entity_id),
                 action="TAG_ASSIGN", username=user_email,
                 details={
@@ -461,6 +465,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         
         ok = self._entity_assoc_repo.remove_tag_from_entity(db, entity_id=entity_id, entity_type=entity_type, tag_id=tag_id)
         if ok:
+            self._touch_assets(db, entity_type, [entity_id])
             # Log to change log for timeline
             self._log_tag_change(db, commit, entity_type=entity_type, entity_id=str(entity_id),
                 action="TAG_REMOVE", username=user_email,
@@ -476,6 +481,26 @@ class TagsManager(DeliveryMixin, SearchableAsset):
             else:
                 db.flush()
         return ok
+
+    @staticmethod
+    def _touch_assets(db: Session, entity_type: str, asset_ids: List[str]) -> None:
+        """Mark assets changed after a change of their tags, in the caller's transaction
+        (``commit=False`` writers included). The tags live in another table, so
+        ``updated_at`` wouldn't move otherwise, and a client's ``expected_updated_at``
+        read before the change would still match."""
+        if entity_type != "asset":
+            return
+        ids = []
+        for asset_id in asset_ids:
+            try:
+                ids.append(asset_id if isinstance(asset_id, UUID) else UUID(str(asset_id)))
+            except ValueError:
+                continue
+        if ids:
+            # "fetch": an asset loaded in this session reads the new value, not the old one
+            db.query(AssetDb).filter(AssetDb.id.in_(ids)).update(
+                {AssetDb.updated_at: func.now()}, synchronize_session="fetch",
+            )
 
     # --- Asset search entries: an asset's index entry carries its tag names and FQNs ---
     def _after_asset_tag_write(self, db: Session, entity_type: str, entity_id: str) -> None:
@@ -762,6 +787,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
                         + " (tag deleted)",
                     },
                 )
+            self._touch_assets(db, "asset", carrying_assets)
             db.commit()
             self._refresh_asset_search(db, carrying_assets)
             self._refresh_tagged_search_entries(db, affected)

@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from typing import Optional, List
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, HTTPException, Depends, Request, Query, UploadFile, File
 
 from src.controller.semantic_models_manager import SemanticModelsManager, ReferenceCountError, REQUIRED_BUNDLED_TAXONOMIES
@@ -765,12 +766,13 @@ async def lint_semantic_model(
         raise _lint_error(404, "semantic_model_not_found", "Semantic model not found",
                           model_id=model_id)
     try:
-        result = manager.lint_collection(
-            collection_iri, include_third_party=include_third_party,
-            include_dismissed=include_dismissed,
+        # CPU-bound on a large model: a worker thread, so other requests are served.
+        result = await run_in_threadpool(
+            manager.lint_collection, collection_iri,
+            include_third_party=include_third_party, include_dismissed=include_dismissed,
         )
     except Exception as e:
-        logger.error(f"Error linting semantic model {model_id}: {e}", exc_info=True)
+        logger.error("Error linting semantic model %s: %s", model_id, e, exc_info=True)
         raise _lint_error(500, "ontology_lint_failed", "Failed to run the ontology lint")
     if result is None:
         raise _lint_error(404, "collection_not_found", "Collection not found",
@@ -1607,12 +1609,13 @@ async def lint_knowledge_collection(
     IRI, a message code with params and a suggested-fix code.
     """
     try:
-        result = manager.lint_collection(
-            collection_iri, include_third_party=include_third_party,
-            include_dismissed=include_dismissed,
+        # CPU-bound on a large model: a worker thread, so other requests are served.
+        result = await run_in_threadpool(
+            manager.lint_collection, collection_iri,
+            include_third_party=include_third_party, include_dismissed=include_dismissed,
         )
     except Exception as e:
-        logger.error(f"Error linting collection {collection_iri}: {e}", exc_info=True)
+        logger.error("Error linting collection %s: %s", collection_iri, e, exc_info=True)
         raise _lint_error(500, "ontology_lint_failed", "Failed to run the ontology lint")
     if result is None:
         raise _lint_error(404, "collection_not_found", "Collection not found",
@@ -1649,7 +1652,7 @@ async def decide_lint_finding(
             raise _lint_error(400, "unknown_lint_rule", "Unknown lint rule", rule_id=body.rule_id)
         raise _lint_error(400, "unknown_lint_action", "Unknown lint action", action=body.action)
     except Exception as e:
-        logger.error(f"Error saving a lint decision: {e}", exc_info=True)
+        logger.error("Error saving a lint decision: %s", e, exc_info=True)
         raise _lint_error(500, "ontology_lint_failed", "Failed to save the lint decision")
     audit_manager.log_action(
         db=db,

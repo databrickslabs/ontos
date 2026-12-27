@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.db_models.ontology_lint import OntologyLintDecisionDb
@@ -35,19 +36,32 @@ class OntologyLintRepository:
         note: Optional[str],
         decided_by: Optional[str],
     ) -> OntologyLintDecisionDb:
-        """Create the decision, or replace the earlier one on the same finding."""
-        row = (
-            db.query(OntologyLintDecisionDb)
-            .filter_by(model_iri=model_iri, rule_id=rule_id, iri=iri)
-            .first()
-        )
+        """Create the decision, or replace the earlier one on the same finding.
+
+        Two first decisions on one finding can arrive together: the insert runs
+        in a savepoint, and the one that loses the race on the unique key updates
+        the row the winner made.
+        """
+        now = datetime.now(timezone.utc)
+        key = {"model_iri": model_iri, "rule_id": rule_id, "iri": iri}
+        row = db.query(OntologyLintDecisionDb).filter_by(**key).first()
         if row is None:
-            row = OntologyLintDecisionDb(model_iri=model_iri, rule_id=rule_id, iri=iri)
-            db.add(row)
+            try:
+                with db.begin_nested():
+                    row = OntologyLintDecisionDb(
+                        **key, status=status, note=note, decided_by=decided_by, decided_at=now
+                    )
+                    db.add(row)
+                    db.flush()
+                return row
+            except IntegrityError:
+                row = db.query(OntologyLintDecisionDb).filter_by(**key).first()
+                if row is None:
+                    raise
         row.status = status
         row.note = note
         row.decided_by = decided_by
-        row.decided_at = datetime.now(timezone.utc)
+        row.decided_at = now
         db.flush()
         return row
 

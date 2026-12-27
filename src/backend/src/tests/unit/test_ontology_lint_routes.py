@@ -179,3 +179,32 @@ def test_an_unknown_action_is_refused(client, manager, collection):
         "collection_iri": collection, "rule_id": "missing_label", "iri": B_IRI,
         "action": "delete"})
     assert r.status_code == 422
+
+
+def _spy_on_loop(monkeypatch, manager):
+    """Record whether each lint call ran on the event loop's thread."""
+    import asyncio
+
+    on_loop = []
+    real = manager.lint_collection
+
+    def spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "lint_collection", spy)
+    return on_loop
+
+
+def test_a_lint_run_does_not_block_the_event_loop(client, manager, collection, monkeypatch):
+    on_loop = _spy_on_loop(monkeypatch, manager)
+    created = manager.create(SemanticModelCreate(
+        name="up-loop", format="rdfs", content_text=TTL, original_filename="a.ttl"), "ann@x")
+    manager.rebuild_graph_from_enabled()
+    assert client.get(f"/api/knowledge/collections/{collection}/lint").status_code == 200
+    assert client.get(f"/api/semantic-models/{created.id}/lint").status_code == 200
+    assert on_loop == [False, False]

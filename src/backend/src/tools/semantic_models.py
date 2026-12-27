@@ -5,6 +5,7 @@ Tools for searching glossary terms and managing semantic links.
 """
 
 from typing import Any, Dict, Optional
+from starlette.concurrency import run_in_threadpool
 from src.common.features import FeatureAccessLevel
 from src.tools import read_access
 from src.tools import visibility as vis
@@ -821,12 +822,23 @@ class LintOntologyTool(BaseTool):
             checked: list = []
             skipped: list = []
             dropped: list = []
+            # Only open findings count, as in the REST summary: accepted and
+            # dismissed ones are listed with their state but not counted.
             totals = {"error": 0, "warning": 0, "info": 0}
-            for iri in iris:
-                result = manager.lint_collection(
-                    iri, include_third_party=include_third_party,
-                    include_dismissed=include_dismissed,
-                )
+
+            def lint_all() -> list:
+                # Blocking and CPU-bound: this runs in a worker thread. The scan
+                # for the IRIs other models declare is done once for all of them.
+                known = manager.lint_known_iris()
+                return [
+                    (iri, manager.lint_collection(
+                        iri, include_third_party=include_third_party,
+                        include_dismissed=include_dismissed, known_iris=known,
+                    ))
+                    for iri in iris
+                ]
+
+            for iri, result in await run_in_threadpool(lint_all):
                 if result is None:
                     if collection_iri:
                         return ToolResult(
@@ -844,7 +856,8 @@ class LintOntologyTool(BaseTool):
                     if read_access.iri_is_unreadable(ctx, finding["iri"]):
                         dropped.append(finding["iri"])
                         continue
-                    totals[finding["severity"]] += 1
+                    if finding["state"] == "open":
+                        totals[finding["severity"]] += 1
                     findings.append({"collection_iri": iri, **finding})
             findings.sort(key=lambda f: (SEVERITIES.index(f["severity"]), f["collection_iri"],
                                          f["rule_id"], f["iri"]))

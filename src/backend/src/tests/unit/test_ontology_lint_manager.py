@@ -7,7 +7,8 @@ os.environ['TESTING'] = 'true'
 os.environ['SKIP_STARTUP_TASKS'] = 'true'
 
 import pytest
-from rdflib import Graph, URIRef
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import OWL, RDF, RDFS
 
 from src.controller.semantic_models_manager import SemanticModelsManager
 from src.models.semantic_models import SemanticModelCreate
@@ -97,13 +98,19 @@ def test_a_decision_changes_from_accepted_to_dismissed_in_place(manager):
 
 def test_a_decision_is_scoped_to_its_model_rule_and_iri(manager):
     one, two = _custom_collection(manager, "One"), _custom_collection(manager, "Two")
-    manager.set_lint_decision(one, "missing_label", B_IRI, "dismiss", None, "a@x")
-    assert ("missing_label", B_IRI) in _rules(manager.lint_collection(two))
-    assert ("missing_comment", B_IRI) not in _rules(manager.lint_collection(one))  # B has one
-    manager.set_lint_decision(one, "missing_comment", "http://example.com/lint#A", "dismiss",
-                              None, "a@x")
-    assert ("missing_label", "http://example.com/lint#A") not in _rules(
-        manager.lint_collection(one))
+    c_iri = "http://example.com/lint#C"
+    for coll in (one, two):
+        # C has neither a label nor a comment: two findings on one IRI.
+        manager._graph.get_context(URIRef(coll)).add(
+            (URIRef(c_iri), RDF.type, OWL.Class))
+        manager._graph.get_context(URIRef(coll)).add(
+            (URIRef(c_iri), RDFS.subClassOf, URIRef("http://example.com/lint#A")))
+    manager.set_lint_decision(one, "missing_label", c_iri, "dismiss", None, "a@x")
+    found_one, found_two = (_rules(manager.lint_collection(c)) for c in (one, two))
+    assert ("missing_label", c_iri) not in found_one      # dismissed in this model
+    assert ("missing_comment", c_iri) in found_one        # the other rule stays open
+    assert ("missing_label", B_IRI) in found_one          # the same rule on another IRI
+    assert ("missing_label", c_iri) in found_two          # the same finding in another model
 
 
 def test_a_decision_validates_collection_rule_and_action(manager):
@@ -177,3 +184,81 @@ def test_a_class_declared_in_another_model_is_not_unknown(manager):
         format="turtle")
     rules = {rule for rule, _ in _rules(manager.lint_collection(iri))}
     assert "property_unknown_domain" not in rules
+
+
+def test_a_custom_collection_named_like_a_bundled_source_is_not_third_party(
+    manager, monkeypatch
+):
+    iri = _custom_collection(manager, "Ontos Ontology")
+    key = next(c for c in manager.get_collections() if c["iri"] == iri)["source_key"]
+    monkeypatch.setattr(manager, "get_system_source_names", lambda: {key})
+    result = manager.lint_collection(iri)
+    assert result["third_party"] is False and result["excluded"] is False
+    assert ("missing_label", B_IRI) in _rules(result)
+
+
+def test_the_lint_reads_a_private_copy_of_the_collection(manager):
+    iri = _custom_collection(manager)
+    live = manager._graph.get_context(URIRef(iri))
+    snapshot = manager._lint_snapshot(iri)
+    assert snapshot is not live and set(snapshot) == set(live)
+    live.add((URIRef(B_IRI), RDFS.label, Literal("later")))
+    assert (URIRef(B_IRI), RDFS.label, Literal("later")) not in snapshot
+
+
+def test_a_read_that_hits_a_concurrent_edit_is_tried_again(manager):
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("Set changed size during iteration")
+        return "ok"
+
+    assert manager._read_stable(flaky) == "ok" and len(calls) == 3
+    with pytest.raises(RuntimeError):
+        manager._read_stable(lambda: (_ for _ in ()).throw(RuntimeError("x")), attempts=2)
+
+
+def test_one_scan_for_the_known_iris_serves_every_collection(manager, monkeypatch):
+    from src.controller import ontology_lint
+
+    first, second = _custom_collection(manager, "One"), _custom_collection(manager, "Two")
+    scans = []
+    real = ontology_lint.declared_iris
+    # A run also reads its own (small) graph; count the scans of the whole store.
+    def counting(graph):
+        if graph is manager._graph:
+            scans.append(1)
+        return real(graph)
+
+    monkeypatch.setattr(ontology_lint, "declared_iris", counting)
+    known = manager.lint_known_iris()
+    manager.lint_collection(first, known_iris=known)
+    manager.lint_collection(second, known_iris=known)
+    assert len(scans) == 1
+
+
+def test_two_first_decisions_on_one_finding_do_not_fail(manager, monkeypatch):
+    """The loser of the race on the unique key updates the winner's row."""
+    from sqlalchemy.orm import Query
+
+    from src.db_models.ontology_lint import OntologyLintDecisionDb
+    from src.repositories.ontology_lint_repository import ontology_lint_repo
+
+    iri = _custom_collection(manager)
+    manager.set_lint_decision(iri, "missing_label", B_IRI, "accept", "winner", "a@x")
+    real_first, calls = Query.first, []
+
+    def blind_first(self):
+        # The loser looked before the winner committed: it saw no row.
+        calls.append(1)
+        return None if len(calls) == 1 else real_first(self)
+
+    monkeypatch.setattr(Query, "first", blind_first)
+    row = ontology_lint_repo.set_decision(
+        manager._db, model_iri=iri, rule_id="missing_label", iri=B_IRI,
+        status="dismissed", note="loser", decided_by="b@x",
+    )
+    assert row.status == "dismissed" and row.note == "loser"
+    assert manager._db.query(OntologyLintDecisionDb).count() == 1

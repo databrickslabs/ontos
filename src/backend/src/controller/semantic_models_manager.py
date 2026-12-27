@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Any, Set, Tuple
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from rdflib import Graph, ConjunctiveGraph, Dataset
@@ -1250,7 +1250,7 @@ class SemanticModelsManager(SearchableAsset):
             ontology_lint_repo.delete_for_model(self._db, context_name)
         except Exception as e:
             logger.warning(
-                f"Failed to delete lint decisions for semantic model '{model.name}': {e}"
+                "Failed to delete lint decisions for semantic model '%s': %s", model.name, e
             )
 
         # Delete from database
@@ -4135,10 +4135,11 @@ class SemanticModelsManager(SearchableAsset):
         contexts registered as imported. A custom collection, and a model a
         user uploaded, are not.
         """
-        if collection.get("source_key") in self.get_system_source_names():
-            return True
+        # A custom collection is the user's, whatever its label or key says.
         if collection.get("source_type") == "custom":
             return False
+        if collection.get("source_key") in self.get_system_source_names():
+            return True
         iri = collection["iri"]
         if iri.startswith("urn:semantic-model:"):
             for model in semantic_models_repo.get_multi(self._db, skip=0, limit=10_000):
@@ -4161,18 +4162,53 @@ class SemanticModelsManager(SearchableAsset):
             names[iri] = label or re.split(r"[#/:]", iri.rstrip("/#"))[-1] or iri
         return names
 
+    @staticmethod
+    def _read_stable(read, attempts: int = 5):
+        """Run a read of the shared graph; try again when another thread edited
+        it while this one iterated (rdflib raises RuntimeError then)."""
+        for attempt in range(attempts):
+            try:
+                return read()
+            except RuntimeError:
+                if attempt == attempts - 1:
+                    raise
+
+    def lint_known_iris(self) -> Set[str]:
+        """The IRIs every loaded model declares (a domain or range may point to
+        them). One scan of the store: compute it once per run, not per collection."""
+        from src.controller import ontology_lint
+
+        return self._read_stable(lambda: ontology_lint.declared_iris(self._graph))
+
+    def _lint_snapshot(self, collection_iri: str) -> Graph:
+        """A private copy of one collection's triples. The lint runs in a worker
+        thread while requests may edit the shared graph."""
+        context = self._graph.get_context(URIRef(collection_iri))
+
+        def copy() -> Graph:
+            snapshot = Graph()
+            for triple in list(context):
+                snapshot.add(triple)
+            return snapshot
+
+        return self._read_stable(copy)
+
     def lint_collection(
         self,
         collection_iri: str,
         include_third_party: bool = False,
         include_dismissed: bool = False,
         rules: Optional[List[str]] = None,
+        known_iris: Optional[Set[str]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Lint one collection / semantic model; None when it does not exist.
 
         An imported industry or standard vocabulary is skipped (``excluded``)
         unless ``include_third_party``. Dismissed findings are left out unless
         ``include_dismissed``; accepted ones stay listed with their state.
+        ``known_iris``: the result of ``lint_known_iris`` when the caller lints
+        several collections. Blocking and CPU-bound: call it from a worker
+        thread (``run_in_threadpool``), never from the event loop.
         """
         from src.controller import ontology_lint
         from src.models.ontology_lint import LintFindingApi, LintResult, LintSummary
@@ -4193,8 +4229,8 @@ class SemanticModelsManager(SearchableAsset):
         if result.excluded:
             return result.model_dump(mode="json")
 
-        graph = self._graph.get_context(URIRef(collection_iri))
-        known = ontology_lint.declared_iris(self._graph)
+        graph = self._lint_snapshot(collection_iri)
+        known = known_iris if known_iris is not None else self.lint_known_iris()
         findings = ontology_lint.run_lint(graph, known_iris=known, rules=rules)
         decisions = ontology_lint_repo.decisions_for_model(self._db, collection_iri)
         names = self._lint_names(graph, sorted({f.iri for f in findings}))

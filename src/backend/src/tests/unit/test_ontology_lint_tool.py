@@ -120,3 +120,41 @@ def test_it_respects_the_callers_permission_on_semantic_models(manager, collecti
         res = _run(manager, {"collection_iri": collection}, levels)
         assert res.success is False
         assert res.error_code == "tool_not_permitted"
+
+
+def test_the_tool_lints_off_the_loop_and_scans_the_store_once(
+    manager, collection, monkeypatch
+):
+    import asyncio
+
+    on_loop, scans = [], []
+    real = manager.lint_collection
+    real_known = manager.lint_known_iris
+
+    def spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "lint_collection", spy)
+    monkeypatch.setattr(manager, "lint_known_iris", lambda: scans.append(1) or real_known())
+    manager.create_collection(label="Second", collection_type="ontology", created_by="t@x")
+    res = _run(manager, {})
+    assert res.success, res.error
+    assert len(on_loop) >= 2 and not any(on_loop)
+    assert scans == [1]
+
+
+def test_by_severity_counts_open_findings_like_the_rest_summary(manager, collection):
+    manager.set_lint_decision(collection, "missing_label", B_IRI, "accept", None, "a@x")
+    data = _run(manager, {"collection_iri": collection, "include_dismissed": True}).data
+    rest = manager.lint_collection(collection, include_dismissed=True)["summary"]
+    # The accepted finding is listed with its state but not counted.
+    assert any(f["state"] == "accepted" for f in data["findings"])
+    assert data["by_severity"] == {
+        sev: rest["by_severity"].get(sev, 0) for sev in ("error", "warning", "info")
+    }
+    assert data["by_severity"]["warning"] == 0

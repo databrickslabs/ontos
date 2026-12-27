@@ -44,5 +44,10 @@
   "qualityItemLinkNotSupported": "Alleen metingen van datacontracten en dataproducten noemen een regel of kolom.",
   "qualityResultScoreMissing": "Resultaat {{index}} van de run heeft geen score: stuur een score, geslaagd/totaal of geslaagd.",
   "qualityResultCheckAmbiguous": "Meer dan één regel van het contract heeft de vingerafdruk \"{{fingerprint}}\" van het resultaat. Noem de regel met zijn check_id.",
-  "qualityItemRunDuplicate": "Run \"{{run}}\" heeft al een meting van deze bron, dimensie en regel."
+  "qualityItemRunDuplicate": "Run \"{{run}}\" heeft al een meting van deze bron, dimensie en regel.",
+  "qualityRunNoExecutableRules": "Het contract heeft geen kwaliteitsregel die DQX kan uitvoeren. De regelvalidatie van het contract geeft de reden.",
+  "qualityRunInProgress": "Er loopt een kwaliteitscontrole van dit contract. Wacht tot die klaar is.",
+  "qualityRunJobNotEnabled": "De job \"Data Quality Checks\" is niet ingeschakeld. Vraag een beheerder om hem in te schakelen onder Instellingen > Jobs.",
+  "qualityRunJobsUnavailable": "Achtergrondjobs zijn niet beschikbaar, dus de kwaliteitscontroles kunnen niet worden uitgevoerd.",
+  "qualityRunJobStartFailed": "De job \"Data Quality Checks\" kon niet worden gestart. Zie het serverlogboek."
 }

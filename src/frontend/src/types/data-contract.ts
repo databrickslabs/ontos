@@ -292,6 +292,27 @@ export type QualityRuleConflict = {
   winner_check_ids: string[]
   contract_required: boolean | null
 }
+/** A run of a contract's authored quality rules (#2236) */
+export type QualityCheckRun = {
+  id: string
+  contract_id: string
+  source: string | null
+  status: 'pending' | 'running' | 'succeeded' | 'failed'
+  /** The Databricks job run */
+  job_run_id: string | null
+  started_at: string | null
+  finished_at: string | null
+  /** Why the run failed (`quality_job_failed` ...), for the UI */
+  error_code: string | null
+  error_message: string | null
+  checks_passed: number
+  checks_failed: number
+  score: number
+  triggered_by: string | null
+  /** The job run's life cycle state while in progress */
+  job_state: string | null
+}
+
 /** A rule DQX can't run, with the code of the reason (`dqx_*`, #2235) */
 export type QualityRuleNotExecutable = {
   check_id: string | null

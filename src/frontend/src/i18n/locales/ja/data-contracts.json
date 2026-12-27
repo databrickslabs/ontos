@@ -1210,6 +1210,30 @@
         "dqx_custom_implementation_invalid": "実装に有効な DQX チェックがありません (check.function、arguments、criticality は error または warn)。",
         "dqx_rule_invalid": "ルールにトランスレーターが読み取れない値があります。ルールを編集して保存し直してください。"
       }
+    },
+    "runs": {
+      "title": "品質チェックの実行",
+      "run": "チェックを実行",
+      "started": "品質チェックを開始しました",
+      "startFailed": "品質チェックを開始できませんでした",
+      "loadFailed": "品質チェックの実行を読み込めませんでした。",
+      "none": "作成したルールはまだ実行されていません。",
+      "inProgress": "チェックを実行中です。",
+      "result": "{{total}} 件中 {{passed}} 件のルールが合格",
+      "status": {
+        "pending": "保留中",
+        "running": "実行中",
+        "succeeded": "成功",
+        "failed": "失敗"
+      },
+      "endCodes": {
+        "quality_run_not_started": "ジョブの実行は開始されませんでした。",
+        "quality_start_failed": "ジョブを開始できませんでした。",
+        "quality_job_failed": "ジョブの実行が失敗しました。",
+        "quality_job_canceled": "ジョブの実行はキャンセルされました。",
+        "quality_run_lost": "Databricks はこのジョブの実行を報告しなくなりました。",
+        "quality_run_failed": "チェックの実行中に失敗しました。"
+      }
     }
   },
   "dqx": {

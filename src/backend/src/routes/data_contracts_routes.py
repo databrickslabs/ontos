@@ -2524,6 +2524,77 @@ async def start_profiling(
         raise HTTPException(status_code=500, detail="Failed to start profiling")
 
 
+# Runs of the authored quality rules (#2236)
+
+@router.post('/data-contracts/{contract_id}/quality-runs')
+async def start_quality_run(
+    contract_id: str,
+    request: Request,
+    db: DBSessionDep,
+    audit_manager: AuditManagerDep,
+    current_user: AuditCurrentUserDep,
+    jobs_manager = Depends(get_jobs_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_WRITE)),
+    _contract: DataContractDb = Depends(readable_contract),
+):
+    """Run the contract's authored quality rules now, with DQX in the Data Quality
+    Checks job (#2236). Needs write access to contracts (as profiling) and read
+    access to this one (404 otherwise). Answers the run (``pending`` or
+    ``running``); poll ``GET .../quality-runs`` for its end.
+
+    Coded refusals: ``quality_run_no_executable_rules`` (400), ``quality_run_in_progress``
+    (409), ``quality_run_job_not_enabled`` (409), ``quality_run_jobs_unavailable`` (503),
+    ``quality_run_job_start_failed`` (502: the run is failed, not left pending).
+    """
+    from src.controller import quality_check_runs
+
+    error = None
+    success = False
+    result = None
+    try:
+        result = quality_check_runs.start_run(
+            db, contract_id, triggered_by=current_user.username if current_user else None,
+            jobs_manager=jobs_manager)
+        success = True
+        return result
+    except Exception as e:  # coded refusals keep their code; others get an error id
+        db.rollback()  # a clean session for the audit below
+        error = coded_http_error('start-quality-run', e)
+    finally:
+        audit_manager.log_action(
+            db=db,
+            username=current_user.username if current_user else 'unknown',
+            ip_address=request.client.host if request.client else None,
+            feature='data-contracts',
+            action='START_QUALITY_RUN',
+            success=success,
+            details={'contract_id': contract_id, 'quality_run_id': (result or {}).get('id')},
+        )
+    raise error
+
+
+@router.get('/data-contracts/{contract_id}/quality-runs')
+async def list_quality_runs(
+    contract_id: str,
+    db: DBSessionDep,
+    jobs_manager = Depends(get_jobs_manager),
+    _: bool = Depends(PermissionChecker('data-contracts', FeatureAccessLevel.READ_ONLY)),
+    _contract: DataContractDb = Depends(readable_contract),
+):
+    """The contract's runs of its authored rules, newest first (#2236). A run in
+    progress whose job run failed, was cancelled or deleted is ended first (as
+    profiling runs, #72): ``error_code`` says why."""
+    from src.controller import quality_check_runs
+
+    error = None
+    try:
+        return quality_check_runs.list_runs(db, contract_id, jobs_manager)
+    except Exception as e:  # logged with an error id by coded_http_error
+        db.rollback()
+        error = coded_http_error('list-quality-runs', e)
+    raise error
+
+
 @router.get('/data-contracts/{contract_id}/quality-rules/validation')
 async def get_quality_rule_validation(
     contract_id: str,

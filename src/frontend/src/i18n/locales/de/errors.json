@@ -44,5 +44,10 @@
   "qualityItemLinkNotSupported": "Nur Messungen von Datenverträgen und Datenprodukten nennen eine Regel oder Spalte.",
   "qualityResultScoreMissing": "Ergebnis {{index}} des Laufs hat keine Bewertung: Senden Sie eine Bewertung, bestanden/gesamt oder bestanden.",
   "qualityResultCheckAmbiguous": "Mehr als eine Regel des Vertrags hat den Fingerabdruck „{{fingerprint}}“ des Ergebnisses. Nennen Sie die Regel über ihre check_id.",
-  "qualityItemRunDuplicate": "Der Lauf „{{run}}“ hat bereits eine Messung dieser Quelle, Dimension und Regel."
+  "qualityItemRunDuplicate": "Der Lauf „{{run}}“ hat bereits eine Messung dieser Quelle, Dimension und Regel.",
+  "qualityRunNoExecutableRules": "Der Vertrag hat keine Qualitätsregel, die DQX ausführen kann. Die Regelvalidierung des Vertrags nennt den Grund.",
+  "qualityRunInProgress": "Ein Qualitätsprüfungslauf dieses Vertrags läuft. Warten Sie, bis er endet.",
+  "qualityRunJobNotEnabled": "Der Job „Data Quality Checks“ ist nicht aktiviert. Bitten Sie einen Administrator, ihn unter Einstellungen > Jobs zu aktivieren.",
+  "qualityRunJobsUnavailable": "Hintergrundjobs sind nicht verfügbar, daher können die Qualitätsprüfungen nicht laufen.",
+  "qualityRunJobStartFailed": "Der Job „Data Quality Checks“ konnte nicht gestartet werden. Siehe Serverprotokoll."
 }

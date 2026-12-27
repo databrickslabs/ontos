@@ -1210,6 +1210,30 @@
         "dqx_custom_implementation_invalid": "la implementación no tiene un check de DQX válido (check.function, arguments, criticality error o warn).",
         "dqx_rule_invalid": "la regla tiene un valor que el traductor no puede leer; edite y vuelva a guardar la regla."
       }
+    },
+    "runs": {
+      "title": "Ejecuciones de comprobaciones de calidad",
+      "run": "Ejecutar comprobaciones",
+      "started": "Comprobaciones de calidad iniciadas",
+      "startFailed": "No se pudieron iniciar las comprobaciones de calidad",
+      "loadFailed": "No se pudieron cargar las ejecuciones de comprobaciones de calidad.",
+      "none": "Las reglas definidas aún no se han ejecutado.",
+      "inProgress": "Las comprobaciones se están ejecutando.",
+      "result": "{{passed}} de {{total}} reglas superadas",
+      "status": {
+        "pending": "Pendiente",
+        "running": "En ejecución",
+        "succeeded": "Correcta",
+        "failed": "Fallida"
+      },
+      "endCodes": {
+        "quality_run_not_started": "La ejecución del trabajo nunca se inició.",
+        "quality_start_failed": "No se pudo iniciar el trabajo.",
+        "quality_job_failed": "La ejecución del trabajo falló.",
+        "quality_job_canceled": "La ejecución del trabajo se canceló.",
+        "quality_run_lost": "Databricks ya no informa de la ejecución del trabajo.",
+        "quality_run_failed": "Las comprobaciones fallaron durante la ejecución."
+      }
     }
   },
   "dqx": {

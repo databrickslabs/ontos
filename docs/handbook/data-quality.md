@@ -267,6 +267,66 @@ fails when it runs. The tests validate the checks with DQX's own
 validator, in a separate env (`hatch -e dqx run test`), since the backend
 doesn't depend on DQX.
 
+### Running the authored rules {#authored-runs}
+
+The *Data Quality Checks* job (`data_quality_checks`) runs the rules authored
+on the contracts in scope with DQX:
+
+- **On demand:** *Run checks* in the contract's Quality Rules card, or
+  `POST /api/data-contracts/{id}/quality-runs`. It needs write access to
+  contracts (as *Profile with DQX*) and read access to the contract; readers get
+  `403`. The job runs that contract's rules only.
+- **On the job's schedule:** the contracts whose status is in the job's
+  `contract_statuses` that have authored rules, next to the built-in checks.
+
+For each contract, the rules are translated ([from ODCS rules to DQX
+checks](#odcs-to-dqx)) and run per table by an **executor**. `DqxExecutor` is
+the only one: it applies the checks with DQX's `apply_checks_by_metadata` and
+counts the rows each rule flags. A rule fails on the rows that any of its checks
+flags, each row counted once. A dataset-level check flags every row when it
+fails. DQX is pinned in the job's environment only (`databricks-labs-dqx==0.17.2`).
+The backend translates rules to plain dicts and doesn't import DQX.
+
+A run writes:
+
+- one row in `data_quality_check_runs`, with `source = 'dqx'`, `external_run_id`
+  = the Databricks job run id, and who started it. Its counts are of rules:
+  passed, failed, and the share passed;
+- one row per rule in `data_quality_check_results`, with the rule's `check_id`,
+  the failing row count and a message. A rule whose table can't be read, or
+  whose check DQX can't evaluate (a missing column), gets an error result
+  (`dq_table_unreadable`, `dq_check_skipped`, `dq_check_failed_to_run`) and no
+  measurement;
+- one measurement per rule on the contract, through the same path as
+  `POST .../quality-results` ([measurements of a rule](#measurement-links)): its
+  score is the share of the table's rows that pass, linked to the rule and its
+  column, `source = 'dqx'`, `external_run_id` = the job run id. A job run that
+  runs again (a repair) changes nothing ([runs](#runs)), and a run that already
+  ended isn't run again.
+
+A run is `pending` until its job run starts, then `running` until the job ends
+it (`succeeded` or `failed`). As for profiling runs, the app also ends a run
+from its job run's state when the runs are read (the Quality Rules card polls
+them):
+
+| `error_code` | Why |
+|---|---|
+| `quality_start_failed` | the job couldn't be started |
+| `quality_run_not_started` | pending for more than 5 minutes without a job run |
+| `quality_job_failed` | the job run failed (Databricks' state is in the message) |
+| `quality_job_canceled` | the job run was cancelled |
+| `quality_run_lost` | Databricks no longer reports the job run (deleted), 24 hours after the start |
+| `quality_run_failed` | the job failed while running the rules |
+
+A start is refused with a code: `quality_run_no_executable_rules` (400: no
+rule DQX can run, see *Rule validation*), `quality_run_in_progress` (409),
+`quality_run_job_not_enabled` (409), `quality_run_jobs_unavailable` (503),
+`quality_run_job_start_failed` (502, the run is failed).
+
+The built-in property checks of the job (required, unique, range, length,
+pattern) keep running on its schedule, in runs without a source. Whether they
+become suggestions is decided in #2237.
+
 ### Per-entity measurements and rollup {#measurements-and-rollup}
 
 A `QualityItemDb` row is generic: scoped by `entity_type` (one of

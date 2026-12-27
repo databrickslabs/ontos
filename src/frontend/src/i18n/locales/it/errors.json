@@ -44,5 +44,10 @@
   "qualityItemLinkNotSupported": "Solo le misurazioni di contratti e prodotti di dati indicano una regola o una colonna.",
   "qualityResultScoreMissing": "Il risultato {{index}} dell'esecuzione non ha un punteggio: invia un punteggio, superati/totale o superato.",
   "qualityResultCheckAmbiguous": "Più di una regola del contratto ha l'impronta \"{{fingerprint}}\" del risultato. Indica la regola con il suo check_id.",
-  "qualityItemRunDuplicate": "L'esecuzione \"{{run}}\" ha già una misurazione di questa fonte, dimensione e regola."
+  "qualityItemRunDuplicate": "L'esecuzione \"{{run}}\" ha già una misurazione di questa fonte, dimensione e regola.",
+  "qualityRunNoExecutableRules": "Il contratto non ha regole di qualità che DQX possa eseguire. La validazione delle regole del contratto ne indica il motivo.",
+  "qualityRunInProgress": "È in corso un’esecuzione dei controlli di qualità di questo contratto. Attendi che termini.",
+  "qualityRunJobNotEnabled": "Il job \"Data Quality Checks\" non è abilitato. Chiedi a un amministratore di abilitarlo in Impostazioni > Job.",
+  "qualityRunJobsUnavailable": "I job in background non sono disponibili, quindi i controlli di qualità non possono essere eseguiti.",
+  "qualityRunJobStartFailed": "Impossibile avviare il job \"Data Quality Checks\". Consulta il log del server."
 }

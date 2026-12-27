@@ -1569,8 +1569,12 @@ class JobsManager(ThreadBoundDb):
         except Exception as e:
             logger.error(f"Failed to update notification {notification_id}: {e}")
 
-    def get_job_status(self, run_id: int) -> Optional[Dict[str, Any]]:
-        """Get the current status of a running job."""
+    def get_job_status(self, run_id: int, *, raise_errors: bool = False) -> Optional[Dict[str, Any]]:
+        """Get the current status of a running job.
+
+        Errors are logged and give None, unless ``raise_errors``: then they are
+        raised, so a caller can tell a missing run from a failed read (#72).
+        """
         try:
             run = self._client.jobs.get_run(run_id=run_id)
             if not run.state:
@@ -1585,6 +1589,8 @@ class JobsManager(ThreadBoundDb):
                 "end_time": run.end_time
             }
         except Exception as e:
+            if raise_errors:
+                raise
             logger.error(f"Failed to get job status for run {run_id}: {e}")
             return None
 

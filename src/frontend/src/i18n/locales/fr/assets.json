@@ -316,6 +316,7 @@
         "inReview": "En attente d’approbation : les approbateurs ont été notifiés.",
         "delivered": "Livrée ({{modes}}). Elle devient la référence dès qu’Unity Catalog a cette définition.",
         "applied": "Appliquée dans Unity Catalog le {{date}} : cette définition est maintenant la référence.",
+        "appliedDirectly": "Unity Catalog a déjà cette définition : la livraison Direct l’a appliquée avant l’échec d’une étape suivante. Ne la proposez pas à nouveau.",
         "statement": "Instruction à exécuter",
         "submit": "Soumettre pour revue",
         "cancel": "Annuler la demande",

@@ -316,6 +316,7 @@
         "inReview": "承認待ち: 承認者に通知しました。",
         "delivered": "配信済み ({{modes}})。Unity Catalog にこの定義が反映されるとベースラインになります。",
         "applied": "{{date}} に Unity Catalog に適用されました: この定義が現在のベースラインです。",
+        "appliedDirectly": "Unity Catalog にはすでにこの定義があります。後続のステップが失敗する前に Direct 配信が適用しました。再度提案しないでください。",
         "statement": "実行するステートメント",
         "submit": "レビューに提出",
         "cancel": "リクエストを取り消す",

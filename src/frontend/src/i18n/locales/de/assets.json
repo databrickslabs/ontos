@@ -316,6 +316,7 @@
         "inReview": "Wartet auf Genehmigung: Die Genehmiger wurden benachrichtigt.",
         "delivered": "Ausgeliefert ({{modes}}). Wird zur Baseline, sobald Unity Catalog diese Definition hat.",
         "applied": "Am {{date}} in Unity Catalog angewendet: Diese Definition ist jetzt die Baseline.",
+        "appliedDirectly": "Unity Catalog hat diese Definition bereits: Die Direct-Auslieferung hat sie angewendet, bevor ein späterer Schritt fehlschlug. Schlagen Sie sie nicht erneut vor.",
         "statement": "Auszuführende Anweisung",
         "submit": "Zur Prüfung einreichen",
         "cancel": "Anfrage abbrechen",

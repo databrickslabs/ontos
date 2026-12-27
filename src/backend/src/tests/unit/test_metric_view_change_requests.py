@@ -668,6 +668,13 @@ class TestDecisionAndDelivery:
         assert row.error_code == 'metric_view_delivery_git_unavailable'
         assert row.error_params['applied_directly'] is True
         assert row.delivery_details['direct']['dry_run'] is False
+        # The requester is told it was applied, not that it "could not be delivered"
+        assert _notifications(db_session, module.FAILED_TITLE_KEY) == []
+        notice, = _notifications(db_session, module.FAILED_APPLIED_TITLE_KEY)
+        assert notice.recipient == REQUESTER
+        assert json.loads(notice.data)['i18n']['description'] == \
+            module.FAILED_APPLIED_DESCRIPTION_KEY
+        assert 'applied to Unity Catalog' in notice.description
 
     def test_a_failure_after_direct_applied_still_adopts_the_baseline_without_drift(
         self, db_session, manager, asset, ws, review, delivery, app_ws

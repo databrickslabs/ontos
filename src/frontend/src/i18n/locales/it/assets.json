@@ -316,6 +316,7 @@
         "inReview": "In attesa di approvazione: gli approvatori sono stati notificati.",
         "delivered": "Consegnata ({{modes}}). Diventa la baseline quando Unity Catalog ha questa definizione.",
         "applied": "Applicata in Unity Catalog il {{date}}: questa definizione è ora la baseline.",
+        "appliedDirectly": "Unity Catalog ha già questa definizione: la consegna Direct l’ha applicata prima che un passaggio successivo non riuscisse. Non proporla di nuovo.",
         "statement": "Istruzione da eseguire",
         "submit": "Invia per revisione",
         "cancel": "Annulla richiesta",

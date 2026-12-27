@@ -305,7 +305,9 @@
   },
   "metricViewChangeFailed": {
     "title": "Wijziging van de metric view niet geleverd",
-    "description": "Het goedgekeurde wijzigingsverzoek voor de metric view {{fqn}} kon niet worden geleverd."
+    "description": "Het goedgekeurde wijzigingsverzoek voor de metric view {{fqn}} kon niet worden geleverd.",
+    "titleApplied": "Wijziging van de metric view toegepast, een latere stap is mislukt",
+    "descriptionApplied": "Het goedgekeurde wijzigingsverzoek voor de metric view {{fqn}} is via Direct-levering in Unity Catalog toegepast, maar een latere leveringsstap is mislukt. Stel dezelfde wijziging niet opnieuw voor."
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} die u niet kunt zien"

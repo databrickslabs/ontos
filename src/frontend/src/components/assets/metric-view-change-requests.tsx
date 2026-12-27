@@ -85,6 +85,11 @@ function RequestItem({ request, isRequester, canWrite, onAction }: {
                     {text(request.error.code, request.error.message, request.error.params)}
                 </p>
             )}
+            {request.status === 'failed' && request.error?.params?.applied_directly === true && (
+                <p className="text-muted-foreground" data-testid="mv-change-applied-directly">
+                    {t(`${PREFIX}.appliedDirectly`)}
+                </p>
+            )}
             {request.warnings.length > 0 && (
                 <ul className="space-y-0.5">
                     {request.warnings.map((w, i) => (

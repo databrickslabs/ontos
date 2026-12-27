@@ -316,6 +316,7 @@
         "inReview": "Waiting for approval: the approvers were notified.",
         "delivered": "Delivered ({{modes}}). It becomes the baseline once Unity Catalog has this definition.",
         "applied": "Applied in Unity Catalog on {{date}}: this definition is now the baseline.",
+        "appliedDirectly": "Unity Catalog already has this definition: Direct delivery applied it before a later step failed. Don't propose it again.",
         "statement": "Statement to apply",
         "submit": "Submit for review",
         "cancel": "Cancel request",

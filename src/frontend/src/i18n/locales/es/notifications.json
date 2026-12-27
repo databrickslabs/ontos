@@ -305,7 +305,9 @@
   },
   "metricViewChangeFailed": {
     "title": "Cambio de la metric view no entregado",
-    "description": "No se pudo entregar la solicitud de cambio aprobada de la metric view {{fqn}}."
+    "description": "No se pudo entregar la solicitud de cambio aprobada de la metric view {{fqn}}.",
+    "titleApplied": "Cambio de la metric view aplicado, un paso posterior falló",
+    "descriptionApplied": "La solicitud de cambio aprobada de la metric view {{fqn}} se aplicó en Unity Catalog con la entrega Direct, pero un paso posterior de la entrega falló. No vuelvas a proponer el mismo cambio."
   },
   "complianceRunVisibility": {
     "notShown": "{{count}} que no puede ver"

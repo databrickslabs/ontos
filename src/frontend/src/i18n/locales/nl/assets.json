@@ -316,6 +316,7 @@
         "inReview": "Wacht op goedkeuring: de goedkeurders zijn op de hoogte gebracht.",
         "delivered": "Geleverd ({{modes}}). Wordt de baseline zodra Unity Catalog deze definitie heeft.",
         "applied": "Toegepast in Unity Catalog op {{date}}: deze definitie is nu de baseline.",
+        "appliedDirectly": "Unity Catalog heeft deze definitie al: Direct-levering heeft ze toegepast voordat een latere stap mislukte. Stel ze niet opnieuw voor.",
         "statement": "Uit te voeren statement",
         "submit": "Ter beoordeling indienen",
         "cancel": "Verzoek annuleren",

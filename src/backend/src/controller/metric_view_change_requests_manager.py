@@ -84,6 +84,8 @@ MANUAL_TITLE_KEY = 'notifications:metricViewChangeManual.title'
 MANUAL_DESCRIPTION_KEY = 'notifications:metricViewChangeManual.description'
 FAILED_TITLE_KEY = 'notifications:metricViewChangeFailed.title'
 FAILED_DESCRIPTION_KEY = 'notifications:metricViewChangeFailed.description'
+FAILED_APPLIED_TITLE_KEY = 'notifications:metricViewChangeFailed.titleApplied'
+FAILED_APPLIED_DESCRIPTION_KEY = 'notifications:metricViewChangeFailed.descriptionApplied'
 
 _UUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 # A three-part table name (possibly backquoted), as opposed to a SQL query
@@ -928,16 +930,26 @@ class MetricViewChangeRequestsManager:
         return recipients
 
     def _notify_failed(self, row: MetricViewChangeRequestDb) -> None:
+        """Tell the requester; when Direct already applied it, say so, so nobody redoes it."""
+        if (row.error_params or {}).get('applied_directly'):
+            title = 'Metric view change applied, a later step failed'
+            description = (f"The approved change request for the metric view "
+                           f"{row.metric_view_fqn} was applied to Unity Catalog by Direct "
+                           f"delivery, but a later delivery step failed. Don't propose the "
+                           f"same change again.")
+            keys = (FAILED_APPLIED_TITLE_KEY, FAILED_APPLIED_DESCRIPTION_KEY)
+        else:
+            title = 'Metric view change not delivered'
+            description = (f"The approved change request for the metric view "
+                           f"{row.metric_view_fqn} could not be delivered.")
+            keys = (FAILED_TITLE_KEY, FAILED_DESCRIPTION_KEY)
         try:
             notification_repo.create(self._db, obj_in=Notification(
                 id=str(uuid4()), type=NotificationType.WARNING,
-                title='Metric view change not delivered', subtitle=row.metric_view_fqn,
-                description=(f"The approved change request for the metric view "
-                             f"{row.metric_view_fqn} could not be delivered."),
+                title=title, subtitle=row.metric_view_fqn, description=description,
                 link=f'/assets/{row.asset_id}', recipient=row.requested_by,
                 created_at=_now(),
-                data=notification_i18n_data(FAILED_TITLE_KEY, FAILED_DESCRIPTION_KEY,
-                                            fqn=row.metric_view_fqn),
+                data=notification_i18n_data(*keys, fqn=row.metric_view_fqn),
             ))
             self._db.commit()
         except Exception:

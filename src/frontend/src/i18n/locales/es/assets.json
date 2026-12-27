@@ -316,6 +316,7 @@
         "inReview": "Esperando aprobación: se notificó a los aprobadores.",
         "delivered": "Entregada ({{modes}}). Pasa a ser la línea base cuando Unity Catalog tenga esta definición.",
         "applied": "Aplicada en Unity Catalog el {{date}}: esta definición es ahora la línea base.",
+        "appliedDirectly": "Unity Catalog ya tiene esta definición: la entrega Direct la aplicó antes de que fallara un paso posterior. No la vuelvas a proponer.",
         "statement": "Sentencia a ejecutar",
         "submit": "Enviar a revisión",
         "cancel": "Cancelar solicitud",

@@ -178,6 +178,32 @@ class TestTool:
         )
         assert res.success is False
 
+    def _run(self, ctx, args):
+        return asyncio.run(
+            create_default_registry().execute("list_concept_alignment_suggestions", ctx, args)
+        )
+
+    def test_runs_the_manager_off_the_event_loop(self, db_session, smm, monkeypatch):  # noqa: F811
+        """Profile build, SQL and the embedding call are synchronous: on the loop, one call
+        waiting on the serving endpoint would freeze every other request."""
+        from src.controller.concept_alignment_manager import ConceptAlignmentManager as M
+
+        seen = []
+        real = M.suggest_for_concept
+
+        def spy(self, *a, **k):
+            try:
+                asyncio.get_running_loop()
+                seen.append(True)
+            except RuntimeError:
+                seen.append(False)
+            return real(self, *a, **k)
+
+        monkeypatch.setattr(M, "suggest_for_concept", spy)
+        res = self._run(self._ctx(db_session, smm), {"concept_iri": CUSTOMER})
+        assert res.success is True, res.error
+        assert seen == [False]
+
     def test_it_declares_a_read_scope_and_level(self):
         tool = create_default_registry().get("list_concept_alignment_suggestions")
         assert tool.required_scope == "semantic:read"

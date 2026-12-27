@@ -175,14 +175,16 @@ sessions.
 
 `global_search` and `search_glossary_terms` take two optional arguments.
 `allow_clarification` (default `false`, so agents and benchmarks keep
-getting a best-effort answer) makes an ambiguous term come back with
+getting a best-effort answer; only `true` or the string `"true"` opts in) makes an ambiguous term come back with
 `needs_clarification: true` and a `clarification` object: a `code`,
 `params`, an English `message` and 2 to 5 `options`. Each option has an
 `id`, `label`, `context`, `definition`, a `reworded_query` and a
 `follow_up` (the tool call that continues with it). The ranked results
 are still returned, so a client that ignores the new fields works as
-before. Send the chosen `id` as `clarification_choice` to leave out the
-other readings; a call that carries a choice never asks again and lists
+before. Send the chosen `id` as `clarification_choice` to leave out every
+other match with the same name and type (when the chosen item is among
+the matches, even for a reworded term). Imported documents are never
+offered as options. A call that carries a choice never asks again and lists
 any other ambiguity under `alternatives`.
 
 #### What MCP isn't {#mcp-isnt}

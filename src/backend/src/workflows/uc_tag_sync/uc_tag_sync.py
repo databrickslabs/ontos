@@ -7,6 +7,7 @@ import time
 import argparse
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import create_engine, text
@@ -257,6 +258,38 @@ def _level(value: Any) -> Optional[int]:
         return None
 
 
+def certification_expired(expires_at: Any, now: datetime) -> bool:
+    """Whether a certification expiry is at or before ``now``.
+
+    None never expires. A naive timestamp is UTC (as in the app). A value that isn't a
+    timestamp counts as expired: the job does not publish a trust signal it can't check.
+    """
+    if expires_at is None:
+        return False
+    if isinstance(expires_at, str):
+        try:
+            expires_at = datetime.fromisoformat(expires_at.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return True
+    if not isinstance(expires_at, datetime):
+        return True
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at <= now
+
+
+def certification_level(data: Dict[str, Any], entity: str, now: datetime) -> Optional[int]:
+    """The live certification level of a product, contract or asset in a reader row.
+
+    ``<entity>_certification_level``, unless ``<entity>_certification_expires_at`` is at
+    or before ``now`` (the run's start): an expired certification is not certified, as
+    the maturity gate in the app counts it.
+    """
+    if certification_expired(data.get(f"{entity}_certification_expires_at"), now):
+        return None
+    return _level(data.get(f"{entity}_certification_level"))
+
+
 def _product_fields(r: Dict[str, Any]) -> Dict[str, Any]:
     """Every ``product_*`` column of a reader row, so the product's domains follow it."""
     fields = {k: v for k, v in r.items() if k.startswith("product_")}
@@ -277,6 +310,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                c.version AS contract_version,
                c.status AS contract_status,
                c.certification_level AS contract_certification_level,
+               c.certification_expires_at AS contract_certification_expires_at,
                c.data_product AS product_name_from_contract,
                o.id   AS object_id,
                o.name AS schema_name,
@@ -296,6 +330,7 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
                p.version AS product_version,
                p.status AS product_status,
                p.certification_level AS product_certification_level,
+               p.certification_expires_at AS product_certification_expires_at,
                pd.name AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -330,7 +365,11 @@ def read_contracts_and_links(engine: Engine, limit: Optional[int] = None) -> Lis
     return rows
 
 
-def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[str], default_schema: Optional[str]) -> List[DatasetTagInfo]:
+def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[str],
+                            default_schema: Optional[str],
+                            now: Optional[datetime] = None) -> List[DatasetTagInfo]:
+    """``now``: the run's start; a certification that expired by then is not one."""
+    now = now or datetime.now(timezone.utc)
     # Aggregate data per object (multiple rows per object due to semantic links)
     by_object: Dict[str, Dict[str, Any]] = {}
     for r in rows:
@@ -344,11 +383,13 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
                 "contract_version": r.get("contract_version"),
                 "contract_status": r.get("contract_status"),
                 "contract_certification_level": r.get("contract_certification_level"),
+                "contract_certification_expires_at": r.get("contract_certification_expires_at"),
                 "product_id": r.get("product_id"),
                 "product_name": r.get("product_name") or r.get("product_name_from_contract"),
                 "product_version": r.get("product_version"),
                 "product_status": r.get("product_status"),
                 "product_certification_level": r.get("product_certification_level"),
+                "product_certification_expires_at": r.get("product_certification_expires_at"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
                 "contract_additional_domains": r.get("contract_additional_domains") or [],
@@ -418,8 +459,8 @@ def build_dataset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optiona
                 semantic_links=semantic_links,
                 additional_domain_names=[str(n) for n in additional_domains if n],
                 domain_from_product=domain_from_product,
-                product_certification_level=_level(data.get("product_certification_level")),
-                contract_certification_level=_level(data.get("contract_certification_level")),
+                product_certification_level=certification_level(data, "product", now),
+                contract_certification_level=certification_level(data, "contract", now),
             )
         )
     return out
@@ -453,12 +494,15 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
                c.version     AS contract_version,
                c.status      AS contract_status,
                c.certification_level AS contract_certification_level,
+               c.certification_expires_at AS contract_certification_expires_at,
                a.certification_level AS asset_certification_level,
+               a.certification_expires_at AS asset_certification_expires_at,
                p.id          AS product_id,
                p.name        AS product_name,
                p.version     AS product_version,
                p.status      AS product_status,
                p.certification_level AS product_certification_level,
+               p.certification_expires_at AS product_certification_expires_at,
                pd.name       AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -506,8 +550,14 @@ def read_assets_and_links(engine: Engine, limit: Optional[int] = None) -> List[D
     return rows
 
 
-def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[str], default_schema: Optional[str]) -> List[DatasetTagInfo]:
-    """Convert asset query rows into DatasetTagInfo objects, aggregating semantic links."""
+def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[str],
+                          default_schema: Optional[str],
+                          now: Optional[datetime] = None) -> List[DatasetTagInfo]:
+    """Convert asset query rows into DatasetTagInfo objects, aggregating semantic links.
+
+    ``now``: the run's start; a certification that expired by then is not one.
+    """
+    now = now or datetime.now(timezone.utc)
     by_asset: Dict[str, Dict[str, Any]] = {}
     for r in rows:
         key = r["asset_id"]
@@ -522,12 +572,15 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
                 "contract_version": r.get("contract_version"),
                 "contract_status": r.get("contract_status"),
                 "contract_certification_level": r.get("contract_certification_level"),
+                "contract_certification_expires_at": r.get("contract_certification_expires_at"),
                 "asset_certification_level": r.get("asset_certification_level"),
+                "asset_certification_expires_at": r.get("asset_certification_expires_at"),
                 "product_id": r.get("product_id"),
                 "product_name": r.get("product_name"),
                 "product_version": r.get("product_version"),
                 "product_status": r.get("product_status"),
                 "product_certification_level": r.get("product_certification_level"),
+                "product_certification_expires_at": r.get("product_certification_expires_at"),
                 "domain_id": r.get("domain_id"),
                 "domain_name": r.get("domain_name"),
                 "asset_additional_domains": r.get("asset_additional_domains") or [],
@@ -595,9 +648,9 @@ def build_asset_tag_infos(rows: List[Dict[str, Any]], default_catalog: Optional[
                 asset_type_name=str(data.get("asset_type_name") or "") or None,
                 additional_domain_names=[str(n) for n in additional_domains if n],
                 domain_from_product=domain_from_product,
-                product_certification_level=_level(data.get("product_certification_level")),
-                contract_certification_level=_level(data.get("contract_certification_level")),
-                asset_certification_level=_level(data.get("asset_certification_level")),
+                product_certification_level=certification_level(data, "product", now),
+                contract_certification_level=certification_level(data, "contract", now),
+                asset_certification_level=certification_level(data, "asset", now),
             )
         )
     return out
@@ -752,6 +805,7 @@ def read_output_ports_without_contract(
                p.version AS product_version,
                p.status AS product_status,
                p.certification_level AS product_certification_level,
+               p.certification_expires_at AS product_certification_expires_at,
                pd.name AS product_domain,
                (SELECT array_agg(dd.name ORDER BY dd.name)
                   FROM entity_domain_associations eda3
@@ -781,9 +835,14 @@ def read_output_ports_without_contract(
 
 
 def build_output_port_tag_infos(
-    rows: List[Dict[str, Any]], default_catalog: Optional[str], default_schema: Optional[str]
+    rows: List[Dict[str, Any]], default_catalog: Optional[str], default_schema: Optional[str],
+    now: Optional[datetime] = None,
 ) -> List[DatasetTagInfo]:
-    """One DatasetTagInfo per output port row; ``merge_dataset_tag_infos`` combines them."""
+    """One DatasetTagInfo per output port row; ``merge_dataset_tag_infos`` combines them.
+
+    ``now``: the run's start; a certification that expired by then is not one.
+    """
+    now = now or datetime.now(timezone.utc)
     out: List[DatasetTagInfo] = []
     for r in rows:
         qualified = qualify_uc_name(str(r.get("physical_name") or ""), default_catalog,
@@ -807,7 +866,7 @@ def build_output_port_tag_infos(
                     str(n) for n in (r.get("product_additional_domains") or []) if n
                 ],
                 domain_from_product=True,
-                product_certification_level=_level(r.get("product_certification_level")),
+                product_certification_level=certification_level(r, "product", now),
             )
         )
     return out
@@ -2990,6 +3049,8 @@ def _exit_on_sigterm(signum: int, _frame: Any) -> None:
 
 
 def main() -> None:
+    # A certification that expires during the run still counts until the next run.
+    run_started = datetime.now(timezone.utc)
     parser = argparse.ArgumentParser(description="Sync Ontos metadata to UC governed tags")
     parser.add_argument("--tag_sync_configs", type=str, default="[]")
     parser.add_argument("--prefix", type=str, default="x_ontos_")
@@ -3068,18 +3129,19 @@ def main() -> None:
     print("\nReading contract-based metadata...")
     contract_rows = read_contracts_and_links(engine, limit=limit)
     contract_datasets = build_dataset_tag_infos(contract_rows, default_catalog,
-                                                default_schema)
+                                                default_schema, now=run_started)
     print(f"  Found {len(contract_datasets)} datasets from contracts")
 
     print("Reading output ports without a contract...")
     port_rows = read_output_ports_without_contract(engine, limit=limit)
-    port_datasets = build_output_port_tag_infos(port_rows, default_catalog, default_schema)
+    port_datasets = build_output_port_tag_infos(port_rows, default_catalog, default_schema,
+                                                now=run_started)
     print(f"  Found {len(port_datasets)} datasets from output ports without a contract")
 
     print("Reading asset-based metadata...")
     asset_rows = read_assets_and_links(engine, limit=limit)
     asset_datasets = build_asset_tag_infos(asset_rows, default_catalog,
-                                           default_schema)
+                                           default_schema, now=run_started)
     print(f"  Found {len(asset_datasets)} datasets from assets")
     maturity_skipped: Dict[str, List[str]] = {}
     if maturity_configured(tag_sync_configs):

@@ -7,6 +7,7 @@ UC is an in-memory tag store: the functions that read and write tags are patched
 import importlib.util
 import sys
 import types
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -159,6 +160,71 @@ def test_the_status_is_a_table_tag_only_and_not_a_legacy_gate(ts):
     assert catalog == {"main": {"ontos_product_name": "orders"}}
     assert ts.legacy_cleanup_gate_prefix([CERT_CFG, NAME_CFG], "x_") == "ontos_product_name"
     assert KEY in ts.TagOwnership.from_configs([CERT_CFG]).exact
+
+
+# --- Expiry ---------------------------------------------------------------------------
+
+NOW = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
+
+
+def _rows(entity, expires_at):
+    """One reader row whose ``entity`` (product / contract / asset) has level 2."""
+    level = {f"{entity}_certification_level": 2,
+             f"{entity}_certification_expires_at": expires_at}
+    if entity == "asset":
+        return "asset", [{"asset_id": "a1", "physical_name": TABLE,
+                          "asset_type_name": "Table", **level}]
+    return "contract", [{"object_id": "o1", "physical_name": TABLE, "contract_id": "c1",
+                         "contract_name": "c", "contract_status": "active",
+                         "product_id": "p1", "product_name": "orders",
+                         "product_status": "active", **level}]
+
+
+def _built(ts, entity, expires_at):
+    source, rows = _rows(entity, expires_at)
+    build = ts.build_asset_tag_infos if source == "asset" else ts.build_dataset_tag_infos
+    [d] = build(rows, None, None, now=NOW)
+    ts.apply_certification_status([d], ts.CertificationMapping())
+    return d
+
+
+@pytest.mark.parametrize("entity", ["product", "contract", "asset"])
+@pytest.mark.parametrize("expires_at, expected", [
+    (None, "certified"),
+    (NOW + timedelta(seconds=1), "certified"),
+    (NOW, None),  # at the run's start: expired
+    (NOW - timedelta(days=1), None),
+    ((NOW - timedelta(days=1)).replace(tzinfo=None), None),  # naive = UTC
+    ((NOW - timedelta(days=1)).isoformat(), None),
+    ("not a timestamp", None),
+])
+def test_an_expired_certification_is_not_certified(ts, entity, expires_at, expected):
+    d = _built(ts, entity, expires_at)
+
+    assert getattr(d, f"{entity}_certification_level") == (2 if expected else None)
+    assert d.certification_status == expected
+
+
+def test_an_output_port_product_whose_certification_expired_is_not_certified(ts):
+    row = {"physical_name": TABLE, "product_id": "p1", "product_name": "orders",
+           "product_status": "active", "product_certification_level": 2,
+           "product_certification_expires_at": NOW - timedelta(minutes=1)}
+
+    [d] = ts.build_output_port_tag_infos([row], None, None, now=NOW)
+
+    assert d.product_certification_level is None
+
+
+@pytest.mark.parametrize("entity", ["product", "contract", "asset"])
+def test_a_certification_that_expires_removes_the_tag_ontos_set(ts, uc, entity):
+    first = _run(ts, [_built(ts, entity, NOW + timedelta(days=1))], previous={})
+    assert uc[("TABLE", TABLE)][KEY] == "certified"
+
+    second = _run(ts, [_built(ts, entity, NOW - timedelta(days=1))],
+                  previous=first.delivered)
+
+    assert KEY not in uc[("TABLE", TABLE)]
+    assert second.cert_report == [f"REMOVE TABLE {TABLE} {KEY}: certified -> -"]
 
 
 # --- Writes, removal tracking ---------------------------------------------------------

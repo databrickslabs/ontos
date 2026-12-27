@@ -34,8 +34,11 @@ the app's public URL as a generic external server is not documented as a workaro
 
 - Ontos deployed as a Databricks App in the **same workspace** as Genie Code, serving MCP at
   `https://<app-host>/mcp` (native path since #937; `/api/mcp` is a legacy alias).
-- An **active keyless-default MCP token** in Ontos (Settings → MCP Tokens), scoped
-  **read-only**. Its scopes are the ceiling for every call that arrives without an `X-API-Key`.
+- An **active keyless-default MCP token** in Ontos, scoped **read-only**. Its scopes are the
+  ceiling for every call that arrives without an `X-API-Key`. Create it in Settings → **MCP**
+  (the page is titled "MCP API Tokens") with **Create Token** and the switch **Use as keyless
+  default**, or mark an existing token with the "Make this the keyless default token" action on
+  its row. Only one token is the keyless default at a time; a new one supersedes the old.
 - The app has **user authorization scopes** configured. Without them the app proxy does not
   forward `x-forwarded-access-token`, and Ontos refuses the call with
   `The caller's identity could not be verified.`
@@ -69,7 +72,8 @@ Ontos then decides in this order (`src/backend/src/routes/mcp_routes.py`):
    read rules for data products and contracts (items the caller may not read are answered as
    not found).
 3. The **keyless-default token's scopes** are a ceiling on top: they decide which tools appear
-   in `tools/list` and which can be called, for every caller.
+   in `tools/list` and which can be called, for every caller. `tools/list` also depends on the
+   caller: a tool that could only refuse this caller is left out (`BaseTool.listed_for`).
 
 | Caller | `current_user.me()` is | Ontos roles used |
 |---|---|---|
@@ -78,8 +82,15 @@ Ontos then decides in this order (`src/backend/src/routes/mcp_routes.py`):
 
 A read-scoped keyless-default token therefore sees only read tools in `tools/list` and gets
 `-32002 Missing required scope` for a write tool, even when the user is an Ontos admin. Ontos
-audit entries (feature `mcp`: `TOOL_CALL`, `SCOPE_VIOLATION`, `IDENTITY_REJECTED`) name the
-verified user and record `identity_mode` and `auth_path` (`mcp_forwarded_token`).
+audit entries use the feature `mcp`, and what they record differs by action:
+
+- `TOOL_CALL` names the signed-in user and records `identity_mode` and `auth_path`
+  (`mcp_forwarded_token`).
+- `SCOPE_VIOLATION` carries the tool, the required scope and the token, but no `identity_mode`
+  or `auth_path`.
+- `IDENTITY_REJECTED` never names a verified user (the identity was not verified). On the
+  keyless path the username is `anonymous`; on the tool path it is the creator of the
+  keyless-default token.
 
 ## Grants {#grants}
 
@@ -89,8 +100,15 @@ verified user and record `identity_mode` and `auth_path` (`mcp_forwarded_token`)
 | Each user | A workspace entitlement that allows Genie Code (account-only users cannot use MCP tools) | Account console |
 | Each user or group | An Ontos role that allows what they should do | Ontos, Settings → Roles; see [roles-and-rbac.md](roles-and-rbac.md#permission-model) |
 
-No Unity Catalog grant is involved: there is no MCP securable, so no `EXECUTE`, and end users
-need no `USE CONNECTION`.
+No Unity Catalog grant is involved **for the MCP access path**: there is no MCP securable, so
+no `EXECUTE`, and end users need no `USE CONNECTION`. That does not cover the data the tools
+read. The tools that read Unity Catalog (`get_table_schema`, `execute_analytics_query`,
+`explore_catalog_schema`, `list_catalogs`, `get_catalog_details`, `list_schemas`) run as the
+caller through the forwarded token and fail closed when it cannot be used, so each user also
+needs the Unity Catalog privileges on the catalogs, schemas and tables they ask about. The
+tools that act as the app service principal instead are the exception, and they are
+admin-gated: `resolve_authority` runs an Authority Relation chain that resolves as the app
+service principal (`resolver_auth=app_sp`) only for an Admin caller.
 
 ## Add it in Genie Code {#genie-code}
 
@@ -121,21 +139,20 @@ created; the HTTP connection page now points MCP use to MCP services.
 What `src/backend/src/routes/mcp_routes.py` does today:
 
 - **Requests without a session id are accepted.** A non-`initialize` POST with no
-  `MCP-Session-Id` header is processed normally (`mcp_routes.py:945-952` only validates an id
-  when one is sent).
+  `MCP-Session-Id` header is processed normally (`mcp_handler` only validates an id when one is
+  sent).
 - **Unknown ids are refused.** An id that is not in the process's `_sessions` dict gets a
-  JSON-RPC error `-32600 Session not found` in an HTTP 200 body (`mcp_routes.py:945-952`); the
-  GET SSE endpoint answers HTTP 404 (`mcp_routes.py:817-820`).
+  JSON-RPC error `-32600 Session not found` in an HTTP 200 body (`mcp_handler`); the GET SSE
+  endpoint (`mcp_sse_stream`) answers HTTP 404.
 - **Every `initialize` mints a new id** and returns it in the `MCP-Session-Id` response header
-  (`mcp_routes.py:936-944`, `generate_session_id` at `:137`), so a spec-following client echoes
-  it on later calls.
+  (`mcp_handler`, `generate_session_id`), so a spec-following client echoes it on later calls.
 - **There is no stateless mode** or setting. The sessions live in the module-level dict
-  `_sessions` (`mcp_routes.py:99`), in process memory.
+  `_sessions`, in process memory.
 - **What the session holds is not needed for a call**: only `created_at`, `token_name`,
-  `client_info` and `initialized` (`mcp_routes.py:272-274`, `:907-908`, `:938-943`). Identity,
+  `client_info` and `initialized` (set in `mcp_handler`, `mcp_sse_stream` and the `initialize` handler). Identity,
   scopes and tools are resolved per request.
 - **Workers and replicas:** the app starts a single `uvicorn.run(app, ...)` process
-  (`src/backend/src/app.py:851-852`, started by `src/app.yaml:1`), so there is one worker. With
+  (the `uvicorn.run` call under `__main__` in `src/backend/src/app.py`, started by the `command` in `src/app.yaml`), so there is one worker. With
   more than one worker or replica, an id minted by one process is unknown to the others and
   the call fails with `Session not found`. A restart of the one process does the same for
   clients that kept an id. Whether Databricks Apps ever runs more than one instance of an app
@@ -163,8 +180,12 @@ python src/scripts/mcp_gateway_smoke.py --url https://<app-host>/mcp
 python src/scripts/mcp_gateway_smoke.py --profile <profile> --url https://<app-host>/mcp
 ```
 
-Exit code 0 means every check passed. Use `--skip-write-check` with an admin-scoped token. The
-write tool is called with empty arguments, so nothing can be created even if it is allowed.
+Exit code 0 means every check passed, 1 a failed check, 2 a usage, token or network error. The
+write check passes only when the call is refused with `-32002 Missing required scope`, which is
+the scope ceiling V2 is meant to prove. An HTTP 401 or 403 (an expired token, the app proxy) or
+Ontos's own feature-level refusal ("Not allowed: this tool needs the 'read-write' level") fails
+it instead of passing. Use `--skip-write-check` with an admin-scoped token. The write tool is
+called with empty arguments, so nothing can be created even if it is allowed.
 Defaults: read tool `search_domains`, write tool `create_domain`; override with `--read-tool`,
 `--read-args` and `--write-tool`. The script keeps the `MCP-Session-Id` that `initialize`
 returns; add `--no-session` to send none, which shows whether Ontos works without a session id.

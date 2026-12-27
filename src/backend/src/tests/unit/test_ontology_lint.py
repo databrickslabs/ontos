@@ -397,11 +397,38 @@ def test_vocabulary_terms_and_blank_nodes_are_never_linted():
     assert [f for f in run_lint(_graph(body)) if f.iri.startswith("http://www.w3.org")] == []
 
 
+# One minimal model per rule that must raise it, on top of CLEAN (which raises none).
+POSITIVE = {
+    "missing_label": ':X a owl:Class ; rdfs:comment "x" ; rdfs:subClassOf :A .',
+    "missing_comment": ':X a owl:Class ; rdfs:label "X" ; rdfs:subClassOf :A .',
+    "property_missing_domain": ':q a owl:ObjectProperty ; rdfs:label "q" ; '
+                               'rdfs:comment "q" ; rdfs:range :A .',
+    "property_missing_range": ':q a owl:ObjectProperty ; rdfs:label "q" ; '
+                              'rdfs:comment "q" ; rdfs:domain :A .',
+    "property_unknown_domain": ':q a owl:ObjectProperty ; rdfs:label "q" ; '
+                               'rdfs:comment "q" ; rdfs:domain :Nowhere ; rdfs:range :A .',
+    "property_unknown_range": ':q a owl:ObjectProperty ; rdfs:label "q" ; '
+                              'rdfs:comment "q" ; rdfs:domain :A ; rdfs:range :Nowhere .',
+    "subclass_cycle": ":A rdfs:subClassOf :B .",
+    "unconnected_class": ':X a owl:Class ; rdfs:label "X" ; rdfs:comment "x" .',
+    "invalid_datatype": ':d a owl:DatatypeProperty ; rdfs:label "d" ; rdfs:comment "d" ; '
+                        'rdfs:domain :A ; rdfs:range xsd:nope .',
+    "contradictory_characteristics": ':p a owl:SymmetricProperty, owl:AsymmetricProperty .',
+    "disjoint_subclass": ":A owl:disjointWith :B .",
+    "duplicate_label": ':X a owl:Class ; rdfs:label "a" ; rdfs:comment "x" ; '
+                       'rdfs:subClassOf :A .',
+}
+
+
+def test_every_rule_has_a_positive_fixture():
+    """Guards a new rule from landing without a model that raises it."""
+    assert set(POSITIVE) == set(RULES)
+
+
 @pytest.mark.parametrize("rule", sorted(RULES))
-def test_every_rule_is_covered_by_a_fixture(rule):
-    """Guards a new rule from landing without a test in this file."""
-    source = open(__file__).read()
-    assert f'"{rule}"' in source
+def test_each_rule_is_raised_by_its_fixture(rule):
+    assert _hits(CLEAN, rule) == []
+    assert _hits(CLEAN + POSITIVE[rule], rule), f"{rule} not raised by its fixture"
 
 
 def test_every_rule_and_fix_has_ui_text_in_the_english_locale():

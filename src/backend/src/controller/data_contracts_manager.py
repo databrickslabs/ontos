@@ -2880,7 +2880,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         for key in ('servers', 'serverConfigs'):
             models = getattr(contract_data, key, None)
             if models is not None:
-                return [m.model_dump(by_alias=True, exclude_none=True) if hasattr(m, 'model_dump') else dict(m)
+                # exclude_unset, not exclude_none: a field sent as null is cleared,
+                # a field left out is kept (see keep_unsent_server_fields)
+                return [m.model_dump(by_alias=True, exclude_unset=True) if hasattr(m, 'model_dump') else dict(m)
                         for m in models]
             if isinstance(contract_data, dict) and data_dict.get(key) is not None:
                 return [dict(s) for s in data_dict[key]]

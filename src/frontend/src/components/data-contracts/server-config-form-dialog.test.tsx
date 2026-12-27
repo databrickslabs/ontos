@@ -38,6 +38,11 @@ function renderDialog(initial?: ServerConfig) {
 
 const saveButton = () => screen.getByRole('button', { name: /save changes|add server/i });
 
+// What goes over the wire: JSON drops an undefined key, so a cleared field must be
+// null (the backend keeps a stored field whose key is left out)
+const wire = (onSubmit: ReturnType<typeof renderDialog>) =>
+  JSON.parse(JSON.stringify(onSubmit.mock.calls[0][0]));
+
 describe('ServerConfigFormDialog', () => {
   beforeEach(() => toastMock.mockClear());
 
@@ -50,7 +55,10 @@ describe('ServerConfigFormDialog', () => {
     await userEvent.click(saveButton());
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0]).toEqual({ ...STORED, description: 'Production, EU' });
+    // the fields the form shows but the server doesn't have go as null
+    expect(wire(onSubmit)).toEqual({
+      ...STORED, description: 'Production, EU', port: null, database: null, location: null,
+    });
   });
 
   it('clears a field the form edits when it is emptied', async () => {
@@ -60,8 +68,8 @@ describe('ServerConfigFormDialog', () => {
     await userEvent.click(saveButton());
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    const sent = onSubmit.mock.calls[0][0];
-    expect(sent.host).toBeUndefined();
+    const sent = wire(onSubmit);
+    expect(sent.host).toBeNull();
     expect(sent.catalog).toBe('main');
     expect(sent.region).toBe('eu-west-1');
   });
@@ -75,9 +83,21 @@ describe('ServerConfigFormDialog', () => {
     await userEvent.click(saveButton());
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    const sent = onSubmit.mock.calls[0][0];
+    const sent = wire(onSubmit);
     expect(sent.catalog).toBe('analytics');
-    expect(sent.database).toBeUndefined();
+    expect(sent.database).toBeNull();
+  });
+
+  it('sends a null catalog when the Database/Catalog field of a catalog-only server is cleared', async () => {
+    const onSubmit = renderDialog(STORED);
+
+    await userEvent.clear(await screen.findByDisplayValue('main'));
+    await userEvent.click(saveButton());
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const sent = wire(onSubmit);
+    expect(sent).toHaveProperty('catalog', null);
+    expect(sent).toHaveProperty('database', null);
   });
 
   it('drops the previous type\'s hidden fields when the type changes', async () => {
@@ -93,10 +113,10 @@ describe('ServerConfigFormDialog', () => {
     await userEvent.click(saveButton());
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    const sent = onSubmit.mock.calls[0][0];
+    const sent = wire(onSubmit);
     expect(sent.type).toBe('postgres');
     for (const key of ['catalog', 'project', 'account', 'region'] as const) {
-      expect(sent[key], key).toBeUndefined();
+      expect(sent, key).toHaveProperty(key, null);
     }
     // The shown catalog value moves to the new type's database; the rest is kept
     expect(sent.database).toBe('main');
@@ -112,18 +132,16 @@ describe('ServerConfigFormDialog', () => {
     await userEvent.click(saveButton());
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0]).toEqual({
-      id: undefined,
+    expect(wire(onSubmit)).toEqual({
       server: 'dev',
       type: 'databricks',
-      description: undefined,
+      description: null,
       environment: 'production',
-      host: undefined,
-      port: undefined,
-      database: undefined,
-      schema: undefined,
-      location: undefined,
-      properties: undefined,
+      host: null,
+      port: null,
+      database: null,
+      schema: null,
+      location: null,
     });
   });
 });

@@ -33,6 +33,11 @@ const TYPE_SPECIFIC_HIDDEN = ['catalog', 'project', 'account', 'region'] as cons
 // it has (e.g. an imported Databricks server), its `database` otherwise.
 const catalogField = (server?: ServerConfig) => !!server?.catalog && !server?.database
 
+// The null rule for servers on a contract update: a key left out keeps the stored
+// value, a key sent as null clears it (JSON drops an `undefined` key). So a field
+// the form clears, and a hidden field of the previous type, is sent as null.
+const orNull = (value: string) => value.trim() || null
+
 export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit, initial }: ServerConfigFormProps) {
   const { t } = useTranslation(['data-contracts', 'common'])
   const { toast } = useToast()
@@ -85,7 +90,7 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
     try {
       const kept: ServerConfig = { ...initial }
       if (initial && type !== initial.type) {
-        TYPE_SPECIFIC_HIDDEN.forEach((key) => { delete kept[key] })
+        TYPE_SPECIFIC_HIDDEN.forEach((key) => { kept[key] = null })
       }
       const editsCatalog = initial ? catalogField(initial) && type === initial.type : false
       const serverConfig: ServerConfig = {
@@ -96,14 +101,14 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
         id: initial?.id || undefined,
         server: server.trim(),
         type: type || undefined,
-        description: description.trim() || undefined,
+        description: orNull(description),
         environment: environment || undefined,
-        host: host.trim() || undefined,
-        port: port ? parseInt(port, 10) : undefined,
-        database: editsCatalog ? undefined : database.trim() || undefined,
-        ...(editsCatalog ? { catalog: database.trim() || undefined } : {}),
-        schema: schema.trim() || undefined,
-        location: location.trim() || undefined,
+        host: orNull(host),
+        port: port ? parseInt(port, 10) : null,
+        database: editsCatalog ? null : orNull(database),
+        ...(editsCatalog ? { catalog: orNull(database) } : {}),
+        schema: orNull(schema),
+        location: orNull(location),
         properties: Object.keys(properties).length > 0 ? properties : undefined,
       }
 

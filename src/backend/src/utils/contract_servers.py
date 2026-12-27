@@ -34,13 +34,14 @@ def _text_port(key: str, value: Any) -> bool:
 def property_values(server: Dict[str, Any]) -> Dict[str, str]:
     """The key/value rows of an ODCS server: the entries of the Ontos
     ``properties`` map (the server form's extra fields), then its type's fields,
-    which win: a map read back from a stored server can still hold an edited or
-    cleared field (a top-level key, even null, and a ``ServerConfig`` field leave the
-    map's entry out)."""
+    which win: a map read back from a stored server can still hold an edited
+    field (a top-level value and a ``ServerConfig`` field leave the map's entry
+    out). A top-level null doesn't: the contract API returns a ``${PORT}`` port
+    as ``port: null`` plus the map's entry, and a page save sends it back so."""
     values: Dict[str, str] = {}
     extra = server.get('properties')
     extra_items = [(k, v) for k, v in (extra if isinstance(extra, dict) else {}).items()
-                   if k not in server and (k not in NAMED_FIELDS or _text_port(k, v))]
+                   if server.get(k) is None and (k not in NAMED_FIELDS or _text_port(k, v))]
     items = extra_items + list(server.items())
     for key, value in items:
         if key in SERVER_COLUMNS or value is None:
@@ -86,9 +87,14 @@ def json_list(text: Optional[str]) -> Optional[List[Any]]:
 def keep_unsent_server_fields(servers: List[Dict[str, Any]], stored: List[Any]) -> None:
     """Complete the servers of a contract page save with the stored ``roles``,
     ``customProperties`` and ``catalog`` / ``project`` / ``account`` / ``region``
-    of a server the payload names without them (the server form doesn't edit
-    them). A server is matched by its ODCS id, else by
-    its ``server`` identifier."""
+    of a server the payload names without them. A server is matched by its ODCS
+    id, else by its ``server`` identifier.
+
+    The null rule for servers: a key **left out** keeps the stored value, a key
+    **sent as null** clears it. The server form sends null for a field it
+    clears and for the previous type's fields on a type change; an older client
+    that leaves the keys out keeps them. (The schema editor's
+    ``keep_unsent_fields`` differs: there null counts as not sent.)"""
     by_id = {s.stable_id: s for s in stored if s.stable_id}
     by_name = {s.server: s for s in stored if s.server}
     for server in servers:
@@ -97,12 +103,12 @@ def keep_unsent_server_fields(servers: List[Dict[str, Any]], stored: List[Any]) 
             continue
         if not server.get('id') and row.stable_id:
             server['id'] = row.stable_id
-        if server.get('roles') is None and row.roles_json:
+        if 'roles' not in server and row.roles_json:
             server['roles'] = json_list(row.roles_json)
-        if server.get('customProperties') is None and row.custom_properties_json:
+        if 'customProperties' not in server and row.custom_properties_json:
             server['customProperties'] = json_list(row.custom_properties_json)
-        # named fields the server form neither shows nor sends
+        # named fields an older server form neither shows nor sends
         rows = {p.key: p.value for p in getattr(row, 'properties', None) or []}
         for key in FORM_UNSENT_FIELDS:
-            if server.get(key) is None and rows.get(key) is not None:
+            if key not in server and rows.get(key) is not None:
                 server[key] = rows[key]

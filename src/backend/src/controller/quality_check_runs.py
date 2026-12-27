@@ -378,7 +378,12 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
         failed = len(outcomes) - passed
         db.flush()  # committed with the measurements: a failure below undoes both
 
-        # a rule deleted while the checks ran keeps its result (history), not a measurement
+        # a rule deleted while the checks ran keeps its result (history), not a measurement.
+        # Which rules are left is read under the contract's lock (#1102), which a save
+        # that deletes or recreates them holds: one it deletes now is not measured,
+        # rather than failing the run. Taken only here, not while the checks run, so
+        # a save doesn't wait for the job.
+        QualityManager.lock_contract_rules(db, contract_id)
         ids = {o.check_id for o in outcomes if o.check_id}
         present = {i for (i,) in db.query(DataQualityCheckDb.id).filter(DataQualityCheckDb.id.in_(ids))} if ids else set()
         scored = [o for o in outcomes if o.score_percent is not None and o.check_id in present]

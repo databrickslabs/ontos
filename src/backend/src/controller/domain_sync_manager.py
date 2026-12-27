@@ -7,14 +7,18 @@ Syncs data domains between Ontos and Unity Catalog in both directions (#761, #21
   levels via ``parent_domain_id``), and create/link matching Ontos domains -- optionally
   under a chosen target root. The Ontos name of a domain is the last segment of its UC
   tag key (``Finance/Tax`` becomes ``Tax``). Idempotent: matches by ``uc_domain_id``
-  first, then by name. Deeper levels, the default general domain and domains whose
-  parent chain is broken are reported as skipped.
+  first, then by name (reported when the Ontos domain has another parent). Names are
+  claimed breadth-first, so a shallower domain keeps a shared name. Deeper levels, the
+  default general domain and domains whose parent chain is broken or loops are reported
+  as skipped.
 - **Export** (Ontos -> UC): from a configurable anchor, map the anchor's children to UC
   root domains, their children to subdomains, and so on up to five levels; deeper
   domains are skipped and reported. Each domain gets its tag policy first (reused when
   it exists), then the domain, with tag key ``{parent tag}/{name}`` below the top level.
-  Matches by ``uc_domain_id`` first, then by tag key. A rename in Ontos is not sent: the
-  tag key is immutable, so the node is reported as "rename not propagated".
+  Matches by ``uc_domain_id`` first, then by tag key; one UC domain links to one Ontos
+  domain. Levels are counted in UC. A rename or a move in Ontos is not sent: the tag key
+  and the parent are immutable, so the node is reported as "rename/move not propagated".
+  After a permission refusal no further UC writes are tried.
 
 Both directions offer a dry-run preview that writes nothing.
 

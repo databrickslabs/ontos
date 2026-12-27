@@ -202,6 +202,13 @@ export default function ConceptDetailView() {
   // version-history panel to refetch after a successful publish.
   const [publishOpen, setPublishOpen] = useState(false);
   const [versionRefreshNonce, setVersionRefreshNonce] = useState(0);
+  // Bumped after an alignment link is accepted or removed: the relations and
+  // neighbourhood panels reload their neighbours.
+  const [relationsRefreshNonce, setRelationsRefreshNonce] = useState(0);
+  const handleAlignmentsChanged = useCallback(
+    () => setRelationsRefreshNonce((n) => n + 1),
+    [],
+  );
   // Real current version from the engine (contract §1). Single integer (v2),
   // NOT semver — replaces the old hardcoded "v1.0.0" badge. Null while loading
   // or if the concept has no version rows yet.
@@ -1122,6 +1129,7 @@ export default function ConceptDetailView() {
             conceptIri={concept.iri}
             canDecide={canWrite}
             onOpenConcept={handleNavigateToConcept}
+            onChanged={handleAlignmentsChanged}
           />
         </div>
 
@@ -1203,12 +1211,14 @@ export default function ConceptDetailView() {
                     onNavigate={handleNavigateToConcept}
                     maxVisibleRows={MAX_VISIBLE_ROWS}
                     embedded
+                    refreshNonce={relationsRefreshNonce}
                   />
                 ) : (
                   <ConceptNeighborhoodGraph
                     concept={concept}
                     onNavigate={handleNavigateToConcept}
                     view="graph"
+                    refreshNonce={relationsRefreshNonce}
                   />
                 )}
               </div>

@@ -41,6 +41,9 @@ interface ConceptRelationsPanelProps {
   // own header + view switch (concept detail). Default false keeps the
   // standalone card behaviour unchanged.
   embedded?: boolean
+  // Bumped by the page after a change that adds or removes a relation of this
+  // concept elsewhere (e.g. an accepted alignment): the list reloads.
+  refreshNonce?: number
 }
 
 // Predicates whose values are already surfaced elsewhere on the page
@@ -110,6 +113,7 @@ export default function ConceptRelationsPanel({
   maxVisibleRows,
   fetchLimit = 500,
   embedded = false,
+  refreshNonce = 0,
 }: ConceptRelationsPanelProps) {
   const { get } = useApi()
   const { t, i18n } = useTranslation(['semantic-models', 'common'])
@@ -150,7 +154,7 @@ export default function ConceptRelationsPanel({
     return () => {
       cancelled = true
     }
-  }, [conceptIri, fetchLimit, get])
+  }, [conceptIri, fetchLimit, get, refreshNonce])
 
   // Normalise + dedupe + sort. Outgoing first, then incoming, then by
   // predicate local name for stable scanning.

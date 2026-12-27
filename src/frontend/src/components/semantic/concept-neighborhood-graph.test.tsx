@@ -246,4 +246,12 @@ describe('ConceptNeighborhoodGraph', () => {
     render(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} view="graph" />)
     expect(await screen.findByText('Parte')).toBeInTheDocument()
   })
+  it('reloads the neighbours when the page bumps refreshNonce', async () => {
+    const { rerender } = render(
+      <ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} refreshNonce={0} />,
+    )
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1))
+    rerender(<ConceptNeighborhoodGraph concept={concept} onNavigate={() => {}} refreshNonce={1} />)
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2))
+  })
 })

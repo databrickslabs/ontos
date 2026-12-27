@@ -193,7 +193,7 @@ def test_a_custom_collection_named_like_a_bundled_source_is_not_third_party(
 ):
     iri = _custom_collection(manager, "Ontos Ontology")
     key = next(c for c in manager.get_collections() if c["iri"] == iri)["source_key"]
-    monkeypatch.setattr(manager, "get_system_source_names", lambda: {key})
+    monkeypatch.setattr(manager, "_system_source_names_of", lambda _rows: {key})
     result = manager.lint_collection(iri)
     assert result["third_party"] is False and result["excluded"] is False
     assert ("missing_label", B_IRI) in _rules(result)
@@ -264,3 +264,49 @@ def test_two_first_decisions_on_one_finding_do_not_fail(manager, monkeypatch):
     )
     assert row.status == "dismissed" and row.note == "loser"
     assert manager._db.query(OntologyLintDecisionDb).count() == 1
+
+
+def test_an_ontology_saved_by_the_generator_is_linted_by_default(manager):
+    # What the ontology generator's save does: a custom collection, then the
+    # generated Turtle imported into it.
+    coll = manager.create_collection(label="Generated", collection_type="ontology",
+                                     created_by="ann@x")
+    manager.import_rdf_to_collection(
+        collection_iri=coll["iri"], content=TTL, format="turtle", imported_by="ann@x",
+        default_status="draft",
+    )
+    result = manager.lint_collection(coll["iri"])
+    assert result["third_party"] is False and result["excluded"] is False
+    assert ("missing_label", B_IRI) in _rules(result)
+
+
+def test_an_imported_source_with_no_model_row_is_third_party(manager):
+    # A graph context registered as imported: neither a custom collection
+    # nor an uploaded model.
+    manager._graph.get_context(URIRef("urn:ontology:linked")).parse(data=TTL, format="turtle")
+    manager._register_sources_as_collections()
+    entry = next(c for c in manager.get_collections() if c["iri"] == "urn:ontology:linked")
+    assert entry["source_type"] == "imported"
+    result = manager.lint_collection("urn:ontology:linked")
+    assert result["third_party"] is True and result["excluded"] is True
+
+
+def test_a_third_party_vocabulary_over_the_size_limit_is_not_linted(manager, monkeypatch):
+    from src.controller import ontology_lint
+
+    big = _upload(manager, "industry-big", "system@industry-library")
+    own = _custom_collection(manager)
+    size = len(manager._graph.get_context(URIRef(big)))
+    monkeypatch.setattr(ontology_lint, "THIRD_PARTY_MAX_TRIPLES", size - 1)
+    asked = manager.lint_collection(big, include_third_party=True)
+    assert asked["too_large"] is True and asked["excluded"] is True
+    assert asked["triples"] == size and asked["max_triples"] == size - 1
+    assert asked["findings"] == []
+    # The user's own models have no limit.
+    mine = manager.lint_collection(own)
+    assert len(manager._graph.get_context(URIRef(own))) > size - 1
+    assert mine["too_large"] is False and ("missing_label", B_IRI) in _rules(mine)
+    # At the limit it is linted.
+    monkeypatch.setattr(ontology_lint, "THIRD_PARTY_MAX_TRIPLES", size)
+    at_limit = manager.lint_collection(big, include_third_party=True)
+    assert at_limit["too_large"] is False and at_limit["findings"]

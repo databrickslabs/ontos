@@ -1971,10 +1971,13 @@ domain or range (or pointing at an undeclared class), subclass cycles (every cla
 the cycle is listed, as a set), unconnected classes, invalid XSD datatypes, contradictory
 property characteristics, disjointness traps (a class below two classes declared
 disjoint, or below one it is disjoint with) and duplicate labels. The checks run in the
-background, so a large vocabulary does not slow down other users. Filter by severity, and **Accept**, **Dismiss** or **Reopen** a finding; a dismissal
-is kept for that collection and survives a re-run. Findings never block saving,
-publishing or approving. Imported industry and standard vocabularies are skipped unless
-you tick **Include third-party vocabularies**.
+background, so a large model does not freeze the app for other users. Filter by severity,
+and **Accept**, **Dismiss** or **Reopen** a finding; a dismissal is kept for that
+collection and survives a re-run. Findings never block saving, publishing or approving.
+Imported industry and standard vocabularies are skipped unless you tick **Include
+third-party vocabularies**, and one of more than 100,000 statements (such as a full Gene
+Ontology import) is not checked at all. Your own collections, uploaded models and the
+ontologies the generator saves are always checked, whatever their size.
 
 ### Custom Semantic Models
 

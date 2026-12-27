@@ -800,6 +800,7 @@
     "includeThirdParty": "Includi vocabolari di terze parti",
     "thirdPartyExcluded": "È un vocabolario di settore o standard importato. Non viene controllato per impostazione predefinita perché genererebbe troppo rumore.",
     "runAnyway": "Controlla comunque",
+    "tooLarge": "Questo vocabolario importato ha {{triples}} enunciati. I controlli vengono eseguiti sui vocabolari importati fino a {{max}} enunciati, quindi non viene controllato.",
     "suggestedFix": "Correzione suggerita",
     "filters": {
       "label": "Gravità",

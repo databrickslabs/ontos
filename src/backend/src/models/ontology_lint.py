@@ -40,6 +40,11 @@ class LintResult(BaseModel):
     # An imported industry or standard vocabulary: not linted unless asked.
     third_party: bool = False
     excluded: bool = False
+    # A third-party vocabulary over the size limit is not linted even when
+    # asked: ``triples`` is its size, ``max_triples`` the limit.
+    too_large: bool = False
+    triples: Optional[int] = None
+    max_triples: Optional[int] = None
     findings: List[LintFindingApi] = Field(default_factory=list)
     summary: LintSummary = Field(default_factory=LintSummary)
 

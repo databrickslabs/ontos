@@ -4155,8 +4155,9 @@ class SemanticModelsManager(SearchableAsset):
         person authored, uploaded or generated.
 
         Third party: the bundled taxonomies, models of the industry library
-        (``<id>_import.ttl`` or created by a ``system@`` user) and the other
-        sources registered as imported (a linked or demo source). A custom
+        (``<id>_import.ttl`` or created by a ``system@`` user) and any other
+        source registered as imported (a graph context with no custom
+        collection and no uploaded model behind it). A custom
         collection (the ontology generator saves into one), and a model a user
         uploaded, are not. ``origins``: the result of ``_lint_origins`` when the
         caller checks several collections.
@@ -4276,6 +4277,14 @@ class SemanticModelsManager(SearchableAsset):
         if result.excluded:
             return result.model_dump(mode="json")
         decisions, include_dismissed = plan["decisions"], plan["include_dismissed"]
+
+        if result.third_party:
+            size = len(self._graph.get_context(URIRef(result.collection_iri)))
+            if size > ontology_lint.THIRD_PARTY_MAX_TRIPLES:
+                result.excluded = result.too_large = True
+                result.triples = size
+                result.max_triples = ontology_lint.THIRD_PARTY_MAX_TRIPLES
+                return result.model_dump(mode="json")
 
         graph = self._lint_snapshot(result.collection_iri)
         known = known_iris if known_iris is not None else self.lint_known_iris()

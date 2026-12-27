@@ -756,7 +756,8 @@ class LintOntologyTool(BaseTool):
         "characteristics, disjointness traps and duplicate labels. Returns findings with a "
         "rule id, severity, IRI, message and suggested fix. Read-only: it changes nothing and "
         "never blocks a save. Imported industry and standard vocabularies are skipped unless "
-        "include_third_party is set; dismissed findings are left out unless include_dismissed "
+        "include_third_party is set, and one over 100,000 triples is not checked at all "
+        "(skipped_too_large); dismissed findings are left out unless include_dismissed "
         "is set. Use it to check your own output before you propose it."
     )
     parameters = {
@@ -764,7 +765,9 @@ class LintOntologyTool(BaseTool):
             "type": "string",
             "description": (
                 "IRI of the collection / semantic model to check (the 'iri' of a collection). "
-                "Omit to check every user-authored or generated collection."
+                "Omit to check every collection a person created, uploaded or generated "
+                "(the ontology generator saves into a custom collection); other imported "
+                "sources count as third party."
             ),
         },
         "min_severity": {
@@ -830,6 +833,7 @@ class LintOntologyTool(BaseTool):
             findings: list = []
             checked: list = []
             skipped: list = []
+            too_large: list = []
             dropped: list = []
             # Only open findings count, as in the REST summary: accepted and
             # dismissed ones are listed with their state but not counted.
@@ -841,6 +845,10 @@ class LintOntologyTool(BaseTool):
                             success=False, error=f"Collection not found: {collection_iri}",
                             error_code="collection_not_found",
                         )
+                    continue
+                if result["too_large"]:
+                    too_large.append({"collection_iri": iri, "triples": result["triples"],
+                                      "max_triples": result["max_triples"]})
                     continue
                 if result["excluded"]:
                     skipped.append(iri)
@@ -866,6 +874,7 @@ class LintOntologyTool(BaseTool):
                     "by_severity": totals,
                     "collections_checked": checked,
                     "skipped_third_party": skipped,
+                    "skipped_too_large": too_large,
                 },
             ), dropped)
 

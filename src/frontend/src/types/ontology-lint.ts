@@ -35,6 +35,10 @@ export interface LintResult {
   collection_label?: string | null;
   third_party: boolean;
   excluded: boolean;
+  /** A third-party vocabulary over the size limit: not linted, even when asked. */
+  too_large?: boolean;
+  triples?: number | null;
+  max_triples?: number | null;
   findings: LintFinding[];
   summary: LintSummary;
 }

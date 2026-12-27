@@ -800,6 +800,7 @@
     "includeThirdParty": "Inclure les vocabulaires tiers",
     "thirdPartyExcluded": "Il s’agit d’un vocabulaire sectoriel ou standard importé. Il n’est pas contrôlé par défaut car il génèrerait trop de bruit.",
     "runAnyway": "Contrôler quand même",
+    "tooLarge": "Ce vocabulaire importé compte {{triples}} énoncés. Les vérifications portent sur les vocabulaires importés d'au plus {{max}} énoncés : il n'est donc pas vérifié.",
     "suggestedFix": "Correction suggérée",
     "filters": {
       "label": "Gravité",

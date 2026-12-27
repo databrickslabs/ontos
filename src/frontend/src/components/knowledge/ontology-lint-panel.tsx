@@ -197,7 +197,18 @@ export function OntologyLintPanel({ collectionIri, canDecide }: OntologyLintPane
         <p className="text-sm text-muted-foreground">{t('semantic-models:lint.notRun')}</p>
       )}
 
-      {result?.excluded && (
+      {result?.too_large && (
+        <Alert data-testid="lint-too-large">
+          <AlertDescription>
+            {t('semantic-models:lint.tooLarge', {
+              triples: result.triples ?? 0,
+              max: result.max_triples ?? 0,
+            })}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {result?.excluded && !result.too_large && (
         <Alert>
           <AlertDescription className="flex items-center justify-between gap-3">
             <span>{t('semantic-models:lint.thirdPartyExcluded')}</span>

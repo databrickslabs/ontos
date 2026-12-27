@@ -302,6 +302,12 @@ def _check_domains_and_ranges(
                 )
 
 
+# A third-party vocabulary (an industry library import such as GO or SNOMED) is
+# linted only up to this many triples, even when asked: a run holds the GIL for
+# seconds on a big graph and slows every other request meanwhile. The bundled
+# vocabularies are a few thousand triples; the user's own models have no limit.
+THIRD_PARTY_MAX_TRIPLES = 100_000
+
 # A cycle report lists at most this many members; ``total`` has the real size.
 MAX_CYCLE_MEMBERS = 20
 

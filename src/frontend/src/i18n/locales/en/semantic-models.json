@@ -800,6 +800,7 @@
     "includeThirdParty": "Include third-party vocabularies",
     "thirdPartyExcluded": "This is an imported industry or standard vocabulary. It is not checked by default because it would be noisy.",
     "runAnyway": "Check it anyway",
+    "tooLarge": "This imported vocabulary has {{triples}} statements. The checks run on imported vocabularies of up to {{max}} statements, so it is not checked.",
     "suggestedFix": "Suggested fix",
     "filters": {
       "label": "Severity",

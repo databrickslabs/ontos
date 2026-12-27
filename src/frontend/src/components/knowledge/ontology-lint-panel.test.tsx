@@ -279,6 +279,22 @@ describe('OntologyLintPanel', () => {
     expect(screen.getAllByTestId(/^lint-finding-/).length).toBe(4);
   });
 
+  it('says a too-large third-party vocabulary is not checked and cannot be forced', async () => {
+    fetchMock.mockResolvedValue(
+      json(result([], {
+        third_party: true, excluded: true, too_large: true, triples: 250000, max_triples: 100000,
+      })),
+    );
+    render(<OntologyLintPanel collectionIri={IRI} canDecide />);
+    await userEvent.click(screen.getByRole('button', { name: 'Run checks' }));
+    const alert = await screen.findByTestId('lint-too-large');
+    expect(alert.textContent).toBe(
+      en.lint.tooLarge.replace('{{triples}}', '250000').replace('{{max}}', '100000'),
+    );
+    expect(screen.queryByText(en.lint.thirdPartyExcluded)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check it anyway' })).toBeNull();
+  });
+
   it('translates a coded error from the server', async () => {
     fetchMock.mockResolvedValue(
       json({ detail: { code: 'collection_not_found', message: 'Collection not found' } }, 404),
@@ -329,6 +345,8 @@ describe('displayParams', () => {
     expect(params).toEqual({ via: 'Person', other: 'Organisation' });
     expect(
       en.lint.messages.disjoint_parents.replace(/\{\{(\w+)\}\}/g, (_m, k) => params[k]),
-    ).toBe('This class is a subclass of both Person and Organisation, which are declared disjoint.');
+    ).toBe(
+      'This class is a subclass of both Person and Organisation, which are declared disjoint.',
+    );
   });
 });

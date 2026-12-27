@@ -162,3 +162,18 @@ def test_by_severity_counts_open_findings_like_the_rest_summary(manager, collect
         sev: rest["by_severity"].get(sev, 0) for sev in ("error", "warning", "info")
     }
     assert data["by_severity"]["warning"] == 0
+
+
+def test_a_too_large_third_party_vocabulary_is_reported_as_skipped(
+    manager, collection, monkeypatch
+):
+    from src.controller import ontology_lint
+
+    monkeypatch.setattr(manager, "_is_third_party_collection", lambda *_a, **_k: True)
+    monkeypatch.setattr(ontology_lint, "THIRD_PARTY_MAX_TRIPLES", 1)
+    res = _run(manager, {"collection_iri": collection, "include_third_party": True})
+    assert res.success, res.error
+    assert res.data["findings"] == [] and res.data["collections_checked"] == []
+    [skipped] = res.data["skipped_too_large"]
+    assert skipped["collection_iri"] == collection and skipped["max_triples"] == 1
+    assert skipped["triples"] > 1

@@ -800,6 +800,7 @@
     "includeThirdParty": "Vocabulaires van derden opnemen",
     "thirdPartyExcluded": "Dit is een geïmporteerd branche- of standaardvocabulaire. Het wordt standaard niet gecontroleerd omdat het veel ruis zou geven.",
     "runAnyway": "Toch controleren",
+    "tooLarge": "Deze geïmporteerde woordenlijst heeft {{triples}} uitspraken. De controles draaien op geïmporteerde woordenlijsten tot {{max}} uitspraken, dus deze wordt niet gecontroleerd.",
     "suggestedFix": "Voorgestelde oplossing",
     "filters": {
       "label": "Ernst",

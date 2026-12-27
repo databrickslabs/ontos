@@ -800,6 +800,7 @@
     "includeThirdParty": "Incluir vocabularios de terceros",
     "thirdPartyExcluded": "Es un vocabulario sectorial o estándar importado. No se comprueba por defecto porque generaría mucho ruido.",
     "runAnyway": "Comprobar de todos modos",
+    "tooLarge": "Este vocabulario importado tiene {{triples}} enunciados. Las comprobaciones se ejecutan en vocabularios importados de hasta {{max}} enunciados, así que no se comprueba.",
     "suggestedFix": "Corrección sugerida",
     "filters": {
       "label": "Gravedad",

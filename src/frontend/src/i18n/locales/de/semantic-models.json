@@ -800,6 +800,7 @@
     "includeThirdParty": "Vokabulare von Drittanbietern einbeziehen",
     "thirdPartyExcluded": "Dies ist ein importiertes Branchen- oder Standardvokabular. Es wird standardmäßig nicht geprüft, weil es viele Meldungen erzeugen würde.",
     "runAnyway": "Trotzdem prüfen",
+    "tooLarge": "Dieses importierte Vokabular hat {{triples}} Aussagen. Die Prüfungen laufen auf importierten Vokabularen mit bis zu {{max}} Aussagen, daher wird es nicht geprüft.",
     "suggestedFix": "Vorgeschlagene Korrektur",
     "filters": {
       "label": "Schweregrad",

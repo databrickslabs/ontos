@@ -103,3 +103,38 @@ describe('tagValueNotAllowedText', () => {
     expect(tagValueNotAllowedText(null)).toBeNull();
   });
 });
+
+describe('quality measurement links (#898)', () => {
+  afterEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  const codes: Record<string, string> = {
+    quality_item_check_not_found: 'qualityItemCheckNotFound',
+    quality_item_property_not_found: 'qualityItemPropertyNotFound',
+    quality_item_property_mismatch: 'qualityItemPropertyMismatch',
+    quality_item_link_other_entity: 'qualityItemLinkOtherEntity',
+    quality_item_link_not_supported: 'qualityItemLinkNotSupported',
+    quality_result_score_missing: 'qualityResultScoreMissing',
+    quality_result_check_ambiguous: 'qualityResultCheckAmbiguous',
+  };
+
+  it('gives a refused link in the user language, with its parameters', async () => {
+    await i18n.changeLanguage('de');
+    const refusedLink = { detail: { code: 'quality_item_check_not_found', message: 'x', params: { check: 'c-1' } } };
+    expect(serverErrorText(refusedLink)).toBe('Die Qualitätsregel „c-1“ der Messung wurde nicht gefunden.');
+    expect(serverErrorText(JSON.stringify(refusedLink))).toBe(serverErrorText(refusedLink));
+  });
+
+  it('has every code in every locale', async () => {
+    for (const language of ['de', 'en', 'es', 'fr', 'it', 'ja', 'nl', 'pt']) {
+      await i18n.changeLanguage(language);
+      for (const [code, key] of Object.entries(codes)) {
+        const text = serverErrorText({ detail: { code, message: 'english', params: { index: 0 } } });
+        expect(text, `${language} ${code}`).toBe(i18n.t(`errors:${key}`, { index: 0, allowed: '' }));
+        // the locale's own text, not the English fallback
+        expect(i18n.getResource(language, 'errors', key), `${language} ${key}`).toEqual(expect.any(String));
+      }
+    }
+  });
+});

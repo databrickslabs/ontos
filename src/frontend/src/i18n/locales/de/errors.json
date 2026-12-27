@@ -36,5 +36,12 @@
   },
   "tagValueNotAllowed": "\"{{value}}\" ist kein zulässiger Wert für das Tag \"{{tag}}\". Zulässig: {{allowed}}.",
   "qualityRuleOriginInvalid": "Unbekannte Herkunft „{{origin}}“ für eine Qualitätsregel. Erlaubt: {{allowed}}.",
-  "qualityRuleArgumentsInvalid": "Die Argumente einer Qualitätsregel müssen ein JSON-Objekt sein."
+  "qualityRuleArgumentsInvalid": "Die Argumente einer Qualitätsregel müssen ein JSON-Objekt sein.",
+  "qualityItemCheckNotFound": "Die Qualitätsregel „{{check}}“ der Messung wurde nicht gefunden.",
+  "qualityItemPropertyNotFound": "Die Spalte „{{property}}“ der Messung wurde nicht gefunden.",
+  "qualityItemPropertyMismatch": "Die Spalte der Messung ist nicht die Spalte ihrer Regel.",
+  "qualityItemLinkOtherEntity": "Regel oder Spalte der Messung gehören zu einem anderen Vertrag als dem gemessenen.",
+  "qualityItemLinkNotSupported": "Nur Messungen von Datenverträgen und Datenprodukten nennen eine Regel oder Spalte.",
+  "qualityResultScoreMissing": "Ergebnis {{index}} des Laufs hat keine Bewertung: Senden Sie eine Bewertung, bestanden/gesamt oder bestanden.",
+  "qualityResultCheckAmbiguous": "Mehr als eine Regel des Vertrags hat den Fingerabdruck „{{fingerprint}}“ des Ergebnisses. Nennen Sie die Regel über ihre check_id."
 }

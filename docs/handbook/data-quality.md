@@ -243,6 +243,39 @@ Quality panel is a view over the contracts it binds. If you want quality
 to show up on a product, attach a contract to one of its output ports and
 let measurements flow into that contract.
 
+### Measurements of a rule and a column {#measurement-links}
+
+A measurement can name the rule it measured (`check_id`, a contract
+quality check) and the column (`property_id`, a contract schema property),
+so a score drills down to the check and the column behind it. Both are
+optional:
+
+- A rule's measurement gets the rule's column: a column rule's measurement
+  has both links, a table rule's only `check_id`. A column sent with a rule
+  must be that rule's column.
+- The links belong to the measured entity: a contract's own rules and
+  columns, or for a data product, those of the contracts on its output
+  ports. Measurements of assets and domains name no rule or column.
+- `check_fingerprint` keeps the rule's fingerprint
+  ([origin and fingerprint](#rule-origin)) from when it was measured.
+- Deleting a rule or a column keeps its measurements (they are history)
+  and clears the link. The Quality panel then shows "Rule removed".
+- Contract saves that recreate rules and columns keep the links: the
+  editor's schema save and the page's rule list. A link follows its rule by
+  row id, else by target and fingerprint, else by target and name, and the
+  column by its table and column names.
+
+A run reports its results with
+`POST /api/data-contracts/{id}/quality-results`, which needs data-domains
+write access and read access to the contract, like creating a quality item.
+The body is `{source, measured_at, results: [...]}`. Each result names its
+rule by `check_id` or `fingerprint` and gives a `score_percent`, a
+`checks_passed`/`checks_total` count, or `passed`. Each result becomes one
+measurement of the contract, linked to the rule and its column, with the
+rule's dimension. Nothing is written when a rule isn't found or a result
+has no score. The answer is a coded 400 (`quality_item_check_not_found`,
+`quality_result_score_missing`).
+
 ### DQX workflow internals {#dqx-internals}
 
 The Profile with DQX action launches the `dqx_profile_datasets` workflow.

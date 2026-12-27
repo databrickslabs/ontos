@@ -36,5 +36,12 @@
   },
   "tagValueNotAllowed": "\"{{value}}\" no es un valor permitido para la etiqueta \"{{tag}}\". Permitidos: {{allowed}}.",
   "qualityRuleOriginInvalid": "Origen de regla de calidad desconocido \"{{origin}}\". Use uno de: {{allowed}}.",
-  "qualityRuleArgumentsInvalid": "Los argumentos de una regla de calidad deben ser un objeto JSON."
+  "qualityRuleArgumentsInvalid": "Los argumentos de una regla de calidad deben ser un objeto JSON.",
+  "qualityItemCheckNotFound": "No se encontró la regla de calidad «{{check}}» de la medición.",
+  "qualityItemPropertyNotFound": "No se encontró la columna «{{property}}» de la medición.",
+  "qualityItemPropertyMismatch": "La columna de la medición no es la columna de su regla.",
+  "qualityItemLinkOtherEntity": "La regla o la columna de la medición pertenece a un contrato distinto del medido.",
+  "qualityItemLinkNotSupported": "Solo las mediciones de contratos y productos de datos indican una regla o una columna.",
+  "qualityResultScoreMissing": "El resultado {{index}} de la ejecución no tiene puntuación: envíe una puntuación, aprobados/total o aprobado.",
+  "qualityResultCheckAmbiguous": "Más de una regla del contrato tiene la huella «{{fingerprint}}» del resultado. Indique la regla por su check_id."
 }

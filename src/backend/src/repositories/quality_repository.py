@@ -83,18 +83,24 @@ class QualityItemsRepository(CRUDBase[QualityItemDb, QualityItemCreate, QualityI
             return 0.0, 0, {}, {}, None
 
         by_dimension: Dict[str, float] = {}
+        dim_counts: Dict[str, int] = {}
         by_source: Dict[str, float] = {}
         source_counts: Dict[str, int] = {}
         latest_ts = None
 
+        # A run writes one row per rule at one moment (#898): the latest rows of a
+        # dimension are averaged, not one of them taken
         for item in latest_items:
-            by_dimension[item.dimension] = item.score_percent
+            by_dimension[item.dimension] = by_dimension.get(item.dimension, 0.0) + item.score_percent
+            dim_counts[item.dimension] = dim_counts.get(item.dimension, 0) + 1
             by_source.setdefault(item.source, 0.0)
             by_source[item.source] += item.score_percent
             source_counts[item.source] = source_counts.get(item.source, 0) + 1
             if latest_ts is None or item.measured_at > latest_ts:
                 latest_ts = item.measured_at
 
+        for dim in by_dimension:
+            by_dimension[dim] = round(by_dimension[dim] / dim_counts[dim], 2)
         for src in by_source:
             by_source[src] = round(by_source[src] / source_counts[src], 2)
 

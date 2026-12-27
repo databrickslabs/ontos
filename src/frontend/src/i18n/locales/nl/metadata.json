@@ -223,6 +223,11 @@
       "deleted": "Meting verwijderd",
       "deleteFailed": "Verwijderen mislukt",
       "saveFailed": "Opslaan mislukt"
+    },
+    "target": {
+      "rule": "Regel: {{name}}",
+      "column": "Kolom: {{name}}",
+      "ruleRemoved": "Regel verwijderd"
     }
   },
   "ratings": {

@@ -1,5 +1,5 @@
 from uuid import uuid4
-from sqlalchemy import Column, String, Text, Integer, Float, Index
+from sqlalchemy import Column, ForeignKey, String, Text, Integer, Float, Index
 from sqlalchemy.sql import func
 from sqlalchemy import TIMESTAMP
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -33,6 +33,17 @@ class QualityItemDb(Base):
     score_percent = Column(Float, nullable=False)  # 0.0 – 100.0
     checks_passed = Column(Integer, nullable=True)
     checks_total = Column(Integer, nullable=True)
+
+    # The rule and the column measured (#898). A rule's measurement gets the rule's
+    # column. Deleting the rule or the column keeps the measurement (history) and
+    # clears the link; contract saves that recreate rules and columns re-link it
+    # (controller/quality_item_links). ``check_fingerprint`` is the rule's
+    # fingerprint when measured (utils/quality_rule_model.rule_fingerprint).
+    check_id = Column(String, ForeignKey("data_contract_quality_checks.id", ondelete="SET NULL"),
+                      nullable=True, index=True)
+    property_id = Column(String, ForeignKey("data_contract_schema_properties.id", ondelete="SET NULL"),
+                         nullable=True, index=True)
+    check_fingerprint = Column(String(64), nullable=True)
 
     # When the measurement was taken (distinct from created_at)
     measured_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)

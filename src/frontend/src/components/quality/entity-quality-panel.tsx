@@ -28,6 +28,7 @@ import {
   scoreColor,
 } from '@/types/quality';
 import { errorText } from '@/lib/error-text';
+import { serverErrorText } from '@/lib/server-error-text';
 
 // Stands in for the measurements while they load (see ContentSkeleton)
 const sampleQuality = (id: string, title: string, score: number): QualityItem => ({
@@ -49,6 +50,21 @@ function fmtDate(iso: string) {
   try { return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
   catch { return iso; }
 }
+
+/** The rule and the column a measurement measured (#898), under its title. */
+const MeasuredTarget: React.FC<{ item: QualityItem }> = ({ item }) => {
+  const { t } = useTranslation(['metadata']);
+  const parts: string[] = [];
+  if (item.check_id) parts.push(t('metadata:quality.target.rule', { name: item.check_name || item.check_id }));
+  else if (item.check_fingerprint) parts.push(t('metadata:quality.target.ruleRemoved'));
+  if (item.property_id) parts.push(t('metadata:quality.target.column', { name: item.property_name || item.property_id }));
+  if (parts.length === 0) return null;
+  return (
+    <div className="text-xs font-normal text-muted-foreground" data-testid="quality-item-target">
+      {parts.join(' · ')}
+    </div>
+  );
+};
 
 const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggregation, onContentState }) => {
   const { t } = useTranslation(['metadata', 'common']);
@@ -153,13 +169,13 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (!resp.ok) throw new Error(await resp.text());
+        if (!resp.ok) { const body = await resp.text(); throw new Error(serverErrorText(body) ?? body); }
       } else {
         const resp = await fetch(`/api/entities/${entityType}/${entityId}/quality-items`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (!resp.ok) throw new Error(await resp.text());
+        if (!resp.ok) { const body = await resp.text(); throw new Error(serverErrorText(body) ?? body); }
       }
       toast({ title: editing ? t('metadata:quality.messages.updated') : t('metadata:quality.messages.added') });
       setShowForm(false); resetForm(); fetchData();
@@ -244,7 +260,10 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
             <TableBody>
               {(loading ? QUALITY_SAMPLE : items).map(it => (
                 <TableRow key={it.id}>
-                  <TableCell className="font-medium">{it.title || '—'}</TableCell>
+                  <TableCell className="font-medium">
+                    {it.title || '—'}
+                    <MeasuredTarget item={it} />
+                  </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2 text-xs">
                       <span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: dimensionColors[it.dimension] || '#999' }} />

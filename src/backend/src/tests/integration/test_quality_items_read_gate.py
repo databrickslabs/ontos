@@ -439,3 +439,115 @@ def test_update_and_delete_for_other_entity_types_are_unchanged(
     assert updated.status_code == 200, updated.text
     assert client.delete(ITEM_ROUTE.format(id=row.id)).status_code == 204
     assert _item(db_session, row.id) is None
+
+
+# ── POST /api/data-contracts/{id}/quality-results (#898) ────────────────────
+
+RESULTS_ROUTE = "/api/data-contracts/{id}/quality-results"
+
+
+def _column_rule(db_session, contract_id):
+    """A column rule (nullValues on orders.order_id) of the contract: (rule id, column id)."""
+    from src.db_models.data_contracts import DataQualityCheckDb, SchemaObjectDb, SchemaPropertyDb
+
+    obj = SchemaObjectDb(id=str(uuid.uuid4()), contract_id=contract_id, name="orders")
+    db_session.add(obj)
+    db_session.flush()
+    col = SchemaPropertyDb(id=str(uuid.uuid4()), object_id=obj.id, name="order_id", required=True)
+    db_session.add(col)
+    db_session.flush()
+    check = DataQualityCheckDb(id=str(uuid.uuid4()), object_id=obj.id, property_id=col.id, name="no nulls",
+                               type="library", metric="nullValues", must_be="0", dimension="completeness")
+    db_session.add(check)
+    db_session.commit()
+    return check.id, col.id
+
+
+RESULTS_CASES = [
+    # the gates of creating a quality item of the contract
+    ("draft", "admin", 201),
+    ("draft", "owner_writer", 201),
+    ("draft", "steward", 404),
+    ("draft", "consumer", 403),
+    ("active", "admin", 201),
+    ("active", "steward", 201),
+    ("active", "consumer", 403),
+    ("missing", "admin", 404),
+    ("missing", "consumer", 403),
+]
+
+
+@pytest.mark.parametrize("state,persona,expected", RESULTS_CASES,
+                         ids=[f"{s}-{p}" for s, p, _ in RESULTS_CASES])
+def test_run_results_follow_the_create_gates_and_link_rule_and_column(
+        as_persona, db_session, entities, state, persona, expected):
+    contract_id = entities[("data_contract", state)]
+    check_id = property_id = None
+    if state != "missing":
+        check_id, property_id = _column_rule(db_session, contract_id)
+    before = _item_count(db_session, "data_contract", contract_id)
+    response = as_persona(persona).post(RESULTS_ROUTE.format(id=contract_id), json={
+        "source": "dqx", "results": [{"check_id": check_id or "x", "checks_passed": 9, "checks_total": 10}]})
+    assert response.status_code == expected, response.text
+    after = _item_count(db_session, "data_contract", contract_id)
+    if expected == 201:
+        (item,) = response.json()
+        assert (item["check_id"], item["property_id"]) == (check_id, property_id)
+        assert (item["check_name"], item["property_name"], item["score_percent"]) == ("no nulls", "order_id", 90.0)
+        assert after == before + 1
+    else:
+        assert after == before
+    if expected == 404:
+        assert response.json() == NOT_FOUND["data_contract"]
+
+
+def test_run_results_need_data_domains_write_and_the_contract_feature(
+        as_persona, db_session, entities, domains_writer_role):
+    contract_id = entities[("data_contract", "active")]
+    response = as_persona("domains_writer").post(RESULTS_ROUTE.format(id=contract_id), json={
+        "results": [{"check_id": "x", "passed": True}]})
+    assert response.status_code == 403, response.text
+
+
+@pytest.mark.parametrize("body,code", [
+    ({"results": [{"check_id": "no-such-rule", "passed": True}]}, "quality_item_check_not_found"),
+    ({"results": [{"check_id": "RULE"}]}, "quality_result_score_missing"),
+])
+def test_run_results_are_refused_with_a_code_and_write_nothing(as_persona, db_session, entities, body, code):
+    contract_id = entities[("data_contract", "active")]
+    check_id, _ = _column_rule(db_session, contract_id)
+    body = json.loads(json.dumps(body).replace("RULE", check_id))
+    before = _item_count(db_session, "data_contract", contract_id)
+    response = as_persona("admin").post(RESULTS_ROUTE.format(id=contract_id), json=body)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == code
+    assert _item_count(db_session, "data_contract", contract_id) == before
+
+
+@pytest.mark.parametrize("links,code", [
+    ({"check_id": "no-such-rule"}, "quality_item_check_not_found"),
+    ({"property_id": "no-such-column"}, "quality_item_property_not_found"),
+])
+def test_a_quality_item_with_a_bad_link_is_refused_with_a_code(as_persona, db_session, entities, links, code):
+    contract_id = entities[("data_contract", "active")]
+    response = as_persona("admin").post(
+        CREATE_ROUTE.format(type="data_contract", id=contract_id),
+        json={**_payload("data_contract", contract_id), **links})
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == code
+
+
+def test_a_quality_item_names_its_rule_and_column(as_persona, db_session, entities):
+    contract_id = entities[("data_contract", "active")]
+    check_id, property_id = _column_rule(db_session, contract_id)
+    client = as_persona("admin")
+    created = client.post(CREATE_ROUTE.format(type="data_contract", id=contract_id),
+                          json={**_payload("data_contract", contract_id), "check_id": check_id})
+    assert created.status_code == 201, created.text
+    assert created.json()["property_id"] == property_id
+    listed = client.get(CREATE_ROUTE.format(type="data_contract", id=contract_id)).json()
+    linked = [i for i in listed if i["check_id"] == check_id]
+    assert [(i["check_name"], i["property_name"]) for i in linked] == [("no nulls", "order_id")]
+    updated = client.put(f"/api/quality-items/{created.json()['id']}", json={"check_id": None})
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["check_id"], updated.json()["property_id"]) == (None, None)

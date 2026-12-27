@@ -65,15 +65,26 @@ export function tagValueNotAllowedText(body: unknown): string | null {
   return String(i18n.t('errors:tagValueNotAllowed', { ...params, allowed, defaultValue: english }));
 }
 
-/** Codes of a quality rule refused on save (#1101), with their `errors:` keys. */
+/**
+ * Codes of a quality rule refused on save (#1101) and of a quality measurement
+ * whose rule or column links are refused (#898), with their `errors:` keys.
+ */
 export const QUALITY_RULE_ERROR_KEYS: Record<string, string> = {
   quality_rule_origin_invalid: 'errors:qualityRuleOriginInvalid',
   quality_rule_arguments_invalid: 'errors:qualityRuleArgumentsInvalid',
+  quality_item_check_not_found: 'errors:qualityItemCheckNotFound',
+  quality_item_property_not_found: 'errors:qualityItemPropertyNotFound',
+  quality_item_property_mismatch: 'errors:qualityItemPropertyMismatch',
+  quality_item_link_other_entity: 'errors:qualityItemLinkOtherEntity',
+  quality_item_link_not_supported: 'errors:qualityItemLinkNotSupported',
+  quality_result_score_missing: 'errors:qualityResultScoreMissing',
+  quality_result_check_ambiguous: 'errors:qualityResultCheckAmbiguous',
 };
 
 /**
  * The text of a quality rule refused on save (an unknown origin, arguments that are
- * not an object) in the user's language, or `null` for any other error.
+ * not an object) or of a quality measurement whose links are refused, in the user's
+ * language, or `null` for any other error.
  */
 export function qualityRuleErrorText(body: unknown): string | null {
   const error = parsed(body);

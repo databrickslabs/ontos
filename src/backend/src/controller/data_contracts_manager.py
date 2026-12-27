@@ -3579,6 +3579,14 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
             logger.info(f"[DEBUG MANAGER] After update, db_obj.owner_team_id = {updated.owner_team_id}")
             
+            # Measurements linked to the rules and columns this save may recreate
+            # are linked again after it (#898)
+            quality_links = None
+            if (data_dict.get('contract_schema') is not None or data_dict.get('schema') is not None
+                    or data_dict.get('qualityRules') is not None):
+                from src.controller.quality_item_links import snapshot_links
+                quality_links = snapshot_links(db, contract_id)
+
             # Handle schema objects if provided
             if data_dict.get('contract_schema') is not None or data_dict.get('schema') is not None:
                 schema_data = data_dict.get('contract_schema') or data_dict.get('schema') or []
@@ -3865,6 +3873,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         db, contract_id, data_dict, current_user,
                         semantic_manager=semantic_manager, commit=False,
                     )
+
+            if quality_links:
+                from src.controller.quality_item_links import restore_links
+                restore_links(db, contract_id, quality_links)
 
             db.commit()
             if semantic_manager is not None:

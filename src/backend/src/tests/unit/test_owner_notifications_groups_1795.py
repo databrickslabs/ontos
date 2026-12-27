@@ -183,3 +183,22 @@ def test_the_shared_helper_is_all_or_nothing_for_a_notice(db_session):
         emails = owner_groups.owner_notification_emails(db_session, 'data_contract', CONTRACT)
 
     assert emails == ['owner@example.com']
+
+
+def test_a_failed_notice_lookup_does_not_hold_back_the_approvals(db_session):
+    """Notices and approvals back off apart (review of #2130): after a notice's group lookup
+    fails, the notices skip the workspace for a while, and an approval still reads it."""
+    role = _role(db_session)
+    _owner(db_session, 'data_contract', CONTRACT, role, email='owner@example.com')
+    _owner(db_session, 'data_contract', CONTRACT, role, group_id='g-1', name='Ops')
+    down = _workspace({'g-1': ['ana']}, fails=['g-1'])
+    up = _workspace({'g-1': ['ana']})
+
+    with patch(WS, return_value=down):
+        assert owner_groups.owner_notification_emails(
+            db_session, 'data_contract', CONTRACT) == ['owner@example.com']
+    with patch(WS, return_value=up):
+        assert owner_groups.owner_notification_emails(
+            db_session, 'data_contract', CONTRACT) == ['owner@example.com']
+        assert owner_groups.group_member_user_names_by_id(['g-1']) == ['ana@example.com']
+    assert up.groups.get.call_count == 1

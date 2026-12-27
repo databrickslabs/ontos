@@ -79,23 +79,26 @@ def find_group(group_name: str) -> Tuple[str, str]:
 GROUP_LOOKUP_BACKOFF_SECONDS = 60.0
 # The whole expansion (every group and member) gives up after this long
 GROUP_LOOKUP_DEADLINE_SECONDS = 15.0
-# time.monotonic() until which owner-group lookups are skipped
-_group_lookup_down_until = 0.0
+# What an expansion is for. Each has its own back-off: a failed lookup for a notice (best
+# effort) doesn't send the next minute's approvals to the stewards and admins.
+APPROVALS = 'approvals'
+NOTICES = 'notices'
+# time.monotonic() until which owner-group lookups are skipped, per purpose
+_group_lookup_down_until = {APPROVALS: 0.0, NOTICES: 0.0}
 
 
 def reset_group_lookup_backoff() -> None:
-    """Forget an earlier failed lookup (tests)."""
-    global _group_lookup_down_until
-    _group_lookup_down_until = 0.0
+    """Forget the earlier failed lookups (tests)."""
+    for purpose in _group_lookup_down_until:
+        _group_lookup_down_until[purpose] = 0.0
 
 
-def _group_lookup_failed(reason: str, group_names: List[str]) -> List[str]:
-    """Back off after a failed lookup; the groups add nobody (``[]``)."""
-    global _group_lookup_down_until
-    _group_lookup_down_until = time.monotonic() + GROUP_LOOKUP_BACKOFF_SECONDS
+def _group_lookup_failed(reason: str, group_names: List[str], purpose: str) -> List[str]:
+    """Back off after a failed lookup, for this purpose; the groups add nobody (``[]``)."""
+    _group_lookup_down_until[purpose] = time.monotonic() + GROUP_LOOKUP_BACKOFF_SECONDS
     logger.warning(
-        "Owner groups %s not expanded: %s (not asked again for %ss)",
-        group_names, reason, GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
+        "Owner groups %s not expanded for %s: %s (not asked again for %ss)",
+        group_names, purpose, reason, GROUP_LOOKUP_BACKOFF_SECONDS, exc_info=True,
     )
     return []
 
@@ -120,7 +123,9 @@ def group_member_user_names_by_id(group_ids: List[str]) -> List[str]:
     return owner_group_user_names([], group_ids)
 
 
-def owner_group_user_names(group_names: List[str], group_ids: List[str]) -> List[str]:
+def owner_group_user_names(
+    group_names: List[str], group_ids: List[str], purpose: str = APPROVALS,
+) -> List[str]:
     """User names of the direct members of owner groups (#1784, #1795).
 
     The owner team's groups are read by name and the entity's business-owner groups by
@@ -133,7 +138,8 @@ def owner_group_user_names(group_names: List[str], group_ids: List[str]) -> List
     wait for long: the client gives up after a few seconds
     (``get_directory_lookup_client``), the whole expansion after
     ``GROUP_LOOKUP_DEADLINE_SECONDS``, and after a failure the lookup is skipped for
-    ``GROUP_LOOKUP_BACKOFF_SECONDS``. A member the workspace doesn't have (``NotFound``)
+    ``GROUP_LOOKUP_BACKOFF_SECONDS``, for the same ``purpose`` (``APPROVALS`` or
+    ``NOTICES``) only. A member the workspace doesn't have (``NotFound``)
     is only skipped, and so is a group not found by name or deleted (by id).
     """
     from src.common.workspace_client import get_directory_lookup_client
@@ -142,19 +148,20 @@ def owner_group_user_names(group_names: List[str], group_ids: List[str]) -> List
     if not labels:
         return []
     started = time.monotonic()
-    if started < _group_lookup_down_until:
-        logger.info("Owner groups %s not expanded: an earlier lookup failed", labels)
+    if started < _group_lookup_down_until[purpose]:
+        logger.info("Owner groups %s not expanded for %s: an earlier lookup failed",
+                    labels, purpose)
         return []
     try:
         ws = get_directory_lookup_client()
     except Exception:
-        return _group_lookup_failed('no workspace client', labels)
+        return _group_lookup_failed('no workspace client', labels, purpose)
     try:
         return _read_owner_group_members(
             ws, group_names, group_ids, started + GROUP_LOOKUP_DEADLINE_SECONDS,
         )
     except _GroupLookupFailed as failure:
-        return _group_lookup_failed(str(failure), labels)
+        return _group_lookup_failed(str(failure), labels, purpose)
 
 
 def _read_owner_group_members(
@@ -222,12 +229,12 @@ def with_members(emails: List[str], user_names: List[str]) -> List[str]:
 
 
 def with_group_members(
-    emails: List[str], group_names: List[str], group_ids: List[str],
+    emails: List[str], group_names: List[str], group_ids: List[str], purpose: str = APPROVALS,
 ) -> List[str]:
     """``emails`` plus the members of the groups, all or nothing (``owner_group_user_names``)."""
     if not group_names and not group_ids:
         return list(emails)
-    return with_members(emails, owner_group_user_names(group_names, group_ids))
+    return with_members(emails, owner_group_user_names(group_names, group_ids, purpose))
 
 
 def owner_notification_emails(db: Any, entity_type: str, entity_id: str) -> List[str]:
@@ -247,6 +254,7 @@ def owner_notification_emails(db: Any, entity_type: str, entity_id: str) -> List
         resolve_owner_emails(db, entity_type, entity_id),
         resolve_owner_group_names(db, entity_type, entity_id),
         resolve_owner_group_ids(db, entity_type, entity_id),
+        NOTICES,
     )
 
 
@@ -261,4 +269,5 @@ def domain_owner_notification_emails(db: Any, entity_type: str, entity_id: str) 
         resolve_domain_owner_emails(db, entity_type, entity_id),
         [],
         resolve_domain_owner_group_ids(db, entity_type, entity_id),
+        NOTICES,
     )

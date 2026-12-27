@@ -329,9 +329,10 @@ def _merge_uc_view(entity: Dict[str, Any], view: Dict[str, Any], groups: Set[str
     """Copy the fields of ``groups`` from the table view to the asset entity.
 
     The asset keeps its own assigned tags: ``tags`` is the union, the table's tags
-    winning on a name both have. A group that couldn't be read is marked unavailable,
-    except the table's tags when a configuration state keeps them unread (no
-    warehouse): the asset's own tags are then the tags, and ``_add_uc_data`` says so.
+    winning on a name both have, and ``tag_count`` / ``has_tags`` count that union. A
+    group that couldn't be read is marked unavailable, except the table's tags when a
+    configuration state keeps them unread (no warehouse): the asset's own tags are then
+    the tags, and ``_add_uc_data`` says so.
     """
     unavailable = view.get(UNAVAILABLE_KEY) or {}
     for field, group in _UC_DATA_FIELD_GROUP.items():
@@ -343,6 +344,9 @@ def _merge_uc_view(entity: Dict[str, Any], view: Dict[str, Any], groups: Set[str
             entity.setdefault(UNAVAILABLE_KEY, {})[field] = unavailable[field]
         elif field == "tags":
             entity["tags"] = {**(entity.get("tags") or {}), **view["tags"]}
+            # Counted on the same tags HAS_TAG reads, so the two can't disagree
+            entity["tag_count"] = len(entity["tags"])
+            entity["has_tags"] = bool(entity["tags"])
         else:
             entity[field] = view[field]
 

@@ -826,3 +826,31 @@ def test_the_row_lock_is_taken_after_the_warehouse_statements(db_session, uc_dat
     _evaluate_stored(db_session, asset, fake)
 
     assert calls == ['statement', 'lock']
+
+
+def test_the_tag_count_counts_the_tags_has_tag_reads(db_session, uc_data_on):
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Tagged', [
+        "ASSERT obj.tag_count >= 3 AND HAS_TAG('stage') AND HAS_TAG('owned_by_team')",
+    ])
+    _level(db_session, 2, 'Has tags', ['ASSERT obj.has_tags = True'])
+    fake = FakeWorkspace(tables=[_orders()], tags=[
+        _tag('orders', 'stage', 'gold'), _tag('orders', 'data_classification', 'pii'),
+        # Both have it: counted once
+        _tag('orders', 'owned_by_team'),
+    ])
+
+    report = _evaluate(db_session, asset, fake)
+
+    assert _gate(report, 'Tagged gate 0').passed is True
+    assert report.achieved_level_order == 2
+
+
+def test_the_table_tags_alone_give_has_tags(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Has tags', ["ASSERT obj.has_tags = True AND TAG('stage') = 'gold'"])
+    fake = FakeWorkspace(tables=[_orders()], tags=[_tag('orders', 'stage', 'gold')])
+
+    report = _evaluate(db_session, asset, fake)
+
+    assert report.achieved_level_order == 1

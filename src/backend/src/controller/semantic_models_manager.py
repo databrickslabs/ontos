@@ -3192,7 +3192,10 @@ class SemanticModelsManager(SearchableAsset):
         # empty member graphs for some contexts (a whole scheme's concepts then
         # vanished from Explore though quads over the union clearly contain them).
         # get_context(name) below always returns a working handle onto the store.
-        if taxonomy_name:
+        # Collections whose label is not the suffix of the graph name (see
+        # ``_extract_source_context``): filter by the graph-name prefix instead.
+        label_prefixes = {"Demo Data": "urn:demo", "Application Entities": "urn:app-entities"}
+        if taxonomy_name and taxonomy_name not in label_prefixes:
             target_contexts = {
                 f"urn:taxonomy:{taxonomy_name}",
                 f"urn:semantic-model:{taxonomy_name}",
@@ -3210,6 +3213,9 @@ class SemanticModelsManager(SearchableAsset):
                 cid = str(cid)
                 if cid and cid != "urn:x-rdflib:default":
                     names.add(cid)
+            if taxonomy_name:
+                prefix = label_prefixes[taxonomy_name]
+                names = {n for n in names if n.startswith(prefix)}
             context_names = sorted(names)
 
         contexts_to_search = [
@@ -3679,14 +3685,21 @@ class SemanticModelsManager(SearchableAsset):
                 if concept.label.lower() == query_lower:
                     score += 20.0
             
-            # Check synonym (skos:altLabel) match: below a label match
-            if any(query_lower in syn.lower() for syn in (concept.synonyms or []) if syn):
+            # Check synonym (skos:altLabel) match: a synonym hit stands for the
+            # term's definition, so the comment score is not stacked on top of it.
+            synonyms = [syn.lower() for syn in (concept.synonyms or []) if syn]
+            synonym_hit = any(query_lower in syn for syn in synonyms)
+            if synonym_hit:
                 score += 8.0
+                if query_lower in synonyms:
+                    # An acronym that is exactly a synonym ranks above a label that
+                    # merely contains it (not above an exact label match).
+                    score += 15.0
                 if not match_type:
                     match_type = 'synonym'
 
             # Check comment/description match
-            if concept.comment and query_lower in concept.comment.lower():
+            if not synonym_hit and concept.comment and query_lower in concept.comment.lower():
                 score += 5.0
                 if not match_type:
                     match_type = 'comment'

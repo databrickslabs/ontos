@@ -604,6 +604,38 @@ class TestGlossaryTerm:
         assert res.denied_reason == NOT_READABLE
         assert _exec('get_glossary_term', {'iri': nodes[readable]}).success is True
 
+    def test_visibility_applies_to_the_requested_node_and_the_related_terms(self, world):
+        world.p['published'].publication_scope = 'organization'
+        world.db.commit()
+        nodes = {k: _graph_iri('data_product', r.id) for k, r in world.p.items()}
+        graph = _Graph([], concepts=[nodes['published'], nodes['own_draft']])
+
+        def _get(iri, **args):
+            return _run(create_default_registry().execute(
+                'get_glossary_term', _graph_ctx(world, OWNER, graph), {'iri': iri, **args}))
+
+        # The owner may read the draft, but it is outside visibility 'published'
+        res = _get(IRI, visibility='published')
+        assert [b['iri'] for b in res.data['term']['broader']] == [nodes['published']]
+        res = _get(nodes['own_draft'], visibility='published')
+        assert res.success is False and res.error_code == 'glossary_term_not_found'
+        res = _get(IRI, visibility='readable')
+        assert [b['iri'] for b in res.data['term']['broader']] == [
+            nodes['published'], nodes['own_draft']]
+        assert _get(nodes['own_draft'], visibility='readable').success is True
+
+    def test_relations_are_capped_and_flagged(self, world):
+        many = [f'http://x/n{i}' for i in range(60)]
+        res = _run(create_default_registry().execute(
+            'get_glossary_term', _graph_ctx(world, ADMIN, _Graph([], concepts=many)),
+            {'iri': IRI}))
+        term = res.data['term']
+        assert [b['iri'] for b in term['broader']] == many[:50] and term['truncated'] is True
+        res = _run(create_default_registry().execute(
+            'get_glossary_term', _graph_ctx(world, ADMIN, _Graph([], concepts=many[:3])),
+            {'iri': IRI, 'fields': 'broader'}))
+        assert set(res.data['term']) == {'iri', 'broader'}
+
     def test_an_unreadable_node_is_answered_like_a_missing_term(self, world):
         node = _graph_iri('data_product', world.p['other_draft'].id)
         res = _run(create_default_registry().execute(

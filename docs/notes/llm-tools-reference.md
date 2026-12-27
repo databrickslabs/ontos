@@ -412,7 +412,7 @@ Search the knowledge graph for business concepts, terms, and definitions from on
 | `limit` | integer | ❌ | Max terms (default 15, max 50) |
 | `fields` | string[] | ❌ | Keys to keep per hit ('iri' is always kept) |
 
-**Returns:** Matching terms with IRI, name, definition, taxonomy, relevance score, match type, synonyms, status, collection and what matched. Synonyms (`skos:altLabel`) are matched too. Use `get_glossary_term` (parameters `iri`, `fields`, `visibility`) to read one term with its broader/narrower/related terms and the linked entities the caller may read.
+**Returns:** Matching terms with IRI, name, definition, taxonomy, relevance score, match type, synonyms, status, collection and what matched. Synonyms (`skos:altLabel`) are matched too, and an exact synonym ranks above a partial label match. `domain` takes a hit's `collection`. Use `get_glossary_term` (parameters `iri`, `fields`, `visibility`) to read one term with its broader/narrower/related terms (at most 50 each, `truncated` says so) and the linked entities the caller may read.
 
 ---
 

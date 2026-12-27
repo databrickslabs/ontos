@@ -931,3 +931,19 @@ def test_export_stops_calling_uc_after_the_first_permission_refusal(db_session: 
         ("C", SyncAction.ERROR, "domain_permission_denied"),
         ("Linked", SyncAction.MATCH, None),
     ]
+
+
+def test_a_rejected_tag_key_of_a_root_domain_is_not_described_as_a_subdomain(db_session: Session):
+    # UC answers with the same pattern error for a root name with '-' or '.'
+    _mk(db_session, "Sales-EU")
+    db_session.commit()
+    client = FakeUcClient([])
+    client.fail_domain["Sales-EU"] = UcDomainError("tag_pattern_rejected", tag_key="Sales-EU")
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    (node,) = result.nodes
+    assert node.reason_code == "tag_pattern_rejected"
+    assert "Sales-EU" in node.reason and "subdomain" not in node.reason

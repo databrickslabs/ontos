@@ -229,7 +229,7 @@
       "rename_not_propagated": "Les renommages ne sont pas propagés : le domaine Unity Catalog garde le nom \"{{uc_name}}\" car sa clé de tag ne peut pas changer.",
       "tag_policy_limit_reached": "Le compte a atteint sa limite de politiques de tag ; la politique de tag \"{{tag_key}}\" n'a pas été créée.",
       "tag_policy_missing": "La politique de tag \"{{tag_key}}\" n'existe pas dans Unity Catalog.",
-      "tag_pattern_rejected": "Unity Catalog a rejeté la clé de tag \"{{tag_key}}\" : la clé d'un sous-domaine doit être \"<tag du parent>/<nom>\".",
+      "tag_pattern_rejected": "Unity Catalog a rejeté le format de la clé de tag \"{{tag_key}}\". Vérifiez que le nom du domaine ne contient pas de caractères interdits dans une clé de tag Unity Catalog.",
       "tag_key_immutable": "La clé de tag d'un domaine Unity Catalog ne peut pas être modifiée.",
       "uc_domain_failed": "Unity Catalog a rejeté le domaine ; consultez le journal du serveur pour plus de détails.",
       "anchor_not_found": "Le domaine d'ancrage est introuvable.",

@@ -229,7 +229,7 @@
       "rename_not_propagated": "Hernoemen wordt niet doorgevoerd: het Unity Catalog-domein behoudt de naam \"{{uc_name}}\" omdat de tagsleutel niet kan veranderen.",
       "tag_policy_limit_reached": "Het account heeft de limiet voor tagbeleid bereikt; het tagbeleid \"{{tag_key}}\" is niet aangemaakt.",
       "tag_policy_missing": "Het tagbeleid \"{{tag_key}}\" bestaat niet in Unity Catalog.",
-      "tag_pattern_rejected": "Unity Catalog heeft de tagsleutel \"{{tag_key}}\" geweigerd: de tagsleutel van een subdomein moet \"<tag van het bovenliggende domein>/<naam>\" zijn.",
+      "tag_pattern_rejected": "Unity Catalog heeft de opmaak van de tagsleutel \"{{tag_key}}\" geweigerd. Controleer of de domeinnaam tekens bevat die een Unity Catalog-tagsleutel niet toestaat.",
       "tag_key_immutable": "De tagsleutel van een Unity Catalog-domein kan niet worden gewijzigd.",
       "uc_domain_failed": "Unity Catalog heeft het domein geweigerd; zie het serverlogboek voor details.",
       "anchor_not_found": "Het ankerdomein is niet gevonden.",

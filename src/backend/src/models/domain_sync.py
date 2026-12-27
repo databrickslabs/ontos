@@ -55,8 +55,9 @@ DOMAIN_SYNC_MESSAGES: Dict[str, str] = {
     "tag_policy_limit_reached": "The account reached its tag policy limit; the tag policy "
                                 "'{tag_key}' was not created.",
     "tag_policy_missing": "The tag policy '{tag_key}' does not exist in Unity Catalog.",
-    "tag_pattern_rejected": "Unity Catalog rejected the tag key '{tag_key}': a subdomain's "
-                            "tag key must be '<parent tag>/<name>'.",
+    "tag_pattern_rejected": "Unity Catalog rejected the format of the tag key '{tag_key}'. "
+                            "Check the domain name for characters a Unity Catalog tag key "
+                            "doesn't allow.",
     "tag_key_immutable": "The tag key of a Unity Catalog domain cannot be changed.",
     "uc_domain_failed": "Unity Catalog rejected the domain; see the server log for details.",
     "anchor_not_found": "The anchor domain was not found.",

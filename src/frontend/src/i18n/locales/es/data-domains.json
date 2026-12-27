@@ -229,7 +229,7 @@
       "rename_not_propagated": "Los cambios de nombre no se propagan: el dominio de Unity Catalog conserva el nombre \"{{uc_name}}\" porque su clave de etiqueta no puede cambiar.",
       "tag_policy_limit_reached": "La cuenta alcanzó el límite de políticas de etiquetas; no se creó la política de etiquetas \"{{tag_key}}\".",
       "tag_policy_missing": "La política de etiquetas \"{{tag_key}}\" no existe en Unity Catalog.",
-      "tag_pattern_rejected": "Unity Catalog rechazó la clave de etiqueta \"{{tag_key}}\": la clave de un subdominio debe ser \"<etiqueta del padre>/<nombre>\".",
+      "tag_pattern_rejected": "Unity Catalog rechazó el formato de la clave de etiqueta \"{{tag_key}}\". Revise si el nombre del dominio tiene caracteres que una clave de etiqueta de Unity Catalog no admite.",
       "tag_key_immutable": "La clave de etiqueta de un dominio de Unity Catalog no se puede cambiar.",
       "uc_domain_failed": "Unity Catalog rechazó el dominio; consulta el registro del servidor para más detalles.",
       "anchor_not_found": "No se encontró el dominio ancla.",

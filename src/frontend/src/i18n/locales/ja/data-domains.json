@@ -229,7 +229,7 @@
       "rename_not_propagated": "名前の変更は反映されません。タグキーは変更できないため、Unity Catalog のドメインは名前「{{uc_name}}」のままです。",
       "tag_policy_limit_reached": "アカウントのタグポリシー上限に達したため、タグポリシー「{{tag_key}}」は作成されませんでした。",
       "tag_policy_missing": "タグポリシー「{{tag_key}}」は Unity Catalog に存在しません。",
-      "tag_pattern_rejected": "Unity Catalog がタグキー「{{tag_key}}」を拒否しました。サブドメインのタグキーは「<親のタグ>/<名前>」にする必要があります。",
+      "tag_pattern_rejected": "Unity Catalog がタグキー「{{tag_key}}」の形式を拒否しました。ドメイン名に Unity Catalog のタグキーで使えない文字が含まれていないか確認してください。",
       "tag_key_immutable": "Unity Catalog ドメインのタグキーは変更できません。",
       "uc_domain_failed": "Unity Catalog がドメインを拒否しました。詳細はサーバーログを確認してください。",
       "anchor_not_found": "アンカーのドメインが見つかりません。",

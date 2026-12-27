@@ -229,7 +229,7 @@
       "rename_not_propagated": "Umbenennungen werden nicht übertragen: Die Unity-Catalog-Domäne behält den Namen \"{{uc_name}}\", weil sich ihr Tag-Schlüssel nicht ändern lässt.",
       "tag_policy_limit_reached": "Das Konto hat sein Limit für Tag-Richtlinien erreicht; die Tag-Richtlinie \"{{tag_key}}\" wurde nicht erstellt.",
       "tag_policy_missing": "Die Tag-Richtlinie \"{{tag_key}}\" existiert in Unity Catalog nicht.",
-      "tag_pattern_rejected": "Unity Catalog hat den Tag-Schlüssel \"{{tag_key}}\" abgelehnt: Der Tag-Schlüssel einer Subdomäne muss \"<Tag des Elternteils>/<Name>\" lauten.",
+      "tag_pattern_rejected": "Unity Catalog hat das Format des Tag-Schlüssels \"{{tag_key}}\" abgelehnt. Prüfen Sie den Domänennamen auf Zeichen, die ein Unity-Catalog-Tag-Schlüssel nicht erlaubt.",
       "tag_key_immutable": "Der Tag-Schlüssel einer Unity-Catalog-Domäne kann nicht geändert werden.",
       "uc_domain_failed": "Unity Catalog hat die Domäne abgelehnt; Details stehen im Serverprotokoll.",
       "anchor_not_found": "Die Ankerdomäne wurde nicht gefunden.",

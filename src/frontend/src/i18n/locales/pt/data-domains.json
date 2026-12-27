@@ -229,7 +229,7 @@
       "rename_not_propagated": "Renomeações não são propagadas: o domínio do Unity Catalog mantém o nome \"{{uc_name}}\" porque a chave da tag não pode mudar.",
       "tag_policy_limit_reached": "A conta atingiu o limite de políticas de tag; a política de tag \"{{tag_key}}\" não foi criada.",
       "tag_policy_missing": "A política de tag \"{{tag_key}}\" não existe no Unity Catalog.",
-      "tag_pattern_rejected": "O Unity Catalog rejeitou a chave de tag \"{{tag_key}}\": a chave de um subdomínio deve ser \"<tag do pai>/<nome>\".",
+      "tag_pattern_rejected": "O Unity Catalog rejeitou o formato da chave de tag \"{{tag_key}}\". Verifique se o nome do domínio tem caracteres que uma chave de tag do Unity Catalog não permite.",
       "tag_key_immutable": "A chave de tag de um domínio do Unity Catalog não pode ser alterada.",
       "uc_domain_failed": "O Unity Catalog rejeitou o domínio; veja o log do servidor para detalhes.",
       "anchor_not_found": "O domínio âncora não foi encontrado.",

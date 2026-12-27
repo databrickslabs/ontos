@@ -119,10 +119,15 @@ def read_entry(
             return None
     if not isinstance(value, dict):
         return None
-    if len(value) > MAX_ENTRY_KEYS or len(json.dumps(value, default=str)) > MAX_ENTRY_BYTES:
+    if over_cap(value):
         logger.warning("Compliance values entry %s over the size cap; ignored", name)
         return None
     return value
+
+
+def over_cap(values: Dict[str, Any]) -> bool:
+    """Whether an entry's mapping is over the key or size cap (``read_entry`` ignores it)."""
+    return len(values) > MAX_ENTRY_KEYS or len(json.dumps(values, default=str)) > MAX_ENTRY_BYTES
 
 
 def without_entries(custom_props: Any) -> Any:
@@ -298,6 +303,13 @@ def import_contract_values(
     leftovers = {**(carried or {}), **rest}
     if leftovers and not can_write:
         logger.debug("%d unmatched imported compliance value(s) dropped", len(leftovers))
+        leftovers = {}
+    if leftovers and over_cap(leftovers):
+        # Each part fits the cap but their union may not: an entry over it would be stored
+        # and then ignored by every export, so it isn't stored
+        logger.warning(
+            "Unmatched compliance values of contract %s over the size cap; not kept", contract_id
+        )
         leftovers = {}
     if leftovers:
         db.add(DataContractCustomPropertyDb(

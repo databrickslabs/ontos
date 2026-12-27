@@ -492,6 +492,26 @@ def test_values_that_cannot_be_written_stay_visible(client, db_session, template
         "retired_field": "x", "sensitivity": "extreme"}
 
 
+def test_unmatched_values_over_the_cap_together_are_not_kept(client, db_session, template):
+    """Each entry fits the cap but their union doesn't: storing it would lose it on export."""
+    from src.controller.contract_compliance_exchange import MAX_ENTRY_KEYS
+
+    half = MAX_ENTRY_KEYS // 2 + 1
+    doc = _export(client, _contract(db_session, status="active"))
+    doc["id"] = str(uuid.uuid4())
+    doc["customProperties"] = [
+        {"property": "ontosComplianceValuesUnmatched",
+         "value": {f"carried_{i}": "x" for i in range(half)}},
+        {"property": "ontosComplianceValues",
+         "value": {f"unknown_{i}": "x" for i in range(half)}},
+    ]
+
+    imported = _import(client, doc)
+
+    assert db_session.query(DataContractCustomPropertyDb).filter_by(
+        contract_id=imported, property="ontosComplianceValuesUnmatched").count() == 0
+
+
 def test_without_an_active_template_the_values_are_kept_as_unmatched(client, db_session, template):
     cid = _contract(db_session, status="active")
     _fill(db_session, template, cid, usage="Reporting", sensitivity="low")

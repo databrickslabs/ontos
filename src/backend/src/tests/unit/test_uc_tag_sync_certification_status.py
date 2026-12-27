@@ -374,6 +374,36 @@ def test_source_of_truth_adopts_a_matching_value_already_in_unity_catalog(ts, uc
         assert second.cert_report == []
 
 
+def test_a_partial_run_says_its_drift_list_can_hold_the_jobs_own_values(ts, uc):
+    first = _run(ts, [_dataset(ts, product_certification_level=2)], previous={})
+    d = _dataset(ts, product_certification_level=2, product_status="deprecated")
+    ts.apply_certification_status([d], ts.CertificationMapping())
+    # A --limit run: the record isn't passed, so the job's own value looks like drift.
+    partial = ts.sync_tags(None, None, [d], ts.DirectLinkInfos(), [CERT_CFG],
+                           ts.TagOwnership.from_configs([CERT_CFG]),
+                           previous=first.delivered, partial=True)
+
+    assert len(partial.cert_drift) == 1
+    lines = ts.certification_summary(partial, dry_run=False, partial=True)
+    assert "--limit is set" in lines[-1] and "listed as drift" in lines[-1]
+    assert not any("--limit" in line
+                   for line in ts.certification_summary(partial, dry_run=False, partial=False))
+
+
+def test_the_summary_lists_failed_writes_apart_from_the_changes(ts):
+    result = ts.SyncResult(cert_report=["SET TABLE a.b.c system.certification_status: - -> "
+                                        "certified"],
+                           errors=[f"uc_cert_status_privilege_missing: TABLE a.b.d key={KEY}",
+                                   "Failed to assign tag x to TABLE a.b.e: boom"])
+
+    lines = ts.certification_summary(result, dry_run=False, partial=False)
+
+    assert lines[0] == "Certification status: 1 change(s) were made"
+    assert lines[2] == "Certification status: 1 write(s) failed (not made)"
+    assert lines[3] == f"  - uc_cert_status_privilege_missing: TABLE a.b.d key={KEY}"
+    assert len(lines) == 4
+
+
 # --- Dry run --------------------------------------------------------------------------
 
 def test_a_dry_run_writes_nothing_and_reports_what_a_real_run_does(ts, uc):

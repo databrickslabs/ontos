@@ -2189,6 +2189,28 @@ class SyncResult:
     cert_drift: List[str] = field(default_factory=list)
 
 
+def certification_summary(result: SyncResult, dry_run: bool, partial: bool) -> List[str]:
+    """The run output's certification status section: changes, failed writes, drift."""
+    heading = "would be" if dry_run else "were"
+    lines = [f"Certification status: {len(result.cert_report)} change(s) {heading} made"]
+    lines += [f"  - {item}" for item in result.cert_report]
+    failed = [e for e in result.errors if e.startswith(CERT_ERROR_PREFIX)]
+    if failed:
+        lines.append(f"Certification status: {len(failed)} write(s) failed (not made)")
+        lines += [f"  - {item}" for item in failed]
+    if result.cert_drift:
+        lines.append(f"Certification status drift: {len(result.cert_drift)} object(s) have a "
+                     f"different value in Unity Catalog (left as is)")
+        lines += [f"  - {item}" for item in result.cert_drift]
+    if partial:
+        # A --limit run passes no delivery record to the reconcile (nothing is removed),
+        # so a value the job set earlier looks like one set outside it.
+        lines.append("  Note: --limit is set, so the job's earlier writes aren't known this "
+                     "run: a value it set before is listed as drift. Run without --limit "
+                     "for an exact report.")
+    return lines
+
+
 def all_linked_objects_missing(result: SyncResult) -> bool:
     """True when the run tried linked objects and UC reported every one as not found.
 
@@ -3336,20 +3358,9 @@ def main() -> None:
         print("!" * 80)
 
     if cert_entry is not None:
-        heading = "would be" if dry_run else "were"
-        print(f"\nCertification status: {len(result.cert_report)} change(s) {heading} made")
-        for item in result.cert_report:
-            print(f"  - {item}")
-        cert_failed = [e for e in result.errors if e.startswith(CERT_ERROR_PREFIX)]
-        if cert_failed:
-            print(f"Certification status: {len(cert_failed)} write(s) failed (not made)")
-            for item in cert_failed:
-                print(f"  - {item}")
-        if result.cert_drift:
-            print(f"Certification status drift: {len(result.cert_drift)} object(s) have a "
-                  f"different value in Unity Catalog (left as is)")
-            for item in result.cert_drift:
-                print(f"  - {item}")
+        print("")
+        for line in certification_summary(result, dry_run=dry_run, partial=is_partial_read):
+            print(line)
 
     if result.skipped:
         print(f"\n{len(result.skipped)} object(s) skipped (not errors):")

@@ -38,9 +38,13 @@ vi.mock('@/components/metadata/entity-metadata-panel', () => ({ default: Stub })
 vi.mock('@/components/semantic/publish-version-dialog', () => ({ PublishVersionDialog: Stub }));
 vi.mock('@/components/semantic/version-history-panel', () => ({ VersionHistoryPanel: Stub }));
 vi.mock('@/components/semantic/deprecate-concept-dialog', () => ({ DeprecateConceptDialog: Stub }));
-vi.mock('@/components/semantic/turtle-serialization-panel', () => ({ TurtleSerializationPanel: Stub }));
+vi.mock('@/components/semantic/turtle-serialization-panel', () => ({
+  TurtleSerializationPanel: Stub,
+}));
 vi.mock('@/components/workflows/approval-wizard-dialog', () => ({ default: Stub }));
-vi.mock('@/components/concepts/request-concept-action-dialog', () => ({ RequestConceptActionDialog: Stub }));
+vi.mock('@/components/concepts/request-concept-action-dialog', () => ({
+  RequestConceptActionDialog: Stub,
+}));
 vi.mock('@/components/comments', () => ({ CommentSidebar: Stub }));
 vi.mock('@/components/semantic/status-progress-bar', () => ({
   StatusProgressBar: ({ status }: { status: string }) => (

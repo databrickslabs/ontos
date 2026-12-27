@@ -922,7 +922,8 @@
     "adminHint": "Como administrador de Ontos puede renombrar este rol. El cambio se confirma antes.",
     "edit": "Editar nombre",
     "lockedError": "El nombre de este rol está bloqueado. Solo un administrador de Ontos puede renombrarlo.",
-    "fixedAdmin": "El nombre del rol Admin es fijo: otras funciones encuentran el rol por este nombre."
+    "fixedAdmin": "El nombre del rol Admin es fijo: otras funciones encuentran el rol por este nombre.",
+    "reservedAdmin": "Este nombre está reservado para el rol Admin integrado. Elija otro nombre."
   },
   "roleRename": {
     "title": "¿Renombrar el rol?",

@@ -168,6 +168,8 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
     const [nameEditing, setNameEditing] = useState(false);
     const [pendingRename, setPendingRename] = useState<AppRole | null>(null);
     const [renameUsage, setRenameUsage] = useState<string[] | null>(null);
+    // The confirmed rename's PUT runs outside react-hook-form's submit, so isSubmitting misses it
+    const [renameSubmitting, setRenameSubmitting] = useState(false);
     // The built-in Admin role is found by its name: its name stays fixed
     const isBuiltInAdmin = initialRole?.id === 'admin' || initialRole?.name?.trim().toLowerCase() === 'admin';
     const canEditName = isEditMode && isOntosAdmin && !isBuiltInAdmin;
@@ -392,15 +394,21 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
         onOpenChange(open);
     };
 
+    // A new role (or reopening) starts locked, without a rename pending for an earlier role
     useEffect(() => {
         if (!isOpen) return;
         setNameEditing(false);
         setPendingRename(null);
-    }, [isOpen]);
+    }, [isOpen, initialRole?.id]);
 
     const onSubmit = async (data: AppRole) => {
-        // A changed name is confirmed first: the rename is sent only after the dialog
         if (isEditMode && initialRole && data.name !== initialRole.name) {
+            if (!canEditName) {
+                // The name field is read-only here: a different name is stale form state, not a rename
+                await saveRole({ ...data, name: initialRole.name }, false);
+                return;
+            }
+            // A changed name is confirmed first: the rename is sent only after the dialog
             setRenameUsage(null);
             setPendingRename(data);
             return;
@@ -410,9 +418,16 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
 
     const confirmRename = async () => {
         const data = pendingRename;
-        setPendingRename(null);
-        if (data) await saveRole(data, true);
+        if (!data || renameSubmitting) return;
+        setRenameSubmitting(true);
+        try {
+            await saveRole(data, true);
+        } finally {
+            setRenameSubmitting(false);
+            setPendingRename(null);
+        }
     };
+    const submitting = isSubmitting || renameSubmitting;
 
     // What a rename touches: the groups and users assigned to the role, and the team
     // overrides of the role (they keep its id, #1453, and show the new name after a rename)
@@ -1185,9 +1200,9 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
                     )}
 
                     <DialogFooter className="pt-4 border-t mt-4">
-                        <Button type="button" variant="outline" onClick={() => handleCloseDialog(false)} disabled={isSubmitting}>{t('roles.actions.cancel')}</Button>
-                        <Button type="submit" disabled={isSubmitting}>
-                            {isSubmitting ? <ActionSpinner className="mr-2" /> : null}
+                        <Button type="button" variant="outline" onClick={() => handleCloseDialog(false)} disabled={submitting}>{t('roles.actions.cancel')}</Button>
+                        <Button type="submit" disabled={submitting}>
+                            {submitting ? <ActionSpinner className="mr-2" /> : null}
                             {isEditMode ? t('roles.actions.update') : t('roles.actions.create')}
                         </Button>
                     </DialogFooter>
@@ -1199,8 +1214,8 @@ const RoleFormDialog: React.FC<RoleFormDialogProps> = ({
             oldName={initialRole?.name ?? ''}
             newName={pendingRename?.name ?? ''}
             usage={pendingRename ? renameUsage : null}
-            isSubmitting={isSubmitting}
-            onOpenChange={(open) => { if (!open) setPendingRename(null); }}
+            isSubmitting={submitting}
+            onOpenChange={(open) => { if (!open && !renameSubmitting) setPendingRename(null); }}
             onConfirm={confirmRename}
         />
         </>

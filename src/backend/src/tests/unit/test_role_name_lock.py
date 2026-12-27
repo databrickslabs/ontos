@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from src.common.role_name_lock import RoleNameLockedError, check_role_rename
+from src.common.role_name_lock import RoleNameLockedError, RoleNameReservedError, check_role_rename
 from src.db_models.settings import AppRoleDb
 from src.db_models.teams import TeamDb, TeamMemberDb
 from src.controller.settings_manager import SettingsManager
@@ -90,6 +90,18 @@ class TestCheckRoleRename:
             check_role_rename(MagicMock(), ADMIN, current_name="Admin", new_name="Root", allow_rename=True, fixed=True)
 
         assert "fixed" in str(exc_info.value)
+
+    @pytest.mark.parametrize("new_name", ["admin", "ADMIN", " Admin "])
+    def test_a_rename_to_a_reserved_name_is_refused_in_any_case(self, ontos_admin_check, new_name):
+        with pytest.raises(RoleNameReservedError) as exc_info:
+            check_role_rename(MagicMock(), ADMIN, current_name="Ops", new_name=new_name,
+                              allow_rename=True, reserved=("admin",))
+
+        assert exc_info.value.code == "role_name_reserved"
+
+    def test_other_names_are_not_reserved(self, ontos_admin_check):
+        assert check_role_rename(MagicMock(), ADMIN, current_name="Ops", new_name="Admins",
+                                 allow_rename=True, reserved=("admin",)) is True
 
 
 class TestBusinessRoleNameLock:
@@ -248,7 +260,9 @@ class TestRenameCheckReadsTheLockedRow:
         locks = self._locks(db_session, lambda: _call_business_update(
             db_session, role.id, BusinessRoleUpdate(description="new"), USER, MagicMock(),
         ))
-        assert locks and locks[0].read is False and locks[0].key_share is False
+        # FOR NO KEY UPDATE: serializes against renames and the delete (FOR UPDATE), but
+        # not against owner assignments, whose foreign key check takes FOR KEY SHARE
+        assert locks and locks[0].read is False and locks[0].key_share is True
 
     def test_app_role_update_reads_the_role_for_update(self, db_session, tmp_path):
         from src.db_models.settings import AppRoleDb as _AppRoleDb
@@ -260,7 +274,8 @@ class TestRenameCheckReadsTheLockedRow:
 
         locks = self._locks(db_session, lambda: manager.get_app_role_for_update(role.id))
 
-        assert locks and locks[0].read is False
+        # FOR NO KEY UPDATE: team member writes (FK check, FOR KEY SHARE) don't wait on it
+        assert locks and locks[0].read is False and locks[0].key_share is True
         assert manager.get_app_role_for_update(str(uuid.uuid4())) is None
 
     def test_the_route_checks_the_name_read_for_update(self, ontos_admin_check):
@@ -394,6 +409,36 @@ class TestAppRoleNameLock:
 
         assert exc_info.value.status_code == 403
         manager.update_app_role.assert_not_called()
+
+    def test_a_rename_to_a_case_variant_of_admin_is_refused(self, ontos_admin_check):
+        current = self._role(name="Ops")
+        manager = self._manager(current)
+        body = current.model_copy(update={"name": "ADMIN", "allow_rename": True})
+
+        with pytest.raises(HTTPException) as exc_info:
+            self._update(body, ADMIN, manager)
+
+        assert exc_info.value.status_code == 400
+        assert isinstance(exc_info.value.__cause__, RoleNameReservedError)
+        manager.update_app_role.assert_not_called()
+        manager.release_app_role_lock.assert_called_once_with()
+
+    def test_the_rename_uniqueness_check_raises_database_errors(self, db_session, tmp_path):
+        # get_app_role_by_name would swallow the error with a rollback, ending the
+        # transaction that holds the route's row lock; the update must fail instead
+        from sqlalchemy.exc import OperationalError
+
+        manager = SettingsManager(db=db_session, settings=make_settings(tmp_path), workspace_client=None)
+        role = AppRoleDb(id=str(uuid.uuid4()), name="Unique Check", assigned_groups="[]", feature_permissions="{}")
+        db_session.add(role)
+        db_session.flush()
+        body = AppRole(id=role.id, name="Unique Check B", assigned_groups=[])
+        with patch.object(manager.app_role_repo, "get_by_name",
+                          side_effect=OperationalError("SELECT", {}, Exception("down"))), \
+                patch.object(manager, "get_app_role_by_name") as swallowing:
+            with pytest.raises(RuntimeError):
+                manager.update_app_role(role.id, body)
+        swallowing.assert_not_called()
 
     def test_allow_rename_is_not_returned(self):
         role = AppRole(id=uuid.uuid4(), name="A", allow_rename=True)

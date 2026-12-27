@@ -922,7 +922,8 @@
     "adminHint": "As an Ontos admin you can rename this role. The change is confirmed first.",
     "edit": "Edit name",
     "lockedError": "This role's name is locked. Only an Ontos admin can rename it.",
-    "fixedAdmin": "The Admin role's name is fixed: other features find the role by this name."
+    "fixedAdmin": "The Admin role's name is fixed: other features find the role by this name.",
+    "reservedAdmin": "This name is reserved for the built-in Admin role. Choose another name."
   },
   "roleRename": {
     "title": "Rename role?",

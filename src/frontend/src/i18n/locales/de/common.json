@@ -922,7 +922,8 @@
     "adminHint": "Als Ontos-Admin können Sie diese Rolle umbenennen. Die Änderung wird vorher bestätigt.",
     "edit": "Name bearbeiten",
     "lockedError": "Der Name dieser Rolle ist gesperrt. Nur ein Ontos-Admin kann ihn ändern.",
-    "fixedAdmin": "Der Name der Rolle Admin ist festgelegt: Andere Funktionen finden die Rolle über diesen Namen."
+    "fixedAdmin": "Der Name der Rolle Admin ist festgelegt: Andere Funktionen finden die Rolle über diesen Namen.",
+    "reservedAdmin": "Dieser Name ist für die integrierte Admin-Rolle reserviert. Wählen Sie einen anderen Namen."
   },
   "roleRename": {
     "title": "Rolle umbenennen?",

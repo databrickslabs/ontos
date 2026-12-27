@@ -922,7 +922,8 @@
     "adminHint": "Als Ontos-beheerder kunt u deze rol hernoemen. De wijziging wordt eerst bevestigd.",
     "edit": "Naam bewerken",
     "lockedError": "De naam van deze rol is vergrendeld. Alleen een Ontos-beheerder kan hem hernoemen.",
-    "fixedAdmin": "De naam van de rol Admin is vast: andere functies vinden de rol op deze naam."
+    "fixedAdmin": "De naam van de rol Admin is vast: andere functies vinden de rol op deze naam.",
+    "reservedAdmin": "Deze naam is gereserveerd voor de ingebouwde Admin-rol. Kies een andere naam."
   },
   "roleRename": {
     "title": "Rol hernoemen?",

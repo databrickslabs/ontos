@@ -473,7 +473,7 @@ async def update_role(
         if current is not None and check_role_rename(
             request, current_user, current_name=current.name,
             new_name=role_data.name, allow_rename=role_data.allow_rename,
-            fixed=current.name.strip().lower() == "admin",
+            fixed=current.name.strip().lower() == "admin", reserved=("admin",),
         ):
             renamed_from = current.name
         # Delivery handled via DeliveryMixin in manager

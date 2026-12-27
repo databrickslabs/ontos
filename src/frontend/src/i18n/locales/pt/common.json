@@ -922,7 +922,8 @@
     "adminHint": "Como administrador do Ontos, você pode renomear este papel. A alteração é confirmada antes.",
     "edit": "Editar nome",
     "lockedError": "O nome deste papel está bloqueado. Só um administrador do Ontos pode renomeá-lo.",
-    "fixedAdmin": "O nome do papel Admin é fixo: outras funções encontram o papel por este nome."
+    "fixedAdmin": "O nome do papel Admin é fixo: outras funções encontram o papel por este nome.",
+    "reservedAdmin": "Este nome está reservado para a função Admin integrada. Escolha outro nome."
   },
   "roleRename": {
     "title": "Renomear o papel?",

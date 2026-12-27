@@ -330,3 +330,51 @@ class TestStaleUpdateAfterDelete:
 
         assert not thread.is_alive()
         assert outcome.get('value') == 2
+
+
+class TestUpdateLockAgainstReferences:
+    """The update's row lock (#1872, FOR NO KEY UPDATE) holds off a concurrent rename or
+    delete, but not an owner assignment, whose foreign key check takes FOR KEY SHARE."""
+
+    def _hold_update_lock(self, db):
+        role_id = _committed_role(db.sessions)
+        session = db.sessions()
+        assert BusinessRolesManager().get_role_for_update(session, role_id=role_id) is not None
+        return role_id, session
+
+    def test_owner_insert_does_not_wait_on_an_update(self, db):
+        role_id, update_session = self._hold_update_lock(db)
+
+        def insert_owner():
+            with db.sessions() as s:
+                s.add(_owner_row(role_id))
+                s.commit()
+
+        try:
+            thread, outcome = _run_in_thread(insert_owner)
+            thread.join(JOIN_SECONDS)
+            assert not thread.is_alive(), 'the insert waited on the update lock'
+            assert 'error' not in outcome
+        finally:
+            update_session.rollback()
+            update_session.close()
+
+    def test_a_second_update_waits_for_the_first(self, db):
+        role_id, update_session = self._hold_update_lock(db)
+
+        def lock_again():
+            with db.sessions() as s:
+                try:
+                    return BusinessRolesManager().get_role_for_update(s, role_id=role_id)
+                finally:
+                    s.rollback()
+
+        thread, outcome = _run_in_thread(lock_again)
+        try:
+            _assert_blocked(thread)
+        finally:
+            update_session.rollback()
+            update_session.close()
+        thread.join(JOIN_SECONDS)
+        assert not thread.is_alive()
+        assert outcome.get('value') is not None

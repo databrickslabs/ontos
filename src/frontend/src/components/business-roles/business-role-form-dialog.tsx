@@ -91,11 +91,12 @@ export function BusinessRoleFormDialog({
     }
   }, [isOpen, role, form]);
 
+  // A new role (or reopening) starts locked, without a rename pending for an earlier role
   useEffect(() => {
     if (!isOpen) return;
     setNameEditing(false);
     setPendingRename(null);
-  }, [isOpen]);
+  }, [isOpen, role?.id]);
 
   // What a rename touches: the active owner assignments and the workflows that use the role
   useEffect(() => {
@@ -125,8 +126,13 @@ export function BusinessRoleFormDialog({
   }, [pendingRename, role]);
 
   const handleSubmit = async (data: FormData) => {
-    // A changed name is confirmed first: the rename is sent only after the dialog
     if (role && data.name !== role.name) {
+      if (!isOntosAdmin) {
+        // The name field is read-only here: a different name is stale form state, not a rename
+        await save({ ...data, name: role.name }, false);
+        return;
+      }
+      // A changed name is confirmed first: the rename is sent only after the dialog
       setRenameUsage(null);
       setPendingRename(data);
       return;
@@ -136,8 +142,12 @@ export function BusinessRoleFormDialog({
 
   const confirmRename = async () => {
     const data = pendingRename;
-    setPendingRename(null);
-    if (data) await save(data, true);
+    if (!data || isSubmitting) return;
+    try {
+      await save(data, true);
+    } finally {
+      setPendingRename(null);
+    }
   };
 
   const save = async (data: FormData, allowRename: boolean) => {
@@ -330,7 +340,7 @@ export function BusinessRoleFormDialog({
       newName={pendingRename?.name ?? ''}
       usage={renameUsage}
       isSubmitting={isSubmitting}
-      onOpenChange={(open) => { if (!open) setPendingRename(null); }}
+      onOpenChange={(open) => { if (!open && !isSubmitting) setPendingRename(null); }}
       onConfirm={confirmRename}
     />
     </>

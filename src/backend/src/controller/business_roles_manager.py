@@ -130,7 +130,16 @@ class BusinessRolesManager:
         The update route checks the rename lock against this name; read unlocked, a
         concurrent rename could commit in between and the update write the old name back.
         """
-        db_role = self._lock_role(db, role_id)
+        # FOR NO KEY UPDATE, not _lock_role's FOR UPDATE: it serializes against other
+        # updates and the delete, but not against owner assignments, whose foreign key
+        # check takes FOR KEY SHARE
+        db_role = (
+            db.query(BusinessRoleDb)
+            .filter(BusinessRoleDb.id == role_id)
+            .with_for_update(key_share=True)
+            .populate_existing()
+            .first()
+        )
         return self._to_read(db_role) if db_role else None
 
     def _lock_role(self, db: Session, role_id: UUID) -> Optional[BusinessRoleDb]:

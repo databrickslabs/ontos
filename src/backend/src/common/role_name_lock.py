@@ -19,6 +19,12 @@ class RoleNameLockedError(CodedValueError):
     code = 'role_name_locked'
 
 
+class RoleNameReservedError(CodedValueError):
+    """A rename to 'Admin' in any case: the built-in Admin role is found by that name."""
+
+    code = 'role_name_reserved'
+
+
 def check_role_rename(
     request: Request,
     user: Optional[UserInfo],
@@ -27,11 +33,14 @@ def check_role_rename(
     new_name: Optional[str],
     allow_rename: bool,
     fixed: bool = False,
+    reserved: tuple = (),
 ) -> bool:
     """Whether this update renames the role; raises ``RoleNameLockedError`` if it may not.
 
     ``fixed`` roles (the built-in Admin app role, found by its name) can't be renamed
     at all, not even by an Ontos admin: the rename would break those lookups.
+    ``reserved`` names (compared trimmed, case-insensitively) can't be renamed to: a
+    second role under such a name would make those lookups ambiguous.
     """
     if new_name is None or new_name == current_name:
         return False
@@ -41,6 +50,11 @@ def check_role_rename(
             role_name=current_name,
         )
     if allow_rename and is_ontos_admin(request, user):
+        if new_name.strip().lower() in {r.lower() for r in reserved}:
+            raise RoleNameReservedError(
+                f"The name '{new_name.strip()}' is reserved for the built-in role of that name.",
+                role_name=current_name, new_name=new_name.strip(),
+            )
         return True
     raise RoleNameLockedError(
         f"The name of role '{current_name}' is locked. Only an Ontos admin can rename it.",

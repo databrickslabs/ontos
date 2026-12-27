@@ -2559,11 +2559,13 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             return None
 
     def get_app_role_for_update(self, role_id: str) -> Optional[AppRole]:
-        """The role, its row locked (SELECT ... FOR UPDATE) until ``update_app_role`` commits.
+        """The role, its row locked (SELECT ... FOR NO KEY UPDATE) until ``update_app_role`` commits.
 
         The update route checks the rename lock against this name: read unlocked, a
         concurrent rename could commit in between, and the check would compare
-        against a stale name and let the update write the old one back.
+        against a stale name and let the update write the old one back. NO KEY UPDATE
+        serializes role updates but not team member writes, whose foreign key check on
+        the role takes FOR KEY SHARE.
         """
         from src.db_models.settings import AppRoleDb
 
@@ -2571,7 +2573,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             role_db = (
                 self._db.query(AppRoleDb)
                 .filter(AppRoleDb.id == role_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .populate_existing()
                 .first()
             )
@@ -2749,7 +2751,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
             # Validate name uniqueness if name is being changed
             if role_update.name is not None and role_update.name != role_db.name:
-                existing_role = self.get_app_role_by_name(role_name=role_update.name)
+                # The repository directly: get_app_role_by_name swallows a database error with
+                # a rollback, which would end the transaction holding the route's row lock
+                existing_role = self.app_role_repo.get_by_name(db=self._db, name=role_update.name)
                 if existing_role and str(existing_role.id) != role_id:
                     logger.warning(f"Attempted to update role {role_id} with duplicate name: {role_update.name}")
                     raise ValueError(f"Role with name '{role_update.name}' already exists.")

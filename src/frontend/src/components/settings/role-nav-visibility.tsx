@@ -38,6 +38,9 @@ export function roleSaveErrorText(
   if (response.errorCode === 'role_name_locked') {
     return t('common:roleName.lockedError');
   }
+  if (response.errorCode === 'role_name_reserved') {
+    return t('common:roleName.reservedAdmin');
+  }
   if (response.errorCode === 'role_nav_feature_unknown') {
     const ids = response.errorParams?.feature_ids;
     return t('settings:roles.permissions.navigation.unknownFeatures', {

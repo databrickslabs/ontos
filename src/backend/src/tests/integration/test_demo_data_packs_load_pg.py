@@ -30,7 +30,9 @@ from src.common import dependencies
 from src.common.database import Base, get_db
 from src.common.manager_dependencies import get_audit_manager
 from src.routes.settings_routes import DEMO_DATA_PRESETS
+from src.controller.tags_manager import TagsManager
 from src.tests.alembic_twins import script_directory
+from src.utils.startup_tasks import ensure_default_tag_namespace
 from src.utils.demo_data_sql import parse_demo_inserts
 
 _PG_URL = (
@@ -98,6 +100,9 @@ def pg_client(client: TestClient, pg_engine) -> Iterator[TestClient]:
         result = app.state.ontology_schema_manager.sync_asset_types(session)
         session.commit()
     assert not result.errors, result.errors
+    # ... and the default tag namespace startup creates, which their tags are filed under
+    with factory() as session:
+        ensure_default_tag_namespace(session, TagsManager())
 
     # Both get_db dependencies: database.get_db, and dependencies.get_db behind DBSessionDep
     overrides = {get_db: _get_db, dependencies.get_db: _get_db, get_audit_manager: lambda: MagicMock()}

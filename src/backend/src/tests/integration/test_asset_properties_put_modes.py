@@ -176,6 +176,32 @@ class TestExpectedUpdatedAt:
         stale = _put(client, asset, {'name': 'x', 'expected_updated_at': READ_AT.isoformat()})
         assert stale.status_code == 409, stale.text
 
+    def test_a_tag_change_moves_updated_at(self, client, db_session, asset):
+        """Asset tags live on the shared tag store (#1422), another table, like domains."""
+        from src.repositories.tags_repository import tag_namespace_repo
+
+        tag_namespace_repo.get_or_create_default_namespace(db_session, user_email='test@example.com')
+        first = _put(client, asset, {'tags': [{'tag_fqn': 'default/sweep_1629'}]})
+        assert first.status_code == 200, first.text
+        assert [t['tag_name'] for t in first.json()['tags']] == ['sweep_1629']
+
+        assert first.json()['updated_at'] != READ_AT.isoformat().replace('+00:00', 'Z')
+        stale = _put(client, asset, {'name': 'x', 'expected_updated_at': READ_AT.isoformat()})
+        assert stale.status_code == 409, stale.text
+
+    def test_resending_the_same_tags_keeps_updated_at(self, client, db_session, asset):
+        from src.repositories.tags_repository import tag_namespace_repo
+
+        tag_namespace_repo.get_or_create_default_namespace(db_session, user_email='test@example.com')
+        first = _put(client, asset, {'tags': [{'tag_fqn': 'default/sweep_1629_same'}]})
+        assert first.status_code == 200, first.text
+        read_at = first.json()['updated_at']
+
+        again = _put(client, asset, {'tags': [{'tag_fqn': 'default/sweep_1629_same'}],
+                                     'expected_updated_at': read_at})
+        assert again.status_code == 200, again.text
+        assert again.json()['updated_at'] == read_at
+
     def test_a_concurrent_update_makes_the_stale_one_fail(
             self, client, db_session, asset, monkeypatch):
         """Two clients read the asset at the same time; the second write is refused."""

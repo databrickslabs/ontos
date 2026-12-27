@@ -1,4 +1,5 @@
 import { AssignedDomain } from '@/types/data-domain';
+import type { AssignedTag } from '@/components/ui/tag-chip';
 
 // --- Asset Types ---
 export type AssetTypeCategory = 'data' | 'analytics' | 'integration' | 'system' | 'custom';
@@ -73,7 +74,7 @@ export interface AssetRead {
   primary_domain_id?: string | null;
   domains?: AssignedDomain[]; // Assigned domains with names + primary flag
   properties?: Record<string, any> | null;
-  tags?: string[] | null;
+  tags?: AssignedTag[]; // Shared tag store (entity_type 'asset'), with values
   status: AssetStatus;
   /** Lifecycle Stage Group; null = the default asset group */
   lifecycle_stage_group_id?: string | null;
@@ -193,6 +194,13 @@ export interface AssetUpdateResult extends AssetRead {
   warnings?: AssetCodedWarning[];
 }
 
+/** A tag assignment as sent to the backend: by FQN or id; `assigned_value` only when edited. */
+export interface AssetTagPayload {
+  tag_fqn?: string;
+  tag_id?: string;
+  assigned_value?: string;
+}
+
 export interface AssetCreate {
   name: string;
   description?: string | null;
@@ -202,7 +210,7 @@ export interface AssetCreate {
   domain_ids?: string[]; // Multi-domain assignment (primary included)
   primary_domain_id?: string | null;
   properties?: Record<string, any> | null;
-  tags?: string[] | null;
+  tags?: AssetTagPayload[] | null; // Replace-all on the shared tag store
   status?: AssetStatus;
   /** Lifecycle Stage Group; omitted = the default asset group */
   lifecycle_stage_group_id?: string | null;
@@ -222,6 +230,6 @@ export interface AssetUpdate {
   properties_mode?: 'replace' | 'merge';
   /** The `updated_at` read; 409 when the asset changed since */
   expected_updated_at?: string | null;
-  tags?: string[] | null;
+  tags?: AssetTagPayload[] | null; // Replace-all; omit to leave unchanged
   status?: AssetStatus | null;
 }

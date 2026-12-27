@@ -378,6 +378,11 @@
       "status": "Stato",
       "success": "Riuscito",
       "timedOut": "Timeout scaduto"
+    },
+    "retired": {
+      "notice": "Questi workflow non fanno più parte di Ontos, ma i loro job sono ancora installati in Databricks: {{names}}. Rimuovi i job per ripulirli.",
+      "remove": "Rimuovi job",
+      "removed": "I job dei workflow non più disponibili sono stati rimossi"
     }
   },
   "jobsActions": {

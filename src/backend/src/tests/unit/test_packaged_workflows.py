@@ -73,6 +73,8 @@ KEPT_JOB_ID = 4242
 @pytest.fixture
 def manager(db_session):
     settings = MagicMock(spec=Settings)
+    for name, field in Settings.model_fields.items():  # what get_settings reads
+        setattr(settings, name, None if field.is_required() else field.default)
     settings.job_cluster_id = None
     settings.enabled_jobs = [KEPT_ID, RETIRED_ID]
     settings.DATABRICKS_CATALOG = "app_ontos"
@@ -117,7 +119,35 @@ def test_a_retired_workflow_whose_job_is_gone_only_loses_its_record(manager, db_
 
 
 def test_an_unknown_workflow_cannot_be_enabled(manager):
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(RuntimeError, match="Workflow 'no_such_workflow' not found in available workflows"):
         _save_jobs_screen(manager, [KEPT_ID, "no_such_workflow"])
-    assert "no_such_workflow" in str(excinfo.value)
     manager._jobs.install_workflow.assert_not_called()
+
+
+def test_a_workflow_missing_from_a_broken_package_is_not_removed(manager):
+    """Only workflows Ontos retired count: an empty or broken package removes nothing."""
+    manager._jobs.list_available_workflows.return_value = []
+    manager._jobs.get_workflow_statuses.return_value = {KEPT_ID: {"is_running": True}}
+
+    with pytest.raises(RuntimeError, match=f"Cannot disable running workflow\\(s\\): {KEPT_ID}"):
+        _save_jobs_screen(manager, [])
+    manager._jobs.remove_workflow.assert_not_called()
+
+    manager._jobs.get_workflow_statuses.return_value = {}
+    with pytest.raises(RuntimeError, match=f"Workflow '{KEPT_ID}' not found in available workflows"):
+        _save_jobs_screen(manager, [])
+    manager._jobs.remove_workflow.assert_called_once_with(RETIRED_JOB_ID)
+
+
+def test_the_settings_list_installed_retired_workflows(manager):
+    settings = manager.get_settings()
+
+    assert settings["retired_workflows"] == [{"id": RETIRED_ID, "name": "Data Product Sync"}]
+    assert RETIRED_ID in settings["enabled_jobs"]
+
+
+def test_no_retired_workflows_when_none_is_installed(manager, db_session):
+    db_session.query(WorkflowInstallationDb).filter_by(workflow_id=RETIRED_ID).delete()
+    db_session.flush()
+
+    assert manager.get_settings()["retired_workflows"] == []

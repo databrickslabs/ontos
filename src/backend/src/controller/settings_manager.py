@@ -1440,6 +1440,14 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             'relationships': relationships
         }
 
+    @staticmethod
+    def _installed_retired_workflows(installed_ids: List[str]) -> List[Dict[str, str]]:
+        from src.controller.jobs_manager import RETIRED_WORKFLOWS
+        return [
+            {'id': wid, 'name': RETIRED_WORKFLOWS[wid]}
+            for wid in sorted(set(installed_ids)) if wid in RETIRED_WORKFLOWS
+        ]
+
     def list_available_workflows(self) -> list:
         """Delegate to JobsManager to list available workflows."""
         if getattr(self, '_jobs', None):
@@ -1469,6 +1477,8 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             'job_cluster_id': self._settings.job_cluster_id,
             'enabled_jobs': enabled_job_ids,  # From database, not Settings model
             'available_workflows': available,
+            # Installed workflows that are no longer packaged; the next Jobs save removes them
+            'retired_workflows': self._installed_retired_workflows(enabled_job_ids),
             'current_settings': self._settings.to_dict(),
             'workspace_deployment_path': self._settings.WORKSPACE_DEPLOYMENT_PATH,
             # Schema Importer: threshold at/above which a background import is offered
@@ -1613,8 +1623,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
         to_install = sorted(list(set(desired_enabled) - set(current_enabled)))
         to_remove = sorted(list(set(current_enabled) - set(desired_enabled)))
         # Installed but no longer packaged (e.g. Data Product Sync, #1239): the Jobs
-        # screen doesn't list them, so it never sends them, and they are removed.
-        retired = [job_id for job_id in to_remove if job_id not in self._available_jobs]
+        # screen lists them as to be removed and never sends them, so they are removed.
+        from src.controller.jobs_manager import RETIRED_WORKFLOWS
+        retired = [job_id for job_id in to_remove if job_id in RETIRED_WORKFLOWS]
         if retired:
             logger.info("Removing installed workflows that are no longer packaged: %s", retired)
 

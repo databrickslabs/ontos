@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import { JobRunsDialog } from '@/components/settings/job-runs-dialog';
 import SettingsActionBar from '@/components/settings/settings-action-bar';
 import UnsavedChangesGuard from '@/components/common/unsaved-changes-guard';
@@ -24,6 +25,8 @@ interface SettingsApiResponse {
   enabled_jobs?: string[];
   workspace_deployment_path?: string | null;
   available_workflows?: { id: string; name: string; description?: string }[];
+  // Installed workflows Ontos no longer ships; saving without them removes their jobs
+  retired_workflows?: { id: string; name: string }[];
   current_settings?: {
     job_cluster_id?: string | null;
     enabled_jobs?: string[];
@@ -67,6 +70,8 @@ export default function JobsSettings() {
   const [enabled, setEnabled] = useState<Record<string, boolean>>({});
   const [statuses, setStatuses] = useState<Record<string, WorkflowStatus>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [retiredWorkflows, setRetiredWorkflows] = useState<{ id: string; name: string }[]>([]);
+  const [isRemovingRetired, setIsRemovingRetired] = useState(false);
   // Last-loaded / last-saved snapshot used to detect unsaved edits.
   const [snapshot, setSnapshot] = useState<JobsSnapshot>({
     jobClusterId: '',
@@ -110,6 +115,7 @@ export default function JobsSettings() {
         const wfMap: WorkflowsMap = {};
         wfList.forEach(w => { wfMap[w.id] = w; });
         setWorkflows(wfMap);
+        setRetiredWorkflows(data.retired_workflows || []);
         const loadedEnabledIds = data.enabled_jobs || data.current_settings?.enabled_jobs || [];
         const enabledSet = new Set<string>(loadedEnabledIds);
         const toggles: Record<string, boolean> = {};
@@ -192,6 +198,27 @@ export default function JobsSettings() {
       Object.keys(prev).forEach(id => { next[id] = restoreSet.has(id); });
       return next;
     });
+  };
+
+  // Saves the persisted job settings as they are: the retired workflows are not in
+  // them, so the backend removes their jobs.
+  const handleRemoveRetired = async () => {
+    setIsRemovingRetired(true);
+    try {
+      const response = await put('/api/settings', {
+        job_cluster_id: snapshot.jobClusterId || null,
+        workspace_deployment_path: snapshot.workspaceDeploymentPath.trim() || null,
+        enabled_jobs: snapshot.enabledJobIds,
+      });
+      if (response.error) {
+        toast({ title: t('common:status.error'), description: response.error, variant: 'destructive' });
+        return;
+      }
+      setRetiredWorkflows([]);
+      toast({ title: t('common:status.success'), description: t('settings:jobs.retired.removed') });
+    } finally {
+      setIsRemovingRetired(false);
+    }
   };
 
   const handleSave = async () => {
@@ -420,6 +447,28 @@ export default function JobsSettings() {
           )}
         </div>
       </div>
+
+      {retiredWorkflows.length > 0 && (
+        <Alert variant="default" className="mb-4" data-testid="retired-workflows-notice">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {t('settings:jobs.retired.notice', {
+                names: retiredWorkflows.map(w => w.name).join(', '),
+              })}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRemoveRetired}
+              disabled={isRemovingRetired || isSaving}
+            >
+              {isRemovingRetired && <ActionSpinner className="mr-2" />}
+              {t('settings:jobs.retired.remove')}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
       <DataTable
         columns={columns}

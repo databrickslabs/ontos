@@ -50,7 +50,8 @@ def _clarify(
     """Ask which reading is meant when the best matches share a title, not a domain or definition.
 
     Only for the first page of a scored query, among rows of the best match's type (a
-    glossary term and a product with one name are not the same term). See #2188.
+    glossary term and a product with one name are not the same term), never among
+    imported documents (untrusted text). See #2188.
     """
     rows = data.get("results", [])
     if offset or not rows or rows[0].get("relevance_score") is None:
@@ -71,6 +72,9 @@ def _clarify(
             )
             for row in rows
             if row.get("type") == best_type and row.get("relevance_score") is not None
+            # Imported documents quote volume files: their text never becomes an
+            # option the user can click into a user-role message.
+            and row.get("type") != IMPORTED_DOCUMENT_TYPE
         ],
     )
     if outcome.kind == "narrow":

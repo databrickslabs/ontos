@@ -199,6 +199,9 @@ def _levels(*rules):
     ("ASSERT TAG('stage') = 'gold'", {enr.TAGS}),
     ("ASSERT COLUMNS_WITHOUT_TAG_COUNT('data_classification') = 0", {enr.COLUMN_TAGS}),
     ("ASSERT obj.upstream_count > 0", {enr.LINEAGE}),
+    # Counted on the merged tags
+    ("ASSERT obj.tag_count >= 2", {enr.TAGS}),
+    ("ASSERT obj.has_tags = True", {enr.TAGS}),
     ("ASSERT obj.column_comment_ratio >= 0.5", set()),
     # Key columns stay on the table listing's own read, not a system table
     ("ASSERT obj.primary_key_columns_without_comment_count = 0", set()),
@@ -959,3 +962,34 @@ def test_a_failed_prefetch_still_covers_its_chunk():
 
     assert rows.covers('main', 'sales', {enr.LINEAGE})
     assert rows.failed == {enr.LINEAGE: enr.REASON_QUERY_FAILED}
+
+
+
+def test_a_tag_count_gate_alone_loads_and_counts_the_table_tags(db_session, uc_data_on):
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Tagged', ['ASSERT obj.tag_count >= 3'])
+    fake = FakeWorkspace(tables=[_orders()], tags=[
+        _tag('orders', 'stage', 'gold'), _tag('orders', 'data_classification', 'pii'),
+    ])
+
+    report = _evaluate(db_session, asset, fake)
+
+    assert _gate(report, 'Tagged gate 0').passed is True
+    assert len(fake.statements_of(enr.TAGS)) == 1
+
+
+def test_a_failed_tag_read_leaves_a_has_tags_gate_uncertain(db_session, uc_data_on):
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Tagged', ['ASSERT obj.has_tags = True'])
+    _previous_snapshot(db_session, asset, 1)
+    fake = FakeWorkspace(tables=[_orders()], fail={enr.TAGS: 'boom'})
+
+    report = _evaluate_stored(db_session, asset, fake)
+
+    # The table may carry tags: not a certain failure, so the stored level stays
+    assert report.levels == []
+    assert [n.code for n in report.notices] == ['maturity_uc_data_unavailable',
+                                                'maturity_level_partial']
+    assert report.stored is False
+    latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
+    assert latest.achieved_level_order == 1

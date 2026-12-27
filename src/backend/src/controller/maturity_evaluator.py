@@ -38,7 +38,6 @@ from src.common.uc_table_enrichment import (
     CatalogRows,
     WarehouseSqlRunner,
     fields_read,
-    groups_for_fields,
     mark_unavailable,
     unavailable_fields_read,
 )
@@ -96,11 +95,18 @@ UC_DATA_GROUPS = frozenset((TAGS, COLUMN_TAGS, LINEAGE))
 # The entity fields of those groups, and the group each is read with
 _UC_DATA_FIELD_GROUP = {
     'tags': TAGS,
+    # Counted on the merged tags (``_merge_uc_view``), so they need the table's tags too
+    'tag_count': TAGS,
+    'has_tags': TAGS,
     'column_tags': COLUMN_TAGS,
     'upstream_count': LINEAGE,
     'downstream_count': LINEAGE,
 }
 UC_DATA_FIELDS = frozenset(_UC_DATA_FIELD_GROUP)
+# The fields derived from ``tags``: set with it, and missing when it is
+_TAG_COUNT_FIELDS = frozenset(('tag_count', 'has_tags'))
+# The tag fields an asset has of its own (they read its own tags when the table's aren't)
+_TAG_FIELDS = _TAG_COUNT_FIELDS | {'tags'}
 # Not-evaluated codes of a gate on those fields, by why they are missing (the UI translates them)
 UC_DATA_CODES = {
     REASON_DISABLED: 'maturity_uc_data_disabled',
@@ -162,7 +168,8 @@ def uc_data_groups(levels: Iterable[Any]) -> Set[str]:
     for level in levels:
         for gate in level.gates or []:
             if gate.compliance_policy is not None:
-                groups |= groups_for_fields(_assert_fields(gate.compliance_policy.rule))
+                groups |= {_UC_DATA_FIELD_GROUP[f]
+                           for f in _assert_fields(gate.compliance_policy.rule) & UC_DATA_FIELDS}
     return groups & UC_DATA_GROUPS
 
 
@@ -205,10 +212,14 @@ def _gate_notice(
     only where it explains the result (``_gate_outcome``).
     """
     fields = _assert_fields(rule)
-    table_fields = UC_DATA_FIELDS if uc_data_on else UC_DATA_FIELDS - {"tags"}
+    table_fields = UC_DATA_FIELDS if uc_data_on else UC_DATA_FIELDS - _TAG_FIELDS
     if uc_notice is not None and (_UC_FIELD_IN_RULE.search(rule or "") or fields & table_fields):
         return uc_notice, set(UC_TABLE_FIELDS) | table_fields
-    missing = unavailable_fields_read(entity, sorted(fields & UC_DATA_FIELDS))
+    # A field derived from the tags is missing when they are (marked under ``tags``)
+    unavailable = unavailable_fields_read(entity, sorted(UC_DATA_FIELDS))
+    if "tags" in unavailable:
+        unavailable.update({f: unavailable["tags"] for f in _TAG_COUNT_FIELDS})
+    missing = {f: unavailable[f] for f in fields & UC_DATA_FIELDS if f in unavailable}
     if not missing:
         return None, set()
     open_fields = {f for f, m in missing.items() if m["reason"] not in _SETTLED_READ_REASONS}
@@ -337,7 +348,8 @@ def _merge_uc_view(entity: Dict[str, Any], view: Dict[str, Any], groups: Set[str
     """
     unavailable = view.get(UNAVAILABLE_KEY) or {}
     for field, group in _UC_DATA_FIELD_GROUP.items():
-        if group not in groups:
+        if group not in groups or field in _TAG_COUNT_FIELDS:
+            # The tag counts are set with the tags
             continue
         if field in unavailable:
             if field == "tags" and unavailable[field]["reason"] in _SETTLED_READ_REASONS:

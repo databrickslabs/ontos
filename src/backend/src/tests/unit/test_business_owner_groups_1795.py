@@ -1,8 +1,8 @@
 """A workspace group as a business owner (#1795).
 
 A group owner is stored by the workspace id of the group. Owner resolution never reads
-it as an email; the workflow expands its direct members by that id, fail closed. A
-group that can't be found, or read, adds nobody.
+it as an email; the workflow expands its members by that id through #1990's
+``GroupDirectory``, fail closed. A group that can't be found, or read, adds nobody.
 """
 import os
 
@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from databricks.sdk.errors import NotFound
 
-from src.common import workflow_executor
+from src.common.group_membership import GroupDirectory, set_group_directory
 from src.common.owner_groups import (
     OwnerGroupAmbiguousError,
     OwnerGroupDirectoryError,
@@ -33,9 +33,9 @@ from src.db_models.domain_associations import EntityDomainAssociationDb
 from src.db_models.metadata_generation import MetadataGenerationRunDb
 from src.repositories.entity_owners_repository import (
     resolve_domain_owner_emails,
-    resolve_domain_owner_group_ids,
+    resolve_domain_owner_group_refs,
     resolve_owner_emails,
-    resolve_owner_group_ids,
+    resolve_owner_group_refs,
 )
 
 WS = 'src.common.workspace_client.get_directory_lookup_client'
@@ -50,10 +50,19 @@ def _context(entity_type='data_contract', entity_id=CONTRACT):
 
 
 @pytest.fixture(autouse=True)
-def _fresh_backoff():
-    workflow_executor._reset_group_lookup_backoff()
+def _directory():
+    """A fresh ``GroupDirectory`` (cache and back-off) that reads the patched ``WS``."""
+    set_group_directory(GroupDirectory())
     yield
-    workflow_executor._reset_group_lookup_backoff()
+    set_group_directory(None)
+
+
+def _owner_group_ids(db, entity_type, entity_id):
+    return [ref.group_id for ref in resolve_owner_group_refs(db, entity_type, entity_id)]
+
+
+def _domain_owner_group_ids(db, entity_type, entity_id):
+    return [ref.group_id for ref in resolve_domain_owner_group_refs(db, entity_type, entity_id)]
 
 
 def _role(db, name='Data Owner'):
@@ -99,7 +108,8 @@ def _workspace(groups):
         members = groups[group_id]
         if isinstance(members, Exception):
             raise members
-        return SimpleNamespace(members=[SimpleNamespace(value=uid) for uid in members])
+        return SimpleNamespace(id=group_id, display_name=group_id,
+                               members=[SimpleNamespace(value=uid) for uid in members])
 
     ws.groups.get.side_effect = get_group
     names = {uid: name for members in groups.values() if isinstance(members, dict)
@@ -146,7 +156,7 @@ class TestOwnerRows:
         _owner(db_session, 'data_contract', CONTRACT, owner, group_id='g-old', name='C',
                active=False)
 
-        assert resolve_owner_group_ids(db_session, 'data_contract', CONTRACT) == ['g-owner']
+        assert _owner_group_ids(db_session, 'data_contract', CONTRACT) == ['g-owner']
 
     def test_domain_group_owners_are_listed_for_the_domain_owners(self, db_session):
         domain = _domain(db_session)
@@ -154,7 +164,7 @@ class TestOwnerRows:
         _owner(db_session, 'data_domain', domain.id, role, group_id='g-risk', name='Risk')
         _owner(db_session, 'data_domain', domain.id, role, email='cro@example.com')
 
-        assert resolve_domain_owner_group_ids(db_session, 'data_contract', CONTRACT) == ['g-risk']
+        assert _domain_owner_group_ids(db_session, 'data_contract', CONTRACT) == ['g-risk']
         assert resolve_domain_owner_emails(db_session, 'data_contract', CONTRACT) == [
             'cro@example.com',
         ]
@@ -201,7 +211,7 @@ class TestGenerationRunDomainOwners:
 
         assert resolve_domain_owner_emails(
             db_session, 'metadata_generation_run', run_id) == ['cro@example.com']
-        assert resolve_domain_owner_group_ids(
+        assert _domain_owner_group_ids(
             db_session, 'metadata_generation_run', run_id) == ['g-risk']
 
     def test_domains_are_read_in_order_and_inactive_owners_skipped(self, db_session):
@@ -213,7 +223,7 @@ class TestGenerationRunDomainOwners:
                name='Old', active=False)
 
         # Domains by name: dom-a before dom-b, whatever the selection order
-        assert resolve_domain_owner_group_ids(
+        assert _domain_owner_group_ids(
             db_session, 'metadata_generation_run', run_id) == ['g-a', 'g-b']
         assert resolve_domain_owner_emails(
             db_session, 'metadata_generation_run', run_id) == []
@@ -222,7 +232,7 @@ class TestGenerationRunDomainOwners:
         run_id, _ = _run_with_domains(db_session, [None])
 
         assert resolve_domain_owner_emails(db_session, 'metadata_generation_run', run_id) == []
-        assert resolve_domain_owner_group_ids(
+        assert _domain_owner_group_ids(
             db_session, 'metadata_generation_run', run_id) == []
 
 
@@ -267,8 +277,9 @@ class TestGroupMembersAreExpandedById:
         # test_business_role_approvers (the unit database is SQLite: a str UUID can't bind)
         role = BusinessRoleDb(id=uuid.uuid4(), name='Steward Lead')
         user_owner = SimpleNamespace(principal_type='user', user_email='solo@example.com',
-                                     group_id=None)
-        group_owner = SimpleNamespace(principal_type='group', user_email=None, group_id='g-1')
+                                     group_id=None, user_name=None)
+        group_owner = SimpleNamespace(principal_type='group', user_email=None, group_id='g-1',
+                                      user_name='Ops')
         ws = _workspace({'g-1': {'1': 'ana@example.com'}})
 
         def query(model):
@@ -291,9 +302,12 @@ class TestGroupMembersAreExpandedById:
         each one approver (review of #2130)."""
         role = BusinessRoleDb(id=uuid.uuid4(), name='Steward Lead')
         owners = [
-            SimpleNamespace(principal_type='user', user_email='Solo@example.com', group_id=None),
-            SimpleNamespace(principal_type='group', user_email=None, group_id='g-1'),
-            SimpleNamespace(principal_type='group', user_email=None, group_id='g-2'),
+            SimpleNamespace(principal_type='user', user_email='Solo@example.com', group_id=None,
+                            user_name=None),
+            SimpleNamespace(principal_type='group', user_email=None, group_id='g-1',
+                            user_name='Ops'),
+            SimpleNamespace(principal_type='group', user_email=None, group_id='g-2',
+                            user_name='Other'),
         ]
         ws = _workspace({
             'g-1': {'1': 'solo@example.com', '2': 'ana@example.com'},
@@ -431,7 +445,8 @@ class TestOwnerGroupsAllOrNothing:
             ws.groups.list.side_effect = RuntimeError('workspace unreachable')
         else:
             ws.groups.list.return_value = [
-                SimpleNamespace(members=[SimpleNamespace(value=uid) for uid in members]),
+                SimpleNamespace(id='t-1', display_name='Ops-team',
+                                members=[SimpleNamespace(value=uid) for uid in members]),
             ]
         return ws
 
@@ -439,7 +454,8 @@ class TestOwnerGroupsAllOrNothing:
         self._team_and_business_groups(db_session)
         ws = _workspace({'g-business': {'2': 'bo@example.com'}})
         ws.groups.list.return_value = [
-            SimpleNamespace(members=[SimpleNamespace(value='1')]),
+            SimpleNamespace(id='t-1', display_name='Ops-team',
+                            members=[SimpleNamespace(value='1')]),
         ]
         ws.users.get.side_effect = lambda uid: SimpleNamespace(
             user_name={'1': 'ana@example.com', '2': 'bo@example.com'}[uid])
@@ -453,7 +469,7 @@ class TestOwnerGroupsAllOrNothing:
         self._team_and_business_groups(db_session)
         ws = self._named_ws([], fails=True)
         ws.groups.get.side_effect = lambda gid: SimpleNamespace(
-            members=[SimpleNamespace(value='2')])
+            id=gid, display_name='Business', members=[SimpleNamespace(value='2')])
         ws.users.get.side_effect = lambda uid: SimpleNamespace(user_name='bo@example.com')
 
         with patch(self.TEAM, return_value=['Ops-team']), patch(WS, return_value=ws):

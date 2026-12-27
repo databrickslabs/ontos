@@ -14,7 +14,10 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.common import owner_groups
+from src.common.group_membership import GroupDirectory, set_group_directory
 from src.common.compliance_actions import ActionContext, NotifyAction
 from src.common.compliance_notifications import ComplianceRunNotifier
 from src.common.notification_audience import NotifyAudience
@@ -27,6 +30,14 @@ WS = 'src.common.workspace_client.get_directory_lookup_client'
 CONTRACT = 'contract-1795'
 DOMAIN_ENTITY = 'product-1795'
 RUN_USER = 'steward@example.com'
+
+
+@pytest.fixture(autouse=True)
+def _directory():
+    """A fresh ``GroupDirectory`` (cache and back-off) that reads the patched ``WS``."""
+    set_group_directory(GroupDirectory())
+    yield
+    set_group_directory(None)
 
 
 def _role(db):
@@ -70,7 +81,7 @@ def _workspace(members_by_group, *, fails=None):
     def get_group(group_id):
         if group_id in fails:
             raise RuntimeError('workspace unreachable')
-        return SimpleNamespace(members=[
+        return SimpleNamespace(id=group_id, display_name=group_id, members=[
             SimpleNamespace(value=uid) for uid in members_by_group[group_id]
         ])
 
@@ -185,20 +196,25 @@ def test_the_shared_helper_is_all_or_nothing_for_a_notice(db_session):
     assert emails == ['owner@example.com']
 
 
-def test_a_failed_notice_lookup_does_not_hold_back_the_approvals(db_session):
-    """Notices and approvals back off apart (review of #2130): after a notice's group lookup
-    fails, the notices skip the workspace for a while, and an approval still reads it."""
+def test_a_failed_notice_lookup_keeps_the_groups_read_before(db_session):
+    """Notices and approvals share #1990's ``GroupDirectory``, its cache and its back-off
+    (review of #2130): after a notice's read fails, a group read before still gives its
+    members from the cache, and the workspace isn't asked again."""
     role = _role(db_session)
     _owner(db_session, 'data_contract', CONTRACT, role, email='owner@example.com')
     _owner(db_session, 'data_contract', CONTRACT, role, group_id='g-1', name='Ops')
-    down = _workspace({'g-1': ['ana']}, fails=['g-1'])
     up = _workspace({'g-1': ['ana']})
+    down = _workspace({'g-2': ['bo']}, fails=['g-1', 'g-2'])
 
-    with patch(WS, return_value=down):
-        assert owner_groups.owner_notification_emails(
-            db_session, 'data_contract', CONTRACT) == ['owner@example.com']
     with patch(WS, return_value=up):
         assert owner_groups.owner_notification_emails(
+            db_session, 'data_contract', CONTRACT) == ['owner@example.com', 'ana@example.com']
+    _owner(db_session, 'data_contract', CONTRACT, role, group_id='g-2', name='Other')
+    with patch(WS, return_value=down):
+        # The new group can't be read: the user owner alone, and the directory backs off
+        assert owner_groups.owner_notification_emails(
             db_session, 'data_contract', CONTRACT) == ['owner@example.com']
-        assert owner_groups.group_member_user_names_by_id(['g-1']) == ['ana@example.com']
-    assert up.groups.get.call_count == 1
+        # An approval's expansion of the group read before is served from the cache
+        assert owner_groups.owner_group_user_names(
+            [owner_groups.GroupRef('Ops', 'g-1')]) == ['ana@example.com']
+    assert down.groups.get.call_count == 1

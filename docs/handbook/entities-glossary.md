@@ -230,7 +230,8 @@ story.
   contacts and active business-owner records merged into YAML
   exports for standards compliance.
   An owner can be a workspace group as well as a user (#1795): the
-  group is stored by its workspace id, and its members are the owners.
+  group is stored by its workspace id, and its members (nested groups
+  included) are the owners.
   They get the owner notices (compliance notices, metric-view and
   agreement notices) and the owner approvals. If a group can't be read,
   a notice still goes to the user owners and the failure is logged; an

@@ -67,6 +67,12 @@ class DecisionInvalidError(CodedValueError):
     code = 'overlap_decision_invalid'
 
 
+class DeprecateSameViewError(DecisionInvalidError):
+    """Both measures belong to one metric view: deprecating its asset would drop both."""
+
+    code = 'overlap_deprecate_same_metric_view'
+
+
 class DecisionNotAllowedError(CodedValueError):
     """The decision doesn't fit the candidate's state (already decided, no asset to act on)."""
 
@@ -83,6 +89,11 @@ class ReopenHasSideEffectsError(DecisionNotAllowedError):
     """Reopening would leave what a link or deprecate decision did in place."""
 
     code = 'overlap_reopen_has_side_effects'
+
+
+def _view_of(entity_id: str) -> str:
+    """The lower-case ``catalog.schema.view`` of a measure's entity id."""
+    return '.'.join(entity_id.lower().split('.')[:3])
 
 
 def _like_escape(text: str) -> str:
@@ -525,6 +536,11 @@ class SemanticOverlapManager:
             if request.target is None:
                 raise DecisionInvalidError('Say which metric view is the duplicate.',
                                            field='target')
+            if _view_of(row.subject_a_id) == _view_of(row.subject_b_id):
+                # Deprecating the asset would take the measure that should stay with it
+                raise DeprecateSameViewError(
+                    'Both measures are in the same metric view; it can\'t be deprecated.',
+                    candidateId=str(row.id), view=_view_of(row.subject_a_id))
             subject = row.subject_a_id if request.target == 'a' else row.subject_b_id
             asset_id = self._deprecate(subject, decided_by, index)
             row.signals = dict(row.signals or {}, deprecated_subject=subject)

@@ -363,6 +363,33 @@ class TestDecisions:
         assert str(call['asset_id']) == str(views['twin'].id)
         assert call['asset_in'].status == 'deprecated'
 
+    def test_deprecating_is_refused_when_both_measures_are_in_one_view(
+            self, db_session, views, metric_view_type, manager):
+        # Two measures of one view that share a column are paired; deprecating the asset
+        # of one would deprecate the other, the one that should stay
+        both = AssetDb(name='sales_pair', asset_type_id=metric_view_type.id,
+                       platform='databricks', location='main.sales.sales_pair')
+        db_session.add(both)
+        db_session.flush()
+        store_metric_view(db_session, both, parse_metric_view_definition(_yaml(
+            'main.sales.orders', [('Booked', 'SUM(amount)', ''),
+                                  ('Billed', 'SUM(amount - refunds)', '')])))
+        manager.run_detection()
+        [same] = [c for c in manager.list_candidates(_everyone).items
+                  if c.a.measure.view == c.b.measure.view == 'main.sales.sales_pair']
+
+        with pytest.raises(DecisionInvalidError) as error:
+            manager.decide(same.id, DecisionRequest(action='deprecate', target='a'),
+                           'steward', _everyone)
+
+        assert error.value.code == 'overlap_deprecate_same_metric_view'
+        manager._assets_manager.update_asset.assert_not_called()
+        assert manager.get_candidate(same.id, _everyone).status == 'pending'
+        # The other resolutions still work for such a pair
+        done = manager.decide(same.id, DecisionRequest(
+            action='mark_distinct', reason_code='intentional_variant'), 'steward', _everyone)
+        assert done.status == 'distinct'
+
     def test_a_decision_is_written_to_the_change_log(self, db_session, views, manager):
         from src.db_models.change_log import ChangeLogDb
 

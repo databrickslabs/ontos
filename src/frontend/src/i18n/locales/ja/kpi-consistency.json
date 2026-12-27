@@ -89,6 +89,7 @@
     "overlap_decision_failed": "決定を適用できませんでした。保存されていません。",
     "overlap_decision_not_allowed": "候補はこの決定を許可しない状態です。",
     "overlap_decision_invalid": "決定に必要な情報が不足しています。",
-    "overlap_candidate_not_found": "候補はもう存在しません。"
+    "overlap_candidate_not_found": "候補はもう存在しません。",
+    "overlap_deprecate_same_metric_view": "両方のメジャーが同じメトリックビューにあるため、非推奨にすると残すべきメジャーも対象になります。代わりに「別物として扱う」、概念へのリンク、またはペアの却下を使ってください。"
   }
 }

@@ -89,6 +89,7 @@
     "overlap_decision_failed": "Não foi possível aplicar a decisão. Ela não foi salva.",
     "overlap_decision_not_allowed": "O candidato não está em um estado que permita esta decisão.",
     "overlap_decision_invalid": "A decisão não tem as informações necessárias.",
-    "overlap_candidate_not_found": "O candidato não existe mais."
+    "overlap_candidate_not_found": "O candidato não existe mais.",
+    "overlap_deprecate_same_metric_view": "As duas medidas estão na mesma metric view; descontinuá-la removeria também a medida que deve ficar. Marque-as como distintas, vincule-as a um conceito ou descarte o par."
   }
 }

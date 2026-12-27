@@ -89,6 +89,7 @@
     "overlap_decision_failed": "Die Entscheidung konnte nicht angewendet werden. Sie wurde nicht gespeichert.",
     "overlap_decision_not_allowed": "Der Kandidat ist in einem Zustand, der diese Entscheidung nicht erlaubt.",
     "overlap_decision_invalid": "Der Entscheidung fehlen erforderliche Angaben.",
-    "overlap_candidate_not_found": "Der Kandidat existiert nicht mehr."
+    "overlap_candidate_not_found": "Der Kandidat existiert nicht mehr.",
+    "overlap_deprecate_same_metric_view": "Beide Kennzahlen stehen in derselben Metric View; sie als veraltet zu markieren würde auch die Kennzahl entfernen, die bleiben soll. Markieren Sie sie stattdessen als verschieden, verknüpfen Sie sie mit einem Konzept oder verwerfen Sie das Paar."
   }
 }

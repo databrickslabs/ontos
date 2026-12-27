@@ -230,7 +230,11 @@
       "ruleRemoved": "Regra removida"
     },
     "bySource": "Por fonte",
-    "bySourceHint": "Os valores mais recentes de cada fonte. A pontuação de uma dimensão é a média das fontes, cada uma contando uma vez."
+    "bySourceHint": "Os valores mais recentes de cada fonte. A pontuação de uma dimensão é a média das fontes, cada uma contando uma vez.",
+    "lastDqRun": "Última execução de DQ: {{date}} ({{source}})",
+    "dqNoRun": "Desatualizado: nenhuma execução de qualidade de dados encontrada",
+    "dqRunStale_one": "Desatualizado: última execução de qualidade de dados há {{count}} dia",
+    "dqRunStale_other": "Desatualizado: última execução de qualidade de dados há {{count}} dias"
   },
   "ratings": {
     "title": "Avaliações",

@@ -864,6 +864,11 @@ def _add_tags(db: Session, d: Dict[str, Any], entity_id: str, entity_type: str) 
     d["has_tags"] = bool(assigned)
 
 
+def dq_clock() -> datetime:
+    """Now, for ``days_since_last_dq_run`` (#2125); the tests move it."""
+    return datetime.now(timezone.utc)
+
+
 def _add_quality_check_count(db: Session, d: Dict[str, Any],
                               entity_type: str, entity_id: str) -> None:
     """Count quality items for entity."""
@@ -883,3 +888,45 @@ def _add_quality_check_count(db: Session, d: Dict[str, Any],
         count = 0
     d["quality_check_count"] = count
     d["has_quality_checks"] = count > 0
+    _add_dq_run_fields(db, d, entity_type, entity_id)
+
+
+def _add_dq_run_fields(db: Session, d: Dict[str, Any], entity_type: str, entity_id: str) -> None:
+    """When data quality last ran on the entity (#2125), from its quality items:
+
+    - ``last_dq_run_at``: the latest ``measured_at`` of any source (an aware UTC
+      datetime), or None;
+    - ``days_since_last_dq_run``: whole days from then to the evaluation (0 for a run
+      in the future), or None;
+    - ``dq_run_source``: the source of that measurement, or None;
+    - ``has_dq_run``: whether there is one.
+
+    ``measured_at`` is the run's time (not when it was posted), so an item posted
+    late with an older time doesn't move the last run back.
+    """
+    last_at = source = None
+    try:
+        from src.db_models.quality import QualityItemDb
+        # In a savepoint: a failed query must not abort the evaluation's transaction
+        with db.begin_nested():
+            row = (
+                db.query(QualityItemDb.measured_at, QualityItemDb.source)
+                .filter(QualityItemDb.entity_type == entity_type, QualityItemDb.entity_id == entity_id)
+                .order_by(QualityItemDb.measured_at.desc(), QualityItemDb.updated_at.desc())
+                .first()
+            )
+        if row is not None:
+            last_at, source = row
+    except Exception:
+        logger.warning("Could not read the last data quality run of %s %s", entity_type, entity_id,
+                       exc_info=True)
+    days = None
+    if last_at is not None:
+        # Aware UTC on every database (SQLite returns it naive)
+        last_at = (last_at.replace(tzinfo=timezone.utc) if last_at.tzinfo is None
+                   else last_at.astimezone(timezone.utc))
+        days = max(0, (dq_clock() - last_at).days)
+    d["last_dq_run_at"] = last_at
+    d["days_since_last_dq_run"] = days
+    d["dq_run_source"] = source
+    d["has_dq_run"] = last_at is not None

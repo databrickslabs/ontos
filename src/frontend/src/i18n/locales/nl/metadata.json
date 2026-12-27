@@ -230,7 +230,11 @@
       "ruleRemoved": "Regel verwijderd"
     },
     "bySource": "Per bron",
-    "bySourceHint": "De nieuwste waarden van elke bron. De score van een dimensie is het gemiddelde van de bronnen; elke bron telt één keer."
+    "bySourceHint": "De nieuwste waarden van elke bron. De score van een dimensie is het gemiddelde van de bronnen; elke bron telt één keer.",
+    "lastDqRun": "Laatste DQ-run: {{date}} ({{source}})",
+    "dqNoRun": "Verouderd: geen datakwaliteitsrun gevonden",
+    "dqRunStale_one": "Verouderd: laatste datakwaliteitsrun {{count}} dag geleden",
+    "dqRunStale_other": "Verouderd: laatste datakwaliteitsrun {{count}} dagen geleden"
   },
   "ratings": {
     "title": "Beoordelingen",

@@ -230,7 +230,11 @@
       "ruleRemoved": "Regola rimossa"
     },
     "bySource": "Per fonte",
-    "bySourceHint": "Gli ultimi valori di ogni fonte. Il punteggio di una dimensione è la media delle fonti, ognuna conta una volta."
+    "bySourceHint": "Gli ultimi valori di ogni fonte. Il punteggio di una dimensione è la media delle fonti, ognuna conta una volta.",
+    "lastDqRun": "Ultima esecuzione DQ: {{date}} ({{source}})",
+    "dqNoRun": "Obsoleto: nessuna esecuzione di qualità dei dati trovata",
+    "dqRunStale_one": "Obsoleto: ultima esecuzione di qualità dei dati {{count}} giorno fa",
+    "dqRunStale_other": "Obsoleto: ultima esecuzione di qualità dei dati {{count}} giorni fa"
   },
   "ratings": {
     "title": "Valutazioni",

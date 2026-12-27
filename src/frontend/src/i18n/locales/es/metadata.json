@@ -230,7 +230,11 @@
       "ruleRemoved": "Regla eliminada"
     },
     "bySource": "Por fuente",
-    "bySourceHint": "Los últimos valores de cada fuente. La puntuación de una dimensión promedia las fuentes, cada una cuenta una vez."
+    "bySourceHint": "Los últimos valores de cada fuente. La puntuación de una dimensión promedia las fuentes, cada una cuenta una vez.",
+    "lastDqRun": "Última ejecución de DQ: {{date}} ({{source}})",
+    "dqNoRun": "Desactualizado: no se encontró ninguna ejecución de calidad de datos",
+    "dqRunStale_one": "Desactualizado: última ejecución de calidad de datos hace {{count}} día",
+    "dqRunStale_other": "Desactualizado: última ejecución de calidad de datos hace {{count}} días"
   },
   "ratings": {
     "title": "Valoraciones",

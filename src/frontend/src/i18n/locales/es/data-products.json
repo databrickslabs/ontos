@@ -1036,7 +1036,9 @@
     "maturity_uc_table_unreadable": "La tabla {{tableName}} no se puede leer desde Unity Catalog, así que faltan sus campos.",
     "maturity_uc_table_read_failed": "No se pudo leer la tabla {{tableName}} de Unity Catalog, por lo que faltan sus campos.",
     "maturity_gate_error": "No se pudo evaluar el gate {{gateName}}. Los detalles están en el registro del servidor.",
-    "maturity_level_partial": "El nivel solo cuenta las comprobaciones que no necesitan la tabla {{tableName}}; el activo puede alcanzar un nivel más alto."
+    "maturity_level_partial": "El nivel solo cuenta las comprobaciones que no necesitan la tabla {{tableName}}; el activo puede alcanzar un nivel más alto.",
+    "maturity_dq_no_run": "No se encontró ninguna ejecución de calidad de datos para este activo.",
+    "maturity_dq_run_stale": "La última ejecución de calidad de datos fue hace {{days}} día(s) ({{source}})."
   },
   "maturityResult": {
     "notStored": "Calculado ahora y no guardado: el historial muestra las evaluaciones guardadas. Vuelve a evaluar para guardar este resultado.",

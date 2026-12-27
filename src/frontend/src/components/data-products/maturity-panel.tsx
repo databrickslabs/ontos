@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +30,11 @@ interface MaturityPanelProps {
   /** 'Asset' only for table and view assets (other asset types have no maturity) */
   entityType: 'DataProduct' | 'DataContract' | 'Asset';
   entityId: string;
+  /** Called with each report loaded, and with null when loading fails (e.g. for
+   * the asset's quality panel, #2125) */
+  onReport?: (report: MaturityReport | null) => void;
+  /** A change of this value reloads the report (e.g. after a quality item changed) */
+  reloadKey?: number;
 }
 
 const STATUS_CONFIG = {
@@ -44,9 +49,16 @@ const API_PREFIX: Record<string, string> = {
   Asset: '/api/assets',
 };
 
+// Codes that say why a gate's rule failed (#2125): the policy's own failure text,
+// when it has one, says it better. The other codes say the gate couldn't be evaluated.
+const REASON_CODES = new Set(['maturity_dq_no_run', 'maturity_dq_run_stale']);
+
 /** Why a gate failed: a coded reason in the UI language, else the policy's failure text. */
 function gateReason(gate: GateResult, t: TFunction): string | null {
   if (gate.passed) return null;
+  if (gate.message_code && REASON_CODES.has(gate.message_code) && gate.failure_message) {
+    return gate.failure_message;
+  }
   if (gate.message_code) {
     return t(`data-products:maturityGateCodes.${gate.message_code}`, {
       ...(gate.message_params ?? {}),
@@ -56,7 +68,7 @@ function gateReason(gate: GateResult, t: TFunction): string | null {
   return gate.failure_message || gate.message || null;
 }
 
-export function MaturityPanel({ entityType, entityId }: MaturityPanelProps) {
+export function MaturityPanel({ entityType, entityId, onReport, reloadKey }: MaturityPanelProps) {
   const { t } = useTranslation(['data-products', 'common']);
   const [report, setReport] = useState<MaturityReport | null>(null);
   const [history, setHistory] = useState<MaturitySnapshot[]>([]);
@@ -66,6 +78,10 @@ export function MaturityPanel({ entityType, entityId }: MaturityPanelProps) {
   const [expandedLevel, setExpandedLevel] = useState<number | null | undefined>(undefined);
 
   const prefix = API_PREFIX[entityType] || API_PREFIX.DataProduct;
+
+  // A ref: a new callback from each render of the caller must not refetch
+  const onReportRef = useRef(onReport);
+  onReportRef.current = onReport;
 
   const fetchReport = useCallback(async (evaluate = false) => {
     setIsLoading(true);
@@ -77,8 +93,11 @@ export function MaturityPanel({ entityType, entityId }: MaturityPanelProps) {
       const method = evaluate ? 'POST' : 'GET';
       const res = await fetch(url, { method });
       if (!res.ok) throw new Error(`Failed: ${res.status}`);
-      setReport(await res.json());
+      const loaded: MaturityReport = await res.json();
+      setReport(loaded);
+      onReportRef.current?.(loaded);
     } catch (e: any) {
+      onReportRef.current?.(null);
       setError(e.message || t('data-products:maturity.loadFailed'));
     } finally {
       setIsLoading(false);
@@ -93,6 +112,11 @@ export function MaturityPanel({ entityType, entityId }: MaturityPanelProps) {
   }, [entityId, prefix]);
 
   useEffect(() => { fetchReport(); fetchHistory(); }, [fetchReport, fetchHistory]);
+  const firstReloadKey = useRef(reloadKey);
+  useEffect(() => {
+    if (reloadKey === firstReloadKey.current) return;
+    fetchReport(); fetchHistory();
+  }, [reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // While loading (also on re-evaluate), the report in skeleton mode: the current one, or a sample
   const shown = isLoading ? (report ?? MATURITY_SAMPLE) : report;

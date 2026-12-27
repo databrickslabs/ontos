@@ -20,6 +20,7 @@ import type {
   QualitySummary,
   QualityDimension,
   QualitySource,
+  DqRunGateState,
 } from '@/types/quality';
 import {
   QUALITY_DIMENSIONS,
@@ -44,6 +45,10 @@ type Props = {
   productAggregation?: boolean;
   /** Reports whether the panel has quality data (see `SectionGate`). */
   onContentState?: OnContentState;
+  /** An asset's failed maturity gate on its last data quality run (#2125): a stale hint. */
+  dqRunGate?: DqRunGateState;
+  /** Called after the user saved, deleted or refreshed measurements (the asset's maturity reloads). */
+  onItemsChanged?: () => void;
 };
 
 function fmtDate(iso: string) {
@@ -66,7 +71,7 @@ const MeasuredTarget: React.FC<{ item: QualityItem }> = ({ item }) => {
   );
 };
 
-const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggregation, onContentState }) => {
+const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggregation, onContentState, dqRunGate, onItemsChanged }) => {
   const { t } = useTranslation(['metadata', 'common']);
   const [items, setItems] = React.useState<QualityItem[]>([]);
   const [summary, setSummary] = React.useState<QualitySummary | null>(null);
@@ -179,7 +184,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
         if (!resp.ok) { const body = await resp.text(); throw new Error(serverErrorText(body) ?? body); }
       }
       toast({ title: editing ? t('metadata:quality.messages.updated') : t('metadata:quality.messages.added') });
-      setShowForm(false); resetForm(); fetchData();
+      setShowForm(false); resetForm(); fetchData(); onItemsChanged?.();
     } catch (e: any) {
       toast({ title: t('metadata:quality.messages.saveFailed'), description: errorText(e), variant: 'destructive' });
     }
@@ -193,9 +198,23 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
       <CardContent className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Button size="icon" variant="ghost" onClick={fetchData}><RefreshCcw className="h-4 w-4" /></Button>
-            {summary?.measured_at && (
+            <Button size="icon" variant="ghost" data-testid="quality-refresh" onClick={() => { fetchData(); onItemsChanged?.(); }}><RefreshCcw className="h-4 w-4" /></Button>
+            {summary?.measured_at && (entityType === 'asset' ? (
+              // An asset's last data quality run, the one its maturity gates read (#2125)
+              <span className="text-xs text-muted-foreground" data-testid="quality-last-dq-run">
+                {t('metadata:quality.lastDqRun', {
+                  date: fmtDate(summary.measured_at), source: summary.measured_source ?? '—',
+                })}
+              </span>
+            ) : (
               <span className="text-xs text-muted-foreground">{t('metadata:quality.lastMeasured', { date: fmtDate(summary.measured_at) })}</span>
+            ))}
+            {entityType === 'asset' && dqRunGate && (
+              <span className="text-xs font-medium text-amber-700 dark:text-amber-400" data-testid="quality-dq-stale">
+                {dqRunGate.code === 'maturity_dq_no_run'
+                  ? t('metadata:quality.dqNoRun')
+                  : t('metadata:quality.dqRunStale', { count: dqRunGate.days ?? 0 })}
+              </span>
             )}
           </div>
           <div className="flex items-center gap-4">
@@ -293,7 +312,7 @@ const EntityQualityPanel: React.FC<Props> = ({ entityId, entityType, productAggr
                       <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive"
                         onClick={async () => {
                           const resp = await fetch(`/api/quality-items/${it.id}`, { method: 'DELETE' });
-                          if (resp.ok) { toast({ title: t('metadata:quality.messages.deleted') }); fetchData(); }
+                          if (resp.ok) { toast({ title: t('metadata:quality.messages.deleted') }); fetchData(); onItemsChanged?.(); }
                           else { toast({ title: t('metadata:quality.messages.deleteFailed'), description: await resp.text(), variant: 'destructive' }); }
                         }}>
                         <Trash2 className="h-4 w-4" />

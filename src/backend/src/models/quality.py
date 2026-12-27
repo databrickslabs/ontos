@@ -73,6 +73,8 @@ class QualitySummary(BaseModel):
     by_dimension: Dict[str, float]
     by_source: Dict[str, float]
     measured_at: Optional[datetime] = None
+    # The source of the latest measurement (an asset's last DQ run, #2125)
+    measured_source: Optional[str] = None
 
 
 class CheckResult(BaseModel):

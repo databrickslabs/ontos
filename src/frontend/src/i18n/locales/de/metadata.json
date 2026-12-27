@@ -230,7 +230,11 @@
       "ruleRemoved": "Regel entfernt"
     },
     "bySource": "Nach Quelle",
-    "bySourceHint": "Die neuesten Werte jeder Quelle. Der Wert einer Dimension ist der Mittelwert der Quellen; jede zählt einmal."
+    "bySourceHint": "Die neuesten Werte jeder Quelle. Der Wert einer Dimension ist der Mittelwert der Quellen; jede zählt einmal.",
+    "lastDqRun": "Letzter DQ-Lauf: {{date}} ({{source}})",
+    "dqNoRun": "Veraltet: kein Datenqualitätslauf gefunden",
+    "dqRunStale_one": "Veraltet: letzter Datenqualitätslauf vor {{count}} Tag",
+    "dqRunStale_other": "Veraltet: letzter Datenqualitätslauf vor {{count}} Tagen"
   },
   "ratings": {
     "title": "Bewertungen",

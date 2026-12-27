@@ -62,6 +62,41 @@ _UC_FIELD_IN_RULE = re.compile(
 )
 
 
+# Gates on when data quality last ran (#2125) say why they failed: no run, or its age
+DQ_NO_RUN_CODE = "maturity_dq_no_run"
+DQ_RUN_STALE_CODE = "maturity_dq_run_stale"
+_DQ_RUN_FIELD_IN_RULE = re.compile(r"\.(days_since_last_dq_run|last_dq_run_at|dq_run_source|has_dq_run)\b")
+
+
+def _dq_run_notice(entity_dict: Dict[str, Any], passes_when_fresh) -> Optional[MaturityNotice]:
+    """Why a failed gate that reads the last data quality run failed: no run was
+    found, or the run is too old. None for an entity without those fields, and
+    for a gate that failed on something else: the age is given only when
+    ``passes_when_fresh(entity)``, the gate's rule on the same entity with a run
+    of the same source just now, passes."""
+    if "has_dq_run" not in entity_dict:
+        return None
+    if not entity_dict.get("has_dq_run"):
+        return MaturityNotice(
+            code=DQ_NO_RUN_CODE,
+            message="No data quality run was found for this asset.",
+            params={},
+        )
+    from src.controller.entity_dict_builder import dq_clock
+    fresh = {**entity_dict, "last_dq_run_at": dq_clock(), "days_since_last_dq_run": 0}
+    if not passes_when_fresh(fresh):
+        return None
+    last = entity_dict.get("last_dq_run_at")
+    days = entity_dict.get("days_since_last_dq_run")
+    source = entity_dict.get("dq_run_source")
+    return MaturityNotice(
+        code=DQ_RUN_STALE_CODE,
+        message=f"The last data quality run was {days} day(s) ago ({source}).",
+        params={"days": days, "source": source,
+                "lastRunAt": last.isoformat() if hasattr(last, "isoformat") else last},
+    )
+
+
 class MaturityUcAuthenticationError(CodedValueError):
     """Unity Catalog refused the token the evaluation reads with (expired or revoked)."""
 
@@ -228,6 +263,11 @@ class MaturityEvaluator:
                         message=f"Gate {policy.name} could not be evaluated.",
                         params={"gateName": policy.name},
                     )
+                if notice is None and not passed and _DQ_RUN_FIELD_IN_RULE.search(policy.rule or ""):
+                    # "no run found" or the run's age, instead of the bare assertion
+                    rule = policy.rule
+                    notice = _dq_run_notice(
+                        entity_dict, lambda fresh: self._evaluate_gate(rule, fresh, policy_name=policy.name)[0])
                 gate_results.append(GateResult(
                     gate_id=str(gate.id),
                     policy_id=gate.compliance_policy_id,

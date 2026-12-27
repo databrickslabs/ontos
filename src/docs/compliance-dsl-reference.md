@@ -726,6 +726,13 @@ in both. A workflow rule also sees the trigger payload: on `before_create`, `bef
 - `tags`, `tag_count`, `has_tags` - Tags, see [Tag Functions](#tag-functions)
 - `concepts`, `concept_iris`, `concept_labels`, `concept_count`, `has_concepts` - Semantic links, see [Semantic Link Functions](#semantic-link-functions)
 - `quality_check_count`, `has_quality_checks` - Quality items of the entity
+- Table and view assets only, in their maturity gates (compliance runs don't match assets): when data quality last ran (#2125), from the asset's quality items of any source:
+  - `last_dq_run_at` - The latest `measured_at`, or null when none was recorded
+  - `days_since_last_dq_run` - Whole days from that run to the evaluation (0 for a run in the future), or null
+  - `dq_run_source` - The source of that measurement (`dqx`, `dbt`, `manual`, ...), or null
+  - `has_dq_run` - True when a run was recorded
+
+  Example: `ASSERT obj.days_since_last_dq_run <= 7`. With no run recorded the comparison fails, and a maturity gate says "No data quality run was found for this asset" (code `maturity_dq_no_run`). A gate that fails because the run is too old (it would pass on a run of the same source just now) gives the run's age and source (`maturity_dq_run_stale`); a gate that fails on something else keeps its assertion message. A policy's own failure message is shown instead of either. The value moves with the clock, so a level that uses it changes only when the asset is evaluated again: when one of its quality items is created, updated or deleted, and in the nightly bulk evaluation (workflow *Nightly Asset Maturity Evaluation*, inactive by default). `measured_at` must be the time of the run, not of the post: see [the handbook](../../docs/handbook/data-quality.md#dq-freshness).
 - `relationship_count` and the counts by relationship type: `dataset_count`, `business_term_count`, `upstream_system_count`, `upstream_product_count`, `delivery_channel_count`, `logical_attribute_mapping_count`; and the booleans `has_business_terms`, `has_upstream_lineage`, `has_delivery_channels`, `has_logical_attribute_mappings`
 - `publication_scope`, `is_published` - Publication state
 - `certification_level`, `inherited_certification_level`, `effective_certification`, `is_certified` - Certification

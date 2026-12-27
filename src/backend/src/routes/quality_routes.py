@@ -1,8 +1,10 @@
 from __future__ import annotations
+
+import threading
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from starlette.concurrency import run_in_threadpool
 
 from src.common.api_errors import CodedValueError, coded_http_error
@@ -12,7 +14,7 @@ from src.common.authorization import PermissionChecker
 from src.common.manager_dependencies import get_auth_manager
 from src.controller.authorization_manager import AuthorizationManager
 from src.common.logging import get_logger
-from src.controller.quality_manager import CREATED, QualityManager
+from src.controller.quality_manager import CREATED, UNCHANGED, QualityManager
 from src.models.data_products import DataProduct
 from src.models.quality import QualityItem, QualityItemCreate, QualityItemUpdate, QualityRunResults, QualitySummary
 from src.routes.data_product_routes import readable_product
@@ -103,6 +105,43 @@ async def readable_quality_item(
     return item_id
 
 
+# Assets whose evaluation is queued and hasn't started: a job that posts one item
+# per dimension or rule gets one evaluation for the burst, not one per item
+_queued_asset_evaluations: set = set()
+_queued_lock = threading.Lock()
+
+
+def _evaluate_queued_asset(asset_id: str, **kwargs) -> None:
+    with _queued_lock:
+        _queued_asset_evaluations.discard(asset_id)  # a write from now on queues another
+    from src.controller.maturity_evaluator import evaluate_asset_maturity_on_change
+    evaluate_asset_maturity_on_change(asset_id, **kwargs)
+
+
+def schedule_asset_evaluation(
+    db, background_tasks: BackgroundTasks, *, request: Request, entity_type: str, entity_id: str,
+    user_email: Optional[str],
+) -> None:
+    """Re-evaluate an asset's maturity after one of its quality items changed
+    (#2125): its gates may read when data quality last ran. Runs after the
+    response, in its own session, as for other asset changes (assets_routes).
+    While an evaluation of the asset is queued and not started, another write
+    doesn't queue a second one. Other entity types are not evaluated here."""
+    if str(entity_type or "").lower() != "asset":
+        return
+    from src.common.run_identity import RunIdentity
+    db.commit()
+    asset_id = str(entity_id)
+    with _queued_lock:
+        if asset_id in _queued_asset_evaluations:
+            return
+        _queued_asset_evaluations.add(asset_id)
+    background_tasks.add_task(
+        _evaluate_queued_asset, asset_id, evaluated_by=user_email,
+        run_identity=RunIdentity.for_request(request),
+    )
+
+
 # ── CRUD ─────────────────────────────────────────────────────────────────
 
 
@@ -117,6 +156,7 @@ async def create_quality_item(
     payload: QualityItemCreate,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: DBSessionDep,
     current_user: CurrentUserDep,
     audit_manager: AuditManagerDep,
@@ -144,12 +184,15 @@ async def create_quality_item(
         # writer's advisory lock (#1102), which must not hold up the event loop
         result, outcome = await run_in_threadpool(
             manager.create_measurement, db, data=payload, user_email=current_user.email)
-        success = True
         details["quality_item_id"] = str(result.id)
         details["outcome"] = outcome
         if outcome != CREATED:
             # a run posted again, or a newer run of the source (#1102): no new row
             response.status_code = status.HTTP_200_OK
+        if outcome != UNCHANGED:
+            schedule_asset_evaluation(db, background_tasks, request=request, entity_type=entity_type,
+                                      entity_id=entity_id, user_email=current_user.email)
+        success = True
         return result
     except HTTPException:
         raise
@@ -209,6 +252,7 @@ async def update_quality_item(
     id: str,
     payload: QualityItemUpdate,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: DBSessionDep,
     current_user: CurrentUserDep,
     audit_manager: AuditManagerDep,
@@ -225,6 +269,8 @@ async def update_quality_item(
             manager.update, db, id=item_id, data=payload, user_email=current_user.email)
         if not updated:
             raise HTTPException(status_code=404, detail="Quality item not found")
+        schedule_asset_evaluation(db, background_tasks, request=request, entity_type=updated.entity_type,
+                                  entity_id=updated.entity_id, user_email=current_user.email)
         success = True
         return updated
     except HTTPException:
@@ -253,6 +299,7 @@ async def update_quality_item(
 async def delete_quality_item(
     id: str,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: DBSessionDep,
     current_user: CurrentUserDep,
     audit_manager: AuditManagerDep,
@@ -264,9 +311,14 @@ async def delete_quality_item(
     success = False
     details = {"params": {"quality_item_id": id}}
     try:
+        target = manager.entity_of(db, id=item_id)
         ok = manager.delete(db, id=item_id, user_email=current_user.email)
         if not ok:
             raise HTTPException(status_code=404, detail="Quality item not found")
+        if target is not None:
+            # the asset's last run may be older now
+            schedule_asset_evaluation(db, background_tasks, request=request, entity_type=target[0],
+                                      entity_id=target[1], user_email=current_user.email)
         success = True
         return
     except HTTPException:

@@ -854,3 +854,22 @@ def test_the_table_tags_alone_give_has_tags(db_session, uc_data_on):
     report = _evaluate(db_session, asset, fake)
 
     assert report.achieved_level_order == 1
+
+
+def test_the_column_tags_merge_into_the_asset_columns():
+    # The table's column tags are read on copies, then added to what each column holds
+    own_tags = {'reviewed': True}
+    entity = {'uc_table_name': FQN, 'columns': [
+        {'name': 'id', 'comment': 'key', 'tags': own_tags}, {'name': 'email'},
+    ]}
+    view = evaluator_module._uc_table_view(entity)
+    enr.apply_column_tag_rows([view], [_column_tag('orders', 'id', 'data_classification', 'pii')])
+
+    assert entity['columns'][0]['tags'] is own_tags  # untouched until the merge
+    evaluator_module._merge_uc_view(entity, view, {enr.COLUMN_TAGS})
+
+    id_column, email_column = entity['columns']
+    assert id_column == {'name': 'id', 'comment': 'key',
+                         'tags': {'reviewed': True, 'data_classification': 'pii'}}
+    assert email_column == {'name': 'email', 'tags': {}}
+    assert entity['column_tags'] == {'id': id_column['tags'], 'email': {}}

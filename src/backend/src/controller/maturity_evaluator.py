@@ -313,7 +313,8 @@ def _open_verdict(rule: Optional[str], entity: Dict[str, Any],
 def _uc_table_view(entity: Dict[str, Any]) -> Dict[str, Any]:
     """The table entity ``uc_table_enrichment`` reads for an asset's UC table.
 
-    ``columns`` is the asset's own list, so the column tags land on its columns.
+    ``columns`` holds copies of the asset's columns: the column tags are set on them,
+    and ``_merge_uc_view`` merges them into the asset's own.
     """
     catalog, schema, name = str(entity["uc_table_name"]).split(".")
     return {
@@ -321,7 +322,7 @@ def _uc_table_view(entity: Dict[str, Any]) -> Dict[str, Any]:
         "schema": schema,
         "name": name,
         "full_name": entity["uc_table_name"],
-        "columns": entity.get("columns") or [],
+        "columns": [dict(c) for c in entity.get("columns") or []],
     }
 
 
@@ -347,8 +348,21 @@ def _merge_uc_view(entity: Dict[str, Any], view: Dict[str, Any], groups: Set[str
             # Counted on the same tags HAS_TAG reads, so the two can't disagree
             entity["tag_count"] = len(entity["tags"])
             entity["has_tags"] = bool(entity["tags"])
+        elif field == "column_tags":
+            _merge_column_tags(entity, view)
         else:
             entity[field] = view[field]
+
+
+def _merge_column_tags(entity: Dict[str, Any], view: Dict[str, Any]) -> None:
+    """Add the table's column tags to the asset's columns (the view's copies, in the same
+    order), keeping what else each column holds; ``column_tags`` maps each column to them.
+    """
+    column_tags: Dict[Any, Dict[str, Any]] = {}
+    for own, read in zip(entity.get("columns") or [], view.get("columns") or []):
+        own["tags"] = {**(own.get("tags") or {}), **(read.get("tags") or {})}
+        column_tags[own.get("name")] = own["tags"]
+    entity["column_tags"] = column_tags
 
 
 class MaturityEvaluator:

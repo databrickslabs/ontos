@@ -55,6 +55,8 @@ const page = (items: OverlapCandidate[]): CandidatePage => ({
     last_run: null,
 });
 
+const lastUrl = (): string => String(getMock.mock.calls[getMock.mock.calls.length - 1][0]);
+
 function renderView() {
     return render(<MemoryRouter><KpiConsistencyView /></MemoryRouter>);
 }
@@ -149,6 +151,57 @@ describe('KpiConsistencyView', () => {
         expect(postMock).toHaveBeenCalledWith('/api/semantic-overlap/runs', {});
         await waitFor(() => expect(toastMock).toHaveBeenCalledWith(
             expect.objectContaining({ title: 'Detection finished: 3 new candidates' })));
+    });
+
+    it('shows a skeleton, not the empty message, until the first answer', async () => {
+        let answer: (value: unknown) => void = () => {};
+        getMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+        renderView();
+
+        expect(screen.queryByText(/No candidates/)).not.toBeInTheDocument();
+        answer({ data: page([]) });
+        expect(await screen.findByText(/No candidates/)).toBeInTheDocument();
+    });
+
+    it('asks for the first page once after a run, not with the old offset', async () => {
+        const many = Array.from({ length: 30 }, (_, i) => candidate(`c${i}`, 'variant'));
+        getMock.mockResolvedValue({ data: { ...page(many), total: 60 } });
+        postMock.mockResolvedValue({ data: { status: 'completed', stats: { new: 1 } } });
+        renderView();
+        await userEvent.click(await screen.findByRole('button', { name: 'Next' }));
+        await waitFor(() => expect(lastUrl()).toContain('offset=25'));
+        getMock.mockClear();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Run detection' }));
+
+        await waitFor(() => expect(getMock).toHaveBeenCalled());
+        await waitFor(() => expect(postMock).toHaveBeenCalled());
+        expect(getMock.mock.calls.map((c) => c[0]).every((u) => u.includes('offset=0'))).toBe(true);
+        expect(getMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for typing to pause before searching, and keeps the newest answer', async () => {
+        const answers: Array<(value: unknown) => void> = [];
+        getMock.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+        renderView();
+        await waitFor(() => expect(answers).toHaveLength(1));
+        answers[0]({ data: page([candidate('first', 'variant')]) });
+        await screen.findByTestId('candidate-row');
+
+        await userEvent.type(screen.getByRole('textbox', { name: /search/i }), 'rev');
+        await waitFor(() => expect(answers).toHaveLength(2));
+        expect(getMock.mock.calls.filter((c) => String(c[0]).includes('search=')))
+            .toHaveLength(1);
+        expect(lastUrl()).toContain('search=rev');
+        await userEvent.type(screen.getByRole('textbox', { name: /search/i }), 'x');
+        await waitFor(() => expect(answers).toHaveLength(3));
+        // The newer answer arrives first; the older one must not replace it
+        answers[2]({ data: page([candidate('newest', 'conflict')]) });
+        await screen.findByText('Conflict');
+        answers[1]({ data: page([candidate('older', 'variant')]) });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByText('Conflict')).toBeInTheDocument();
+        expect(screen.queryByText('Variant')).not.toBeInTheDocument();
     });
 
     it('is read only without write access', async () => {

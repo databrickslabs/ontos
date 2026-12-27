@@ -1,7 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, ChevronDown, ChevronRight, Loader2, Play } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronRight, Play } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -14,7 +14,9 @@ import {
 import {
     Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
+import { TableSkeleton } from '@/components/common/list-view-skeleton';
 import { RelativeDate } from '@/components/common/relative-date';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 import {
     DefinitionSummary, DiffList, VerdictBadge, iriLabel, measureLabel,
 } from '@/components/metric-views/consistency-parts';
@@ -38,6 +40,7 @@ const VERDICTS: MeasureVerdict[] = [
     'duplicate', 'link_conflict', 'conflict', 'unrecognized_duplicate', 'variant', 'near_duplicate',
 ];
 const ALL = 'all';
+const SEARCH_DEBOUNCE_MS = 300;
 
 /** A name that may break only after a `.` or `_`, never inside a word. */
 function Breakable({ text }: { text: string }) {
@@ -124,34 +127,55 @@ export default function KpiConsistencyView() {
 
     const [status, setStatus] = useState<string>('pending');
     const [verdict, setVerdict] = useState<string>(ALL);
+    // What the box shows, and what the list is asked for once typing pauses
+    const [searchText, setSearchText] = useState('');
     const [search, setSearch] = useState('');
     const [offset, setOffset] = useState(0);
-    const [page, setPage] = useState<CandidatePage | null>(null);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    // Bumped to fetch the same filters again (after a run or a decision)
+    const [reload, setReload] = useState(0);
+    // The last answer and the request it belongs to: loading while they differ
+    const [loaded, setLoaded] = useState<{
+        key: string; page: CandidatePage | null; error: string | null;
+    } | null>(null);
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [expanded, setExpanded] = useState<string | null>(null);
     const [running, setRunning] = useState(false);
     const [dialog, setDialog] = useState<DialogAction | null>(null);
     const [acting, setActing] = useState(false);
 
-    const load = useCallback(async () => {
-        setLoading(true);
-        setError(null);
+    const requestKey = JSON.stringify([status, verdict, search, offset, reload]);
+    const loading = loaded?.key !== requestKey;
+    const page = loaded?.page ?? null;
+    const error = loading ? null : loaded?.error ?? null;
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setSearch(searchText.trim());
+            setOffset(0);
+        }, SEARCH_DEBOUNCE_MS);
+        return () => clearTimeout(timer);
+    }, [searchText]);
+
+    useEffect(() => {
+        // An older, slower answer must not replace a newer one
+        let stale = false;
         const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
         if (status !== ALL) params.set('status', status);
         if (verdict !== ALL) params.set('verdict', verdict);
-        if (search.trim()) params.set('search', search.trim());
-        const res = await get<CandidatePage>(`/api/semantic-overlap/candidates?${params}`);
-        if (res.error) setError(res.error);
-        else setPage(res.data);
-        setLoading(false);
-    }, [get, status, verdict, search, offset]);
+        if (search) params.set('search', search);
+        void get<CandidatePage>(`/api/semantic-overlap/candidates?${params}`).then((res) => {
+            if (stale) return;
+            setLoaded({
+                key: requestKey,
+                page: res.error ? null : res.data,
+                error: res.error ?? null,
+            });
+            setSelected(new Set());
+        });
+        return () => { stale = true; };
+    }, [get, status, verdict, search, offset, requestKey]);
 
-    useEffect(() => { void load(); }, [load]);
-    useEffect(() => { setSelected(new Set()); }, [page]);
-
-    const items = page?.items ?? [];
+    const items = useMemo(() => page?.items ?? [], [page]);
     const selectedItems = useMemo(() => items.filter((c) => selected.has(c.id)), [items, selected]);
     const single = selectedItems.length === 1 ? selectedItems[0] : null;
 
@@ -164,13 +188,14 @@ export default function KpiConsistencyView() {
             return;
         }
         toast({ title: t('toast.runDone', { count: res.data.stats.new ?? 0 }) });
+        // One request: the first page again, never the old offset
         setOffset(0);
-        void load();
+        setReload((n) => n + 1);
     };
 
     const decide = async (request: DecisionRequest) => {
         setActing(true);
-        const ids = [...selected];
+        const ids = selectedItems.map((c) => c.id);
         const res = await post<BatchDecisionResult>(
             '/api/semantic-overlap/candidates/decisions', { ...request, candidate_ids: ids },
         );
@@ -195,7 +220,7 @@ export default function KpiConsistencyView() {
                 ? `${t('toast.failed', { count: failed })} ${reason}`.trim() : undefined,
             variant: failed > 0 ? 'destructive' : 'default',
         });
-        void load();
+        setReload((n) => n + 1);
     };
 
     const quick = (action: 'dismiss' | 'reopen') => decide({ action });
@@ -225,7 +250,7 @@ export default function KpiConsistencyView() {
                 </div>
                 {canWrite && (
                     <Button onClick={runDetection} disabled={running}>
-                        {running ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        {running ? <ActionSpinner className="mr-2" />
                             : <Play className="h-4 w-4 mr-2" />}
                         {t('runDetection')}
                     </Button>
@@ -260,18 +285,20 @@ export default function KpiConsistencyView() {
                     </SelectContent>
                 </Select>
                 <Input
-                    className="w-64" value={search} placeholder={t('filter.search')}
+                    className="w-64" value={searchText} placeholder={t('filter.search')}
                     aria-label={t('filter.search')}
-                    onChange={(e) => { setSearch(e.target.value); setOffset(0); }}
+                    onChange={(e) => setSearchText(e.target.value)}
                 />
             </div>
 
-            {canWrite && selected.size > 0 && (
+            {canWrite && selectedItems.length > 0 && (
                 <div
                     className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2"
                     role="toolbar" aria-label={t('batch.label')}
                 >
-                    <span className="text-sm">{t('batch.selected', { count: selected.size })}</span>
+                    <span className="text-sm">
+                        {t('batch.selected', { count: selectedItems.length })}
+                    </span>
                     {pending && (
                         <>
                             <Button size="sm" onClick={() => setDialog('mark_distinct')}>
@@ -335,7 +362,9 @@ export default function KpiConsistencyView() {
                     <TableBody>
                         {loading && items.length === 0 && (
                             <TableRow><TableCell colSpan={5}>
-                                <Loader2 className="h-4 w-4 animate-spin" />
+                                <TableSkeleton
+                                    columns={4} rows={5} bordered={false} showHeader={false}
+                                />
                             </TableCell></TableRow>
                         )}
                         {!loading && items.length === 0 && (
@@ -427,7 +456,7 @@ export default function KpiConsistencyView() {
             )}
 
             <OverlapDecisionDialog
-                action={dialog} count={selected.size} pending={acting}
+                action={dialog} count={selectedItems.length} pending={acting}
                 sides={single ? {
                     a: measureLabel(single.a.measure), b: measureLabel(single.b.measure),
                 } : undefined}

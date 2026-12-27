@@ -2,7 +2,9 @@
 
 Rows written before the migration (development's columns only) survive it, get
 their metric from the alias table, and get the ``contract`` origin; a second
-upgrade changes nothing; the downgrade drops the new columns and keeps the rows.
+upgrade changes nothing; the downgrade drops the new columns and keeps the rows,
+and moves the metric of a rule written after the upgrade (``rule`` NULL) into
+``rule``, where the code before dq1 reads it.
 Auto-skips when ``SEARCH_TEST_PG_URL`` is not set.
 """
 import importlib.util
@@ -138,3 +140,29 @@ def test_a_metric_already_set_is_left_alone(migration, engine):
 def test_the_frozen_backfill_table_maps_as_the_app_does(migration):
     for lowered, metric in migration.BACKFILL.items():
         assert qrm.resolve_rule_name(rule=lowered).metric == metric
+
+
+def test_the_downgrade_keeps_the_metric_of_rules_written_after_the_upgrade(migration, engine):
+    """From dq1 on, an ODCS v3.1/v3.2 import and a form rule with only a metric
+    store it in ``metric`` with ``rule`` NULL. The code before dq1 reads a library
+    rule's metric from ``rule`` (``odcs_quality_check`` exports ``metric`` from it),
+    so the downgrade copies it there; a rule that has its own name keeps it."""
+    _run(engine, migration.upgrade)
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO data_contract_quality_checks "
+            "(id, object_id, name, type, rule, metric, arguments, origin, must_be) VALUES "
+            "('n-metric-only', 'o1', 'n', 'library', NULL, 'invalidValues', "
+            " '{\"validValues\": [\"01\"]}', 'ontology', '0'), "
+            "('n-both', 'o1', 'n', 'library', 'notNull', 'nullValues', NULL, 'contract', '0'), "
+            "('n-none', 'o1', 'n', 'library', NULL, NULL, NULL, 'contract', NULL)"))
+
+    _run(engine, migration.downgrade)
+
+    rows = _rows(engine, 'id, type, rule, must_be')
+    assert rows['n-metric-only'] == ('library', 'invalidValues', '0')
+    assert rows['n-both'] == ('library', 'notNull', '0')  # its own name is kept
+    assert rows['n-none'] == ('library', None, None)
+    # the rows written before the upgrade are as they were
+    for rid, kind, rule, must_be, _ in ROWS:
+        assert rows[rid] == (kind, rule, must_be), rid

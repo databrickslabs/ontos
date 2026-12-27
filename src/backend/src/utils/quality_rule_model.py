@@ -281,7 +281,11 @@ def _number(value: Any) -> Any:
 
 def _canonical(value: Any) -> Any:
     """JSON-ready value with sorted object keys and order-free scalar lists (sets of
-    valid values, missing values ...); numbers compared as numbers."""
+    valid values, missing values ...). JSON types are kept: a JSON number compares
+    as a number (``1`` equals ``1.0``), but text stays text, so ``"01"``, ``"1"``
+    and ``1`` differ (leading-zero codes such as states or zip codes). Only the
+    operator columns, which store numbers as text, compare numeric text as numbers
+    (``_operators``)."""
     if isinstance(value, dict):
         return {str(k): _canonical(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))}
     if isinstance(value, (list, tuple)):
@@ -289,7 +293,9 @@ def _canonical(value: Any) -> Any:
         if all(not isinstance(v, (dict, list)) for v in items):
             return sorted(items, key=lambda v: json.dumps(v, sort_keys=True, default=str))
         return items
-    return _number(value)
+    if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
+        return _number(value)
+    return value
 
 
 def _operators(check: Any) -> Dict[str, Any]:

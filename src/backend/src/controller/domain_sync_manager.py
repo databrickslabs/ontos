@@ -335,6 +335,7 @@ class DomainSyncManager:
         nodes: List[DomainSyncNode] = []
         warnings: List[DomainSyncMessage] = []
         too_deep = [0]  # domains below the deepest level UC supports
+        denied = [False]  # UC refused a write for lack of permission: stop calling it
 
         # Each domain once: a loop stored by an older version ends the walk
         # instead of recursing until the stack runs out.
@@ -458,6 +459,10 @@ class DomainSyncManager:
             if not apply:
                 placed[dom.id] = (None, key)
                 continue
+            if denied[0]:
+                # The app identity may not create domains: one refusal stands for the rest
+                self._fail(node, dom, "domain_permission_denied", {}, unplaced)
+                continue
             try:
                 self._uc.ensure_tag_policy(key)
                 created = self._uc.create_domain(
@@ -472,7 +477,8 @@ class DomainSyncManager:
                 continue
             except DomainPermissionError:
                 self._fail(node, dom, "domain_permission_denied", {}, unplaced)
-                logger.error("Not allowed to create UC domain '%s'", key)
+                logger.error("Not allowed to create UC domain '%s'; no more are tried", key)
+                denied[0] = True
                 continue
             except Exception:  # noqa: BLE001
                 self._fail(node, dom, "uc_domain_failed", {}, unplaced)

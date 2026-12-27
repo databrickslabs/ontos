@@ -910,3 +910,24 @@ def test_export_counts_levels_in_uc_below_a_parent_that_sits_deeper_there(db_ses
         ("C", 6, SyncAction.SKIP, "too_deep"),
     ]
     assert [d.tag_key for d in client.created] == ["D1/D2/D3/A/B"]
+
+
+def test_export_stops_calling_uc_after_the_first_permission_refusal(db_session: Session):
+    for name in ("A", "B", "C"):
+        _mk(db_session, name)
+    _mk(db_session, "Linked", uc_domain_id="r1")
+    db_session.commit()
+    client = FakeUcClient([UcDomain(domain_id="r1", name="Linked", tag_key="Linked")])
+    client.fail_domain["A"] = DomainPermissionError("denied")
+
+    result = DomainSyncManager(client).execute_export(
+        db=db_session, anchor_domain_id=None, user_id="t"
+    )
+
+    assert client.calls == [("policy", "A")]  # B and C are not tried
+    assert [(n.name, n.action, n.reason_code) for n in result.nodes] == [
+        ("A", SyncAction.ERROR, "domain_permission_denied"),
+        ("B", SyncAction.ERROR, "domain_permission_denied"),
+        ("C", SyncAction.ERROR, "domain_permission_denied"),
+        ("Linked", SyncAction.MATCH, None),
+    ]

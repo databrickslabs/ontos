@@ -210,6 +210,63 @@ returns them):
 For gating, the contract wins: its rule for a threshold conflict, the
 column's `required` flag for the other.
 
+### From ODCS rules to DQX checks {#odcs-to-dqx}
+
+DQX runs a contract's rules as *check metadata*: one dict per check with a
+`check` (`function` and `arguments`), a `criticality` (`error` or `warn`), a
+`name` and `user_metadata`. `src/backend/src/utils/odcs_dqx_translator.py`
+turns each stored rule into one or more such checks. It is pure (no database,
+no DQX import), so the executor and a checks-file export share it. The mapping
+follows DQX's own reading of ODCS library metrics, so a contract means the
+same in Ontos and in DQX:
+
+| Rule | DQX check |
+|---|---|
+| `mustBe: 0` on `nullValues`, `missingValues`, `invalidValues`, `duplicateValues` | the row-level checks `is_not_null`, `is_not_in_list` (missing values), `is_in_list` (`validValues`), `regex_match` (`pattern`), `is_unique` (a column, or the `properties` of a table rule): they point at the failing rows |
+| `mustBe`, `mustNotBe`, `mustBeGreaterOrEqualTo`, `mustBeLessOrEqualTo` | `is_aggr_equal`, `is_aggr_not_equal`, `is_aggr_not_less_than`, `is_aggr_not_greater_than` over the count (`unit: rows`) or the percentage (`percent`) of bad rows, or over `COUNT(*)` for `rowCount` |
+| `mustBeGreaterThan`, `mustBeLessThan`, `mustBeBetween`, `mustNotBeBetween`, and every threshold of `duplicateValues` | a dataset-level `sql_query` over `{{ input_view }}` whose `condition` is true on a violation (ranges include both ends) |
+| `type: sql` | a `sql_query` comparing the query's value with each threshold; `${object}` becomes the table, `${property}` the column |
+| `type: custom`, `engine: dqx` | the `check` of its `implementation` (with its `name`, `criticality` and `filter`) |
+
+Each threshold of a rule is a check of its own. The rule's `severity` sets the
+criticality: `error` (and no severity) is `error`, any other severity is `warn`.
+Every check carries the rule in `user_metadata` (`check_id`, `fingerprint`,
+`origin`, the target, the metric, the threshold and the dimension, the
+metric's default when the rule has none), so results map back to one rule.
+
+A rule that DQX can't run is listed with a code, never dropped silently. The
+contract page shows them under *Rule validation* (`not_executable` in
+`GET /api/data-contracts/{id}/quality-rules/validation`):
+
+| Code | Why |
+|---|---|
+| `dqx_rule_text` | a `text` rule only describes |
+| `dqx_rule_type_unsupported` | a type other than library, sql, custom or text |
+| `dqx_level_contract` | a contract-level rule has no single table |
+| `dqx_metric_missing`, `dqx_metric_unknown` | no metric, or a name that is neither a metric nor an alias |
+| `dqx_metric_legacy` | a legacy name with no single metric (`enumValues`, `rangeCheck` ...); rewrite it with a metric and arguments |
+| `dqx_metric_level` | `rowCount` on a column, or a column metric on a table (`duplicateValues` on a table needs `arguments.properties`) |
+| `dqx_threshold_missing`, `dqx_threshold_invalid` | no threshold, or one that is not a number or a range smallest first |
+| `dqx_unit_unsupported` | a unit other than `rows` or `percent` (`rowCount`: rows only), except with `mustBe: 0` |
+| `dqx_arguments_invalid`, `dqx_pattern_invalid` | `missingValues`/`validValues`/`properties` missing or not a list of values; a pattern that isn't a regular expression or is longer than 200 characters |
+| `dqx_sql_query_missing`, `dqx_sql_query_invalid`, `dqx_sql_query_unsafe` | no query; not one `SELECT` (or `${property}` on a table rule); a statement that changes data |
+| `dqx_custom_engine_unsupported`, `dqx_custom_implementation_invalid` | a custom rule for another engine; an implementation without a usable `check` |
+
+A rule is translated whole or not at all: one unusable threshold makes the
+whole rule not executable.
+
+Where ODCS leaves room, the translator reads a rule as DQX does: `missingValues`
+always counts NULL, whether or not the list names it; `duplicateValues` counts
+the values (or key combinations) that occur more than once, not the rows that
+hold them (`[A, A, A, B, B, C]` has 2); the SQL safety check refuses the same
+statement keywords DQX's `sql_query` refuses (`replace` and `use` too, so a
+`REPLACE(...)` call is refused). A pattern runs as a Java regular expression in
+Spark: Java syntax is fine, Python-only syntax (`(?P<name>...)`) is refused. A
+`sql` rule's query must return one value; one that returns more rows or columns
+fails when it runs. The tests validate the checks with DQX's own
+validator, in a separate env (`hatch -e dqx run test`), since the backend
+doesn't depend on DQX.
+
 ### Per-entity measurements and rollup {#measurements-and-rollup}
 
 A `QualityItemDb` row is generic: scoped by `entity_type` (one of

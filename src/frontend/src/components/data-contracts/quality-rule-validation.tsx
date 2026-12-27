@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { ContentSkeleton } from '@/components/common/content-skeleton'
 import { useApi } from '@/hooks/use-api'
-import type { QualityRuleConflict, QualityRuleValidation } from '@/types/data-contract'
+import type { QualityRuleConflict, QualityRuleNotExecutable, QualityRuleValidation } from '@/types/data-contract'
 
 const SAMPLE: QualityRuleValidation = {
   unknown_rules: [
     { check_id: 's1', name: 'sample rule', rule: 'sample', status: 'unknown', schema_object: 'table', property: 'column' },
   ],
   conflicts: [],
+  not_executable: [],
 }
 
 /** `{schema_object}.{property}` or the object alone. */
@@ -32,7 +33,8 @@ type Props = {
 /**
  * Unknown rule names and conflicts between sources on a contract's quality
  * rules (`GET /api/data-contracts/{id}/quality-rules/validation`). For gating,
- * the contract's rule (or the column's required flag) wins.
+ * the contract's rule (or the column's required flag) wins. Rules DQX can't
+ * run are listed with the reason (#2235).
  */
 export default function QualityRuleValidationPanel({ contractId, reloadKey }: Props) {
   const { t } = useTranslation(['data-contracts'])
@@ -65,12 +67,25 @@ export default function QualityRuleValidationPanel({ contractId, reloadKey }: Pr
     return t('data-contracts:quality.validation.thresholds', '{{target}}: different thresholds for {{metric}} from different sources.', { target, metric: conflict.metric ?? '' })
   }
 
+  /** Why DQX can't run a rule (#2235): one text per `dqx_*` code, with its parameters */
+  const notExecutableText = (rule: QualityRuleNotExecutable): string => {
+    const reason = t(`data-contracts:quality.validation.notExecutable.${rule.code}`, {
+      defaultValue: t('data-contracts:quality.validation.notExecutable.fallback', 'DQX can\'t run it ({{code}}).', { code: rule.code }),
+      ...Object.fromEntries(Object.entries(rule.params ?? {}).map(([key, value]) => [key, String(value ?? '')])),
+    })
+    return t('data-contracts:quality.validation.notExecutableRule', '"{{name}}" ({{target}}) is not run: {{reason}}', {
+      name: rule.name ?? '',
+      target: targetText(rule.schema_object, rule.property),
+      reason,
+    })
+  }
+
   return (
     <div className="mt-4 space-y-2" data-testid="quality-rule-validation">
       <div className="text-sm font-medium">{t('data-contracts:quality.validation.title', 'Rule validation')}</div>
       <ContentSkeleton data={validation} sample={SAMPLE} error={error ? <p className="text-sm text-destructive">{error}</p> : undefined}>
         {(data) => (
-          data.unknown_rules.length === 0 && data.conflicts.length === 0 ? (
+          data.unknown_rules.length === 0 && data.conflicts.length === 0 && (data.not_executable ?? []).length === 0 ? (
             <div className="text-sm text-muted-foreground flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-green-600" />
               {t('data-contracts:quality.validation.ok', 'All rule names are known and no sources conflict.')}
@@ -87,6 +102,12 @@ export default function QualityRuleValidationPanel({ contractId, reloadKey }: Pr
                       target: targetText(unknown.schema_object, unknown.property),
                     })}
                   </span>
+                </li>
+              ))}
+              {(data.not_executable ?? []).map((rule, index) => (
+                <li key={`x-${rule.check_id ?? index}-${index}`} className="text-sm text-muted-foreground flex items-start gap-2" data-testid="quality-rule-not-executable" data-code={rule.code}>
+                  <Info className="h-4 w-4 mt-0.5 shrink-0" />
+                  <span>{notExecutableText(rule)}</span>
                 </li>
               ))}
               {data.conflicts.map((conflict, index) => (

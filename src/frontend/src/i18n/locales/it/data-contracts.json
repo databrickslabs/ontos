@@ -1187,7 +1187,29 @@
       "requiredButNullable": "{{target}} è obbligatorio nel contratto, ma una regola da {{origin}} ammette valori nulli. Prevale il contratto.",
       "nullableButRequired": "{{target}} ammette valori nulli nel contratto, ma una regola da {{origin}} richiede un valore. Prevale il contratto.",
       "thresholds": "{{target}}: soglie diverse per {{metric}} da fonti diverse.",
-      "wins": "usata per i gate"
+      "wins": "usata per i gate",
+      "notExecutableRule": "\"{{name}}\" ({{target}}) non viene eseguita in DQX: {{reason}}",
+      "notExecutable": {
+        "fallback": "motivo {{code}}.",
+        "dqx_rule_text": "una regola testuale descrive una regola e non ha nulla da eseguire.",
+        "dqx_rule_type_unsupported": "il tipo di regola \"{{type}}\" non è supportato.",
+        "dqx_level_contract": "una regola a livello di contratto non ha un’unica tabella su cui essere eseguita.",
+        "dqx_metric_missing": "la regola non ha una metrica.",
+        "dqx_metric_unknown": "\"{{rule}}\" non è una metrica ODCS.",
+        "dqx_metric_legacy": "il nome legacy \"{{rule}}\" non ha un’unica metrica; riscrivi la regola con una metrica e degli argomenti.",
+        "dqx_metric_level": "{{metric}} non si applica a questo livello ({{level}}).",
+        "dqx_threshold_missing": "la regola non ha una soglia (mustBe, mustBeLessThan, ...).",
+        "dqx_threshold_invalid": "la soglia {{field}} non è un numero né un intervallo valido ({{value}}).",
+        "dqx_unit_unsupported": "{{metric}} non può essere misurata in \"{{unit}}\".",
+        "dqx_arguments_invalid": "l’argomento \"{{argument}}\" manca o non è un elenco di valori.",
+        "dqx_pattern_invalid": "il pattern non è un’espressione regolare valida o supera i 200 caratteri.",
+        "dqx_sql_query_missing": "la regola SQL non ha una query.",
+        "dqx_sql_query_invalid": "la query deve essere un’unica istruzione SELECT che restituisce un valore (un segnaposto ${property} richiede una colonna).",
+        "dqx_sql_query_unsafe": "la query contiene un’istruzione che modifica i dati.",
+        "dqx_custom_engine_unsupported": "le regole personalizzate vengono eseguite solo con il motore \"dqx\" (questa: \"{{engine}}\").",
+        "dqx_custom_implementation_invalid": "l’implementazione non contiene un check DQX valido (check.function, arguments, criticality error o warn).",
+        "dqx_rule_invalid": "la regola contiene un valore che il traduttore non riesce a leggere; modifica e salva di nuovo la regola."
+      }
     }
   },
   "dqx": {

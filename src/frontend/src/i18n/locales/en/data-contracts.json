@@ -1187,7 +1187,29 @@
       "requiredButNullable": "{{target}} is required in the contract, but a rule from {{origin}} allows nulls. The contract wins.",
       "nullableButRequired": "{{target}} is nullable in the contract, but a rule from {{origin}} requires a value. The contract wins.",
       "thresholds": "{{target}}: different thresholds for {{metric}} from different sources.",
-      "wins": "used for gating"
+      "wins": "used for gating",
+      "notExecutableRule": "\"{{name}}\" ({{target}}) does not run in DQX: {{reason}}",
+      "notExecutable": {
+        "fallback": "reason {{code}}.",
+        "dqx_rule_text": "a text rule describes a rule and has nothing to run.",
+        "dqx_rule_type_unsupported": "the rule type \"{{type}}\" is not supported.",
+        "dqx_level_contract": "a contract-level rule has no single table to run on.",
+        "dqx_metric_missing": "the rule has no metric.",
+        "dqx_metric_unknown": "\"{{rule}}\" is not an ODCS metric.",
+        "dqx_metric_legacy": "the legacy name \"{{rule}}\" has no single metric; rewrite the rule with a metric and arguments.",
+        "dqx_metric_level": "{{metric}} does not apply at this level ({{level}}).",
+        "dqx_threshold_missing": "the rule has no threshold (mustBe, mustBeLessThan, ...).",
+        "dqx_threshold_invalid": "the threshold {{field}} is not a number or a valid range ({{value}}).",
+        "dqx_unit_unsupported": "{{metric}} cannot be measured in \"{{unit}}\".",
+        "dqx_arguments_invalid": "the argument \"{{argument}}\" is missing or not a list of values.",
+        "dqx_pattern_invalid": "the pattern is not a valid regular expression or is longer than 200 characters.",
+        "dqx_sql_query_missing": "the SQL rule has no query.",
+        "dqx_sql_query_invalid": "the query must be a single SELECT statement that returns one value (a ${property} placeholder needs a column).",
+        "dqx_sql_query_unsafe": "the query contains a statement that changes data.",
+        "dqx_custom_engine_unsupported": "custom rules run only with the engine \"dqx\" (this one: \"{{engine}}\").",
+        "dqx_custom_implementation_invalid": "the implementation has no valid DQX check (check.function, arguments, criticality error or warn).",
+        "dqx_rule_invalid": "the rule has a value the translator cannot read; edit and save the rule again."
+      }
     }
   },
   "dqx": {

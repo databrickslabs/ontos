@@ -1187,7 +1187,29 @@
       "requiredButNullable": "{{target}} は契約で必須ですが、{{origin}} のルールは null を許可しています。契約が優先されます。",
       "nullableButRequired": "{{target}} は契約で null 許容ですが、{{origin}} のルールは値を必須としています。契約が優先されます。",
       "thresholds": "{{target}}: {{metric}} のしきい値がソースごとに異なります。",
-      "wins": "ゲートで使用"
+      "wins": "ゲートで使用",
+      "notExecutableRule": "「{{name}}」({{target}}) は DQX で実行されません: {{reason}}",
+      "notExecutable": {
+        "fallback": "理由 {{code}}。",
+        "dqx_rule_text": "テキストルールはルールの説明であり、実行する内容がありません。",
+        "dqx_rule_type_unsupported": "ルールタイプ「{{type}}」はサポートされていません。",
+        "dqx_level_contract": "コントラクトレベルのルールには実行対象となる単一のテーブルがありません。",
+        "dqx_metric_missing": "ルールにメトリクスがありません。",
+        "dqx_metric_unknown": "「{{rule}}」は ODCS メトリクスではありません。",
+        "dqx_metric_legacy": "レガシー名「{{rule}}」には単一のメトリクスがありません。メトリクスと引数でルールを書き直してください。",
+        "dqx_metric_level": "{{metric}} はこのレベル ({{level}}) には適用されません。",
+        "dqx_threshold_missing": "ルールにしきい値がありません (mustBe、mustBeLessThan など)。",
+        "dqx_threshold_invalid": "しきい値 {{field}} が数値でも有効な範囲でもありません ({{value}})。",
+        "dqx_unit_unsupported": "{{metric}} は「{{unit}}」で測定できません。",
+        "dqx_arguments_invalid": "引数「{{argument}}」がないか、値のリストではありません。",
+        "dqx_pattern_invalid": "パターンが有効な正規表現でないか、200 文字を超えています。",
+        "dqx_sql_query_missing": "SQL ルールにクエリがありません。",
+        "dqx_sql_query_invalid": "クエリは 1 つの値を返す単一の SELECT 文である必要があります (${property} プレースホルダーには列が必要です)。",
+        "dqx_sql_query_unsafe": "クエリにデータを変更する文が含まれています。",
+        "dqx_custom_engine_unsupported": "カスタムルールはエンジン「dqx」でのみ実行されます (このルール: 「{{engine}}」)。",
+        "dqx_custom_implementation_invalid": "実装に有効な DQX チェックがありません (check.function、arguments、criticality は error または warn)。",
+        "dqx_rule_invalid": "ルールにトランスレーターが読み取れない値があります。ルールを編集して保存し直してください。"
+      }
     }
   },
   "dqx": {

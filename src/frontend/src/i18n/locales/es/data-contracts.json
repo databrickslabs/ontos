@@ -1187,7 +1187,29 @@
       "requiredButNullable": "{{target}} es obligatorio en el contrato, pero una regla de {{origin}} admite nulos. Prevalece el contrato.",
       "nullableButRequired": "{{target}} admite nulos en el contrato, pero una regla de {{origin}} exige un valor. Prevalece el contrato.",
       "thresholds": "{{target}}: umbrales distintos para {{metric}} de fuentes distintas.",
-      "wins": "se usa en las compuertas"
+      "wins": "se usa en las compuertas",
+      "notExecutableRule": "«{{name}}» ({{target}}) no se ejecuta en DQX: {{reason}}",
+      "notExecutable": {
+        "fallback": "motivo {{code}}.",
+        "dqx_rule_text": "una regla de texto describe una regla y no tiene nada que ejecutar.",
+        "dqx_rule_type_unsupported": "el tipo de regla «{{type}}» no es compatible.",
+        "dqx_level_contract": "una regla a nivel de contrato no tiene una única tabla sobre la que ejecutarse.",
+        "dqx_metric_missing": "la regla no tiene métrica.",
+        "dqx_metric_unknown": "«{{rule}}» no es una métrica de ODCS.",
+        "dqx_metric_legacy": "el nombre heredado «{{rule}}» no tiene una única métrica; reescriba la regla con una métrica y argumentos.",
+        "dqx_metric_level": "{{metric}} no se aplica en este nivel ({{level}}).",
+        "dqx_threshold_missing": "la regla no tiene umbral (mustBe, mustBeLessThan, ...).",
+        "dqx_threshold_invalid": "el umbral {{field}} no es un número ni un rango válido ({{value}}).",
+        "dqx_unit_unsupported": "{{metric}} no se puede medir en «{{unit}}».",
+        "dqx_arguments_invalid": "el argumento «{{argument}}» falta o no es una lista de valores.",
+        "dqx_pattern_invalid": "el patrón no es una expresión regular válida o tiene más de 200 caracteres.",
+        "dqx_sql_query_missing": "la regla SQL no tiene consulta.",
+        "dqx_sql_query_invalid": "la consulta debe ser una única sentencia SELECT que devuelva un valor (un marcador ${property} necesita una columna).",
+        "dqx_sql_query_unsafe": "la consulta contiene una sentencia que modifica datos.",
+        "dqx_custom_engine_unsupported": "las reglas personalizadas solo se ejecutan con el motor «dqx» (esta: «{{engine}}»).",
+        "dqx_custom_implementation_invalid": "la implementación no tiene un check de DQX válido (check.function, arguments, criticality error o warn).",
+        "dqx_rule_invalid": "la regla tiene un valor que el traductor no puede leer; edite y vuelva a guardar la regla."
+      }
     }
   },
   "dqx": {

@@ -213,6 +213,8 @@ def watch_db_threads(monkeypatch, manager):
         monkeypatch.setattr(owner, name, wrapper)
 
     spy_db(manager, "get_collection", "get_collection")
+    spy_db(manager, "get_collections", "get_collections")
+    spy_db(manager, "collection_iri_of_model", "model")
     spy_db(manager, "_is_third_party_collection", "third_party")
     spy_db(manager_module.semantic_models_repo, "get_multi", "get_multi")
     spy_db(lint_repo_module.ontology_lint_repo, "decisions_for_model", "decisions")
@@ -231,7 +233,7 @@ def watch_db_threads(monkeypatch, manager):
     return seen
 
 
-def test_a_lint_run_reads_the_database_on_the_loop_and_computes_off_it(
+def test_a_lint_run_reads_the_database_and_computes_off_the_loop(
     client, manager, collection, monkeypatch
 ):
     seen = watch_db_threads(monkeypatch, manager)
@@ -241,7 +243,8 @@ def test_a_lint_run_reads_the_database_on_the_loop_and_computes_off_it(
     seen["db"].clear()  # the setup above is not the request
     assert client.get(f"/api/knowledge/collections/{collection}/lint").status_code == 200
     assert client.get(f"/api/semantic-models/{created.id}/lint").status_code == 200
-    # Every database read ran on the request's thread, none in the worker.
-    assert seen["db"] and all(on_loop for _label, on_loop in seen["db"])
-    assert {label for label, _ in seen["db"]} >= {"get_collection", "third_party", "decisions"}
+    # Every database read ran on a worker thread: none held the event loop.
+    labels = {label for label, _ in seen["db"]}
+    assert labels >= {"get_collection", "model", "third_party", "get_multi", "decisions"}
+    assert [label for label, on_loop in seen["db"] if on_loop] == []
     assert seen["worker"] == [False, False]

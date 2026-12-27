@@ -813,11 +813,20 @@ class LintOntologyTool(BaseTool):
             )
         limit = max(1, min(int(limit or 100), 500))
         keep = set(SEVERITIES[: SEVERITIES.index(min_severity) + 1])
-        try:
+        def lint() -> ToolResult:
+            # Blocking (database reads, then seconds of CPU on a big model): it
+            # runs on a worker thread. Without a collection, the collections,
+            # the models and the IRIs every model declares are read once.
             if collection_iri:
-                iris = [collection_iri]
+                results = [(collection_iri, manager.lint_collection(
+                    collection_iri, include_third_party=include_third_party,
+                    include_dismissed=include_dismissed,
+                ))]
             else:
-                iris = [c["iri"] for c in manager.get_collections(include_switched_off=False)]
+                results = manager.lint_collections(
+                    include_third_party=include_third_party,
+                    include_dismissed=include_dismissed,
+                )
             findings: list = []
             checked: list = []
             skipped: list = []
@@ -825,27 +834,7 @@ class LintOntologyTool(BaseTool):
             # Only open findings count, as in the REST summary: accepted and
             # dismissed ones are listed with their state but not counted.
             totals = {"error": 0, "warning": 0, "info": 0}
-
-            # The database reads here, on the request's thread; the worker below
-            # gets plain data and the in-memory graph only.
-            plans = [
-                (iri, manager.lint_prepare(
-                    iri, include_third_party=include_third_party,
-                    include_dismissed=include_dismissed,
-                ))
-                for iri in iris
-            ]
-
-            def lint_all() -> list:
-                # CPU-bound: a worker thread. The scan for the IRIs other models
-                # declare is done once for all of them.
-                known = manager.lint_known_iris()
-                return [
-                    (iri, None if plan is None else manager.lint_run(plan, known))
-                    for iri, plan in plans
-                ]
-
-            for iri, result in await run_in_threadpool(lint_all):
+            for iri, result in results:
                 if result is None:
                     if collection_iri:
                         return ToolResult(
@@ -879,5 +868,8 @@ class LintOntologyTool(BaseTool):
                     "skipped_third_party": skipped,
                 },
             ), dropped)
+
+        try:
+            return await run_in_threadpool(lint)
         except Exception as e:
             return ToolResult(success=False, **tool_failure("lint_ontology", e))

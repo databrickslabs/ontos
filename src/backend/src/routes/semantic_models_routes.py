@@ -751,15 +751,13 @@ async def _lint_off_the_loop(
     manager: SemanticModelsManager, collection_iri: str,
     include_third_party: bool, include_dismissed: bool,
 ) -> Optional[dict]:
-    """The database reads on this thread (the manager's session is not
-    thread-safe), the CPU-bound checks on a worker thread that touches no session."""
-    plan = manager.lint_prepare(
-        collection_iri, include_third_party=include_third_party,
-        include_dismissed=include_dismissed,
+    """The whole lint run on a worker thread: the database reads (the listing
+    of the collections, the models, the decisions) and the CPU-bound checks.
+    The request awaits it, so its session is never used by two threads at once."""
+    return await run_in_threadpool(
+        manager.lint_collection, collection_iri,
+        include_third_party=include_third_party, include_dismissed=include_dismissed,
     )
-    if plan is None:
-        return None
-    return await run_in_threadpool(manager.lint_run, plan)
 
 
 @router.get('/semantic-models/{model_id}/lint', response_model=LintResult)
@@ -776,7 +774,7 @@ async def lint_semantic_model(
 
     Report only: the findings never block a save, publish or approval.
     """
-    collection_iri = manager.collection_iri_of_model(model_id)
+    collection_iri = await run_in_threadpool(manager.collection_iri_of_model, model_id)
     if collection_iri is None:
         raise _lint_error(404, "semantic_model_not_found", "Semantic model not found",
                           model_id=model_id)

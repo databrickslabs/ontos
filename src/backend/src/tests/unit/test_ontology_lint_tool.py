@@ -122,19 +122,34 @@ def test_it_respects_the_callers_permission_on_semantic_models(manager, collecti
         assert res.error_code == "tool_not_permitted"
 
 
-def test_the_tool_reads_the_db_on_the_loop_and_lints_off_it(manager, collection, monkeypatch):
+def test_the_tool_reads_everything_once_and_off_the_loop(manager, collection, monkeypatch):
     from src.tests.unit.test_ontology_lint_routes import watch_db_threads
 
     scans = []
     real_known = manager.lint_known_iris
     monkeypatch.setattr(manager, "lint_known_iris", lambda: scans.append(1) or real_known())
-    manager.create_collection(label="Second", collection_type="ontology", created_by="t@x")
     seen = watch_db_threads(monkeypatch, manager)
-    res = _run(manager, {})
-    assert res.success, res.error
-    assert len(seen["worker"]) >= 2 and not any(seen["worker"])
-    assert seen["db"] and all(on_loop for _label, on_loop in seen["db"])
-    assert scans == [1]
+
+    def run_all() -> list:
+        seen["db"].clear()
+        seen["worker"].clear()
+        scans.clear()
+        res = _run(manager, {})
+        assert res.success, res.error
+        assert seen["worker"] and not any(seen["worker"])
+        # No database read on the event loop's thread.
+        assert seen["db"] and [label for label, on_loop in seen["db"] if on_loop] == []
+        assert scans == [1]  # one scan of the IRIs every model declares
+        return [label for label, _ in seen["db"]]
+
+    few = run_all()
+    for n in range(3):
+        manager.create_collection(label=f"More {n}", collection_type="ontology", created_by="t@x")
+    many = run_all()
+    # One listing and one read of the models for the whole run, whatever the
+    # number of collections.
+    assert many.count("get_collections") == 1 and "get_collection" not in many
+    assert many.count("get_multi") == few.count("get_multi")
 
 
 def test_by_severity_counts_open_findings_like_the_rest_summary(manager, collection):

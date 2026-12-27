@@ -3751,13 +3751,19 @@ class SemanticModelsManager(SearchableAsset):
         Matching on the shipped file stems (not on the ``urn:taxonomy:`` prefix)
         matters: user-created taxonomy collections share that prefix.
         """
-        names: set = set(self.bundled_taxonomy_names())
         try:
-            for m in semantic_models_repo.get_multi(self._db, skip=0, limit=10_000):
-                if (m.created_by or "") == "system@startup":
-                    names.add(_sanitize_context_name(m.name))
+            models = semantic_models_repo.get_multi(self._db, skip=0, limit=10_000)
         except Exception as e:
             logger.debug(f"Could not load semantic models for system-source detection: {e}")
+            models = []
+        return self._system_source_names_of(models)
+
+    def _system_source_names_of(self, models: List[Any]) -> set:
+        """``get_system_source_names`` over model rows the caller already read."""
+        names: set = set(self.bundled_taxonomy_names())
+        for m in models:
+            if (m.created_by or "") == "system@startup":
+                names.add(_sanitize_context_name(m.name))
         return names
 
     def get_grouped_concepts(self) -> Dict[str, List[OntologyConcept]]:
@@ -4126,29 +4132,40 @@ class SemanticModelsManager(SearchableAsset):
     # ONTOLOGY LINT (structural quality checks, see ontology_lint.py)
     # ========================================================================
 
-    def _is_third_party_collection(self, collection: Dict[str, Any]) -> bool:
+    def _lint_origins(self) -> Dict[str, Any]:
+        """What tells an imported vocabulary from an authored model, read once
+        for a whole lint run: the system source names, and for each uploaded
+        model's context whether it came from the industry library."""
+        rows = semantic_models_repo.get_multi(self._db, skip=0, limit=10_000)
+        models: Dict[str, bool] = {}
+        for model in rows:
+            iri = f"urn:semantic-model:{_sanitize_context_name(model.name)}"
+            models.setdefault(iri, (model.created_by or "").startswith("system@") or (
+                (model.original_filename or "").endswith("_import.ttl")
+            ))
+        return {"system": self._system_source_names_of(rows), "models": models}
+
+    def _is_third_party_collection(
+        self, collection: Dict[str, Any], origins: Optional[Dict[str, Any]] = None
+    ) -> bool:
         """An imported industry or standard vocabulary, as opposed to a model a
         person authored, uploaded or generated.
 
         Third party: the bundled taxonomies, models of the industry library
-        (``<id>_import.ttl`` or created by a ``system@`` user) and the file
-        contexts registered as imported. A custom collection, and a model a
-        user uploaded, are not.
+        (``<id>_import.ttl`` or created by a ``system@`` user) and the other
+        sources registered as imported (a linked or demo source). A custom
+        collection (the ontology generator saves into one), and a model a user
+        uploaded, are not. ``origins``: the result of ``_lint_origins`` when the
+        caller checks several collections.
         """
         # A custom collection is the user's, whatever its label or key says.
         if collection.get("source_type") == "custom":
             return False
-        if collection.get("source_key") in self.get_system_source_names():
+        if origins is None:
+            origins = self._lint_origins()
+        if collection.get("source_key") in origins["system"]:
             return True
-        iri = collection["iri"]
-        if iri.startswith("urn:semantic-model:"):
-            for model in semantic_models_repo.get_multi(self._db, skip=0, limit=10_000):
-                if f"urn:semantic-model:{_sanitize_context_name(model.name)}" != iri:
-                    continue
-                return (model.created_by or "").startswith("system@") or (
-                    (model.original_filename or "").endswith("_import.ttl")
-                )
-        return True
+        return origins["models"].get(collection["iri"], True)
 
     def _lint_names(self, graph: Graph, iris: List[str]) -> Dict[str, str]:
         names: Dict[str, str] = {}
@@ -4199,20 +4216,24 @@ class SemanticModelsManager(SearchableAsset):
         include_third_party: bool = False,
         include_dismissed: bool = False,
         rules: Optional[List[str]] = None,
+        collection: Optional[Dict[str, Any]] = None,
+        origins: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Every database read of a lint run, as plain data; None when the
         collection does not exist.
 
-        The manager's SQLAlchemy session is not thread-safe: call this on the
-        request's own thread, then hand the result to ``lint_run`` in a worker.
+        ``collection`` and ``origins``: the collection's entry of
+        ``get_collections`` and ``_lint_origins``, when the caller
+        lints several collections (each is one read of everything).
         """
         from src.models.ontology_lint import LintResult
         from src.repositories.ontology_lint_repository import ontology_lint_repo
 
-        collection = self.get_collection(collection_iri)
+        if collection is None:
+            collection = self.get_collection(collection_iri)
         if not collection:
             return None
-        third_party = self._is_third_party_collection(collection)
+        third_party = self._is_third_party_collection(collection, origins)
         result = LintResult(
             collection_iri=collection_iri,
             collection_label=collection.get("label"),
@@ -4299,17 +4320,41 @@ class SemanticModelsManager(SearchableAsset):
         rules: Optional[List[str]] = None,
         known_iris: Optional[Set[str]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Lint one collection / semantic model in the calling thread; None when
-        it does not exist.
+        """Lint one collection / semantic model; None when it does not exist.
 
         An imported industry or standard vocabulary is skipped (``excluded``)
         unless ``include_third_party``. Dismissed findings are left out unless
         ``include_dismissed``; accepted ones stay listed with their state.
-        Blocking: a request handler calls ``lint_prepare`` and then ``lint_run``
-        in a worker thread instead.
+        Blocking (database reads, then seconds of CPU on a big model): a request
+        handler runs it with ``run_in_threadpool``.
         """
         plan = self.lint_prepare(collection_iri, include_third_party, include_dismissed, rules)
         return None if plan is None else self.lint_run(plan, known_iris)
+
+    def lint_collections(
+        self,
+        include_third_party: bool = False,
+        include_dismissed: bool = False,
+        rules: Optional[List[str]] = None,
+    ) -> List[tuple]:
+        """Lint every switched-on collection: ``[(iri, result), ...]``.
+
+        The collections, the uploaded models and the IRIs every model declares
+        are each read once for the whole run, not once per collection.
+        Blocking, like ``lint_collection``.
+        """
+        collections = self.get_collections(include_switched_off=False)
+        origins = self._lint_origins()
+        known = self.lint_known_iris()
+        results = []
+        for collection in collections:
+            plan = self.lint_prepare(
+                collection["iri"], include_third_party, include_dismissed, rules,
+                collection=collection, origins=origins,
+            )
+            result = None if plan is None else self.lint_run(plan, known)
+            results.append((collection["iri"], result))
+        return results
 
     def collection_iri_of_model(self, model_id: str) -> Optional[str]:
         """The collection (context) IRI of an uploaded semantic model, None if unknown."""

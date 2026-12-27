@@ -25,6 +25,7 @@ from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.compliance import CompliancePolicyDb
 from src.db_models.maturity import MaturitySnapshotDb
 from src.db_models.maturity import MaturityLevelDb
+from src.db_models.tags import EntityTagAssociationDb, TagDb, TagNamespaceDb
 from src.repositories.maturity_repository import maturity_repo
 
 CATALOG = 'main'
@@ -126,11 +127,25 @@ def _set_config(monkeypatch, enabled, warehouse_id):
 def _asset(db, location=FQN, *, tags=None):
     asset = AssetDb(
         id=uuid.uuid4(), name=location.split('.')[-1], asset_type_id=_type(db).id,
-        platform='databricks', location=location, status='active', tags=tags or [],
+        platform='databricks', location=location, status='active',
     )
     db.add(asset)
     db.flush()
+    for name in tags or []:
+        _assign_tag(db, str(asset.id), name)
     return str(asset.id)
+
+
+def _assign_tag(db, asset_id, name):
+    """An asset's own tag, on the shared tag store."""
+    namespace = TagNamespaceDb(name=f'gov-{uuid.uuid4().hex[:8]}')
+    db.add(namespace)
+    db.flush()
+    tag = TagDb(name=name, namespace_id=namespace.id, status='active')
+    db.add(tag)
+    db.flush()
+    db.add(EntityTagAssociationDb(tag_id=tag.id, entity_id=asset_id, entity_type='asset'))
+    db.flush()
 
 
 def _type(db):

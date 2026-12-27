@@ -29,8 +29,8 @@ import { Avatar } from '@/components/ui/avatar';
 import { RelativeDate } from '@/components/common/relative-date';
 import { Separator } from '@/components/ui/separator';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
 import { PrincipalPicker } from '@/components/common/principal-picker';
-import { ListItemSkeleton } from '@/components/common/list-view-skeleton';
 import { buildAudienceTokens, parseAudienceTokens, resolveRoleTokenLabel } from '@/lib/audience';
 import {
   Select,
@@ -77,6 +77,12 @@ interface TimelineEntry {
     action?: string;
   };
 }
+
+// Stands in for the comments while they load (see ContentSkeleton)
+const COMMENTS_SAMPLE: TimelineEntry[] = [
+  { id: 's1', type: 'comment', entity_type: 'sample', entity_id: 'sample', title: 'Sample comment', content: 'A comment that spans a line of text.', username: 'user', timestamp: '2026-01-01T00:00:00Z' },
+  { id: 's2', type: 'comment', entity_type: 'sample', entity_id: 'sample', content: 'A second comment, a bit shorter.', username: 'user', timestamp: '2026-01-01T00:00:00Z' },
+];
 
 interface TimelineResponse {
   timeline: TimelineEntry[];
@@ -912,11 +918,35 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
           <ScrollArea className="flex-1" ref={scrollAreaRef}>
             {isFormOpen && CommentForm}
             
-            {!timelineLoaded ? (
-              <ListItemSkeleton count={3} height="h-16" className="p-4 space-y-3" />
-            ) : timeline.length > 0 ? (
+            <ContentSkeleton
+              loading={!timelineLoaded}
+              empty={timeline.length === 0}
+              emptyMessage={
+                <div className="p-4 text-center text-muted-foreground">
+                  {filterType === 'comments' ? (
+                    <>
+                      <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                      <p className="text-sm">{t('comments:empty.commentsTitle')}</p>
+                      <p className="text-xs">{t('comments:empty.commentsSubtitle')}</p>
+                    </>
+                  ) : filterType === 'changes' ? (
+                    <>
+                      <Clock className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                      <p className="text-sm">{t('comments:empty.changesTitle')}</p>
+                      <p className="text-xs">{t('comments:empty.changesSubtitle')}</p>
+                    </>
+                  ) : (
+                    <>
+                      <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                      <p className="text-sm">{t('comments:empty.allTitle')}</p>
+                      <p className="text-xs">{t('comments:empty.allSubtitle')}</p>
+                    </>
+                  )}
+                </div>
+              }
+            >
               <div className="p-4 space-y-3">
-                {timeline.map(entry => (
+                {(!timelineLoaded ? COMMENTS_SAMPLE : timeline).map(entry => (
                   <TimelineItem
                     key={entry.id}
                     entry={entry}
@@ -924,29 +954,7 @@ const CommentSidebar: React.FC<CommentSidebarProps> = ({
                   />
                 ))}
               </div>
-            ) : (
-              <div className="p-4 text-center text-muted-foreground">
-                {filterType === 'comments' ? (
-                  <>
-                    <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                    <p className="text-sm">{t('comments:empty.commentsTitle')}</p>
-                    <p className="text-xs">{t('comments:empty.commentsSubtitle')}</p>
-                  </>
-                ) : filterType === 'changes' ? (
-                  <>
-                    <Clock className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                    <p className="text-sm">{t('comments:empty.changesTitle')}</p>
-                    <p className="text-xs">{t('comments:empty.changesSubtitle')}</p>
-                  </>
-                ) : (
-                  <>
-                    <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
-                    <p className="text-sm">{t('comments:empty.allTitle')}</p>
-                    <p className="text-xs">{t('comments:empty.allSubtitle')}</p>
-                  </>
-                )}
-              </div>
-            )}
+            </ContentSkeleton>
           </ScrollArea>
         </div>
       </SheetContent>

@@ -1,0 +1,117 @@
+  const NOTES = [
+    {
+      id: 'cover',
+      title: 'Who may do what on which data, authored once and compiled to grants',
+      onscreen: 'Title, the promise, and a motif of the wiring graph: {{cover.policies}} policies, {{cover.audiences}} audiences, {{cover.collections}} asset collections.',
+      cues: [['Open', ['One rule model: ODRL 2.2', 'Who, what, where as separate entities', 'Every number computed by Ontos']]],
+      say: 'Access Policies replace the old Entitlements mockup with W3C ODRL, the standard rights language. A policy is authored once, governed like any Ontos entity, and compiled per platform into real grants. This deck walks through one rule, how policies, audiences and asset collections are wired, what the evaluator answers, and how a release becomes tracked grants. Everything you see is computed by Ontos from its retail demo example: {{cover.policies}} policies, {{cover.audiences}} audiences and {{cover.collections}} asset collections.',
+      bullets: [
+        ['Purpose', 'Set the frame: one standard model, separate who and what, and real output rather than mock-ups.'],
+        ['Key nuance', 'The data is the demo example shipped with Ontos. It is illustrative, but the verdicts and grants are what the code produces.'],
+        ['Discovery', 'Which access rules do you maintain today as lists of names in several places?'],
+        ['How to demo live', 'Press → to advance. Load the retail demo in Ontos to show the same entities in the UI.'],
+      ],
+      transition: 'Transition: "Start with what one ODRL policy looks like."',
+    },
+    {
+      id: 'odrl-rule',
+      title: 'An ODRL rule says who may do what on which asset, and names its groups by IRI',
+      onscreen: 'The JSON-LD export of {{rule.name}}, highlighted part by part, beside a panel that explains each part.',
+      cues: [
+        ['Steps', ['1 · policy header', '2 · permission', '3 · prohibition', '4 · references by IRI']],
+        ['Terms', ['Set · Offer · Agreement', 'conflict = prohibit', 'PartyCollection · AssetCollection']],
+      ],
+      say: 'This is the JSON-LD Ontos exports for {{rule.name}}. The header gives the policy an IRI, a type and the Ontos profile, plus the conflict strategy. A permission is action, target and assignee: sales analysts may read the sales data. A prohibition has the same shape, and with conflict set to prohibit it wins whenever both match. The important part is step four: the target and the assignee are not lists of names. They are IRIs of an audience and of asset collections, entities of their own that many policies reuse.',
+      bullets: [
+        ['Purpose', 'Make the ODRL vocabulary concrete with a real export, before showing how the parts connect.'],
+        ['Key nuance', 'ODRL itself defaults conflicts to invalid; Ontos authors policies with prohibit explicitly, so a denial is never silently overridden.'],
+        ['Discovery', 'Do your current rules ever need an explicit "never", or only grants?'],
+        ['How to demo live', '↓ / ↑ or 1–4 step through the parts. Open the policy in Ontos and download its JSON-LD; it matches this slide. "Validate with SHACL" checks it against the shapes.'],
+      ],
+      transition: 'Transition: "So how do those references connect across the whole example?"',
+    },
+    {
+      id: 'wiring',
+      title: 'Policies hold the rules; audiences and asset collections are the reusable who and what they point at',
+      onscreen: 'One graph, left to right: principals, audiences, policies, assets, target. Four lenses restyle it.',
+      cues: [
+        ['Lenses', ['References', 'Who · audiences', 'What · assets', 'Compiles for the target']],
+        ['Facts', ['{{net.audRefs}} rules name an audience', 'one audience is dynamic', 'the Offer has no assignee']],
+      ],
+      say: 'Here is the whole example as references. Audiences collect principals: groups, users, or, for Data Stewards, a business role, resolved when access is checked. Policies point at audiences as assignee and at assets as target; {{net.audRefs}} rules reuse {{cover.audiences}} audiences instead of repeating names. On the right, asset collections bundle Unity Catalog securables, and a rule can also name one securable directly. The last lens shows what the compiler does for the target: two policies become grants, two wait for duties, the steward policy has no static principals to grant to, and the draft is never evaluated.',
+      bullets: [
+        ['Purpose', 'Answer the core question: how policies, audiences and asset collections are wired together.'],
+        ['Key nuance', 'Audiences replace the old personas, but they are orthogonal to Teams: Teams say who works on an Ontos entity, audiences say who gets data access.'],
+        ['Discovery', 'Which of your groups would become audiences, and which should be dynamic by role?'],
+        ['How to demo live', 'Step through the four lenses with ↓ / ↑ or 1–4. In Ontos, open an audience to show its members picked from Entra ID or typed as badges.'],
+      ],
+      transition: 'Transition: "With that wiring, what does a person actually get?"',
+    },
+    {
+      id: 'verdicts',
+      title: 'Only {{mx.applies}} of {{mx.cells}} requests meet a rule, and a prohibition beats a permission for the same person',
+      onscreen: 'A persona × request matrix of evaluator verdicts beside a drawer with the matched rules and the explanation.',
+      cues: [
+        ['Counts', ['{{mx.allow}} allow', '{{mx.pending}} pending duties', '{{mx.deny}} deny']],
+        ['Drawer', ['matched rules as chips', 'the evaluator explanation', 'why the person matched']],
+      ],
+      say: 'Six personas ask for seven things, and each cell is what check-access returns. Only {{mx.applies}} of {{mx.cells}} requests meet any rule; everything else is denied by default. The selected cell is the point of the prohibition: Alice is a sales analyst, so she reads sales data, but the same audience is prohibited from HR records, and prohibit wins. Pending means allowed once duties are done: HR partners must acknowledge the terms, and the Offer on sales orders makes {{mx.offerOnly}} requests conditional for people outside Sales Analysts, who would request access.',
+      bullets: [
+        ['Purpose', 'Show that verdicts are explainable: every cell names the rules that decided it.'],
+        ['Key nuance', 'Pending is not a grant: the compiler withholds those permissions until the duty is fulfilled.'],
+        ['Discovery', 'Which of your access requests would you want answered with "yes, once you accept the terms"?'],
+        ['How to demo live', 'Click Hugo on hr.employees, then Farah on modify invoices (↓ / ↑ walk the cells in reading order). The same check runs in Ontos on every policy page.'],
+      ],
+      transition: 'Transition: "Verdicts are the preview. Next: how this reaches Unity Catalog."',
+    },
+    {
+      id: 'release-pipeline',
+      title: 'Active policies compile to {{pipe.grants}} grants that ship as a reviewed release and stay tracked',
+      onscreen: 'Five stages in a row, a token moving along, each stage with its computed readout.',
+      cues: [
+        ['Stages', ['Compile', 'Review', 'Deliver', 'Ledger', 'Reconcile']],
+        ['Numbers', ['{{pipe.grants}} grants', '{{pipe.sql}} statements', 'modes {{pipe.modes}}']],
+      ],
+      say: 'One release, stage by stage. Compile turns the active policies into {{pipe.grants}} grants, including the parent USE grants, and withholds what duties still gate: {{pipe.gated}}. The plan becomes a Policy Release that is reviewed with separation of duties. Delivery follows the target: it allows {{pipe.modes}}, so Direct is refused and the release ships as a runbook of {{pipe.sql}} statements. Once an admin confirms it was applied, every grant is a ledger row, and reconcile later diffs the ledger with the live platform.',
+      bullets: [
+        ['Purpose', 'Show that applying grants and tracking grants are separate steps, both governed.'],
+        ['Key nuance', 'Ontos never assumes a Manual or Git release was applied until an admin confirms it; Direct delivery confirms itself.'],
+        ['Discovery', 'Which delivery mode fits your change process: SDK, Git for your CI, or a runbook?'],
+        ['How to demo live', '↓ / ↑ or 1–5 move the release through the stages. In Ontos, open Releases on the demo target, compile, request review and deliver. The live test against a scratch catalog runs the Direct path.'],
+      ],
+      transition: 'Transition: "What does the ledger buy you after delivery?"',
+    },
+    {
+      id: 'grant-ledger',
+      title: 'The ledger knows every grant Ontos made, so drift on the platform shows up as a diff, not a surprise',
+      onscreen: 'The release as {{led.rows}} ledger rows with privilege chips; implied, time-bound and drifted grants highlighted in turn.',
+      cues: [
+        ['Highlights', ['implied USE grants', '{{led.timebound}} expire {{led.expiry}}', 'drift: {{drift.summary}}']],
+      ],
+      say: 'These are the {{led.rows}} statements of the release as ledger rows. Implied grants are the USE privileges a principal needs on parent catalogs and schemas; the adapter adds them. Time-bound grants carry their expiry from the rule: {{led.timebound}} finance grants end on {{led.expiry}}, and Ontos revokes them through a revocation release. In the last step the live state differs: someone revoked a SELECT and granted a MODIFY by hand. Reconcile reports {{drift.summary}}, and changes nothing back. Admins decide.',
+      bullets: [
+        ['Purpose', 'Make the value of tracking tangible: expiry and drift come for free once grants are in a ledger.'],
+        ['Key nuance', 'The drift step uses an illustrative live state; the report itself is what Ontos computes from it.'],
+        ['Discovery', 'Who in your team would own a drift report, and how often should it run?'],
+        ['How to demo live', '↓ / ↑ or 1–4 change the highlight. Show the Grant Ledger and Drift panels on the target page. The reconcile job runs on the target\'s cron.'],
+      ],
+      transition: 'Transition: "So what does this add up to?"',
+    },
+    {
+      id: 'next-steps',
+      title: 'One rule model drives the verdict, the grant and the drift report, and a few gaps remain open',
+      onscreen: 'Three computed findings on the left, three open questions on the right.',
+      cues: [
+        ['Findings', ['{{net.audRefs}} rules reuse audiences', '{{mx.applies}} of {{mx.cells}} requests meet a rule', '{{pipe.grants}} grants · {{drift.summary}}']],
+        ['Questions', ['IdP attributes for audiences', 'which products publish an Offer', 'report-only drift or revert']],
+      ],
+      say: 'Three findings. References keep the model small: {{net.audRefs}} rules reuse {{cover.audiences}} audiences. The same rules answer check-access, {{mx.applies}} of {{mx.cells}} requests here, and compile to {{pipe.grants}} grants that stay tracked, so drift appears as a diff. The open questions are about policy, not code: where audience attributes come from beyond Ontos business roles, which data products should publish terms as an Offer, and whether drift should ever be reverted automatically.',
+      bullets: [
+        ['Purpose', 'Turn the walk-through into decisions the audience owns.'],
+        ['Key nuance', 'Drift is report-only by design today; automatic revert is a deliberate choice, not a missing feature.'],
+        ['Discovery', 'Which of the three questions blocks adoption for you?'],
+        ['How to demo live', 'Leave this slide up for the discussion. Home returns to the cover.'],
+      ],
+      transition: 'Transition: "Which question should we answer first?"',
+    },
+  ];

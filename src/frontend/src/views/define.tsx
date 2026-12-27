@@ -33,7 +33,7 @@ import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/feature-access-levels';
 import { GuidedGenerateDialog } from '@/components/concepts/guided-generate-dialog';
-import { Skeleton } from '@/components/ui/skeleton';
+import { ContentSkeleton } from '@/components/common/content-skeleton';
 
 // A recent creation-work item shown in the "In progress" list. Sourced from the
 // ontology generator runs endpoint (real data). Imports do not yet have a
@@ -45,6 +45,11 @@ interface GenerationRunSummary {
   created_at?: string | null;
   step_count?: number;
 }
+
+// Stands in for the in-progress runs while they load (see ContentSkeleton)
+const IN_PROGRESS_SAMPLE: GenerationRunSummary[] = [
+  { run_id: 'sample', status: 'completed', progress_message: 'Draft not yet assigned to a concept scheme.', created_at: '2026-01-01T00:00:00Z', step_count: 4 },
+];
 
 function localeForFormatting(locale?: string): string {
   try {
@@ -486,31 +491,18 @@ export default function DefineView() {
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
         {t('semantic-models:define.inProgress', 'In progress')}
       </h3>
-      {runsLoading ? (
-        <div
-          className="space-y-2 py-1"
-          data-testid="define-runs-loading"
-          role="status"
-          aria-live="polite"
-        >
-          <span className="sr-only">{t('semantic-models:define.runsLoading')}</span>
-          {[0, 1].map((row) => (
-            <div key={row} className="flex items-center gap-3 rounded-lg border px-3 py-2">
-              <Skeleton className="h-7 w-7 rounded-md" />
-              <Skeleton className="h-4 w-24" />
-              <Skeleton className="h-5 w-16 rounded-full" />
-              <Skeleton className="h-4 flex-1" />
-              <Skeleton className="h-4 w-20" />
-            </div>
-          ))}
-        </div>
-      ) : inProgress.length === 0 ? (
-        <p className="text-sm text-muted-foreground py-4">
-          {t('semantic-models:define.noInProgress', 'No creation work in progress. Start with one of the paths above.')}
-        </p>
-      ) : (
+      <ContentSkeleton
+        loading={runsLoading}
+        label={t('semantic-models:define.runsLoading')}
+        empty={inProgress.length === 0}
+        emptyMessage={
+          <p className="text-sm text-muted-foreground py-4">
+            {t('semantic-models:define.noInProgress', 'No creation work in progress. Start with one of the paths above.')}
+          </p>
+        }
+      >
         <div className="flex flex-col gap-1.5">
-          {inProgressPage.map((run) => (
+          {(runsLoading ? IN_PROGRESS_SAMPLE : inProgressPage).map((run) => (
             <Card key={run.run_id}>
               {/* Thin, single-line row: icon · name+status · message · metadata
                   (time, steps) all on ONE line, then the Review action. The
@@ -558,15 +550,18 @@ export default function DefineView() {
               </CardContent>
             </Card>
           ))}
-          <PaginationControls
-            page={inProgressPageNum}
-            pageCount={inProgressPageCount}
-            onPageChange={setInProgressPage}
-            pageSize={inProgressPageSize}
-            onPageSizeChange={setInProgressPageSize}
-          />
+          {/* Not while loading: the sample row alone is about the height of the empty message */}
+          {!runsLoading && (
+            <PaginationControls
+              page={inProgressPageNum}
+              pageCount={inProgressPageCount}
+              onPageChange={setInProgressPage}
+              pageSize={inProgressPageSize}
+              onPageSizeChange={setInProgressPageSize}
+            />
+          )}
         </div>
-      )}
+      </ContentSkeleton>
 
       {/* Author: create a new concept scheme in place (reuses the collection
           editor; a collection IS a concept scheme in the domain model). */}

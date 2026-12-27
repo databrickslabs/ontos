@@ -22,7 +22,10 @@ jobs:
     runs-on:
       group: databrickslabs-protected-runner-group
       labels: linux-ubuntu-latest
-    timeout-minutes: 15
+    # The suite runs 13-15 min on development since the 1.2 merges (ARF alone
+    # adds ~30 migrations and their tests). 15 cancelled #1926 in the merge
+    # queue; 25 leaves headroom without hiding a hung run for long.
+    timeout-minutes: 25
     permissions:
       contents: read
       id-token: write # JFrog OIDC

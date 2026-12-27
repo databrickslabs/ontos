@@ -651,6 +651,28 @@ Navigate to **Domains** to see all domains in your organization. The view shows:
 
 **Note**: Changing a domain name may affect references in teams, products, and contracts.
 
+### Marking Tables With Their Unity Catalog Domains
+
+A domain linked to a Unity Catalog domain (through the domain tree sync) can also mark
+its tables the way Unity Catalog does: with a governed tag named after the domain and
+**no value**, which is what Unity Catalog domains require (`SET TAGS ('Sales')`; a value
+such as `'Sales' = 'true'` is rejected). The *Unity Catalog Tag Sync* job (Settings →
+Background Jobs) does this when you turn on the **Unity Catalog domain tags** card on the
+**Data Domain** tab of its tag configuration. It is off by default and has no key or value
+to set.
+
+- Each table gets one tag per linked domain it belongs to, primary and additional
+  domains alike (a table in *Sales* and *Finance* gets both tags).
+- Only domains linked to a Unity Catalog domain are used. The tag key is the domain name
+  exactly as written, because a linked domain's name is the Unity Catalog domain's tag key.
+- A linked domain whose name can't be a tag key (it has `, . : - / = '` a backtick or a
+  backslash, spaces at either end, or more than 255 characters) gets no tag, and the run output
+  warns with the name. Rename the domain to fix it.
+- Tables only: schemas and catalogs get no domain tag from this job. A tag is removed
+  when the table leaves the domain or the domain is unlinked.
+- It does not replace the `ontos_data_domain_name` entry, which keeps writing the domain
+  name as a value.
+
 ### Domain Best Practices
 
 - **Start Simple**: Begin with 3-7 top-level domains aligned to major business areas
@@ -714,6 +736,8 @@ Team members inherit roles from their Databricks groups by default. You can over
 3. Choose a different role (e.g., promote to Data Steward within this team)
 
 **Use Case**: A user is normally a "Data Consumer" globally, but acts as "Data Producer" for their team's domain.
+
+A role override grants the role's **feature permissions only**, added to the member's other roles (each feature gets the highest level). It does not carry the role's other settings: the override never makes the member an Ontos admin, and grants no approval privileges, no permission to adopt entity IDs from imported files, and no deployment policy. Those come only from roles the user holds directly, through **Assigned Groups** or **Assigned Users** on the role.
 
 ### Team Composition Guidelines
 
@@ -3002,7 +3026,7 @@ Users can have different roles in different teams:
 - In "analytics-team": **Data Producer** (override)
 - In "finance-domain-team": **Data Steward** (override)
 
-This allows flexible, context-specific permissions.
+This allows flexible, context-specific permissions. An override grants feature permissions only: the role's admin flag, approval privileges, ID adoption and deployment policy apply only to users who hold the role directly (see [Role Overrides](#role-overrides)).
 
 ---
 

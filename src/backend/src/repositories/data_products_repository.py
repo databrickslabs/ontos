@@ -5,11 +5,13 @@ This module implements the repository layer for ODPS v1.0.0 Data Products.
 Handles mapping between API models (Pydantic) and DB models (SQLAlchemy).
 """
 
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, joinedload, subqueryload
 from sqlalchemy import select, distinct, or_, and_
 from typing import Iterable, List, Optional, Any, Dict, Set, Tuple, Union
 import json
 
+from src.common.read_projection import ReadProjection
+from src.common.database import ManagerSession
 from src.common.repository import CRUDBase, coerce_uuid
 from src.common.version_visibility import not_others_personal_draft
 from src.common.product_read_rule import (
@@ -20,6 +22,7 @@ from src.common.product_read_rule import (
 )
 from src.db_models.domain_associations import EntityDomainAssociationDb
 from src.repositories.entity_domain_association_repository import entity_domain_repo
+from src.models.data_products import COMPLIANCE_UNMATCHED_PROPERTY
 from src.models.data_products import (
     DataProduct as DataProductApi,
     DataProductCreate,
@@ -382,7 +385,21 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
 
             # 4. Update Custom Properties (replace all)
             if 'customProperties' in update_data:
+                # The product API hides the compliance values an import couldn't
+                # write, so an edit doesn't send them back, and the manager drops
+                # them from an edit by a caller who may not write values: keep the
+                # stored ones unless the payload has them.
+                incoming = {p.get('property') for p in update_data['customProperties'] or []}
+                kept = [
+                    p for p in db_obj.custom_properties
+                    if p.property == COMPLIANCE_UNMATCHED_PROPERTY
+                    and COMPLIANCE_UNMATCHED_PROPERTY not in incoming
+                ]
                 db_obj.custom_properties.clear()
+                db_obj.custom_properties.extend(
+                    CustomPropertyDb(property=p.property, value=p.value, description=p.description)
+                    for p in kept
+                )
                 for prop_dict in update_data['customProperties'] or []:
                     value_str = _serialize_custom_property_value(prop_dict.get('value'))
                     prop_obj = CustomPropertyDb(
@@ -630,6 +647,7 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
         caller_team_ids: Optional[List[str]] = None,
         caller_project_ids: Optional[List[str]] = None,
         caller_username: Optional[str] = None,
+        read_projection: bool = False,
     ) -> List[DataProductDb]:
         """Get multiple ODPS v1.0.0 Data Products with all relationships eagerly loaded.
 
@@ -672,17 +690,10 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
             f"projects: {len(caller_project_ids) if caller_project_ids else 0})"
         )
         try:
-            query = db.query(self.model).options(
-                selectinload(self.model.description),
-                selectinload(self.model.authoritative_definitions),
-                selectinload(self.model.custom_properties),
-                selectinload(self.model.input_ports),
-                selectinload(self.model.output_ports).selectinload(OutputPortDb.sbom),
-                selectinload(self.model.output_ports).selectinload(OutputPortDb.input_contracts),
-                selectinload(self.model.management_ports),
-                selectinload(self.model.support_channels),
-                selectinload(self.model.team).selectinload(DataProductTeamDb.members)
-            )
+            # A LIMIT/OFFSET without unique ordering can select different parents
+            # in subquery eager loads. Keep ID-based select-in loading for pages.
+            collection_loader = subqueryload if not skip and limit is None else selectinload
+            query = db.query(self.model)
 
             if not is_admin:
                 # Build ownership-scope filter from caller context. Each clause
@@ -734,11 +745,65 @@ class DataProductRepository(CRUDBase[DataProductDb, DataProductCreate, DataProdu
                     )
                 )
 
+            if read_projection and not skip and limit is None:
+                return self._read_projections(db, query)
+            query = query.options(
+                joinedload(self.model.description),
+                collection_loader(self.model.authoritative_definitions),
+                collection_loader(self.model.custom_properties),
+                collection_loader(self.model.input_ports),
+                collection_loader(self.model.output_ports).selectinload(OutputPortDb.sbom),
+                collection_loader(self.model.output_ports).selectinload(OutputPortDb.input_contracts),
+                collection_loader(self.model.management_ports),
+                collection_loader(self.model.support_channels),
+                joinedload(self.model.team).selectinload(DataProductTeamDb.members)
+            )
             return query.offset(skip).limit(limit).all()
         except Exception as e:
             logger.error(f"Database error fetching multiple ODPS DataProducts: {e}", exc_info=True)
             db.rollback()
             raise
+
+    def _read_projections(self, db, query):
+        """Read parent values without allocating instrumented parent collections."""
+        session = db.current() if isinstance(db, ManagerSession) else db
+        rows = query.with_entities(*self.model.__table__.c).all()
+        products = {
+            str(row.id): ReadProjection(dict(row._mapping), session=session,
+                                       table=self.model.__table__)
+            for row in rows
+        }
+        if not products:
+            return []
+        ids = list(products)
+        for name in ("description", "authoritative_definitions", "custom_properties",
+                     "input_ports", "output_ports", "management_ports", "support_channels", "team"):
+            relationship = getattr(self.model, name).property
+            child = relationship.mapper.class_
+            for product in products.values():
+                setattr(product, name, [] if relationship.uselist else None)
+            for offset in range(0, len(ids), 500):
+                children = db.query(child).filter(child.product_id.in_(ids[offset:offset + 500]))
+                if name == "output_ports":
+                    children = children.options(selectinload(child.sbom), selectinload(child.input_contracts))
+                elif name == "team":
+                    children = children.options(selectinload(child.members))
+                for row in children.all():
+                    product = products[str(row.product_id)]
+                    if relationship.uselist:
+                        getattr(product, name).append(row)
+                    else:
+                        setattr(product, name, row)
+        type_model = self.model.product_type.property.mapper.class_
+        type_ids = list({p.product_type_id for p in products.values()
+                         if p.product_type_id is not None})
+        types = {}
+        for offset in range(0, len(type_ids), 500):
+            types.update({str(row.id): row for row in db.query(type_model).filter(
+                type_model.id.in_(type_ids[offset:offset + 500])).all()})
+        for product in products.values():
+            product.product_type = types.get(str(product.product_type_id))
+        return list(products.values())
 
     # --- ODPS-specific queries ---
 

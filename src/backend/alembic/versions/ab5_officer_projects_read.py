@@ -60,7 +60,7 @@ ROLE = 'Security Officer'
 
 # FeatureAccessLevel values and their order (features.ACCESS_LEVEL_ORDER). A feature at or
 # above its grant already has it.
-_LEVEL_RANK = {'None': 0, 'Read-only': 1, 'Filtered': 2, 'Read/Write': 3, 'Full': 4, 'Admin': 5}
+_LEVEL_RANK = {'None': 0, 'Read-only': 1, 'Use': 1.5, 'Filtered': 2, 'Read/Write': 3, 'Full': 4, 'Admin': 5}
 
 # Names the Settings > Roles page shows, for the skip warning.
 _FEATURE_NAMES = {'projects': 'Projects', 'data-domains': 'Data Domains'}

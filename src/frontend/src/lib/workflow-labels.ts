@@ -6,6 +6,7 @@
  */
 
 import { TFunction } from 'i18next';
+import { GROUP_PRINCIPAL_PREFIX, workflowPrincipalLabel } from './workflow-principals';
 import {
   Shield,
   UserCheck,
@@ -401,7 +402,7 @@ export const SUPPORTED_TRIGGER_ENTITY_MAP: Record<string, string[]> = {
   on_certify: ['data_contract', 'data_product'],
   on_decertify: ['data_contract', 'data_product'],
   // Request triggers
-  on_request_review: ['data_contract', 'data_product', 'data_asset_review', 'metadata_generation_run'],
+  on_request_review: ['data_contract', 'data_product', 'data_asset_review', 'metadata_generation_run', 'authority_relation'],
   on_request_access: ['access_grant', 'role', 'project'],
   on_request_publish: ['data_contract', 'data_product'],
   on_request_deploy: ['data_contract'],
@@ -581,7 +582,15 @@ export function resolveRecipientDisplay(
     return value;
   }
 
-  // Fallback: return raw value (might be email or legacy role name)
-  return value;
+  // Fallback: the raw value (an email, a legacy role name, a list), with the ids a
+  // group principal is stored with left out (``group:<name>;id=..``, #1789)
+  return value.includes(GROUP_PRINCIPAL_PREFIX)
+    ? value.split(',').map((segment) => {
+        const trimmed = segment.trim();
+        return trimmed.startsWith(GROUP_PRINCIPAL_PREFIX)
+          ? segment.replace(trimmed, workflowPrincipalLabel(trimmed))
+          : segment;
+      }).join(',')
+    : value;
 }
 

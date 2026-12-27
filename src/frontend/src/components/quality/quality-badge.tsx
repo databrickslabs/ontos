@@ -40,6 +40,9 @@ export function QualityBadge({
   useEffect(() => {
     if (!entityType || !entityId) return;
     let cancelled = false;
+    // Another entity: drop the previous one's summary until this one arrives
+    setSummary(null);
+    setLoaded(false);
 
     const url = productAggregation
       ? `/api/data-products/${entityId}/quality-summary`
@@ -64,6 +67,9 @@ export function QualityBadge({
       cancelled = true;
     };
   }, [entityType, entityId, productAggregation, get]);
+
+  // Nothing while loading, as most entities have no measurements: a skeleton
+  // pill that then collapses would shift every card in a list
 
   if (!loaded || !summary || summary.items_count === 0) {
     return null;

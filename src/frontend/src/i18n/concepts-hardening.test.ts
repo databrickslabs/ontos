@@ -86,9 +86,9 @@ describe('Concept UI hardening', () => {
       'components/semantic/turtle-serialization-panel.tsx',
     ];
 
-    // The Skeleton primitive or the shared, layout-matched skeletons
-    // (components/common/list-view-skeleton.tsx, content-skeleton.tsx; #297)
-    const skeletonImport = /from '@\/components\/(ui\/skeleton|common\/list-view-skeleton|common\/content-skeleton)'/;
+    // The shared, layout-matched skeletons (components/common/list-view-skeleton.tsx,
+    // content-skeleton.tsx); the ui/skeleton primitive only through them (#297)
+    const skeletonImport = /from '@\/components\/common\/(list-view-skeleton|content-skeleton)'/;
     const skeletonElement = /<(Skeleton|SkeletonLine|SkeletonBlock|ContentSkeleton|[A-Z]\w*Skeleton)\b/;
     for (const file of files) {
       const source = readFileSync(resolve(sourceRoot, file), 'utf8');

@@ -63,34 +63,15 @@ def has_decided(notification: Any, user_info: Any) -> bool:
     return bool(caller & decided_by_users(notification))
 
 
-def decided_for(
-    notification: Any, user_info: Any, waiting: Optional[Dict[str, str]] = None,
-) -> bool:
+def decided_for(notification: Any, user_info: Any) -> bool:
     """Whether the approval notification is decided as far as ``user_info`` is concerned.
 
-    Decided for the caller: they decided the step through another target (#1552), or
-    the row is handled and its decision is their own. Decided for everyone: the step
-    is no longer waiting (the decision ended it). A handled row of a step still
-    waiting (``waiting``, see ``paused_steps``) stays open for the other approvers.
+    Decided for the caller: they decided the step through another target (#1552).
+    Decided for everyone: the row is handled. A handled row's target is decided (a
+    require_all step still waiting for other targets included), so no member of the
+    group or role it names has anything left to do with it (#1733, #1789).
     """
-    if has_decided(notification, user_info):
-        return True
-    if not is_handled(notification):
-        return False
-    if user_info is not None:
-        caller = {
-            str(v).strip().lower()
-            for v in (getattr(user_info, 'email', None), getattr(user_info, 'username', None)) if v
-        }
-        handled_by = str(_payload(notification).get('handled_by') or '').strip().lower()
-        if handled_by and handled_by in caller:
-            return True
-    payload = _payload(notification)
-    step_id = payload.get('step_id')
-    still_waiting = bool(step_id) and bool(waiting) and (
-        (waiting or {}).get(payload.get('execution_id')) == step_id
-    )
-    return not still_waiting
+    return has_decided(notification, user_info) or is_handled(notification)
 
 
 def execution_approvals(db: Session, execution_id: str) -> List[NotificationDb]:

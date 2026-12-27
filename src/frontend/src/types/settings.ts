@@ -5,6 +5,7 @@ import type { DeploymentPolicy } from './deployment-policy';
 export enum FeatureAccessLevel {
     NONE = "None",
     READ_ONLY = "Read-only",
+    USE = "Use",
     READ_WRITE = "Read/Write",
     FILTERED = "Filtered",
     FULL = "Full",

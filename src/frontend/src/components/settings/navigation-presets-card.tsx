@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Undo2, Wand2 } from 'lucide-react';
+import { Undo2, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -25,6 +25,7 @@ import {
   type NavigationPresetsResponse,
   type NavigationPresetUndoResult,
 } from '@/types/navigation-presets';
+import { ActionSpinner } from '@/components/ui/action-spinner';
 
 /** Errors the preset endpoints send with a code, each with its own translated text. */
 const CODED_ERRORS = ['navigation_preset_nothing_to_undo', 'navigation_preset_unknown'];
@@ -231,7 +232,7 @@ export default function NavigationPresetsCard({ onChanged }: NavigationPresetsCa
         {loadError && (
           <p className="text-sm text-destructive">{t('settings:navigationPresets.loadFailed')}</p>
         )}
-        {!data && !loadError && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
+        {!data && !loadError && <ActionSpinner className="h-5 w-5 text-muted-foreground" />}
         {data && (
           <>
             <RadioGroup value={selectedId} onValueChange={setSelectedId} className="gap-3">
@@ -277,7 +278,7 @@ export default function NavigationPresetsCard({ onChanged }: NavigationPresetsCa
                   changedCount === 0 ? t('settings:navigationPresets.nothingToApply') : undefined
                 }
               >
-                {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {busy && <ActionSpinner className="mr-2" />}
                 {t('settings:navigationPresets.actions.apply')}
               </Button>
               {lastApplied && (

@@ -69,6 +69,7 @@ const getHighestAccessLevelName = (
     switch (maxLevel) {
         case FeatureAccessLevel.ADMIN: return t('common:userInfo.accessLevel.admin');
         case FeatureAccessLevel.READ_WRITE: return t('common:userInfo.accessLevel.readWrite');
+        case FeatureAccessLevel.USE: return t('common:userInfo.accessLevel.use');
         case FeatureAccessLevel.READ_ONLY: return t('common:userInfo.accessLevel.readOnly');
         case FeatureAccessLevel.NONE: return t('common:userInfo.accessLevel.none');
         default: return t('common:userInfo.accessLevel.unknown');

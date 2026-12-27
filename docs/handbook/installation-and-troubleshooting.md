@@ -102,13 +102,11 @@ mechanisms cover this:
   **first-start-only** seeding: subsequent app restarts do not
   re-merge changes to the env var. Post-deploy admin changes go
   through Settings → RBAC or direct SQL.
-- **Email-as-implicit-group fallback** — when SCIM returns an empty
-  group list for a user (typical on FEVM workspaces, or when the SP
-  lacks `iam.current-user:read`), the user's email is injected as a
-  synthetic group name so a direct `Admin.assigned_groups = ["alice@..."]`
-  entry can still match. The fallback is non-additive — it only
-  fires when SCIM returned zero groups, never alongside real groups.
-  Use it as a recovery escape hatch, not as a primary admin path.
+- **An email entry** — when SCIM returns no groups for a user (typical on
+  FEVM workspaces, or when the SP lacks `iam.current-user:read`), put the
+  user's email in `Admin.assigned_groups` (or in `APP_ADMIN_DEFAULT_GROUPS`):
+  an email there names that user. Ontos no longer makes the email a group
+  (#1789). Use it as a recovery escape hatch, not as a primary admin path.
 
 See [Roles and RBAC](roles-and-rbac.md#permission-model) for the full
 permission model.
@@ -283,6 +281,29 @@ Two common causes:
   so the Admin role was seeded with an empty group list. Fix: edit
   Settings → RBAC manually, or rewrite `Admin.assigned_groups` via
   SQL.
+
+##### "Ontos can't read your workspace groups" {#identity-degraded}
+
+The profile dialog shows this warning when Ontos couldn't read the
+user from Databricks. Ontos then keeps the user signed in with the
+email the Apps proxy forwarded and uses it as the only group, so
+only roles assigned to that email apply. Before this fallback
+existed, every request from such a user failed with a 500. The
+backend log line `identity_issue=<code>` names the cause:
+
+- `scope_missing`: the forwarded user token lacks the scopes needed
+  to read the user. This usually means the user did not accept the
+  app's consent prompt for the current scope set. See
+  [OAuth scope changes](#oauth-scope-changes).
+- `user_token_missing`: the proxy forwarded no
+  `x-forwarded-access-token`, and the app's service principal could
+  not look the user up either. Check that user authorization (OBO) is
+  enabled for the app.
+- `lookup_failed`: the user token was present, but reading the user
+  failed for another reason. The log entry has the SDK error.
+- `groups_unavailable`: the user was read, but SCIM returned no
+  groups. This is the
+  [email-as-implicit-group fallback](#first-admin-bootstrap).
 
 ##### 403 on data products or contracts the user should be able to see {#unexpected-403}
 

@@ -12,7 +12,7 @@ from src.common.logging import get_logger
 logger = get_logger(__name__)
 
 # Entity types whose ladder doesn't include the shared ``all`` levels
-OWN_LADDER_ENTITY_TYPES = frozenset({"Asset"})
+OWN_LADDER_ENTITY_TYPES = frozenset({"Asset", "AuthorityRelation"})
 # Entity types the shared ``all`` levels apply to
 SHARED_LEVEL_ENTITY_TYPES = ("DataProduct", "DataContract")
 
@@ -475,4 +475,96 @@ class MaturityLevelRepository:
 
         return created_levels
 
+    def _ensure_authority_gate(self, db: Session, *, level_order: int, gate_name: str, rule: str) -> None:
+        """Add one AR maturity gate to a level, unless its policy already exists (by slug)."""
+        from src.db_models.compliance import CompliancePolicyDb
+        import uuid as _uuid
+
+        slug = f"ar-maturity-{level_order}-{gate_name.lower().replace(' ', '-')}"
+        if db.query(CompliancePolicyDb).filter(CompliancePolicyDb.slug == slug).first() is not None:
+            return
+        level = db.query(MaturityLevelDb).filter(
+            MaturityLevelDb.entity_type == "AuthorityRelation",
+            MaturityLevelDb.level_order == level_order,
+        ).first()
+        if level is None:
+            return
+        policy = CompliancePolicyDb(
+            id=str(_uuid.uuid4()), slug=slug,
+            name=f"[AR Maturity L{level_order}] {gate_name}",
+            description=f"ARF maturity gate for level '{level.name}': {gate_name}",
+            failure_message=f"Gate failed: {gate_name}", rule=rule,
+            category="Authority Maturity", severity="high", is_active=True,
+        )
+        db.add(policy)
+        db.flush()
+        self.add_gate(db, maturity_level_id=level.id, compliance_policy_id=policy.id, required=True,
+                      display_order=len(level.gates) if getattr(level, "gates", None) else 99)
+        logger.info("Added AR maturity gate '%s' to level %s", gate_name, level_order)
+
+    def seed_authority_defaults(self, db: Session) -> List[MaturityLevelDb]:
+        """Seed the ARF-specific 4-level Authority Maturity ladder + gates.
+
+        Distinct from the data-product/contract model: levels are scoped to
+        entity_type="AuthorityRelation" and gated by compliance policies that
+        assert on the AR entity dict. Only seeds if no AuthorityRelation levels
+        exist yet (idempotent; independent of the "all"/product levels).
+        """
+        ar_empty = self.is_empty(db, entity_type="AuthorityRelation")
+        logger.info(f"seed_authority_defaults: AuthorityRelation levels empty? {ar_empty}")
+        if not ar_empty:
+            # Installs seeded before a gate existed get it added here (idempotent, by policy slug).
+            self._ensure_authority_gate(db, level_order=4, gate_name="Affirmed by each function",
+                                        rule="ASSERT obj.functions_covered = True")
+            return self.get_all_ordered(db, entity_type="AuthorityRelation")
+
+        LEVELS = [
+            {
+                "level_order": 1, "name": "Documented", "entity_type": "AuthorityRelation",
+                "description": "The authority rule is captured with a name.",
+                "icon": "file-text", "color": "blue",
+                "gates": [
+                    {"name": "Name is defined", "rule": "ASSERT obj.name != ''",
+                     "severity": "high", "category": "Authority Maturity"},
+                ],
+            },
+            {
+                "level_order": 2, "name": "Object-Resolved", "entity_type": "AuthorityRelation",
+                "description": "The relation names a concrete object it governs.",
+                "icon": "book-open", "color": "cyan",
+                "gates": [
+                    {"name": "Object resolved", "rule": "ASSERT obj.has_object = True",
+                     "severity": "high", "category": "Authority Maturity"},
+                ],
+            },
+            {
+                "level_order": 3, "name": "DNA-Measured", "entity_type": "AuthorityRelation",
+                "description": "Evidence is bound and the DNA-Coefficient has been computed.",
+                "icon": "activity", "color": "amber",
+                "gates": [
+                    {"name": "Evidence bound", "rule": "ASSERT obj.has_evidence = True",
+                     "severity": "high", "category": "Authority Maturity"},
+                    {"name": "DNA-Coefficient measured", "rule": "ASSERT obj.dna_measured = True",
+                     "severity": "high", "category": "Authority Maturity"},
+                ],
+            },
+            {
+                "level_order": 4, "name": "N-Functionally-Affirmed", "entity_type": "AuthorityRelation",
+                "description": "Divergence is within its ceiling, every required approver has affirmed, and each function has an affirmer.",
+                "icon": "shield-check", "color": "purple",
+                "gates": [
+                    {"name": "Within divergence ceiling", "rule": "ASSERT obj.dna_within_ceiling = True",
+                     "severity": "high", "category": "Authority Maturity"},
+                    {"name": "Fully affirmed", "rule": "ASSERT obj.fully_affirmed = True",
+                     "severity": "high", "category": "Authority Maturity"},
+                    {"name": "Affirmed by each function", "rule": "ASSERT obj.functions_covered = True",
+                     "severity": "high", "category": "Authority Maturity"},
+                ],
+            },
+        ]
+        created_levels = self._create_levels_with_gates(
+            db, LEVELS, slug_prefix="ar-maturity", name_prefix="AR Maturity",
+        )
+        logger.info("Seeded ARF 4-level Authority Maturity ladder with compliance policy gates")
+        return created_levels
 maturity_repo = MaturityLevelRepository()

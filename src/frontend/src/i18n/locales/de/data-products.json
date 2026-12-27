@@ -270,12 +270,13 @@
       "deleteTitle": "Deliverable löschen",
       "linkAsset": "Asset verknüpfen",
       "linkAssetsTitle": "Assets mit \"{{portName}}\" verknüpfen",
-      "linkAssetsDescription": "Nur Deliverable-Asset-Typen (Tabelle, View, Datensatz, API-Endpunkt, ML-Modell) können mit einem Ausgangsport verknüpft werden.",
+      "linkAssetsDescription": "Nur Asset-Typen, die die Ontologie für einen Ausgangsport erlaubt, können verknüpft werden.",
       "linkedToPort": "mit Port verknüpft",
       "assetsLinkedTitle": "Assets verknüpft",
       "assetsLinked": "{{count}} Asset(s) mit {{portName}} verknüpft",
       "assetUnlinked": "Asset-Verknüpfung gelöst",
       "linkAssetsFailed": "Assets konnten nicht verknüpft werden",
+      "linkAssetTypesFailed": "Die verknüpfbaren Asset-Typen dieses Ports konnten nicht geladen werden. Bitte erneut versuchen.",
       "unlinkAssetFailed": "Asset-Verknüpfung konnte nicht gelöst werden"
     },
     "description": {

@@ -270,12 +270,13 @@
       "deleteTitle": "Delete deliverable",
       "linkAsset": "Link Asset",
       "linkAssetsTitle": "Link Assets to \"{{portName}}\"",
-      "linkAssetsDescription": "Only deliverable asset types (Table, View, Dataset, API Endpoint, ML Model) can be linked to an output port.",
+      "linkAssetsDescription": "Only the asset types the ontology allows for an output port can be linked.",
       "linkedToPort": "linked to port",
       "assetsLinkedTitle": "Assets linked",
       "assetsLinked": "{{count}} asset(s) linked to {{portName}}",
       "assetUnlinked": "Asset unlinked",
       "linkAssetsFailed": "Failed to link assets",
+      "linkAssetTypesFailed": "Could not load the asset types this port can link. Try again.",
       "unlinkAssetFailed": "Failed to unlink asset"
     },
     "description": {

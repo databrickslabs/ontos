@@ -152,6 +152,45 @@ describe('PrincipalPicker — pre-existing values', () => {
   });
 });
 
+describe('PrincipalPicker — valueLabel (#1789: groups stored with their ids)', () => {
+  const label = (v: string) => v.replace(/;id=.*$/, '');
+
+  it('shows a stored value by its label and removes it by its stored value', async () => {
+    setDirectoryStatus(false);
+    const onChange = vi.fn();
+    renderWithProviders(
+      <PrincipalPicker
+        multiple
+        value={['group:approvers;id=123;ext=abc', 'alice@x.com']}
+        onChange={onChange}
+        valueLabel={label}
+      />,
+    );
+    const badges = screen.getAllByTestId('principal-badge');
+    expect(badges[0]).toHaveTextContent(/^group:approvers$/);
+    // The tooltip keeps the stored value, ids included
+    expect(badges[0]).toHaveAttribute('title', 'group:approvers;id=123;ext=abc');
+    await userEvent.click(within(badges[0]).getByRole('button', { name: /remove group:approvers/i }));
+    expect(onChange).toHaveBeenCalledWith(['alice@x.com']);
+  });
+
+  it('does not add the same principal again by name', async () => {
+    setDirectoryStatus(false);
+    const onChange = vi.fn();
+    renderWithProviders(
+      <PrincipalPicker
+        multiple
+        value={['group:approvers;id=123']}
+        onChange={onChange}
+        valueLabel={label}
+      />,
+    );
+    const input = screen.getByTestId('principal-picker-input');
+    await userEvent.type(input, 'group:approvers{enter}');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
 describe('PrincipalPicker — unconfigured mode (manual entry)', () => {
   beforeEach(() => setDirectoryStatus(false));
 
@@ -389,5 +428,38 @@ describe('PrincipalPicker — pickValue (#1151 item 5)', () => {
     );
 
     expect(screen.getByTestId('principal-badge')).toHaveTextContent('Reviewer group');
+  });
+});
+
+// #1663 review: the search skeleton replaced the "Searching…" text, so it
+// must still tell screen readers, in the user's language, while it waits.
+describe('PrincipalPicker — pending search', () => {
+  let respond: (r: Response) => void = () => {};
+
+  beforeEach(() => {
+    setDirectoryStatus(true);
+    fetchMock.mockImplementation((url: RequestInfo | URL) => {
+      if (url.toString().includes('/api/directory/search')) {
+        return new Promise<Response>((resolve) => { respond = resolve; });
+      }
+      return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    });
+  });
+
+  it('announces the search while it is pending in the browse dialog, then the results', async () => {
+    renderWithProviders(<PrincipalPicker value={null} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: /browse directory/i }));
+    await userEvent.type(screen.getByTestId('principal-picker-dialog-input'), 're');
+
+    const status = await screen.findByRole('status');
+    await waitFor(() => expect(status).toHaveTextContent(/searching/i));
+    expect(status.closest('[aria-busy="true"]')).not.toBeNull();
+
+    respond(new Response(JSON.stringify({ results: [
+      { type: 'user', id: 'rita@x.com', display_name: 'Rita', sub_label: 'rita@x.com' },
+    ] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+    expect(await screen.findByTestId('principal-row')).toHaveTextContent('Rita');
+    expect(screen.queryByText(/searching/i)).not.toBeInTheDocument();
   });
 });

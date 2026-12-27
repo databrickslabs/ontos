@@ -275,3 +275,58 @@ def test_a_lint_run_reads_the_database_and_computes_off_the_loop(
     assert labels >= {"get_collection", "model", "third_party", "get_multi", "decisions"}
     assert [label for label, on_loop in seen["db"] if on_loop] == []
     assert seen["worker"] == [False, False]
+
+
+def test_concurrent_lint_requests_each_use_their_own_request_session(
+    client, manager, collection, monkeypatch, tmp_path
+):
+    """The manager singleton's ``_db`` is a ManagerSession: in the worker it
+    resolves to the session of the request that started the worker, so two lint
+    requests in flight at once never share a session (and none is shared with
+    the startup one)."""
+    import asyncio
+    import threading
+
+    import httpx
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from src.common import database
+    from src.common.database import Base, ManagerSession
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'scoped.db'}")
+    Base.metadata.create_all(engine)
+    manager_db = ManagerSession(sessionmaker(bind=engine))
+    monkeypatch.setattr(database, "_MANAGER_FACTORY_OVERRIDE", None)
+    monkeypatch.setattr(manager, "_db", manager_db)
+
+    both_in_flight = threading.Barrier(2, timeout=10)
+    seen = []
+    real_prepare = manager.lint_prepare
+
+    def prepare(*args, **kwargs):
+        both_in_flight.wait()  # the two workers overlap
+        scope, session = database._MANAGER_SCOPE.get(), manager_db.current()
+        seen.append((scope, session, scope is not None and scope.sessions.get(manager_db)))
+        return real_prepare(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "lint_prepare", prepare)
+
+    async def two_at_once():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
+            url = f"/api/knowledge/collections/{collection}/lint"
+            return await asyncio.gather(http.get(url), http.get(url))
+
+    try:
+        responses = asyncio.run(two_at_once())
+    finally:
+        manager_db.dispose()
+        engine.dispose()
+    assert [r.status_code for r in responses] == [200, 200]
+    (scope_a, session_a, own_a), (scope_b, session_b, own_b) = seen
+    # Each worker ran in its request's scope, on that scope's session.
+    assert scope_a is not None and scope_b is not None and scope_a is not scope_b
+    assert own_a is session_a and own_b is session_b
+    assert session_a is not session_b
+    assert manager_db._unscoped == []  # no session opened outside a request

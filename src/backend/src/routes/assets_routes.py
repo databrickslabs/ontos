@@ -1201,10 +1201,14 @@ def _context_http_error(e: CodedValueError) -> HTTPException:
 
 
 def _change_context(
-    request: Request, db, audit_manager, current_user, asset_id: UUID, action: str,
+    request: Request, db, audit_manager, current_user, manager, asset_id: UUID, action: str,
     change, **details,
 ) -> MetricViewContext:
-    """Run a change of the metadata and write the audit entry of its outcome."""
+    """Run a change of the metadata and write the audit entry of its outcome.
+
+    The asset must be readable by the user, as for the GET (403 otherwise, nothing written).
+    """
+    _ensure_asset_readable(request, db, current_user, manager, asset_id)
     success = False
     audit = {"params": {"asset_id": str(asset_id), **details}}
     try:
@@ -1263,6 +1267,7 @@ def put_asset_metric_view_context(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    manager=Depends(get_assets_manager),
 ):
     """Replace the AI context (instructions, examples) of the view itself.
 
@@ -1270,7 +1275,7 @@ def put_asset_metric_view_context(
     Values are validated (bounded text and list sizes); 404 ``metric_view_asset_not_found``.
     """
     return _change_context(
-        request, db, audit_manager, current_user, asset_id, "UPDATE_METRIC_VIEW_CONTEXT",
+        request, db, audit_manager, current_user, manager, asset_id, "UPDATE_METRIC_VIEW_CONTEXT",
         lambda m: m.put_view(asset_id, body, current_user.email), target="view",
     )
 
@@ -1287,6 +1292,7 @@ def put_asset_metric_view_field_context(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    manager=Depends(get_assets_manager),
     name: str = Query(..., min_length=1, max_length=255, description="The field's name"),
 ):
     """Replace the usage metadata and AI context of a dimension or measure (``name``).
@@ -1298,7 +1304,7 @@ def put_asset_metric_view_field_context(
     granularity on a measure or a dimension that is not a time dimension).
     """
     return _change_context(
-        request, db, audit_manager, current_user, asset_id, "UPDATE_METRIC_VIEW_CONTEXT",
+        request, db, audit_manager, current_user, manager, asset_id, "UPDATE_METRIC_VIEW_CONTEXT",
         lambda m: m.put_field(asset_id, name, body, current_user.email),
         target="field", field=name,
     )
@@ -1315,11 +1321,12 @@ def delete_asset_metric_view_field_context(
     db: DBSessionDep,
     audit_manager: AuditManagerDep,
     current_user: AuditCurrentUserDep,
+    manager=Depends(get_assets_manager),
     name: str = Query(..., min_length=1, max_length=255, description="The field's name"),
 ):
     """Delete the metadata of a field, also one that is no longer in the definition."""
     return _change_context(
-        request, db, audit_manager, current_user, asset_id, "DELETE_METRIC_VIEW_CONTEXT",
+        request, db, audit_manager, current_user, manager, asset_id, "DELETE_METRIC_VIEW_CONTEXT",
         lambda m: m.delete_field(asset_id, name), target="field", field=name,
     )
 

@@ -232,3 +232,30 @@ def test_a_case_only_rename_updates_the_row_instead_of_adding_one(client, db_ses
     assert [r.field_name for r in rows] == ['churn rate']
     assert rows[0].desired_direction == 'lower_is_better' and not rows[0].hidden
     assert response.json()['orphaned'] == []
+
+
+def test_a_writer_who_fails_the_asset_read_rule_changes_nothing(
+    client, db_session, asset, monkeypatch
+):
+    _role(client, WRITERS, 'Read/Write')
+    _as('writer@example.com', [WRITERS])
+    assert _field(client, asset, 'Region', {'usage': {'hidden': True}}).status_code == 200
+    # The read rule refuses this asset (as for a user whose read check fails closed)
+    monkeypatch.setattr('src.routes.assets_routes._ensure_asset_readable',
+                        _deny_read)
+    get = client.get(_url(asset))
+    before = db_session.query(MetricViewContextDb).filter_by(asset_id=asset.id).count()
+
+    for response in (client.put(_url(asset, 'context/view'),
+                                json={'ai_context': {'instructions': 'x'}}),
+                     _field(client, asset, 'Churn Rate', {'usage': {'hidden': True}}),
+                     _field(client, asset, 'Region', {}, method='delete')):
+        assert response.status_code == get.status_code == 403, response.text
+    db_session.expire_all()
+    rows = db_session.query(MetricViewContextDb).filter_by(asset_id=asset.id).all()
+    assert len(rows) == before == 1 and rows[0].field_name == 'Region' and rows[0].hidden
+
+
+def _deny_read(request, db, current_user, manager, asset_id):
+    from fastapi import HTTPException
+    raise HTTPException(status_code=403, detail='Asset is not readable.')

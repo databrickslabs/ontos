@@ -26,6 +26,13 @@ entity whose id is an asset's id move onto the asset (entity type ``asset``), wh
 the asset page reads them; a tag the asset already has keeps the asset's row and
 value. Rows under a UC name aren't an asset id and stay.
 
+Asset assignments stored under an asset's id in another case (upper case) move to the
+id as the app reads it (``str(asset.id)``, lower case) first, keeping their row and
+value, so the backfill's duplicate check doesn't skip a JSON entry the app wouldn't
+show otherwise. Two rows of the same asset and tag are consolidated into one: the row
+already under the read id (with its value), else the first; a value only the dropped
+row has is kept.
+
 Downgrade re-adds ``assets.tags`` from the associations (best effort): the name
 for default-namespace tags, ``namespace/name`` for the others. The associations
 stay, including the moved table, view and metric view tags (they are not moved
@@ -69,7 +76,55 @@ def _asset_key(value):
         return str(value)
 
 
-def _move_asset_event_tags(bind) -> None:
+def _asset_ids(bind) -> dict:
+    """Each asset's id as the app reads it (``str(asset.id)``), by its canonical key."""
+    return {_asset_key(aid): str(aid) for (aid,) in bind.execute(sa.text("SELECT id FROM assets")).all()}
+
+
+def _normalise_asset_assignment_ids(bind, asset_ids: dict) -> None:
+    """Store every assignment of an asset under the asset's id as the app reads it.
+
+    The app compares ``entity_id`` with ``str(asset.id)`` (lower case), so a row stored in
+    another case is never read. It is moved to the read id, keeping its row and value. When
+    the asset already has the tag under that id (or a third case), the rows are
+    consolidated into one: the one under the read id is kept, else the first; it takes the
+    value of a dropped row only when it has none. Rows of an id that is no asset's stay.
+    """
+    if not asset_ids:
+        return
+    id_param = 'CAST(:id AS UUID)' if bind.dialect.name == 'postgresql' else ':id'
+    groups: dict = {}
+    for row_id, tag_id, entity_id, value in bind.execute(sa.text(
+        "SELECT id, tag_id, entity_id, assigned_value FROM entity_tag_associations "
+        "WHERE entity_type = :entity_type ORDER BY id"
+    ), {'entity_type': _ENTITY_TYPE}).all():
+        asset_id = asset_ids.get(_asset_key(entity_id))
+        if asset_id is not None:
+            groups.setdefault((asset_id, str(tag_id)), []).append((str(row_id), str(entity_id), value))
+    moved = merged = 0
+    for (asset_id, _tag_id), rows in groups.items():
+        if len(rows) == 1 and rows[0][1] == asset_id:
+            continue
+        keep = next((r for r in rows if r[1] == asset_id), rows[0])
+        value = keep[2] if keep[2] is not None else next((r[2] for r in rows if r[2] is not None), None)
+        for row in rows:
+            if row is not keep:
+                # First, so the kept row's new id doesn't hit the unique constraint
+                bind.execute(sa.text(f"DELETE FROM entity_tag_associations WHERE id = {id_param}"),
+                             {'id': row[0]})
+                merged += 1
+        if keep[1] != asset_id or value != keep[2]:
+            bind.execute(sa.text(
+                f"UPDATE entity_tag_associations SET entity_id = :entity, assigned_value = :value "
+                f"WHERE id = {id_param}"
+            ), {'entity': asset_id, 'value': value, 'id': keep[0]})
+            moved += keep[1] != asset_id
+    if moved or merged:
+        logger.info("s4 asset tags: stored %d asset tag(s) under the asset's lower-case id "
+                    "(%d duplicate row(s) consolidated)", moved, merged)
+
+
+def _move_asset_event_tags(bind, asset_ids: dict) -> None:
     """Re-file onto the asset the tags stored under a table, view or metric view entity,
     or a legacy asset alias ('dataset', 'Dataset', 'Asset'), whose id is an asset's id.
 
@@ -79,7 +134,6 @@ def _move_asset_event_tags(bind) -> None:
     row (and its value), and the moved duplicate is deleted. Rows under a UC name (a
     maturity event's id, a self-service table) aren't an asset id and stay.
     """
-    asset_ids = {_asset_key(aid): str(aid) for (aid,) in bind.execute(sa.text("SELECT id FROM assets")).all()}
     if not asset_ids:
         return
     candidates = bind.execute(sa.text(
@@ -121,7 +175,9 @@ def upgrade() -> None:
     tables = set(inspector.get_table_names())
     if not {'assets', 'tag_namespaces', 'tags', 'entity_tag_associations'} <= tables:
         return
-    _move_asset_event_tags(bind)
+    asset_ids = _asset_ids(bind)
+    _normalise_asset_assignment_ids(bind, asset_ids)
+    _move_asset_event_tags(bind, asset_ids)
     if 'tags' not in {c['name'] for c in inspector.get_columns('assets')}:
         return
     uuid_param = 'CAST(:{} AS UUID)' if bind.dialect.name == 'postgresql' else ':{}'
@@ -134,8 +190,8 @@ def upgrade() -> None:
     tags = {(str(ns_id), name): str(tag_id) for tag_id, name, ns_id in bind.execute(sa.text(
         "SELECT id, name, namespace_id FROM tags"
     )).all()}
-    # By the canonical id (as the move compares it): an asset row stored in another
-    # case isn't assigned a second time
+    # By the canonical id (as the move compares it). Asset rows are stored under the
+    # read id by now (_normalise_asset_assignment_ids), so an assigned tag is one the app shows
     assigned = {(_asset_key(eid), str(tid)) for eid, tid in bind.execute(sa.text(
         "SELECT entity_id, tag_id FROM entity_tag_associations WHERE entity_type = :entity_type"
     ), {'entity_type': _ENTITY_TYPE}).all()}

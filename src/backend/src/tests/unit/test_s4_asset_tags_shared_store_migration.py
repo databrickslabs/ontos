@@ -305,6 +305,8 @@ def test_a_moved_tag_the_asset_already_has_keeps_the_asset_row(tmp_path, migrati
 
 
 def test_an_asset_tag_stored_under_another_case_is_not_assigned_twice(tmp_path, migration):
+    """The row moves to the lower-case id the app reads (keeping its id), and the JSON
+    entry is consolidated with it, not assigned a second time."""
     asset = str(uuid.uuid4())
     engine = create_engine(f"sqlite:///{tmp_path / 's4p.db'}")
     with engine.begin() as conn:
@@ -318,7 +320,8 @@ def test_an_asset_tag_stored_under_another_case_is_not_assigned_twice(tmp_path, 
 
         _apply(conn, migration.upgrade)
 
-        assert _rows(conn, 't-pii') == [('asset', asset.upper(), None)]
+        assert _rows(conn, 't-pii') == [('asset', asset, None)]
+        assert conn.execute(text("SELECT id FROM entity_tag_associations")).scalars().all() == ['e1']
 
 
 def test_downgrade_leaves_a_column_that_is_still_there_alone(tmp_path, migration):

@@ -129,3 +129,75 @@ def test_table_view_and_metric_view_tags_of_an_asset_id_move_onto_the_asset(conn
         ('pii', 'asset', other_asset, None),
         ('pii', 'table', 'main.sales.orders', None),
     ], key=lambda r: (r[0], r[1], r[2]))
+
+
+def _app_read(conn, asset):
+    """(tag name, value) of an asset as the app reads them after the upgrade: by the
+    asset's id as text, ``str(asset.id)`` (lower case)."""
+    return sorted(tuple(r) for r in conn.execute(text(
+        "SELECT t.name, eta.assigned_value FROM entity_tag_associations eta JOIN tags t ON t.id = eta.tag_id "
+        "WHERE eta.entity_type = 'asset' AND eta.entity_id = :id"
+    ), {'id': asset}).all())
+
+
+def test_an_upper_case_asset_assignment_is_normalised_and_its_json_tag_stays_visible(conn, migration):
+    """An asset assignment stored under the upper-case id isn't read by the app (it compares
+    ``str(asset.id)``). The backfill must not count it as assigned and drop the JSON tag:
+    the row moves to the lower-case id, keeping its id and value, and the JSON tag is
+    consolidated with it."""
+    _create_schema(conn)
+    asset = str(uuid.uuid4())
+    ns, pii = str(uuid.uuid4()), str(uuid.uuid4())
+    conn.execute(text("INSERT INTO tag_namespaces VALUES (CAST(:ns AS UUID), 'default', '', 'system')"), {'ns': ns})
+    conn.execute(text("INSERT INTO tags VALUES (CAST(:p AS UUID), 'pii', 'active', CAST(:ns AS UUID), 'system')"),
+                 {'p': pii, 'ns': ns})
+    conn.execute(text("INSERT INTO assets VALUES (CAST(:a AS UUID), CAST(:t AS JSON))"),
+                 {'a': asset, 't': json.dumps(['pii', 'gold'])})
+    row = str(uuid.uuid4())
+    conn.execute(text(
+        "INSERT INTO entity_tag_associations VALUES (CAST(:id AS UUID), CAST(:t AS UUID), :e, 'asset', 'high', 'wf')"
+    ), {'id': row, 't': pii, 'e': asset.upper()})
+
+    with Operations.context(MigrationContext.configure(conn)):
+        migration.upgrade()
+
+    assert _app_read(conn, asset) == [('gold', None), ('pii', 'high')]
+    kept = conn.execute(text(
+        "SELECT CAST(id AS VARCHAR), entity_id FROM entity_tag_associations WHERE tag_id = CAST(:t AS UUID)"
+    ), {'t': pii}).all()
+    assert [tuple(r) for r in kept] == [(row, asset)]
+
+
+def test_asset_assignments_in_two_cases_are_consolidated_into_one(conn, migration):
+    """The same tag under the upper- and the lower-case id: one row is left, the one the
+    app read (with its value); a value only the other row had is kept. Other entity ids
+    (not an asset's) are left as they are."""
+    _create_schema(conn)
+    asset, other = str(uuid.uuid4()), str(uuid.uuid4())
+    ns, pii, gold = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    conn.execute(text("INSERT INTO tag_namespaces VALUES (CAST(:ns AS UUID), 'default', '', 'system')"), {'ns': ns})
+    conn.execute(text(
+        "INSERT INTO tags VALUES (CAST(:p AS UUID), 'pii', 'active', CAST(:ns AS UUID), 'system'), "
+        "(CAST(:g AS UUID), 'gold', 'active', CAST(:ns AS UUID), 'system')"
+    ), {'p': pii, 'g': gold, 'ns': ns})
+    conn.execute(text("INSERT INTO assets VALUES (CAST(:a AS UUID), CAST(:t AS JSON))"),
+                 {'a': asset, 't': json.dumps(['pii'])})
+    not_an_asset = other.upper()
+    rows = [
+        (pii, asset, 'read'),            # the app reads this one: kept, with its value
+        (pii, asset.upper(), 'hidden'),  # consolidated into it
+        (gold, asset, None),             # no value: takes the upper-case row's
+        (gold, asset.upper(), 'v'),
+        (pii, not_an_asset, 'x'),        # no such asset: left as it is
+    ]
+    for tag, entity, value in rows:
+        conn.execute(text(
+            "INSERT INTO entity_tag_associations VALUES (CAST(:id AS UUID), CAST(:t AS UUID), :e, 'asset', :v, 'wf')"
+        ), {'id': str(uuid.uuid4()), 't': tag, 'e': entity, 'v': value})
+
+    with Operations.context(MigrationContext.configure(conn)):
+        migration.upgrade()
+
+    assert _app_read(conn, asset) == [('gold', 'v'), ('pii', 'read')]
+    assert _app_read(conn, not_an_asset) == [('pii', 'x')]
+    assert conn.execute(text("SELECT count(*) FROM entity_tag_associations")).scalar() == 3

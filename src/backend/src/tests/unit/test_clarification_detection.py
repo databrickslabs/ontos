@@ -144,6 +144,29 @@ def test_a_choice_narrows_to_it():
     assert out.kind == "narrow" and out.drop_ids == ["urn:fin#Revenue"]
 
 
+def test_a_choice_drops_every_same_name_reading_beyond_the_cap_and_the_cut():
+    readings = [_c(f"urn:c{i}#Revenue", collection=f"c{i}") for i in range(7)]
+    weak = _c("urn:weak#Revenue", score=5.0, collection="weak")
+    other_type = _c("urn:prop#Revenue", collection="x", type="property")
+    other_name = _c("urn:fin#Cost", label="Cost", collection="finance")
+    policy = ClarificationPolicy(allowed=True, used=True, choice="urn:c0#Revenue")
+    out = clar.evaluate(
+        policy, "revenue", "t", "term", readings + [weak, other_type, other_name]
+    )
+    assert out.kind == "narrow"
+    assert set(out.drop_ids) == {f"urn:c{i}#Revenue" for i in range(1, 7)} | {"urn:weak#Revenue"}
+
+
+def test_a_choice_still_applies_when_the_reworded_search_is_not_ambiguous():
+    # The reply turn searched "revenue marketing": the chosen reading now scores
+    # far above the other one, so no group is rebuilt, but the choice holds.
+    matches = [_c("urn:mkt#Revenue", score=40, collection="marketing"),
+               _c("urn:fin#Revenue", score=10, collection="finance")]
+    policy = ClarificationPolicy(allowed=True, used=True, choice="urn:mkt#Revenue")
+    out = clar.evaluate(policy, "revenue marketing", "t", "term", matches)
+    assert out.kind == "narrow" and out.drop_ids == ["urn:fin#Revenue"]
+
+
 def test_a_second_ambiguity_falls_back_to_alternatives_never_asks_again():
     policy = ClarificationPolicy(allowed=True, used=True)
     out = clar.evaluate(policy, "revenue", "t", "term", _two_revenues())
@@ -167,6 +190,9 @@ def test_annotate_ask_is_additive():
     (True, None, ClarificationPolicy(True, False, None)),
     (None, "x", ClarificationPolicy(True, True, "x")),
     (False, " x ", ClarificationPolicy(True, True, "x")),
+    ("true", None, ClarificationPolicy(True, False, None)),
+    ("false", None, ClarificationPolicy(False, False, None)),
+    (1, None, ClarificationPolicy(False, False, None)),
 ])
 def test_mcp_policy_comes_from_the_arguments_and_is_off_by_default(allow, choice, expected):
     assert clar.resolve_policy(SimpleNamespace(clarification=None), allow, choice) == expected

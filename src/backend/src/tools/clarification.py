@@ -7,7 +7,8 @@ or definition. The caller then gets one of:
 
 - ``ask``: 2 to 5 options to choose from (``needs_clarification`` in the tool
   result; Ask Ontos stops the turn and shows the options);
-- ``narrow``: the caller already chose; the other readings are dropped;
+- ``narrow``: the caller already chose and the choice is among the matches; every
+  other match with its name and type is dropped;
 - ``alternatives``: a clarification was already used for this question, so the
   best guess stays and the other readings are listed.
 
@@ -229,17 +230,25 @@ def evaluate(
     """What to do with the ranked ``candidates`` of ``term`` under ``policy``."""
     if not policy.allowed:
         return Outcome("none")
+    chosen = next((c for c in candidates if c.id == policy.choice), None) if policy.choice else None
+    if chosen is not None:
+        # The chosen reading is among the matches, whatever the group looks like
+        # this time (the term may be reworded, scores may move): drop every other
+        # match with its name and type, not only the members of the capped group.
+        name, kind = _norm(chosen.label), _norm(chosen.context.get("type"))
+        return Outcome(
+            "narrow",
+            drop_ids=[
+                c.id for c in candidates
+                if c.id != chosen.id and _norm(c.label) == name
+                and _norm(c.context.get("type")) == kind
+            ],
+            choice=chosen.id,
+        )
     group = find_ambiguous_group(candidates)
     if not group:
         return Outcome("none")
     clarification = build_clarification(term, tool, query_arg, group)
-    if policy.choice and any(c.id == policy.choice for c in group):
-        return Outcome(
-            "narrow",
-            clarification=clarification,
-            drop_ids=[c.id for c in group if c.id != policy.choice],
-            choice=policy.choice,
-        )
     if policy.used or policy.choice:
         return Outcome("alternatives", clarification=clarification)
     return Outcome("ask", clarification=clarification)

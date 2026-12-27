@@ -287,7 +287,9 @@ ASSERT LENGTH(obj.description) >= 50 AND obj.column_comment_ratio >= 0.5
 **What it checks**:
 - The asset's own fields: `has_owner`, `owner_count`, `has_domain`, `description`,
   `has_description`, `business_term_count`, `tag_count`, `HAS_TAG('x')`,
-  `effective_certification`, `is_certification_expired`, `quality_check_count`, and one
+  `effective_certification`, `is_certification_expired`, `quality_check_count`, when data
+  quality last ran (`days_since_last_dq_run`, `last_dq_run_at`, `dq_run_source`,
+  `has_dq_run`, e.g. `ASSERT obj.days_since_last_dq_run <= 7`), and one
   `prop_<key>` per custom property
 - The column fields of the Unity Catalog table it points to (`column_count`,
   `columns_without_comment_count`, `column_comment_ratio`, the partition fields); they

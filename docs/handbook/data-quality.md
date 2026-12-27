@@ -311,6 +311,35 @@ rule's dimension. Nothing is written when a rule isn't found or a result
 has no score. The answer is a coded 400 (`quality_item_check_not_found`,
 `quality_result_score_missing`).
 
+### Data quality freshness of assets {#dq-freshness}
+
+A table or view asset's maturity gates can read when data quality last ran on
+it. The fields come from the asset's quality items
+(`entity_type = 'asset'`), of any source:
+
+- `last_dq_run_at`: the latest `measured_at`, or null;
+- `days_since_last_dq_run`: whole days from then to the evaluation, or null;
+- `dq_run_source`: the source of that item;
+- `has_dq_run`: whether there is one.
+
+**`measured_at` must be the run's time, not the time it was posted.** An
+item posted late with an older `measured_at` doesn't move the last run back.
+Anything that reports a run writes an item: an external job through
+`POST /api/entities/asset/{id}/quality-items` (with an `external_run_id`, see
+[runs](#runs)), or Ontos itself.
+
+The value moves with the clock, so a level that uses it changes only when the
+asset is evaluated again. That happens when one of its quality items is
+created, updated or deleted, and in the nightly bulk evaluation (workflow
+*Nightly Asset Maturity Evaluation*, inactive by default). A gate that fails
+says why: no run was found (`maturity_dq_no_run`), or, when the run's age is
+the reason, its age and source (`maturity_dq_run_stale`). Writes in a burst
+(one item per dimension or rule) queue one evaluation. The asset's Quality panel shows the last run and a
+*Stale* hint when such a gate fails.
+
+Phase 1 reads only the Ontos quality store. Reading DQX results tables or Unity
+Catalog data quality monitoring into it is a separate step.
+
 ### DQX workflow internals {#dqx-internals}
 
 The Profile with DQX action launches the `dqx_profile_datasets` workflow.

@@ -2281,6 +2281,13 @@ evaluates it):
 | 3. 2 stars | every column commented (`obj.columns_without_comment_count = 0`), linked business terms (`obj.business_term_count > 0`); tags are advisory |
 | 4. 3 stars | certified (`obj.effective_certification >= 1`), certification not expired; quality checks are advisory |
 
+A level can require that data quality checks ran recently, for example
+`ASSERT obj.days_since_last_dq_run <= 7`. The value comes from the asset's quality
+items, of any source. The asset's Quality panel shows "Last DQ run: <date> (<source>)",
+and it shows a *Stale* hint when such a gate fails. Because the value changes with
+time, the level moves only when the asset is evaluated again: when a quality item of
+the asset is written, or in the nightly evaluation.
+
 Column fields come from the Unity Catalog table the asset points to (platform Databricks,
 location `catalog.schema.table`). When the table can't be read they are missing, so the
 gates that use them fail and the page says why.

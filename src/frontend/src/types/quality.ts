@@ -100,7 +100,12 @@ export interface QualitySummary {
   by_dimension: Record<string, number>;
   by_source: Record<string, number>;
   measured_at?: string | null;
+  /** The source of the latest measurement (an asset's last DQ run, #2125). */
+  measured_source?: string | null;
 }
+
+/** A gate on an asset's last data quality run failed (#2125): no run, or a stale one. */
+export type DqRunGateState = { code: 'maturity_dq_no_run' | 'maturity_dq_run_stale'; days?: number | null } | null;
 
 export const dimensionColors: Record<QualityDimension, string> = {
   accuracy: '#3b82f6',

@@ -21,6 +21,7 @@ Pure functions over measurement rows (anything with ``entity_type``,
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from statistics import fmean
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -31,6 +32,7 @@ class Rollup:
     by_dimension: Dict[str, float] = field(default_factory=dict)
     by_source: Dict[str, float] = field(default_factory=dict)
     latest: Optional[Any] = None
+    latest_source: Optional[str] = None  # the source of the latest measurement
 
 
 def combine_sources(scores: Dict[Any, float]) -> float:
@@ -90,5 +92,8 @@ def rollup(rows: Iterable[Any]) -> Rollup:
     by_dimension = {dim: combine_sources(scores) for dim, scores in by_dimension_sources.items()}
     by_source = {src: round(fmean(scores), 2) for src, scores in by_source_scores.items()}
     overall = round(fmean(by_dimension.values()), 2)
-    latest = max((row.measured_at for row in rows), key=comparable)
-    return Rollup(overall=overall, by_dimension=by_dimension, by_source=by_source, latest=latest)
+    # On equal times the later written row, as the asset's last run (entity_dict_builder)
+    newest = max(rows, key=lambda row: (comparable(row.measured_at) or datetime.min,
+                                        comparable(getattr(row, 'updated_at', None)) or datetime.min))
+    return Rollup(overall=overall, by_dimension=by_dimension, by_source=by_source,
+                  latest=newest.measured_at, latest_source=newest.source)

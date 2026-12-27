@@ -219,6 +219,11 @@ class QualityManager:
     def create(self, db: Session, *, data: QualityItemCreate, user_email: Optional[str]) -> QualityItem:
         return self.create_measurement(db, data=data, user_email=user_email)[0]
 
+    def entity_of(self, db: Session, *, id: str) -> Optional[Tuple[str, str]]:
+        """(entity_type, entity_id) of an item, read without converting it."""
+        row = self._repo.get(db, id=id)
+        return (row.entity_type, row.entity_id) if row is not None else None
+
     def get(self, db: Session, *, id: str) -> Optional[QualityItem]:
         db_obj = self._repo.get(db, id=id)
         return self._api(db, db_obj) if db_obj else None
@@ -354,6 +359,7 @@ class QualityManager:
             by_dimension=result.by_dimension,
             by_source=result.by_source,
             measured_at=result.latest,
+            measured_source=result.latest_source,
         )
 
     def aggregate_for_product(

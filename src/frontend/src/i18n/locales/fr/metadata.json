@@ -230,7 +230,11 @@
       "ruleRemoved": "Règle supprimée"
     },
     "bySource": "Par source",
-    "bySourceHint": "Les dernières valeurs de chaque source. Le score d’une dimension est la moyenne des sources, chacune comptant une fois."
+    "bySourceHint": "Les dernières valeurs de chaque source. Le score d’une dimension est la moyenne des sources, chacune comptant une fois.",
+    "lastDqRun": "Dernière exécution DQ : {{date}} ({{source}})",
+    "dqNoRun": "Obsolète : aucune exécution de qualité des données trouvée",
+    "dqRunStale_one": "Obsolète : dernière exécution de qualité des données il y a {{count}} jour",
+    "dqRunStale_other": "Obsolète : dernière exécution de qualité des données il y a {{count}} jours"
   },
   "ratings": {
     "title": "Évaluations",

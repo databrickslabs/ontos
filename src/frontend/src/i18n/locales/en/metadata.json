@@ -230,7 +230,11 @@
       "ruleRemoved": "Rule removed"
     },
     "bySource": "By source",
-    "bySourceHint": "Each source's latest values. A dimension's score averages the sources, each counting once."
+    "bySourceHint": "Each source's latest values. A dimension's score averages the sources, each counting once.",
+    "lastDqRun": "Last DQ run: {{date}} ({{source}})",
+    "dqNoRun": "Stale: no data quality run found",
+    "dqRunStale_one": "Stale: last data quality run {{count}} day ago",
+    "dqRunStale_other": "Stale: last data quality run {{count}} days ago"
   },
   "ratings": {
     "title": "Ratings",

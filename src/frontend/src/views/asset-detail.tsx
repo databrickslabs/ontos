@@ -41,6 +41,8 @@ import { CommentSidebar } from '@/components/comments';
 import { RatingPanel } from '@/components/ratings';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
 import EntityQualityPanel from '@/components/quality/entity-quality-panel';
+import type { DqRunGateState } from '@/types/quality';
+import type { MaturityReport } from '@/types/maturity';
 import { SectionGate } from '@/components/common/section-gate';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
 import LinkedConceptChips from '@/components/semantic/linked-concept-chips';
@@ -107,6 +109,22 @@ export default function AssetDetailView() {
   const navigate = useNavigate();
 
   const [asset, setAsset] = useState<AssetRead | null>(null);
+  // A failed maturity gate on the last data quality run, for the quality panel's hint (#2125)
+  const [dqRunGate, setDqRunGate] = useState<DqRunGateState>(null);
+  // Bumped when a quality item of the asset changed: the maturity report reloads
+  const [maturityReloadKey, setMaturityReloadKey] = useState(0);
+  const onQualityItemsChanged = useCallback(() => setMaturityReloadKey((key) => key + 1), []);
+  useEffect(() => { setDqRunGate(null); }, [assetId]);
+  const onMaturityReport = useCallback((report: MaturityReport | null) => {
+    // Required gates only: an advisory gate doesn't hold the level back
+    const failed = report?.levels.flatMap((level) => level.gates)
+      .find((gate) => !gate.passed && gate.required && (gate.message_code === 'maturity_dq_no_run'
+        || gate.message_code === 'maturity_dq_run_stale'));
+    setDqRunGate(failed ? {
+      code: failed.message_code as 'maturity_dq_no_run' | 'maturity_dq_run_stale',
+      days: (failed.message_params?.days as number | undefined) ?? null,
+    } : null);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -482,7 +500,8 @@ export default function AssetDetailView() {
           {/* Maturity of a table or view: current and next level, each gate and why it failed */}
           {hasMaturity && (
             <div data-testid="asset-maturity">
-              <MaturityPanel entityType="Asset" entityId={asset.id} />
+              <MaturityPanel entityType="Asset" entityId={asset.id} onReport={onMaturityReport}
+                reloadKey={maturityReloadKey} />
             </div>
           )}
 
@@ -663,7 +682,8 @@ export default function AssetDetailView() {
       {/* Quality Panel (hidden when empty for users who can't add measurements) */}
       <SectionGate section="quality" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>
         {(onContentState) => (
-          <EntityQualityPanel entityId={assetId!} entityType="asset" onContentState={onContentState} />
+          <EntityQualityPanel entityId={assetId!} entityType="asset" onContentState={onContentState}
+            dqRunGate={hasMaturity ? dqRunGate : null} onItemsChanged={onQualityItemsChanged} />
         )}
       </SectionGate>
 

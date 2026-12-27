@@ -1184,12 +1184,11 @@ class CertificationMapping:
         except (TypeError, ValueError):
             min_level = CERT_DEFAULT_MIN_LEVEL
         raw = config.get("deprecated_statuses")
-        if isinstance(raw, str):
+        if raw is None:  # not set: the defaults; an empty list turns the mapping off
+            raw = CERT_DEFAULT_DEPRECATED_STATUSES
+        elif isinstance(raw, str):
             raw = raw.split(",")
-        statuses = frozenset(
-            str(x).strip().lower() for x in (raw or CERT_DEFAULT_DEPRECATED_STATUSES)
-            if str(x).strip()
-        )
+        statuses = frozenset(str(x).strip().lower() for x in raw if str(x).strip())
         sot = config.get("source_of_truth", False)
         if isinstance(sot, str):
             sot = sot.strip().lower() in ("true", "1", "yes")

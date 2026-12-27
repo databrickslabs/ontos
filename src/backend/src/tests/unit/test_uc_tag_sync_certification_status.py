@@ -128,6 +128,22 @@ def test_the_minimum_level_and_statuses_come_from_the_entry(ts):
     assert ts.CertificationMapping.from_config({"min_level": "x"}).min_level == 1
 
 
+@pytest.mark.parametrize("raw", [[], "", " , "])
+def test_an_empty_deprecated_list_turns_the_deprecation_mapping_off(ts, raw):
+    mapping = ts.CertificationMapping.from_config({"deprecated_statuses": raw})
+
+    assert mapping.deprecated_statuses == frozenset()
+    assert ts.derive_certification_status(
+        _dataset(ts, product_status="deprecated", product_certification_level=1),
+        mapping) == "certified"
+
+
+def test_an_unset_deprecated_list_keeps_the_defaults(ts):
+    for config in ({}, {"deprecated_statuses": None}, None):
+        assert ts.CertificationMapping.from_config(config).deprecated_statuses == frozenset(
+            {"deprecated", "retired"})
+
+
 def test_the_default_entry_ships_disabled_and_keeps_the_dotted_key(ts):
     workflow = yaml.safe_load((_JOB_DIR / "uc_tag_sync.yaml").read_text())
     param = next(p for p in workflow["configurable_parameters"]

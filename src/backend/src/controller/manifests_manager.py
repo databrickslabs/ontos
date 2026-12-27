@@ -80,6 +80,37 @@ def _score(percent: Any) -> str:
     return str((Decimal(str(percent)) / 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
+def _is_sequence(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _signed_link(row: DataProductManifestDb) -> tuple:
+    """``(sequence, previous_manifest_hash, manifest_hash)`` as the envelope signs them."""
+    envelope = row.envelope or {}
+    chain = envelope.get('chain') or {}
+    return chain.get('sequence'), chain.get('previous_manifest_hash'), envelope.get(
+        'manifest_hash')
+
+
+def _signed_head(chain: List[DataProductManifestDb]) -> Optional[DataProductManifestDb]:
+    """The manifest with the highest signed sequence (None for an empty chain)."""
+    signed = [m for m in chain if _is_sequence(_signed_link(m)[0])]
+    return max(signed, key=lambda m: _signed_link(m)[0]) if signed else None
+
+
+def _columns_match_envelope(row: DataProductManifestDb) -> bool:
+    """The row's lookup and chain columns equal what its envelope signs: a row edited in
+    place (re-sequenced, re-linked, re-keyed) is not what was sealed."""
+    envelope = row.envelope or {}
+    sequence, previous, manifest_hash = _signed_link(row)
+    return (
+        row.manifest_hash == manifest_hash
+        and row.sequence == sequence
+        and row.previous_manifest_hash == previous
+        and row.key_id == (envelope.get('signature') or {}).get('key_id')
+        and row.content_hash == envelope.get('content_hash'))
+
+
 class ManifestsManager:
     """Builds, signs, stores and verifies the manifests of Data Products."""
 
@@ -416,7 +447,7 @@ class ManifestsManager:
     ) -> Dict[str, Any]:
         """The signed checkpoint, or ``checkpoint_error`` (a code) when no key can sign it:
         reading the chain doesn't depend on the key provider."""
-        if not chain:
+        if _signed_head(chain) is None:
             return {'checkpoint': None, 'checkpoint_error': None}
         try:
             return {'checkpoint': self._checkpoint(family_id, chain), 'checkpoint_error': None}
@@ -425,7 +456,8 @@ class ManifestsManager:
             return {'checkpoint': None, 'checkpoint_error': e.code}
 
     def _checkpoint(self, family_id: str, chain: List[DataProductManifestDb]) -> Dict[str, Any]:
-        head = chain[-1]
+        """Signs the head's signed values (its envelope), not its row columns."""
+        head_sequence, _, head_hash = _signed_link(_signed_head(chain))
         heads: Dict[str, Any] = {}
         for product_id in sorted({m.product_id for m in chain}):
             att = self._repo.get_attestation_head(self._db, product_id)
@@ -437,8 +469,8 @@ class ManifestsManager:
         return env.sign_document({
             'checkpoint_version': env.CHECKPOINT_VERSION,
             'version_family_id': family_id,
-            'sequence': head.sequence,
-            'head_manifest_hash': head.manifest_hash,
+            'sequence': head_sequence,
+            'head_manifest_hash': head_hash,
             'attestation_heads': heads,
             'issued_at': _now(),
         }, env.PREFIX_CHECKPOINT, key)
@@ -452,7 +484,11 @@ class ManifestsManager:
         same-instance authenticity only. ``verified`` is about the stored evidence (signature,
         hashes, chain, key not revoked). ``live`` re-reads the product and Unity Catalog and
         reports, beside it, ``content_drift`` (sections of the definition that differ),
-        ``data_drift`` (table recreated, new Delta version) and ``schema_drift``."""
+        ``data_drift`` (table recreated, new Delta version) and ``schema_drift``.
+
+        The chain checks run on the signed envelopes. ``chain_complete`` is ``complete`` when
+        the stored family chain runs unbroken from sequence 0 to its signed head; a removed
+        head can't be seen from the store itself (that is what the checkpoint is for)."""
         row = self.get_manifest(manifest_hash)
         envelope = row.envelope
         key_id = (envelope.get('signature') or {}).get('key_id', '')
@@ -460,6 +496,7 @@ class ManifestsManager:
         checks = env.check_manifest(
             envelope, env.b64url_decode(state['public_key']) if state else None)
         chain = self._repo.list_family_chain(self._db, row.version_family_id)
+        head = _signed_head(chain)
         result: Dict[str, Any] = {
             'manifest_hash': manifest_hash,
             'product_id': row.product_id,
@@ -468,9 +505,12 @@ class ManifestsManager:
             'key_status': state['status'] if state else 'unknown',
             'manifest_hash_valid': checks['manifest_hash_valid'],
             'content_hash_valid': checks['content_hash_valid'],
+            'columns_match_envelope': _columns_match_envelope(row),
             'chain_valid': self._chain_valid(chain, row),
-            'chain_complete': 'complete',
-            'is_head': bool(chain) and chain[-1].manifest_hash == manifest_hash,
+            'chain_complete': (
+                'complete' if head is not None and self._chain_valid(chain, head)
+                else 'incomplete'),
+            'is_head': head is not None and _signed_link(head)[2] == manifest_hash,
             'live': live,
             'content_drift': None,
             'data_drift': None,
@@ -489,25 +529,30 @@ class ManifestsManager:
         # Whether the stored evidence is sound; the drift flags are reported beside it
         result['verified'] = (
             result['signature_valid'] and result['manifest_hash_valid']
-            and result['content_hash_valid'] and result['chain_valid']
+            and result['content_hash_valid'] and result['columns_match_envelope']
+            and result['chain_valid']
             and result['key_status'] != 'revoked')
         return result
 
     @staticmethod
     def _chain_valid(chain: List[DataProductManifestDb], row: DataProductManifestDb) -> bool:
-        """Up to ``row``: starts at sequence 0, consecutive, each link names its predecessor."""
-        previous = None
-        for item in chain:
-            if item.sequence > row.sequence:
+        """Up to ``row``, on the signed values of each envelope (never the row columns,
+        which aren't signed): starts at sequence 0, consecutive, each link names its
+        predecessor's ``manifest_hash``."""
+        target_sequence, _, target_hash = _signed_link(row)
+        if not _is_sequence(target_sequence):
+            return False
+        expected, previous_hash = 0, None
+        links = sorted(
+            (link for link in map(_signed_link, chain) if _is_sequence(link[0])),
+            key=lambda link: link[0])
+        for sequence, previous, manifest_hash in links:
+            if sequence > target_sequence:
                 break
-            if previous is None:
-                if item.sequence != 0 or item.previous_manifest_hash is not None:
-                    return False
-            elif (item.sequence != previous.sequence + 1
-                  or item.previous_manifest_hash != previous.manifest_hash):
+            if sequence != expected or previous != previous_hash:
                 return False
-            previous = item
-        return previous is not None and previous.manifest_hash == row.manifest_hash
+            expected, previous_hash = sequence + 1, manifest_hash
+        return expected == target_sequence + 1 and previous_hash == target_hash
 
     def _content_drift(self, row: DataProductManifestDb) -> Dict[str, Any]:
         """Sections of the current definition that differ from the sealed digests."""

@@ -112,6 +112,8 @@ class VerifyResult(BaseModel):
     key_status: str
     manifest_hash_valid: bool
     content_hash_valid: bool
+    # The row's hash, sequence, predecessor, key and content hash equal its envelope's
+    columns_match_envelope: bool
     chain_valid: bool
     chain_complete: str
     is_head: bool

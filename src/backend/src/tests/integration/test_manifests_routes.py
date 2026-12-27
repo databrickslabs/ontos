@@ -505,6 +505,62 @@ def test_an_older_manifest_is_valid_but_not_the_head(client, enabled):
     assert verdict['chain_valid'] and verdict['verified'] and verdict['is_head'] is False
 
 
+def _three_seals(client, product_id):
+    hashes = []
+    for purpose in ('Order analytics v0', 'Order analytics v1', 'Order analytics v2'):
+        _edit(client, product_id, description={'purpose': purpose})
+        hashes.append(_seal(client, product_id).json()['manifest']['manifest_hash'])
+    return hashes
+
+
+def test_a_removed_manifest_breaks_the_chain_even_when_the_columns_are_relinked(
+        client, enabled, db_session):
+    from src.db_models.manifests import DataProductManifestDb
+    product_id = _product(client)
+    first, middle, last = _three_seals(client, product_id)
+    rows = db_session.query(DataProductManifestDb)
+    rows.filter_by(manifest_hash=middle).delete()
+    rows.filter_by(manifest_hash=last).update(
+        {'sequence': 1, 'previous_manifest_hash': first})
+    db_session.commit()
+
+    verdict = client.get(f'/api/manifests/{last}/verify').json()
+
+    # The row columns now form a valid chain; the signed envelope says sequence 2
+    assert verdict['signature_valid'] and verdict['manifest_hash_valid']
+    assert verdict['columns_match_envelope'] is False
+    assert verdict['chain_valid'] is False
+    assert verdict['chain_complete'] == 'incomplete'
+    assert verdict['verified'] is False
+    # The first manifest is still sound, but the family chain isn't complete any more
+    head = client.get(f'/api/manifests/{first}/verify').json()
+    assert head['chain_valid'] and head['verified']
+    assert head['chain_complete'] == 'incomplete'
+
+
+def test_an_intact_chain_is_complete(client, enabled):
+    product_id = _product(client)
+    first, _, last = _three_seals(client, product_id)
+
+    for manifest_hash in (first, last):
+        verdict = client.get(f'/api/manifests/{manifest_hash}/verify').json()
+        assert verdict['columns_match_envelope'] and verdict['chain_valid']
+        assert verdict['chain_complete'] == 'complete'
+
+
+def test_the_checkpoint_signs_the_head_envelope_not_its_columns(client, enabled, db_session):
+    from src.db_models.manifests import DataProductManifestDb
+    product_id = _product(client)
+    *_, last = _three_seals(client, product_id)
+    db_session.query(DataProductManifestDb).filter_by(manifest_hash=last).update(
+        {'sequence': 7})
+    db_session.commit()
+
+    checkpoint = client.get(f'/api/data-products/{product_id}/manifests').json()['checkpoint']
+
+    assert (checkpoint['sequence'], checkpoint['head_manifest_hash']) == (2, last)
+
+
 # -------------------------------------------------------------- permissions
 
 @pytest.fixture

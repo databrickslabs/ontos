@@ -330,7 +330,8 @@ class ManifestsManager:
         self, product_id: str, sealed_by: Optional[str], seal_reason: str = 'manual'
     ) -> Dict[str, Any]:
         """Seal the product's current definition. Returns ``{manifest, created}``; ``created``
-        is False when the latest manifest of the product already has this content."""
+        is False when the latest manifest of the product already has this content and its
+        key isn't revoked (after a revocation unchanged content is sealed again)."""
         self.require_enabled()
         if seal_reason not in env.SEAL_REASONS:
             raise ManifestError(
@@ -341,7 +342,9 @@ class ManifestsManager:
 
         for attempt in range(_APPEND_RETRIES):
             latest = self._repo.get_latest_for_product(self._db, product_id)
-            if latest is not None and latest.content_hash == content_hash:
+            # A manifest signed by a revoked key never verifies again: seal afresh
+            if (latest is not None and latest.content_hash == content_hash
+                    and self._key_states().get(latest.key_id, {}).get('status') != 'revoked'):
                 self._db.commit()
                 return {'manifest': latest, 'created': False}
             head = self._repo.get_family_head(

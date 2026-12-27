@@ -448,6 +448,22 @@ def test_sealing_stops_when_the_active_key_is_revoked(client, enabled, provider)
     assert _seal(client, product_id).status_code == 201
 
 
+def test_unchanged_content_is_sealed_again_after_its_key_is_revoked(client, enabled, provider):
+    product_id = _product(client)
+    old = _seal(client, product_id).json()['manifest']
+    client.post(f"/api/manifests/keys/{old['key_id']}/revoke", json={'reason': 'compromised'})
+    provider.rotate()
+
+    again = _seal(client, product_id)
+
+    assert again.status_code == 201, again.text
+    new = again.json()['manifest']
+    assert new['key_id'] != old['key_id'] and new['content_hash'] == old['content_hash']
+    assert new['previous_manifest_hash'] == old['manifest_hash']
+    verdict = client.get(f"/api/manifests/{new['manifest_hash']}/verify").json()
+    assert verdict['verified'] is True and verdict['key_status'] == 'active'
+
+
 # ------------------------------------------------------------------- verify
 
 def test_a_fresh_manifest_verifies(client, enabled):

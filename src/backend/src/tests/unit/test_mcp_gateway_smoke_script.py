@@ -1,5 +1,6 @@
 """Tests for src/scripts/mcp_gateway_smoke.py, with the HTTP layer mocked."""
 
+import http.client
 import importlib.util
 import io
 import json
@@ -52,7 +53,10 @@ def _http_error(status, body=""):
 
 
 def _server(monkeypatch, *, tools, read_ok=True, write="scope"):
-    """Mock urlopen as an Ontos server. ``write``: scope | gateway | http403 | allowed."""
+    """Mock urlopen as an Ontos server.
+
+    ``write``: scope | gateway | http401 | http403 | feature_level | allowed.
+    """
     calls = []
 
     def fake_urlopen(req, timeout=0):
@@ -73,8 +77,13 @@ def _server(monkeypatch, *, tools, read_ok=True, write="scope"):
             return FakeResponse(_rpc(error={"code": -32002, "message": "Missing required scope"}))
         if write == "gateway":
             return FakeResponse(_rpc(error={"code": -32003, "message": "blocked"}))
+        if write == "http401":
+            raise _http_error(401)
         if write == "http403":
             raise _http_error(403)
+        if write == "feature_level":
+            return FakeResponse(_rpc({"isError": True, "content": [{"type": "text", "text":
+                "Not allowed: this tool needs the 'read-write' level."}]}))
         return FakeResponse(_rpc({"content": [], "isError": False}))
 
     monkeypatch.setattr(smoke.urllib.request, "urlopen", fake_urlopen)
@@ -101,11 +110,19 @@ def test_all_checks_pass_for_a_read_scoped_token(monkeypatch):
     assert calls[0][1]["Authorization"] == "Bearer tok"
 
 
-@pytest.mark.parametrize("write", ["scope", "gateway", "http403"])
-def test_write_refusals_are_recognised(monkeypatch, write):
-    _server(monkeypatch, tools=["search_domains"], write=write)
+def test_write_scope_refusal_is_recognised(monkeypatch):
+    _server(monkeypatch, tools=["search_domains"], write="scope")
     results = _by_name(_run())
     assert results["tools/call create_domain refused"][0] is True
+
+
+@pytest.mark.parametrize("write", ["http401", "http403", "gateway", "feature_level"])
+def test_write_failures_that_are_not_the_scope_ceiling_do_not_pass(monkeypatch, write):
+    # An expired token (401), a proxy refusal (403), another JSON-RPC refusal, and Ontos's own
+    # feature-level refusal all say nothing about the token's scope ceiling.
+    _server(monkeypatch, tools=["search_domains"], write=write)
+    results = _by_name(_run())
+    assert results["tools/call create_domain refused"][0] is False
 
 
 def test_write_that_gets_through_fails(monkeypatch):
@@ -210,3 +227,30 @@ def test_main_exit_codes_and_no_token_in_output(monkeypatch, capsys):
 
     monkeypatch.delenv("ONTOS_MCP_TOKEN")
     assert smoke.main(["--url", URL]) == 2
+
+
+@pytest.mark.parametrize("exc", [TimeoutError("read timed out"), http.client.IncompleteRead(b"x"),
+                                 ConnectionResetError()])
+def test_network_errors_become_a_usage_error_not_a_traceback(monkeypatch, exc, capsys):
+    def boom(req, timeout=0):
+        raise exc
+
+    monkeypatch.setenv("ONTOS_MCP_TOKEN", "tok")
+    monkeypatch.setattr(smoke.urllib.request, "urlopen", boom)
+    with pytest.raises(smoke.SmokeError):
+        _run()
+    assert smoke.main(["--url", URL]) == 2
+
+
+@pytest.mark.parametrize("value", ["[1]", '"x"', "3", "null"])
+def test_read_args_must_be_a_json_object(monkeypatch, value):
+    monkeypatch.setenv("ONTOS_MCP_TOKEN", "tok")
+    _server(monkeypatch, tools=["search_domains"])
+    assert smoke.main(["--url", URL, "--read-args", value]) == 2
+
+
+def test_main_works_without_a_docstring(monkeypatch):
+    monkeypatch.setenv("ONTOS_MCP_TOKEN", "tok")
+    _server(monkeypatch, tools=["search_domains"])
+    monkeypatch.setattr(smoke, "__doc__", None)
+    assert smoke.main(["--url", URL]) == 0

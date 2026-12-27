@@ -30,6 +30,7 @@ The token is never printed.
 import argparse
 import json
 import os
+import http.client
 import subprocess
 import sys
 import urllib.error
@@ -42,10 +43,13 @@ DEFAULT_READ_ARGS = '{"query": "*", "limit": 1}'
 DEFAULT_WRITE_TOOL = "create_domain"
 TIMEOUT_SECONDS = 60
 
-# JSON-RPC codes that mean "refused": Ontos scope violation (-32002) and the
-# Unity Gateway codes for a blocked tool (-32003) or a caller without permission (-32007).
-REFUSAL_CODES = {-32002, -32003, -32007}
-REFUSAL_HTTP_STATUSES = {401, 403}
+# What counts as "refused by the token's scope ceiling": the JSON-RPC code Ontos returns for
+# a missing scope (-32002), or the exact text Unity Gateway returns as a tool result when its
+# tool selection excludes the tool. An HTTP 401/403 does not count (an expired token or a
+# proxy refusal says nothing about the scope), nor does Ontos's own feature-level refusal
+# ("Not allowed: this tool needs the 'read-write' level").
+MISSING_SCOPE_CODE = -32002
+GATEWAY_NOT_ALLOWED_TEXT = "Tool not allowed by MCP service configuration"
 
 
 class SmokeError(Exception):
@@ -119,6 +123,9 @@ def post(url: str, token: str, payload: Dict[str, Any], session_id: Optional[str
         status, resp_headers, raw = e.code, dict(e.headers or {}), e.read()
     except urllib.error.URLError as e:
         raise SmokeError(f"Could not reach {url}: {type(e.reason).__name__}") from None
+    except (OSError, http.client.HTTPException) as e:
+        # A read timeout (TimeoutError) or a broken response (http.client errors).
+        raise SmokeError(f"Request to {url} failed: {type(e).__name__}") from None
     try:
         body = parse_body(raw.decode("utf-8", errors="replace"))
     except ValueError:
@@ -139,17 +146,15 @@ def rpc_error(result: HttpResult) -> Optional[Dict[str, Any]]:
 
 
 def is_refusal(result: HttpResult) -> Tuple[bool, str]:
-    """Whether a tools/call was refused for scope or permission, and why."""
-    if result.status in REFUSAL_HTTP_STATUSES:
-        return True, f"HTTP {result.status}"
+    """Whether a tools/call was refused by the scope ceiling, and why."""
     err = rpc_error(result)
-    if err and err.get("code") in REFUSAL_CODES:
+    if err and err.get("code") == MISSING_SCOPE_CODE:
         return True, f"JSON-RPC {err['code']}: {err.get('message', '')}"
     rpc_result = (result.body or {}).get("result") or {}
-    if rpc_result.get("isError") and "not allowed" in json.dumps(rpc_result).lower():
+    if rpc_result.get("isError") and GATEWAY_NOT_ALLOWED_TEXT in json.dumps(rpc_result):
         # Unity Gateway returns "Tool not allowed by MCP service configuration." as a tool
         # result when tool selection excludes the tool.
-        return True, "tool result isError (not allowed)"
+        return True, "tool result isError (not allowed by MCP service configuration)"
     return False, f"HTTP {result.status}, body {json.dumps(result.body)[:200]}"
 
 
@@ -206,7 +211,7 @@ def run_checks(url: str, token: str, read_tool: str, read_args: Dict[str, Any],
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "Ontos MCP smoke test").split("\n")[0])
     parser.add_argument("--url", required=True,
                         help="MCP URL of the Ontos app: https://<app-host>/mcp")
     parser.add_argument("--token-env", default=DEFAULT_TOKEN_ENV,
@@ -224,8 +229,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        token = get_token(args.token_env, args.profile)
         read_args = json.loads(args.read_args)
+        if not isinstance(read_args, dict):
+            raise SmokeError("--read-args must be a JSON object, for example '{\"query\": \"*\"}'.")
+        token = get_token(args.token_env, args.profile)
         extra = dict(h.split("=", 1) for h in args.header)
         results = run_checks(args.url, token, args.read_tool, read_args, args.write_tool,
                              not args.skip_write_check, extra, not args.no_session)

@@ -137,6 +137,17 @@ def _edit(client, product_id, **changes):
     assert response.status_code == 200, response.text
 
 
+def test_no_manifest_route_runs_on_the_event_loop():
+    """Secrets and Unity Catalog calls are synchronous: every handler must be a plain def."""
+    import inspect
+    from src.routes.manifests_routes import router
+
+    handlers = [route.endpoint for route in router.routes]
+
+    assert handlers
+    assert not [h.__name__ for h in handlers if inspect.iscoroutinefunction(h)]
+
+
 # ----------------------------------------------------------------- disabled
 
 def test_every_manifest_route_answers_409_while_signing_is_disabled(client, disabled):

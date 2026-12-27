@@ -4,6 +4,9 @@ Permissions reuse the ``data-products`` feature: read-only to read and verify (a
 product page's read rule), read/write plus ownership of the product to seal; revoking a
 key is an admin action on ``settings``. Every route
 answers ``409 signing_disabled`` while ``MANIFEST_SIGNING_ENABLED`` is off.
+
+The handlers are plain ``def``: the key provider (Databricks Secrets) and Unity Catalog
+are read synchronously, so FastAPI runs them in its threadpool, off the event loop.
 """
 from typing import Any, List
 
@@ -137,7 +140,7 @@ def _readable_manifest(
 
 @router.post("/data-products/{product_id}/manifests", response_model=SealResult,
              dependencies=[_WRITE])
-async def seal_product(
+def seal_product(
     product_id: str, request: Request, response: Response, db: DBSessionDep,
     audit_manager: AuditManagerDep, current_user: AuditCurrentUserDep,
     manager: ManifestsManager = Depends(get_manifests_manager),
@@ -166,7 +169,7 @@ async def seal_product(
 
 @router.get("/data-products/{product_id}/manifests", response_model=ManifestChain,
             dependencies=[_READ])
-async def get_product_manifests(
+def get_product_manifests(
     product_id: str, request: Request, db: DBSessionDep, current_user: CurrentUserDep,
     manager: ManifestsManager = Depends(get_manifests_manager),
 ):
@@ -201,13 +204,13 @@ def _chain_entry(row: Any, readable: bool) -> ManifestChainEntry:
 # Unset members stay out, so a signed list is exactly what was signed
 @router.get("/manifests/keys", response_model=KeyList, response_model_exclude_unset=True,
             dependencies=[_READ])
-async def get_manifest_keys(manager: ManifestsManager = Depends(get_manifests_manager)):
+def get_manifest_keys(manager: ManifestsManager = Depends(get_manifests_manager)):
     """The signed public key list (status active, retired or revoked)."""
     return _guard(manager.get_key_list)
 
 
 @router.post("/manifests/keys/{key_id}/revoke", dependencies=[_ADMIN])
-async def revoke_manifest_key(
+def revoke_manifest_key(
     key_id: str, body: RevokeKeyRequest, request: Request, db: DBSessionDep,
     audit_manager: AuditManagerDep, current_user: AuditCurrentUserDep,
     manager: ManifestsManager = Depends(get_manifests_manager),
@@ -228,13 +231,13 @@ async def revoke_manifest_key(
 
 
 @router.get("/manifests/{manifest_hash}", response_model=ManifestRecord, dependencies=[_READ])
-async def get_manifest(row: Any = Depends(_readable_manifest)):
+def get_manifest(row: Any = Depends(_readable_manifest)):
     return row
 
 
 @router.get("/manifests/{manifest_hash}/attestations", response_model=List[AttestationRecord],
             dependencies=[_READ])
-async def get_manifest_attestations(
+def get_manifest_attestations(
     manifest_hash: str, row: Any = Depends(_readable_manifest),
     manager: ManifestsManager = Depends(get_manifests_manager),
 ):
@@ -243,7 +246,7 @@ async def get_manifest_attestations(
 
 @router.get("/manifests/{manifest_hash}/verify", response_model=VerifyResult,
             dependencies=[_READ])
-async def verify_manifest(
+def verify_manifest(
     manifest_hash: str, live: bool = False, row: Any = Depends(_readable_manifest),
     manager: ManifestsManager = Depends(get_manifests_manager),
 ):

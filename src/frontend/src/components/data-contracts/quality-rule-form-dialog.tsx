@@ -102,7 +102,8 @@ export default function QualityRuleFormDialog({ isOpen, onOpenChange, onSubmit, 
         query: query.trim() || undefined,
         rule: rule.trim() || undefined,
         metric: isLibrary && metric !== NO_METRIC ? metric : null,
-        arguments: isLibrary ? parsedArguments.value : (initial?.arguments ?? null),
+        // ODCS has arguments on library rules only
+        arguments: isLibrary ? parsedArguments.value : null,
       }
 
       await onSubmit(qualityRule)

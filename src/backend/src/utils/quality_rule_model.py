@@ -106,6 +106,11 @@ class QualityRuleArgumentsInvalidError(CodedValueError):
         super().__init__("Quality rule arguments must be a JSON object.")
 
 
+def is_library(kind: Optional[str]) -> bool:
+    """A rule of the ``library`` type (the default; any letter case)."""
+    return (kind or 'library').strip().lower() == 'library'
+
+
 @dataclass(frozen=True)
 class RuleName:
     """What a library rule's name means."""
@@ -219,15 +224,16 @@ def quality_rule_columns(rule: Dict[str, Any]) -> Dict[str, Any]:
     types keep ``rule`` (or a ``metric`` sent with them) as before. Refuses an
     unknown origin and arguments that are not an object, with a code.
     """
-    kind = rule.get('type') or 'library'
-    if kind == 'library':
+    if is_library(rule.get('type')):
         metric, name = library_columns(rule.get('metric'), rule.get('rule'))
+        arguments = arguments_text(rule.get('arguments'))
     else:
-        metric, name = None, rule.get('rule') or rule.get('metric')
+        # ODCS defines arguments on library rules only
+        metric, name, arguments = None, rule.get('rule') or rule.get('metric'), None
     return {
         'metric': metric,
         'rule': name,
-        'arguments': arguments_text(rule.get('arguments')),
+        'arguments': arguments,
         'origin': checked_origin(rule.get('origin')),
     }
 
@@ -264,8 +270,9 @@ def _number(value: Any) -> Any:
             dec = Decimal(str(value).strip())
         except (InvalidOperation, ValueError):
             return value.strip() if isinstance(value, str) else value
-        if not dec.is_finite():
-            return str(value).strip()
+        if not dec.is_finite() or abs(dec.adjusted()) > 30:
+            # no int/float of a huge exponent: compare such values as their text
+            return str(value).strip().lower()
         if dec == dec.to_integral_value():
             return int(dec)
         return float(dec)
@@ -318,7 +325,7 @@ def _rule_key(check: Any) -> Dict[str, Any]:
     """What a rule checks, without its thresholds."""
     kind = (getattr(check, 'type', None) or 'library').strip().lower()
     key: Dict[str, Any] = {'type': kind}
-    if kind == 'library':
+    if is_library(kind):
         name = resolve_rule_name(getattr(check, 'metric', None), getattr(check, 'rule', None))
         key['metric'] = name.metric or (name.legacy_name or '').strip().lower() or None
         args = getattr(check, 'arguments', None)
@@ -402,9 +409,10 @@ class RuleConflict:
     property: Optional[str]
     metric: Optional[str]
     checks: List[ConflictingCheck] = field(default_factory=list)
-    # The contract's rule, which gating uses; none when no rule is the contract's
-    # or when the column's own ``required`` flag decides (required_nullable).
-    winner_check_id: Optional[str] = None
+    # The contract's rules (all its tiers), which gating uses; none when no rule
+    # is the contract's or when the column's own ``required`` flag decides
+    # (required_nullable).
+    winner_check_ids: List[str] = field(default_factory=list)
     contract_required: Optional[bool] = None
 
 
@@ -426,7 +434,7 @@ def unknown_rules(targets: Iterable[RuleTarget]) -> List[UnknownRule]:
     found: List[UnknownRule] = []
     for target in targets:
         check = target.check
-        if (getattr(check, 'type', None) or 'library') != 'library':
+        if not is_library(getattr(check, 'type', None)):
             continue
         name = resolve_rule_name(getattr(check, 'metric', None), getattr(check, 'rule', None))
         if name.status == STATUS_UNKNOWN:
@@ -438,14 +446,31 @@ def unknown_rules(targets: Iterable[RuleTarget]) -> List[UnknownRule]:
     return found
 
 
-def _forbids_nulls(operators: Dict[str, Any]) -> Optional[bool]:
-    """Whether a nullValues rule (counted in rows) allows no null at all; None when
-    its operators don't say."""
-    if not operators:
+def _forbids_nulls(operators: Dict[str, Any], unit: str) -> Optional[bool]:
+    """Whether a nullValues rule allows no null at all: its upper bound on the null
+    count (or percentage) leaves only 0. None when no operator bounds it."""
+    def number(value):
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    bounds = []  # (bound, inclusive)
+    if number(operators.get('mustBe')) is not None:
+        bounds.append((operators['mustBe'], True))
+    if number(operators.get('mustBeLessOrEqualTo')) is not None:
+        bounds.append((operators['mustBeLessOrEqualTo'], True))
+    if number(operators.get('mustBeLessThan')) is not None:
+        bounds.append((operators['mustBeLessThan'], False))
+    between = operators.get('mustBeBetween')
+    if isinstance(between, list) and len(between) == 2 and number(between[1]) is not None:
+        bounds.append((between[1], True))
+    if not bounds:
         return None
-    if operators in ({'mustBe': 0}, {'mustBeLessOrEqualTo': 0}, {'mustBeLessThan': 1},
-                     {'mustBeBetween': [0, 0]}):
-        return True
+    for bound, inclusive in bounds:
+        if unit == 'rows':
+            # whole counts: "<= 0.5" and "< 1" leave only 0
+            if (inclusive and bound < 1) or (not inclusive and bound <= 1):
+                return True
+        elif bound <= 0:  # a percentage: only a bound of 0 leaves only 0
+            return True
     return False
 
 
@@ -477,24 +502,26 @@ def find_conflicts(targets: Sequence[RuleTarget]) -> List[RuleConflict]:
             kind=CONFLICT_THRESHOLD, schema_object=first.schema_object, property=first.property,
             metric=_rule_key(first.check).get('metric'),
             checks=[_conflicting(m.check) for m in members],
-            winner_check_id=getattr(contract_rules[0], 'id', None) if contract_rules else None,
+            winner_check_ids=[getattr(c, 'id', None) for c in contract_rules],
         ))
 
     for target in targets:
         check = target.check
         if target.property is None or target.property_required is None:
             continue
-        if _origin(check) == DEFAULT_ORIGIN or (getattr(check, 'type', None) or 'library') != 'library':
+        # An accepted suggestion was reviewed into the contract by its steward:
+        # only rules from other sources (ontology, profiling) disagree with it.
+        if _origin(check) in (DEFAULT_ORIGIN, 'suggestion') or not is_library(getattr(check, 'type', None)):
             continue
         name = resolve_rule_name(getattr(check, 'metric', None), getattr(check, 'rule', None))
         if name.metric != 'nullValues':
             continue
-        forbids = _forbids_nulls(_operators(check))
+        forbids = _forbids_nulls(_operators(check), _thresholds(check)['unit'])
         if forbids is None or forbids == bool(target.property_required):
             continue
         conflicts.append(RuleConflict(
             kind=CONFLICT_REQUIRED_NULLABLE, schema_object=target.schema_object,
             property=target.property, metric='nullValues', checks=[_conflicting(check)],
-            winner_check_id=None, contract_required=bool(target.property_required),
+            contract_required=bool(target.property_required),
         ))
     return conflicts

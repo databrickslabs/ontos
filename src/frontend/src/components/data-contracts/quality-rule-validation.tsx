@@ -101,7 +101,7 @@ export default function QualityRuleValidationPanel({ contractId, reloadKey }: Pr
                         <Badge variant="outline" className="text-xs">{t(`data-contracts:quality.origins.${check.origin}`, check.origin)}</Badge>
                         <span>{check.name}</span>
                         <span className="font-mono">{thresholdText(check.thresholds.operators, check.thresholds.unit)}</span>
-                        {conflict.winner_check_id && check.check_id === conflict.winner_check_id && (
+                        {check.check_id && conflict.winner_check_ids.includes(check.check_id) && (
                           <Badge variant="secondary" className="text-xs">{t('data-contracts:quality.validation.wins', 'used for gating')}</Badge>
                         )}
                       </li>

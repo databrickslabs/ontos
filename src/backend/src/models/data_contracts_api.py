@@ -239,6 +239,7 @@ def context_orm_to_odcs(ctx) -> Optional[Dict[str, Any]]:
 
 class QualityRule(BaseModel):
     # Core fields
+    id: Optional[str] = None  # ODCS StableId of the check
     name: Optional[str] = None
     description: Optional[str] = None
     level: Optional[str] = None  # 'object' or 'property'
@@ -282,6 +283,8 @@ class QualityRule(BaseModel):
     must_be_le: Optional[str] = None
     must_be_between_min: Optional[str] = None
     must_be_between_max: Optional[str] = None
+    must_not_between_min: Optional[str] = None
+    must_not_between_max: Optional[str] = None
 
     # Legacy support
     threshold: Optional[float] = None

@@ -288,7 +288,8 @@ export type QualityRuleConflict = {
   property: string | null
   metric: string | null
   checks: QualityRuleConflictingCheck[]
-  winner_check_id: string | null
+  /** The contract's rules (all tiers), used for gating */
+  winner_check_ids: string[]
   contract_required: boolean | null
 }
 export type QualityRuleValidation = {

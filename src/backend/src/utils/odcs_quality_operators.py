@@ -180,21 +180,35 @@ _CHECK_FIELDS = (
 )
 
 
-def odcs_quality_check(check: Any, api_version: Optional[str]) -> Dict[str, Any]:
+def odcs_quality_check(check: Any, api_version: Optional[str], *, stored: bool = False) -> Dict[str, Any]:
     """A stored quality check in ODCS form. Its name goes out as `name`, and
     the library metric as `metric` (v3.1.0 on: the stored metric, else the legacy
     rule name mapped) or `rule` (v3.0.x: the legacy name as stored, else the
-    metric). `arguments` go out from v3.1.0 on (v3.0.x has none)."""
+    metric). `arguments` of a library check go out from v3.1.0 on (v3.0.x has none).
+
+    ``stored``: the document an editor save completes its payload from (not an
+    export): the stored `metric`, legacy `rule`, `arguments` and Ontos `origin`
+    are written whatever the version, so recreated checks keep them.
+    """
     out: Dict[str, Any] = {'type': check.type}
     if check.name:
         out['name'] = check.name
     metric = getattr(check, 'metric', None)
-    if uses_metric(api_version):
+    is_library = (check.type or 'library').strip().lower() == 'library'
+    arguments = arguments_value(getattr(check, 'arguments', None)) if is_library else None
+    if stored:
+        if metric:
+            out['metric'] = metric
+        if check.rule:
+            out['rule'] = check.rule
+        if arguments:
+            out['arguments'] = arguments
+        out['origin'] = getattr(check, 'origin', None) or 'contract'
+    elif uses_metric(api_version):
         if metric:
             out['metric'] = metric
         elif check.rule:
-            out['metric'] = library_metric(check.rule) if check.type == 'library' else check.rule
-        arguments = arguments_value(getattr(check, 'arguments', None))
+            out['metric'] = library_metric(check.rule) if is_library else check.rule
         if arguments:
             out['arguments'] = arguments
     elif check.rule or metric:

@@ -1137,10 +1137,11 @@ export default function DataContractDetails() {
   }
 
   // A saved rule whose name the backend doesn't know: warn (it is saved anyway)
-  const warnIfUnknownRule = async (rule: QualityRule) => {
-    if (!contractId || (rule.type || 'library') !== 'library') return
+  const warnIfUnknownRule = async (rule: QualityRule, saved: boolean | undefined) => {
+    if (!saved || !contractId || (rule.type || 'library').toLowerCase() !== 'library') return
     const response = await get<QualityRuleValidation>(`/api/data-contracts/${contractId}/quality-rules/validation`)
-    const unknown = response.data?.unknown_rules?.find((u) => u.name === rule.name)
+    const sentName = (rule.metric || rule.rule || '').trim()
+    const unknown = response.data?.unknown_rules?.find((u) => u.name === rule.name && (u.rule ?? '').trim() === sentName)
     if (unknown) {
       toast({
         title: t('data-contracts:quality.unknownWarningTitle', 'Unknown rule name'),
@@ -1153,17 +1154,17 @@ export default function DataContractDetails() {
   const handleAddQualityRule = async (rule: QualityRule) => {
     if (!contract) return
     const updatedRules = [...(contract.qualityRules || []), rule]
-    await updateContract({ qualityRules: updatedRules })
-    await warnIfUnknownRule(rule)
+    const saved = await updateContract({ qualityRules: updatedRules })
+    await warnIfUnknownRule(rule, saved)
   }
 
   const handleUpdateQualityRule = async (rule: QualityRule) => {
     if (!contract || editingQualityRuleIndex === null) return
     const updatedRules = [...(contract.qualityRules || [])]
     updatedRules[editingQualityRuleIndex] = rule
-    await updateContract({ qualityRules: updatedRules })
+    const saved = await updateContract({ qualityRules: updatedRules })
     setEditingQualityRuleIndex(null)
-    await warnIfUnknownRule(rule)
+    await warnIfUnknownRule(rule, saved)
   }
 
   const handleDeleteQualityRule = async (index: number) => {
@@ -1477,7 +1478,7 @@ export default function DataContractDetails() {
           setVersioningAnalysis(detail.change_analysis)
           setVersioningUserCanOverride(detail.user_can_override)
           setIsVersioningDialogOpen(true)
-          return // Don't throw, let the dialog handle it
+          return false // Not saved (yet): the dialog handles it
         }
       }
       
@@ -1494,6 +1495,7 @@ export default function DataContractDetails() {
       if (showToast) {
         toast({ title: t('data-contracts:detailsView.toast.updatedTitle', 'Updated'), description: t('data-contracts:detailsView.toast.contractUpdated', 'Contract updated successfully.') })
       }
+      return true
     } catch (e) {
       toast({ title: t('common:status.error', 'Error'), description: e instanceof Error ? e.message : t('data-contracts:detailsView.errors.failedToUpdate', 'Failed to update'), variant: 'destructive' })
       throw e

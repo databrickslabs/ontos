@@ -73,7 +73,7 @@ def test_conflicting_thresholds_on_one_column_are_listed_and_the_contract_wins(c
     assert len(threshold) == 1
     assert {c['check_id'] for c in threshold[0]['checks']} == {mine, theirs}
     assert {c['origin'] for c in threshold[0]['checks']} == {'contract', 'ontology'}
-    assert threshold[0]['winner_check_id'] == mine
+    assert threshold[0]['winner_check_ids'] == [mine]
     assert threshold[0]['property'] == 'note'
 
 
@@ -202,3 +202,39 @@ def test_a_list_without_targets_still_replaces_only_the_table_rules(client, db_s
         {'name': 'rows', 'type': 'library', 'metric': 'rowCount', 'must_be_gt': '0'}]}).status_code == 200
     assert sorted((r['name'], r['property']) for r in client.get(url).json()['qualityRules']) == [
         ('no nulls', 'order_id'), ('rows', None)]
+
+
+def test_deleting_the_last_rule_on_the_page_deletes_column_rules_too(client, db_session, contract):
+    _add(db_session, contract, name='no nulls', type='library', metric='nullValues', must_be='0',
+         property_id=contract['required'])
+    url = f"/api/data-contracts/{contract['cid']}"
+    assert client.put(url, json={'qualityRules': []}).status_code == 200
+    assert client.get(url).json()['qualityRules'] == []
+
+
+def test_a_page_save_keeps_the_stable_id_and_not_between_operators(client, db_session, contract):
+    _add(db_session, contract, name='range', type='library', metric='invalidValues', stable_id='q-range',
+         must_not_between_min='5', must_not_between_max='9', property_id=contract['required'])
+    url = f"/api/data-contracts/{contract['cid']}"
+    read = client.get(url).json()['qualityRules']
+    assert client.put(url, json={'qualityRules': read}).status_code == 200
+    row = db_session.query(DataQualityCheckDb).filter_by(name='range').one()
+    db_session.refresh(row)
+    assert (row.stable_id, row.must_not_between_min, row.must_not_between_max) == ('q-range', '5', '9')
+
+
+def test_an_editor_save_of_a_v30_contract_keeps_metric_legacy_name_and_arguments(client, db_session, contract):
+    db_session.get(DataContractDb, contract['cid']).api_version = 'v3.0.2'
+    db_session.commit()
+    _add(db_session, contract, name='units', type='library', rule='unique', metric='invalidValues',
+         arguments='{"validValues": ["kg"]}', property_id=contract['required'], origin='ontology')
+    response = client.put(f"/api/data-contracts/{contract['cid']}", json={
+        'schema': [{'name': 'orders', 'properties': [
+            {'name': 'order_id', 'logicalType': 'string', 'required': True},
+            {'name': 'note', 'logicalType': 'string'},
+        ]}],
+    })
+    assert response.status_code == 200, response.text
+    (rule,) = client.get(f"/api/data-contracts/{contract['cid']}").json()['qualityRules']
+    assert (rule['metric'], rule['rule'], rule['arguments'], rule['origin']) == \
+        ('invalidValues', 'unique', {'validValues': ['kg']}, 'ontology')

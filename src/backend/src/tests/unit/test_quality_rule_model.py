@@ -189,7 +189,7 @@ def test_different_thresholds_from_two_sources_are_a_conflict_the_contract_wins(
     conflict = conflicts[0]
     assert conflict.kind == qrm.CONFLICT_THRESHOLD
     assert {c.check_id for c in conflict.checks} == {'c', 'o'}
-    assert conflict.winner_check_id == 'c'
+    assert conflict.winner_check_ids == ['c']
     assert (conflict.schema_object, conflict.property) == ('orders', 'amount')
 
 
@@ -215,7 +215,7 @@ def test_without_a_contract_rule_nobody_wins():
     a = _check(id='a', origin='suggestion', metric='rowCount', must_be_gt='10')
     b = _check(id='b', origin='ontology', metric='rowCount', must_be_gt='100')
     conflicts = qrm.find_conflicts([_target(a, prop=None), _target(b, prop=None)])
-    assert len(conflicts) == 1 and conflicts[0].winner_check_id is None
+    assert len(conflicts) == 1 and conflicts[0].winner_check_ids == []
 
 
 def test_a_required_column_that_another_source_lets_be_null_is_a_conflict():
@@ -223,7 +223,7 @@ def test_a_required_column_that_another_source_lets_be_null_is_a_conflict():
     conflicts = qrm.find_conflicts([_target(lenient, required=True)])
     assert [c.kind for c in conflicts] == [qrm.CONFLICT_REQUIRED_NULLABLE]
     assert conflicts[0].contract_required is True
-    assert conflicts[0].winner_check_id is None  # the column's own flag wins
+    assert conflicts[0].winner_check_ids == []  # the column's own flag wins
 
 
 def test_a_nullable_column_that_another_source_requires_is_a_conflict():
@@ -259,3 +259,50 @@ def test_the_rule_form_hint_uses_the_same_alias_table():
     assert aliases == {name.lower(): metric for name, metric in qrm.RULE_ALIASES.items()}
     legacy = set(re.findall(r"'(\w+)'", source.split('const LEGACY', 1)[1].split(')', 1)[0]))
     assert legacy == {name.lower() for name in qrm.LEGACY_RULE_NAMES}
+
+
+def test_every_contract_tier_is_used_for_gating():
+    warn = _check(id='w', origin='contract', metric='nullValues', must_be_le='5', severity='warning')
+    err = _check(id='e', origin='contract', metric='nullValues', must_be_le='10', severity='error')
+    other = _check(id='o', origin='ontology', metric='nullValues', must_be='0')
+    (conflict,) = qrm.find_conflicts([_target(warn), _target(err), _target(other)])
+    assert sorted(conflict.winner_check_ids) == ['e', 'w']
+
+
+@pytest.mark.parametrize('operators,unit,forbids', [
+    ({'must_be': '0'}, None, True),
+    ({'must_be_le': '0.5'}, None, True),
+    ({'must_be_lt': '1'}, None, True),
+    ({'must_be_lt': '0.5'}, None, True),
+    ({'must_be_between_min': '0', 'must_be_between_max': '0'}, None, True),
+    ({'must_be': '0', 'must_be_ge': '0'}, None, True),
+    ({'must_be_le': '3'}, None, False),
+    ({'must_be_le': '0.5'}, 'percent', False),
+    ({'must_be': '0'}, 'percent', True),
+])
+def test_whether_a_null_rule_forbids_nulls_follows_its_upper_bound(operators, unit, forbids):
+    check = _check(id='o', origin='ontology', metric='nullValues', unit=unit, **operators)
+    # a nullable column: a rule that forbids nulls disagrees with it
+    conflicts = qrm.find_conflicts([_target(check, required=False)])
+    assert bool(conflicts) is forbids
+
+
+def test_an_accepted_suggestion_is_no_required_conflict():
+    accepted = _check(id='s', origin='suggestion', metric='nullValues', must_be='0')
+    assert qrm.find_conflicts([_target(accepted, required=False)]) == []
+
+
+def test_a_huge_exponent_does_not_blow_up_the_fingerprint():
+    fp = qrm.rule_fingerprint(_check(metric='rowCount', must_be_gt='1e999999999'), 't', None)
+    assert len(fp) == 64
+
+
+def test_the_rule_type_is_matched_in_any_letter_case():
+    assert qrm.quality_rule_columns({'type': 'Library', 'rule': 'notNull'})['metric'] == 'nullValues'
+    assert qrm.unknown_rules([_target(_check(type='LIBRARY', rule='zzz'))])[0].rule == 'zzz'
+
+
+def test_arguments_are_kept_on_library_rules_only():
+    assert qrm.quality_rule_columns({'type': 'sql', 'arguments': {'a': 1}})['arguments'] is None
+    assert qrm.quality_rule_columns({'type': 'library', 'metric': 'invalidValues',
+                                     'arguments': {'a': 1}})['arguments'] == '{"a": 1}'

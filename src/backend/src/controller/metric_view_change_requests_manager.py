@@ -796,15 +796,18 @@ class MetricViewChangeRequestsManager:
             return
         grant_manager = service.grant_manager
         ws = grant_manager.workspace_client if grant_manager else None
+        if ws is None:
+            # A configuration problem, not an unreadable view
+            raise _DeliveryError('metric_view_delivery_direct_unavailable',
+                                 'Direct delivery is not available.')
         current = None
-        if ws is not None:
-            try:
-                table = ws.tables.get(full_name=row.metric_view_fqn)
-                definition = getattr(table, 'view_definition', None) or ''
-                current = parse_metric_view_definition(definition)
-            except Exception:
-                logger.warning("Could not read %s before Direct delivery", row.metric_view_fqn,
-                               exc_info=True)
+        try:
+            table = ws.tables.get(full_name=row.metric_view_fqn)
+            definition = getattr(table, 'view_definition', None) or ''
+            current = parse_metric_view_definition(definition)
+        except Exception:
+            logger.warning("Could not read %s before Direct delivery", row.metric_view_fqn,
+                           exc_info=True)
         if current is None:
             raise _DeliveryError(
                 'metric_view_delivery_base_unreadable',

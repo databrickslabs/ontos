@@ -767,6 +767,21 @@ class TestDecisionAndDelivery:
         row = db_session.get(MetricViewChangeRequestDb, request.id)
         assert row.error_code == 'metric_view_delivery_base_unreadable'
 
+    @pytest.mark.parametrize('grant_manager', [None, SimpleNamespace(workspace_client=None)])
+    def test_direct_without_the_app_workspace_client_says_direct_is_unavailable(
+        self, db_session, manager, asset, ws, review, delivery, app_ws, grant_manager
+    ):
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        request = _in_review(db_session, manager, asset, ws)
+        delivery_module._delivery_service.set_grant_manager(grant_manager)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'failed'
+        assert row.error_code == 'metric_view_delivery_direct_unavailable'
+
     def test_direct_dry_run_does_not_read_the_view(
         self, db_session, manager, asset, ws, review, delivery, app_ws
     ):

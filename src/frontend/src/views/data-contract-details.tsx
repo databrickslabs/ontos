@@ -430,6 +430,8 @@ export default function DataContractDetails() {
   const [pendingSuggestionsCount, setPendingSuggestionsCount] = useState(0)
   const [isProfilingRunning, setIsProfilingRunning] = useState(false)
   const [isCancellingProfiling, setIsCancellingProfiling] = useState(false)
+  // The run in progress the page shows (#72)
+  const watchedProfileRunId = useRef<string | null>(null)
   const [isRequestingDqxJob, setIsRequestingDqxJob] = useState(false)
 
   // The DQX profiling button is backed by a background job an admin has to enable;
@@ -709,12 +711,18 @@ export default function DataContractDetails() {
         const runs: DataProfilingRun[] = await res.json()
         if (runs.length > 0) {
           // A run in progress first, also an older one (two could be started before
-          // #72): it blocks a new start, so it must be shown and cancellable
-          const latest = runs.find((run) => run.status === 'running' || run.status === 'pending') ?? runs[0]
+          // #72): it blocks a new start, so it must be shown and cancellable. When
+          // the run shown ends, it stays shown, so the toast and the alert are its own.
+          const active = runs.find((run) => run.status === 'running' || run.status === 'pending')
+          const watched = watchedProfileRunId.current
+            ? runs.find((run) => run.id === watchedProfileRunId.current)
+            : undefined
+          const latest = active ?? watched ?? runs[0]
+          watchedProfileRunId.current = active?.id ?? null
           const wasRunning = isProfilingRunning
           
           setLatestProfileRun(latest)
-          setPendingSuggestionsCount(runs[0].suggestion_counts?.pending || 0)
+          setPendingSuggestionsCount(latest.suggestion_counts?.pending || 0)
           
           // Check if profiling is still running. Nothing can advance a run while the
           // DQX job is not installed, so a lingering 'pending'/'running' record is
@@ -1633,8 +1641,7 @@ export default function DataContractDetails() {
         throw new Error(serverErrorText(body) || t('data-contracts:detailsView.toast.dqxCancelFailedTitle'))
       }
       toast({ title: t('data-contracts:detailsView.toast.dqxCancelledTitle') })
-      setIsProfilingRunning(false)
-      fetchProfileRuns()
+      fetchProfileRuns()  // shows the cancelled run (or another one in progress)
     } catch (e) {
       toast({
         title: t('data-contracts:detailsView.toast.dqxCancelFailedTitle'),
@@ -1669,11 +1676,11 @@ export default function DataContractDetails() {
         description: t('data-contracts:detailsView.toast.dqxStartedDesc', 'The profiler is analyzing your data. You will be notified when complete.')
       })
       setIsDqxSchemaSelectOpen(false)
-      
-      // Immediately mark as running and fetch status
-      setIsProfilingRunning(true)
+
+      // The new run, in progress (not the previous one shown as in progress)
       fetchProfileRuns()
     } catch (e) {
+      fetchProfileRuns()  // a failed start saved a failed run (#72)
       toast({
         title: t('data-contracts:detailsView.toast.dqxStartFailedTitle', 'Failed to start profiling'),
         description: e instanceof Error ? e.message : t('data-contracts:detailsView.toast.dqxStartFailedDesc', 'Could not start DQX profiling'),

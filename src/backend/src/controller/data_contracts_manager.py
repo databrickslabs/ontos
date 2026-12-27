@@ -5593,10 +5593,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         if not schema_names:
             raise runs_logic.ProfilingSchemaNamesRequiredError()
 
-        # Verify contract exists
+        # Verify contract exists (the route's read check found it; this is a race)
         contract = data_contract_repo.get(db, id=contract_id)
         if not contract:
-            raise ValueError("Contract not found")
+            from src.common.errors import NotFoundError
+            raise NotFoundError("Contract not found")
 
         # Checked BEFORE the run record is created: a failed precondition used to leave
         # behind a 'pending' run that the UI would then poll indefinitely.
@@ -5611,11 +5612,25 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 "Ask an administrator to enable it under Settings > Jobs."
             )
 
-        # One run of a contract at a time; a stale one is ended first
+        # One run of a contract at a time. A stale one is ended first (each check
+        # commits); then the contract row is locked (Postgres) until the new run is
+        # committed, so two concurrent starts can't both pass the check.
         for existing in data_profiling_runs_repo.get_by_contract_id(db, contract_id):
-            runs_logic.check_run(db, existing, jobs_manager)
-            if existing.source == 'dqx' and existing.status in runs_logic.IN_PROGRESS:
-                raise runs_logic.ProfilingRunInProgressError()
+            try:
+                runs_logic.check_run(db, existing, jobs_manager)
+            except Exception:
+                db.rollback()
+                logger.warning("Could not check profiling run %s", existing.id, exc_info=True)
+        from src.db_models.data_contracts import DataContractDb
+        db.query(DataContractDb.id).filter(DataContractDb.id == contract_id).with_for_update().first()
+        in_progress = (db.query(DataProfilingRunDb.id)
+                       .filter(DataProfilingRunDb.contract_id == contract_id,
+                               DataProfilingRunDb.source == 'dqx',
+                               DataProfilingRunDb.status.in_(runs_logic.IN_PROGRESS))
+                       .first())
+        if in_progress is not None:
+            db.rollback()  # releases the lock
+            raise runs_logic.ProfilingRunInProgressError()
 
         # Create profiling run record
         profile_run_id = str(uuid4())

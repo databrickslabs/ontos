@@ -23,6 +23,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from unittest.mock import patch
 
 from src.common.timestamps import utc_now
 from src.controller.data_contracts_manager import DataContractsManager
@@ -36,6 +37,7 @@ class FakeJobs:
     def __init__(self, run_error=None):
         self.run_error = run_error
         self.statuses = {}
+        self.errors = {}  # run id -> the error reading it raises
         self.started = []
         self.cancelled = []
 
@@ -45,7 +47,12 @@ class FakeJobs:
         self.started.append(job_parameters)
         return 4242
 
-    def get_job_status(self, run_id):
+    def get_job_status(self, run_id, raise_errors=False):
+        error = self.errors.get(run_id)
+        if error is not None:
+            if raise_errors:
+                raise error
+            return None
         return self.statuses.get(run_id)
 
     def set_state(self, run_id, life_cycle_state, result_state=None):
@@ -75,8 +82,8 @@ def contract(db_session):
     return row
 
 
-def _run(db, contract, *, status='running', run_id='9001', age=timedelta(minutes=1)):
-    run = DataProfilingRunDb(id=str(uuid.uuid4()), contract_id=contract.id, source='dqx',
+def _run(db, contract, *, status='running', run_id='9001', age=timedelta(minutes=1), source='dqx'):
+    run = DataProfilingRunDb(id=str(uuid.uuid4()), contract_id=contract.id, source=source,
                              schema_names='["orders_tbl"]', status=status, run_id=run_id,
                              started_at=utc_now() - age, triggered_by='owner@x')
     db.add(run)
@@ -260,3 +267,75 @@ def test_a_state_databricks_does_not_name_counts_as_not_reported(manager, db_ses
     jobs.statuses[9001] = {'run_id': 9001, 'life_cycle_state': object(), 'result_state': None}
     listed = _listed(manager, db_session, contract, jobs)[run.id]
     assert (listed['status'], listed['error_code'], listed['job_state']) == ('failed', 'profiling_run_lost', None)
+
+
+def test_a_failed_read_keeps_a_long_run(manager, db_session, contract):
+    run = _run(db_session, contract, age=timedelta(hours=30))
+    jobs = FakeJobs()
+    jobs.errors[9001] = RuntimeError('read timed out')  # for a moment
+    assert _listed(manager, db_session, contract, jobs)[run.id]['status'] == 'running'
+
+
+def test_a_job_run_databricks_says_is_gone_is_lost_after_a_day(manager, db_session, contract):
+    from databricks.sdk.errors import NotFound
+
+    run = _run(db_session, contract, age=timedelta(hours=30))
+    jobs = FakeJobs()
+    jobs.errors[9001] = NotFound('Run 9001 does not exist.')
+    listed = _listed(manager, db_session, contract, jobs)[run.id]
+    assert (listed['status'], listed['error_code']) == ('failed', 'profiling_run_lost')
+
+
+def test_runs_of_other_sources_are_left_alone(manager, db_session, contract):
+    run = _run(db_session, contract, status='pending', run_id=None, age=timedelta(days=2), source='manual')
+    assert _listed(manager, db_session, contract, FakeJobs())[run.id]['status'] == 'pending'
+
+
+def test_a_run_the_job_said_is_running_without_a_job_run_id_is_kept(manager, db_session, contract):
+    # its start timed out here after Databricks had started it; the job wrote 'running'
+    recent = _run(db_session, contract, status='running', run_id=None, age=timedelta(minutes=30))
+    old = _run(db_session, contract, status='running', run_id=None, age=timedelta(hours=30))
+    runs = _listed(manager, db_session, contract, FakeJobs())
+    assert runs[recent.id]['status'] == 'running'
+    assert (runs[old.id]['status'], runs[old.id]['error_code']) == ('failed', 'profiling_run_lost')
+
+
+def test_success_with_failures_completes_the_run(manager, db_session, contract):
+    run = _run(db_session, contract)
+    jobs = FakeJobs()
+    jobs.set_state(9001, 'TERMINATED', 'SUCCESS_WITH_FAILURES')
+    assert _listed(manager, db_session, contract, jobs)[run.id]['status'] == 'completed'
+
+
+def test_an_end_the_job_wrote_meanwhile_is_kept(db_session, contract):
+    from src.controller.dqx_profiling_runs import check_run
+
+    run = _run(db_session, contract)
+    # the job writes its own end after the app loaded the run as running
+    db_session.query(DataProfilingRunDb).filter_by(id=run.id).update(
+        {'status': 'completed', 'error_message': None}, synchronize_session=False)
+    jobs = FakeJobs()
+    jobs.set_state(9001, 'TERMINATED', 'FAILED')
+    check_run(db_session, run, jobs)
+    assert (run.status, run.error_code) == ('completed', None)
+
+
+def test_a_concurrent_second_start_is_refused_by_the_check_after_the_lock(manager, db_session, contract):
+    """The in-progress check runs after the lock, on the database, not on the
+    runs read before: a run another start committed meanwhile is seen."""
+    from src.controller.dqx_profiling_runs import ProfilingRunInProgressError
+    from src.repositories.data_profiling_runs_repository import data_profiling_runs_repo
+
+    jobs = FakeJobs()
+    real = data_profiling_runs_repo.get_by_contract_id
+
+    def racing(db, contract_id):
+        rows = real(db, contract_id)
+        _run(db, contract, status='pending', run_id=None)  # the other start's run
+        return rows
+
+    with patch.object(data_profiling_runs_repo, 'get_by_contract_id', racing):
+        with pytest.raises(ProfilingRunInProgressError):
+            manager.start_profiling(db=db_session, contract_id=contract.id, schema_names=['orders_tbl'],
+                                    triggered_by='owner@x', jobs_manager=jobs)
+    assert jobs.started == []

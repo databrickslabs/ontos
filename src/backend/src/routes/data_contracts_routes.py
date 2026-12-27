@@ -2516,8 +2516,10 @@ async def start_profiling(
     except HTTPException as e:
         # Includes ConflictError raised when the DQX background job is not enabled;
         # its message is actionable, so let it reach the client unchanged.
+        db.rollback()  # a clean session for the audit below
         error = e
     except Exception as e:  # coded refusals keep their code; others get an error id
+        db.rollback()
         error = coded_http_error('start-profiling', e)
     finally:
         audit_manager.log_action(
@@ -2559,6 +2561,7 @@ async def cancel_profile_run(
         success = True
         return result
     except Exception as e:
+        db.rollback()  # a clean session for the audit below
         error = coded_http_error('cancel-profile-run', e)
     finally:
         audit_manager.log_action(

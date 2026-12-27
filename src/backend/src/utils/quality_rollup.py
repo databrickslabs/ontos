@@ -47,7 +47,8 @@ def comparable(moment):
 
 
 def _key(row) -> Tuple:
-    return (row.entity_type, row.entity_id, row.source, row.dimension, getattr(row, 'check_id', None))
+    # no rule: None or '' alike, as in the run index (coalesce(check_id, ''))
+    return (row.entity_type, row.entity_id, row.source, row.dimension, getattr(row, 'check_id', None) or None)
 
 
 def latest_rows(rows: Iterable[Any]) -> List[Any]:

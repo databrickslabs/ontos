@@ -138,15 +138,36 @@ class QualityManager:
             values.pop('measured_at', None)  # the database's now()
         if not values.get('external_run_id'):
             return self._repo.create(db, obj_in=values), CREATED
+        obj = QualityItemDb(**values)
         try:
-            with db.begin_nested():  # a concurrent post of the run wins: this one changes nothing
-                return self._repo.create(db, obj_in=values), CREATED
+            # Added here, not by the repository (whose error path rolls the whole
+            # session back): a concurrent post of the run rolls back only this
+            # savepoint, and the rest of the run is kept
+            with db.begin_nested():
+                db.add(obj)
+                db.flush()
         except IntegrityError:
             same = self._run_rows(db, values).filter(
                 QualityItemDb.external_run_id == values['external_run_id']).first()
             if same is None:
                 raise
             return same, UNCHANGED
+        db.refresh(obj)
+        return obj, CREATED
+
+    @staticmethod
+    def _lock_run_key(db: Session, values: dict) -> None:
+        """Serializes writers of one (entity, source, dimension, rule) on Postgres
+        until the transaction ends: two first runs don't both insert, and of two
+        newer runs the later one wins (``pg_advisory_xact_lock``)."""
+        if db.get_bind().dialect.name != 'postgresql':
+            return
+        import hashlib
+        key = '\0'.join(str(values.get(n) or '') for n in
+                         ('entity_type', 'entity_id', 'source', 'dimension', 'check_id'))
+        lock = int.from_bytes(hashlib.sha256(key.encode('utf-8')).digest()[:8], 'big', signed=True)
+        from sqlalchemy import text as sql_text
+        db.execute(sql_text('SELECT pg_advisory_xact_lock(:lock)'), {'lock': lock})
 
     def _upsert(self, db: Session, values: dict, user_email: Optional[str]) -> Tuple[QualityItemDb, str]:
         """A measurement written (#1102). Without a run id it is appended, as
@@ -157,6 +178,7 @@ class QualityManager:
         run_id = values.get('external_run_id')
         if not run_id:
             return self._insert(db, values)
+        self._lock_run_key(db, values)
         rows = self._run_rows(db, values)
         same = rows.filter(QualityItemDb.external_run_id == run_id).first()
         if same is not None:
@@ -237,7 +259,9 @@ class QualityManager:
                 db_obj.updated_by = user_email
                 db.flush()
         except IntegrityError as e:
-            raise QualityItemRunDuplicateError(run_id) from e
+            if run_id and 'ux_quality_items_run' in str(e.orig):
+                raise QualityItemRunDuplicateError(run_id) from e
+            raise
         updated = db_obj
         db.commit()
         db.refresh(updated)
@@ -295,9 +319,10 @@ class QualityManager:
         db.commit()
         for obj, _outcome in written:
             db.refresh(obj)
-        if any(outcome != UNCHANGED for _obj, outcome in written):
-            self._log_change(db, entity_type='data_contract', entity_id=contract_id, action="CREATE",
-                             username=user_email)
+        outcomes = {outcome for _obj, outcome in written}
+        if outcomes - {UNCHANGED}:
+            self._log_change(db, entity_type='data_contract', entity_id=contract_id,
+                             action="CREATE" if CREATED in outcomes else "UPDATE", username=user_email)
         return self._api_list(db, [obj for obj, _outcome in written])
 
     def delete(self, db: Session, *, id: str, user_email: Optional[str]) -> bool:
@@ -317,15 +342,15 @@ class QualityManager:
     def summarize(self, db: Session, *, entity_type: str, entity_id: str) -> QualitySummary:
         """The entity's scores by the rollup rule (``utils/quality_rollup``): each
         source's latest value per dimension and rule counts."""
-        rows = self._repo.list_for_entity(db, entity_type=entity_type, entity_id=entity_id)
-        return self._summary(rows)
+        pairs = [(entity_type, entity_id)]
+        return self._summary(self._repo.latest_for_entities(db, pairs), self._repo.count_for_entities(db, pairs))
 
     @staticmethod
-    def _summary(rows) -> QualitySummary:
+    def _summary(rows, count: int) -> QualitySummary:
         result = rollup(rows)
         return QualitySummary(
             overall_score_percent=result.overall,
-            items_count=len(rows),
+            items_count=count,
             by_dimension=result.by_dimension,
             by_source=result.by_source,
             measured_at=result.latest,
@@ -345,6 +370,5 @@ class QualityManager:
         """
         product_id = str(product.id)
         contract_ids = DataProductsManager.contract_ids_of(product)
-        direct_items = self._repo.list_for_entity(db, entity_type="data_product", entity_id=product_id)
-        child_items = self._repo.list_for_entities(db, entity_type="data_contract", entity_ids=contract_ids) if contract_ids else []
-        return self._summary(direct_items + child_items)
+        pairs = [("data_product", product_id)] + [("data_contract", cid) for cid in contract_ids]
+        return self._summary(self._repo.latest_for_entities(db, pairs), self._repo.count_for_entities(db, pairs))

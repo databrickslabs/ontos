@@ -48,7 +48,8 @@ describe('EntityQualityPanel by source (#1102)', () => {
   it('shows nothing without sources', async () => {
     mockApi([]);
     render(<EntityQualityPanel entityId="c1" entityType="data_contract" />);
-    await screen.findByText(/No measurements recorded|no measurements/i).catch(() => undefined);
+    // the summary has loaded (its overall score shows), and no sources are listed
+    await screen.findByText('99.0%');
     expect(screen.queryByTestId('quality-by-source')).toBeNull();
   });
 });

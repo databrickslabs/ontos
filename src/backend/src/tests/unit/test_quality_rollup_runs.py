@@ -238,3 +238,35 @@ def test_the_product_rollup_is_source_aware(db_session, contract):
 
     assert summary.by_source == {'dqx': 90.0, 'manual': 70.0}
     assert summary.by_dimension == {'completeness': 80.0}
+
+
+def test_a_concurrent_post_of_a_run_keeps_the_rest_of_the_transaction(db_session):
+    """The run's row was written meanwhile (another request): the insert is
+    refused by the index, and only its savepoint is rolled back."""
+    manager = QualityManager()
+    kept = QualityItemDb(entity_type='data_contract', entity_id='c1', dimension='accuracy', source='dqx',
+                         score_percent=1.0, external_run_id='run-1')
+    db_session.add(kept)
+    db_session.add(QualityItemDb(entity_type='data_contract', entity_id='c1', dimension='completeness',
+                                 source='dqx', score_percent=2.0, external_run_id='run-1'))
+    db_session.flush()
+
+    obj, outcome = manager._insert(db_session, dict(
+        entity_type='data_contract', entity_id='c1', dimension='completeness', source='dqx',
+        score_percent=3.0, external_run_id='run-1', check_id=None))
+
+    assert (outcome, obj.score_percent) == ('unchanged', 2.0)
+    db_session.commit()
+    assert _count(db_session, entity_id='c1') == 2
+    assert db_session.get(QualityItemDb, kept.id) is not None
+
+
+def test_the_summary_reads_only_the_latest_rows(db_session):
+    manager = QualityManager(history_sources={'dbt'})
+    for day in range(5):
+        _create(db_session, manager, source='dbt', external_run_id=f'run-{day}', score_percent=10.0 * day,
+                measured_at=T0 + timedelta(days=day))
+    latest = manager._repo.latest_for_entities(db_session, [('data_contract', 'c1')])
+    assert [r.external_run_id for r in latest] == ['run-4']
+    summary = manager.summarize(db_session, entity_type='data_contract', entity_id='c1')
+    assert (summary.items_count, summary.by_source) == (5, {'dbt': 40.0})

@@ -409,3 +409,116 @@ def test_the_built_in_checks_runs_are_not_listed(client, db_session, contract, j
                                          started_at=utc_now()))
     db_session.commit()
     assert _runs(client, contract['cid']) == []
+
+
+# ── review fixes: repairs, take-overs, rules that change, tables by id ─────
+
+def _job_failed(db_session, run_id, code):
+    db_session.query(DataQualityCheckRunDb).filter_by(id=run_id).update(
+        {'status': 'failed', 'error_code': code, 'finished_at': utc_now()})
+    db_session.commit()
+
+
+@pytest.mark.parametrize('code', ['quality_job_failed', 'quality_job_canceled', 'quality_run_failed'])
+def test_a_repair_of_a_failed_job_run_runs_the_rules_again_and_replaces_its_measurements(
+        client, db_session, contract, jobs, code):
+    started = _start(client, contract['cid']).json()
+    runs.execute_run(db_session, contract_id=contract['cid'], executor=FakeExecutor(failing={contract['nulls']}),
+                     job_run_id=started['job_run_id'], run_id=started['id'])
+    _job_failed(db_session, started['id'], code)
+
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=FakeExecutor(),
+                           job_run_id=started['job_run_id'], run_id=started['id'])
+
+    assert (run.status, run.checks_failed, run.error_code) == ('succeeded', 0, None)
+    scores = {i.check_id: i.score_percent for i in _measurements(db_session, contract['cid'])}
+    assert scores == {contract['nulls']: 100.0, contract['rows']: 100.0}
+    assert all(r.passed for r in _results(db_session, run.id))
+
+
+def test_a_run_whose_start_timed_out_here_is_taken_over_by_its_job(client, db_session, contract, jobs):
+    jobs.fail_start = True  # Databricks started it, the answer was lost
+    assert _start(client, contract['cid']).status_code == 502
+    [failed] = _runs(client, contract['cid'])
+
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=FakeExecutor(),
+                           job_run_id='950', run_id=failed['id'])
+
+    assert (run.status, run.external_run_id, run.error_code) == ('succeeded', '950', None)
+    assert len(_measurements(db_session, contract['cid'])) == 2
+
+
+def test_a_run_of_another_job_run_is_not_taken_over(db_session, contract):
+    first = runs.execute_run(db_session, contract_id=contract['cid'], executor=FakeExecutor(), job_run_id='60')
+    _job_failed(db_session, first.id, 'quality_job_failed')
+    executor = FakeExecutor()
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=executor, job_run_id='61',
+                           run_id=first.id)
+    assert executor.tables == [] and run.status == 'failed'
+
+
+def test_a_rule_deleted_while_the_checks_run_keeps_its_result_and_gets_no_measurement(db_session, contract):
+    class DeletesARule(FakeExecutor):
+        def run_table(self, table, rules):
+            db_session.query(DataQualityCheckDb).filter_by(id=contract['rows']).delete()
+            db_session.commit()
+            return super().run_table(table, rules)
+
+    run = runs.execute_run(db_session, contract_id=contract['cid'], executor=DeletesARule(), job_run_id='70')
+
+    assert run.status == 'succeeded'
+    assert sorted(r.check_id for r in _results(db_session, run.id)) == sorted([contract['nulls'], contract['rows']])
+    assert [i.check_id for i in _measurements(db_session, contract['cid'])] == [contract['nulls']]
+
+
+def test_a_failure_while_recording_leaves_no_results(db_session, contract):
+    class Broken:
+        def record_check_results(self, *args, **kwargs):
+            raise RuntimeError('db went away')
+
+    with pytest.raises(RuntimeError):
+        runs.execute_run(db_session, contract_id=contract['cid'], executor=FakeExecutor(), job_run_id='71',
+                         quality_manager=Broken())
+    db_session.expire_all()
+    run = db_session.query(DataQualityCheckRunDb).filter_by(contract_id=contract['cid']).one()
+    assert (run.status, run.error_code) == ('failed', 'quality_run_failed')
+    assert _results(db_session, run.id) == []
+
+
+def test_two_schema_objects_of_one_name_run_on_their_own_tables(db_session, contract):
+    other = SchemaObjectDb(id=str(uuid.uuid4()), contract_id=contract['cid'], name='orders',
+                           physical_name='main.archive.orders')
+    db_session.add(other)
+    db_session.flush()
+    rows2 = DataQualityCheckDb(id=str(uuid.uuid4()), object_id=other.id, name='rows', type='library',
+                               metric='rowCount', must_be_ge='1')
+    db_session.add(rows2)
+    db_session.commit()
+    executor = FakeExecutor()
+    runs.execute_run(db_session, contract_id=contract['cid'], executor=executor, job_run_id='72')
+    assert sorted(executor.tables) == sorted([
+        ('main.sales.orders', sorted([contract['nulls'], contract['rows']])),
+        ('main.archive.orders', [rows2.id]),
+    ])
+
+
+@pytest.mark.parametrize('status', ['failed', 'uninstalling'])
+def test_an_installation_that_cannot_run_the_job_is_not_enabled(client, db_session, contract, jobs, status):
+    db_session.query(WorkflowInstallationDb).filter_by(workflow_id=runs.WORKFLOW_ID).update({'status': status})
+    db_session.commit()
+    response = _start(client, contract['cid'])
+    assert (response.status_code, _code(response)) == (409, 'quality_run_job_not_enabled')
+
+
+def test_one_status_as_text_is_a_list_of_one(db_session, contract):
+    assert contract['cid'] in runs.contracts_in_scope(db_session, 'active')
+
+
+def test_a_run_of_a_local_job_run_ends_as_lost_after_a_day(db_session, contract):
+    from src.controller import job_backed_runs as jbr
+    run = DataQualityCheckRunDb(id=str(uuid.uuid4()), contract_id=contract['cid'], status='running', source='dqx',
+                                external_run_id='local-abc', started_at=utc_now() - timedelta(hours=25))
+    db_session.add(run)
+    db_session.commit()
+    jbr.check_run(db_session, runs.RUNS, run, FakeJobs())
+    assert (run.status, run.error_code) == ('failed', 'quality_run_lost')

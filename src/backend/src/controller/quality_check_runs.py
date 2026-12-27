@@ -22,8 +22,7 @@ pattern) keep running as before on the schedule, in runs without a source.
 """
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from sqlalchemy.exc import IntegrityError
@@ -57,6 +56,12 @@ RUNS = jobs.RunKind(
 )
 # why the app or the job ended a run, for the UI
 END_CODES = RUNS.codes + (RUN_FAILED,)
+# a job that runs for a run that ended with one of these takes it over: a repair
+# of a failed or cancelled job run, or a start that timed out here after
+# Databricks had started the job. A run that succeeded is never run again.
+TAKE_OVER = END_CODES
+# installations of the job that can't run it
+INSTALLATION_UNUSABLE = ('failed', 'uninstalling')
 
 
 # ── coded refusals ──────────────────────────────────────────────────────────
@@ -123,11 +128,14 @@ def contract_rules(db: Session, contract_id: str) -> List[Tuple[DataQualityCheck
             for check, object_name, object_physical, prop_name, prop_physical in rows]
 
 
-def translate_contract(db: Session, contract_id: str) -> Tuple[Translation, Dict[str, Optional[str]]]:
-    """The contract's rules translated, and the physical table of each schema object."""
+def translate_contract(db: Session, contract_id: str
+                       ) -> Tuple[Translation, Dict[str, Tuple[Optional[str], Optional[str]]], Dict[str, str]]:
+    """The contract's rules translated; ``{schema object id: (name, physical table)}``;
+    ``{rule id: its schema object id}`` (objects by id: two may share a name)."""
     rules = contract_rules(db, contract_id)
-    tables = {target.schema_object: physical for _check, target, physical in rules}
-    return translate_rules((check, target) for check, target, _physical in rules), tables
+    tables = {check.object_id: (target.schema_object, physical) for check, target, physical in rules}
+    objects = {check.id: check.object_id for check, _target, _physical in rules}
+    return translate_rules((check, target) for check, target, _physical in rules), tables, objects
 
 
 def qualify_table(physical_name: Optional[str], default_catalog: Optional[str],
@@ -189,9 +197,9 @@ def start_run(db: Session, contract_id: str, *, triggered_by: Optional[str], job
     if jobs_manager is None:
         raise QualityRunJobsUnavailableError()
     installation = workflow_installation_repo.get_by_workflow_id(db=db, workflow_id=WORKFLOW_ID)
-    if not installation or not installation.job_id:
+    if not installation or not installation.job_id or installation.status in INSTALLATION_UNUSABLE:
         raise QualityRunJobNotEnabledError()
-    translation, _tables = translate_contract(db, contract_id)
+    translation = translate_contract(db, contract_id)[0]
     if not translation.rules:
         raise QualityRunNoExecutableRulesError(len(translation.unmappable))
 
@@ -311,36 +319,53 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
     run = _job_run(db, contract_id, job_run_id, run_id)
     if run is None:
         return None
-    if run.status not in jobs.IN_PROGRESS:
+    takes_over = (DataQualityCheckRunDb.status.in_(jobs.IN_PROGRESS)
+                  | ((DataQualityCheckRunDb.status == RUNS.failed_status)
+                     & DataQualityCheckRunDb.error_code.in_(TAKE_OVER)
+                     & (DataQualityCheckRunDb.external_run_id.is_(None)
+                        | (DataQualityCheckRunDb.external_run_id == job_run_id))))
+    taken = (db.query(DataQualityCheckRunDb)
+             .filter(DataQualityCheckRunDb.id == run.id, takes_over)
+             .update({'status': 'running', 'external_run_id': run.external_run_id or job_run_id,
+                      'error_code': None, 'error_message': None, 'finished_at': None},
+                     synchronize_session=False))
+    if not taken:
+        db.rollback()
+        db.refresh(run)
         logger.info('Quality run %s ended already (%s): nothing to do', run.id, run.status)
         return run
-    (db.query(DataQualityCheckRunDb)
-     .filter(DataQualityCheckRunDb.id == run.id, DataQualityCheckRunDb.status.in_(jobs.IN_PROGRESS))
-     .update({'status': 'running', 'external_run_id': run.external_run_id or job_run_id},
-             synchronize_session=False))
-    # a repair of a run that broke on the way: its partial results go
+    # An earlier attempt of this job run (a repair, or one that broke on the way):
+    # its results and measurements go, so the new ones replace them
     db.query(DataQualityCheckResultDb).filter(DataQualityCheckResultDb.run_id == run.id).delete(
         synchronize_session=False)
+    from src.db_models.quality import QualityItemDb
+    db.query(QualityItemDb).filter(
+        QualityItemDb.entity_type == 'data_contract', QualityItemDb.entity_id == contract_id,
+        QualityItemDb.source == executor.source, QualityItemDb.external_run_id == job_run_id,
+    ).delete(synchronize_session=False)
     db.commit()
     db.refresh(run)
 
     try:
-        translation, tables = translate_contract(db, contract_id)
+        translation, tables, objects = translate_contract(db, contract_id)
         columns = {r.check_id: r.checks[0]['user_metadata'].get('property') for r in translation.rules}
         # the rule's dimension, else its metric's (nullValues: completeness ...)
         dimensions = {r.check_id: _known_dimension(r.checks[0]['user_metadata'].get('dimension'))
                       for r in translation.rules}
         by_object: Dict[str, List[TranslatedRule]] = {}
         for rule in translation.rules:
-            by_object.setdefault(rule.checks[0]['user_metadata'].get('schema_object', ''), []).append(rule)
+            by_object.setdefault(objects.get(rule.check_id, ''), []).append(rule)
 
         outcomes = []
         from src.controller.dq_executor import OUTCOME_TABLE_UNREADABLE, failed_outcomes
-        for object_name, rules in by_object.items():
-            table = qualify_table(tables.get(object_name), default_catalog, default_schema)
+        for object_id, rules in by_object.items():
+            object_name, physical = tables.get(object_id, (None, None))
+            table = qualify_table(physical, default_catalog, default_schema)
             if table is None:
-                outcomes.extend(failed_outcomes(object_name, rules, OUTCOME_TABLE_UNREADABLE,
-                                                'The schema object has no physical table name.'))
+                reason = ('The schema object has no physical table name.' if not (physical or '').strip() else
+                          f'The table name {physical!r} is not fully qualified and the job has no default '
+                          'catalog and schema.')
+                outcomes.extend(failed_outcomes(object_name or object_id, rules, OUTCOME_TABLE_UNREADABLE, reason))
                 continue
             outcomes.extend(executor.run_table(table, rules))
 
@@ -348,9 +373,12 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
             db.add(_result_row(run, outcome, columns.get(outcome.check_id)))
         passed = sum(1 for o in outcomes if o.passed)
         failed = len(outcomes) - passed
-        db.commit()
+        db.flush()  # committed with the measurements: a failure below undoes both
 
-        scored = [o for o in outcomes if o.score_percent is not None and o.check_id]
+        # a rule deleted while the checks ran keeps its result (history), not a measurement
+        ids = {o.check_id for o in outcomes if o.check_id}
+        present = {i for (i,) in db.query(DataQualityCheckDb.id).filter(DataQualityCheckDb.id.in_(ids))} if ids else set()
+        scored = [o for o in outcomes if o.score_percent is not None and o.check_id in present]
         if scored:
             manager = quality_manager or QualityManager()
             manager.record_check_results(
@@ -377,9 +405,12 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
     return run
 
 
-def contracts_in_scope(db: Session, statuses: Iterable[str]) -> List[str]:
-    """Ids of the contracts with these statuses that have authored rules."""
-    wanted = [s.lower() for s in statuses]
+def contracts_in_scope(db: Session, statuses) -> List[str]:
+    """Ids of the contracts with these statuses (a list, or one status) that have
+    authored rules."""
+    if isinstance(statuses, str):
+        statuses = [statuses]
+    wanted = [str(s).lower() for s in statuses or []]
     from sqlalchemy import func
     rows = (db.query(DataContractDb.id)
             .join(SchemaObjectDb, SchemaObjectDb.contract_id == DataContractDb.id)

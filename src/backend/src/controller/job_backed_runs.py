@@ -119,7 +119,11 @@ def _read_job_run(jobs_manager, job_run_id: str):
     """(reported, job): ``reported`` is False when Databricks has no usable state
     for the job run; ``job`` is None when the read failed for a moment."""
     try:
-        job = jobs_manager.get_job_status(int(job_run_id), raise_errors=True)
+        numeric = int(job_run_id)
+    except (TypeError, ValueError):  # not a Databricks job run (a local run): never reported
+        return False, {}
+    try:
+        job = jobs_manager.get_job_status(numeric, raise_errors=True)
     except Exception as e:
         if _is_missing(e):
             return False, {}

@@ -126,11 +126,13 @@ class DqxExecutor:
 
         checked = self._dq_engine().apply_checks_by_metadata(
             df.withColumn(ROW_ID_COLUMN, F.monotonically_increasing_id()), checks)
-        issues = None
-        for column in (ERRORS_COLUMN, WARNINGS_COLUMN):
-            part = checked.select(ROW_ID_COLUMN, F.explode(column).alias('issue'))
-            issues = part if issues is None else issues.unionByName(part)
-        skipped = F.coalesce(F.col('issue.skipped'), F.lit(False))
+        # one explode of both columns: the row id is computed once per row
+        kind = checked.schema[ERRORS_COLUMN].dataType
+        both = F.concat(F.coalesce(F.col(ERRORS_COLUMN), F.array().cast(kind)),
+                        F.coalesce(F.col(WARNINGS_COLUMN), F.array().cast(kind)))
+        issues = checked.select(ROW_ID_COLUMN, F.explode(both).alias('issue'))
+        fields = set(kind.elementType.fieldNames())
+        skipped = F.coalesce(F.col('issue.skipped'), F.lit(False)) if 'skipped' in fields else F.lit(False)
         rows = (issues
                 .select(ROW_ID_COLUMN, F.col('issue.user_metadata').getItem('check_id').alias('check_id'),
                         skipped.alias('skipped'), F.col('issue.message').alias('message'))

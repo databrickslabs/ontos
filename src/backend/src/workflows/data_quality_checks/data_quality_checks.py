@@ -115,6 +115,8 @@ def run_authored_checks(
             )
             if run is None:
                 print(f"[DQX] {contract_id}: no run to execute")
+                if quality_run_id:  # the on-demand run wasn't found: the job run fails
+                    failed += 1
                 continue
             print(f"[DQX] {contract_id}: run {run.id} {run.status} "
                   f"passed={run.checks_passed} failed={run.checks_failed} score={run.score}")
@@ -694,10 +696,15 @@ def main() -> None:
     except Exception:
         contract_statuses = ["active", "certified"]
     verbose = args.verbose.lower() == "true"
-    on_demand_contract = (args.contract_id or "").strip()
-    job_run_id = (args.job_run_id or "").strip()
-    if not job_run_id or job_run_id.startswith("{{"):
-        job_run_id = f"local-{uuid4()}"  # run outside a job: its own run id
+    def _param(value: Optional[str]) -> str:
+        value = (value or "").strip()
+        return "" if value.startswith("{{") else value  # an unresolved template is none
+
+    on_demand_contract = _param(args.contract_id)
+    on_demand_run = _param(args.quality_run_id) or None
+    job_run_id = _param(args.job_run_id) or f"local-{uuid4()}"  # run outside a job: its own run id
+    if isinstance(contract_statuses, str):
+        contract_statuses = [contract_statuses]
     _add_backend_source_path(args.backend_source_path)
 
     spark = SparkSession.builder.appName("Ontos-DataQuality-Checks").getOrCreate()
@@ -733,10 +740,10 @@ def main() -> None:
     if on_demand_contract:
         # "Run checks" on one contract: its authored rules only
         print(f"\nRunning the authored quality rules of contract {on_demand_contract} (job run {job_run_id})")
-        _ok, failed_runs = run_authored_checks(
+        ok_runs, failed_runs = run_authored_checks(
             spark, ws, engine, [on_demand_contract], job_run_id,
-            (args.quality_run_id or "").strip() or None, default_catalog, default_schema)
-        if failed_runs:
+            on_demand_run, default_catalog, default_schema)
+        if failed_runs or not ok_runs:  # a run that wasn't executed fails the job run too
             raise SystemExit(1)  # the job run fails, and with it the Ontos run
         return
 
@@ -769,13 +776,18 @@ def main() -> None:
 
     # The authored rules of the contracts in scope (#2236), next to the built-in
     # checks above
-    from sqlalchemy.orm import Session as _Session
-    from src.controller.quality_check_runs import contracts_in_scope
-    with _Session(engine) as scope_db:
-        authored = contracts_in_scope(scope_db, contract_statuses)
-    print(f"\nRunning the authored quality rules of {len(authored)} contracts (job run {job_run_id})")
-    authored_ok, authored_failed = run_authored_checks(
-        spark, ws, engine, authored, job_run_id, None, default_catalog, default_schema)
+    authored_ok = authored_failed = 0
+    try:
+        from sqlalchemy.orm import Session as _Session
+        from src.controller.quality_check_runs import contracts_in_scope
+        with _Session(engine) as scope_db:
+            authored = contracts_in_scope(scope_db, contract_statuses)
+        print(f"\nRunning the authored quality rules of {len(authored)} contracts (job run {job_run_id})")
+        authored_ok, authored_failed = run_authored_checks(
+            spark, ws, engine, authored, job_run_id, None, default_catalog, default_schema)
+    except Exception as e:  # the built-in checks above are done: report, don't lose them
+        print(f"[ERROR] The authored quality rules could not run: {type(e).__name__}: {e}")
+        authored_failed += 1
 
     total = max(1, total_passed + total_failed)
     overall_score = round(100.0 * (total_passed / total), 2)

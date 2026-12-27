@@ -54,6 +54,18 @@ describe('QualityChecksRun (#2236)', () => {
     expect((screen.getByTestId('run-quality-checks') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('shows the failed run when a start is refused', async () => {
+    let failed = false;
+    mockApi({
+      list: () => (failed ? [run({ status: 'failed', error_code: 'quality_start_failed', finished_at: null })] : []),
+      post: () => { failed = true; return ok({ detail: { code: 'quality_run_job_start_failed', message: 'no' } }, 502); },
+    });
+    render(<QualityChecksRun contractId="k1" canRun />);
+    await screen.findByTestId('quality-run-none');
+    fireEvent.click(screen.getByTestId('run-quality-checks'));
+    await waitFor(() => expect(screen.getByTestId('quality-run-summary').textContent).toBe('The job could not be started.'));
+  });
+
   it('polls a run in progress until it ends, then says so', async () => {
     let calls = 0;
     mockApi({ list: () => [run(++calls < 2 ? { status: 'running', finished_at: null } : {})] });

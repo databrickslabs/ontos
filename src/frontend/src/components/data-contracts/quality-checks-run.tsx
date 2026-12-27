@@ -76,6 +76,7 @@ export default function QualityChecksRun({ contractId, canRun, onRunEnded }: Pro
         title: t('data-contracts:quality.runs.startFailed', 'The quality checks could not start'),
         description: response.error ?? undefined,
       })
+      void load()  // a start the job refused is a failed run
       return
     }
     toast({ title: t('data-contracts:quality.runs.started', 'Quality checks started') })

@@ -300,9 +300,16 @@ A run writes:
 - one measurement per rule on the contract, through the same path as
   `POST .../quality-results` ([measurements of a rule](#measurement-links)): its
   score is the share of the table's rows that pass, linked to the rule and its
-  column, `source = 'dqx'`, `external_run_id` = the job run id. A job run that
-  runs again (a repair) changes nothing ([runs](#runs)), and a run that already
-  ended isn't run again.
+  column, `source = 'dqx'`, `external_run_id` = the job run id.
+
+A run that **succeeded** is never run again: the same job run running again
+changes nothing ([runs](#runs)). A job run that runs for a run that **failed**
+takes it over, and its results and measurements replace the earlier ones. That
+covers a Databricks repair of a failed or cancelled job run, and a start that
+timed out in the app after Databricks had started the job. A rule deleted while
+the checks run keeps its result (history) but gets no measurement. Schema
+objects are told apart by id, so two tables of one name each run their own
+rules.
 
 A run is `pending` until its job run starts, then `running` until the job ends
 it (`succeeded` or `failed`). As for profiling runs, the app also ends a run

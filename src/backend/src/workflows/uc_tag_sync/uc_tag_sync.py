@@ -1101,8 +1101,10 @@ def merge_dataset_tag_infos(
             # Merge: prefer non-None values, union semantic links
             existing.asset_id = existing.asset_id or d.asset_id
             existing.asset_type_name = existing.asset_type_name or d.asset_type_name
-            if existing.asset_certification_level is None:
-                existing.asset_certification_level = d.asset_certification_level
+            # Two assets on one table: the higher level wins, whatever the order.
+            levels = [lvl for lvl in (existing.asset_certification_level,
+                                      d.asset_certification_level) if lvl is not None]
+            existing.asset_certification_level = max(levels) if levels else None
             if existing.asset_maturity_name is None:
                 existing.asset_maturity_name = d.asset_maturity_name
                 existing.asset_maturity_order = d.asset_maturity_order

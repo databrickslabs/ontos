@@ -150,6 +150,16 @@ def test_levels_travel_from_the_deciding_product_and_contract_through_the_merge(
     assert merged.asset_certification_level == 3
 
 
+@pytest.mark.parametrize("levels", [(1, 3), (3, 1), (None, 3), (3, None)])
+def test_two_assets_on_one_table_keep_the_higher_level(ts, levels):
+    assets = [_dataset(ts, asset_id=f"a{i}", asset_type_name="Table",
+                       asset_certification_level=level) for i, level in enumerate(levels)]
+
+    [merged] = ts.merge_dataset_tag_infos([], assets)
+
+    assert merged.asset_certification_level == 3
+
+
 def test_the_status_is_a_table_tag_only_and_not_a_legacy_gate(ts):
     d = _dataset(ts, product_certification_level=1)
     ts.apply_certification_status([d], ts.CertificationMapping())

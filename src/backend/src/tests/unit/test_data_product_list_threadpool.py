@@ -98,17 +98,14 @@ def world(tmp_path, monkeypatch):
     state = SimpleNamespace(override=None, team_role=None)
 
     def team_rows(db, identifier, groups):
+        # The member entries with an override, by role id (#1453)
         touch("team_roles", db)
         return (
             [
                 SimpleNamespace(
-                    members=[
-                        SimpleNamespace(
-                            member_type="user",
-                            member_identifier=user.email,
-                            app_role_override=state.team_role,
-                        )
-                    ]
+                    member_type="user",
+                    member_identifier=user.email,
+                    app_role_override_id=state.team_role,
                 )
             ]
             if state.team_role
@@ -142,7 +139,7 @@ def world(tmp_path, monkeypatch):
         assert is_admin is False
         return SimpleNamespace(projects=[SimpleNamespace(id="project-1")])
 
-    monkeypatch.setattr(teams_manager, "get_team_rows_for_user", team_rows)
+    monkeypatch.setattr(teams_manager, "get_role_override_members_for_user", team_rows)
     monkeypatch.setattr(teams_manager, "get_teams_for_user", user_teams)
     monkeypatch.setattr(projects_manager, "get_user_projects", user_projects)
 
@@ -292,7 +289,7 @@ async def test_admin_bypass_and_role_precedence(world, kind):
             world.user.email if kind == "email" else world.user.username
         ]
     elif kind == "team":
-        world.state.team_role = admin_role.name
+        world.state.team_role = str(admin_role.id)
     if kind in {"applied", "downgraded"}:
         world.state.override = str(world.roles[0 if kind == "downgraded" else 1].id)
 

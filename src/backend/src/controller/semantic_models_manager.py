@@ -1244,10 +1244,13 @@ class SemanticModelsManager(SearchableAsset):
         except Exception as e:
             logger.warning(f"Failed to delete concept_version rows for semantic model '{model.name}': {e}")
 
-        # The lint decisions made on the model's findings go with it.
+        # The lint decisions made on the model's findings go with it. In a
+        # savepoint: on Postgres a failed statement would otherwise abort the
+        # whole transaction, and the model delete below would fail with it.
         try:
             from src.repositories.ontology_lint_repository import ontology_lint_repo
-            ontology_lint_repo.delete_for_model(self._db, context_name)
+            with self._db.begin_nested():
+                ontology_lint_repo.delete_for_model(self._db, context_name)
         except Exception as e:
             logger.warning(
                 "Failed to delete lint decisions for semantic model '%s': %s", model.name, e

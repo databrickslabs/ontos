@@ -436,8 +436,11 @@ def _check_unconnected_classes(graph: Graph, classes: List[URIRef]) -> Iterator[
                 connected = True
                 break
         if not connected:
+            # Pointed at by another term, or the type of an individual: a class
+            # whose only use is to type instances is in use. (Its own rdf:type
+            # owl:Class, the other way, connects nothing.)
             for subject, predicate in graph.subject_predicates(cls):
-                if structural(predicate) and subject != cls:
+                if subject != cls and (structural(predicate) or predicate == RDF.type):
                     connected = True
                     break
         if not connected:

@@ -230,6 +230,15 @@ def test_a_subclass_of_owl_thing_or_an_annotation_does_not_connect():
     assert _iris(_hits(body, "unconnected_class")) == [NS + "Lonely"]
 
 
+def test_a_class_that_types_individuals_is_connected():
+    body = CLEAN + """
+    :Typed a owl:Class ; rdfs:label "T" ; rdfs:comment "t" .
+    :alice a :Typed .
+    :Lonely a owl:Class ; rdfs:label "L" ; rdfs:comment "l" .
+    """
+    assert _iris(_hits(body, "unconnected_class")) == [NS + "Lonely"]
+
+
 def test_a_model_with_a_single_class_is_not_judged_unconnected():
     assert _hits(":A a owl:Class .", "unconnected_class") == []
 

@@ -12,7 +12,7 @@ import DataContractDetails from './data-contract-details';
 
 const mocks = vi.hoisted(() => ({
   completeness: { applicable: true, passed: false, missing: ['Intended usage', 'Sensitivity'] } as
-    { applicable: boolean; passed: boolean; missing: string[] } | 'denied',
+    { applicable: boolean; passed: boolean; missing: string[] } | 'denied' | 'pending',
   permissions: {
     hasPermission: (_f: string, _l: string): boolean => true,
     getPermissionLevel: (): string => 'Admin',
@@ -53,6 +53,7 @@ function json(body: unknown) {
 function renderPage() {
   mocks.get.mockImplementation(async (url?: string) => {
     if (url === COMPLETENESS_URL) {
+      if (mocks.completeness === 'pending') return new Promise(() => {});
       return mocks.completeness === 'denied'
         ? { data: null, error: 'forbidden' }
         : { data: mocks.completeness };
@@ -121,6 +122,14 @@ describe('DataContractDetails compliance', () => {
     await screen.findByText('Orders Contract');
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith(COMPLETENESS_URL));
     expect(screen.queryByRole('button', { name: /Compliance/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the contract before the compliance status has loaded', async () => {
+    mocks.completeness = 'pending';
+    renderPage();
+
+    expect(await screen.findByText('Orders Contract')).toBeInTheDocument();
+    expect(mocks.get).toHaveBeenCalledWith(COMPLETENESS_URL);
   });
 
   it.each(['data-contracts', 'compliance-template-values'])(

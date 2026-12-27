@@ -671,7 +671,8 @@ export default function DataContractDetails() {
         }
       } catch { /* ignore */ }
 
-      await refreshComplianceStatus()
+      // The Compliance button's state; the page doesn't wait for it
+      void refreshComplianceStatus()
 
       // Schema and property semantic links are now fetched on-demand
       // when the user selects a schema (see fetchSchemaSemanticLinks)

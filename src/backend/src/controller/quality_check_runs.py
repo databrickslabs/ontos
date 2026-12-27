@@ -5,8 +5,9 @@ they are translated into DQX checks (``odcs_dqx_translator``, #2235) and run by 
 ``Executor`` (``dq_executor``) in the ``data_quality_checks`` job. Results go to
 ``data_quality_check_runs`` / ``_results`` (one result per rule) and, per rule, one
 measurement of the contract through ``QualityManager.record_check_results`` (with
-the rule's ``check_id``; ``external_run_id`` is the job run id, so the job run
-running again changes nothing).
+the rule's ``check_id``; ``external_run_id`` is the job run id). A run that
+succeeded is not run again, so the same job run again changes nothing; a repair
+of a failed job run runs the rules again and replaces the run's results.
 
 * ``start_run``: an on-demand run of one contract (the "Run checks" button,
   ``POST /api/data-contracts/{id}/quality-runs``). The run is ``pending`` until its
@@ -307,8 +308,10 @@ def execute_run(db: Session, *, contract_id: str, executor, job_run_id: str, run
                 default_catalog: Optional[str] = None, default_schema: Optional[str] = None,
                 quality_manager=None) -> Optional[DataQualityCheckRunDb]:
     """Run the contract's authored rules (in the job) and store the results; see
-    the module docstring. A run that ended already (the job run running again)
-    changes nothing. Returns the run, or None when there is none to execute."""
+    the module docstring. A run that succeeded is not run again (the same job run
+    again changes nothing); a failed one is taken over by a job run of its own or
+    without one (``TAKE_OVER``). Returns the run, or None when there is none to
+    execute."""
     from src.controller.quality_manager import QualityManager
     from src.models.quality import CheckResult
 

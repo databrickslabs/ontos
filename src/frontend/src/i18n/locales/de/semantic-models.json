@@ -856,6 +856,7 @@
       "invalid_datatype": "Unbekannter oder fehlerhafter XSD-Datentyp oder -Wert: {{datatype}} {{value}}",
       "contradictory_characteristics": "Diese Eigenschaften schließen sich aus: {{characteristics}}.",
       "disjoint_subclass": "Diese Klasse ist eine Unterklasse von {{other}}, zu der sie als disjunkt deklariert ist.",
+      "disjoint_parents": "Diese Klasse ist Unterklasse von {{via}} und von {{other}}, die als disjunkt deklariert sind.",
       "duplicate_label": "Die Bezeichnung „{{label}}“ wird von {{total}} Begriffen verwendet."
     },
     "fixes": {

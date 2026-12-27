@@ -21,10 +21,11 @@ publish or an approval.
 from __future__ import annotations
 
 import logging
+import threading
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Set
+from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Optional, Set
 
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
@@ -107,7 +108,7 @@ KNOWN_XSD_DATATYPES = frozenset(
         "ENTITY", "ENTITIES", "integer", "nonPositiveInteger", "negativeInteger", "long",
         "int", "short", "byte", "nonNegativeInteger", "unsignedLong", "unsignedInt",
         "unsignedShort", "unsignedByte", "positiveInteger", "yearMonthDuration",
-        "dayTimeDuration", "dateTimeStamp", "anyType", "anySimpleType",
+        "dayTimeDuration", "dateTimeStamp", "anyType", "anySimpleType", "anyAtomicType",
     }
 )
 
@@ -166,13 +167,15 @@ class LintFinding:
     message: str = ""  # English fallback of the message code
 
 
-def _finding(rule_id: str, iri: Node, message: str, **params: Any) -> LintFinding:
+def _finding(
+    rule_id: str, iri: Node, message: str, message_code: Optional[str] = None, **params: Any
+) -> LintFinding:
     spec = RULES[rule_id]
     return LintFinding(
         rule_id=rule_id,
         severity=spec.severity,
         iri=str(iri),
-        message_code=MESSAGE_PREFIX + rule_id,
+        message_code=message_code or MESSAGE_PREFIX + rule_id,
         params=params,
         fix_code=FIX_PREFIX + spec.fix,
         message=message,
@@ -227,16 +230,34 @@ def _is_known_target(node: Node, known: Set[str]) -> bool:
     return _is_vocab(node) or str(node) in known
 
 
+_QUIET = threading.local()
+
+
+class _QuietInLint(logging.Filter):
+    """Drops the records of the thread that is linting; others are untouched."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not getattr(_QUIET, "active", False)
+
+
+_RDFLIB_TERM_LOGGER = logging.getLogger("rdflib.term")
+if not any(isinstance(f, _QuietInLint) for f in _RDFLIB_TERM_LOGGER.filters):
+    _RDFLIB_TERM_LOGGER.addFilter(_QuietInLint())
+
+
 @contextmanager
 def _quiet_rdflib() -> Iterator[None]:
-    """rdflib logs a traceback for every ill-typed literal it casts."""
-    logger = logging.getLogger("rdflib.term")
-    previous = logger.level
-    logger.setLevel(logging.CRITICAL)
+    """rdflib logs a traceback for every ill-typed literal it casts.
+
+    A filter on the calling thread, not the logger's level: overlapping runs
+    in other threads cannot leave the level changed.
+    """
+    previous = getattr(_QUIET, "active", False)
+    _QUIET.active = True
     try:
         yield
     finally:
-        logger.setLevel(previous)
+        _QUIET.active = previous
 
 
 # --------------------------------------------------------------------------- #
@@ -281,64 +302,121 @@ def _check_domains_and_ranges(
                 )
 
 
-def _superclasses(graph: Graph, classes: List[URIRef]) -> Dict[URIRef, List[URIRef]]:
-    parents: Dict[URIRef, List[URIRef]] = {}
-    for cls in classes:
-        parents[cls] = sorted(
-            {
-                obj for obj in graph.objects(cls, RDFS.subClassOf)
-                if isinstance(obj, URIRef) and obj != cls and not _is_vocab(obj)
-            },
-            key=str,
-        )
-    return parents
+# A cycle report lists at most this many members; ``total`` has the real size.
+MAX_CYCLE_MEMBERS = 20
+
+Edges = Dict[URIRef, List[URIRef]]
 
 
-def _check_subclass_cycles(graph: Graph, classes: List[URIRef]) -> Iterator[LintFinding]:
-    parents = _superclasses(graph, classes)
-    # A class is on a cycle when it can reach itself through its parents.
-    for cls in classes:
-        seen: Set[URIRef] = set()
-        stack = list(parents.get(cls, []))
-        on_cycle = False
-        while stack:
-            node = stack.pop()
-            if node == cls:
-                on_cycle = True
-                break
-            if node in seen:
+def _superclass_edges(graph: Graph) -> Edges:
+    """child -> parents over every ``rdfs:subClassOf`` triple of the graph.
+
+    Typed or not: a class that is only mentioned (never declared) still takes
+    part in the hierarchy. A class listing itself is not an edge (see
+    ``_self_subclasses``).
+    """
+    parents: Dict[URIRef, Set[URIRef]] = defaultdict(set)
+    for child, parent in graph.subject_objects(RDFS.subClassOf):
+        if (
+            isinstance(child, URIRef) and isinstance(parent, URIRef) and child != parent
+            and not _is_vocab(child) and not _is_vocab(parent)
+        ):
+            parents[child].add(parent)
+    return {child: sorted(found, key=str) for child, found in parents.items()}
+
+
+def _self_subclasses(graph: Graph) -> List[URIRef]:
+    return sorted(
+        {
+            s for s in graph.subjects(RDFS.subClassOf, None)
+            if isinstance(s, URIRef) and (s, RDFS.subClassOf, s) in graph and not _is_vocab(s)
+        },
+        key=str,
+    )
+
+
+def _strongly_connected_components(edges: Edges) -> List[List[URIRef]]:
+    """Tarjan's algorithm, iterative (a deep hierarchy must not hit the
+    recursion limit). Linear in nodes + edges.
+
+    Components come out successors first: a component is listed after every
+    component its members point to.
+    """
+    nodes = set(edges)
+    for targets in edges.values():
+        nodes.update(targets)
+    index: Dict[URIRef, int] = {}
+    low: Dict[URIRef, int] = {}
+    on_stack: Set[URIRef] = set()
+    stack: List[URIRef] = []
+    components: List[List[URIRef]] = []
+    counter = 0
+    for root in sorted(nodes, key=str):
+        if root in index:
+            continue
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(edges.get(root, ())))]
+        while work:
+            node, successors = work[-1]
+            descended = False
+            for nxt in successors:
+                if nxt not in index:
+                    index[nxt] = low[nxt] = counter
+                    counter += 1
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    work.append((nxt, iter(edges.get(nxt, ()))))
+                    descended = True
+                    break
+                if nxt in on_stack:
+                    low[node] = min(low[node], index[nxt])
+            if descended:
                 continue
-            seen.add(node)
-            stack.extend(parents.get(node, []))
-        if on_cycle:
-            members = sorted(str(n) for n in seen | {cls} if _reaches(parents, n, cls))
+            work.pop()
+            if work:
+                caller = work[-1][0]
+                low[caller] = min(low[caller], low[node])
+            if low[node] == index[node]:
+                component: List[URIRef] = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.append(member)
+                    if member == node:
+                        break
+                components.append(component)
+    return components
+
+
+def _check_subclass_cycles(
+    graph: Graph, components: List[List[URIRef]]
+) -> Iterator[LintFinding]:
+    """Every class of a strongly connected component of the hierarchy is on a
+    cycle; the component is reported as a set (it is not a path)."""
+    in_cycle: Set[URIRef] = set()
+    for component in components:
+        if len(component) < 2:
+            continue
+        members = sorted(component, key=str)
+        shown = [str(m) for m in members[:MAX_CYCLE_MEMBERS]]
+        in_cycle.update(members)
+        for cls in members:
             yield _finding(
                 "subclass_cycle", cls,
                 "The class is its own ancestor through rdfs:subClassOf.",
-                members=members,
+                members=shown, total=len(members),
             )
     # A class that lists itself as its own parent is a one-step cycle.
-    for cls in classes:
-        if (cls, RDFS.subClassOf, cls) in graph:
+    for cls in _self_subclasses(graph):
+        if cls not in in_cycle:
             yield _finding(
                 "subclass_cycle", cls,
-                "The class is its own ancestor through rdfs:subClassOf.", members=[str(cls)],
+                "The class is its own ancestor through rdfs:subClassOf.",
+                members=[str(cls)], total=1,
             )
-
-
-def _reaches(parents: Dict[URIRef, List[URIRef]], start: URIRef, goal: URIRef) -> bool:
-    seen: Set[URIRef] = set()
-    stack = [start]
-    while stack:
-        node = stack.pop()
-        if node in seen:
-            continue
-        seen.add(node)
-        for parent in parents.get(node, []):
-            if parent == goal:
-                return True
-            stack.append(parent)
-    return False
 
 
 def _check_unconnected_classes(graph: Graph, classes: List[URIRef]) -> Iterator[LintFinding]:
@@ -445,27 +523,75 @@ def _rdf_list(graph: Graph, head: Node) -> List[Node]:
     return items
 
 
-def _check_disjoint_subclass(graph: Graph, classes: List[URIRef]) -> Iterator[LintFinding]:
-    disjoint = _disjoint_pairs(graph)
-    if not disjoint:
+def _disjoint_ancestors(
+    edges: Edges, components: List[List[URIRef]], watched: Set[URIRef]
+) -> Dict[URIRef, FrozenSet[URIRef]]:
+    """For each node, the ``watched`` classes reachable through its parents
+    (itself included when it is on a cycle with one).
+
+    One pass over the components, parents first, so the cost is the edges times
+    the number of watched classes, not the depth of the hierarchy squared.
+    """
+    index_of: Dict[URIRef, int] = {}
+    for i, component in enumerate(components):
+        for member in component:
+            index_of[member] = i
+    reach: List[FrozenSet[URIRef]] = []
+    empty: FrozenSet[URIRef] = frozenset()
+    for i, component in enumerate(components):
+        own = {m for m in component if m in watched}
+        upper = {
+            index_of[p] for m in component for p in edges.get(m, ()) if index_of[p] != i
+        }
+        sets = [reach[j] for j in upper if reach[j]]
+        if not own and not sets:
+            reach.append(empty)
+        elif not own and len(sets) == 1:
+            reach.append(sets[0])
+        else:
+            reach.append(frozenset(own).union(*sets))
+    return {node: reach[i] for node, i in index_of.items()}
+
+
+def _check_disjoint_subclass(
+    graph: Graph, classes: List[URIRef], edges: Edges, components: List[List[URIRef]]
+) -> Iterator[LintFinding]:
+    """A class below two classes that are declared disjoint, or below a class
+    it is itself declared disjoint with."""
+    pairs = _disjoint_pairs(graph)
+    if not pairs:
         return
-    parents = _superclasses(graph, classes)
+    partners: Dict[URIRef, Set[URIRef]] = defaultdict(set)
+    for pair in pairs:
+        if len(pair) != 2:
+            continue
+        a, b = tuple(pair)
+        partners[a].add(b)
+        partners[b].add(a)
+    above = _disjoint_ancestors(edges, components, set(partners))
     for cls in classes:
-        ancestors: Set[URIRef] = set()
-        stack = list(parents.get(cls, []))
-        while stack:
-            node = stack.pop()
-            if node in ancestors:
-                continue
-            ancestors.add(node)
-            stack.extend(parents.get(node, []))
-        for ancestor in sorted(ancestors, key=str):
-            if frozenset((cls, ancestor)) in disjoint:
-                yield _finding(
-                    "disjoint_subclass", cls,
-                    f"The class is a subclass of {ancestor}, which it is disjoint with.",
-                    other=str(ancestor),
-                )
+        found: Set[URIRef] = set()
+        for parent in edges.get(cls, ()):
+            found |= above.get(parent, frozenset())
+        found.discard(cls)
+        if not found:
+            continue
+        for ancestor in sorted(found & partners.get(cls, set()), key=str):
+            yield _finding(
+                "disjoint_subclass", cls,
+                f"The class is a subclass of {ancestor}, which it is disjoint with.",
+                other=str(ancestor),
+            )
+        for first in sorted(found & set(partners), key=str):
+            for second in sorted(partners[first] & found, key=str):
+                if str(first) < str(second):
+                    yield _finding(
+                        "disjoint_subclass", cls,
+                        f"The class is a subclass of {first} and of {second}, "
+                        "which are disjoint.",
+                        message_code=MESSAGE_PREFIX + "disjoint_parents",
+                        via=str(first), other=str(second),
+                    )
 
 
 def _normalise_label(value: Literal) -> tuple:
@@ -509,8 +635,18 @@ def run_lint(
     known = set(known_iris or ()) | declared_iris(graph)
     classes = _typed(graph, _CLASS_TYPES)
     properties = _typed(graph, _PROPERTY_TYPES)
-    concepts = [c for c in _typed(graph, (SKOS.Concept,)) if c not in set(classes)]
+    class_set = set(classes)
+    concepts = [c for c in _typed(graph, (SKOS.Concept,)) if c not in class_set]
     terms = sorted({*classes, *properties, *concepts}, key=str)
+
+    cache: List[Any] = []
+
+    def hierarchy() -> tuple:
+        # Built once, and only when a rule that reads the hierarchy runs.
+        if not cache:
+            edges = _superclass_edges(graph)
+            cache.append((edges, _strongly_connected_components(edges)))
+        return cache[0]
 
     checks = (
         ({"missing_label", "missing_comment"}, lambda: _check_labels(graph, terms)),
@@ -519,11 +655,14 @@ def run_lint(
              "property_unknown_domain", "property_unknown_range"},
             lambda: _check_domains_and_ranges(graph, properties, known),
         ),
-        ({"subclass_cycle"}, lambda: _check_subclass_cycles(graph, classes)),
+        ({"subclass_cycle"}, lambda: _check_subclass_cycles(graph, hierarchy()[1])),
         ({"unconnected_class"}, lambda: _check_unconnected_classes(graph, classes)),
         ({"invalid_datatype"}, lambda: _check_datatypes(graph, properties)),
         ({"contradictory_characteristics"}, lambda: _check_characteristics(graph, properties)),
-        ({"disjoint_subclass"}, lambda: _check_disjoint_subclass(graph, classes)),
+        (
+            {"disjoint_subclass"},
+            lambda: _check_disjoint_subclass(graph, classes, *hierarchy()),
+        ),
         ({"duplicate_label"}, lambda: _check_duplicate_labels(graph, terms)),
     )
     findings: List[LintFinding] = []

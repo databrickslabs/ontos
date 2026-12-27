@@ -856,6 +856,7 @@
       "invalid_datatype": "Tipo di dato o valore XSD sconosciuto o malformato: {{datatype}} {{value}}",
       "contradictory_characteristics": "Queste caratteristiche non possono coesistere: {{characteristics}}.",
       "disjoint_subclass": "Questa classe è una sottoclasse di {{other}}, con cui è dichiarata disgiunta.",
+      "disjoint_parents": "Questa classe è una sottoclasse di {{via}} e di {{other}}, che sono dichiarate disgiunte.",
       "duplicate_label": "L’etichetta \"{{label}}\" è condivisa da {{total}} termini."
     },
     "fixes": {

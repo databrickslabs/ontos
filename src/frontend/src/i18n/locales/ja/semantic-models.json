@@ -856,6 +856,7 @@
       "invalid_datatype": "不明または不正な XSD データ型・値です: {{datatype}} {{value}}",
       "contradictory_characteristics": "これらの特性は同時に成立しません: {{characteristics}}。",
       "disjoint_subclass": "このクラスは、互いに素と宣言されている {{other}} のサブクラスです。",
+      "disjoint_parents": "このクラスは、互いに素と宣言されている {{via}} と {{other}} の両方のサブクラスです。",
       "duplicate_label": "ラベル「{{label}}」は {{total}} 個の用語で共有されています。"
     },
     "fixes": {

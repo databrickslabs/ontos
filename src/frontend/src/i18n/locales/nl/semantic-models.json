@@ -856,6 +856,7 @@
       "invalid_datatype": "Onbekend of onjuist XSD-datatype of -waarde: {{datatype}} {{value}}",
       "contradictory_characteristics": "Deze kenmerken kunnen niet samengaan: {{characteristics}}.",
       "disjoint_subclass": "Deze klasse is een subklasse van {{other}}, waarmee ze als disjunct is gedeclareerd.",
+      "disjoint_parents": "Deze klasse is een subklasse van zowel {{via}} als {{other}}, die als disjunct zijn gedeclareerd.",
       "duplicate_label": "Het label \"{{label}}\" wordt door {{total}} termen gedeeld."
     },
     "fixes": {

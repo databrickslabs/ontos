@@ -856,6 +856,7 @@
       "invalid_datatype": "Tipo de dado ou valor XSD desconhecido ou malformado: {{datatype}} {{value}}",
       "contradictory_characteristics": "Estas características não podem coexistir: {{characteristics}}.",
       "disjoint_subclass": "Esta classe é subclasse de {{other}}, com a qual é declarada disjunta.",
+      "disjoint_parents": "Esta classe é subclasse de {{via}} e de {{other}}, que são declaradas disjuntas.",
       "duplicate_label": "O rótulo \"{{label}}\" é compartilhado por {{total}} termos."
     },
     "fixes": {

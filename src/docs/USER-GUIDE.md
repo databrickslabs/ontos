@@ -1967,9 +1967,11 @@ Click on a concept to see:
 
 Select a scheme (collection) under **Concepts → Schemes** and choose **Run checks** in its
 **Quality checks** panel. Ontos reports missing labels or comments, properties without a
-domain or range (or pointing at an undeclared class), subclass cycles, unconnected
-classes, invalid XSD datatypes, contradictory property characteristics and duplicate
-labels. Filter by severity, and **Accept**, **Dismiss** or **Reopen** a finding; a dismissal
+domain or range (or pointing at an undeclared class), subclass cycles (every class of
+the cycle is listed, as a set), unconnected classes, invalid XSD datatypes, contradictory
+property characteristics, disjointness traps (a class below two classes declared
+disjoint, or below one it is disjoint with) and duplicate labels. The checks run in the
+background, so a large vocabulary does not slow down other users. Filter by severity, and **Accept**, **Dismiss** or **Reopen** a finding; a dismissal
 is kept for that collection and survives a re-run. Findings never block saving,
 publishing or approving. Imported industry and standard vocabularies are skipped unless
 you tick **Include third-party vocabularies**.

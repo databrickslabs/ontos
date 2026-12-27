@@ -163,6 +163,40 @@ def test_subclass_cycle_positive_reports_every_member():
     assert hits[0].params["members"] == [NS + "A", NS + "B", NS + "C"]
 
 
+def test_a_cycle_lists_all_its_members_as_a_sorted_set():
+    # A -> B -> C -> A and A -> D -> A share A: one component of four classes.
+    body = """
+    :A a owl:Class ; rdfs:label "A" ; rdfs:comment "a" ; rdfs:subClassOf :B, :D .
+    :B a owl:Class ; rdfs:label "B" ; rdfs:comment "b" ; rdfs:subClassOf :C .
+    :C a owl:Class ; rdfs:label "C" ; rdfs:comment "c" ; rdfs:subClassOf :A .
+    :D a owl:Class ; rdfs:label "D" ; rdfs:comment "d" ; rdfs:subClassOf :A .
+    """
+    hits = _hits(body, "subclass_cycle")
+    assert _iris(hits) == [NS + n for n in "ABCD"]
+    for hit in hits:
+        assert hit.params["members"] == [NS + n for n in "ABCD"]
+        assert hit.params["total"] == 4
+
+
+def test_a_cycle_through_an_undeclared_class_is_found():
+    body = """
+    :X a owl:Class ; rdfs:label "X" ; rdfs:comment "x" ; rdfs:subClassOf :Y .
+    :Y rdfs:subClassOf :X .
+    """
+    assert _iris(_hits(body, "subclass_cycle")) == [NS + "X", NS + "Y"]
+
+
+def test_a_long_cycle_lists_a_capped_set_with_the_real_size():
+    n = ontology_lint.MAX_CYCLE_MEMBERS + 5
+    body = "".join(
+        f":C{i:03d} a owl:Class ; rdfs:subClassOf :C{(i + 1) % n:03d} .\n" for i in range(n)
+    )
+    hits = _hits(body, "subclass_cycle")
+    assert len(hits) == n
+    assert len(hits[0].params["members"]) == ontology_lint.MAX_CYCLE_MEMBERS
+    assert hits[0].params["total"] == n
+
+
 def test_a_class_that_is_its_own_parent_is_a_cycle():
     assert _iris(_hits(CLEAN + ":S a owl:Class ; rdfs:subClassOf :S .", "subclass_cycle")) \
         == [NS + "S"]
@@ -271,6 +305,41 @@ def test_disjoint_subclass_positive_direct_and_inherited():
     assert NS + "D" in _iris(hits)  # D descends from A and is disjoint with A
 
 
+def test_a_class_below_two_disjoint_classes_is_reported():
+    body = CLEAN + """
+    :P a owl:Class ; rdfs:label "P" ; rdfs:comment "p" ; rdfs:subClassOf :A .
+    :Q a owl:Class ; rdfs:label "Q" ; rdfs:comment "q" ; rdfs:subClassOf :A .
+    :R a owl:Class ; rdfs:label "R" ; rdfs:comment "r" ; rdfs:subClassOf :P, :Q .
+    :P owl:disjointWith :Q .
+    """
+    hits = _hits(body, "disjoint_subclass")
+    assert _iris(hits) == [NS + "R"]
+    assert hits[0].message_code == "ontology_lint.message.disjoint_parents"
+    assert {hits[0].params["via"], hits[0].params["other"]} == {NS + "P", NS + "Q"}
+
+
+def test_a_class_inheriting_both_disjoint_classes_from_far_up_is_reported():
+    body = CLEAN + """
+    :P a owl:Class ; rdfs:label "P" ; rdfs:comment "p" .
+    :Q a owl:Class ; rdfs:label "Q" ; rdfs:comment "q" .
+    :P1 a owl:Class ; rdfs:subClassOf :P . :P2 a owl:Class ; rdfs:subClassOf :P1 .
+    :Q1 a owl:Class ; rdfs:subClassOf :Q .
+    :R a owl:Class ; rdfs:subClassOf :P2, :Q1 .
+    :Dj a owl:AllDisjointClasses ; owl:members ( :P :Q ) .
+    """
+    assert NS + "R" in _iris(_hits(body, "disjoint_subclass"))
+
+
+def test_a_class_below_only_one_of_two_disjoint_classes_is_not_reported():
+    body = CLEAN + """
+    :P a owl:Class ; rdfs:label "P" ; rdfs:comment "p" .
+    :Q a owl:Class ; rdfs:label "Q" ; rdfs:comment "q" .
+    :R a owl:Class ; rdfs:label "R" ; rdfs:comment "r" ; rdfs:subClassOf :P, :A .
+    :P owl:disjointWith :Q .
+    """
+    assert _hits(body, "disjoint_subclass") == []
+
+
 def test_disjoint_subclass_negative_for_unrelated_disjoint_classes():
     body = CLEAN + """
     :C a owl:Class ; rdfs:label "C" ; rdfs:comment "c" ; rdfs:subClassOf :A .
@@ -336,10 +405,114 @@ def test_every_rule_and_fix_has_ui_text_in_the_english_locale():
               / "frontend/src/i18n/locales/en/semantic-models.json")
     lint = json.loads(locale.read_text(encoding="utf-8"))["lint"]
     assert set(lint["rules"]) == set(RULES)
-    assert set(lint["messages"]) == set(RULES)
+    # disjoint_subclass has a second wording (a class below two disjoint classes).
+    assert set(lint["messages"]) == set(RULES) | {"disjoint_parents"}
     fixes = {spec.fix for spec in RULES.values()}
     assert set(lint["fixes"]) == fixes
     for rule_id, spec in RULES.items():
         finding = ontology_lint._finding(rule_id, ontology_lint.URIRef(NS + "x"), "m")
         assert finding.message_code == f"ontology_lint.message.{rule_id}"
         assert finding.fix_code == f"ontology_lint.fix.{spec.fix}"
+
+
+# -- XSD datatypes -----------------------------------------------------------
+
+
+def test_xsd_any_atomic_type_is_a_known_datatype():
+    body = CLEAN + ":q a owl:DatatypeProperty ; rdfs:range xsd:anyAtomicType .\n"
+    assert [f for f in _hits(body, "invalid_datatype") if f.iri == NS + "q"] == []
+
+
+# -- size: a run stays near-linear -------------------------------------------
+
+
+def _synthetic(n: int, closed: bool = False) -> Graph:
+    """n classes in one subClassOf chain, n concepts and one disjoint pair."""
+    from rdflib import Literal, URIRef
+    from rdflib.namespace import OWL, RDF, RDFS, SKOS
+
+    graph = Graph()
+    for i in range(n):
+        cls, concept = URIRef(f"{NS}C{i}"), URIRef(f"{NS}K{i}")
+        graph.add((cls, RDF.type, OWL.Class))
+        graph.add((cls, RDFS.label, Literal(f"c{i}")))
+        graph.add((cls, RDFS.comment, Literal("x")))
+        graph.add((concept, RDF.type, SKOS.Concept))
+        graph.add((concept, RDFS.label, Literal(f"k{i}")))
+        graph.add((concept, RDFS.comment, Literal("x")))
+        if i:
+            graph.add((cls, RDFS.subClassOf, URIRef(f"{NS}C{i - 1}")))
+    if closed:
+        graph.add((URIRef(f"{NS}C0"), RDFS.subClassOf, URIRef(f"{NS}C{n - 1}")))
+    graph.add((URIRef(f"{NS}C0"), OWL.disjointWith, URIRef(f"{NS}C{n // 2}")))
+    return graph
+
+
+def test_a_deep_hierarchy_is_linted_in_a_few_seconds():
+    # The quadratic version needed ~20 s for a 10k-deep chain; this takes well
+    # under a second. The budget is 10x that, so a slow machine does not flake.
+    import time
+
+    graph = _synthetic(10_000)
+    started = time.perf_counter()
+    findings = run_lint(graph)
+    assert time.perf_counter() - started < 8
+    assert {f.rule_id for f in findings} >= {"disjoint_subclass"}
+
+    closed = _synthetic(10_000, closed=True)
+    started = time.perf_counter()
+    cycles = [f for f in run_lint(closed) if f.rule_id == "subclass_cycle"]
+    assert time.perf_counter() - started < 8
+    assert len(cycles) == 10_000
+    assert cycles[0].params["total"] == 10_000
+
+
+def test_the_cost_grows_roughly_linearly_with_the_model():
+    import time
+
+    def best(n: int) -> float:
+        graph = _synthetic(n)
+        times = []
+        for _ in range(3):
+            started = time.process_time()
+            run_lint(graph)
+            times.append(time.process_time() - started)
+        return min(times)
+
+    small, large = best(3_000), best(12_000)
+    # 4x the model: ~4x the time when linear, ~16x when quadratic.
+    assert large < max(small, 0.02) * 10
+
+
+def test_the_hierarchy_is_walked_once_per_run(monkeypatch):
+    calls = []
+    original = ontology_lint._strongly_connected_components
+    monkeypatch.setattr(
+        ontology_lint, "_strongly_connected_components",
+        lambda edges: calls.append(1) or original(edges),
+    )
+    run_lint(_synthetic(50))
+    assert len(calls) == 1
+
+
+def test_rdflib_noise_is_silenced_only_in_the_linting_thread():
+    import logging
+    import threading
+
+    logger = logging.getLogger("rdflib.term")
+    before = logger.level
+    seen = []
+    handler = logging.Handler()
+    handler.emit = lambda record: seen.append(record.getMessage())
+    logger.addHandler(handler)
+    try:
+        with ontology_lint._quiet_rdflib():
+            logger.warning("inside")
+            other = threading.Thread(target=lambda: logger.warning("other thread"))
+            other.start()
+            other.join()
+        logger.warning("after")
+    finally:
+        logger.removeHandler(handler)
+    assert logger.level == before
+    assert seen == ["other thread", "after"]

@@ -51,7 +51,12 @@ describe('ontology lint locales', () => {
 
   it('has a title, message and fix for every rule and error code', () => {
     expect(Object.keys(english.rules)).toEqual(RULES);
-    expect(Object.keys(english.messages)).toEqual(RULES);
+    // One message per rule, plus the second wording of the disjointness rule.
+    expect(Object.keys(english.messages)).toEqual([
+      ...RULES.slice(0, 11),
+      'disjoint_parents',
+      'duplicate_label',
+    ]);
     expect(Object.keys(english.fixes)).toEqual(FIXES);
     expect(Object.keys(english.errors)).toEqual(ERROR_CODES);
   });

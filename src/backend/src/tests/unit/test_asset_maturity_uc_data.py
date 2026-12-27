@@ -849,7 +849,7 @@ def test_the_row_lock_is_taken_after_the_warehouse_statements(db_session, uc_dat
 def test_the_tag_count_counts_the_tags_has_tag_reads(db_session, uc_data_on):
     asset = _asset(db_session, tags=['owned_by_team'])
     _level(db_session, 1, 'Tagged', [
-        "ASSERT obj.tag_count >= 3 AND HAS_TAG('stage') AND HAS_TAG('owned_by_team')",
+        "ASSERT obj.tag_count = 3 AND HAS_TAG('stage') AND HAS_TAG('owned_by_team')",
     ])
     _level(db_session, 2, 'Has tags', ['ASSERT obj.has_tags = True'])
     fake = FakeWorkspace(tables=[_orders()], tags=[
@@ -967,7 +967,7 @@ def test_a_failed_prefetch_still_covers_its_chunk():
 
 def test_a_tag_count_gate_alone_loads_and_counts_the_table_tags(db_session, uc_data_on):
     asset = _asset(db_session, tags=['owned_by_team'])
-    _level(db_session, 1, 'Tagged', ['ASSERT obj.tag_count >= 3'])
+    _level(db_session, 1, 'Tagged', ['ASSERT obj.tag_count = 3'])
     fake = FakeWorkspace(tables=[_orders()], tags=[
         _tag('orders', 'stage', 'gold'), _tag('orders', 'data_classification', 'pii'),
     ])
@@ -993,3 +993,42 @@ def test_a_failed_tag_read_leaves_a_has_tags_gate_uncertain(db_session, uc_data_
     assert report.stored is False
     latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
     assert latest.achieved_level_order == 1
+
+
+
+@pytest.mark.parametrize('table_tags,count', [
+    ([], 1),
+    (['stage', 'data_classification'], 3),
+    # The asset has it too: counted once
+    (['owned_by_team'], 1),
+    (['owned_by_team', 'stage'], 2),
+], ids=['own-only', 'own-and-two-table', 'same-name', 'same-name-and-one'])
+def test_the_tag_count_counts_each_distinct_tag_once(db_session, uc_data_on, table_tags, count):
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Counted', [f'ASSERT obj.tag_count = {count}'])
+    fake = FakeWorkspace(tables=[_orders()], tags=[_tag('orders', t) for t in table_tags])
+
+    report = _evaluate(db_session, asset, fake)
+
+    assert _gate(report, 'Counted gate 0').passed is True
+
+
+def test_a_table_tag_matching_an_own_tag_by_its_qualified_name_is_counted_once():
+    own = {'gov/owned_by_team': True, 'owned_by_team': True}
+    entity = {'tags': dict(own), 'tag_count': 1, 'has_tags': True}
+
+    evaluator_module._merge_uc_view(
+        entity, {'tags': {'gov/owned_by_team': True, 'stage': 'gold'}}, {enr.TAGS})
+
+    assert (entity['tag_count'], entity['has_tags']) == (2, True)
+    # HAS_TAG reads the union as before
+    assert set(entity['tags']) == {'gov/owned_by_team', 'owned_by_team', 'stage'}
+
+
+def test_a_table_tag_matching_an_ambiguous_own_name_is_counted_once():
+    # Two own tags named pii in two namespaces: keyed by qualified name only
+    entity = {'tags': {'a/pii': True, 'b/pii': True}, 'tag_count': 2, 'has_tags': True}
+
+    evaluator_module._merge_uc_view(entity, {'tags': {'pii': True}}, {enr.TAGS})
+
+    assert entity['tag_count'] == 2

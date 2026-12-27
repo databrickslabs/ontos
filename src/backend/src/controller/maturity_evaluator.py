@@ -51,6 +51,7 @@ from src.controller.entity_dict_builder import (
     build_data_contract_dict,
     build_authority_relation_dict,
 )
+from src.models.tags import TAG_NAMESPACE_SEPARATOR
 from src.models.maturity import (
     MaturityReport,
     MaturityNotice,
@@ -341,7 +342,7 @@ def _merge_uc_view(entity: Dict[str, Any], view: Dict[str, Any], groups: Set[str
     """Copy the fields of ``groups`` from the table view to the asset entity.
 
     The asset keeps its own assigned tags: ``tags`` is the union, the table's tags
-    winning on a name both have, and ``tag_count`` / ``has_tags`` count that union. A
+    winning on a name both have, and ``tag_count`` / ``has_tags`` count its distinct tags. A
     group that couldn't be read is marked unavailable, except the table's tags when a
     configuration state keeps them unread (no warehouse): the asset's own tags are then
     the tags, and ``_add_uc_data`` says so.
@@ -356,14 +357,29 @@ def _merge_uc_view(entity: Dict[str, Any], view: Dict[str, Any], groups: Set[str
                 continue
             entity.setdefault(UNAVAILABLE_KEY, {})[field] = unavailable[field]
         elif field == "tags":
-            entity["tags"] = {**(entity.get("tags") or {}), **view["tags"]}
-            # Counted on the same tags HAS_TAG reads, so the two can't disagree
-            entity["tag_count"] = len(entity["tags"])
-            entity["has_tags"] = bool(entity["tags"])
+            own = entity.get("tags") or {}
+            entity["tags"] = {**own, **view["tags"]}
+            # The asset's own assignments plus the table's tags it doesn't have
+            entity["tag_count"] = (entity.get("tag_count") or 0) + len(
+                _tags_not_own(view["tags"], own))
+            entity["has_tags"] = entity["tag_count"] > 0
         elif field == "column_tags":
             _merge_column_tags(entity, view)
         else:
             entity[field] = view[field]
+
+
+def _tags_not_own(table_tags: Dict[str, Any], own: Dict[str, Any]) -> Set[str]:
+    """The table's tag names that are none of the asset's own tags.
+
+    ``own`` is keyed as ``tag_values`` keys it: each tag by its fully qualified name, and
+    by its name when unambiguous. A table tag matches an own tag by either.
+    """
+    own_names = set(own) | {
+        key.split(TAG_NAMESPACE_SEPARATOR, 1)[1]
+        for key in own if TAG_NAMESPACE_SEPARATOR in key
+    }
+    return {name for name in table_tags if name not in own_names}
 
 
 def _merge_column_tags(entity: Dict[str, Any], view: Dict[str, Any]) -> None:

@@ -402,9 +402,15 @@ def delivery(monkeypatch):
     return SimpleNamespace(settings=settings, git=git)
 
 
+def _statement(state, statement_id='st-1', error=None):
+    return SimpleNamespace(statement_id=statement_id, status=SimpleNamespace(
+        state=SimpleNamespace(value=state), error=error))
+
+
 @pytest.fixture
-def app_ws(delivery):
+def app_ws(delivery, monkeypatch):
     """The app's workspace client for Direct delivery: statements succeed, UC applies them."""
+    monkeypatch.setattr(DeliveryService, 'METRIC_VIEW_STATEMENT_POLL_S', 0)
     client = MagicMock()
     client.tables_by_name = {VIEW: _table(BASE)}
     client.applied = PROPOSED
@@ -659,25 +665,77 @@ class TestDecisionAndDelivery:
             VIEW, parse_metric_view_definition(PROPOSED), asset_id=asset.id)
         assert drift.state == 'in_sync'
 
-    def test_a_statement_not_done_in_time_is_cancelled_and_failed(
+    def test_a_warehouse_that_starts_first_still_gets_the_statement_delivered(
         self, db_session, manager, asset, ws, review, delivery, app_ws
     ):
-        from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
+        # A stopped warehouse: the statement waits PENDING while it starts, then runs
         delivery.settings.DELIVERY_MODE_MANUAL = False
         delivery.settings.DELIVERY_MODE_DIRECT = True
         execute = app_ws.statement_execution.execute_statement
-        execute.side_effect = None
-        execute.return_value = SimpleNamespace(status=SimpleNamespace(
-            state=SimpleNamespace(value='CANCELED'), error=None))
+        applies = execute.side_effect
+        execute.side_effect = lambda **kw: _statement('PENDING')
+        polls = iter(['PENDING', 'RUNNING', 'SUCCEEDED'])
+
+        def poll(statement_id):
+            state = next(polls)
+            if state == 'SUCCEEDED':
+                applies(**execute.call_args.kwargs)
+            return _statement(state)
+
+        app_ws.statement_execution.get_statement.side_effect = poll
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        assert execute.call_args.kwargs['wait_timeout'] == '0s'
+        assert app_ws.statement_execution.get_statement.call_count == 3
+        app_ws.statement_execution.cancel_execution.assert_not_called()
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'delivered'
+        assert row.delivery_details['direct']['read_back'] == 'matches'
+
+    def test_a_poll_that_fails_is_retried(
+        self, db_session, manager, asset, ws, review, delivery, app_ws
+    ):
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        execute = app_ws.statement_execution.execute_statement
+        applies = execute.side_effect
+        execute.side_effect = lambda **kw: _statement('PENDING')
+        answers = iter([RuntimeError('connection reset'), 'SUCCEEDED'])
+
+        def poll(statement_id):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            applies(**execute.call_args.kwargs)
+            return _statement(answer)
+
+        app_ws.statement_execution.get_statement.side_effect = poll
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        assert db_session.get(MetricViewChangeRequestDb, request.id).status == 'delivered'
+
+    def test_a_statement_not_done_within_the_bound_is_cancelled_and_failed(
+        self, db_session, manager, asset, ws, review, delivery, app_ws, monkeypatch
+    ):
+        monkeypatch.setattr(DeliveryService, 'METRIC_VIEW_STATEMENT_TIMEOUT_S', 0)
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        execute = app_ws.statement_execution.execute_statement
+        execute.side_effect = lambda **kw: _statement('PENDING', statement_id='st-9')
         app_ws.tables_by_name[VIEW] = _table(BASE)
         request = _in_review(db_session, manager, asset, ws)
 
         manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
 
-        assert execute.call_args.kwargs['on_wait_timeout'] == \
-            ExecuteStatementRequestOnWaitTimeout.CANCEL
+        app_ws.statement_execution.cancel_execution.assert_called_once_with('st-9')
         row = db_session.get(MetricViewChangeRequestDb, request.id)
-        assert row.status == 'failed' and 'applied_directly' not in row.error_params
+        assert row.status == 'failed'
+        assert row.error_code == 'metric_view_delivery_statement_failed'
+        assert 'applied_directly' not in row.error_params
 
     def test_direct_refuses_a_view_changed_after_the_submit(
         self, db_session, manager, asset, ws, review, delivery, app_ws

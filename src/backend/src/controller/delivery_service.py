@@ -9,6 +9,7 @@ Updated: 2026-01-24 14:47
 import asyncio
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -706,26 +707,30 @@ class DeliveryService:
             return failed('metric_view_delivery_no_warehouse',
                           'No SQL warehouse is configured for Direct delivery.')
         from databricks.sdk.service.sql import ExecuteStatementRequestOnWaitTimeout
+        definition = payload.data.get('definition')
         try:
+            # Asynchronous: a stopped warehouse can take minutes to start, longer than a
+            # synchronous wait allows. The statement is polled up to a bound instead.
             statement = ws.statement_execution.execute_statement(
-                warehouse_id=warehouse_id, statement=ddl, wait_timeout='50s',
-                on_wait_timeout=ExecuteStatementRequestOnWaitTimeout.CANCEL,
+                warehouse_id=warehouse_id, statement=ddl, wait_timeout='0s',
+                on_wait_timeout=ExecuteStatementRequestOnWaitTimeout.CONTINUE,
             )
+            statement = self._wait_for_statement(ws, statement, fqn)
         except Exception:
             logger.error("Direct delivery of the metric view %s failed", fqn, exc_info=True)
             return failed('metric_view_delivery_statement_failed',
                           'The statement could not be run.')
-        status = getattr(statement, 'status', None)
-        state = getattr(status, 'state', None)
-        state = getattr(state, 'value', state)
+        state = self._statement_state(statement)
         if state != 'SUCCEEDED':
-            # A statement not done in time is cancelled, and a cancel can race with its
-            # completion: when the view already has the proposed definition it applied
+            # A statement not done within the bound is cancelled, and a cancel can race
+            # with its completion: when the view already has the proposed definition it
+            # applied
+            status = getattr(statement, 'status', None)
             logger.error("Direct delivery of the metric view %s ended %s: %s", fqn, state,
                          getattr(getattr(status, 'error', None), 'message', None))
-            if self._has_definition(ws, fqn, payload.data.get('definition')):
+            if self._has_definition(ws, fqn, definition):
                 return result(True, message="Applied", details={
-                    'dry_run': False, 'read_back_definition': payload.data['definition']})
+                    'dry_run': False, 'read_back_definition': definition})
             return failed('metric_view_delivery_statement_failed',
                           'The statement did not succeed.', state=str(state))
         read_back: Optional[str] = None
@@ -735,6 +740,44 @@ class DeliveryService:
             logger.warning("Could not read back the metric view %s", fqn, exc_info=True)
         return result(True, message="Applied",
                       details={'dry_run': False, 'read_back_definition': read_back})
+
+    #: How long a Direct metric view statement may wait and run (a stopped warehouse
+    #: starts first), and how often it is polled meanwhile.
+    METRIC_VIEW_STATEMENT_TIMEOUT_S: float = 600.0
+    METRIC_VIEW_STATEMENT_POLL_S: float = 5.0
+
+    @staticmethod
+    def _statement_state(statement: Any) -> Optional[str]:
+        state = getattr(getattr(statement, 'status', None), 'state', None)
+        return getattr(state, 'value', state)
+
+    def _wait_for_statement(self, ws: Any, statement: Any, fqn: str) -> Any:
+        """Poll a submitted statement until it ends, cancelling it after the bound.
+
+        A poll that fails is retried until the bound: the statement keeps running
+        on the warehouse either way. Returns the last statement read; past the
+        bound it is still ``PENDING`` or ``RUNNING``, and cancelled.
+        """
+        statement_id = getattr(statement, 'statement_id', None)
+        deadline = time.monotonic() + self.METRIC_VIEW_STATEMENT_TIMEOUT_S
+        while self._statement_state(statement) in ('PENDING', 'RUNNING'):
+            if not statement_id or time.monotonic() >= deadline:
+                logger.error("The statement on the metric view %s did not end in %ss; "
+                             "cancelling it", fqn, self.METRIC_VIEW_STATEMENT_TIMEOUT_S)
+                if statement_id:
+                    try:
+                        ws.statement_execution.cancel_execution(statement_id)
+                    except Exception:
+                        logger.warning("Could not cancel the statement on %s", fqn,
+                                       exc_info=True)
+                return statement
+            time.sleep(self.METRIC_VIEW_STATEMENT_POLL_S)
+            try:
+                statement = ws.statement_execution.get_statement(statement_id)
+            except Exception:
+                logger.warning("Could not poll the statement on the metric view %s", fqn,
+                               exc_info=True)
+        return statement
 
     @staticmethod
     def _has_definition(ws: Any, fqn: str, definition: Optional[str]) -> bool:

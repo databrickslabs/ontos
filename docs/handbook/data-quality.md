@@ -191,13 +191,16 @@ the job can't:
 |---|---|---|
 | Its job couldn't be started (`run_now` failed, e.g. no credentials) | `failed` at once; the start answers `502 profiling_job_start_failed` | `profiling_start_failed` |
 | It has no job run after 5 minutes | `failed` | `profiling_run_not_started` |
-| Its job run ended `TERMINATED` with `SUCCESS` | `completed` | — |
+| Its job run ended `TERMINATED` with `SUCCESS` (or `SUCCESS_WITH_FAILURES`) | `completed` | — |
 | Its job run was cancelled (here or in Databricks) | `failed` | `profiling_job_canceled` |
 | Its job run ended otherwise (`FAILED`, `INTERNAL_ERROR`, `SKIPPED`, ...) | `failed`, the state in the message | `profiling_job_failed` |
-| Databricks hasn't reported its job run for 24 hours | `failed` | `profiling_run_lost` |
+| Databricks says its job run isn't there (not found, no permission), 24 hours after the start | `failed` | `profiling_run_lost` |
 
-A run whose job run Databricks reports as waiting or running stays in
-progress however long it takes; the page shows "waiting to start" or
+A read of the job run that fails for a moment (network, throttling)
+changes nothing. The app ends a run only while it is still in progress,
+so an end the job wrote meanwhile is kept, and the job's own end clears
+`error_code`. A run whose job run Databricks reports as waiting or running
+stays in progress however long it takes; the page shows "waiting to start" or
 "in progress since <time>". A user with data-contracts read/write can
 **Cancel** it (`POST /api/data-contracts/{id}/profile-runs/{run_id}/cancel`),
 which cancels the job run too. While a run of the contract is in

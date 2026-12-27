@@ -114,6 +114,19 @@ def test_export_without_live_values_removes_a_stale_entry():
     assert "customProperties" not in doc
 
 
+def test_a_non_mapping_upload_is_rolled_back():
+    """Detaching the entries runs inside the upload's try: a bad input gets its rollback."""
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    from src.controller.data_contracts_manager import DataContractsManager
+
+    db = MagicMock()
+    with pytest.raises(AttributeError):
+        DataContractsManager(data_dir=Path("/tmp")).create_from_upload(db, ["not", "a mapping"])
+    db.rollback.assert_called_once()
+
+
 @pytest.mark.parametrize("props, found, left", [
     ([{"property": "tier", "value": "gold"}, {"property": VALUES, "value": {"a": 1}},
       {"property": UNMATCHED, "value": {"b": 2}}], [VALUES, UNMATCHED],

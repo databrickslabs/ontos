@@ -4083,11 +4083,12 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             Exception: If creation fails
         """
         audits_before = len(owner_restorer.restored) if owner_restorer else 0
-        # The template values the file carries are never stored as custom properties
-        compliance_values, compliance_carried = contract_compliance_exchange.take_entries(
-            parsed_odcs
-        )
+        compliance_written: List[str] = []
         try:
+            # The template values the file carries are never stored as custom properties
+            compliance_values, compliance_carried = contract_compliance_exchange.take_entries(
+                parsed_odcs
+            )
             # Extract core contract fields with robust fallbacks
             name_val = (
                 parsed_odcs.get('name') or
@@ -4266,7 +4267,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     import_links=import_links, source_id=original_id,
                 )
             # Compliance template values of the file, in the contract's own transaction
-            contract_compliance_exchange.import_contract_values(
+            compliance_written = contract_compliance_exchange.import_contract_values(
                 db, contract_id=created.id, values=compliance_values,
                 carried=compliance_carried, imp=compliance_import,
             )
@@ -4326,6 +4327,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.commit()
             db.refresh(created)
             audit_restored(owner_restorer)
+            # Only values that were committed go into the import's audit
+            if compliance_import is not None:
+                compliance_import.record(created.id, compliance_written)
             if import_links is not None:
                 import_links.record(original_id, created.id)
 

@@ -512,6 +512,41 @@ def test_unmatched_values_over_the_cap_together_are_not_kept(client, db_session,
         contract_id=imported, property="ontosComplianceValuesUnmatched").count() == 0
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_only_committed_values_go_into_the_import_audit(db_session, monkeypatch, fails):
+    from src.controller.contract_compliance_exchange import ComplianceImport
+    from src.controller.data_contracts_manager import DataContractsManager
+    from src.repositories.data_contracts_repository import data_contract_repo
+
+    # The failed import's rollback also undoes the template: no fixture to tear it down
+    template = _active_template(db_session)
+    if fails:  # a later step of the import fails, so the contract rolls back
+        def _boom(*args, **kwargs):
+            raise RuntimeError("SLA step failed")
+
+        monkeypatch.setattr(DataContractsManager, "_create_sla_properties", _boom)
+    imp = ComplianceImport(user_email="owner@example.com", can_write_values=True)
+    doc = {
+        "apiVersion": "v3.0.2", "kind": "DataContract", "id": str(uuid.uuid4()),
+        "name": f"audited-{uuid.uuid4().hex[:6]}", "version": "1.0.0", "status": "draft",
+        "slaProperties": [{"property": "latency", "value": 4, "unit": "d"}],
+        "customProperties": [{"property": "ontosComplianceValues", "value": {"usage": "x"}}],
+    }
+    manager = DataContractsManager(data_contract_repo)
+
+    if fails:
+        with pytest.raises(RuntimeError):
+            manager.create_from_upload(db_session, doc, current_user="owner",
+                                       compliance_import=imp)
+        assert imp.written == []
+    else:
+        created = manager.create_from_upload(db_session, doc, current_user="owner",
+                                             compliance_import=imp)
+        assert imp.written == [{"entityType": "data_contract", "entityId": str(created.id),
+                                "referenceIds": ["usage"]}]
+        compliance_templates_manager.set_active(db_session, template_id=template.id, active=False)
+
+
 def test_without_an_active_template_the_values_are_kept_as_unmatched(client, db_session, template):
     cid = _contract(db_session, status="active")
     _fill(db_session, template, cid, usage="Reporting", sensitivity="low")

@@ -279,14 +279,17 @@ def import_contract_values(
     values: Optional[Dict[str, Any]],
     carried: Optional[Dict[str, Any]],
     imp: Optional[ComplianceImport],
-) -> None:
+) -> List[str]:
     """Import: write a stored contract's values; keep what wasn't written (see the module).
 
     The writes run in a savepoint: a failure keeps the contract and only loses the values,
-    which are then kept as unmatched for an importer who may write them. Flushes.
+    which are then kept as unmatched for an importer who may write them. Returns the
+    reference ids written; the caller records them (``ComplianceImport.record``) once the
+    contract is committed. Flushes.
     """
     can_write = bool(imp and imp.can_write_values)
     rest = {k: v for k, v in (values or {}).items() if v is not None}
+    written: List[str] = []
     if rest and can_write and compliance_templates_repo.get_active_template(
         db, entity_type=CONTRACT_ENTITY_TYPE
     ) is not None:
@@ -295,8 +298,8 @@ def import_contract_values(
                 written, rest = apply_imported_values(
                     db, entity_id=contract_id, values=rest, user_email=imp.user_email,
                 )
-            imp.record(contract_id, written)
         except Exception:
+            written = []
             logger.warning(
                 "Imported compliance values of contract %s not stored", contract_id, exc_info=True
             )
@@ -317,6 +320,7 @@ def import_contract_values(
             value=typed_text(leftovers),
         ))
     db.flush()
+    return written
 
 
 def keep_unmatched(

@@ -1164,8 +1164,9 @@ CERT_ENTITY_TYPE = "certification"
 CERT_ERROR_PRIVILEGE = "uc_cert_status_privilege_missing"
 CERT_ERROR_WRITE = "uc_cert_status_write_failed"
 CERT_ERROR_REMOVE = "uc_cert_status_remove_failed"
-_PRIVILEGE_ERRORS = ("PERMISSION_DENIED", "INSUFFICIENT_PERMISSIONS", "APPLY TAG",
-                     "ASSIGN", "UNAUTHORIZED")
+# Error classes of a missing privilege. Only the class is matched: the message can echo
+# the statement (SET TAG, UNASSIGN) or name a privilege in another error.
+_PRIVILEGE_ERROR_CLASSES = frozenset({"PERMISSION_DENIED", "INSUFFICIENT_PERMISSIONS"})
 
 
 @dataclass(frozen=True)
@@ -1236,7 +1237,7 @@ def apply_certification_status(
 def system_tag_error(code: str, object_type: str, object_name: str, key: str,
                      error: Optional[Exception] = None) -> str:
     """A coded error line for a system tag; a missing privilege gets its own code."""
-    if error is not None and any(m in _error_text(error) for m in _PRIVILEGE_ERRORS):
+    if error is not None and error_class(error).split(".")[0] in _PRIVILEGE_ERROR_CLASSES:
         code = CERT_ERROR_PRIVILEGE
     return f"{code}: {object_type} {object_name} key={key}"
 
@@ -1641,6 +1642,22 @@ _NON_RETRYABLE_TAG_ERRORS = _MISSING_OBJECT_ERRORS + _MISSING_COLUMN_ERRORS + (
     # policy doesn't allow raises INVALID_PARAMETER_VALUE.UC_TAG_POLICY_VALUE_NOT_ALLOWED.
     "UC_TAG_POLICY_VALUE_NOT_ALLOWED",
 )
+
+
+def error_class(error: Exception) -> str:
+    """The error class of a Spark or SDK error (``PERMISSION_DENIED``), upper case.
+
+    Spark: ``getErrorClass()``; SDK: ``error_code``; else the leading ``[CLASS]`` or
+    ``CLASS:`` of the message. Empty when there is none.
+    """
+    get_error_class = getattr(error, "getErrorClass", None)
+    cls = get_error_class() if callable(get_error_class) else None
+    cls = cls or getattr(error, "error_code", None)
+    if not cls:
+        match = re.match(r"\s*\[([A-Z][A-Z0-9_.]*)\]|\s*([A-Z][A-Z0-9_.]*_[A-Z0-9_.]*):",
+                         str(error))
+        cls = (match.group(1) or match.group(2)) if match else ""
+    return str(cls).upper()
 
 
 def _error_text(error: Exception) -> str:

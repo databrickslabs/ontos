@@ -370,3 +370,36 @@ def test_a_missing_privilege_is_reported_per_target_with_a_code_not_the_error_te
     assert result.errors == [f"uc_cert_status_privilege_missing: TABLE {TABLE} key={KEY}"]
     assert result.failed_objects == [f"TABLE {TABLE}"]
     assert KEY not in result.delivered["TABLE"].get(TABLE, {})
+
+
+class _SparkError(Exception):
+    def __init__(self, error_class, message):
+        super().__init__(message)
+        self._class = error_class
+
+    def getErrorClass(self):  # noqa: N802 - the PySpark name
+        return self._class
+
+
+class _SdkError(Exception):
+    def __init__(self, error_code, message):
+        super().__init__(message)
+        self.error_code = error_code
+
+
+@pytest.mark.parametrize("error, privilege", [
+    (RuntimeError("PERMISSION_DENIED: User does not have ASSIGN"), True),
+    (RuntimeError("[INSUFFICIENT_PERMISSIONS] Insufficient privileges"), True),
+    (_SparkError("INSUFFICIENT_PERMISSIONS", "boom"), True),
+    (_SdkError("PERMISSION_DENIED", "boom"), True),
+    # The statement or another error naming a privilege is not a missing privilege.
+    (RuntimeError("UNASSIGN TAG failed on main.sales.orders"), False),
+    (RuntimeError("[INVALID_PARAMETER_VALUE] SET TAG needs ASSIGN and APPLY TAG"), False),
+    (_SparkError("INTERNAL_ERROR", "PERMISSION_DENIED while ALTER TABLE ... ASSIGN"), False),
+    (_SdkError("UNAUTHORIZED_LIKE", "UNAUTHORIZED"), False),
+])
+def test_only_a_permission_error_class_is_a_missing_privilege(ts, error, privilege):
+    line = ts.system_tag_error(ts.CERT_ERROR_WRITE, "TABLE", TABLE, KEY, error)
+
+    code = "uc_cert_status_privilege_missing" if privilege else "uc_cert_status_write_failed"
+    assert line == f"{code}: TABLE {TABLE} key={KEY}"

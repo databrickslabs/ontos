@@ -44,6 +44,7 @@
   "qualityItemLinkNotSupported": "Solo las mediciones de contratos y productos de datos indican una regla o una columna.",
   "qualityResultScoreMissing": "El resultado {{index}} de la ejecución no tiene puntuación: envíe una puntuación, aprobados/total o aprobado.",
   "qualityResultCheckAmbiguous": "Más de una regla del contrato tiene la huella «{{fingerprint}}» del resultado. Indique la regla por su check_id.",
+  "qualityResultCheckDuplicate": "Los resultados {{first}} y {{second}} de la ejecución miden la misma regla y dimensión. Envíe un resultado por regla y dimensión.",
   "qualityItemRunDuplicate": "La ejecución «{{run}}» ya tiene una medición de esta fuente, dimensión y regla.",
   "qualityRunNoExecutableRules": "El contrato no tiene ninguna regla de calidad que DQX pueda ejecutar. La validación de reglas del contrato indica el motivo.",
   "qualityRunInProgress": "Hay una ejecución de comprobaciones de calidad de este contrato en curso. Espere a que termine.",

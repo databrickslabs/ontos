@@ -44,6 +44,7 @@
   "qualityItemLinkNotSupported": "Alleen metingen van datacontracten en dataproducten noemen een regel of kolom.",
   "qualityResultScoreMissing": "Resultaat {{index}} van de run heeft geen score: stuur een score, geslaagd/totaal of geslaagd.",
   "qualityResultCheckAmbiguous": "Meer dan één regel van het contract heeft de vingerafdruk \"{{fingerprint}}\" van het resultaat. Noem de regel met zijn check_id.",
+  "qualityResultCheckDuplicate": "Resultaten {{first}} en {{second}} van de run meten dezelfde regel en dimensie. Stuur één resultaat per regel en dimensie.",
   "qualityItemRunDuplicate": "Run \"{{run}}\" heeft al een meting van deze bron, dimensie en regel.",
   "qualityRunNoExecutableRules": "Het contract heeft geen kwaliteitsregel die DQX kan uitvoeren. De regelvalidatie van het contract geeft de reden.",
   "qualityRunInProgress": "Er loopt een kwaliteitscontrole van dit contract. Wacht tot die klaar is.",

@@ -49,7 +49,8 @@ def comparable(moment):
 
 
 def _key(row) -> Tuple:
-    # no rule: None or '' alike, as in the run index (coalesce(check_id, ''))
+    # no rule: None or '' alike. A row whose rule was deleted counts here too
+    # (its check_id is cleared, so it no longer has a rule key)
     return (row.entity_type, row.entity_id, row.source, row.dimension, getattr(row, 'check_id', None) or None)
 
 

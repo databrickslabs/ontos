@@ -282,14 +282,16 @@ def test_reset_needs_a_concept_and_never_clears_every_rejection(api, db_session)
 
 
 def test_the_accepted_list_names_the_other_end_over_rest(api):
-    api.post(
+    # Labels that differ ("Savings Account" -> "Account"), so the list can't pass by naming
+    # the viewed concept itself.
+    savings, account = "http://fibo/Savings", "http://mine/Account"
+    r = api.post(
         f"{BASE}/accept",
-        json={"source_iri": FIBO_CUSTOMER, "target_iri": CUSTOMER, "link_type": "skos:broadMatch"},
+        json={"source_iri": savings, "target_iri": account, "link_type": "skos:broadMatch"},
     )
-    body = api.get(f"{BASE}/concept", params={"iri": CUSTOMER}).json()
-    assert [(a["source_iri"], a["target_iri"]) for a in body["accepted"]] == [
-        (FIBO_CUSTOMER, CUSTOMER)
-    ]
-    assert body["accepted"][0]["target_label"] == "Customer" and not body["accepted"][0][
-        "concept_missing"
-    ]
+    assert r.status_code == 200, r.text
+    body = api.get(f"{BASE}/concept", params={"iri": account}).json()
+    assert body["concept_label"] == "Account"
+    assert [(a["source_iri"], a["target_iri"]) for a in body["accepted"]] == [(savings, account)]
+    assert body["accepted"][0]["target_label"] == "Savings Account"
+    assert not body["accepted"][0]["concept_missing"]

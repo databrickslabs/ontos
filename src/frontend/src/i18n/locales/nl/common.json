@@ -911,6 +911,8 @@
     "compliance_values_too_large": "Geïmporteerd zonder de compliancewaarden: het item overschrijdt de limiet van {{maxKeys}} velden of {{maxKb}} KB.",
     "compliance_values_not_stored_one": "Geïmporteerd, maar de compliancewaarde kon niet worden opgeslagen. De serverlogboeken bevatten de details.",
     "compliance_values_not_stored_other": "Geïmporteerd, maar de {{count}} compliancewaarden konden niet worden opgeslagen. De serverlogboeken bevatten de details.",
+    "compliance_values_unmatched_too_large_one": "Geïmporteerd, maar {{count}} compliancewaarde is niet geschreven en niet bewaard: deze overschrijdt de limiet van {{maxKeys}} velden of {{maxKb}} KB.",
+    "compliance_values_unmatched_too_large_other": "Geïmporteerd, maar {{count}} compliancewaarden zijn niet geschreven en niet bewaard: samen overschrijden ze de limiet van {{maxKeys}} velden of {{maxKb}} KB.",
     "status": {
       "created": "Aangemaakt",
       "skipped": "Overgeslagen",

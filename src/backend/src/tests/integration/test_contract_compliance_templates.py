@@ -506,10 +506,15 @@ def test_unmatched_values_over_the_cap_together_are_not_kept(client, db_session,
          "value": {f"unknown_{i}": "x" for i in range(half)}},
     ]
 
-    imported = _import(client, doc)
+    res = client.post("/api/data-contracts/odcs/import", params={"adopt_ids": "false"}, json=doc)
 
+    assert res.status_code == 200, res.text
+    item = next(i for i in res.json()["items"] if i["status"] == "created")
     assert db_session.query(DataContractCustomPropertyDb).filter_by(
-        contract_id=imported, property="ontosComplianceValuesUnmatched").count() == 0
+        contract_id=item["entity_id"], property="ontosComplianceValuesUnmatched").count() == 0
+    # The importer is told what was lost, with a code the UI translates
+    assert item["code"] == "compliance_values_unmatched_too_large"
+    assert item["params"] == {"count": 2 * half, "maxKeys": MAX_ENTRY_KEYS, "maxKb": 64}
 
 
 @pytest.mark.parametrize("fails", [False, True])

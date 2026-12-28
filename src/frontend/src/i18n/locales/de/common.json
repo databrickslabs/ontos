@@ -911,6 +911,8 @@
     "compliance_values_too_large": "Ohne seine Compliance-Werte importiert: Der Eintrag überschreitet die Grenze von {{maxKeys}} Feldern oder {{maxKb}} KB.",
     "compliance_values_not_stored_one": "Importiert, aber sein Compliance-Wert konnte nicht gespeichert werden. Die Serverprotokolle enthalten die Details.",
     "compliance_values_not_stored_other": "Importiert, aber seine {{count}} Compliance-Werte konnten nicht gespeichert werden. Die Serverprotokolle enthalten die Details.",
+    "compliance_values_unmatched_too_large_one": "Importiert, aber {{count}} Compliance-Wert wurde weder geschrieben noch aufbewahrt: Er überschreitet die Grenze von {{maxKeys}} Feldern oder {{maxKb}} KB.",
+    "compliance_values_unmatched_too_large_other": "Importiert, aber {{count}} Compliance-Werte wurden weder geschrieben noch aufbewahrt: Zusammen überschreiten sie die Grenze von {{maxKeys}} Feldern oder {{maxKb}} KB.",
     "status": {
       "created": "Erstellt",
       "skipped": "Übersprungen",

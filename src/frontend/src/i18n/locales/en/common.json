@@ -911,6 +911,8 @@
     "compliance_values_too_large": "Imported without its compliance values: the entry is over the limit of {{maxKeys}} fields or {{maxKb}} KB.",
     "compliance_values_not_stored_one": "Imported, but its compliance value could not be stored. The server logs have the details.",
     "compliance_values_not_stored_other": "Imported, but its {{count}} compliance values could not be stored. The server logs have the details.",
+    "compliance_values_unmatched_too_large_one": "Imported, but {{count}} compliance value was neither written nor kept: it is over the limit of {{maxKeys}} fields or {{maxKb}} KB.",
+    "compliance_values_unmatched_too_large_other": "Imported, but {{count}} compliance values were neither written nor kept: together they are over the limit of {{maxKeys}} fields or {{maxKb}} KB.",
     "status": {
       "created": "Created",
       "skipped": "Skipped",

@@ -4084,6 +4084,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         """
         audits_before = len(owner_restorer.restored) if owner_restorer else 0
         compliance_written: List[str] = []
+        compliance_notes: List[Dict[str, Any]] = []
         try:
             # The template values the file carries are never stored as custom properties
             compliance_values, compliance_carried = contract_compliance_exchange.take_entries(
@@ -4267,10 +4268,11 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     import_links=import_links, source_id=original_id,
                 )
             # Compliance template values of the file, in the contract's own transaction
-            compliance_written = contract_compliance_exchange.import_contract_values(
+            imported = contract_compliance_exchange.import_contract_values(
                 db, contract_id=created.id, values=compliance_values,
                 carried=compliance_carried, imp=compliance_import,
             )
+            compliance_written, compliance_notes = imported
             
             # Create SLA properties if present
             sla_properties_data = parsed_odcs.get('slaProperties', [])
@@ -4327,9 +4329,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db.commit()
             db.refresh(created)
             audit_restored(owner_restorer)
-            # Only values that were committed go into the import's audit
+            # Only values that were committed go into the import's audit (and its notes)
             if compliance_import is not None:
-                compliance_import.record(created.id, compliance_written)
+                compliance_import.record(created.id, compliance_written, compliance_notes)
             if import_links is not None:
                 import_links.record(original_id, created.id)
 
@@ -4601,6 +4603,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         **(status_note or {}),
                     )
                     _note_unexported_features(item, entity, created.api_version)
+                    if compliance_import is not None:
+                        for note in compliance_import.take_notes(created.id):
+                            item.add_note(**note)
                     result.add(item)
                 except ImportedLifecycleError as e:
                     # The app's own message, naming the lifecycle property

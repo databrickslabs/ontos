@@ -911,6 +911,8 @@
     "compliance_values_too_large": "コンプライアンス値なしでインポートしました。エントリが上限 ({{maxKeys}} フィールドまたは {{maxKb}} KB) を超えています。",
     "compliance_values_not_stored_one": "インポートしましたが、コンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
     "compliance_values_not_stored_other": "インポートしましたが、{{count}} 件のコンプライアンス値を保存できませんでした。詳細はサーバーログにあります。",
+    "compliance_values_unmatched_too_large_one": "インポートしましたが、{{count}} 件のコンプライアンス値は書き込まれず、保持もされませんでした。上限 ({{maxKeys}} フィールドまたは {{maxKb}} KB) を超えています。",
+    "compliance_values_unmatched_too_large_other": "インポートしましたが、{{count}} 件のコンプライアンス値は書き込まれず、保持もされませんでした。合計で上限 ({{maxKeys}} フィールドまたは {{maxKb}} KB) を超えています。",
     "status": {
       "created": "作成済み",
       "skipped": "スキップ",

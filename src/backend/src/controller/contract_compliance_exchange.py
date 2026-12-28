@@ -62,17 +62,42 @@ def check_writable_property(name: Any) -> None:
 
 @dataclass
 class ComplianceImport:
-    """What an import may do with template values, and what it wrote (for the audit)."""
+    """What an import may do with template values, what it wrote (for the audit), and the
+    coded notes of the values it lost, per contract (for the import items)."""
     user_email: Optional[str]
     can_write_values: bool = False
     written: List[Dict[str, Any]] = field(default_factory=list)
+    notes: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
 
-    def record(self, entity_id: str, reference_ids: List[str]) -> None:
+    def record(
+        self, entity_id: str, reference_ids: List[str],
+        notes: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
         if reference_ids:
             self.written.append({
                 "entityType": CONTRACT_ENTITY_TYPE, "entityId": str(entity_id),
                 "referenceIds": list(reference_ids),
             })
+        if notes:
+            self.notes.setdefault(str(entity_id), []).extend(notes)
+
+    def take_notes(self, entity_id: str) -> List[Dict[str, Any]]:
+        """The coded notes of a committed contract (``{code, params, message}``), once."""
+        return self.notes.pop(str(entity_id), [])
+
+
+def unmatched_too_large_note(count: int) -> Dict[str, Any]:
+    """The unmatched values were not kept: together they're over the entry cap."""
+    max_kb = MAX_ENTRY_BYTES // 1024
+    what = ("1 compliance value was neither written nor kept: it is"
+            if count == 1 else
+            f"{count} compliance values were neither written nor kept: together they are")
+    return {
+        "code": "compliance_values_unmatched_too_large",
+        "params": {"count": count, "maxKeys": MAX_ENTRY_KEYS, "maxKb": max_kb},
+        "message": (f"Imported, but {what} over the limit of {MAX_ENTRY_KEYS} fields "
+                    f"or {max_kb} KB."),
+    }
 
 
 def entity_values(db: Session, *, entity_id: str) -> Optional[Dict[str, Any]]:
@@ -279,17 +304,18 @@ def import_contract_values(
     values: Optional[Dict[str, Any]],
     carried: Optional[Dict[str, Any]],
     imp: Optional[ComplianceImport],
-) -> List[str]:
+) -> Tuple[List[str], List[Dict[str, Any]]]:
     """Import: write a stored contract's values; keep what wasn't written (see the module).
 
     The writes run in a savepoint: a failure keeps the contract and only loses the values,
     which are then kept as unmatched for an importer who may write them. Returns the
-    reference ids written; the caller records them (``ComplianceImport.record``) once the
-    contract is committed. Flushes.
+    reference ids written and the coded notes of the values lost; the caller records both
+    (``ComplianceImport.record``) once the contract is committed. Flushes.
     """
     can_write = bool(imp and imp.can_write_values)
     rest = {k: v for k, v in (values or {}).items() if v is not None}
     written: List[str] = []
+    notes: List[Dict[str, Any]] = []
     if rest and can_write and compliance_templates_repo.get_active_template(
         db, entity_type=CONTRACT_ENTITY_TYPE
     ) is not None:
@@ -309,10 +335,11 @@ def import_contract_values(
         leftovers = {}
     if leftovers and over_cap(leftovers):
         # Each part fits the cap but their union may not: an entry over it would be stored
-        # and then ignored by every export, so it isn't stored
+        # and then ignored by every export, so it isn't stored; the import item says so
         logger.warning(
             "Unmatched compliance values of contract %s over the size cap; not kept", contract_id
         )
+        notes.append(unmatched_too_large_note(len(leftovers)))
         leftovers = {}
     if leftovers:
         db.add(DataContractCustomPropertyDb(
@@ -320,7 +347,7 @@ def import_contract_values(
             value=typed_text(leftovers),
         ))
     db.flush()
-    return written
+    return written, notes
 
 
 def keep_unmatched(

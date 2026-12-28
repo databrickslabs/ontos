@@ -911,6 +911,8 @@
     "compliance_values_too_large": "Importé sans ses valeurs de conformité : l'entrée dépasse la limite de {{maxKeys}} champs ou {{maxKb}} Ko.",
     "compliance_values_not_stored_one": "Importé, mais sa valeur de conformité n'a pas pu être enregistrée. Les journaux du serveur contiennent les détails.",
     "compliance_values_not_stored_other": "Importé, mais ses {{count}} valeurs de conformité n'ont pas pu être enregistrées. Les journaux du serveur contiennent les détails.",
+    "compliance_values_unmatched_too_large_one": "Importé, mais {{count}} valeur de conformité n'a été ni écrite ni conservée : elle dépasse la limite de {{maxKeys}} champs ou {{maxKb}} Ko.",
+    "compliance_values_unmatched_too_large_other": "Importé, mais {{count}} valeurs de conformité n'ont été ni écrites ni conservées : ensemble, elles dépassent la limite de {{maxKeys}} champs ou {{maxKb}} Ko.",
     "status": {
       "created": "Créé",
       "skipped": "Ignoré",

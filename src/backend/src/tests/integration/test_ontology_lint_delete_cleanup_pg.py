@@ -5,8 +5,9 @@ clean-up, the model delete that follows would fail too. SQLite does not abort, s
 runs only on Postgres.
 
 The module **auto-skips** without a Postgres URL. It reads the same ``*_TEST_PG_URL``
-variables as the other Postgres tests (CI sets ``SCHEDULER_TEST_PG_URL``). It builds the
-app's tables in its own schema and drops it afterwards.
+variables as the other Postgres tests, ``SEARCH_TEST_PG_URL`` included (CI sets
+``SCHEDULER_TEST_PG_URL``). It builds the app's tables in its own schema and drops it
+afterwards.
 """
 
 import os
@@ -24,12 +25,25 @@ from src.db_models.semantic_models import SemanticModelDb
 from src.models.semantic_models import SemanticModelCreate
 from src.repositories import ontology_lint_repository
 
-_PG_URL = (
-    os.environ.get('ONTOLOGY_LINT_TEST_PG_URL')
-    or os.environ.get('SCHEDULER_TEST_PG_URL')
-    or os.environ.get('UC_BULK_IMPORT_TEST_PG_URL')
-    or os.environ.get('MIGRATION_TEST_PG_URL')
+# The Postgres URL variables the other Postgres tests read: a local run sets one of them.
+PG_URL_VARS = (
+    'ONTOLOGY_LINT_TEST_PG_URL',
+    'SCHEDULER_TEST_PG_URL',
+    'UC_BULK_IMPORT_TEST_PG_URL',
+    'MIGRATION_TEST_PG_URL',
+    'SEARCH_TEST_PG_URL',
 )
+
+
+def pg_url() -> str | None:
+    """The first of ``PG_URL_VARS`` that is set."""
+    for name in PG_URL_VARS:
+        if os.environ.get(name):
+            return os.environ[name]
+    return None
+
+
+_PG_URL = pg_url()
 
 TTL = """
 @prefix : <http://example.com/lint#> .

@@ -403,6 +403,8 @@
       "invalid_link_type": "Unbekannter Verknüpfungstyp",
       "link_type_required": "Dieses Paar liegt unter allen Bereichen: Wählen Sie einen Verknüpfungstyp",
       "already_accepted": "Dieses Paar wurde akzeptiert: Entfernen Sie zuerst die Verknüpfung",
+      "target_kind_mismatch": "Eine Eigenschaft und eine Klasse können nicht zugeordnet werden",
+      "target_inactive": "Dieses Konzept ist nicht mehr aktiv und kann kein Ziel sein",
       "collection_not_found": "Sammlung nicht gefunden",
       "alignment_not_found": "Keine akzeptierte Zuordnung für dieses Paar",
       "concept_alignment_failed": "Die Anfrage ist fehlgeschlagen",

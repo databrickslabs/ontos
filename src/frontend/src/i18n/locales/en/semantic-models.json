@@ -403,6 +403,8 @@
       "invalid_link_type": "Unknown link type",
       "link_type_required": "This pair is below every band: choose a link type",
       "already_accepted": "This pair was accepted: remove the link first",
+      "target_kind_mismatch": "A property and a class cannot be aligned",
+      "target_inactive": "This concept is no longer active and cannot be a target",
       "collection_not_found": "Collection not found",
       "alignment_not_found": "No accepted alignment for this pair",
       "concept_alignment_failed": "The request failed",

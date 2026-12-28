@@ -780,6 +780,8 @@
       "invalid_link_type": "Onbekend type koppeling",
       "link_type_required": "Dit paar valt onder alle bereiken: kies een type koppeling",
       "already_accepted": "Dit paar is geaccepteerd: verwijder eerst de koppeling",
+      "target_kind_mismatch": "Een eigenschap en een klasse kunnen niet op elkaar worden afgestemd",
+      "target_inactive": "Dit concept is niet meer actief en kan geen doel zijn",
       "collection_not_found": "Collectie niet gevonden",
       "alignment_not_found": "Geen geaccepteerde afstemming voor dit paar",
       "concept_alignment_failed": "Het verzoek is mislukt",

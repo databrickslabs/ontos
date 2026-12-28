@@ -790,6 +790,8 @@
       "invalid_link_type": "Tipo de vínculo desconhecido",
       "link_type_required": "Este par está abaixo de todas as faixas: escolha um tipo de vínculo",
       "already_accepted": "Este par já foi aceito: remova primeiro o vínculo",
+      "target_kind_mismatch": "Uma propriedade e uma classe não podem ser alinhadas",
+      "target_inactive": "Este conceito não está mais ativo e não pode ser um destino",
       "collection_not_found": "Coleção não encontrada",
       "alignment_not_found": "Não há alinhamento aceito para este par",
       "concept_alignment_failed": "A solicitação falhou",

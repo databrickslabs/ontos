@@ -14,7 +14,7 @@ LEXICAL_CANDIDATES = 60  # best lexical matches kept for full scoring
 MAX_POSTING = 3000  # a word shared by more concepts than this recalls nothing on its own
 DEFAULT_LIMIT = 10
 # Lifecycle states of a concept that is on its way out, or a concept version a newer one
-# replaced (``superseded``): never offered as a target.
+# replaced (``superseded``): never offered, nor accepted, as a target.
 INACTIVE_STATUSES = frozenset({"retired", "deprecated", "archived", "superseded"})
 
 
@@ -33,6 +33,16 @@ class AlignmentEngine:
                 self._names[key].append(i)
 
     @staticmethod
+    def ineligible_target(source: ConceptProfile, target: ConceptProfile) -> Optional[str]:
+        """Why ``target`` can never be linked to ``source`` (an error code), or None. Checked for
+        suggestions and again for a direct accept."""
+        if target.kind != source.kind:
+            return "target_kind_mismatch"
+        if target.status in INACTIVE_STATUSES:
+            return "target_inactive"
+        return None
+
+    @staticmethod
     def is_candidate(
         source: ConceptProfile,
         target: ConceptProfile,
@@ -41,9 +51,7 @@ class AlignmentEngine:
         include_same_collection: bool = False,
     ) -> bool:
         """Whether ``target`` may be suggested for ``source`` at all (before any scoring)."""
-        if target.iri == source.iri or target.kind != source.kind:
-            return False
-        if target.status in INACTIVE_STATUSES:
+        if target.iri == source.iri or AlignmentEngine.ineligible_target(source, target):
             return False
         if not include_same_collection and target.context == source.context:
             return False

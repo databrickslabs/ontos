@@ -454,6 +454,22 @@ class ConceptAlignmentManager:
         """Nothing was written: end the transaction, which releases the pair lock."""
         self._db.commit()
 
+    def _add_link_triple(
+        self, source_iri: str, link_type: str, target_iri: str, decided_by: Optional[str]
+    ) -> None:
+        """Write ``source skos:xMatch target`` (idempotent: a no-op when it exists)."""
+        rdf_triples_repo.add_triple(
+            self._db,
+            subject_uri=source_iri,
+            predicate_uri=LINK_TYPE_IRIS[link_type],
+            object_value=target_iri,
+            object_is_uri=True,
+            context_name=CONCEPT_ALIGNMENT_CONTEXT,
+            source_type="alignment",
+            source_identifier=f"{source_iri}|{target_iri}",
+            created_by=decided_by,
+        )
+
     def accept(
         self, source_iri: str, target_iri: str, link_type: Optional[str], decided_by: Optional[str]
     ) -> AlignmentDecisionRead:
@@ -466,6 +482,21 @@ class ConceptAlignmentManager:
         target = engine.by_iri.get(target_iri)
         if target is None:
             raise AlignmentError("concept_not_found", "Concept not found", {"iri": target_iri}, 404)
+        # The checks a suggestion passes: no link between a property and a class, nor to a
+        # concept on its way out (a direct REST caller skips the suggestion list).
+        reason = AlignmentEngine.ineligible_target(source, target)
+        if reason == "target_kind_mismatch":
+            raise AlignmentError(
+                reason,
+                "A property and a class cannot be aligned",
+                {"source_kind": source.kind, "target_kind": target.kind},
+            )
+        if reason == "target_inactive":
+            raise AlignmentError(
+                reason,
+                "The target concept is no longer active",
+                {"iri": target_iri, "status": target.status},
+            )
         # One embedding call per decision (off the event loop): the stored evidence keeps the
         # embedding signal the suggestion showed, also when the steward chose the link type.
         ev = self._evaluate(engine, source, target, link_type)
@@ -491,17 +522,7 @@ class ConceptAlignmentManager:
                 rdf_triples_repo.remove_triple(
                     self._db, retract[0], retract[1], retract[2], CONCEPT_ALIGNMENT_CONTEXT
                 )
-            rdf_triples_repo.add_triple(
-                self._db,
-                subject_uri=source_iri,
-                predicate_uri=LINK_TYPE_IRIS[ev["link_type"]],
-                object_value=target_iri,
-                object_is_uri=True,
-                context_name=CONCEPT_ALIGNMENT_CONTEXT,
-                source_type="alignment",
-                source_identifier=f"{source_iri}|{target_iri}",
-                created_by=decided_by,
-            )
+            self._add_link_triple(source_iri, ev["link_type"], target_iri, decided_by)
             row = concept_alignments_repo.save(
                 self._db,
                 source_iri=source_iri,

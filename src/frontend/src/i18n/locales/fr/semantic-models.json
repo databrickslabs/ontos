@@ -403,6 +403,8 @@
       "invalid_link_type": "Type de lien inconnu",
       "link_type_required": "Cette paire est sous toutes les tranches : choisissez un type de lien",
       "already_accepted": "Cette paire a été acceptée : supprimez d’abord le lien",
+      "target_kind_mismatch": "Une propriété et une classe ne peuvent pas être alignées",
+      "target_inactive": "Ce concept n’est plus actif et ne peut pas être une cible",
       "collection_not_found": "Collection introuvable",
       "alignment_not_found": "Aucun alignement accepté pour cette paire",
       "concept_alignment_failed": "La requête a échoué",

@@ -403,6 +403,8 @@
       "invalid_link_type": "不明なリンクの種類です",
       "link_type_required": "このペアはどの区分にも届きません。リンクの種類を選択してください",
       "already_accepted": "このペアは承認済みです。先にリンクを削除してください",
+      "target_kind_mismatch": "プロパティとクラスはアラインできません",
+      "target_inactive": "この概念はもうアクティブではないため、ターゲットにできません",
       "collection_not_found": "コレクションが見つかりません",
       "alignment_not_found": "このペアに承認済みのアラインメントはありません",
       "concept_alignment_failed": "リクエストに失敗しました",

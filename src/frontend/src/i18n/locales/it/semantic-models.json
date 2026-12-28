@@ -780,6 +780,8 @@
       "invalid_link_type": "Tipo di collegamento sconosciuto",
       "link_type_required": "Questa coppia è sotto tutte le fasce: scegli un tipo di collegamento",
       "already_accepted": "Questa coppia è stata accettata: rimuovi prima il collegamento",
+      "target_kind_mismatch": "Una proprietà e una classe non possono essere allineate",
+      "target_inactive": "Questo concetto non è più attivo e non può essere una destinazione",
       "collection_not_found": "Raccolta non trovata",
       "alignment_not_found": "Nessun allineamento accettato per questa coppia",
       "concept_alignment_failed": "La richiesta non è riuscita",

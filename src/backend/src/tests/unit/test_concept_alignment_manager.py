@@ -294,6 +294,27 @@ class TestAccept:
             == 0
         )
 
+    @pytest.mark.parametrize("status", ["retired", "deprecated", "archived", "superseded"])
+    def test_a_target_on_its_way_out_is_refused(self, db_session, smm, status):
+        m = _mgr(db_session, smm)
+        m._engine().by_iri["http://fibo/Customer"].status = status
+        with pytest.raises(AlignmentError) as e:
+            m.accept("http://mine/Customer", "http://fibo/Customer", "skos:exactMatch", "ann")
+        assert e.value.code == "target_inactive" and e.value.params["status"] == status
+        assert db_session.query(ConceptAlignmentDecisionDb).count() == 0
+        assert (
+            db_session.query(RdfTripleDb).filter_by(context_name=CONCEPT_ALIGNMENT_CONTEXT).count()
+            == 0
+        )
+
+    def test_a_property_and_a_class_are_not_aligned(self, db_session, smm):
+        m = _mgr(db_session, smm)
+        m._engine().by_iri["http://fibo/Customer"].kind = "property"
+        with pytest.raises(AlignmentError) as e:
+            m.accept("http://mine/Customer", "http://fibo/Customer", "skos:exactMatch", "ann")
+        assert e.value.code == "target_kind_mismatch"
+        assert db_session.query(ConceptAlignmentDecisionDb).count() == 0
+
     def test_nothing_is_written_by_listing(self, db_session, smm):
         _mgr(db_session, smm).suggest_for_concept("http://mine/Customer")
         assert db_session.query(ConceptAlignmentDecisionDb).count() == 0

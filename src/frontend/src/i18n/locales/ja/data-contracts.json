@@ -543,6 +543,9 @@
     "invalidDomainIdentifier": "{{field}} が空です。ドメイン ID を送信するか、フィールドを省略してコントラクトのドメインを維持してください。",
     "primaryDomainNotInDomains": "ドメイン {{primaryDomainId}} はコントラクトのドメインに含まれていないため、プライマリドメインにできません。"
   },
+  "customPropertyErrors": {
+    "reservedCustomProperty": "カスタムプロパティ {{property}} は予約されています。ODCS インポートのみが書き込みます。"
+  },
   "createInline": {
     "title": "新しいコントラクトを作成",
     "description": "最小限のデータコントラクトを作成します。スキーマや品質ルールは後で追加できます。",

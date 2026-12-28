@@ -2811,6 +2811,9 @@ class DataProductsManager(DeliveryMixin, SearchableAsset):
                 parsed_files.append((filename, None, e))
         links = ImportLinks('data_product')
         links.plan(self._import_replacement_entries(parsed_files))
+        # Before any product's savepoint, so the import (the transaction owner)
+        # commits only the namespace here, and create_product commits nothing
+        self._ensure_default_tag_namespace(parsed_files, user)
         index = 0
         for filename, data_list, parse_error in parsed_files:
             if isinstance(parse_error, UnparseableImportFile):

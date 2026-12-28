@@ -365,7 +365,7 @@ class TestRecall:
         decided = {("s", o.iri) for o in others}
         assert [x.target_iri for x in eng.suggest(eng.by_iri["s"], excluded_pairs=decided)] == ["t"]
 
-    @pytest.mark.parametrize("status", ["retired", "deprecated", "archived"])
+    @pytest.mark.parametrize("status", ["retired", "deprecated", "archived", "superseded"])
     def test_concepts_on_their_way_out_are_not_targets(self, status):
         eng = AlignmentEngine(
             [

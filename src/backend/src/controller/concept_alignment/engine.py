@@ -13,8 +13,9 @@ from .types import AlignmentSuggestion, ConceptProfile
 LEXICAL_CANDIDATES = 60  # best lexical matches kept for full scoring
 MAX_POSTING = 3000  # a word shared by more concepts than this recalls nothing on its own
 DEFAULT_LIMIT = 10
-# Lifecycle states of a concept that is on its way out: never offered as a target.
-INACTIVE_STATUSES = frozenset({"retired", "deprecated", "archived"})
+# Lifecycle states of a concept that is on its way out, or a concept version a newer one
+# replaced (``superseded``): never offered as a target.
+INACTIVE_STATUSES = frozenset({"retired", "deprecated", "archived", "superseded"})
 
 
 class AlignmentEngine:

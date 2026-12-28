@@ -209,6 +209,20 @@ def test_the_entities_of_a_tag_leave_out_the_assets_the_user_cant_read(
     assert _tagged(client, world, entity_type='asset') == {('asset', world.readable)}
 
 
+@pytest.mark.parametrize('role', ['Admin', TAG_READER])
+def test_without_an_assets_manager_the_list_still_answers(
+        client, world, act_as, readable_asset, role):
+    """A reader of every asset gets the whole list; others get no asset (fail closed)."""
+    act_as(role)
+    # Plain assignment: the client fixture puts app.state back on teardown.
+    del app.state.assets_manager
+
+    expected = {('data_product', world.product)}
+    if role == 'Admin':
+        expected |= {('asset', world.hidden), ('asset', world.readable)}
+    assert _tagged(client, world) == expected
+
+
 def test_without_any_readable_asset_only_the_other_entities_are_left(
         client, world, act_as, monkeypatch):
     monkeypatch.setattr(
@@ -271,7 +285,35 @@ def test_the_tool_gets_the_tags_of_every_asset_for_a_reader_of_every_asset(
 
 
 def test_the_tool_keeps_other_entity_types_as_they_are(db_session, world):
-    res = _list_entity_tags(db_session, TOOL_READER, set(), 'data_domain', world.product)
+    domain_id = str(uuid.uuid4())
+    TagsManager().add_tag_to_entity(
+        db_session, entity_id=domain_id, entity_type='data_domain', tag_id=world.tag.id,
+        assigned_value=None, user_email='seed@x',
+    )
+    db_session.commit()
 
-    # Not under a read rule here: the tags assigned under that type (none) are returned.
+    # Not under a read rule here, even for a caller who reads no asset.
+    res = _list_entity_tags(db_session, TOOL_READER, set(), 'data_domain', domain_id)
+
+    assert [t['tag_name'] for t in res.data['tags']] == [world.tag.name]
+    assert res.denied_reason is None
+
+
+def test_the_tool_does_not_refuse_a_readable_asset_by_its_id_in_another_form(db_session, world):
+    """The read rule compares canonical ids: a readable asset isn't refused for its id's form.
+
+    (The lookup itself is by the id as sent, as on the REST route, so it finds no tags.)
+    """
+    res = _list_entity_tags(
+        db_session, TOOL_READER, {world.readable}, 'asset', world.readable.upper(),
+    )
+
     assert res.success is True and res.denied_reason is None
+
+
+def test_the_tool_refuses_an_unreadable_asset_by_its_id_in_another_form(db_session, world):
+    res = _list_entity_tags(
+        db_session, TOOL_READER, {world.readable}, 'asset', world.hidden.upper(),
+    )
+
+    assert res.data['tags'] == [] and res.denied_reason == NOT_READABLE

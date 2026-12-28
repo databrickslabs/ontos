@@ -104,6 +104,15 @@ def ensure_asset_readable(request: Request, db, current_user, manager, asset_id:
             )
 
 
+def canonical_asset_id(asset_id) -> str:
+    """An asset id as the readable sets hold it (``str(UUID)``), whatever case or form
+    it was stored or sent in; an id that is no UUID as given."""
+    try:
+        return str(UUID(str(asset_id)))
+    except (TypeError, ValueError):
+        return str(asset_id)
+
+
 def readable_asset_id_set(request: Request, db, current_user, manager) -> Optional[Set[str]]:
     """Ids of the assets the user may read, for filtering a list; ``None`` = every asset.
 

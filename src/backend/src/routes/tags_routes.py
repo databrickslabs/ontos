@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session
 from src.common.logging import get_logger
 from src.common.dependencies import DBSessionDep, CurrentUserDep, get_tags_manager, AuditManagerDep, AuditCurrentUserDep
 from src.common.authorization import PermissionChecker, get_user_details_from_sdk
-from src.common.asset_access import readable_asset_id_set
+from src.common.asset_access import canonical_asset_id, readable_asset_id_set
 from src.common.entity_metadata_access import ensure_asset_entity_readable, is_asset_entity_type
-from src.common.manager_dependencies import get_assets_manager, get_auth_manager
+from src.common.manager_dependencies import get_auth_manager
 from src.common.features import FeatureAccessLevel
 from src.controller.tags_manager import TagsManager
 from src.models.users import UserInfo # For CurrentUserDep
@@ -298,12 +298,16 @@ async def get_entities_for_tag(
     entities = manager.get_entities_for_tag(db, tag_id=tag_id, entity_type=entity_type)
     if not any(is_asset_entity_type(e["entity_type"]) for e in entities):
         return entities
-    readable = readable_asset_id_set(request, db, user_details, get_assets_manager(request))
+    # Not get_assets_manager (503 when unwired): without it, a reader of every
+    # asset still gets the whole list, and others get no asset (fail closed).
+    assets_manager = getattr(request.app.state, "assets_manager", None)
+    readable = readable_asset_id_set(request, db, user_details, assets_manager)
     if readable is None:
         return entities
     return [
         e for e in entities
-        if not is_asset_entity_type(e["entity_type"]) or str(e["entity_id"]) in readable
+        if not is_asset_entity_type(e["entity_type"])
+        or canonical_asset_id(e["entity_id"]) in readable
     ]
 
 

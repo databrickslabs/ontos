@@ -399,7 +399,11 @@ def entity_is_unreadable(ctx: ToolContext, entity_type: str, entity_id: Any) -> 
     """
     if str(entity_type or "").strip().lower() == ASSET_ENTITY_TYPE:
         asset_ids = readable_asset_ids(ctx)
-        return asset_ids is not None and str(entity_id) not in asset_ids
+        if asset_ids is None:
+            return False
+        from src.common.asset_access import canonical_asset_id
+
+        return canonical_asset_id(entity_id) not in asset_ids
     owner = owning_row(entity_type, entity_id)
     if owner is None:
         return False

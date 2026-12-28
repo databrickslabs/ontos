@@ -4756,7 +4756,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         self,
         db,
         contract_id: str,
-        property_id: str
+        property_id: str,
+        may_read_compliance_values: bool = False,
     ):
         """
         Delete custom property. Validates contract and property exist. Manages transaction.
@@ -4765,6 +4766,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
             db: Database session
             contract_id: Contract UUID
             property_id: Property UUID
+            may_read_compliance_values: whether the caller may read compliance values. A
+                compliance values entry is hidden from one who may not, so for them it
+                isn't found (as in the PUT, a reader who drops it removes it)
             
         Raises:
             ValueError: If contract or property not found
@@ -4780,6 +4784,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                 DataContractCustomPropertyDb.id == property_id
             ).first()
             if not prop or prop.contract_id != contract_id:
+                raise ValueError("Custom property not found")
+            if (contract_compliance_exchange.is_entry_property(prop.property)
+                    and not may_read_compliance_values):
                 raise ValueError("Custom property not found")
             
             custom_property_repo.delete_property(db=db, property_id=property_id)

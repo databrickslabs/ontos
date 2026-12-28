@@ -2893,11 +2893,19 @@ async def delete_custom_property(
 ):
     """Delete a custom property."""
     try:
+        # A compliance values entry is deleted only by a caller who may read the values
+        # (it's hidden from the others); the lookup runs only for such an entry
+        prop = db.get(DataContractCustomPropertyDb, property_id)
+        may_read_values = bool(
+            prop is not None and prop.contract_id == contract_id
+            and contract_compliance_exchange.is_entry_property(prop.property)
+        ) and await _may_read_compliance_values(request, current_user)
         # Business logic now in manager
         manager.delete_custom_property(
             db=db,
             contract_id=contract_id,
-            property_id=property_id
+            property_id=property_id,
+            may_read_compliance_values=may_read_values,
         )
 
         audit_manager.log_action(

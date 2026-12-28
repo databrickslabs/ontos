@@ -809,3 +809,23 @@ def test_a_new_version_copies_the_unmatched_entry(client, db_session):
 
     assert res.status_code in (200, 201), res.text
     assert _stored_props(db_session, res.json()["id"])[UNMATCHED] == '{"old": "x"}'
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+@pytest.mark.parametrize("entry", [UNMATCHED, VALUES])
+def test_only_a_values_reader_deletes_an_entry(client, db_session, values_access, allowed, entry):
+    """The entries are hidden from a non-reader: for them the route finds none (404)."""
+    db_session.connection().begin_nested()  # a refused request rolls its session back
+    cid = _contract(db_session, status="draft")
+    _with_unmatched(db_session, cid, values_entry=True)
+    rows = {r.property: r.id for r in db_session.query(DataContractCustomPropertyDb)
+            .filter_by(contract_id=cid)}
+    values_access(allowed)
+    url = f"/api/data-contracts/{cid}/custom-properties"
+
+    res = client.delete(f"{url}/{rows[entry]}")
+
+    assert res.status_code == (204 if allowed else 404), res.text
+    assert (entry in _stored_props(db_session, cid)) is not allowed
+    # Other properties are deleted as before
+    assert client.delete(f"{url}/{rows['tier']}").status_code == 204

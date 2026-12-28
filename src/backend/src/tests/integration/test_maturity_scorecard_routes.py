@@ -171,6 +171,25 @@ class TestScorecardVisibleToUcReaders:
         assert tokens['token-b'].tables.get.call_count == reads
         assert again.json()['evaluated'] == 1 and export.status_code == 200
 
+    def test_the_app_client_answers_are_not_reused_with_the_user_token(
+            self, client, estate, tokens, monkeypatch):
+        from src.common import workspace_client as workspace_client_module
+
+        # Without a token the app's client stands in and reads every table; the user reads none
+        def obo(request, *args, **kwargs):
+            token = request.headers.get('x-forwarded-access-token')
+            return tokens['token-c'] if token else tokens['token-a']
+
+        monkeypatch.setattr(workspace_client_module, 'get_obo_workspace_client', obo)
+        _scorecard._read_cache.clear()
+
+        as_app = client.get(URL).json()
+        as_user = client.get(URL, headers={'x-forwarded-access-token': 'token-c'}).json()
+
+        assert as_app['evaluated'] == 2
+        assert as_user['evaluated'] == 0
+        assert tokens['token-c'].tables.get.call_count == 2
+
     def test_a_reader_of_every_table_sees_every_level(self, client, estate, tokens):
         body = client.get(URL, headers=self._as('token-a')).json()
 

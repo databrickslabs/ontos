@@ -33,6 +33,20 @@ from typing import Any
 logger = get_logger(__name__)
 
 
+def _is_asset_type(entity_type: Any) -> bool:
+    """Whether an entity type means an asset, in any case (lazy import: the module
+    imports the managers, which import this one)."""
+    from src.common.entity_metadata_access import is_asset_entity_type
+
+    return is_asset_entity_type(entity_type)
+
+
+def _asset_entity_type() -> str:
+    from src.common.entity_metadata_access import ASSET_ENTITY_TYPE
+
+    return ASSET_ENTITY_TYPE
+
+
 @searchable_asset
 class TagsManager(DeliveryMixin, SearchableAsset):
     """Manager for Tags and Tag Namespaces.
@@ -330,6 +344,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
     ) -> List[AssignedTag]:
         """Replace the tags of an entity. With ``commit=False`` (a batch import,
         inside the savepoint of the entity) the change is only flushed."""
+        entity_type = self._entity_type(entity_type)
         entity_id = self._entity_key(entity_type, entity_id)
         self.check_assigned_values(db, tags, entity_id=str(entity_id), entity_type=entity_type)
         before = {t.tag_id: t.assigned_value for t in self.list_assigned_tags(db, entity_id=str(entity_id), entity_type=entity_type)}
@@ -396,6 +411,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         """Assign a tag to an entity. With ``commit=False`` (inside the caller's
         transaction: a workflow step's savepoint, a contract update) the change is
         only flushed."""
+        entity_type = self._entity_type(entity_type)
         entity_id = self._entity_key(entity_type, entity_id)
         tag_to_assign = self._tag_repo.get(db, id=tag_id)
         if tag_to_assign:
@@ -458,6 +474,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         user_email: Optional[str] = None, commit: bool = True,
     ) -> bool:
         """Remove a tag from an entity; ``commit=False`` only flushes (as ``add_tag_to_entity``)."""
+        entity_type = self._entity_type(entity_type)
         entity_id = self._entity_key(entity_type, entity_id)
         # Get tag info before removal for change log
         tag_db = self._tag_repo.get(db, id=tag_id)
@@ -486,10 +503,17 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         return ok
 
     @staticmethod
+    def _entity_type(entity_type: str) -> str:
+        """The entity type a write stores: ``asset`` for an asset in any case or with
+        surrounding whitespace, the type asset reads use; other types as given.
+        Rows already stored under another casing are not rewritten."""
+        return _asset_entity_type() if _is_asset_type(entity_type) else entity_type
+
+    @staticmethod
     def _entity_key(entity_type: str, entity_id: Any) -> Any:
         """An asset's id as the app reads its tags (``str(asset.id)``, the canonical UUID
         text), whatever case or form the caller sent; other entities' ids as given."""
-        if entity_type != "asset":
+        if not _is_asset_type(entity_type):
             return entity_id
         try:
             return str(UUID(str(entity_id)))
@@ -502,7 +526,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         (``commit=False`` writers included). The tags live in another table, so
         ``updated_at`` wouldn't move otherwise, and a client's ``expected_updated_at``
         read before the change would still match."""
-        if entity_type != "asset":
+        if not _is_asset_type(entity_type):
             return
         ids = []
         for asset_id in asset_ids:
@@ -521,7 +545,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
     def _after_asset_tag_write(self, db: Session, entity_type: str, entity_id: str) -> None:
         """Shared hook for every committed tag write on an asset (routes, MCP tools, workflow steps).
         Writes that defer their commit (``commit=False``) refresh the entry after their own commit."""
-        if entity_type == "asset":
+        if _is_asset_type(entity_type):
             self._refresh_asset_search(db, [str(entity_id)])
 
     _PENDING_ASSET_REFRESH = "_ontos_pending_asset_search_refresh"
@@ -533,7 +557,7 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         back leaves the entry as it was. The refresh reads the committed rows through a
         new session (a committed session can't emit SQL in ``after_commit``). Ids pending
         at a rollback are dropped."""
-        if entity_type != "asset":
+        if not _is_asset_type(entity_type):
             return
         db.info.setdefault(self._PENDING_ASSET_REFRESH, set()).add(str(entity_id))
         if db.info.get(self._PENDING_LISTENERS):

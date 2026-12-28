@@ -4,32 +4,29 @@ The routes that answer for one product apply the product's read rule
 (``readable_product``): a product the caller can't read answers 404, like a missing
 one, as the product page does:
 
-- ``GET /api/data-products/{id}/hierarchy`` also applies the asset read rule
-  (``asset_access.readable_asset_id_set``) to its datasets, tables, views and
-  columns: everything with ``assets`` Read/Write, otherwise only the readable assets;
+- ``GET /api/data-products/{id}/hierarchy``: the product read rule only, as
+  ``/assets`` (#347); the tree is the real one, read through the real asset rule
+  lookups, so the owner of a draft without ``assets`` gets the whole tree of it;
 - ``GET /api/data-products/{id}/contracts``, ``/subscribers``, ``/subscriber-count``
   and ``/api/data-products/{id}/readiness``;
 - ``GET /api/data-products/by-contract/{contract_id}`` returns only the products
   the caller may read.
 
-The manager's answers and the asset read rule are stubbed: the routes' own logic is
+Outside the hierarchy, the manager's answers are stubbed: the routes' own logic is
 what's under test.
 """
 
-import copy
 import uuid
 
 import pytest
 
 from src.app import app
 from src.common.authorization import get_user_details_from_sdk
-from src.common.features import FeatureAccessLevel
-from src.controller.assets_manager import AssetsManager
 from src.controller.data_products_manager import DataProductsManager
+from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.data_products import DataProductDb
-from src.models.settings import AppRoleCreate
+from src.db_models.entity_relationships import EntityRelationshipDb
 from src.models.users import UserInfo
-from src.routes.data_product_routes import _readable_hierarchy
 
 OWNER = "owner@example.com"
 PERSONAS = {
@@ -38,19 +35,6 @@ PERSONAS = {
     "consumer": ("consumer@example.com", ["data-consumers"]),
     "nobody": ("nobody@example.com", []),  # no data-products permission
 }
-ASSETS_RW_ROLE = "Product reader, assets Read/Write (hierarchy)"
-ASSETS_RW_PERMISSIONS = {
-    "data-products": FeatureAccessLevel.READ_ONLY,
-    "assets": FeatureAccessLevel.READ_WRITE,
-}
-READABLE = str(uuid.uuid4())
-HIDDEN = str(uuid.uuid4())
-T_OK = str(uuid.uuid4())
-T_NO = str(uuid.uuid4())
-V_NO = str(uuid.uuid4())
-C_OK = str(uuid.uuid4())
-C_NO = str(uuid.uuid4())
-CONTRACT = {"id": "contract-1", "type": "DataContract"}
 
 
 @pytest.fixture
@@ -66,26 +50,6 @@ def as_persona(client):
 
     yield _switch
     app.dependency_overrides.pop(get_user_details_from_sdk, None)
-
-
-@pytest.fixture
-def apply_role(client, mock_test_user):
-    """Apply a role to the test user, as the role switcher does."""
-    settings_manager = app.state.settings_manager
-
-    def _apply(role_name):
-        role = settings_manager.get_app_role_by_name(role_name)
-        if role is None:
-            role = settings_manager.create_app_role(
-                AppRoleCreate(name=role_name, feature_permissions=ASSETS_RW_PERMISSIONS)
-            )
-        settings_manager.set_applied_role_override_for_user(
-            mock_test_user.email, str(role.id), caller_is_admin=True
-        )
-        return client
-
-    yield _apply
-    settings_manager.set_applied_role_override_for_user(mock_test_user.email, None)
 
 
 @pytest.fixture
@@ -125,165 +89,87 @@ def products(db_session):
     return {k: v.id for k, v in rows.items()}
 
 
-def _column(column_id):
-    return {"id": column_id, "name": column_id, "properties": {}}
-
-
-def _entry(entry_id, columns=()):
-    return {
-        "id": entry_id,
-        "name": entry_id,
-        "location": "loc",
-        "status": "active",
-        "properties": {},
-        "columns": [_column(c) for c in columns],
-    }
-
-
-def _hierarchy(product_id, readable_id=READABLE):
-    return {
-        "product_id": product_id,
-        "product_name": "p",
-        "datasets": [
-            {
-                "dataset_id": readable_id,
-                "name": "readable",
-                "status": "active",
-                "tables": [_entry(T_OK, [C_OK, C_NO]), _entry(T_NO, [C_OK])],
-                "views": [_entry(V_NO, [C_OK])],
-                "contract": CONTRACT,
-            },
-            {
-                "dataset_id": HIDDEN,
-                "name": "hidden",
-                "status": "active",
-                "tables": [_entry(str(uuid.uuid4()))],
-                "views": [],
-                "contract": None,
-            },
-        ],
-    }
-
-
 @pytest.fixture
-def hierarchy(monkeypatch):
-    """Every product has the same hierarchy; the asset read rule reads ``READABLE``,
-    ``T_OK`` and ``C_OK`` only."""
-    monkeypatch.setattr(
-        DataProductsManager,
-        "get_product_hierarchy",
-        lambda self, product_id, db=None: _hierarchy(product_id),
-    )
-    monkeypatch.setattr(
-        AssetsManager,
-        "resolve_accessible_asset_ids",
-        lambda self, db, *, data_products_manager, is_admin: (
-            None if is_admin else [uuid.UUID(i) for i in (READABLE, T_OK, C_OK)]
-        ),
-    )
+def trees(db_session, products):
+    """Each product's real tree: a dataset with a table (two columns) and a view."""
+    asset_type = AssetTypeDb(name=f"Type {uuid.uuid4().hex[:8]}", category="data")
+    db_session.add(asset_type)
+    db_session.flush()
+
+    def asset(name):
+        row = AssetDb(name=name, asset_type_id=asset_type.id, platform="databricks")
+        db_session.add(row)
+        db_session.flush()
+        return str(row.id)
+
+    def link(source_type, source_id, rel, target_type, target_id):
+        db_session.add(EntityRelationshipDb(
+            source_type=source_type, source_id=source_id, relationship_type=rel,
+            target_type=target_type, target_id=target_id,
+        ))
+
+    out = {}
+    for key, product_id in products.items():
+        ids = {k: asset(f"{key} {k}") for k in ("dataset", "table", "view", "col1", "col2")}
+        link("DataProduct", product_id, "hasDataset", "Dataset", ids["dataset"])
+        link("Dataset", ids["dataset"], "hasTable", "Table", ids["table"])
+        link("Dataset", ids["dataset"], "hasView", "View", ids["view"])
+        link("Table", ids["table"], "hasColumn", "Column", ids["col1"])
+        link("Table", ids["table"], "hasColumn", "Column", ids["col2"])
+        out[key] = ids
+    db_session.flush()
+    return out
 
 
 # --- GET /api/data-products/{id}/hierarchy -----------------------------------------------
 
 
-def _hierarchy_ids(client, product_id):
+def _tree(client, product_id):
     response = client.get(f"/api/data-products/{product_id}/hierarchy")
     assert response.status_code == 200, response.text
-    body = response.json()
-    datasets = {d["dataset_id"]: d for d in body["datasets"]}
-    tables = {t["id"] for d in datasets.values() for t in d["tables"]}
-    views = {v["id"] for d in datasets.values() for v in d["views"]}
-    columns = {
-        c["id"]
-        for d in datasets.values()
-        for item in (*d["tables"], *d["views"])
-        for c in item["columns"]
-    }
-    return body, set(datasets), tables, views, columns
+    ids = set()
+    for d in response.json()["datasets"]:
+        ids.add(d["dataset_id"])
+        for item in (*d["tables"], *d["views"]):
+            ids.add(item["id"])
+            ids.update(c["id"] for c in item["columns"])
+    return ids
 
 
 def test_a_hierarchy_of_a_product_the_caller_cant_read_answers_404(
-    as_persona, products, hierarchy
+    as_persona, products, trees
 ):
     response = as_persona("consumer").get(f"/api/data-products/{products['draft']}/hierarchy")
 
     assert response.status_code == 404
 
 
-def test_a_hierarchy_of_a_missing_product_answers_404(as_persona, products, hierarchy):
+def test_a_hierarchy_of_a_missing_product_answers_404(as_persona, products, trees):
     response = as_persona("consumer").get(f"/api/data-products/{uuid.uuid4()}/hierarchy")
 
     assert response.status_code == 404
 
 
-def test_without_data_products_the_hierarchy_answer_is_403(as_persona, products, hierarchy):
+def test_without_data_products_the_hierarchy_answer_is_403(as_persona, products, trees):
     response = as_persona("nobody").get(f"/api/data-products/{products['published']}/hierarchy")
 
     assert response.status_code == 403
 
 
-def test_a_readable_product_returns_only_the_readable_assets(as_persona, products, hierarchy):
-    body, datasets, tables, views, columns = _hierarchy_ids(
-        as_persona("consumer"), products["published"]
-    )
-
-    assert datasets == {READABLE}
-    assert tables == {T_OK}
-    assert views == set()
-    assert columns == {C_OK}
-    assert body["datasets"][0]["contract"] == CONTRACT
-    assert body["product_id"] == products["published"]
-    assert body["product_name"] == "p"
-
-
-def test_the_draft_owner_gets_only_the_readable_assets(as_persona, products, hierarchy):
-    _, datasets, tables, views, columns = _hierarchy_ids(as_persona("owner"), products["draft"])
-
-    assert (datasets, tables, views, columns) == ({READABLE}, {T_OK}, set(), {C_OK})
-
-
-def test_an_admin_gets_the_whole_hierarchy(as_admin, products, hierarchy):
-    _, datasets, tables, views, columns = _hierarchy_ids(as_admin, products["draft"])
-
-    assert datasets == {READABLE, HIDDEN}
-    assert {T_OK, T_NO} <= tables
-    assert views == {V_NO}
-    assert columns == {C_OK, C_NO}
-
-
-def test_assets_read_write_gets_the_whole_hierarchy(apply_role, products, hierarchy):
-    client = apply_role(ASSETS_RW_ROLE)
-
-    _, datasets, tables, views, columns = _hierarchy_ids(client, products["published"])
-
-    assert datasets == {READABLE, HIDDEN}
-    assert {T_OK, T_NO} <= tables
-    assert views == {V_NO}
-    assert columns == {C_OK, C_NO}
-
-
-def test_a_readable_asset_is_kept_whatever_the_form_of_its_id(
-    monkeypatch, as_persona, products, hierarchy
+def test_the_draft_owner_without_assets_gets_the_whole_tree_of_the_draft(
+    as_persona, products, trees
 ):
-    monkeypatch.setattr(
-        DataProductsManager,
-        "get_product_hierarchy",
-        lambda self, product_id, db=None: _hierarchy(product_id, READABLE.upper()),
+    assert _tree(as_persona("owner"), products["draft"]) == set(trees["draft"].values())
+
+
+def test_a_consumer_gets_the_tree_of_a_published_product(as_persona, products, trees):
+    assert _tree(as_persona("consumer"), products["published"]) == set(
+        trees["published"].values()
     )
 
-    _, datasets, _, _, _ = _hierarchy_ids(as_persona("consumer"), products["published"])
 
-    assert datasets == {READABLE.upper()}
-
-
-def test_the_filter_doesnt_change_the_managers_hierarchy():
-    full = _hierarchy("p")
-    before = copy.deepcopy(full)
-
-    cut = _readable_hierarchy(full, {READABLE, T_OK, C_OK})
-
-    assert full == before
-    assert len(cut["datasets"]) == 1
+def test_an_admin_gets_the_whole_tree(as_admin, products, trees):
+    assert _tree(as_admin, products["draft"]) == set(trees["draft"].values())
 
 
 # --- GET /api/data-products/{id}/contracts -----------------------------------------------

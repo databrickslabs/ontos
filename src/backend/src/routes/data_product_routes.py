@@ -1288,35 +1288,6 @@ async def get_product_linked_assets(
     )
 
 
-def _readable_hierarchy(hierarchy: Dict[str, Any], readable: set) -> Dict[str, Any]:
-    """The product hierarchy cut to the assets in ``readable`` (canonical asset ids).
-
-    A dataset, a table or view, and a column are kept only when its id is readable;
-    the contract and the other keys stay. Returns new dicts: ``hierarchy`` is not changed.
-    """
-    def keep(item: Dict[str, Any], key: str) -> bool:
-        return canonical_asset_id(item.get(key)) in readable
-
-    datasets = []
-    for ds in hierarchy.get("datasets", []):
-        if not keep(ds, "dataset_id"):
-            continue
-        kept_ds = dict(ds)
-        for children_key in ("tables", "views"):
-            children = []
-            for child in ds.get(children_key) or []:
-                if not keep(child, "id"):
-                    continue
-                kept_child = dict(child)
-                kept_child["columns"] = [
-                    dict(c) for c in child.get("columns") or [] if keep(c, "id")
-                ]
-                children.append(kept_child)
-            kept_ds[children_key] = children
-        datasets.append(kept_ds)
-    return {**hierarchy, "datasets": datasets}
-
-
 @router.get('/data-products/{product_id}/hierarchy')
 async def get_product_hierarchy(
     product_id: str,
@@ -1331,21 +1302,16 @@ async def get_product_hierarchy(
 ):
     """Get the full DP > Dataset > Table/View > Column hierarchy for a Data Product.
 
-    The product's read rule first (``readable_product``): a product the caller
-    can't read answers 404, as on the product page. Then the asset read rule
-    (``asset_access.readable_asset_id_set``) applies to the datasets, tables,
-    views and columns it returns: with ``assets`` Read/Write all of them,
-    otherwise only those the caller may read.
+    The product's read rule (``readable_product``): a product the caller can't
+    read answers 404, as on the product page. The product read rule is the
+    authorization of its tree, as for ``/assets`` (#347): the asset read rule
+    counts only the assets of published products, so it would hide a draft's
+    own tree from its owners and reviewers.
     """
-    from src.routes.assets_routes import get_assets_manager
-
     success = False
     details = {"product_id": product_id, "action": "get_product_hierarchy"}
     try:
         hierarchy = manager.get_product_hierarchy(product_id, db=db)
-        readable = readable_asset_id_set(request, db, current_user, get_assets_manager(request))
-        if readable is not None:
-            hierarchy = _readable_hierarchy(hierarchy, readable)
         success = True
         details["dataset_count"] = len(hierarchy.get("datasets", []))
         return hierarchy

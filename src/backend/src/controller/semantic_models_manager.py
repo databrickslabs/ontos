@@ -4379,11 +4379,22 @@ class SemanticModelsManager(SearchableAsset):
         """Whether ``rule_id`` reports ``iri`` in the collection right now."""
         from src.controller import ontology_lint
 
+        if rule_id in ontology_lint.TERM_LOCAL_RULES:
+            # One term's own triples: no copy of the collection, no run of the rule
+            # over all of it (a click on a model of thousands of classes stays cheap).
+            context = self._graph.get_context(URIRef(collection_iri))
+            known = (
+                self.lint_known_iris()
+                if rule_id in ("property_unknown_domain", "property_unknown_range")
+                else None
+            )
+            return self._read_stable(
+                lambda: ontology_lint.finding_exists(context, rule_id, iri, known)
+            )
         graph = self._lint_snapshot(collection_iri)
-        findings = ontology_lint.run_lint(
-            graph, known_iris=self.lint_known_iris(), rules=[rule_id]
+        return ontology_lint.finding_exists(
+            graph, rule_id, iri, known_iris=self.lint_known_iris()
         )
-        return any(f.iri == iri for f in findings)
 
     def set_lint_decision(
         self,
@@ -4397,7 +4408,8 @@ class SemanticModelsManager(SearchableAsset):
         """Accept, dismiss or reopen a finding; the decision survives re-runs and restarts.
 
         Accept and dismiss need the finding to exist: ``iri`` must be a current
-        finding of ``rule_id`` in the collection (the rule is run to check it).
+        finding of ``rule_id`` in the collection (checked on that term for a rule that
+        reads only one term, else by running the rule over the collection).
         Reopen only removes a decision, so it takes any IRI.
 
         Raises ValueError("unknown_collection" | "unknown_rule" | "unknown_action"

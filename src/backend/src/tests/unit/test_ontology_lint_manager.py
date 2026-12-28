@@ -310,3 +310,30 @@ def test_a_third_party_vocabulary_over_the_size_limit_is_not_linted(manager, mon
     monkeypatch.setattr(ontology_lint, "THIRD_PARTY_MAX_TRIPLES", size)
     at_limit = manager.lint_collection(big, include_third_party=True)
     assert at_limit["too_large"] is False and at_limit["findings"]
+
+
+def test_a_decision_on_a_per_term_rule_does_not_copy_or_lint_the_collection(manager, monkeypatch):
+    iri = _custom_collection(manager)
+    from src.controller import ontology_lint
+
+    def fail(*args, **kwargs):
+        raise AssertionError("the whole collection was read")
+
+    monkeypatch.setattr(manager, "_lint_snapshot", fail)
+    monkeypatch.setattr(ontology_lint, "run_lint", fail)
+    out = manager.set_lint_decision(iri, "missing_label", B_IRI, "dismiss", None, "a@x")
+    assert out["state"] == "dismissed"
+    # A non-finding is still refused.
+    with pytest.raises(ValueError, match="unknown_finding"):
+        manager.set_lint_decision(iri, "missing_comment", B_IRI, "accept", None, "a@x")
+
+
+def test_a_decision_on_a_whole_graph_rule_still_checks_the_finding(manager):
+    cycle = TTL + ":X a owl:Class ; rdfs:subClassOf :Y . :Y a owl:Class ; rdfs:subClassOf :X ."
+    coll = manager.create_collection(label="Cycle", collection_type="ontology", created_by="t@x")
+    manager._graph.get_context(URIRef(coll["iri"])).parse(data=cycle, format="turtle")
+    x_iri = "http://example.com/lint#X"
+    out = manager.set_lint_decision(coll["iri"], "subclass_cycle", x_iri, "accept", None, "a@x")
+    assert out["state"] == "accepted"
+    with pytest.raises(ValueError, match="unknown_finding"):
+        manager.set_lint_decision(coll["iri"], "subclass_cycle", B_IRI, "accept", None, "a@x")

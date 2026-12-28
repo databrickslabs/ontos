@@ -608,3 +608,52 @@ def test_rdflib_noise_is_silenced_only_in_the_linting_thread():
         logger.removeHandler(handler)
     assert logger.level == before
     assert seen == ["other thread", "after"]
+
+
+# --- finding_exists: the check a decision makes, on one term ---------------------------
+
+MIXED = """
+:A a owl:Class ; rdfs:label "A" ; rdfs:comment "The A." .
+:NoLabel a owl:Class ; rdfs:comment "c" ; rdfs:subClassOf :A .
+:Concept a skos:Concept .
+:Labelled a skos:Concept ; skos:prefLabel "x" ; skos:definition "d" .
+:op a owl:ObjectProperty ; rdfs:label "op" ; rdfs:domain :Gone ; rdfs:range :Gone2 .
+:bare a rdf:Property .
+:ann a owl:AnnotationProperty .
+:dp a owl:DatatypeProperty ; rdfs:label "dp" ; rdfs:comment "c" ;
+   rdfs:domain :A ; rdfs:range xsd:string .
+:both a owl:FunctionalProperty , owl:InverseFunctionalProperty ; rdfs:label "b" .
+:sym a owl:SymmetricProperty , owl:AsymmetricProperty ; rdfs:label "s" .
+:untyped rdfs:label "free" .
+:u2 rdfs:domain :A .
+"""
+
+
+@pytest.mark.parametrize("rule_id", sorted(RULES))
+def test_finding_exists_agrees_with_running_the_rule(rule_id):
+    graph = _graph(MIXED)
+    known = {f"{NS}Extra"}
+    reported = {f.iri for f in run_lint(graph, known_iris=known, rules=[rule_id])}
+    # Every subject of the graph, plus IRIs it does not mention and a built-in vocabulary IRI.
+    candidates = {str(s) for s in graph.subjects() if not isinstance(s, type(None))}
+    candidates |= {f"{NS}nothing", "http://www.w3.org/2002/07/owl#Thing", NS + "Gone"}
+    for iri in sorted(candidates):
+        assert ontology_lint.finding_exists(graph, rule_id, iri, known) == (iri in reported), iri
+
+
+def test_a_term_local_rule_does_not_run_the_whole_lint(monkeypatch):
+    graph = _graph(MIXED)
+    monkeypatch.setattr(
+        ontology_lint, "run_lint", lambda *a, **k: pytest.fail("the rule ran over the graph")
+    )
+    for rule_id in ontology_lint.TERM_LOCAL_RULES:
+        ontology_lint.finding_exists(graph, rule_id, NS + "NoLabel")
+    assert ontology_lint.finding_exists(graph, "missing_label", NS + "NoLabel") is True
+
+
+def test_the_term_local_rules_are_rules():
+    assert ontology_lint.TERM_LOCAL_RULES <= set(RULES)
+    # Rules that look across terms are never checked on one term.
+    for rule_id in ("subclass_cycle", "disjoint_subclass", "duplicate_label",
+                    "unconnected_class", "invalid_datatype"):
+        assert rule_id not in ontology_lint.TERM_LOCAL_RULES

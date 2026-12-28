@@ -679,6 +679,49 @@ def _check_duplicate_labels(graph: Graph, terms: List[URIRef]) -> Iterator[LintF
             )
 
 
+# Rules that read only the triples of the term they report (and, for the unknown
+# domain / range, the set of declared IRIs): one term can be checked on its own.
+TERM_LOCAL_RULES = frozenset(
+    {
+        "missing_label", "missing_comment", "property_missing_domain",
+        "property_missing_range", "property_unknown_domain", "property_unknown_range",
+        "contradictory_characteristics",
+    }
+)
+
+
+def finding_exists(
+    graph: Graph, rule_id: str, iri: str, known_iris: Optional[Set[str]] = None
+) -> bool:
+    """Whether ``run_lint(graph, known_iris, rules=[rule_id])`` reports ``iri``.
+
+    A rule in ``TERM_LOCAL_RULES`` is checked on that one term, so the cost does
+    not grow with the model; any other rule needs the whole graph and runs in full.
+    """
+    if rule_id not in TERM_LOCAL_RULES:
+        return any(
+            f.iri == iri for f in run_lint(graph, known_iris=known_iris, rules=[rule_id])
+        )
+    node = URIRef(iri)
+    if _is_vocab(node):
+        return False
+
+    def typed(types: Iterable[URIRef]) -> bool:
+        return any((node, RDF.type, type_) in graph for type_ in types)
+
+    is_property = typed(_PROPERTY_TYPES)
+    properties = [node] if is_property else []
+    if rule_id == "contradictory_characteristics":
+        found = _check_characteristics(graph, properties)
+    elif rule_id in ("missing_label", "missing_comment"):
+        is_term = is_property or typed((*_CLASS_TYPES, SKOS.Concept))
+        found = _check_labels(graph, [node] if is_term else [])
+    else:
+        known = set(known_iris or ()) | declared_iris(graph)
+        found = _check_domains_and_ranges(graph, properties, known)
+    return any(f.rule_id == rule_id and f.iri == iri for f in found)
+
+
 def run_lint(
     graph: Graph,
     known_iris: Optional[Set[str]] = None,

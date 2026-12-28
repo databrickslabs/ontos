@@ -1,7 +1,7 @@
 """Concept alignment decisions (#2189)
 
 Revision ID: ap2_concept_alignments
-Revises: ap1_merge_ao4_o6
+Revises: aq1_ontology_lint_decisions
 Create Date: 2026-12-23
 
 Upgrade
@@ -25,7 +25,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 revision: str = "ap2_concept_alignments"
-down_revision: Union[str, None] = "ap1_merge_ao4_o6"
+down_revision: Union[str, None] = "aq1_ontology_lint_decisions"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

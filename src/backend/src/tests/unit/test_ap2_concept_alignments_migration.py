@@ -43,7 +43,7 @@ def _unique(conn):
 
 def test_revision_and_parent_are_unchanged(migration):
     assert migration.revision == _NAME
-    assert migration.down_revision == "ap1_merge_ao4_o6"
+    assert migration.down_revision == "aq1_ontology_lint_decisions"
 
 
 def test_upgrade_creates_the_table_with_the_models_indexes(migration, tmp_path):

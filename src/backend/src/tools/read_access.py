@@ -298,6 +298,8 @@ def _visible_project_list(ctx: ToolContext) -> set:
 # --- Assets: the rule of GET /api/assets/{id} ---------------------------------------
 
 ASSETS_FEATURE = "assets"
+# The entity type of an asset in tag assignments, semantic links and metadata rows.
+ASSET_ENTITY_TYPE = "asset"
 # Every asset index type (``asset-table``, ...; ``search_interfaces.TYPE_PREFIX_WILDCARD``).
 ASSET_TYPES = "asset-*"
 ASSET_ITEM_PREFIX = "asset::"
@@ -389,11 +391,19 @@ def owning_row(entity_type: str, entity_id: Any) -> Optional[Tuple[str, str]]:
 
 
 def entity_is_unreadable(ctx: ToolContext, entity_type: str, entity_id: Any) -> bool:
-    """True when the entity belongs to a product or contract the caller can't read.
+    """True when the entity belongs to a product or contract the caller can't read,
+    or is an asset the caller can't read (``readable_asset_ids``, any casing of ``asset``).
 
     Other entity types are not under a read rule here. An id without a
     committed row the caller may read counts as unreadable (fail closed).
     """
+    if str(entity_type or "").strip().lower() == ASSET_ENTITY_TYPE:
+        asset_ids = readable_asset_ids(ctx)
+        if asset_ids is None:
+            return False
+        from src.common.asset_access import canonical_asset_id
+
+        return canonical_asset_id(entity_id) not in asset_ids
     owner = owning_row(entity_type, entity_id)
     if owner is None:
         return False

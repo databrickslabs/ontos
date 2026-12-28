@@ -330,13 +330,22 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         return missing
 
     def list_assigned_tags(self, db: Session, *, entity_id: str, entity_type: str) -> List[AssignedTag]:
-        return self._entity_assoc_repo.get_assigned_tags_for_entity(db, entity_id=entity_id, entity_type=entity_type)
+        """Tags of an entity. An asset type in any casing reads the ``asset`` rows, by the
+        asset's canonical id, as the writes store them (``_entity_type``, ``_entity_key``)."""
+        entity_type = self._entity_type(entity_type)
+        entity_id = self._entity_key(entity_type, entity_id)
+        return self._entity_assoc_repo.get_assigned_tags_for_entity(
+            db, entity_id=entity_id, entity_type=entity_type,
+        )
 
     def list_assigned_tags_for_entities(
         self, db: Session, *, entity_ids: List[str], entity_type: str,
     ) -> Dict[str, List[AssignedTag]]:
-        """Tags of several entities in one query: ``{entity_id: [AssignedTag, ...]}``."""
-        return self._entity_assoc_repo.get_assigned_tags_for_entities(db, entity_ids=entity_ids, entity_type=entity_type)
+        """Tags of several entities in one query: ``{entity_id: [AssignedTag, ...]}``.
+        An asset type in any casing reads the ``asset`` rows (``_entity_type``)."""
+        return self._entity_assoc_repo.get_assigned_tags_for_entities(
+            db, entity_ids=entity_ids, entity_type=self._entity_type(entity_type),
+        )
 
     def set_tags_for_entity(
         self, db: Session, *, entity_id: str, entity_type: str,
@@ -966,6 +975,8 @@ class TagsManager(DeliveryMixin, SearchableAsset):
         
         query = db.query(EntityTagAssociationDb).filter(EntityTagAssociationDb.tag_id == tag_id)
         if entity_type:
+            # An asset type in any casing filters on ``asset``, the type the writes store
+            entity_type = self._entity_type(entity_type)
             query = query.filter(EntityTagAssociationDb.entity_type == entity_type)
         
         associations = query.all()

@@ -154,3 +154,71 @@ def test_the_entity_type_of_an_asset_is_normalized():
 def test_the_other_entity_types_are_kept_as_given():
     for sent in ("data_domain", "Data_Domain", "data_product", "assets"):
         assert TagsManager._entity_type(sent) == sent
+
+
+# --- Reads: an asset type in any casing reads the rows the writes store ------------------
+
+
+@pytest.mark.parametrize("read_type", ["asset", "Asset", "ASSET"])
+def test_a_tag_written_with_asset_reads_back_in_any_casing(editor, world, read_type):
+    tag_id = str(world.tag.id)
+    added = editor.post(
+        f"/api/entities/Asset/{world.asset_id}/tags:add", params={"tag_id": tag_id}
+    )
+    assert added.status_code == 200, added.text
+
+    response = editor.get(f"/api/entities/{read_type}/{world.asset_id}/tags")
+
+    assert response.status_code == 200, response.text
+    assert {t["tag_id"] for t in response.json()} == {tag_id}
+
+
+def test_the_entities_of_a_tag_filtered_by_asset_in_any_casing(editor, world):
+    tag_id = str(world.tag.id)
+    added = editor.post(
+        f"/api/entities/Asset/{world.asset_id}/tags:add", params={"tag_id": tag_id}
+    )
+    assert added.status_code == 200, added.text
+
+    response = editor.get(f"/api/tags/{tag_id}/entities", params={"entity_type": "Asset"})
+
+    assert response.status_code == 200, response.text
+    assert [e["entity_id"] for e in response.json()] == [world.asset_id]
+
+
+def test_the_manager_reads_an_asset_by_any_casing_of_type_and_id(db_session, world):
+    # The assistant's list_entity_tags tool reads through list_assigned_tags
+    manager = TagsManager()
+    manager.add_tag_to_entity(
+        db_session, entity_id=world.asset_id, entity_type="asset", tag_id=world.tag.id,
+        assigned_value=None, user_email="seed@x",
+    )
+
+    single = manager.list_assigned_tags(
+        db_session, entity_id=world.asset_id.upper(), entity_type="ASSET"
+    )
+    many = manager.list_assigned_tags_for_entities(
+        db_session, entity_ids=[world.asset_id], entity_type=" Asset "
+    )
+
+    assert [t.tag_id for t in single] == [world.tag.id]
+    assert [t.tag_id for t in many[world.asset_id]] == [world.tag.id]
+
+
+def test_a_non_asset_type_keeps_its_exact_match(db_session, world):
+    manager = TagsManager()
+    entity_id = f"domain-{uuid.uuid4().hex[:6]}"
+    manager.add_tag_to_entity(
+        db_session, entity_id=entity_id, entity_type="data_domain", tag_id=world.tag.id,
+        assigned_value=None, user_email="seed@x",
+    )
+
+    exact = manager.list_assigned_tags(db_session, entity_id=entity_id, entity_type="data_domain")
+    other = manager.list_assigned_tags(db_session, entity_id=entity_id, entity_type="Data_Domain")
+
+    assert [t.tag_id for t in exact] == [world.tag.id]
+    assert other == []
+    by_tag = manager.get_entities_for_tag(
+        db_session, tag_id=world.tag.id, entity_type="Data_Domain"
+    )
+    assert by_tag == []

@@ -989,6 +989,29 @@ def test_import_relinks_a_same_name_domain_whose_link_is_stale(db_session: Sessi
     assert db_session.query(DataDomain).count() == 1
 
 
+def test_import_claims_the_name_a_renamed_linked_domain_keeps(db_session: Session):
+    # Ontos 'Revenue' is linked to UC 'Sales'; the later UC Finance/Sales is a new domain
+    _mk(db_session, "Revenue", uc_domain_id="r1")
+    db_session.commit()
+    client = FakeUcClient([
+        UcDomain(domain_id="r1", name="Sales", tag_key="Sales"),
+        UcDomain(domain_id="f", name="Finance", tag_key="Finance"),
+        UcDomain(domain_id="f1", name="Sales", tag_key="Finance/Sales", parent_domain_id="f"),
+        UcDomain(domain_id="f2", name="Revenue", tag_key="Finance/Revenue", parent_domain_id="f"),
+    ])
+    mgr = DomainSyncManager(client)
+
+    preview = mgr.preview_import(db=db_session, target_root_id=None)
+    result = mgr.execute_import(db=db_session, target_root_id=None, user_id="t")
+
+    for nodes in (preview.nodes, result.nodes):
+        plan = {n.uc_domain_id: (n.action, n.reason_code) for n in nodes}
+        assert plan["f1"] == (SyncAction.CREATE, None)
+        assert plan["f2"] == (SyncAction.SKIP, "name_in_use")
+    assert _by_name(db_session, "Revenue").uc_domain_id == "r1"
+    assert _by_name(db_session, "Sales").uc_domain_id == "f1"
+
+
 def test_import_still_skips_a_name_held_through_a_live_link(db_session: Session):
     _mk(db_session, "Sales", uc_domain_id="r1")
     db_session.commit()

@@ -197,7 +197,10 @@ class DomainSyncManager:
                     return None, False
                 existing = candidate
                 by_name_match = candidate is not None
-            claimed[lower] = uc.domain_id
+            # The name taken is the one the Ontos domain keeps: a linked domain renamed in
+            # Ontos holds that name, not the UC one.
+            claimed[(existing.name or "").lower() if existing is not None else lower] = (
+                uc.domain_id)
             parent_id = parent_ontos.id if parent_ontos else target_root_str
 
             if existing is not None:

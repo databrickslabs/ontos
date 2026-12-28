@@ -16,7 +16,7 @@ Idempotent: a schema built by create_all already has the columns. Offline (--sql
 every change unconditionally.
 
 Revision ID: ps1_odps_v110_fields
-Revises: o6_compliance_value_is_default
+Revises: ad3_semantic_overlap
 Create Date: 2026-12-21
 """
 from collections.abc import Sequence
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "ps1_odps_v110_fields"
-down_revision: str | None = "o6_compliance_value_is_default"
+down_revision: str | None = "ad3_semantic_overlap"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -40,7 +40,7 @@ def _columns(conn, table):
 
 
 def test_it_revises_the_compliance_default_migration():
-    assert _migration().down_revision == "o6_compliance_value_is_default"
+    assert _migration().down_revision == "ad3_semantic_overlap"
 
 
 def test_upgrade_adds_the_column_everywhere_and_relaxes_the_optional_ones():

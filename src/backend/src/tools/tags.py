@@ -6,6 +6,7 @@ Tools for managing tags and assigning them to app objects.
 
 from typing import Any, Dict, List, Optional
 from uuid import UUID
+from src.common.entity_metadata_access import is_asset_entity_type
 from src.common.features import FeatureAccessLevel
 from src.tools import read_access
 
@@ -555,7 +556,7 @@ class AssignTagToEntityTool(BaseTool):
         """Assign a tag to an entity."""
         logger.info(f"[assign_tag_to_entity] Starting - entity_type={entity_type}, entity_id={entity_id}, tag_id={tag_id}")
         # Asset tags are also written by the asset routes, which require assets READ_WRITE
-        if entity_type == "asset":
+        if is_asset_entity_type(entity_type):
             refusal = permission_refusal(ctx, "assets", FeatureAccessLevel.READ_WRITE, self.name)
             if refusal:
                 return refusal
@@ -633,7 +634,7 @@ class RemoveTagFromEntityTool(BaseTool):
     ) -> ToolResult:
         """Remove a tag from an entity."""
         logger.info(f"[remove_tag_from_entity] Starting - entity_type={entity_type}, entity_id={entity_id}, tag_id={tag_id}")
-        if entity_type == "asset":
+        if is_asset_entity_type(entity_type):
             refusal = permission_refusal(ctx, "assets", FeatureAccessLevel.READ_WRITE, self.name)
             if refusal:
                 return refusal

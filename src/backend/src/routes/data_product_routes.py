@@ -34,6 +34,7 @@ from databricks.sdk.errors import PermissionDenied
 
 from src.common.async_work import run_request_worker
 from src.common.database import manager_session_scope
+from src.common.asset_access import canonical_asset_id, readable_asset_id_set
 from src.common.authorization import PermissionChecker, ApprovalChecker, user_has_feature_level, user_can_adopt_entity_ids_for
 from src.common.authorization import effective_permissions_for_request, has_feature_permission
 from src.common.manager_dependencies import get_auth_manager
@@ -1200,13 +1201,24 @@ async def get_product_datasets(
     current_user: AuditCurrentUserDep,
     background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    product: Any = Depends(readable_product),
 ):
-    """Get all Dataset assets linked to this Data Product via hasDataset relationships."""
+    """Get all Dataset assets linked to this Data Product via hasDataset relationships.
+
+    The product's read rule first (``readable_product``): a product the caller
+    can't read answers 404, as on the product page. Of its datasets, only those
+    whose assets the caller may read (#2252, ``asset_access.readable_asset_id_set``).
+    """
+    from src.routes.assets_routes import get_assets_manager
+
     success = False
     details = {"product_id": product_id, "action": "get_product_datasets"}
     try:
         datasets = manager.get_product_datasets(product_id, db=db)
+        readable = readable_asset_id_set(request, db, current_user, get_assets_manager(request))
+        if readable is not None:
+            datasets = [d for d in datasets if canonical_asset_id(d.get("dataset_id")) in readable]
         success = True
         details["count"] = len(datasets)
         return datasets

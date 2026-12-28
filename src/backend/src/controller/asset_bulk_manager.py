@@ -12,6 +12,7 @@ import os
 from fastapi import HTTPException
 from collections import defaultdict
 from enum import Enum
+from collections.abc import Iterable
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -85,6 +86,17 @@ IMPORT_COLUMNS = [
     "parent_asset",
     "parent_relationship_type",
 ]
+
+
+def _uuids(ids: Iterable[str]) -> list[UUID]:
+    """The ids that are UUIDs, as UUIDs (``AssetDb.id`` is a UUID column)."""
+    out: list[UUID] = []
+    for i in ids:
+        try:
+            out.append(UUID(str(i)))
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def _asset_stage_keys(db: Session) -> List[str]:
@@ -403,11 +415,14 @@ class AssetBulkManager:
         platform: Optional[str] = None,
         domain_id: Optional[str] = None,
         status: Optional[str] = None,
+        readable_ids: set[str] | None = None,
     ) -> Tuple[bytes, str, str]:
         """Export filtered assets. Returns (file_bytes, filename, content_type).
 
         When asset_ids is provided, only those specific assets are exported
-        and other filters are ignored.
+        and other filters are ignored. ``readable_ids`` (the caller's readable
+        assets, ``asset_access.readable_asset_id_set``) limits every export;
+        ``None`` exports every asset the filters select.
         """
         from sqlalchemy.orm import selectinload
 
@@ -430,6 +445,10 @@ class AssetBulkManager:
                 query = query.filter(AssetDb.id.in_(asset_ids_for_domain))
             if status:
                 query = query.filter(AssetDb.status == status)
+
+        if readable_ids is not None:
+            # An empty list selects no rows. An id that is no UUID names no asset.
+            query = query.filter(AssetDb.id.in_(_uuids(readable_ids)))
 
         assets = query.limit(BULK_IMPORT_MAX_ROWS).all()
         rows = self._assets_to_rows(assets)

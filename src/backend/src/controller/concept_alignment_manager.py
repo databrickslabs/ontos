@@ -512,9 +512,18 @@ class ConceptAlignmentManager:
                 ev["link_type"],
             )
             if same:
-                out = self._decision_out(engine, previous)
-                self._release_pair()
-                return out
+                # The row is kept, but its triple may be gone (deleted by hand, see the
+                # migration's cleanup notes): put it back. The add is a no-op when it exists.
+                try:
+                    self._add_link_triple(source_iri, ev["link_type"], target_iri, decided_by)
+                    self._db.commit()
+                except Exception:
+                    self._db.rollback()
+                    raise
+                self._smm.learn_concept_alignment(
+                    source_iri, LINK_TYPE_IRIS[ev["link_type"]], target_iri
+                )
+                return self._decision_out(engine, previous)
             # The triple was written in the direction the row names (``save`` keeps them equal).
             retract = (previous.source_iri, LINK_TYPE_IRIS[previous.link_type], previous.target_iri)
         try:

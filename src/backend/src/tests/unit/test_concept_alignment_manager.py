@@ -315,6 +315,27 @@ class TestAccept:
         assert e.value.code == "target_kind_mismatch"
         assert db_session.query(ConceptAlignmentDecisionDb).count() == 0
 
+    def test_re_accepting_puts_a_lost_triple_back(self, db_session, smm):
+        m = _mgr(db_session, smm)
+        a = m.accept("http://mine/Customer", "http://fibo/Customer", None, "ann")
+        # the triple was deleted by hand (the migration's cleanup notes), the row was kept
+        db_session.query(RdfTripleDb).filter_by(context_name=CONCEPT_ALIGNMENT_CONTEXT).delete()
+        db_session.commit()
+        smm.learn_concept_alignment = MagicMock()
+        b = m.accept("http://mine/Customer", "http://fibo/Customer", None, "ann")
+        assert a.id == b.id
+        triple = (
+            db_session.query(RdfTripleDb).filter_by(context_name=CONCEPT_ALIGNMENT_CONTEXT).one()
+        )
+        assert (triple.subject_uri, triple.predicate_uri, triple.object_value) == (
+            "http://mine/Customer",
+            LINK_TYPE_IRIS[a.link_type],
+            "http://fibo/Customer",
+        )
+        smm.learn_concept_alignment.assert_called_once_with(
+            "http://mine/Customer", LINK_TYPE_IRIS[a.link_type], "http://fibo/Customer"
+        )
+
     def test_nothing_is_written_by_listing(self, db_session, smm):
         _mgr(db_session, smm).suggest_for_concept("http://mine/Customer")
         assert db_session.query(ConceptAlignmentDecisionDb).count() == 0

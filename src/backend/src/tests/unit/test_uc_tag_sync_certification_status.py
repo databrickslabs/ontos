@@ -155,6 +155,32 @@ def test_the_default_entry_ships_disabled_and_keeps_the_dotted_key(ts):
     assert ts.sanitize_tag_key("a.b") == "a_b"
 
 
+def test_a_certification_entry_without_enabled_is_off(ts):
+    """Writing the system tag is unchecked on a workspace: an entry that does not say
+    ``enabled: true`` writes nothing, owns no key and removes nothing."""
+    bare = {k: v for k, v in CERT_CFG.items() if k != "enabled"}
+    d = _dataset(ts, product_certification_level=1)
+    ts.apply_certification_status([d], ts.CertificationMapping())
+
+    assert ts.entry_enabled(bare) is False
+    assert ts.entry_enabled({**bare, "enabled": True}) is True
+    assert ts.entry_enabled({**bare, "enabled": False}) is False
+    assert ts.entry_enabled({"entity_type": "data_product"}) is True
+    assert ts.certification_config([bare]) is None
+    assert ts.build_desired_for_dataset(d, [bare]) == {}
+    assert KEY not in ts.TagOwnership.from_configs([bare]).exact
+    assert ts.certification_config([{**bare, "enabled": True}]) is not None
+
+
+def test_the_model_turns_a_certification_entry_without_enabled_off():
+    from src.models.workflow_configurations import TagSyncConfig
+
+    fields = {"tag_key_format": KEY, "tag_value_format": "{CERTIFICATION.STATUS}"}
+    assert TagSyncConfig(entity_type="certification", **fields).enabled is False
+    assert TagSyncConfig(entity_type="certification", enabled=True, **fields).enabled is True
+    assert TagSyncConfig(entity_type="data_product", **fields).enabled is True
+
+
 def test_only_a_certification_entry_writes_the_system_tag(ts):
     other = {"entity_type": "data_product", "enabled": True,
              "tag_key_format": KEY, "tag_value_format": "{PRODUCT.NAME}"}

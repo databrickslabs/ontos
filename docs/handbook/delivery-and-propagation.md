@@ -177,7 +177,9 @@ Catalog Domains*.
 It can also publish certification and deprecation as the Unity Catalog system
 tag `system.certification_status` (`certified` / `deprecated`), which Discover,
 search and Genie read. This is an entry of type `certification` in the job's
-tag configuration, off by default. A table is `certified` when its data
+tag configuration, off by default: an entry that does not set `enabled` to true is off. The
+`ALTER ... SET TAGS` / `UNSET TAGS` write of this system tag has not been checked on a
+workspace yet, so enable it on a test catalog first. A table is `certified` when its data
 product, contract or asset has an effective certification level (the higher of
 its own and the inherited one, as Ontos shows it) at or above `min_level` and its
 certification has not expired (`certification_expires_at` after the run's start), and

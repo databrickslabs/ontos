@@ -130,7 +130,8 @@ configurable_parameters:
       # deprecated_statuses (deprecated wins). Off by default. A value set in Unity Catalog
       # that differs is reported and left alone, unless source_of_truth is true. The tag is
       # removed only where this job set it. A run with dry_run=true lists the changes.
-      # Needs ASSIGN on the tag and APPLY TAG (or ownership) on the tables.
+      # Needs ASSIGN on the tag and APPLY TAG (or ownership) on the tables. The SET/UNSET TAGS
+      # write of this tag is not checked on a workspace yet: it stays off until someone has.
       - entity_type: "certification"
         mapping: "certification_status"
         enabled: false

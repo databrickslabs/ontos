@@ -1199,7 +1199,7 @@ class CertificationMapping:
 def certification_config(tag_sync_configs: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The first enabled ``certification`` entry, or None."""
     for config in tag_sync_configs:
-        if config.get("entity_type") == CERT_ENTITY_TYPE and config.get("enabled", True):
+        if is_certification_entry(config) and entry_enabled(config):
             return config
     return None
 
@@ -1244,6 +1244,16 @@ def system_tag_error(code: str, object_type: str, object_name: str, key: str,
 
 def is_certification_entry(config: Dict[str, Any]) -> bool:
     return config.get("entity_type") == CERT_ENTITY_TYPE
+
+
+def entry_enabled(config: Dict[str, Any]) -> bool:
+    """Whether a tag sync entry is on.
+
+    An entry without ``enabled`` is on, except a ``certification`` entry: writing the
+    system tag has not been checked on a workspace yet, so it only runs when someone sets
+    ``enabled`` to true.
+    """
+    return bool(config.get("enabled", not is_certification_entry(config)))
 
 
 def sanitize_tag_key(key: str, system_ok: bool = False) -> str:
@@ -1366,7 +1376,7 @@ class TagOwnership:
         exact = set()
         numbered = set()
         for config in tag_sync_configs:
-            if not config.get("enabled", True):
+            if not entry_enabled(config):
                 continue
             key_format = config.get("tag_key_format", "") or ""
             if "{" in key_format:
@@ -1390,7 +1400,7 @@ def duplicate_tag_keys(tag_sync_configs: List[Dict[str, Any]]) -> Dict[str, List
     producers: Dict[str, List[str]] = {}
     for config in tag_sync_configs:
         key_format = config.get("tag_key_format", "") or ""
-        if not config.get("enabled", True) or "{" in key_format:
+        if not entry_enabled(config) or "{" in key_format:
             continue
         key = sanitize_tag_key(key_format, system_ok=is_certification_entry(config))
         if key:
@@ -1407,7 +1417,7 @@ def legacy_cleanup_gate_prefix(tag_sync_configs: List[Dict[str, Any]], default: 
     """
     tag_prefixes = set()
     for config in tag_sync_configs:
-        if config.get("enabled", True):
+        if entry_enabled(config):
             key_format = config.get("tag_key_format", "")
             if is_certification_entry(config) and sanitize_tag_key(
                     key_format, system_ok=True) in SYSTEM_TAG_KEYS:
@@ -2947,9 +2957,8 @@ def build_desired_for_dataset(d: DatasetTagInfo, tag_sync_configs: List[Dict[str
 
     for config in tag_sync_configs:
         entity_type = config.get("entity_type")
-        enabled = config.get("enabled", True)
 
-        if not enabled:
+        if not entry_enabled(config):
             continue
 
         if is_uc_domain_presence(config):

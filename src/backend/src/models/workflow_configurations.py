@@ -5,7 +5,7 @@ Defines the schema for configurable workflow parameters.
 """
 
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class WorkflowParameterDefinition(BaseModel):
@@ -128,6 +128,16 @@ class TagSyncConfig(BaseModel):
         None, description="certification entries: overwrite a different value set in Unity "
                           "Catalog (default false: report it as drift and leave it)"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _certification_is_off_unless_enabled(cls, data: Any) -> Any:
+        """A ``certification`` entry sent without ``enabled`` is off, not on like the others:
+        writing the system tag is not checked on a workspace yet."""
+        if (isinstance(data, dict) and data.get("entity_type") == "certification"
+                and "enabled" not in data):
+            return {**data, "enabled": False}
+        return data
 
     @staticmethod
     def validate_tag_key(key: str, entity_type: Optional[str] = None) -> None:

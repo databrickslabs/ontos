@@ -3,6 +3,7 @@
 Moved out of ``routes/assets_routes.py`` so the metadata and costs routes can
 use the same rule without importing the assets routes.
 """
+from typing import Optional, Set
 from uuid import UUID
 
 from fastapi import HTTPException, Request, status
@@ -101,3 +102,25 @@ def ensure_asset_readable(request: Request, db, current_user, manager, asset_id:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Asset is not linked to a Data Product accessible to this user.",
             )
+
+
+def readable_asset_id_set(request: Request, db, current_user, manager) -> Optional[Set[str]]:
+    """Ids of the assets the user may read, for filtering a list; ``None`` = every asset.
+
+    The rule of ``ensure_asset_readable``, resolved once for a whole list instead
+    of once per asset. Fails closed: no user, no Data Products manager, or a
+    failing lookup reads no asset.
+    """
+    if current_user is None:
+        return set()
+    if user_has_assets_feature(request, current_user, FeatureAccessLevel.READ_WRITE):
+        return None
+    dpm = get_data_products_manager(request)
+    if dpm is None or manager is None:
+        return set()
+    try:
+        ids = manager.resolve_accessible_asset_ids(db, data_products_manager=dpm, is_admin=False)
+    except Exception:
+        logger.exception("Readable asset lookup failed; leaving the assets out")
+        return set()
+    return None if ids is None else {str(i) for i in ids}

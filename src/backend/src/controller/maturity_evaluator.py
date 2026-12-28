@@ -199,7 +199,7 @@ def _uc_data_notice(reason: str, table_name: Optional[str]) -> MaturityNotice:
 
 def _gate_notice(
     rule: Optional[str], entity: Dict[str, Any], uc_notice: Optional[MaturityNotice],
-    uc_data_on: bool,
+    uc_data_on: bool, tags_notice: Optional[MaturityNotice] = None,
 ) -> Tuple[Optional[MaturityNotice], Set[str]]:
     """Why a gate may lack UC fields, and the fields whose value is open.
 
@@ -208,6 +208,10 @@ def _gate_notice(
     and they are all open. Otherwise a UC data field that wasn't loaded gives its
     reason: open after a failed read, which the next one may give; read as null (no
     open field) for a configuration state (``UC_DATA_SETTLED_CODES``).
+
+    ``tags_notice`` is the one ``_add_uc_data`` returned when a configuration state kept the
+    table's tags unread: they leave the asset's fields unmarked (its own tags are the tags),
+    and a gate on them that isn't met gets the notice's code, as a column tag gate does.
 
     The notice is returned whenever the rule reads such a field; ``evaluate`` keeps it
     only where it explains the result (``_gate_outcome``).
@@ -218,6 +222,9 @@ def _gate_notice(
         return uc_notice, set(UC_TABLE_FIELDS) | table_fields
     # A field derived from the tags is missing when they are (marked under ``tags``)
     unavailable = unavailable_fields_read(entity, sorted(UC_DATA_FIELDS))
+    if tags_notice is not None and "tags" not in unavailable:
+        reason = next(r for r, code in UC_DATA_CODES.items() if code == tags_notice.code)
+        unavailable["tags"] = {"reason": reason}
     if "tags" in unavailable:
         unavailable.update({f: unavailable["tags"] for f in _TAG_COUNT_FIELDS})
     missing = {f: unavailable[f] for f in fields & UC_DATA_FIELDS if f in unavailable}
@@ -594,7 +601,7 @@ class MaturityEvaluator:
                     policy.rule, entity_dict, policy_name=policy.name,
                 )
                 notice, open_fields = _gate_notice(
-                    policy.rule, entity_dict, uc_notice, uc_data_on)
+                    policy.rule, entity_dict, uc_notice, uc_data_on, tags_notice)
                 # Evaluated with the missing fields as null. A settled state makes that a
                 # certain result; a failed read is uncertain (not evaluated, keeping the
                 # stored level, as an unreadable table does) where the fields could change it

@@ -631,10 +631,39 @@ def test_no_warehouse_tag_gate_without_the_asset_tag_is_not_met(db_session, monk
 
     gate = report.levels[0].gates[0]
     assert (gate.passed, gate.evaluated) == (False, True)
+    # The same code a column tag gate carries in this state
+    assert gate.message_code == 'maturity_uc_data_no_warehouse'
+    assert gate.message_params == {'tableName': FQN}
     assert report.achieved_level_order is None
     assert report.stored is True
     latest = maturity_repo.get_latest_snapshot(db_session, entity_type='Asset', entity_id=asset)
     assert latest.achieved_level_order is None
+
+
+def test_no_warehouse_tag_count_gate_without_own_tags_carries_the_code(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session)
+    _level(db_session, 1, 'Tagged', ['ASSERT obj.tag_count > 0', 'ASSERT obj.has_tags = True'])
+    fake = FakeWorkspace(tables=[_orders()])
+
+    report = _evaluate(db_session, asset, fake)
+
+    for name in ('Tagged gate 0', 'Tagged gate 1'):
+        gate = _gate(report, name)
+        assert (gate.passed, gate.evaluated) == (False, True)
+        assert gate.message_code == 'maturity_uc_data_no_warehouse'
+
+
+def test_no_warehouse_gate_the_asset_own_tag_meets_has_no_code(db_session, monkeypatch):
+    _set_config(monkeypatch, True, '')
+    asset = _asset(db_session, tags=['owned_by_team'])
+    _level(db_session, 1, 'Owned', ["ASSERT HAS_TAG('owned_by_team')"])
+    fake = FakeWorkspace(tables=[_orders()])
+
+    gate = _gate(_evaluate(db_session, asset, fake), 'Owned gate 0')
+
+    assert gate.passed is True
+    assert gate.message_code is None
 
 
 def test_a_failed_tag_read_passes_a_tag_the_asset_has(db_session, uc_data_on):

@@ -1,14 +1,14 @@
 """Add the append-only tables of the Signed Data Product Manifest (#997)
 
 Revision ID: ad1_signed_manifests
-Revises: o6_compliance_value_is_default
+Revises: ad2_metric_view_context
 Create Date: 2026-12-17
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = 'ad1_signed_manifests'
-down_revision = 'o6_compliance_value_is_default'
+down_revision = 'ad2_metric_view_context'
 branch_labels = None
 depends_on = None
 

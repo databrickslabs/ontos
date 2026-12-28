@@ -105,10 +105,13 @@ no `EXECUTE`, and end users need no `USE CONNECTION`. That does not cover the da
 read. The tools that read Unity Catalog (`get_table_schema`, `execute_analytics_query`,
 `explore_catalog_schema`, `list_catalogs`, `get_catalog_details`, `list_schemas`) run as the
 caller through the forwarded token and fail closed when it cannot be used, so each user also
-needs the Unity Catalog privileges on the catalogs, schemas and tables they ask about. The
-tools that act as the app service principal instead are the exception, and they are
-admin-gated: `resolve_authority` runs an Authority Relation chain that resolves as the app
-service principal (`resolver_auth=app_sp`) only for an Admin caller.
+needs the Unity Catalog privileges on the catalogs, schemas and tables they ask about. Two
+things use the app service principal instead. The Authority Relation chains that resolve as
+it (`resolver_auth=app_sp`) are admin-gated: `resolve_authority` runs such a chain only for an
+Admin caller, and `find_authority_for_concept` leaves those relations out of its candidates
+for anyone else. `preview_access_release` is not gated that way: it reads Unity Catalog
+object kinds with the app's client, only reads metadata, and needs just Read-only on
+`access-policies`.
 
 ## Add it in Genie Code {#genie-code}
 
@@ -182,7 +185,8 @@ python src/scripts/mcp_gateway_smoke.py --profile <profile> --url https://<app-h
 
 Exit code 0 means every check passed, 1 a failed check, 2 a usage, token or network error. The
 write check passes only when the call is refused with `-32002 Missing required scope`, which is
-the scope ceiling V2 is meant to prove. An HTTP 401 or 403 (an expired token, the app proxy) or
+the scope ceiling V2 is meant to prove, or when the gateway returns the tool result
+`Tool not allowed by MCP service configuration` (its tool selection excludes the tool). An HTTP 401 or 403 (an expired token, the app proxy) or
 Ontos's own feature-level refusal ("Not allowed: this tool needs the 'read-write' level") fails
 it instead of passing. Use `--skip-write-check` with an admin-scoped token. The write tool is
 called with empty arguments, so nothing can be created even if it is allowed.

@@ -19,7 +19,7 @@ which no user has, before the columns go. A user row without an email is handled
 upgrade, so ``user_email`` can be NOT NULL again.
 
 Revision ID: ad5_owner_group_principal
-Revises: o6_compliance_value_is_default
+Revises: ad1_signed_manifests
 Create Date: 2026-12-17
 """
 from typing import Sequence, Union
@@ -29,7 +29,7 @@ from alembic import op
 
 
 revision: str = "ad5_owner_group_principal"
-down_revision: Union[str, Sequence[str], None] = "o6_compliance_value_is_default"
+down_revision: Union[str, Sequence[str], None] = "ad1_signed_manifests"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

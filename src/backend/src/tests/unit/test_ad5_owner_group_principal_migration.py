@@ -122,7 +122,7 @@ def _drop_check(engine, migration):
 
 
 def test_the_check_ties_email_and_group_id_to_the_principal(engine, migration):
-    assert migration.down_revision == 'o6_compliance_value_is_default'
+    assert migration.down_revision == 'ad1_signed_manifests'
     _before_ad5(engine)
     _apply(engine, migration.upgrade)
     assert _CHECK in _checks(engine)

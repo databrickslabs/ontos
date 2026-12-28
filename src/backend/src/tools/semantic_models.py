@@ -99,6 +99,7 @@ class SearchGlossaryTermsTool(BaseTool):
                     )
                     for r, t in zip(results, terms)
                 ] if policy.allowed else [],
+                base_arguments={"domain": domain},
             )
             if outcome.kind == "narrow":
                 terms = [t for t in terms if t["iri"] not in outcome.drop_ids]

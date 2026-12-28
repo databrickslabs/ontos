@@ -196,9 +196,19 @@ def _distinguishing_contexts(group: Sequence[Candidate]) -> List[Dict[str, str]]
 
 
 def build_clarification(
-    term: str, tool: str, query_arg: str, group: Sequence[Candidate]
+    term: str,
+    tool: str,
+    query_arg: str,
+    group: Sequence[Candidate],
+    base_arguments: Optional[Dict[str, Any]] = None,
 ) -> Clarification:
-    """The structured clarification for the readings in ``group``."""
+    """The structured clarification for the readings in ``group``.
+
+    ``base_arguments`` are the other arguments of the original call (filters, limit,
+    ...): each option's ``follow_up`` repeats them, so a client that replays it as
+    documented runs the same search plus the choice, not a wider one.
+    """
+    kept = {k: v for k, v in (base_arguments or {}).items() if v is not None}
     options = []
     contexts = _distinguishing_contexts(group)
     for cand, context in zip(group, contexts):
@@ -210,7 +220,10 @@ def build_clarification(
             definition=_short(cand.definition),
             source=cand.context.get("collection") or cand.context.get("domain"),
             reworded_query=f"{term} ({cand.label}, {where})" if where else f"{term} ({cand.label})",
-            follow_up={"tool": tool, "arguments": {query_arg: term, CHOICE_PARAM: cand.id}},
+            follow_up={
+                "tool": tool,
+                "arguments": {**kept, query_arg: term, CHOICE_PARAM: cand.id},
+            },
         ))
     return Clarification(
         code=AMBIGUOUS_TERM_CODE,
@@ -226,8 +239,12 @@ def evaluate(
     tool: str,
     query_arg: str,
     candidates: Sequence[Candidate],
+    base_arguments: Optional[Dict[str, Any]] = None,
 ) -> Outcome:
-    """What to do with the ranked ``candidates`` of ``term`` under ``policy``."""
+    """What to do with the ranked ``candidates`` of ``term`` under ``policy``.
+
+    ``base_arguments``: the other arguments of the call, repeated in each option's follow-up.
+    """
     if not policy.allowed:
         return Outcome("none")
     chosen = next((c for c in candidates if c.id == policy.choice), None) if policy.choice else None
@@ -248,7 +265,7 @@ def evaluate(
     group = find_ambiguous_group(candidates)
     if not group:
         return Outcome("none")
-    clarification = build_clarification(term, tool, query_arg, group)
+    clarification = build_clarification(term, tool, query_arg, group, base_arguments)
     if policy.used or policy.choice:
         return Outcome("alternatives", clarification=clarification)
     return Outcome("ask", clarification=clarification)

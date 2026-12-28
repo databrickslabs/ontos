@@ -3201,7 +3201,7 @@ POST /mcp
 > `allow_clarification` (default `false`): when the term matches several items with the
 > same name that differ in collection, domain or definition, the result adds
 > `needs_clarification` and a `clarification` with 2 to 5 options (each with a
-> `reworded_query` and a `follow_up` call), and still returns the ranked results. Send
+> `reworded_query` and a `follow_up` call that repeats the original filters), and still returns the ranked results. Send
 > the chosen option's `id` as `clarification_choice` to continue with it. Ask Ontos asks
 > the same question in the chat (once per question) when the request sends
 > `allow_clarification: true` (the Ask Ontos page and panel do; the default is `false`) and

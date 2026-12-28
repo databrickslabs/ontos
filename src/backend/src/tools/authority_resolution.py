@@ -136,7 +136,7 @@ class ResolveAuthorityTool(BaseTool):
 
     def listed_for(self, caller: Any) -> bool:
         # No one to resolve as: a keyless key isn't offered a tool that only refuses it.
-        return _has_actor(caller)
+        return super().listed_for(caller) and _has_actor(caller)
 
     async def execute(self, ctx: ToolContext, **kwargs: Any) -> ToolResult:
         ar_id = kwargs.get("ar_id")

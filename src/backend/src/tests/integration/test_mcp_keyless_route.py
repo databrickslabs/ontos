@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from src.app import app
 from src.common.config import Settings, get_settings
+from src.common.features import FeatureAccessLevel
 from src.common.manager_dependencies import get_audit_manager
 from src.controller.audit_manager import AuditManager
 from src.db_models.mcp_tokens import MCPTokenDb
@@ -117,8 +118,13 @@ class TestNativePathAlias:
 
 class TestKeylessEnabled:
     def test_tools_list_filtered_to_default_scopes(
-        self, mcp_client, keyless_default_token, verified_caller
+        self, mcp_client, keyless_default_token, verified_caller, monkeypatch
     ):
+        # Admin on semantic models, so only the token's scopes can leave a semantic tool out.
+        async def _levels(*args, **kwargs):
+            return {"semantic-models": FeatureAccessLevel.ADMIN}
+
+        monkeypatch.setattr("src.tools.caller.resolve_effective_permissions", _levels)
         resp = _rpc(mcp_client, "tools/list", headers=FORWARDED)
         assert resp.status_code == 200, resp.text
         payload = resp.json()
@@ -131,6 +137,23 @@ class TestKeylessEnabled:
         # Out of scope: SPARQL and any write tool must not be listed.
         assert "execute_sparql_query" not in names
         assert "add_semantic_link" not in names
+
+    def test_tools_list_leaves_out_a_tool_the_caller_has_no_level_for(
+        self, mcp_client, keyless_default_token, verified_caller
+    ):
+        """CALLER has no role: the token's scopes allow the glossary search, but a call is
+        refused, so it isn't offered (#2205)."""
+        resp = _rpc(mcp_client, "tools/list", headers=FORWARDED)
+        names = {t["name"] for t in resp.json()["result"]["tools"]}
+        assert "search_glossary_terms" not in names
+        assert "global_search" in names
+
+        call = _rpc(
+            mcp_client, "tools/call",
+            params={"name": "search_glossary_terms", "arguments": {"term": "sales"}},
+            headers=FORWARDED,
+        )
+        assert call.json()["result"]["structuredContent"]["error_code"] == "tool_not_permitted"
 
     def test_out_of_scope_tool_call_rejected(
         self, mcp_client, keyless_default_token, verified_caller

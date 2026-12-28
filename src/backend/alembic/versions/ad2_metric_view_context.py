@@ -5,7 +5,7 @@ time granularity, hidden) and AI context (instructions, examples) of a metric vi
 asset and of its dimensions and measures, kept in Ontos (#2107).
 
 Revision ID: ad2_metric_view_context
-Revises: o6_compliance_value_is_default
+Revises: s4_asset_tags_shared_store
 Create Date: 2026-12-17 10:00:00.000000
 
 """
@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision: str = 'ad2_metric_view_context'
-down_revision: Union[str, None] = 'o6_compliance_value_is_default'
+down_revision: Union[str, None] = 's4_asset_tags_shared_store'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

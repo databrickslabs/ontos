@@ -8,6 +8,7 @@ from src.common.authorization import PermissionChecker
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import DBSessionDep
 from src.common.logging import get_logger
+from src.routes.data_product_routes import readable_product
 
 logger = get_logger(__name__)
 
@@ -34,7 +35,10 @@ def _get_managers(request: Request):
 @router.get(
     "/{product_id}/readiness",
     response_model=ReadinessReport,
-    dependencies=[Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY))],
+    dependencies=[
+        Depends(PermissionChecker(FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+        Depends(readable_product),
+    ],
 )
 def get_readiness_report(
     product_id: str,
@@ -45,6 +49,8 @@ def get_readiness_report(
 
     Evaluates: ODPS metadata, output contracts, logical attribute mappings,
     business term linkages, upstream systems, and downstream delivery channels.
+    A product the caller can't read answers 404, as the product page
+    (``readable_product``).
     """
     dp_mgr, er_mgr, er_repo = _get_managers(request)
 

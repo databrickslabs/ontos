@@ -1151,16 +1151,24 @@ async def create_product_from_contract(
 @router.get('/data-products/by-contract/{contract_id}', response_model=List[DataProduct])
 async def get_products_by_contract(
     contract_id: str,
+    request: Request,
+    db: DBSessionDep,
+    current_user: CurrentUserDep,
     manager: DataProductsManager = Depends(get_data_products_manager),
     _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
 ):
     """
     Get all Data Products that use a specific Data Contract.
 
-    Returns products that have output ports linked to the specified contract.
+    Returns products that have output ports linked to the specified contract,
+    only the ones the caller may read (the rule of the product page).
     """
     try:
         products = manager.get_products_by_contract(contract_id)
+        products = [
+            p for p in products
+            if _caller_can_read_product(request, db, current_user, manager, p)
+        ]
         logger.info(f"Found {len(products)} products for contract {contract_id}")
         return products
     except Exception as e:
@@ -1172,12 +1180,15 @@ async def get_products_by_contract(
 async def get_contracts_for_product(
     product_id: str,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    product: Any = Depends(readable_product),
 ):
     """
     Get all Data Contract IDs associated with a Data Product's output ports.
 
     Returns a list of contract IDs (may be empty if no contracts are linked).
+    A product the caller can't read answers 404, as the product page
+    (``readable_product``).
     """
     try:
         contract_ids = manager.get_contracts_for_product(product_id)
@@ -1277,6 +1288,35 @@ async def get_product_linked_assets(
     )
 
 
+def _readable_hierarchy(hierarchy: Dict[str, Any], readable: set) -> Dict[str, Any]:
+    """The product hierarchy cut to the assets in ``readable`` (canonical asset ids).
+
+    A dataset, a table or view, and a column are kept only when its id is readable;
+    the contract and the other keys stay. Returns new dicts: ``hierarchy`` is not changed.
+    """
+    def keep(item: Dict[str, Any], key: str) -> bool:
+        return canonical_asset_id(item.get(key)) in readable
+
+    datasets = []
+    for ds in hierarchy.get("datasets", []):
+        if not keep(ds, "dataset_id"):
+            continue
+        kept_ds = dict(ds)
+        for children_key in ("tables", "views"):
+            children = []
+            for child in ds.get(children_key) or []:
+                if not keep(child, "id"):
+                    continue
+                kept_child = dict(child)
+                kept_child["columns"] = [
+                    dict(c) for c in child.get("columns") or [] if keep(c, "id")
+                ]
+                children.append(kept_child)
+            kept_ds[children_key] = children
+        datasets.append(kept_ds)
+    return {**hierarchy, "datasets": datasets}
+
+
 @router.get('/data-products/{product_id}/hierarchy')
 async def get_product_hierarchy(
     product_id: str,
@@ -1286,13 +1326,26 @@ async def get_product_hierarchy(
     current_user: AuditCurrentUserDep,
     background_tasks: BackgroundTasks,
     manager: DataProductsManager = Depends(get_data_products_manager),
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_ONLY)),
+    product: Any = Depends(readable_product),
 ):
-    """Get the full DP > Dataset > Table/View > Column hierarchy for a Data Product."""
+    """Get the full DP > Dataset > Table/View > Column hierarchy for a Data Product.
+
+    The product's read rule first (``readable_product``): a product the caller
+    can't read answers 404, as on the product page. Then the asset read rule
+    (``asset_access.readable_asset_id_set``) applies to the datasets, tables,
+    views and columns it returns: with ``assets`` Read/Write all of them,
+    otherwise only those the caller may read.
+    """
+    from src.routes.assets_routes import get_assets_manager
+
     success = False
     details = {"product_id": product_id, "action": "get_product_hierarchy"}
     try:
         hierarchy = manager.get_product_hierarchy(product_id, db=db)
+        readable = readable_asset_id_set(request, db, current_user, get_assets_manager(request))
+        if readable is not None:
+            hierarchy = _readable_hierarchy(hierarchy, readable)
         success = True
         details["dataset_count"] = len(hierarchy.get("datasets", []))
         return hierarchy
@@ -2769,11 +2822,14 @@ async def get_product_subscribers(
     manager: DataProductsManager = Depends(get_data_products_manager),
     skip: int = 0,
     limit: Optional[int] = None,
-    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE))
+    _: bool = Depends(PermissionChecker(DATA_PRODUCTS_FEATURE_ID, FeatureAccessLevel.READ_WRITE)),
+    _product: Any = Depends(readable_product),
 ):
     """Get all subscribers for a data product.
     
     Only product owners and administrators can view the full subscriber list.
+    A product the caller can't read answers 404, as the product page
+    (``readable_product``).
     """
     return manager.get_subscribers(
         product_id=product_id,
@@ -2787,9 +2843,14 @@ async def get_product_subscribers(
 async def get_subscriber_count(
     product_id: str,
     db: DBSessionDep,
-    manager: DataProductsManager = Depends(get_data_products_manager)
+    manager: DataProductsManager = Depends(get_data_products_manager),
+    _product: Any = Depends(readable_product),
 ):
-    """Get the number of subscribers for a data product."""
+    """Get the number of subscribers for a data product.
+
+    A product the caller can't read answers 404, as the product page
+    (``readable_product``).
+    """
     count = manager.get_subscriber_count(product_id=product_id, db=db)
     return {"product_id": product_id, "subscriber_count": count}
 

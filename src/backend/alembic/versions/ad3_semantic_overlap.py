@@ -1,7 +1,7 @@
 """Candidates and decisions of the KPI consistency worklist (#1263, phase 2)
 
 Revision ID: ad3_semantic_overlap
-Revises: o6_compliance_value_is_default
+Revises: ad5_owner_group_principal
 Create Date: 2026-12-17
 
 Adds ``semantic_overlap_runs`` (one row per detection run) and
@@ -15,7 +15,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = 'ad3_semantic_overlap'
-down_revision: Union[str, None] = 'o6_compliance_value_is_default'
+down_revision: Union[str, None] = 'ad5_owner_group_principal'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

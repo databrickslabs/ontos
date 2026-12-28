@@ -1,7 +1,7 @@
 """add ontology_lint_decisions
 
 Revision ID: aq1_ontology_lint_decisions
-Revises: ap1_merge_ao4_o6
+Revises: ps1_odps_v110_fields
 Create Date: 2026-12-23
 
 Persists what a person decided about an ontology lint finding (accepted or
@@ -23,7 +23,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = 'aq1_ontology_lint_decisions'
-down_revision: Union[str, Sequence[str], None] = 'ap1_merge_ao4_o6'
+down_revision: Union[str, Sequence[str], None] = 'ps1_odps_v110_fields'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

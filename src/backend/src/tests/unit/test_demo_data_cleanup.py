@@ -600,6 +600,7 @@ def test_the_route_clears_when_nothing_blocks(route_db):
         'status': 'success', 'code': 'demo_clear_succeeded', 'params': {'deleted': 1},
         'message': 'Demo data cleared. Deleted 1 records.',
         'deleted_counts': {'asset_types': 1},
+        'warnings': [],
     }
     route_db.expire_all()
     assert route_db.get(AssetTypeDb, type_id) is None

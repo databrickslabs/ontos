@@ -405,8 +405,10 @@ Either it does not exist, or the identity used to run this job lacks the
 required permissions."* The job was installed while the **Workspace
 Deployment Path** was empty, so it points at the app's container, which a
 job cluster can't read. Fix: under **Settings → Jobs**, set the Workspace
-Deployment Path to a workspace folder the app's service principal can write
-to (e.g. `/Workspace/Shared/<app-name>-workflows`) and save. Ontos uploads
+Deployment Path to a workspace folder that only the app's service principal
+and workspace admins can write to, as the jobs run its code as the service
+principal (e.g. `/Workspace/Users/<service-principal-application-id>/<app-name>-workflows`,
+in the service principal's home folder) and save. Ontos uploads
 the installed workflows' code there and points their jobs at it; start the
 job again. On a deployed app, Ontos now refuses to enable a workflow while
 the path is empty, and to start a job whose code is still in the container. If the run then fails reading data, grant

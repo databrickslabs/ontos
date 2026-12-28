@@ -283,11 +283,15 @@ compute, not in the app. A job cluster can't read the app's container
 workspace first.
 
 1. **Set the Workspace Deployment Path** under **Settings → Jobs** (or the
-   `WORKSPACE_DEPLOYMENT_PATH` environment variable), before enabling a workflow. Use a
-   workspace folder the app's service principal can write to, for example
-   `/Workspace/Shared/<app-name>-workflows`. When you enable a workflow, Ontos uploads its
-   code there and the job runs it from there. The value is stored in the app's database
-   (`app_settings`), so it survives restarts.
+   `WORKSPACE_DEPLOYMENT_PATH` environment variable), before enabling a workflow. When you
+   enable a workflow, Ontos uploads its code there and the job runs it from there, as the
+   app's service principal. Use a workspace folder that only the app's service principal
+   and workspace admins can write to, so no other user can change the code the jobs run,
+   for example a folder in the service principal's home folder:
+   `/Workspace/Users/<service-principal-application-id>/<app-name>-workflows`. Don't use
+   a folder other users can write to, such as one under `/Workspace/Shared`, or a user's
+   own home folder. The value is stored in the app's database (`app_settings`), so it
+   survives restarts.
    - On a deployed app, Ontos refuses to enable a workflow while the path is empty, and to
      start a job whose code is still in the app container
      (`workspace_deployment_path_required`), instead of creating or running a job that fails.

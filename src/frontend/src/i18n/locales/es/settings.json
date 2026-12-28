@@ -336,10 +336,10 @@
     },
     "workspaceDeploymentPath": {
       "label": "Ruta de despliegue del workspace",
-      "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
+      "placeholder": "/Workspace/Users/<service-principal-application-id>/ontos-workflows",
       "help": "Ruta en el workspace de Databricks donde se despliegan los archivos de workflow para jobs en segundo plano.",
       "requiredHint": "Establece la ruta de despliegue arriba para habilitar los workflows.",
-      "details": "Obligatorio cuando Ontos se ejecuta como Databricks App. Ontos sube el código de cada flujo de trabajo a esta carpeta y sus jobs lo ejecutan desde allí; al guardar una ruta nueva se vuelven a desplegar los flujos de trabajo instalados. Use una carpeta en la que pueda escribir el service principal de la app, por ejemplo /Workspace/Shared/ontos-workflows."
+      "details": "Obligatorio cuando Ontos se ejecuta como Databricks App. Ontos sube el código de cada flujo de trabajo a esta carpeta y sus jobs lo ejecutan desde allí, como el service principal de la app; al guardar una ruta nueva se vuelven a desplegar los flujos de trabajo instalados. Use una carpeta en la que solo puedan escribir el service principal de la app y los administradores del workspace, por ejemplo en la carpeta personal del service principal: /Workspace/Users/<service-principal-application-id>/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Workflows disponibles",

@@ -336,10 +336,10 @@
     },
     "workspaceDeploymentPath": {
       "label": "Chemin de déploiement du workspace",
-      "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
+      "placeholder": "/Workspace/Users/<service-principal-application-id>/ontos-workflows",
       "help": "Chemin dans le workspace Databricks où les fichiers de workflow sont déployés pour les jobs en arrière-plan.",
       "requiredHint": "Définissez le chemin de déploiement ci-dessus pour activer les workflows.",
-      "details": "Obligatoire quand Ontos s'exécute en tant que Databricks App. Ontos téléverse le code de chaque workflow dans ce dossier et ses jobs l'exécutent depuis cet emplacement ; enregistrer un nouveau chemin redéploie les workflows installés. Utilisez un dossier dans lequel le service principal de l'app peut écrire, par exemple /Workspace/Shared/ontos-workflows."
+      "details": "Obligatoire quand Ontos s'exécute en tant que Databricks App. Ontos téléverse le code de chaque workflow dans ce dossier et ses jobs l'exécutent depuis cet emplacement, en tant que service principal de l'app ; enregistrer un nouveau chemin redéploie les workflows installés. Utilisez un dossier dans lequel seuls le service principal de l'app et les administrateurs du workspace peuvent écrire, par exemple dans le dossier personnel du service principal : /Workspace/Users/<service-principal-application-id>/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Workflows disponibles",

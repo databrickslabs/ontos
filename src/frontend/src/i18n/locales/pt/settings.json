@@ -343,10 +343,10 @@
     },
     "workspaceDeploymentPath": {
       "label": "Caminho de implantação no workspace",
-      "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
+      "placeholder": "/Workspace/Users/<service-principal-application-id>/ontos-workflows",
       "help": "Caminho no workspace do Databricks onde os arquivos de fluxo de trabalho são implantados para jobs em segundo plano.",
       "requiredHint": "Defina o caminho de implantação acima para ativar os fluxos de trabalho.",
-      "details": "Obrigatório quando o Ontos é executado como Databricks App. O Ontos carrega o código de cada fluxo de trabalho para esta pasta e os seus jobs executam-no a partir daí; guardar um novo caminho volta a implementar os fluxos de trabalho instalados. Utilize uma pasta na qual o service principal da app possa escrever, por exemplo /Workspace/Shared/ontos-workflows."
+      "details": "Obrigatório quando o Ontos é executado como Databricks App. O Ontos carrega o código de cada fluxo de trabalho para esta pasta e os seus jobs executam-no a partir daí, como o service principal da app; guardar um novo caminho volta a implementar os fluxos de trabalho instalados. Utilize uma pasta na qual só o service principal da app e os administradores do workspace possam escrever, por exemplo na pasta pessoal do service principal: /Workspace/Users/<service-principal-application-id>/ontos-workflows."
     },
     "availableWorkflows": {
       "label": "Fluxos de trabalho disponíveis",

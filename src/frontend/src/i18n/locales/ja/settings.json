@@ -336,10 +336,10 @@
     },
     "workspaceDeploymentPath": {
       "label": "ワークスペースデプロイパス",
-      "placeholder": "/Workspace/Users/user@domain.com/ontos-workflows",
+      "placeholder": "/Workspace/Users/<service-principal-application-id>/ontos-workflows",
       "help": "バックグラウンドジョブ用のワークフローファイルがデプロイされるDatabricksワークスペース内のパス。",
       "requiredHint": "ワークフローを有効化するには、上記のデプロイパスを設定してください。",
-      "details": "Ontos を Databricks App として実行する場合は必須です。Ontos は各ワークフローのコードをこのフォルダーにアップロードし、そのジョブはここからコードを実行します。新しいパスを保存すると、インストール済みのワークフローが再デプロイされます。アプリのサービスプリンシパルが書き込めるフォルダー (例: /Workspace/Shared/ontos-workflows) を指定してください。"
+      "details": "Ontos を Databricks App として実行する場合は必須です。Ontos は各ワークフローのコードをこのフォルダーにアップロードし、そのジョブはアプリのサービスプリンシパルとしてここからコードを実行します。新しいパスを保存すると、インストール済みのワークフローが再デプロイされます。アプリのサービスプリンシパルとワークスペース管理者だけが書き込めるフォルダーを指定してください (例: サービスプリンシパルのホームフォルダー内の /Workspace/Users/<service-principal-application-id>/ontos-workflows)。"
     },
     "availableWorkflows": {
       "label": "利用可能なワークフロー",

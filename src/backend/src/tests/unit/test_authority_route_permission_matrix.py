@@ -47,6 +47,8 @@ MATRIX = {
     ("POST", "/api/authority/relations/{relation_id}/resolve"): RO,
     ("POST", "/api/authority/relations/{relation_id}/test"): RO,
     ("GET", "/api/authority/relations/{relation_id}/decisions"): RO,
+    # The decision chain of one case (decision correlation): read-only, as the per-relation list is.
+    ("GET", "/api/authority/decisions"): RO,
     ("GET", "/api/authority/relations/{relation_id}/dna-runs"): RO,
     ("POST", "/api/authority/relations/{relation_id}/start-review"): RW,
     ("GET", "/api/authority/relation-slugs"): RO,

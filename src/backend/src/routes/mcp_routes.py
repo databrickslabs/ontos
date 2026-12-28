@@ -381,9 +381,15 @@ class MCPHandler:
             "token_name": self._token_info.name,
             "session_id": self._session_id,
         }
-        if _has_forwarded_token(self._request):
-            # The profile check runs before the identity is verified, so the audit
-            # username is the token's creator; the header names the user, unverified.
+        verified = getattr(getattr(self._request, "state", None), "mcp_verified_user", None)
+        if verified is not None:
+            # Keyless path: resolve_mcp_principal verified the forwarded user before this
+            # handler was built, and the audit username is that user already.
+            details["forwarded_user"] = verified.email or verified.username
+        elif _has_forwarded_token(self._request):
+            # X-API-Key path: the profile check runs before the identity is verified, so
+            # the audit username is the token's creator; the header names the user,
+            # unverified.
             details["forwarded_user_unverified"] = _forwarded_email(self._request)
         self._audit(action="PROFILE_VIOLATION", success=False, details=details)
         raise MCPError(

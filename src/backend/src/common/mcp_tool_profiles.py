@@ -100,7 +100,7 @@ def _parse(doc: Any) -> McpToolProfiles:
             f"The default profile '{DEFAULT_MCP_TOOL_PROFILE}' is not defined",
             where=DEFAULT_MCP_TOOL_PROFILE,
         )
-    full_only = _names(doc.get("full_only", []), "full_only")
+    full_only = _names(doc.get("full_only") or [], "full_only")
     return McpToolProfiles(floor=floor, full_only=full_only, profiles=profiles)
 
 

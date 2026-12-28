@@ -176,6 +176,13 @@ def test_an_unquoted_yaml_boolean_profile_name_is_refused(tmp_path):
         load_mcp_tool_profiles(path)
 
 
+def test_an_empty_full_only_key_is_an_empty_list(tmp_path):
+    """``full_only:`` with no value reads as None: it must not stop startup."""
+    path = tmp_path / "profiles.yaml"
+    path.write_text("floor: [f]\nfull_only:\nprofiles:\n  full: {tools: all}\n")
+    assert load_mcp_tool_profiles(path).full_only == frozenset()
+
+
 def test_the_floor_is_added_to_every_profile(tmp_path):
     config = load_mcp_tool_profiles(_write(tmp_path, {
         "floor": ["f"], "profiles": {"full": {"tools": ["a"]}, "small": {"tools": []}},
@@ -359,6 +366,20 @@ def test_a_profile_violation_by_a_forwarded_user_does_not_name_the_token_creator
     assert kwargs["action"] == "PROFILE_VIOLATION"
     assert kwargs["details"]["forwarded_user_unverified"] == "sue@example.com"
     assert kwargs["username"] == "a@x"   # the token's creator, not a verified user
+
+
+def test_a_profile_violation_on_the_keyless_path_records_the_verified_user():
+    """resolve_mcp_principal verified the forwarded user before the handler was built, so
+    the row names that user as verified, not as ``forwarded_user_unverified``."""
+    audit = MagicMock()
+    headers = {**FORWARDED, "X-Forwarded-Email": "sue@example.com"}
+    handler = _handler("read-only", headers=headers, audit=audit)
+    handler._request.state.mcp_verified_user = SUE
+    with pytest.raises(MCPError):
+        _call(handler, "delete_domain")
+    details = audit.log_action.call_args.kwargs["details"]
+    assert details["forwarded_user"] == (SUE.email or SUE.username)
+    assert "forwarded_user_unverified" not in details
 
 
 def test_a_profile_violation_without_a_forwarded_token_has_no_forwarded_user():

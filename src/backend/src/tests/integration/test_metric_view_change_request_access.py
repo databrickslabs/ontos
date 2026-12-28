@@ -13,7 +13,7 @@ from databricks.sdk.errors import PermissionDenied
 
 from src.db_models.process_workflows import WorkflowExecutionDb
 from src.tests.integration.test_metric_view_change_request_workflow import (  # noqa: F401
-    OWNER, PROPOSED, TOKEN, _approvals, _as, _submitted, asset, user_ws, workflow,
+    OWNER, PROPOSED, TOKEN, _approvals, _as, _submitted, asset, started, user_ws, workflow,
 )
 
 READERS, WRITERS, ASSET_ADMINS = 'mv-readers', 'mv-writers', 'mv-asset-admins'

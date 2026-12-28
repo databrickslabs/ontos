@@ -6,6 +6,7 @@ copy; the workflow is replaced by direct calls to ``on_workflow_completed``
 """
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -23,8 +24,9 @@ from src.controller.delivery_service import (
 from src.controller.metric_view_baselines_manager import MetricViewBaselinesManager
 from src.controller.metric_view_change_requests_manager import (
     ChangeRequestError, MetricViewChangeRequestsManager, build_ddl, delivery_filename,
-    is_group_principal, validate_proposal,
+    is_group_principal, resume_stale_deliveries, validate_proposal,
 )
+from src.controller.metric_view_change_requests_manager import start_delivery as real_start
 from src.controller.semantic_links_manager import SemanticLinksManager
 from src.db_models.assets import AssetDb, AssetTypeDb
 from src.db_models.business_owners import BusinessOwnerDb
@@ -120,6 +122,23 @@ def audits(monkeypatch):
     monkeypatch.setattr(audit_manager, 'log_system_action',
                         lambda **kwargs: entries.append(kwargs))
     return entries
+
+
+@pytest.fixture(autouse=True)
+def background(db_session, monkeypatch):
+    """The delivery thread of an approval, run inline on the test's session.
+
+    ``run = False``: the process stops before the delivery ran.
+    """
+    state = SimpleNamespace(started=[], run=True)
+
+    def start(request_id, session_factory=None):
+        state.started.append(request_id)
+        if state.run:
+            MetricViewChangeRequestsManager(db_session).deliver_approved(request_id)
+
+    monkeypatch.setattr(module, 'start_delivery', start)
+    return state
 
 
 @pytest.fixture
@@ -1049,6 +1068,160 @@ class TestDecisionAndDelivery:
         db_session.refresh(opened)
         payload = json.loads(opened.action_payload)
         assert payload['handled'] is True and payload['decision'] == 'cancelled'
+
+
+def _approved_not_delivered(db_session, manager, asset, ws, background):
+    """An approval whose delivery never ran (the process stopped)."""
+    background.run = False
+    request = _in_review(db_session, manager, asset, ws)
+    manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+    row = db_session.get(MetricViewChangeRequestDb, request.id)
+    assert row.status == 'approved'
+    background.run = True
+    return row, module._utc(row.decided_at)
+
+
+class TestDeliveryInTheBackground:
+    def test_the_approval_answers_before_the_delivery_runs(
+        self, db_session, manager, asset, ws, review, delivery, app_ws, background
+    ):
+        # Direct can wait minutes for a warehouse: not in the approver's request
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        background.run = False
+        request = _in_review(db_session, manager, asset, ws)
+
+        manager.on_workflow_completed(str(request.id), approved=True, responded_by=APPROVER)
+
+        assert background.started == [str(request.id)]
+        app_ws.statement_execution.execute_statement.assert_not_called()
+        row = db_session.get(MetricViewChangeRequestDb, request.id)
+        assert row.status == 'approved' and row.delivered_at is None
+        assert row.delivery_details['attempts'] == 1
+
+    def test_the_delivery_thread_delivers_on_a_session_of_its_own(
+        self, db_session, manager, asset, ws, review, delivery, background
+    ):
+        from sqlalchemy.orm import sessionmaker
+        row, _ = _approved_not_delivered(db_session, manager, asset, ws, background)
+        sessions = sessionmaker(bind=db_session.get_bind(), autoflush=False,
+                                join_transaction_mode='create_savepoint')
+
+        thread = real_start(str(row.id), session_factory=sessions)
+        thread.join(timeout=30)
+
+        assert not thread.is_alive() and not module.is_delivering(str(row.id))
+        db_session.expire_all()
+        row = db_session.get(MetricViewChangeRequestDb, row.id)
+        assert row.status == 'delivered' and row.delivery_mode == 'manual'
+        assert len(_notifications(db_session, module.MANUAL_TITLE_KEY)) == 1
+
+    def test_a_request_this_process_delivers_is_not_started_twice(self):
+        request_id = str(uuid.uuid4())
+        module._delivering.add(request_id)
+        try:
+            assert real_start(request_id) is None
+        finally:
+            module._delivering.discard(request_id)
+
+    def test_a_delivery_cut_off_by_a_restart_is_delivered_again(
+        self, db_session, manager, asset, ws, review, delivery, background, audits
+    ):
+        row, decided = _approved_not_delivered(db_session, manager, asset, ws, background)
+
+        # Not yet: it may still be waiting for a warehouse in another instance
+        assert resume_stale_deliveries(db_session, decided + timedelta(minutes=10)) == 0
+        assert db_session.get(MetricViewChangeRequestDb, row.id).status == 'approved'
+
+        assert resume_stale_deliveries(
+            db_session, decided + module.DELIVERY_STALE_AFTER + timedelta(minutes=1)) == 1
+
+        row = db_session.get(MetricViewChangeRequestDb, row.id)
+        assert row.status == 'delivered' and row.delivery_mode == 'manual'
+        assert background.started == [str(row.id)] * 2
+        assert 'METRIC_VIEW_CHANGE_REQUEST_DELIVERY_RESUMED' in [a['action'] for a in audits]
+
+    def test_a_request_this_process_is_delivering_is_left_alone(
+        self, db_session, manager, asset, ws, review, delivery, background
+    ):
+        row, decided = _approved_not_delivered(db_session, manager, asset, ws, background)
+        module._delivering.add(str(row.id))
+        try:
+            assert resume_stale_deliveries(db_session, decided + timedelta(hours=1)) == 0
+        finally:
+            module._delivering.discard(str(row.id))
+        assert db_session.get(MetricViewChangeRequestDb, row.id).status == 'approved'
+
+    def test_a_delivery_resumed_after_its_statement_ran_does_not_run_it_again(
+        self, db_session, manager, asset, ws, review, delivery, app_ws, background
+    ):
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        delivery.settings.DELIVERY_MODE_MANUAL = False
+        row, decided = _approved_not_delivered(db_session, manager, asset, ws, background)
+        # The statement ran, then the process stopped before it recorded it
+        app_ws.tables_by_name[VIEW] = _table(PROPOSED)
+
+        resume_stale_deliveries(db_session, decided + timedelta(hours=1))
+
+        app_ws.statement_execution.execute_statement.assert_not_called()
+        row = db_session.get(MetricViewChangeRequestDb, row.id)
+        assert row.status == 'delivered' and row.error_code is None
+        assert row.delivery_details == {'direct': {
+            'dry_run': False, 'already_applied': True, 'read_back': 'matches'}}
+        assert row.applied_at is not None
+
+    def _cut_off_every_time(self, db_session, row, decided, background):
+        background.run = False
+        for n in range(1, module.MAX_DELIVERY_ATTEMPTS):
+            assert resume_stale_deliveries(db_session, decided + timedelta(hours=n)) == 1
+        background.run = True
+        assert resume_stale_deliveries(
+            db_session, decided + timedelta(hours=module.MAX_DELIVERY_ATTEMPTS)) == 1
+        return db_session.get(MetricViewChangeRequestDb, row.id)
+
+    def test_a_request_cut_off_every_time_is_failed_with_a_coded_error(
+        self, db_session, manager, asset, ws, review, delivery, background
+    ):
+        row, decided = _approved_not_delivered(db_session, manager, asset, ws, background)
+
+        row = self._cut_off_every_time(db_session, row, decided, background)
+
+        assert len(background.started) == module.MAX_DELIVERY_ATTEMPTS
+        assert row.status == 'failed' and row.error_code == module.INTERRUPTED_CODE
+        assert row.error_params['attempts'] == module.MAX_DELIVERY_ATTEMPTS
+        assert 'applied_directly' not in row.error_params and row.delivered_at is None
+        notice, = _notifications(db_session, module.FAILED_TITLE_KEY)
+        assert notice.recipient == REQUESTER
+        assert _notifications(db_session, module.MANUAL_TITLE_KEY) == []
+
+    def test_a_request_cut_off_after_direct_applied_it_says_so(
+        self, db_session, manager, asset, ws, review, delivery, app_ws, background
+    ):
+        delivery.settings.DELIVERY_MODE_DIRECT = True
+        row, decided = _approved_not_delivered(db_session, manager, asset, ws, background)
+        app_ws.tables_by_name[VIEW] = _table(PROPOSED)
+
+        row = self._cut_off_every_time(db_session, row, decided, background)
+
+        assert row.status == 'failed' and row.error_code == module.INTERRUPTED_CODE
+        assert row.error_params['applied_directly'] is True and row.delivered_at
+        assert row.applied_at is not None  # the read back is the baseline
+        assert len(_notifications(db_session, module.FAILED_APPLIED_TITLE_KEY)) == 1
+
+    def test_the_scheduler_slot_resumes_the_cut_off_deliveries(
+        self, db_session, manager, asset, ws, review, delivery, background
+    ):
+        from sqlalchemy.orm import sessionmaker
+        from src.controller.workflow_scheduler import WorkflowScheduler
+        row, decided = _approved_not_delivered(db_session, manager, asset, ws, background)
+        db_session.commit()
+        background.run = False
+        sessions = sessionmaker(bind=db_session.get_bind(), autoflush=False,
+                                join_transaction_mode='create_savepoint')
+
+        WorkflowScheduler(sessions, instance_id='a', run_workflows=False)\
+            ._remind_overdue_approvals(decided + timedelta(hours=1))
+
+        assert background.started == [str(row.id)] * 2
 
 
 class TestBaselineOnReadBack:

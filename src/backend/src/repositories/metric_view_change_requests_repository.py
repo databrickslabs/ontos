@@ -27,6 +27,9 @@ class MetricViewChangeRequestsRepository(
             .all()
         )
 
+    def list_with_status(self, db: Session, status: str) -> List[MetricViewChangeRequestDb]:
+        return db.query(self.model).filter(self.model.status == status).all()
+
     def delivered_with_digest(
         self, db: Session, fqn: str, digest: str,
     ) -> Optional[MetricViewChangeRequestDb]:

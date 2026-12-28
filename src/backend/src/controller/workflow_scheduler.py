@@ -514,10 +514,15 @@ class WorkflowScheduler:
         A reminder is in-app, seen when the app is used. Failures are only logged.
 
         The same slot applies the decisions of ended access workflows that couldn't be
-        recorded on their request (``AccessGrantsManager.reconcile_workflow_decisions``).
+        recorded on their request (``AccessGrantsManager.reconcile_workflow_decisions``),
+        and delivers again the approved metric view change requests whose delivery was
+        cut off (``resume_stale_deliveries``, #1124).
         """
         from src.controller.access_grants_manager import AccessGrantsManager
         from src.controller.approval_timeouts_manager import remind_overdue_approvals
+        from src.controller.metric_view_change_requests_manager import (
+            resume_stale_deliveries,
+        )
 
         if not self._remind_overdue:
             return
@@ -539,9 +544,17 @@ class WorkflowScheduler:
                 logger.error(f"Reconciling access workflow decisions failed: {e}", exc_info=True)
                 db.rollback()
                 reconciled = None
+            try:
+                # Delivered on the app's sessions, as after an approval: not this pool's
+                resumed = resume_stale_deliveries(db, now)
+            except Exception as e:
+                logger.error(f"Resuming metric view deliveries failed: {e}", exc_info=True)
+                db.rollback()
+                resumed = None
             scheduler_claims_repo.record_outcome(
                 db, task_key=APPROVAL_TIMEOUTS_TASK_KEY, slot=slot,
-                outcome={'status': 'done', 'reminded': reminded, 'reconciled': reconciled},
+                outcome={'status': 'done', 'reminded': reminded, 'reconciled': reconciled,
+                         'metric_view_deliveries': resumed},
             )
         except Exception as e:
             logger.error(f"Looking for overdue approvals failed: {e}", exc_info=True)

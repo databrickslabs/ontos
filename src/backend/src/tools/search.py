@@ -46,20 +46,30 @@ def _clarify(
     offset: int,
     allow_clarification: Optional[bool],
     clarification_choice: Optional[str],
+    base_arguments: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Ask which reading is meant when the best matches share a title, not a domain or definition.
 
-    Only for the first page of a scored query, among rows of the best match's type (a
-    glossary term and a product with one name are not the same term), never among
-    imported documents (untrusted text). See #2188.
+    Only a scored query, among rows of one type (a glossary term and a product with one name
+    are not the same term), never among imported documents (untrusted text). The type is the
+    best match's, or the chosen row's once a choice is set, wherever it now ranks. Only the
+    first page asks: a later page applies a choice but never asks. See #2188.
     """
     rows = data.get("results", [])
-    if offset or not rows or rows[0].get("relevance_score") is None:
+    if not rows or rows[0].get("relevance_score") is None:
         return
     policy = clar.resolve_policy(ctx, allow_clarification, clarification_choice)
-    if not policy.allowed:
+    if not policy.allowed or (offset and not policy.choice):
         return
-    best_type = rows[0].get("type")
+    scored = [
+        row for row in rows
+        if row.get("relevance_score") is not None
+        # Imported documents quote volume files: their text never becomes an
+        # option the user can click into a user-role message.
+        and row.get("type") != IMPORTED_DOCUMENT_TYPE
+    ]
+    chosen = next((r for r in scored if str(r["id"]) == policy.choice), None)
+    best_type = (chosen or rows[0]).get("type")
     outcome = clar.evaluate(
         policy, query, GlobalSearchTool.name, "query",
         [
@@ -70,13 +80,13 @@ def _clarify(
                 definition=row.get("description"),
                 context={k: row[k] for k in ("domain", "type") if row.get(k)},
             )
-            for row in rows
-            if row.get("type") == best_type and row.get("relevance_score") is not None
-            # Imported documents quote volume files: their text never becomes an
-            # option the user can click into a user-role message.
-            and row.get("type") != IMPORTED_DOCUMENT_TYPE
+            for row in scored
+            if row.get("type") == best_type
         ],
+        base_arguments,
     )
+    if offset and outcome.kind != "narrow":
+        return
     if outcome.kind == "narrow":
         data["results"] = [r for r in rows if str(r["id"]) not in outcome.drop_ids]
         dropped = len(rows) - len(data["results"])
@@ -179,7 +189,16 @@ class GlobalSearchTool(BaseTool):
                 allowed_features=read_access.allowed_features(ctx),
             )
             vis.annotate(ctx, data["results"])
-            _clarify(ctx, data, query, offset, allow_clarification, clarification_choice)
+            _clarify(
+                ctx, data, query, offset, allow_clarification, clarification_choice,
+                base_arguments={
+                    "type": type,
+                    "limit": limit if limit != 25 else None,
+                    "visibility": visibility,
+                    "min_certification_level": min_certification_level,
+                    "include_history": True if include_history else None,
+                },
+            )
             label_untrusted_rows(data)
             data["visibility"] = applied
             logger.info(

@@ -90,6 +90,15 @@ def test_glossary_unreadable_same_name_concept_neither_asks_nor_is_offered(monke
     assert "urn:mkt#Revenue" not in [t["iri"] for t in result.data["terms"]]
 
 
+def test_glossary_follow_up_keeps_the_original_filters():
+    result = _glossary([FIN, MKT], allow_clarification=True, domain="finance")
+    for option in result.data["clarification"]["options"]:
+        assert option["follow_up"]["arguments"] == {
+            "domain": "finance", "term": "revenue", "clarification_choice": option["id"]}
+    plain = _glossary([FIN, MKT], allow_clarification=True)
+    assert "domain" not in plain.data["clarification"]["options"][0]["follow_up"]["arguments"]
+
+
 def test_glossary_unknown_choice_lists_alternatives_instead_of_asking():
     result = _glossary([FIN, MKT], clarification_choice="urn:other#Nope")
     assert "needs_clarification" not in result.data
@@ -167,6 +176,17 @@ def test_search_ambiguous_title_in_two_domains_asks(search_env):
     assert len(result.data["results"]) == 3
 
 
+def test_search_follow_up_keeps_the_original_filters(search_env):
+    result = _search([SALES, SUPPORT], allow_clarification=True, type="data-product",
+                     limit=10, visibility="all", min_certification_level=2,
+                     include_history=True)
+    for option in result.data["clarification"]["options"]:
+        assert option["follow_up"]["arguments"] == {
+            "type": "data-product", "limit": 10, "visibility": "all",
+            "min_certification_level": 2, "include_history": True,
+            "query": "customer 360", "clarification_choice": option["id"]}
+
+
 def test_search_same_title_of_another_type_is_not_ambiguous(search_env):
     term = _row("t1", "Customer 360", None, "A glossary term", 8.9, type_="glossary-term")
     result = _search([SALES, term], allow_clarification=True)
@@ -178,6 +198,25 @@ def test_search_a_choice_drops_the_other_readings(search_env):
     assert [r["id"] for r in result.data["results"]] == ["p2", "p3"]
     assert result.data["returned"] == 2 and result.data["total_count"] == 2
     assert result.data["clarification_applied"] == {"choice": "p2"}
+
+
+def test_search_a_choice_is_found_below_a_row_of_another_type(search_env):
+    # The glossary term now ranks first, but the choice is one of the products.
+    term = _row("t1", "Customer 360", None, "A glossary term", 9.5, type_="glossary-term")
+    result = _search([term, SALES, SUPPORT, OTHER_ROW], clarification_choice="p2")
+    assert [r["id"] for r in result.data["results"]] == ["t1", "p2", "p3"]
+    assert result.data["clarification_applied"] == {"choice": "p2"}
+    assert "alternatives" not in result.data
+
+
+def test_search_a_choice_on_a_later_page_is_applied_but_never_asks(search_env):
+    narrowed = _search([SALES, SUPPORT, OTHER_ROW], clarification_choice="p2", offset=25)
+    assert [r["id"] for r in narrowed.data["results"]] == ["p2", "p3"]
+    assert narrowed.data["clarification_applied"] == {"choice": "p2"}
+    # A choice that isn't on that page: nothing to narrow, and no alternatives from a partial page.
+    elsewhere = _search([SALES, SUPPORT], clarification_choice="p9", offset=25)
+    assert [r["id"] for r in elsewhere.data["results"]] == ["p1", "p2"]
+    assert "alternatives" not in elsewhere.data and "needs_clarification" not in elsewhere.data
 
 
 def test_search_unreadable_same_title_neither_asks_nor_is_offered(search_env, monkeypatch):

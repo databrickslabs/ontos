@@ -395,7 +395,10 @@ class DomainSyncManager:
                     unplaced[dom.id] = (action, code or "")
                 return node
 
-            if node_level > MAX_DOMAIN_DEPTH:
+            # A domain linked to a UC domain is placed by that link, wherever its Ontos
+            # parent sits; only one that has to be created needs room below the parent.
+            linked = uc_by_id.get(dom.uc_domain_id) if dom.uc_domain_id else None
+            if node_level > MAX_DOMAIN_DEPTH and linked is None:
                 add(SyncAction.SKIP, "too_deep",
                     params={"level": node_level, "max": MAX_DOMAIN_DEPTH})
                 too_deep[0] += 1
@@ -422,7 +425,7 @@ class DomainSyncManager:
             # Match an existing UC domain: by stored uc_domain_id, else by full tag key.
             # Only a new tag key needs a name without '/': a linked domain renamed to
             # one still matches by its id (and is reported as a rename).
-            match = uc_by_id.get(dom.uc_domain_id) if dom.uc_domain_id else None
+            match = linked
             if match is None:
                 if TAG_KEY_SEPARATOR in (dom.name or ""):
                     add(SyncAction.SKIP, "name_has_separator", params={"name": dom.name})

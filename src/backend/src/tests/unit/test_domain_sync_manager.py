@@ -912,6 +912,30 @@ def test_export_counts_levels_in_uc_below_a_parent_that_sits_deeper_there(db_ses
     assert [d.tag_key for d in client.created] == ["D1/D2/D3/A/B"]
 
 
+def test_export_matches_a_linked_domain_under_a_parent_that_sits_deeper_in_uc(db_session: Session):
+    # A is linked at UC level 5; its Ontos child B is linked to a UC domain at level 2
+    a = _mk(db_session, "A", uc_domain_id="w")
+    b = _mk(db_session, "B", parent=a, uc_domain_id="b")
+    _mk(db_session, "C", parent=b)
+    db_session.commit()
+    chain = _uc_chain(4) + [
+        UcDomain(domain_id="w", name="A", tag_key="D1/D2/D3/D4/A", parent_domain_id="uc4"),
+        UcDomain(domain_id="b", name="B", tag_key="D1/B", parent_domain_id="uc1"),
+    ]
+
+    for run in ("preview_export", "execute_export"):
+        kwargs = {"user_id": "t"} if run == "execute_export" else {}
+        client = FakeUcClient(list(chain))
+        result = getattr(DomainSyncManager(client), run)(
+            db=db_session, anchor_domain_id=None, **kwargs)
+
+        assert [(n.name, n.level, n.action, n.reason_code) for n in result.nodes] == [
+            ("A", 5, SyncAction.MATCH, "move_not_propagated"),
+            ("B", 2, SyncAction.MATCH, "move_not_propagated"),
+            ("C", 3, SyncAction.CREATE, None),
+        ]
+
+
 def test_export_stops_calling_uc_after_the_first_permission_refusal(db_session: Session):
     for name in ("A", "B", "C"):
         _mk(db_session, name)

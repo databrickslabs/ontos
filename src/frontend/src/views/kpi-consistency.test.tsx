@@ -180,6 +180,19 @@ describe('KpiConsistencyView', () => {
         expect(getMock).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps the page the user moved to when the search box has not changed', async () => {
+        const many = Array.from({ length: 30 }, (_, i) => candidate(`c${i}`, 'variant'));
+        getMock.mockResolvedValue({ data: { ...page(many), total: 60 } });
+        renderView();
+        await userEvent.click(await screen.findByRole('button', { name: 'Next' }));
+        await waitFor(() => expect(lastUrl()).toContain('offset=25'));
+        getMock.mockClear();
+
+        // Longer than the search pause: nothing may send the list back to the first page
+        await new Promise((r) => setTimeout(r, 400));
+        expect(getMock).not.toHaveBeenCalled();
+    });
+
     it('waits for typing to pause before searching, and keeps the newest answer', async () => {
         const answers: Array<(value: unknown) => void> = [];
         getMock.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));

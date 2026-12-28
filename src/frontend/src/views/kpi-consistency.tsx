@@ -149,12 +149,15 @@ export default function KpiConsistencyView() {
     const error = loading ? null : loaded?.error ?? null;
 
     useEffect(() => {
+        // Only a changed search resets the page (not the first render, not a re-render)
+        const next = searchText.trim();
+        if (next === search) return;
         const timer = setTimeout(() => {
-            setSearch(searchText.trim());
+            setSearch(next);
             setOffset(0);
         }, SEARCH_DEBOUNCE_MS);
         return () => clearTimeout(timer);
-    }, [searchText]);
+    }, [searchText, search]);
 
     useEffect(() => {
         // An older, slower answer must not replace a newer one

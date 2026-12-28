@@ -73,7 +73,8 @@ def get_token(env_name: str, profile: Optional[str]) -> str:
                 ["databricks", "auth", "token", "-p", profile, "-o", "json"],
                 capture_output=True, text=True, check=True, timeout=60,
             )
-            token = json.loads(out.stdout).get("access_token", "")
+            parsed = json.loads(out.stdout)
+            token = parsed.get("access_token", "") if isinstance(parsed, dict) else ""
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             raise SmokeError(
                 f"Could not get a token from `databricks auth token -p {profile}`: "
@@ -120,7 +121,14 @@ def post(url: str, token: str, payload: Dict[str, Any], session_id: Optional[str
         with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
             status, resp_headers, raw = resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as e:
-        status, resp_headers, raw = e.code, dict(e.headers or {}), e.read()
+        try:
+            raw = e.read()
+        except (OSError, http.client.HTTPException) as read_err:
+            # The error response body broke while being read.
+            raise SmokeError(
+                f"Request to {url} failed: HTTP {e.code}, then {type(read_err).__name__}"
+            ) from None
+        status, resp_headers = e.code, dict(e.headers or {})
     except urllib.error.URLError as e:
         raise SmokeError(f"Could not reach {url}: {type(e.reason).__name__}") from None
     except (OSError, http.client.HTTPException) as e:
@@ -140,6 +148,12 @@ def _header(headers: Dict[str, str], name: str) -> Optional[str]:
     return None
 
 
+def rpc_result(result: HttpResult) -> Dict[str, Any]:
+    """The JSON-RPC ``result`` as an object; ``{}`` when it is absent or not an object."""
+    value = (result.body or {}).get("result")
+    return value if isinstance(value, dict) else {}
+
+
 def rpc_error(result: HttpResult) -> Optional[Dict[str, Any]]:
     err = (result.body or {}).get("error")
     return err if isinstance(err, dict) else None
@@ -150,8 +164,8 @@ def is_refusal(result: HttpResult) -> Tuple[bool, str]:
     err = rpc_error(result)
     if err and err.get("code") == MISSING_SCOPE_CODE:
         return True, f"JSON-RPC {err['code']}: {err.get('message', '')}"
-    rpc_result = (result.body or {}).get("result") or {}
-    if rpc_result.get("isError") and GATEWAY_NOT_ALLOWED_TEXT in json.dumps(rpc_result):
+    tool_result = rpc_result(result)
+    if tool_result.get("isError") and GATEWAY_NOT_ALLOWED_TEXT in json.dumps(tool_result):
         # Unity Gateway returns "Tool not allowed by MCP service configuration." as a tool
         # result when tool selection excludes the tool.
         return True, "tool result isError (not allowed by MCP service configuration)"
@@ -174,8 +188,7 @@ def run_checks(url: str, token: str, read_tool: str, read_args: Dict[str, Any],
         "protocolVersion": "2025-06-18", "capabilities": {},
         "clientInfo": {"name": "ontos-mcp-smoke", "version": "1"},
     }, None)
-    init_ok = init.status == 200 and rpc_error(init) is None and bool(
-        (init.body or {}).get("result"))
+    init_ok = init.status == 200 and rpc_error(init) is None and bool(rpc_result(init))
     results.append(("initialize", init_ok, f"HTTP {init.status}"))
     if not init_ok:
         return results
@@ -187,7 +200,8 @@ def run_checks(url: str, token: str, read_tool: str, read_args: Dict[str, Any],
                     f"HTTP {notify.status}"))
 
     listing = call("tools/list", {}, session)
-    tools = ((listing.body or {}).get("result") or {}).get("tools") or []
+    tools = rpc_result(listing).get("tools")
+    tools = tools if isinstance(tools, list) else []
     names = sorted(t.get("name", "") for t in tools if isinstance(t, dict))
     results.append(("tools/list", bool(names), f"{len(names)} tools: {', '.join(names)}"))
     if check_write:
@@ -196,7 +210,7 @@ def run_checks(url: str, token: str, read_tool: str, read_args: Dict[str, Any],
                         "absent" if hidden else "present (token has the write scope?)"))
 
     read = call("tools/call", {"name": read_tool, "arguments": read_args}, session)
-    read_result = (read.body or {}).get("result") or {}
+    read_result = rpc_result(read)
     read_ok = (read.status == 200 and rpc_error(read) is None
                and read_result.get("isError") is False)
     results.append((f"tools/call {read_tool} (read-only)", read_ok,

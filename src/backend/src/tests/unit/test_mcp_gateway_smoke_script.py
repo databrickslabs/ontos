@@ -254,3 +254,64 @@ def test_main_works_without_a_docstring(monkeypatch):
     _server(monkeypatch, tools=["search_domains"])
     monkeypatch.setattr(smoke, "__doc__", None)
     assert smoke.main(["--url", URL]) == 0
+
+
+@pytest.mark.parametrize("result", ['[1]', '"x"', "3", "null"])
+def test_a_json_rpc_result_that_is_not_an_object_is_a_failed_check_not_a_traceback(
+        monkeypatch, result):
+    """Every call returns a non-object ``result``: the checks fail, nothing raises."""
+    def fake_urlopen(req, timeout=0):
+        return FakeResponse('{"jsonrpc": "2.0", "id": 1, "result": %s}' % result,
+                            headers={"MCP-Session-Id": "s"})
+
+    monkeypatch.setattr(smoke.urllib.request, "urlopen", fake_urlopen)
+    assert not all(passed for _, passed, _ in _run())
+    monkeypatch.setenv("ONTOS_MCP_TOKEN", "tok")
+    assert smoke.main(["--url", URL]) == 1
+
+
+@pytest.mark.parametrize("stage, failing_check", [
+    ("tools/list", "tools/list"),
+    ("tools/call", "tools/call search_domains (read-only)"),
+])
+def test_non_object_result_after_initialize_fails_that_check(monkeypatch, stage, failing_check):
+    def fake_urlopen(req, timeout=0):
+        method = json.loads(req.data)["method"]
+        if method == "initialize":
+            return FakeResponse(_rpc({"protocolVersion": "2025-06-18"}),
+                                headers={"MCP-Session-Id": "s"})
+        if method == "notifications/initialized":
+            return FakeResponse("", status=202)
+        if method == stage:
+            return FakeResponse('{"jsonrpc": "2.0", "id": 2, "result": ["x"]}')
+        return FakeResponse(_rpc({"tools": [{"name": "search_domains"}], "isError": False}))
+
+    monkeypatch.setattr(smoke.urllib.request, "urlopen", fake_urlopen)
+    results = _by_name(_run(check_write=False))
+    assert results["initialize"][0] is True
+    assert results[failing_check][0] is False
+
+
+@pytest.mark.parametrize("stdout", ["[1]", '"x"', "null", "3"])
+def test_cli_token_output_that_is_not_an_object_is_a_usage_error(monkeypatch, stdout, capsys):
+    monkeypatch.setattr(smoke.subprocess, "run", lambda cmd, **kw: MagicMock(stdout=stdout))
+    with pytest.raises(smoke.SmokeError):
+        smoke.get_token("X", "prof")
+    assert smoke.main(["--url", URL, "--profile", "prof"]) == 2
+
+
+@pytest.mark.parametrize("exc", [TimeoutError("read timed out"), http.client.IncompleteRead(b"x"),
+                                 ConnectionResetError()])
+def test_error_body_that_fails_to_read_is_a_usage_error_not_a_traceback(monkeypatch, exc):
+    class BrokenBody(io.BytesIO):
+        def read(self, *args, **kwargs):
+            raise exc
+
+    def fake_urlopen(req, timeout=0):
+        raise urllib.error.HTTPError(URL, 502, "bad gateway", {}, BrokenBody())
+
+    monkeypatch.setenv("ONTOS_MCP_TOKEN", "tok")
+    monkeypatch.setattr(smoke.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(smoke.SmokeError):
+        _run()
+    assert smoke.main(["--url", URL]) == 2

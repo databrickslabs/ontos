@@ -66,6 +66,17 @@ def lakebase():
         teardown()
 
 
+def _index_lock_key(factory):
+    """Bind parameters of the index lock for ``factory``'s schema: the lock is the pair
+    (SEARCH_INDEX_LOCK_KEY, hashtext(schema)), and a holder connection made from the
+    plain URL works in another schema (public)."""
+    from src.repositories import search_engine as se
+
+    with factory() as db:
+        schema = db.execute(text("SELECT current_schema()")).scalar()
+    return {"k": se.SEARCH_INDEX_LOCK_KEY, "s": schema}
+
+
 def _ids(ranked):
     return [i for i, _ in ranked]
 
@@ -425,16 +436,17 @@ def test_index_ddl_waits_for_the_cross_replica_lock(pg, monkeypatch):
     )
     assert engine.has_bm25
 
+    lock_key = _index_lock_key(pg)
     holder_engine = create_engine(url, poolclass=NullPool)
     try:
         with holder_engine.connect() as conn:
-            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_lock(:k, hashtext(:s))"), lock_key)
             conn.commit()
             worker = threading.Thread(target=lambda: se.ensure_search_indexes(pg, engine))
             worker.start()
             time.sleep(0.5)
             assert dropped == [], "cleanup ran while another replica held the index lock"
-            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), lock_key)
             conn.commit()
         worker.join(timeout=60)
         assert not worker.is_alive()
@@ -516,6 +528,7 @@ def test_index_lock_waits_longer_than_the_statement_timeout(pg):
     from src.repositories import search_engine as se
 
     factory, teardown = _timeout_env(200)
+    lock_key = _index_lock_key(factory)
     holder_engine = create_engine(_PG_URL, poolclass=NullPool)
     got, errors = [], []
 
@@ -528,12 +541,12 @@ def test_index_lock_waits_longer_than_the_statement_timeout(pg):
 
     try:
         with holder_engine.connect() as conn:
-            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_lock(:k, hashtext(:s))"), lock_key)
             conn.commit()
             worker = threading.Thread(target=take)
             worker.start()
             time.sleep(0.6)  # three times the statement timeout
-            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), lock_key)
             conn.commit()
         worker.join(timeout=30)
         assert not errors and len(got) == 1
@@ -622,16 +635,17 @@ def test_startup_leaves_the_indexes_to_a_replica_that_holds_the_lock(pg, monkeyp
     ran = []
     monkeypatch.setattr(se, "ENSURE_INDEX_LOCK_WAIT", "300ms")
     monkeypatch.setattr(se, "_ensure_search_indexes", lambda factory, engine: ran.append(engine))
+    lock_key = _index_lock_key(pg)
     holder_engine = create_engine(_PG_URL, poolclass=NullPool)
     try:
         with holder_engine.connect() as conn:
-            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_lock(:k, hashtext(:s))"), lock_key)
             conn.commit()
             started = time.monotonic()
             se.ensure_search_indexes(pg, "engine")  # returns, doesn't raise
             assert time.monotonic() - started < 5
             assert ran == []
-            conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": se.SEARCH_INDEX_LOCK_KEY})
+            conn.execute(text("SELECT pg_advisory_unlock(:k, hashtext(:s))"), lock_key)
             conn.commit()
         se.ensure_search_indexes(pg, "engine")
         assert ran == ["engine"]

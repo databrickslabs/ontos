@@ -40,7 +40,11 @@ class DataProductFileModel(FileModel[DataProductDb]):
     @classmethod
     def to_yaml_dict(cls, entity: DataProductDb) -> Dict[str, Any]:
         """The product's ODPS export (``GET /data-products/{id}/odps/export``): every
-        field the import stores, in a document the ODPS import reads back."""
+        field the import stores, in a document the ODPS import reads back.
+
+        The system's export: it carries the product's compliance template values
+        and the values an import kept apart, so a Git round trip or a restore
+        keeps them."""
         with _readable(entity) as (session, product):
             return _odps_document(session, str(product.id))
 
@@ -77,8 +81,10 @@ def _readable(entity: DataProductDb) -> Iterator[Tuple[Session, DataProductDb]]:
 
 
 def _odps_document(session: Session, product_id: str) -> Dict[str, Any]:
-    """The ODPS export of a stored product, read in ``session``."""
+    """The ODPS export of a stored product, read in ``session``, with full read access
+    to its compliance values (a system export, not a user's)."""
     from src.common.app_state import get_app_state_manager
+    from src.controller.compliance_template_exchange import ValuesReadAccess
     from src.controller.data_products_manager import DataProductsManager
     from src.controller.tags_manager import TagsManager
 
@@ -86,4 +92,6 @@ def _odps_document(session: Session, product_id: str) -> Dict[str, Any]:
         db=session, notifications_manager=get_app_state_manager('notifications_manager'),
         tags_manager=TagsManager(),
     )
-    return manager.build_odps_export(product_id, db=session)
+    return manager.build_odps_export(
+        product_id, db=session, compliance_read=ValuesReadAccess(values=True),
+    )

@@ -294,6 +294,34 @@ class RdfTriplesRepository(CRUDBase[RdfTripleDb, dict, dict]):
             RdfTripleDb.subject_uri == subject_uri
         ).all()
 
+    def current_objects_for_subjects(
+        self, db: Session, subject_uris: List[str], predicate_uri: str,
+    ) -> Dict[str, List[str]]:
+        """Object values of one predicate per subject, in the SERVED (current) graph
+        only (unowned rows, or rows of the current concept version). Used to index
+        concept synonyms (skos:altLabel) on the products that link the concept."""
+        out: Dict[str, List[str]] = {}
+        subjects = list(dict.fromkeys(subject_uris))
+        for start in range(0, len(subjects), 500):
+            chunk = subjects[start:start + 500]
+            rows = (
+                db.query(RdfTripleDb.subject_uri, RdfTripleDb.object_value)
+                .outerjoin(ConceptVersionDb, ConceptVersionDb.id == RdfTripleDb.concept_version_id)
+                .filter(
+                    RdfTripleDb.subject_uri.in_(chunk),
+                    RdfTripleDb.predicate_uri == predicate_uri,
+                    or_(
+                        RdfTripleDb.concept_version_id.is_(None),
+                        ConceptVersionDb.is_current.is_(True),
+                    ),
+                )
+                .all()
+            )
+            for subject, value in rows:
+                if value:
+                    out.setdefault(subject, []).append(value)
+        return out
+
     def subjects_without_triples(self, db: Session, subject_uris: List[str]) -> List[str]:
         """The subjects, of those given, that have no triples left in any context."""
         subjects = list(dict.fromkeys(subject_uris))

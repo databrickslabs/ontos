@@ -90,6 +90,17 @@ class StartupSeedError(RuntimeError):
     """
 
 
+def ensure_default_tag_namespace(db, tags_manager) -> None:
+    """Create the default tag namespace if missing, and commit it.
+
+    The helper only flushes (its request callers commit with their own work), and the
+    startup session is its own transaction: without this commit a fresh database would
+    lose the namespace when the session closes.
+    """
+    tags_manager.get_or_create_default_namespace(db, user_email="system@startup.ucapp")
+    db.commit()
+
+
 # Demo data SQL file path
 DEMO_DATA_SQL_FILE = Path(__file__).parent.parent / "data" / "demo_data_retail.sql"
 
@@ -508,7 +519,13 @@ def initialize_managers(app: FastAPI):
 
         # Instantiate other managers, passing the settings_manager instance if needed
         audit_manager = AuditManager(settings=settings, db_session=db_session)
-        app.state.users_manager = UsersManager(ws_client=ws_client)
+        try:
+            from src.common.workspace_client import get_directory_lookup_client
+            lookup_client = get_directory_lookup_client(settings)
+        except Exception:
+            logger.warning("No short-timeout directory client; group reads use the main client", exc_info=True)
+            lookup_client = None
+        app.state.users_manager = UsersManager(ws_client=ws_client, lookup_client=lookup_client)
         app.state.audit_manager = audit_manager
         app.state.authorization_manager = AuthorizationManager(
             settings_manager=app.state.settings_manager 
@@ -607,7 +624,7 @@ def initialize_managers(app: FastAPI):
             # Ensure default tag namespace exists (using a new session for this setup task)
             with session_factory() as setup_db:
                 try:
-                    tags_manager.get_or_create_default_namespace(setup_db, user_email="system@startup.ucapp")
+                    ensure_default_tag_namespace(setup_db, tags_manager)
                     logger.info("Default tag namespace ensured.")
                 except Exception as e_ns:
                     logger.error(f"Failed to ensure default tag namespace: {e_ns}", exc_info=True)

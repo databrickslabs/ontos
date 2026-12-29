@@ -30,13 +30,15 @@ def log_system_action(
     action: str,
     success: bool,
     details: Optional[Dict[str, Any]] = None,
+    session_factory: Optional[Any] = None,
 ) -> None:
     """Audit an action the app takes outside a request, where no AuditManager is at hand.
 
     Writes the same entry as ``AuditManager.log_action`` (audit file and
-    database, in its own session), without a client IP.
+    database, in its own session), without a client IP. ``session_factory``: where
+    that session comes from (default: the app's).
     """
-    session_factory = get_session_factory()
+    session_factory = session_factory or get_session_factory()
     if not session_factory:
         get_logger(__name__).error("Cannot log audit action: DB session factory not available.")
         return

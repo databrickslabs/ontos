@@ -227,19 +227,22 @@ def _agreement_delivery_inline():
 
 @pytest.fixture(autouse=True)
 def _own_search_lock_keys(monkeypatch):
-    """The search index and reconcile advisory locks are database-wide, so under xdist
-    a test holding one on a worker (or a reconcile in another schema) would stall or
-    skip another worker's test. Each test gets its own keys, read by the app code at
-    call time. ``search_lock_keys`` hands them to a test that loads its own copy of a
-    job module (the reindex job)."""
+    """The search index, rebuild and reconcile advisory locks are keyed on
+    (key, hashtext(schema)). The PG suites use a throwaway schema per test, but a test
+    that holds a lock from a plain connection, or two tests on the same schema (public),
+    would still stall or skip another xdist worker's test. So each test also gets its
+    own first keys, read by the app code at call time. They are 32-bit (the two-key
+    lock form) and never the production keys 866001-866003. ``search_lock_keys`` hands
+    them to a test that loads its own copy of a job module (the reindex job)."""
     import uuid
 
     from src.repositories import search_engine, search_repository
 
-    base = 0x5EA0_0000_0000 + (uuid.uuid4().int % 0x1_0000_0000) * 2
+    base = 0x4000_0000 + (uuid.uuid4().int % 0x0FFF_FFFF) * 4  # base + 2 < 2**31
     monkeypatch.setattr(search_engine, "SEARCH_INDEX_LOCK_KEY", base)
     monkeypatch.setattr(search_repository, "RECONCILE_LOCK_KEY", base + 1)
-    return {"index": base, "reconcile": base + 1}
+    monkeypatch.setattr(search_repository, "SEARCH_REBUILD_LOCK_KEY", base + 2)
+    return {"index": base, "reconcile": base + 1, "rebuild": base + 2}
 
 
 @pytest.fixture()
@@ -258,15 +261,23 @@ def _fresh_lifecycle_cache():
     lifecycle_service.invalidate()
 
 
-@pytest.fixture(autouse=True)
-def _fresh_group_lookup_backoff():
-    """After a failed owner-group lookup the workspace isn't asked for a minute
-    (#1784, per process): one test's failure must not skip the next test's lookup."""
-    from src.common.workflow_executor import _reset_group_lookup_backoff
+def _no_workspace_for_group_membership():
+    raise RuntimeError('no workspace for group membership in tests')
 
-    _reset_group_lookup_backoff()
+
+@pytest.fixture(autouse=True)
+def _no_group_directory():
+    """Group membership (``GroupDirectory``, #1789) reads no workspace in tests.
+
+    Its cache is per process, and its default client would wait for the fake
+    DATABRICKS_HOST to time out. A test that needs members installs its own
+    directory with ``set_group_directory``.
+    """
+    from src.common.group_membership import GroupDirectory, set_group_directory
+
+    set_group_directory(GroupDirectory(client_factory=_no_workspace_for_group_membership))
     yield
-    _reset_group_lookup_backoff()
+    set_group_directory(None)
 
 
 @pytest.fixture(scope="function", autouse=True)

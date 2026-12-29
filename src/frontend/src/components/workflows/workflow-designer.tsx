@@ -179,6 +179,7 @@ import {
   joinRoleAndPrincipals,
   roleSelectValue,
   splitRoleAndPrincipals,
+  workflowPrincipalLabel,
   workflowPrincipalValue,
 } from '@/lib/workflow-principals';
 import { ActionSpinner } from '@/components/ui/action-spinner';
@@ -2751,6 +2752,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                                   value={split.principals}
                                   onChange={setPrincipals}
                                   pickValue={workflowPrincipalValue}
+                                  valueLabel={workflowPrincipalLabel}
                                   placeholder={t('workflows:designer.customPrincipals.addPlaceholder')}
                                   aria-label={t('workflows:designer.notification.additionalRecipientsAria')}
                                 />
@@ -2903,6 +2905,7 @@ export default function WorkflowDesigner({ workflowId }: WorkflowDesignerProps) 
                                   value={split.principals}
                                   onChange={setPrincipals}
                                   pickValue={workflowPrincipalValue}
+                                  valueLabel={workflowPrincipalLabel}
                                   placeholder={t('workflows:designer.customPrincipals.addPlaceholder')}
                                   aria-label={t('workflows:designer.approval.additionalApproversAria')}
                                 />

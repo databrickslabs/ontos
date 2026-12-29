@@ -266,6 +266,15 @@ Body: { "configuration": { "param1": "value1", ... }, "version": 3 }
 Saves the configuration and, if the workflow is installed, updates the job's
 schedule and parameter defaults where they changed.
 
+- **App-derived values aren't refreshed by a save.** The job's parameter defaults
+  also carry values the app fills in at install time: the database host, the
+  schema and the app version. A save pushes the parameter defaults only when the
+  configuration's own parameters changed, and it doesn't read the job's current
+  defaults. So after the app moved to another database host or schema, or was
+  upgraded, a save that leaves the parameters as they are keeps the old values in
+  the job. **Reinstall the workflow** (uninstall, then install) to refresh them.
+  Manual runs from Ontos aren't affected: they pass the current values at run time.
+
 - `version` is the version read with GET. If another save came in since, the
   request is refused with **409** `jobs_config_stale` and nothing is saved; read
   the configuration again and reapply the change. Send it to avoid overwriting

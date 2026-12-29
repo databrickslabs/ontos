@@ -6,7 +6,10 @@ from sqlalchemy.orm import Session
 
 from src.common.logging import get_logger
 from src.common.dependencies import DBSessionDep, CurrentUserDep, get_tags_manager, AuditManagerDep, AuditCurrentUserDep
-from src.common.authorization import PermissionChecker
+from src.common.authorization import PermissionChecker, get_user_details_from_sdk
+from src.common.asset_access import canonical_asset_id, readable_asset_id_set
+from src.common.entity_metadata_access import ensure_asset_entity_readable, is_asset_entity_type
+from src.common.manager_dependencies import get_auth_manager
 from src.common.features import FeatureAccessLevel
 from src.controller.tags_manager import TagsManager
 from src.models.users import UserInfo # For CurrentUserDep
@@ -276,17 +279,36 @@ async def get_tag(
 @router.get("/tags/{tag_id}/entities", response_model=List[dict])
 async def get_entities_for_tag(
     tag_id: UUID,
+    request: Request,
     db: DBSessionDep,
     entity_type: Optional[str] = Query(None, description="Filter by entity type (e.g., data_product, data_contract, dataset)"),
     manager: TagsManager = Depends(get_tags_manager),
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_ONLY)),
 ):
-    """Get all entities that have this tag assigned."""
+    """Get all entities that have this tag assigned.
+
+    Assets are listed only when the user may read them (the asset read rule,
+    ``asset_access``); the other entity types are all listed.
+    """
     # Verify tag exists
     tag = manager.get_tag(db, tag_id=tag_id)
     if not tag:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found")
-    return manager.get_entities_for_tag(db, tag_id=tag_id, entity_type=entity_type)
+    entities = manager.get_entities_for_tag(db, tag_id=tag_id, entity_type=entity_type)
+    if not any(is_asset_entity_type(e["entity_type"]) for e in entities):
+        return entities
+    # Not get_assets_manager (503 when unwired): without it, a reader of every
+    # asset still gets the whole list, and others get no asset (fail closed).
+    assets_manager = getattr(request.app.state, "assets_manager", None)
+    readable = readable_asset_id_set(request, db, user_details, assets_manager)
+    if readable is None:
+        return entities
+    return [
+        e for e in entities
+        if not is_asset_entity_type(e["entity_type"])
+        or canonical_asset_id(e["entity_id"]) in readable
+    ]
 
 
 @router.get("/tags/fqn/{fully_qualified_name:path}", response_model=Tag, name="get_tag_by_fqn")
@@ -568,17 +590,32 @@ async def delete_namespace_permission(
         )
 
 # --- Generic Entity Tagging Routes ---
-# Reads use tags:READ_ONLY (widely granted, drives entity detail panels).
+async def _asset_tags_need_asset_write(
+    entity_type: str,
+    request: Request,
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
+    auth_manager=Depends(get_auth_manager),
+) -> None:
+    """Asset tags are also written by the asset routes, which require assets READ_WRITE."""
+    if entity_type == "asset":
+        await PermissionChecker('assets', FeatureAccessLevel.READ_WRITE)(request, user_details, auth_manager)
+
+# Reads use tags:READ_ONLY (widely granted, drives entity detail panels); an
+# asset's tags also need the asset to be readable, as its notes (asset_access).
 # Writes use tags:READ_WRITE; per-namespace permissions are additionally enforced
 # inside TagsManager via TagNamespacePermission.
 @router.get("/entities/{entity_type}/{entity_id}/tags", response_model=List[AssignedTag])
 async def list_entity_tags(
     entity_type: str,
     entity_id: str,
+    request: Request,
     db: DBSessionDep,
     manager: TagsManager = Depends(get_tags_manager),
+    user_details: UserInfo = Depends(get_user_details_from_sdk),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_ONLY)),
 ):
+    if is_asset_entity_type(entity_type):
+        ensure_asset_entity_readable(request, db, user_details, entity_id)
     return manager.list_assigned_tags(db, entity_id=entity_id, entity_type=entity_type)
 
 @router.post("/entities/{entity_type}/{entity_id}/tags:set", response_model=List[AssignedTag])
@@ -593,6 +630,7 @@ async def set_entity_tags(
     audit_user: AuditCurrentUserDep,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(_asset_tags_need_asset_write),
 ):
     success = False
     details = {
@@ -638,6 +676,7 @@ async def add_tag_to_entity_route(
     assigned_value: Optional[str] = None,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(_asset_tags_need_asset_write),
 ):
     success = False
     details = {
@@ -682,6 +721,7 @@ async def remove_tag_from_entity_route(
     audit_user: AuditCurrentUserDep,
     manager: TagsManager = Depends(get_tags_manager),
     _: None = Depends(PermissionChecker('tags', FeatureAccessLevel.READ_WRITE)),
+    __: None = Depends(_asset_tags_need_asset_write),
 ):
     success = False
     details = {

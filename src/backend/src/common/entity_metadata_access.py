@@ -165,6 +165,22 @@ def _asset_readable(request: Request, db, user_details, entity_id: Optional[str]
     return True
 
 
+def is_asset_entity_type(entity_type: Optional[str]) -> bool:
+    """Whether a stored or requested entity type means an asset, whatever its case."""
+    return _is_asset(entity_type)
+
+
+def ensure_asset_entity_readable(request: Request, db, user_details, entity_id: Optional[str]) -> None:
+    """403 ``asset_read_denied`` unless the user may read the asset ``entity_id``.
+
+    The answer the asset's notes, links and documents give (``_ensure_asset``), for
+    the other routes that serve data of an asset by its id (its tags). An id that
+    is no asset id is readable only by a user who reads every asset.
+    """
+    if not _asset_readable(request, db, user_details, entity_id):
+        _read_denied()
+
+
 def readable_row_filter(request: Request, db, user_details) -> Callable[[str, str], bool]:
     """``(entity_type, entity_id) -> bool``: may the user read a row stored on that entity?
 

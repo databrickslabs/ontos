@@ -302,6 +302,9 @@ def _entity_id(entity: Any) -> str:
 def row_session(row: Any) -> Optional[Session]:
     """The session an ORM ``row`` is attached to; None for anything else (API models,
     dicts, detached rows)."""
+    from src.common.read_projection import ReadProjection
+    if isinstance(row, ReadProjection):
+        return row._read_session
     if row is None or isinstance(row, (dict, str)):
         return None
     try:

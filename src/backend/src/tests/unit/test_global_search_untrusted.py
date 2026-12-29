@@ -21,7 +21,11 @@ class _Index:
 
 def test_document_rows_are_untrusted_with_their_provenance(monkeypatch):
     monkeypatch.setattr(vis, 'applied_visibility', lambda ctx, visibility: 'all')
-    monkeypatch.setattr(vis, 'allowed_ids_by_type', lambda *a, **k: {})
+
+    async def _no_restriction(*_a, **_k):
+        return {}
+
+    monkeypatch.setattr(vis, 'allowed_ids_by_type', _no_restriction)
     monkeypatch.setattr(vis, 'annotate', lambda ctx, rows: None)
     monkeypatch.setattr(read_access, 'allowed_project_ids_by_type', lambda *a, **k: {})
     monkeypatch.setattr(read_access, 'allowed_features', lambda ctx: None)

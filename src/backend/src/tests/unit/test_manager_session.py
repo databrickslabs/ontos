@@ -308,3 +308,36 @@ def test_a_savepoint_rollback_keeps_the_uncommitted_warning(factory, caplog):
         session.info["_manager_flushed"] = True  # as after an ORM flush
         session.begin_nested().rollback()
     assert "uncommitted changes" in caplog.text
+
+
+def test_independent_read_returns_connection_and_restores_outer_scope(engine, factory):
+    db = ManagerSession(factory)
+    with manager_session_scope():
+        outer = db.current()
+        with manager_session_scope(independent=True):
+            assert db.current() is not outer
+            db.execute(text('SELECT 1'))
+            assert engine.pool.checkedout() == 1
+        assert engine.pool.checkedout() == 0
+        assert db.current() is outer
+
+
+def test_independent_decorated_read_cleans_up_on_error(engine, factory):
+    db = ManagerSession(factory)
+
+    @manager_session_scope(independent=True)
+    def read(fail):
+        db.execute(text('SELECT 1'))
+        if fail:
+            raise ValueError('read failed')
+        return 1
+
+    with manager_session_scope():
+        outer = db.current()
+        with pytest.raises(ValueError, match='read failed'):
+            read(True)
+        assert engine.pool.checkedout() == 0
+        assert db.current() is outer
+        assert read(False) == 1
+        assert engine.pool.checkedout() == 0
+        assert db.current() is outer

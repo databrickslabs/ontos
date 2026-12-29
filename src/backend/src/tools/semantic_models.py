@@ -539,6 +539,7 @@ class ExecuteSparqlQueryTool(BaseTool):
             return ToolResult(
                 success=False,
                 error=str(e),
+                error_code=getattr(e, "code", None) or None,
                 data={"results": []}
             )
         except Exception as e:

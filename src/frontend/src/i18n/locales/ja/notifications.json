@@ -310,6 +310,10 @@
   "complianceRunVisibility": {
     "notShown": "閲覧できないもの {{count}} 件"
   },
+  "workflowGroupGone": {
+    "title": "承認者グループがワークスペースに存在しません",
+    "description": "ワークフロー「{{workflow}}」のステップ「{{step}}」: グループ「{{group}}」(ID {{groupId}}) はワークスペースに存在しなくなりました。保留中の承認は誰にも届かないため、再割り当てが必要です。ステップの承認者を変更してから、待機中のリクエストを判断するか再開してください。"
+  },
   "metadataGeneration": {
     "reviewAssigned": {
       "title": "レビュー待ちの生成された説明",

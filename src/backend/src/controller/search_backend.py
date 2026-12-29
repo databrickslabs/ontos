@@ -46,11 +46,13 @@ class SearchBackend(ABC):
         include_facets: bool = True,
         fields: Optional[List[str]] = None,
         allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+        mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Paginated/faceted search (MCP tools).
 
         ``allowed_ids_by_type`` (index type -> the only index ids kept for that
-        type) applies before pagination and facets.
+        type) applies before pagination and facets. ``mode`` overrides the Settings
+        search mode (evaluation); backends without fusion ignore it.
         """
 
     def match_ids(
@@ -60,6 +62,7 @@ class SearchBackend(ABC):
         type_filter: Optional[str] = None,
         filters: Optional[Dict[str, Optional[str]]] = None,
         allowed_ids_by_type: Optional[Dict[str, Iterable[str]]] = None,
+        mode: Optional[str] = None,
     ) -> List[str]:  # pragma: no cover - overridden
         """Index ids that ``search`` would match, unpaginated (no result rows)."""
         raise NotImplementedError
@@ -67,6 +70,7 @@ class SearchBackend(ABC):
     @abstractmethod
     def search_items(
         self, query: str, *, limit: int = 200, types: Optional[Iterable[str]] = None,
+        mode: Optional[str] = None,
     ) -> List[SearchIndexItem]:
         """Ranked items for the REST path; the caller applies permission filtering.
 
@@ -106,7 +110,7 @@ class InMemoryBackend(SearchBackend):
 
     def search(self, query, *, type_filter=None, filters=None, allowed_features=None,
                limit=25, offset=0, include_facets=True, fields=None,
-               allowed_ids_by_type=None) -> Dict[str, Any]:
+               allowed_ids_by_type=None, mode=None) -> Dict[str, Any]:
         return search_scoring.search_index(
             self._m.index, query, self._m.config,
             type_filter=type_filter, filters=filters,
@@ -115,13 +119,13 @@ class InMemoryBackend(SearchBackend):
         )
 
     def match_ids(self, query, *, type_filter=None, filters=None,
-                  allowed_ids_by_type=None) -> List[str]:
+                  allowed_ids_by_type=None, mode=None) -> List[str]:
         return search_scoring.match_ids(
             self._m.index, query, self._m.config, type_filter=type_filter, filters=filters,
             allowed_ids_by_type=allowed_ids_by_type,
         )
 
-    def search_items(self, query, *, limit=200, types=None) -> List[SearchIndexItem]:
+    def search_items(self, query, *, limit=200, types=None, mode=None) -> List[SearchIndexItem]:
         index = self._m.index
         if types is not None:
             wanted = set(types)
@@ -347,39 +351,85 @@ class PostgresBackend(SearchBackend):
     def _config(self):
         return self._config_provider() if self._config_provider else None
 
+    def resolve_mode(self, config: Any, mode: Optional[str] = None) -> str:
+        """``lexical`` | ``semantic`` | ``hybrid`` for this query. The Settings default
+        is ``lexical``, so an unset mode keeps the keyword ranking. ``auto`` is hybrid
+        when semantic search is on; ``semantic`` without it falls back to lexical."""
+        requested = (mode or (config.hybrid.mode.value if config is not None else "lexical")).lower()
+        if requested == "auto":
+            return "hybrid" if self.semantic_enabled else "lexical"
+        if requested == "semantic" and not self.semantic_enabled:
+            return "lexical"
+        return requested if requested in ("lexical", "semantic", "hybrid") else "lexical"
+
+    def _query_vector(self, query: str) -> Optional[List[float]]:
+        from src.controller.search_scoring import is_list_query, tokenize
+        q = (query or "").strip()
+        # tag: queries are answered from tags alone; don't pay for an embedding.
+        if self._query_vectors is None or is_list_query(q) or q.lower().startswith("tag:") or not tokenize(q):
+            return None
+        try:
+            return self._query_vectors.get(query)
+        except Exception as e:  # endpoint down: answer from the keyword lists
+            logger.warning(f"Query embedding failed; searching without the semantic list: {e}")
+            return None
+
     def search(self, query, *, type_filter=None, filters=None, allowed_features=None,
                limit=25, offset=0, include_facets=True, fields=None,
-               allowed_ids_by_type=None) -> Dict[str, Any]:
+               allowed_ids_by_type=None, mode=None) -> Dict[str, Any]:
         from src.repositories import search_repository
+        config = self._config()
+        resolved = self.resolve_mode(config, mode)
+        qvec = self._query_vector(query) if resolved != "lexical" else None
         with self._session_factory() as db:
-            return search_repository.search(
-                db, query, type_filter=type_filter, filters=filters,
+            if resolved == "lexical":
+                return search_repository.search(
+                    db, query, type_filter=type_filter, filters=filters,
+                    allowed_features=allowed_features, limit=limit, offset=offset,
+                    include_facets=include_facets, fields=fields,
+                    allowed_ids_by_type=allowed_ids_by_type, config=config,
+                    engine=self.engine, trgm_threshold=self._trgm_threshold,
+                )
+            return search_repository.hybrid_search(
+                db, query, query_vector=qvec, mode=resolved, type_filter=type_filter, filters=filters,
                 allowed_features=allowed_features, limit=limit, offset=offset,
-                include_facets=include_facets, fields=fields,
-                allowed_ids_by_type=allowed_ids_by_type, config=self._config(),
-                engine=self.engine, trgm_threshold=self._trgm_threshold,
+                include_facets=include_facets, fields=fields, allowed_ids_by_type=allowed_ids_by_type,
+                config=config, engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 
     def match_ids(self, query, *, type_filter=None, filters=None,
-                  allowed_ids_by_type=None) -> List[str]:
+                  allowed_ids_by_type=None, mode=None) -> List[str]:
         from src.repositories import search_repository
+        config = self._config()
+        resolved = self.resolve_mode(config, mode)
+        qvec = self._query_vector(query) if resolved != "lexical" else None
         with self._session_factory() as db:
             return search_repository.match_ids(
                 db, query, type_filter=type_filter, filters=filters,
-                allowed_ids_by_type=allowed_ids_by_type, config=self._config(),
+                allowed_ids_by_type=allowed_ids_by_type, config=config,
                 engine=self.engine, trgm_threshold=self._trgm_threshold,
+                query_vector=qvec, mode=resolved,
             )
 
-    def search_items(self, query, *, limit=200, types=None, allowed_features=None,
+    def search_items(self, query, *, limit=200, types=None, mode=None, allowed_features=None,
                      allowed_ids_by_type=None) -> List[SearchIndexItem]:
         """Ranked items for REST. The permission rules are applied in SQL, before
         ``limit``: ``allowed_features`` (feature ids) and ``allowed_ids_by_type``."""
         from src.repositories import search_repository
+        config = self._config()
+        resolved = self.resolve_mode(config, mode)
+        qvec = self._query_vector(query) if resolved != "lexical" else None
         with self._session_factory() as db:
-            return search_repository.search_index_items(
-                db, query, limit=limit, types=types, allowed_features=allowed_features,
-                allowed_ids_by_type=allowed_ids_by_type, config=self._config(),
-                engine=self.engine, trgm_threshold=self._trgm_threshold,
+            if resolved == "lexical":
+                return search_repository.search_index_items(
+                    db, query, limit=limit, types=types, allowed_features=allowed_features,
+                    allowed_ids_by_type=allowed_ids_by_type, config=config,
+                    engine=self.engine, trgm_threshold=self._trgm_threshold,
+                )
+            return search_repository.hybrid_search_items(
+                db, query, query_vector=qvec, mode=resolved, limit=limit, types=types,
+                allowed_features=allowed_features, allowed_ids_by_type=allowed_ids_by_type,
+                config=config, engine=self.engine, trgm_threshold=self._trgm_threshold,
             )
 
     # --- writes during a reconcile ------------------------------------------

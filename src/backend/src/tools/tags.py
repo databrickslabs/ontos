@@ -4,6 +4,7 @@ Tags tools for LLM.
 Tools for managing tags and assigning them to app objects.
 """
 
+import asyncio
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 from src.common.features import FeatureAccessLevel
@@ -74,7 +75,9 @@ class SearchTagsTool(BaseTool):
 
         try:
             # Tag index items store the namespace under extra_data['category'].
-            data = ctx.search_manager.query_index(
+            # Off the event loop: the query may be embedded by a remote endpoint (#1061).
+            data = await asyncio.to_thread(
+                ctx.search_manager.query_index,
                 query,
                 type_filter="tag",
                 filters={"category": namespace},
@@ -554,6 +557,11 @@ class AssignTagToEntityTool(BaseTool):
     ) -> ToolResult:
         """Assign a tag to an entity."""
         logger.info(f"[assign_tag_to_entity] Starting - entity_type={entity_type}, entity_id={entity_id}, tag_id={tag_id}")
+        # Asset tags are also written by the asset routes, which require assets READ_WRITE
+        if entity_type == "asset":
+            refusal = permission_refusal(ctx, "assets", FeatureAccessLevel.READ_WRITE, self.name)
+            if refusal:
+                return refusal
         # An entity of a product or contract the caller can't read is answered
         # like a missing one.
         refusal = read_access.unreadable_target(
@@ -628,6 +636,10 @@ class RemoveTagFromEntityTool(BaseTool):
     ) -> ToolResult:
         """Remove a tag from an entity."""
         logger.info(f"[remove_tag_from_entity] Starting - entity_type={entity_type}, entity_id={entity_id}, tag_id={tag_id}")
+        if entity_type == "asset":
+            refusal = permission_refusal(ctx, "assets", FeatureAccessLevel.READ_WRITE, self.name)
+            if refusal:
+                return refusal
         # An entity of a product or contract the caller can't read is answered
         # like a missing one.
         refusal = read_access.unreadable_target(

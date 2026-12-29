@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, AlertCircle, Pencil, Trash2,
-  MapPin, Globe, Calendar, User, Tag, FileJson, Network, GitBranch,
+  MapPin, Globe, Calendar, User, FileJson, Network, GitBranch,
   LayoutGrid, Share2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -40,6 +40,7 @@ import { OwnershipPanel } from '@/components/common/ownership-panel';
 import { CommentSidebar } from '@/components/comments';
 import { RatingPanel } from '@/components/ratings';
 import EntityMetadataPanel from '@/components/metadata/entity-metadata-panel';
+import EntityTagsPanel from '@/components/metadata/entity-tags-panel';
 import EntityQualityPanel from '@/components/quality/entity-quality-panel';
 import { SectionGate } from '@/components/common/section-gate';
 import ConceptSelectDialog from '@/components/semantic/concept-select-dialog';
@@ -443,23 +444,6 @@ export default function AssetDetailView() {
                 </div>
               </div>
 
-              {/* Tags */}
-              {asset.tags && asset.tags.length > 0 && (
-                <>
-                  <Separator className="my-4" />
-                  <div>
-                    <Label className="text-xs text-muted-foreground flex items-center gap-1 mb-2">
-                      <Tag className="h-3 w-3" /> {t('common:labels.tags')}
-                    </Label>
-                    <div className="flex flex-wrap gap-1">
-                      {asset.tags.map((tag) => (
-                        <Badge key={tag} variant="secondary" className="text-xs">{tag}</Badge>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              )}
-
               {/* Linked Business Concepts */}
               {(semanticLinks.length > 0 || canEditSemanticLinks) && (
                 <>
@@ -659,6 +643,11 @@ export default function AssetDetailView() {
 
       {/* Ownership Panel */}
       <OwnershipPanel objectType="asset" objectId={assetId!} canAssign={canWrite} className="mb-6" />
+
+      {/* Tags Panel (shared tag store, with values): every asset type carries tags
+          (matrix: .cursor/rules/10-entity-panel-matrix.mdc, Tags row) */}
+      {/* Asset tag writes need assets write access too (tags_routes), so the editor follows canWrite */}
+      <EntityTagsPanel entityId={assetId!} entityType="asset" canEdit={canWrite} onSaved={() => fetchAsset(true)} />
 
       {/* Quality Panel (hidden when empty for users who can't add measurements) */}
       <SectionGate section="quality" resetKey={assetId} render={canWrite ? 'show' : 'showIfContent'}>

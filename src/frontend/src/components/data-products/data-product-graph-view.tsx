@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactFlow, {
     Node,
@@ -365,7 +365,20 @@ const DataProductGraphView: React.FC<DataProductGraphViewProps> = ({ products, p
     }, [products, productTypes, navigate, t]);
 
     // Reinstate state hooks for controlled component
-    const [nodes, _setNodes, onNodesChange] = useNodesState(initialElements.nodes);
+    const [nodes, setNodes, onNodesChange] = useNodesState(initialElements.nodes);
+
+    // useNodesState only reads its initial nodes, so types that load (or change)
+    // after the graph opened wouldn't reach the badges. Hand them to the
+    // existing nodes, keeping their positions.
+    useEffect(() => {
+        setNodes((current) =>
+            current.map((node) =>
+                node.data.productTypes === productTypes
+                    ? node
+                    : { ...node, data: { ...node.data, productTypes } },
+            ),
+        );
+    }, [productTypes, setNodes]);
     const [edges, _setEdges, onEdgesChange] = useEdgesState(initialElements.edges);
 
     const tableButtonVariant = viewMode === 'table' ? 'secondary' : 'ghost';

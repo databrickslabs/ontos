@@ -34,9 +34,8 @@ import { usePermissions } from '@/stores/permissions-store';
 import { FeatureAccessLevel } from '@/types/settings';
 import { useNotificationsStore } from '@/stores/notifications-store';
 import DataProductGraphView from '@/components/data-products/data-product-graph-view';
-import { DataProductTypeBadge } from '@/components/data-products/data-product-type-badge';
+import { dataProductTypeColumn, useDataProductTypeTableData } from '@/components/data-products/data-product-type-column';
 import { useDataProductTypes } from '@/hooks/use-data-product-types';
-import { dataProductTypeLabel, productTypeKeyOf } from '@/lib/data-product-types';
 import useBreadcrumbStore from '@/stores/breadcrumb-store';
 import { useDomains } from '@/hooks/use-domains';
 import DomainBadgeList from '@/components/ui/domain-badge-list';
@@ -277,6 +276,7 @@ export default function DataProducts() {
 
     return filtered;
   }, [products, showMySubscriptions, subscriptionsLoaded, mySubscribedProductIds, searchParams]);
+  const tableProducts = useDataProductTypeTableData(displayedProducts, productTypes);
 
   // Function to refetch products list
   const fetchProducts = async () => {
@@ -668,30 +668,7 @@ export default function DataProducts() {
         )
       },
     },
-    {
-      id: "productType",
-      // Sort by what the badge shows; products without a type sort last.
-      accessorFn: (row) => {
-        const key = productTypeKeyOf(row);
-        if (!key) return undefined;
-        const type = productTypes.find((candidate) => candidate.key === key);
-        return type ? dataProductTypeLabel(type, t) : key;
-      },
-      sortUndefined: 'last',
-      header: ({ column }: { column: Column<DataProduct, unknown> }) => (
-        <Button variant="ghost" onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}>
-          {t('table.type')} <ChevronDown className="ml-2 h-4 w-4" />
-        </Button>
-      ),
-      cell: ({ row }) => {
-        const typeKey = productTypeKeyOf(row.original);
-        return typeKey ? (
-          <DataProductTypeBadge typeKey={typeKey} types={productTypes} />
-        ) : (
-          t('common:states.notAvailable')
-        );
-      },
-    },
+    dataProductTypeColumn(productTypes, t),
     {
       accessorKey: "status",
       header: ({ column }: { column: Column<DataProduct, unknown> }) => (
@@ -856,7 +833,7 @@ export default function DataProducts() {
           {viewMode === 'table' ? (
             <DataTable
               columns={columns}
-              data={displayedProducts}
+              data={tableProducts}
               searchColumn="name"
               storageKey="data-products-sort"
               toolbarActions={

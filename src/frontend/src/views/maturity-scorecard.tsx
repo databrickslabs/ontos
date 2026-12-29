@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { Download, Loader2 } from 'lucide-react';
+import { Download } from 'lucide-react';
+import {
+  LoadingSkeleton, SkeletonBlock, SkeletonLine,
+} from '@/components/common/list-view-skeleton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -316,12 +319,15 @@ export default function MaturityScorecard() {
       </Card>
 
       {loading && !card && (
-        <div
-          className="flex items-center gap-2 text-muted-foreground"
-          data-testid="scorecard-loading"
-        >
-          <Loader2 className="h-4 w-4 animate-spin" />
-          {t('maturity-scorecard:states.loading')}
+        <div data-testid="scorecard-loading">
+          <LoadingSkeleton
+            label={t('maturity-scorecard:states.loading')}
+            contentClassName="space-y-3"
+          >
+            <SkeletonBlock height="h-24" className="rounded-lg" />
+            <SkeletonLine width="w-2/3" />
+            <SkeletonLine width="w-1/2" />
+          </LoadingSkeleton>
         </div>
       )}
 

@@ -11,13 +11,14 @@
 import math
 import os
 import re
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
 
 from src.common.search_config_loader import SearchConfigLoader
 from src.common.search_embeddings import (
-    EmbeddingInputRejected, EmbeddingSchemaMismatch, EmbeddingStats, QueryEmbeddingCache,
+    DatabricksEmbedder, EmbeddingInputRejected, EmbeddingSchemaMismatch, EmbeddingStats, QueryEmbeddingCache,
 )
 from src.common.search_interfaces import SearchIndexItem
 from src.controller.search_backend import PostgresBackend
@@ -325,6 +326,43 @@ def test_switching_the_model_re_embeds_everything(pgv):
     with factory() as db:
         models = db.execute(text("SELECT DISTINCT embedding_model FROM search_documents")).all()
     assert [m for (m,) in models] == ["model-b"]
+
+
+class _VersionedEmbedder(DatabricksEmbedder):
+    """The real embedder's model key (endpoint + SEARCH_EMBEDDING_MODEL_VERSION) over
+    the concept vectors, so no endpoint is needed."""
+
+    def __init__(self, version=None):
+        super().__init__(SimpleNamespace(), MODEL, DIM, model_version=version)
+        self._fake = ConceptEmbedder()
+        self.stats = self._fake.stats
+
+    def embed(self, texts):
+        return self._fake.embed(texts)
+
+
+def test_bumping_the_model_version_re_embeds_everything(pgv):
+    """Same endpoint name, new SEARCH_EMBEDDING_MODEL_VERSION: every row is pending
+    again and is re-embedded, not just marked current (#1097)."""
+    factory, engine = pgv
+    _worker(factory, engine).run_until_idle()           # embedded under the endpoint name
+    unversioned = _VersionedEmbedder()
+    stats = _worker(factory, engine, unversioned).run_until_idle()
+    assert stats.get("embedded", 0) == 0 and unversioned.stats.calls == 0  # no version: same key
+
+    v2 = _VersionedEmbedder("2")
+    assert _pending(factory, f"{MODEL}@2") == len(ITEMS)
+    stats = _worker(factory, engine, v2).run_until_idle()
+    assert stats["embedded"] == len(ITEMS) and stats["unchanged"] == 0
+    assert v2.stats.texts == len(ITEMS)
+    assert _pending(factory, f"{MODEL}@2") == 0
+    with factory() as db:
+        models = db.execute(text("SELECT DISTINCT embedding_model FROM search_documents")).all()
+    assert [m for (m,) in models] == [f"{MODEL}@2"]
+
+    again = _VersionedEmbedder("2")                     # a restart on the same version
+    _worker(factory, engine, again).run_until_idle()
+    assert again.stats.calls == 0
 
 
 def test_a_switch_also_retries_rows_set_aside_under_the_old_model(pgv):

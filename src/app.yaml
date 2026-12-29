@@ -16,6 +16,17 @@ env:
   - name: "SEARCH_BACKEND"
     value: "postgres"
 
+  # Semantic search (optional, off while unset): a Databricks embedding serving
+  # endpoint, added as an app resource with CAN_QUERY. SEARCH_EMBEDDING_DIM must match
+  # its output size (1024 for databricks-gte-large-en).
+  # - name: "SEARCH_EMBEDDING_ENDPOINT"
+  #   value: "databricks-gte-large-en"
+  # Optional model version: documents are embedded per endpoint name plus this value,
+  # so bumping it (after the endpoint now serves a new model version under the same
+  # name) re-embeds every document in the background. Unset = the endpoint name alone.
+  # - name: "SEARCH_EMBEDDING_MODEL_VERSION"
+  #   value: "1"
+
   - name: "PYTHONPATH"
     value: "./backend:${PYTHONPATH}"
   - name: "PYTHONUNBUFFERED"

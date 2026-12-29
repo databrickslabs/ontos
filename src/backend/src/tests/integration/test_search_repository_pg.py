@@ -272,3 +272,28 @@ def test_search_scores_once_per_request(seeded):
     scoring = [s for s in statements if "WITH b0 AS" in s]
     assert len(scoring) == 1, scoring
     assert sum("search_matches_" in s for s in statements) >= 2
+
+
+def test_match_ids_keeps_bm25_hits_when_hybrid_has_no_vector(seeded, monkeypatch):
+    """#1097 Isaac review: with the embedder off (or failing) hybrid still fuses
+    the keyword and BM25 lists. The visibility stage's match_ids must keep the
+    BM25-only hits too, or the final search loses them."""
+    from types import SimpleNamespace
+
+    from src.models.search_config import HybridConfig, SearchConfig
+
+    config = SearchConfig(hybrid=HybridConfig(bm25_weight=1.0))
+    engine = SimpleNamespace(has_bm25=True, has_trgm=False, name="test", installed=set(),
+                             reason=None)
+    # "churn" matches product::1 by keyword; BM25 also ranks product::2
+    monkeypatch.setattr(repo, "bm25_rank", lambda *a, **k: [("product::2", 1.0)])
+
+    found = repo.hybrid_search(seeded, "churn", query_vector=None, mode="hybrid",
+                               config=config, engine=engine, limit=50)
+    ids = repo.match_ids(seeded, "churn", query_vector=None, mode="hybrid",
+                         config=config, engine=engine)
+
+    assert {r["id"] for r in found["results"]} == {"1", "2"}  # result rows carry bare ids
+    assert sorted(ids) == ["product::1", "product::2"]
+    # lexical stays the keyword matches alone
+    assert repo.match_ids(seeded, "churn", config=config, engine=engine) == ["product::1"]

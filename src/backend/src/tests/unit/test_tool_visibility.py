@@ -326,3 +326,66 @@ class TestScopedButNotActive:
         assert {r['id'] for r in res.data['products']} == set()
         res = _call(world, SUE, 'search_data_products', query='*', visibility='readable')
         assert {r['id'] for r in res.data['products']} == {draft.id, dep.id}
+
+
+class TestVisibilityMatchOffTheLoop:
+    """#1097 review (P2): hybrid/auto embeds the query inside the backend's
+    ``match_ids``, which the visibility stage calls once per type before the
+    search. That embedding must run on a worker thread, not the event loop, and
+    the request's Session must stay on the loop thread (no shared use)."""
+
+    @pytest.fixture
+    def probe(self, world, monkeypatch):
+        import threading
+
+        from sqlalchemy import event
+
+        seen = {'embed': [], 'query_index': [], 'db': [], 'loop': None}
+        backend = world.search._backend
+        real_match_ids = backend.match_ids
+
+        def _embedding_match_ids(query, **kw):
+            # Where PostgresBackend.match_ids embeds the query (_query_vector)
+            seen['embed'].append(threading.get_ident())
+            return real_match_ids(query, **kw)
+
+        monkeypatch.setattr(backend, 'match_ids', _embedding_match_ids)
+        real_query_index = world.search.query_index
+
+        def _query_index(*a, **kw):
+            seen['query_index'].append(threading.get_ident())
+            return real_query_index(*a, **kw)
+
+        monkeypatch.setattr(world.search, 'query_index', _query_index)
+
+        def _on_execute(_state):
+            seen['db'].append(threading.get_ident())
+
+        event.listen(world.db, 'do_orm_execute', _on_execute)
+        yield seen
+        event.remove(world.db, 'do_orm_execute', _on_execute)
+
+    @pytest.mark.parametrize('tool, key', [
+        ('search_data_products', 'products'),
+        ('search_data_contracts', 'contracts'),
+        ('global_search', 'results'),
+    ])
+    def test_the_visibility_embedding_runs_on_a_worker(self, world, probe, tool, key):
+        import threading
+
+        loop_thread = threading.get_ident()  # asyncio.run drives the loop here
+        res = _call(world, ADMIN, tool, query='orders')
+
+        assert res.success, res.error
+        assert res.data[key]
+        assert probe['embed'], 'the visibility stage matched nothing'
+        assert loop_thread not in probe['embed']
+        assert probe['query_index'] and loop_thread not in probe['query_index']
+        # The request's Session is only used on the loop thread
+        assert probe['db'] and set(probe['db']) == {loop_thread}
+
+    def test_the_results_are_unchanged(self, world, probe):
+        """Still the newest matching version of each family (v2, not v1)."""
+        res = _call(world, ADMIN, 'search_data_products', query='orders')
+        assert {r['id'] for r in res.data['products']} == _product_ids(
+            world, 'published', 'certified', 'v2')

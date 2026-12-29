@@ -14,6 +14,8 @@ from pydantic import ValidationError
 from ruamel.yaml import YAML
 
 from src.models.search_config import (
+    HybridConfig,
+    StemmingConfig,
     SearchConfig,
     DefaultsConfig,
     DefaultFieldsConfig,
@@ -213,6 +215,7 @@ class SearchConfigLoader:
                 inherit_defaults=asset_data.get("inherit_defaults", True),
                 fields=fields,
                 extra_fields=extra_fields,
+                stemming=asset_data.get("stemming"),
             )
         
         # Parse ranking
@@ -223,11 +226,18 @@ class SearchConfigLoader:
             tertiary_sort=self._parse_sort_field(ranking_data.get("tertiary_sort", "title_asc")),
         )
         
+        # Parse hybrid fusion (absent in older files: defaults)
+        hybrid = HybridConfig(**(raw_data.get("hybrid") or {}))
+        # Stemming (absent in older files: off)
+        stemming = StemmingConfig(**(raw_data.get("stemming") or {}))
+
         return SearchConfig(
             version=raw_data.get("version", "1.0"),
             defaults=defaults,
             asset_types=asset_types,
             ranking=ranking,
+            hybrid=hybrid,
+            stemming=stemming,
         )
     
     def _parse_field_config(self, data: dict) -> FieldConfig:
@@ -248,6 +258,7 @@ class SearchConfigLoader:
             priority=data.get("priority", 10),
             boost=data.get("boost", 1.0),
             source=data.get("source"),
+            stemming=data.get("stemming"),
         )
     
     def _parse_sort_field(self, value: str) -> SortField:
@@ -335,6 +346,8 @@ class SearchConfigLoader:
                 "enabled": asset_config.enabled,
                 "inherit_defaults": asset_config.inherit_defaults,
             }
+            if asset_config.stemming is not None:
+                asset_dict["stemming"] = asset_config.stemming
             
             if asset_config.fields:
                 asset_dict["fields"] = {
@@ -362,6 +375,8 @@ class SearchConfigLoader:
             "defaults": defaults,
             "asset_types": asset_types,
             "ranking": ranking,
+            "hybrid": config.hybrid.model_dump(mode="json"),
+            "stemming": config.stemming.model_dump(mode="json"),
         }
     
     def _field_config_to_dict(self, field: FieldConfig) -> dict:
@@ -374,6 +389,8 @@ class SearchConfigLoader:
         }
         if field.source:
             result["source"] = field.source
+        if field.stemming is not None:
+            result["stemming"] = field.stemming
         return result
     
     def update(self, updates: dict) -> SearchConfig:
@@ -408,6 +425,8 @@ class SearchConfigLoader:
                         existing.enabled = asset_data["enabled"]
                     if "inherit_defaults" in asset_data:
                         existing.inherit_defaults = asset_data["inherit_defaults"]
+                    if "stemming" in asset_data:
+                        existing.stemming = asset_data["stemming"]
                     if "fields" in asset_data:
                         for field_name, field_data in asset_data["fields"].items():
                             if field_name in existing.fields:
@@ -431,6 +450,7 @@ class SearchConfigLoader:
                         inherit_defaults=asset_data.get("inherit_defaults", True),
                         fields={k: self._parse_field_config(v) for k, v in asset_data.get("fields", {}).items()},
                         extra_fields={k: self._parse_field_config(v) for k, v in asset_data.get("extra_fields", {}).items()},
+                        stemming=asset_data.get("stemming"),
                     )
         
         if "ranking" in updates:
@@ -441,6 +461,13 @@ class SearchConfigLoader:
                 current.ranking.secondary_sort = self._parse_sort_field(ranking_data["secondary_sort"])
             if "tertiary_sort" in ranking_data:
                 current.ranking.tertiary_sort = self._parse_sort_field(ranking_data["tertiary_sort"])
+
+        if "hybrid" in updates:
+            # Validated as a whole, so an out-of-range value is rejected, not saved.
+            current.hybrid = HybridConfig(**{**current.hybrid.model_dump(), **(updates["hybrid"] or {})})
+
+        if "stemming" in updates:
+            current.stemming = StemmingConfig(**{**current.stemming.model_dump(), **(updates["stemming"] or {})})
         
         # Save and return
         self.save(current)
@@ -454,6 +481,7 @@ class SearchConfigLoader:
             priority=updates.get("priority", existing.priority),
             boost=updates.get("boost", existing.boost),
             source=updates.get("source", existing.source),
+            stemming=updates.get("stemming", existing.stemming),
         )
     
     def _parse_match_type(self, value: str) -> MatchType:

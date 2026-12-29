@@ -1,3 +1,4 @@
+import { propertyIdentityParts } from '@/lib/semantic-property-identity'
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -280,7 +281,8 @@ export default function ConceptsSearch({
             continue;
           }
           case 'data_contract_property': {
-            const [contractId, schemaName, propertyName] = String(link.entity_id).split('#');
+            const [contractId, schemaName, path] = propertyIdentityParts(String(link.entity_id)) || ['', '', []]
+              const propertyName = path.join('.');
             if (contractId) {
               const contractRes = await get<any>(`/api/data-contracts/${contractId}`);
               const contractTitle = contractRes.data?.name || contractRes.data?.info?.title || contractId;

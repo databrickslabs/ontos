@@ -603,3 +603,18 @@ def test_the_route_clears_when_nothing_blocks(route_db):
     }
     route_db.expire_all()
     assert route_db.get(AssetTypeDb, type_id) is None
+
+
+def test_nested_semantic_property_link_goes_with_demo_contract(db_session):
+    from src.db_models.semantic_links import EntitySemanticLinkDb
+    from src.utils.semantic_property_identity import property_entity_id
+    demo_contract = _contract(db_session)
+    link = EntitySemanticLinkDb(id=uuid.uuid4(), entity_type='data_contract_property',
+        entity_id=property_entity_id(demo_contract.id, 's#/%', ['payload', 'id/#%.']), iri='urn:test:Nested')
+    db_session.add(link)
+    db_session.flush()
+    link_id = link.id
+    _, deleted = _clear(db_session, [('data_contracts', 'id', [demo_contract.id])])
+    assert deleted['entity_semantic_links'] == 1
+    db_session.expire_all()
+    assert db_session.get(EntitySemanticLinkDb, link_id) is None

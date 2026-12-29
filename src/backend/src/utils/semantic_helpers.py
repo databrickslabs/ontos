@@ -10,6 +10,7 @@ from typing import List, Dict, Any, Optional, Tuple
 
 from src.controller.semantic_links_manager import SemanticLinksManager
 from src.models.semantic_links import EntitySemanticLinkCreate
+from src.utils.semantic_property_identity import property_entity_id, walk_property_documents
 
 from src.common.logging import get_logger
 logger = get_logger(__name__)
@@ -128,6 +129,7 @@ def process_property_semantic_links(
     authoritative_definitions: List[Dict[str, Any]],
     created_by: Optional[str] = None,
     commit: bool = True,
+    property_path: Optional[List[str]] = None,
 ) -> int:
     """
     Process property-level semantic assignments from authoritativeDefinitions.
@@ -150,7 +152,7 @@ def process_property_semantic_links(
         url, type_ = _extract_url_and_type(auth_def)
         if type_ == SEMANTIC_ASSIGNMENT_TYPE and url:
             try:
-                entity_id = f"{contract_id}#{schema_name}#{property_name}"
+                entity_id = property_entity_id(contract_id, schema_name, property_path or [property_name])
                 iri_tail = url.split('#')[-1].split('/')[-1]
                 semantic_link = EntitySemanticLinkCreate(
                     entity_id=entity_id,
@@ -214,14 +216,11 @@ def process_all_semantic_links_from_odcs(
             # Process property-level semantic assignments
             properties = schema_obj_data.get('properties', [])
             if isinstance(properties, list):
-                for prop_data in properties:
-                    if not isinstance(prop_data, dict):
-                        continue
-
-                    property_name = prop_data.get('name', 'column')
-                    prop_auth_defs = prop_data.get('authoritativeDefinitions', [])
+                for prop_data, path in walk_property_documents(properties):
                     total_created += process_property_semantic_links(
-                        semantic_manager, contract_id, schema_name, property_name, prop_auth_defs, created_by
+                        semantic_manager, contract_id, schema_name, path[-1],
+                        prop_data.get('authoritativeDefinitions', []), created_by,
+                        property_path=list(path),
                     )
 
     if total_created > 0:

@@ -3,7 +3,7 @@
  * concept's glossary page, not a Data Catalog search (#883).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -24,6 +24,13 @@ vi.mock('@/hooks/use-api', () => ({
 }));
 vi.mock('@/stores/permissions-store', () => ({ usePermissions: () => mocks.permissions }));
 vi.mock('@/components/common/maturity-inline', () => ({ MaturityInline: () => null, default: () => null }));
+
+vi.mock('@/components/data-contracts/schema-form-dialog', () => ({
+  default: ({ isOpen, initial, onSubmit }: any) => isOpen ? <div>
+    <pre data-testid="schema-initial">{JSON.stringify(initial)}</pre>
+    <button onClick={() => onSubmit(initial)}>Save schema test</button>
+  </div> : null,
+}));
 
 const PROPERTY_IRI = 'urn:glossary:sales/customer-email';
 const SCHEMA_IRI = 'http://example.com/ontology#Customer';
@@ -48,13 +55,13 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname + location.search}</div>;
 }
 
-function renderContract() {
+function renderContract(columns: any[] = COLUMNS, links?: any[]) {
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === '/api/data-contracts/c-1') return json(CONTRACT);
-    if (url.startsWith('/api/data-contracts/c-1/schemas/customers/properties')) return json({ items: COLUMNS, total: 1 });
-    if (url.startsWith('/api/semantic-links/entity-prefix/data_contract_property/')) {
-      return json([{ id: 'l-1', entity_id: 'c-1#customers#email', entity_type: 'data_contract_property', iri: PROPERTY_IRI, label: 'Customer Email' }]);
+    if (url.startsWith('/api/data-contracts/c-1/schemas/customers/properties')) return json({ items: columns, total: columns.length });
+    if (url.startsWith('/api/semantic-links/entity-prefix?entity_type=data_contract_property&')) {
+      return json(links || [{ id: 'l-1', entity_id: 'c-1#customers#email', entity_type: 'data_contract_property', iri: PROPERTY_IRI, label: 'Customer Email' }]);
     }
     if (url.startsWith('/api/semantic-links/entity/data_contract_schema/')) {
       // Label is an IRI here, so the badge falls back to the IRI's tail
@@ -107,4 +114,41 @@ describe('DataContractDetails concept badges', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(`/concepts/browser/${encodeURIComponent(SCHEMA_IRI)}`);
     expect(openSpy).not.toHaveBeenCalled();
   });
+});
+
+
+it('keys root badges and recursively enriches editor paths without mixing documentation', async () => {
+  const semanticType = 'http://databricks.com/ontology/uc/semanticAssignment';
+  const doc = { url: 'urn:test:documentation', type: 'documentation' };
+  const columns = [{ name: 'id', logicalType: 'string' }, {
+    name: 'payload', logicalType: 'object', properties: [{
+      name: 'id', logicalType: 'string', authoritativeDefinitions: [doc],
+      properties: [{ name: 'id', logicalType: 'string' }],
+    }],
+  }, { name: 'payload.id', logicalType: 'string' }];
+  const links = [
+    ['c-1#customers#id', 'Root concept'],
+    ['c-1/property/customers/payload/id', 'Nested concept'],
+    ['c-1/property/customers/payload/id/id', 'Deep concept'],
+    ['c-1#customers#payload.id', 'Literal concept'],
+  ].map(([entity_id, label], index) => ({ id: String(index), entity_id, label, iri: `urn:test:${index}`, entity_type: 'data_contract_property' }));
+  renderContract(columns, links);
+  const cell = (await screen.findByText('id')).closest('td')!;
+  expect(await within(cell).findByText('Root concept')).toBeInTheDocument();
+  expect(within(cell).queryByText('Nested concept')).not.toBeInTheDocument();
+  expect(within(cell).queryByText('Deep concept')).not.toBeInTheDocument();
+  const literalCell = screen.getByText('payload.id').closest('td')!;
+  expect(await within(literalCell).findByText('Literal concept')).toBeInTheDocument();
+  const editButton = screen.getAllByRole('button', { name: '' }).find(button => button.querySelector('svg.lucide-pencil'))!;
+  expect(editButton).toBeDefined();
+  fireEvent.click(editButton);
+  const initial = JSON.parse((await screen.findByTestId('schema-initial')).textContent!);
+  expect(initial.properties[0].semanticConcepts).toEqual([{ iri: 'urn:test:0', label: 'Root concept' }]);
+  expect(initial.properties[1].properties[0].authoritativeDefinitions).toEqual([doc, { url: 'urn:test:1', type: semanticType }]);
+  expect(initial.properties[1].properties[0].properties[0].semanticConcepts).toEqual([{ iri: 'urn:test:2', label: 'Deep concept' }]);
+  expect(initial.properties[2].semanticConcepts).toEqual([{ iri: 'urn:test:3', label: 'Literal concept' }]);
+  fireEvent.click(screen.getByText('Save schema test'));
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
+  const save = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === 'PUT')!;
+  expect(JSON.parse(String(save[1]?.body)).schema[0].properties).toEqual(initial.properties);
 });

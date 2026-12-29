@@ -792,3 +792,23 @@ class TestComplianceValues:
         assert _compliance_values(db_session, old) == []
         assert sorted(_compliance_values(db_session, new)) == [("ontology_concept", "moved"),
                                                                ("ontology_concept", "target's")]
+
+
+def test_nested_property_cleanup_removes_links_metadata_and_suggestions_only_for_owner(db_session, no_file_deletes):
+    from src.utils.semantic_property_identity import property_entity_id
+    from src.db_models.term_mappings import MappingSuggestionDb
+    ids = ['c_%', 'c_OTHER']
+    paths = [property_entity_id(cid, 's#/%', ['payload', 'id/#%.']) for cid in ids]
+    for entity_id in paths:
+        db_session.add(EntitySemanticLinkDb(entity_type='data_contract_property', entity_id=entity_id, iri=LINK_IRI))
+        db_session.add(RichTextMetadataDb(entity_type='data_contract_property', entity_id=entity_id,
+                                         title='Property notes', content_markdown='Notes', created_by='u'))
+        _suggestion(db_session, 'data_contract_property', entity_id)
+    db_session.commit()
+    removed = remove_entity_data(db_session, entity_type='data_contract', entity_id=ids[0])
+    db_session.commit()
+    assert removed['semantic_links'] == 1
+    assert removed['term_mappings'] == 1
+    assert [row.entity_id for row in db_session.query(EntitySemanticLinkDb).all()] == paths[1:]
+    assert [row.entity_id for row in db_session.query(RichTextMetadataDb).all()] == paths[1:]
+    assert [row.source_entity_id for row in db_session.query(MappingSuggestionDb).all()] == paths[1:]

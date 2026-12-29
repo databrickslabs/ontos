@@ -96,3 +96,51 @@ def test_empty_schema_page_returns_no_rows(client, db_session, nested_contract):
     response = client.get(f'/api/data-contracts/{cid}/schemas/empty/properties')
     assert response.status_code == 200, response.text
     assert response.json() == {'items': [], 'total': 0, 'skip': 0, 'limit': 50}
+
+
+def test_editor_semantic_paths_survive_repeat_save_and_clear_independently(client, db_session):
+    from src.tests.unit.test_odcs_property_hierarchy import _semantic_document, _semantic_assignments
+    from src.db_models.semantic_links import EntitySemanticLinkDb
+    document = _semantic_document()
+    response = client.post('/api/data-contracts', json=document)
+    assert response.status_code == 200, response.text
+    cid = response.json()['id']
+    expected = _semantic_assignments(document['schema'][0]['properties'])
+    for _ in range(2):
+        page = _properties(client, cid, limit=0)
+        assert _semantic_assignments(page['items']) == expected
+        response = client.put(f'/api/data-contracts/{cid}', json={'schema': [{'name': 'events', 'properties': page['items']}]})
+        assert response.status_code == 200, response.text
+        assert _semantic_assignments(_exported_schema(client, cid)[0]['properties']) == expected
+    page = _properties(client, cid, limit=0)
+    page['items'][1]['properties'][0]['authoritativeDefinitions'] = []
+    response = client.put(f'/api/data-contracts/{cid}', json={'schema': [{'name': 'events', 'properties': page['items']}]})
+    assert response.status_code == 200, response.text
+    expected[('payload', 'id')] = []
+    assert _semantic_assignments(_exported_schema(client, cid)[0]['properties']) == expected
+    assert _semantic_assignments(_properties(client, cid, limit=0)['items']) == expected
+    rows = db_session.query(EntitySemanticLinkDb).filter(EntitySemanticLinkDb.entity_id.startswith(cid)).all()
+    assert len(rows) == 9
+    assert all(row.iri != 'urn:test:nested' for row in rows)
+    response = client.put(f'/api/data-contracts/{cid}', json={'schema': [{'name': 'events', 'properties': _properties(client, cid, limit=0)['items']}]})
+    assert response.status_code == 200, response.text
+    assert _semantic_assignments(_exported_schema(client, cid)[0]['properties']) == expected
+
+
+def test_encoded_nested_identity_survives_semantic_api_transport_and_literal_prefix(client):
+    from urllib.parse import quote
+    from src.utils.semantic_property_identity import property_entity_id, nested_property_prefix
+    prefix = nested_property_prefix('c', 's#/%_')
+    entity_id = property_entity_id('c', 's#/%_', ['a/b', 'id#%'])
+    other_id = property_entity_id('c', 's#X%_', ['a/b', 'id#%'])
+    for value in [entity_id, other_id]:
+        response = client.post('/api/semantic-links/', json={
+            'entity_id': value, 'entity_type': 'data_contract_property', 'iri': 'urn:test:Nested',
+        })
+        assert response.status_code == 200, response.text
+    response = client.get('/api/semantic-links/entity-prefix', params={'entity_type': 'data_contract_property', 'entity_id_prefix': prefix})
+    assert response.status_code == 200, response.text
+    assert [row['entity_id'] for row in response.json()] == [entity_id]
+    response = client.get('/api/semantic-links/entity', params={'entity_type': 'data_contract_property', 'entity_id': entity_id})
+    assert response.status_code == 200, response.text
+    assert [row['entity_id'] for row in response.json()] == [entity_id]

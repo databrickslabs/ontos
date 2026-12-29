@@ -2256,7 +2256,25 @@ async def get_schema_properties(
             item["logicalTypeOptions"] = options
         items.append(item)
 
-    return {"items": nest_properties(props, items), "total": total, "skip": skip, "limit": limit}
+    from src.utils.semantic_property_identity import property_entity_id, walk_property_documents, nested_property_prefix
+    from src.utils.semantic_helpers import SEMANTIC_ASSIGNMENT_TYPE
+    from src.repositories.semantic_links_repository import entity_semantic_links_repo
+
+    for row, item in zip(props, items):
+        definitions = [{'url': d.url, 'type': d.type} for d in row.authoritative_definitions]
+        if definitions:
+            item['authoritativeDefinitions'] = definitions
+    nested_items = nest_properties(props, items)
+    links_by_id = {}
+    for prefix in (f'{contract_id}#{schema_name}#', nested_property_prefix(contract_id, schema_name)):
+        for link in entity_semantic_links_repo.list_for_entity_prefix(db, prefix, 'data_contract_property'):
+            links_by_id.setdefault(link.entity_id, []).append(link)
+    for item, path in walk_property_documents(nested_items):
+        links = links_by_id.get(property_entity_id(contract_id, schema_name, path), [])
+        if links:
+            item.setdefault('authoritativeDefinitions', []).extend(
+                {'url': link.iri, 'type': SEMANTIC_ASSIGNMENT_TYPE} for link in links)
+    return {"items": nested_items, "total": total, "skip": skip, "limit": limit}
 
 
 @router.get('/data-contracts/{contract_id}/odcs/export')

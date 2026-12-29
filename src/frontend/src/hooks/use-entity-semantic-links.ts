@@ -38,7 +38,10 @@ export function useEntitySemanticLinks(entityType: string, entityId: string | nu
       setLinks([]);
     }
     if (!key) return;
-    const res = await get<EntitySemanticLink[]>(`/api/semantic-links/entity/${key}`);
+    const url = type === 'data_contract_property'
+      ? `/api/semantic-links/entity?entity_type=${type}&entity_id=${encodeURIComponent(id!)}`
+      : `/api/semantic-links/entity/${key}`;
+    const res = await get<EntitySemanticLink[]>(url);
     if (call === latest.current) setLinks(Array.isArray(res.data) ? res.data : []);
   }, [get]);
 

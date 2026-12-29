@@ -137,6 +137,7 @@ from src.utils.odcs_quality_operators import (
     implementation_page_text, implementation_text, odcs_implementation, odcs_quality_check,
     operator_columns, tags_text,
 )
+from src.utils.semantic_property_identity import property_entity_id, walk_property_documents
 from src.utils.schema_editor_fields import keep_unsent_fields
 from src.utils.property_custom_properties import SCHEMA_PROPERTY_ORDER
 from src.utils.property_custom_properties import (
@@ -1995,6 +1996,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         # test harness's shared single SQLite connection that commit lands on the
         # outer per-test transaction, defeating its rollback and leaking rows across
         # tests; in production it was simply a redundant session + commit per export.
+        for rows, document in property_hierarchies:
+            document['properties'] = nest_properties(rows, document['properties'])
+
         try:
             session_cm = nullcontext(db_session) if db_session is not None else get_db_session()
             with session_cm as db:
@@ -2032,9 +2036,8 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
                         # Property-level semantic assignments
                         if 'properties' in schema_dict:
-                            for prop_dict in schema_dict['properties']:
-                                prop_name = prop_dict['name']
-                                prop_entity_id = f"{db_obj.id}#{schema_name}#{prop_name}"
+                            for prop_dict, path in walk_property_documents(schema_dict['properties']):
+                                prop_entity_id = property_entity_id(str(db_obj.id), schema_name, path)
                                 prop_links = semantic_manager.list_for_entity(entity_id=prop_entity_id, entity_type='data_contract_property')
                                 if prop_links:
                                     if 'authoritativeDefinitions' not in prop_dict:
@@ -2048,10 +2051,6 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         except Exception as e:
             # Log error but don't fail export
             logger.warning(f"Failed to inject semantic assignments during ODCS export: {e}")
-
-        # Keep semantic-link injection above independent of nesting depth.
-        for rows, document in property_hierarchies:
-            document['properties'] = nest_properties(rows, document['properties'])
 
         return odcs
 
@@ -2268,7 +2267,10 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
 
             properties = schema_dict.get('properties', [])
 
+            property_paths = {}
             for prop_dict, prop_id, parent_id, position in property_rows(properties):
+                path = (*property_paths.get(parent_id, ()), prop_dict.get('name', 'column'))
+                property_paths[prop_id] = path
                 logical_type_options = read_type_options(prop_dict)
                 # ontos.* custom properties are type options, not custom properties;
                 # an array's items.logicalType is its item type
@@ -2373,7 +2375,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     SchemaPropertyAuthoritativeDefinitionDb, 'property_id', prop_id, prop_auth_defs,
                 ))
                 if prop_auth_defs and current_user:
-                    prop_semantic_work.append((contract_id, schema_dict.get('name', 'table'), prop_dict.get('name', 'column'), prop_auth_defs))
+                    prop_semantic_work.append((contract_id, schema_dict.get('name', 'table'), path, prop_auth_defs))
 
             # Collect schema-level relationships (ODCS v3.1.0)
             for rel_data in (schema_dict.get('relationships') or []):
@@ -2432,12 +2434,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     created_by=current_user,
                     commit=commit_links,
                 )
-            for cid, sname, pname, auth_defs in prop_semantic_work:
+            for cid, sname, path, auth_defs in prop_semantic_work:
                 process_property_semantic_links(
                     semantic_manager=semantic_manager,
                     contract_id=cid,
                     schema_name=sname,
-                    property_name=pname,
+                    property_name=path[-1],
+                    property_path=list(path),
                     authoritative_definitions=auth_defs,
                     created_by=current_user,
                     commit=commit_links,
@@ -3624,9 +3627,18 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                             SchemaObjectDb.id == existing.id
                         ).delete()
 
-                if schemas_to_create:
+                replaced_names = {s.get('name', '') for s in schemas_to_create} | (set(existing_schemas) - incoming_names)
+                if replaced_names:
                     from src.controller.semantic_links_manager import SemanticLinksManager
                     semantic_manager = SemanticLinksManager(db)
+                    for name in replaced_names:
+                        for _, path in walk_property_documents(stored_objects.get(name, {}).get('properties', [])):
+                            entity_id = property_entity_id(contract_id, name, path)
+                            for link in semantic_manager.list_for_entity(entity_id, 'data_contract_property'):
+                                semantic_manager.remove(link.id, removed_by=current_user, commit=False)
+                if schemas_to_create:
+                    from src.controller.semantic_links_manager import SemanticLinksManager
+                    semantic_manager = semantic_manager or SemanticLinksManager(db)
                     # Object-level quality kept from a recreated object is in
                     # its `quality`; `qualityRules` (below) still replaces it.
                     # Their semantic links are written in the update's commit

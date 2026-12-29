@@ -125,3 +125,63 @@ def test_a_parent_in_another_schema_object_refuses_export(db_session):
     # The FK permits this link; an ODCS schema object cannot contain it.
     with pytest.raises(ValueError, match='parent outside schema object'):
         _manager().build_odcs_from_db(row, db_session, for_export=True)
+
+
+def _semantic_document():
+    document = _document()
+    def prop(name, iri, children=None):
+        value = {'name': name, 'logicalType': 'object' if children else 'string',
+                 'authoritativeDefinitions': [{'url': f'urn:test:{iri}', 'type': 'http://databricks.com/ontology/uc/semanticAssignment'}]}
+        if children:
+            value['properties'] = children
+        return value
+    document['schema'][0]['properties'] = [
+        prop('id', 'root'), prop('payload', 'payload', [prop('id', 'nested'), prop('details', 'details', [prop('id', 'deep')])]),
+        prop('payload.id', 'literal-dot'), prop('/property/events/payload/id', 'literal-marker'),
+        prop('literal#/%2F', 'literal-separators'), prop('a/b#%.', 'parent-separators', [prop('id/#%.', 'child-separators')]),
+    ]
+    return document
+
+
+def _semantic_assignments(properties, parent=()):
+    result = {}
+    for prop in properties:
+        path = (*parent, prop['name'])
+        result[path] = [d['url'] for d in prop.get('authoritativeDefinitions', []) if d['type'] == 'http://databricks.com/ontology/uc/semanticAssignment']
+        result.update(_semantic_assignments(prop.get('properties', []), path))
+    return result
+
+
+def test_semantic_links_persist_distinct_paths_and_export_without_contamination(db_session):
+    from src.db_models.semantic_links import EntitySemanticLinkDb
+    document = _semantic_document()
+    row = _stored(db_session, document)
+    links = db_session.query(EntitySemanticLinkDb).filter_by(entity_type='data_contract_property').all()
+    ids = {link.iri: link.entity_id for link in links if link.entity_id.startswith(row.id)}
+    assert ids['urn:test:root'] == f'{row.id}#events#id'
+    assert ids['urn:test:nested'] == f'{row.id}/property/events/payload/id'
+    assert ids['urn:test:deep'] == f'{row.id}/property/events/payload/details/id'
+    assert ids['urn:test:literal-dot'] == f'{row.id}#events#payload.id'
+    assert ids['urn:test:literal-marker'] == f'{row.id}#events#/property/events/payload/id'
+    assert ids['urn:test:literal-separators'] == f'{row.id}#events#literal#/%2F'
+    assert ids['urn:test:child-separators'] == f'{row.id}/property/events/a%2Fb%23%25./id%2F%23%25.'
+    assert len(set(ids.values())) == len(ids) == 10
+    exported = _manager().build_odcs_from_db(row, db_session, for_export=True)
+    assert _semantic_assignments(exported['schema'][0]['properties']) == _semantic_assignments(document['schema'][0]['properties'])
+
+
+def test_generic_semantic_ingestion_walks_paths_and_preserves_literal_root_keys(db_session):
+    from unittest.mock import patch
+    from src.controller.semantic_links_manager import SemanticLinksManager
+    from src.utils.semantic_helpers import process_all_semantic_links_from_odcs
+    from src.db_models.semantic_links import EntitySemanticLinkDb
+    manager = SemanticLinksManager(db_session)
+    document = _semantic_document()
+    document['schema'][0]['name'] = 'events#/%.'
+    with patch.object(manager, '_add_to_graph'):
+        assert process_all_semantic_links_from_odcs(manager, document['id'], document) == 10
+    rows = db_session.query(EntitySemanticLinkDb).filter(EntitySemanticLinkDb.entity_id.startswith(document['id'])).all()
+    by_iri = {row.iri: row.entity_id for row in rows}
+    assert by_iri['urn:test:root'] == f"{document['id']}#events#/%.#id"
+    assert by_iri['urn:test:nested'] == f"{document['id']}/property/events%23%2F%25./payload/id"
+    assert len(set(by_iri.values())) == 10

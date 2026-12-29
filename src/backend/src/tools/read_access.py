@@ -20,6 +20,7 @@ and for projects the list's visibility (``visible_project_ids``).
 """
 
 from contextlib import nullcontext
+from src.utils.semantic_property_identity import parse_nested_property_id
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.common.features import FeatureAccessLevel
@@ -384,7 +385,8 @@ def owning_row(entity_type: str, entity_id: Any) -> Optional[Tuple[str, str]]:
         return None
     row_id = str(entity_id)
     if kind == CONTRACT_TYPE:
-        row_id = row_id.split("#", 1)[0]
+        nested = parse_nested_property_id(row_id) if entity_type == "data_contract_property" else None
+        row_id = nested[0] if nested else row_id.split("#", 1)[0]
     return kind, row_id
 
 

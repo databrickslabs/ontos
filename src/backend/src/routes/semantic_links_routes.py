@@ -24,6 +24,7 @@ def get_manager(request: Request, db: DBSessionDep) -> SemanticLinksManager:
     return SemanticLinksManager(db, semantic_models_manager=semantic_models_manager)
 
 
+@router.get("/semantic-links/entity", response_model=List[EntitySemanticLink])
 @router.get("/semantic-links/entity/{entity_type}/{entity_id:path}", response_model=List[EntitySemanticLink])
 async def list_links(
     entity_type: str,
@@ -38,6 +39,7 @@ async def list_links(
         raise HTTPException(status_code=500, detail="Failed to list semantic links")
 
 
+@router.get("/semantic-links/entity-prefix", response_model=List[EntitySemanticLink])
 @router.get("/semantic-links/entity-prefix/{entity_type}/{entity_id_prefix:path}", response_model=List[EntitySemanticLink])
 async def list_links_by_entity_prefix(
     entity_type: str,

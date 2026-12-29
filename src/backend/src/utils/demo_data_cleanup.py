@@ -26,6 +26,7 @@ from __future__ import annotations
 import importlib
 import pkgutil
 import uuid
+from src.utils.semantic_property_identity import nested_property_prefix, parse_nested_property_id
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -380,14 +381,16 @@ def _plan_polymorphic(
             conditions.append(column.in_(_typed(column, demo_ids)))
             prefixed = _PREFIXED_IDS.get((table_name, column.name))
             if prefixed and prefixed in demo_rows:
-                conditions.extend(column.startswith(f"{i}#") for i in sorted(demo_rows[prefixed][1]))
+                conditions.extend(column.startswith(f"{i}#", autoescape=True) for i in sorted(demo_rows[prefixed][1]))
+                conditions.extend(column.startswith(nested_property_prefix(i), autoescape=True)
+                                  for i in sorted(demo_rows[prefixed][1]))
         for row in db.execute(select(*pk, *marker, *id_columns).where(or_(*conditions))):
             key = tuple(_key(v) for v in row[:len(pk)])
             if marker and _key(row[len(pk)]) in demo_values:
                 continue  # a demo row itself, deleted with the demo rows
             # (column, id of the demo row it names) for the ends that are set
             ends = [
-                (name, _key(value).split('#', 1)[0])
+                (name, (parse_nested_property_id(_key(value)) or (_key(value).split('#', 1)[0],))[0])
                 for name, value in zip(columns, row[len(pk) + len(marker):])
                 if value is not None
             ]

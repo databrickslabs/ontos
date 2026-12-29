@@ -16,7 +16,7 @@ A comprehensive data governance and management platform built for Databricks Uni
 ## Key Features
 
 ### 📊 Data Products
-Group and manage related Databricks assets (tables, views, functions, models, dashboards) as cohesive, consumable products with clear ownership and lifecycle management.
+Group and manage related Databricks assets (tables, views, functions, models, dashboards) as cohesive, consumable products with clear ownership and lifecycle management. Product types are configurable in Settings > Data Product Types. The Unity Catalog bulk import job can set an optional owner team on the drafts it creates (Settings > Jobs).
 
 ### 📝 Data Contracts
 Define formal specifications for data assets with schema definitions, quality rules, SLOs, and semantic meaning following the ODCS v3.2.0 standard. Contracts written for earlier ODCS versions (v2.2.0 and later) are still imported, and export and upgrade are version-aware.
@@ -48,6 +48,9 @@ Work with Unity Catalog metric views as assets and review the consistency of KPI
 ### ✨ Metadata Generation
 Generate description suggestions for assets and review them in Asset Review before they are applied.
 
+### 📝 Unity Catalog Descriptions
+With `UC_DESCRIPTION_WRITEBACK_ENABLED` on (off by default, also a switch in Settings > General), saving the description of a table, view or column asset writes it to Unity Catalog. The page of a table, view or column asset shows its description history, lets you restore a version or reset it to the Unity Catalog comment, and flags comments changed in Unity Catalog.
+
 ### 🔐 Access Policies
 Write access rules as W3C ODRL policies, validated with SHACL and compiled to Unity Catalog grants. A Grant Ledger tracks the grants Ontos has made.
 
@@ -57,11 +60,21 @@ Record who may decide what, under which conditions, and answer that question for
 ### 🔎 Search
 Search across all entities with configurable keyword ranking, set in Settings > Search. Optional stemming of query terms (off by default) also finds the singular or plural form. With the Postgres search backend and `SEARCH_EMBEDDING_ENDPOINT` set, embeddings are built in the background and the Hybrid mode fuses keyword and semantic results with Reciprocal Rank Fusion; the default mode stays keyword-only.
 
+### ⚙️ Workflows
+- A `before_publish` workflow is a blocking gate: a product or contract is not published until its current version has a passing run.
+- A scheduled workflow runs at most once per Quartz cron slot.
+- Manual runs from the run dialog answer 202 and finish in the background.
+- **Check** in the designer lists validation errors and warnings without saving. Warnings do not block a save.
+
+See the [Workflow Authoring Guide](src/docs/workflow-authoring-guide.md).
+
 ### 🚚 Delivery & Git Sync
 Changes are delivered to Unity Catalog and Git through a durable outbox with retries. **Sync All** writes every entity to the configured Git repository, with optional auto-commit.
 
 ### 🤖 AI Integration (MCP)
 Expose your data governance platform to AI assistants via the Model Context Protocol (MCP), enabling natural language queries and automation.
+
+LLM calls (Ask Ontos, ontology generation, `LLM_CHECK`) go through Unity Gateway. `LLM_ENDPOINT` is now a three-part model service name (for example `system.ai.claude-sonnet-4-5`); a name that is not three-part is treated as a legacy serving endpoint, which is deprecated. Upgrading deployments: see [Migrating an existing deployment](CONFIGURING.md#migrating-an-existing-deployment) and the upgrade notes in the [Release Notes](src/docs/RELEASE_NOTES.md).
 
 ## Architecture
 
@@ -137,6 +150,7 @@ See [Configuring](CONFIGURING.md) for the database setup and the other settings.
 |----------|-------------|
 | [User Guide](src/docs/USER-GUIDE.md) | Comprehensive guide for end users |
 | [Configuring](CONFIGURING.md) | Environment variables, database setup, and deployment |
+| [Release Notes](src/docs/RELEASE_NOTES.md) | What changed in each release, with the upgrade notes |
 | [Contributing](CONTRIBUTING.md) | Development setup, commit guidelines, and release process |
 | [API Docs](http://localhost:8000/docs) | Interactive API documentation (when running locally) |
 | [Compliance DSL Guide](src/docs/compliance-dsl-guide.md) | Quick start for writing compliance rules |
@@ -157,6 +171,8 @@ Ontos supports role-based access control with predefined roles:
 | **Data Producer** | Create and manage data products |
 | **Data Consumer** | Discover and use data products |
 | **Security Officer** | Security features and Access Policies |
+
+Each role can hide features from the menus with **Show in navigation** (visibility only, access levels do not change). In Settings > Roles, navigation presets (Essentials, Data Consumer) set the menus and home of the default roles in one step. A role with the `JOURNEY` home section gets the Journey home.
 
 ## Project Structure
 

@@ -889,6 +889,37 @@
       "secretKeyPlaceholder": "bigquery-sa-key",
       "credentialsPathPlaceholder": "/path/to/service-account-key.json"
     },
+    "errors": {
+      "odf_repository_url_missing": "Saisissez l'URL du dépôt du jeu de données.",
+      "odf_repository_url_invalid": "L'URL du dépôt doit être http(s), sans identifiants, requête ni fragment, et ne pas être une adresse link-local.",
+      "odf_repository_unreachable": "Le dépôt est injoignable.",
+      "odf_object_not_found": "Un objet requis est introuvable dans le dépôt.",
+      "odf_object_too_large": "Un objet du dépôt dépasse la taille autorisée.",
+      "odf_block_hash_invalid": "Le hachage head du dépôt n'est pas un hachage valide.",
+      "odf_block_hash_mismatch": "Un bloc ne correspond pas à son hachage : la chaîne a été modifiée ou est corrompue.",
+      "odf_hash_algorithm_unsupported": "La chaîne utilise un algorithme de hachage autre que SHA3-256.",
+      "odf_block_undecodable": "Un bloc n'a pas pu être décodé.",
+      "odf_block_malformed": "Un bloc est mal formé.",
+      "odf_sequence_mismatch": "Les numéros de séquence des blocs ne sont pas consécutifs.",
+      "odf_seed_missing": "La chaîne ne commence pas par un bloc Seed.",
+      "odf_seed_repeated": "La chaîne contient plus d'un bloc Seed.",
+      "odf_seed_missing_id": "Le bloc Seed n'a pas d'identifiant de jeu de données valide (did:odf).",
+      "odf_dataset_kind_invalid": "Le type de jeu de données du bloc Seed n'est ni Root ni Derivative.",
+      "odf_event_kind_mismatch": "Un bloc contient un événement que son type de jeu de données n'autorise pas.",
+      "odf_chain_cycle": "La chaîne se référence elle-même.",
+      "odf_chain_too_long": "La chaîne a plus de blocs que la limite configurée.",
+      "odf_chain_limit_invalid": "La limite de blocs n'est pas valide.",
+      "odf_dataset_id_mismatch": "L'identifiant du jeu de données diffère de celui du dépôt."
+    },
+    "odf": {
+      "name": "Open Data Fabric",
+      "experimental": "expérimental",
+      "configTitle": "Configuration d'Open Data Fabric",
+      "experimentalNotice": "Expérimental et en lecture seule. Enregistre un jeu de données et valide les hachages de sa chaîne de métadonnées ; cela ne prouve pas qui a écrit les données.",
+      "repositoryUrl": "URL du dépôt du jeu de données",
+      "repositoryUrlPlaceholder": "https://example.org/odf/my-dataset",
+      "repositoryUrlHelp": "Emplacement HTTP(S) qui sert refs/head et blocks/ d'un jeu de données."
+    },
     "snowflake": {
       "configTitle": "Configuration Snowflake",
       "account": "Identifiant de compte",

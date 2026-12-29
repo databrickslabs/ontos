@@ -148,6 +148,16 @@ Understanding these foundational concepts will help you effectively use Ontos.
 **Currently Available:**
 - **Databricks/Unity Catalog**: Full support for all UC object types including AI/BI metrics
 
+**Experimental (off by default):**
+- **Open Data Fabric (ODF/Kamu)**: read-only. Set `ODF_ADAPTER_ENABLED=true` and the connection type
+  "Open Data Fabric (experimental)" appears in Settings > Connectors. A connection points at the HTTP(S)
+  repository of one dataset (it serves `refs/head` and `blocks/`) and registers it as an `ODF Dataset` asset
+  (`odf_dataset`): the `did:odf` id, dataset kind, description and keywords (`SetInfo`), license (`SetLicense`)
+  and head hash. Ontos recomputes the SHA3-256 hash of every block of the metadata chain and checks the links
+  before mapping anything. This proves the chain is intact against the head the repository reports; ODF blocks
+  carry no signature, so it does not prove who wrote them. Lineage and the manifest evidence are not part of
+  this slice, and a FlatBuffers block reader is not included yet (blocks are read in their JSON form).
+
 **Planned Connectors:**
 - **Snowflake**: Tables, views, streams, stages, functions
 - **Apache Kafka**: Topics, Schema Registry schemas

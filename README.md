@@ -79,7 +79,7 @@ Ontos is designed to run as a **Databricks App**:
 - Python 3.11 - 3.12
 - Node.js 20.19+ or 22.12+ (24 recommended, see `src/frontend/.nvmrc`; includes npm)
 - Hatch (Python build tool)
-- PostgreSQL (for local development)
+- PostgreSQL (for local development); see [Local PostgreSQL Setup](CONFIGURING.md#local-postgresql-setup) for creating the database and user
 
 ### Installation
 
@@ -95,8 +95,10 @@ npm install
 # Copy and configure backend environment
 cd ../../src/backend
 cp .env.example .env
-# Edit .env with your configuration
+# Edit .env: the PostgreSQL credentials and the workspace option below
 ```
+
+The backend needs a workspace client. Either set `DATABRICKS_HOST` in `.env` to your workspace and sign in with `databricks auth login`, or, for UI-only work without a workspace, start the backend with `MOCK_WORKSPACE_CLIENT=true` set in the shell (it is read from the environment, not from `.env`).
 
 ### Running Locally
 
@@ -110,6 +112,7 @@ npm run dev:frontend
 ```bash
 cd src
 hatch -e dev run dev-backend
+# UI-only, without a workspace: MOCK_WORKSPACE_CLIENT=true hatch -e dev run dev-backend
 ```
 
 - Frontend: http://localhost:3000

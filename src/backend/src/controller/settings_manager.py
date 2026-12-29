@@ -2558,6 +2558,41 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
             self._db.rollback()
             return None
 
+    def get_app_role_for_update(self, role_id: str) -> Optional[AppRole]:
+        """The role, its row locked (SELECT ... FOR NO KEY UPDATE) until ``update_app_role`` commits.
+
+        The update route checks the rename lock against this name: read unlocked, a
+        concurrent rename could commit in between, and the check would compare
+        against a stale name and let the update write the old one back. NO KEY UPDATE
+        serializes role updates but not team member writes, whose foreign key check on
+        the role takes FOR KEY SHARE.
+        """
+        from src.db_models.settings import AppRoleDb
+
+        try:
+            role_db = (
+                self._db.query(AppRoleDb)
+                .filter(AppRoleDb.id == role_id)
+                .with_for_update(key_share=True)
+                .populate_existing()
+                .first()
+            )
+        except SQLAlchemyError:
+            self._db.rollback()
+            raise
+        return self._map_db_to_api(role_db) if role_db else None
+
+    def release_app_role_lock(self) -> None:
+        """End the transaction ``get_app_role_for_update`` opened, when no update commits it.
+
+        The lock is taken on this manager's long-lived session: a refused or failed update
+        would otherwise keep the row locked, and the transaction open, for later callers.
+        """
+        try:
+            self._db.rollback()
+        except SQLAlchemyError:
+            logger.warning("Rolling back after a refused role update failed", exc_info=True)
+
     def get_app_role_by_name(self, role_name: str) -> Optional[AppRole]:
         """Retrieves a specific application role by name."""
         try:
@@ -2685,6 +2720,13 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                 feature_ids=unknown,
             )
 
+    def count_team_role_overrides(self, role_id: str) -> int:
+        """How many team member overrides use the role. They store its id (#1453), so a
+        rename rewrites none of them: they keep the role and show its new name."""
+        return self._db.query(TeamMemberDb).filter(
+            TeamMemberDb.app_role_override_id == str(role_id),
+        ).count()
+
     def update_app_role(
         self,
         role_id: str,
@@ -2709,7 +2751,9 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
 
             # Validate name uniqueness if name is being changed
             if role_update.name is not None and role_update.name != role_db.name:
-                existing_role = self.get_app_role_by_name(role_name=role_update.name)
+                # The repository directly: get_app_role_by_name swallows a database error with
+                # a rollback, which would end the transaction holding the route's row lock
+                existing_role = self.app_role_repo.get_by_name(db=self._db, name=role_update.name)
                 if existing_role and str(existing_role.id) != role_id:
                     logger.warning(f"Attempted to update role {role_id} with duplicate name: {role_update.name}")
                     raise ValueError(f"Role with name '{role_update.name}' already exists.")
@@ -2731,6 +2775,7 @@ class SettingsManager(DeliveryMixin, ThreadBoundDb):
                     self._db, role_id, role_update.approver_roles
                 )
             
+            # A rename needs nothing more: team overrides store the role id (#1453)
             self._db.commit()
             logger.info(f"Successfully updated role (ID: {role_id})")
             result = self._map_db_to_api(updated_role_db)

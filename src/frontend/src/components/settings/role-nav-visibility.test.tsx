@@ -166,6 +166,14 @@ describe('roleSaveErrorText', () => {
     }, t)).toBe("Unknown features can't be hidden from the navigation: search, x");
   });
 
+  it('translates a locked role name (#1872)', () => {
+    expect(roleSaveErrorText({
+      error: "The name of role 'Steward' is locked.",
+      errorCode: 'role_name_locked',
+      errorParams: { role_name: 'Steward' },
+    }, t)).toBe("This role's name is locked. Only an Ontos admin can rename it.");
+  });
+
   it('falls back to the API text, and is null on success', () => {
     expect(roleSaveErrorText({ error: 'Invalid role data', errorCode: null }, t))
       .toBe('Invalid role data');

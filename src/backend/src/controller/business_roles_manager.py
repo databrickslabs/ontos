@@ -90,6 +90,13 @@ class BusinessRolesManager:
                 raise ConflictError("Business role name conflict.")
             raise
 
+    def count_owner_assignments(self, db: Session, *, role_id: UUID) -> dict:
+        """Owner assignments that are current (active) and past (inactive or removed), for the rename
+        confirmation: a rename changes how history reads too."""
+        query = db.query(BusinessOwnerDb).filter(BusinessOwnerDb.role_id == role_id)
+        current = query.filter(BusinessOwnerDb.is_active.is_(True)).count()
+        return {"current": current, "past": query.filter(BusinessOwnerDb.is_active.is_(False)).count()}
+
     def get_workflow_usage(self, db: Session, *, role_id: UUID) -> List[dict]:
         """Workflows with a step that references this business role (``business:<id>``).
 
@@ -116,6 +123,24 @@ class BusinessRolesManager:
             if role_uuid in business_role_refs([row.config]):
                 usage.setdefault(str(row.id), row.name)
         return [{"id": wf_id, "name": name} for wf_id, name in usage.items()]
+
+    def get_role_for_update(self, db: Session, *, role_id: UUID) -> Optional[BusinessRoleRead]:
+        """The role, its row locked until ``db``'s transaction ends (the update's).
+
+        The update route checks the rename lock against this name; read unlocked, a
+        concurrent rename could commit in between and the update write the old name back.
+        """
+        # FOR NO KEY UPDATE, not _lock_role's FOR UPDATE: it serializes against other
+        # updates and the delete, but not against owner assignments, whose foreign key
+        # check takes FOR KEY SHARE
+        db_role = (
+            db.query(BusinessRoleDb)
+            .filter(BusinessRoleDb.id == role_id)
+            .with_for_update(key_share=True)
+            .populate_existing()
+            .first()
+        )
+        return self._to_read(db_role) if db_role else None
 
     def _lock_role(self, db: Session, role_id: UUID) -> Optional[BusinessRoleDb]:
         """The role row, locked (SELECT ... FOR UPDATE) until the transaction ends.

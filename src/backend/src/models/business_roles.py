@@ -39,6 +39,8 @@ class BusinessRoleUpdate(BaseModel):
     is_system: Optional[bool] = None
     status: Optional[BusinessRoleStatus] = None
     is_approver: Optional[bool] = None
+    # An Ontos admin's explicit override to rename the role (#1872); never stored or returned
+    allow_rename: bool = Field(False, exclude=True)
 
 
 class BusinessRoleRead(BusinessRoleBase):

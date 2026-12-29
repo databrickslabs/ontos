@@ -333,3 +333,18 @@ class TestSemanticHelpers:
         # Should only process the one with a valid URL
         assert result == 1
         mock_semantic_manager.add.assert_called_once()
+
+@pytest.mark.parametrize('level', ['schema', 'property'])
+def test_semantic_failure_is_best_effort_by_default_but_strict_for_replacement(level):
+    manager = Mock()
+    manager.add.side_effect = RuntimeError('Injected semantic persistence failure')
+    kwargs = dict(semantic_manager=manager, contract_id='c', schema_name='events',
+                  authoritative_definitions=[{'url': 'urn:test:Concept', 'type': SEMANTIC_ASSIGNMENT_TYPE}],
+                  commit=False)
+    helper = process_schema_semantic_links
+    if level == 'property':
+        helper = process_property_semantic_links
+        kwargs.update(property_name='id', property_path=['payload', 'id'])
+    assert helper(**kwargs) == 0
+    with pytest.raises(RuntimeError, match='Injected semantic persistence failure'):
+        helper(**kwargs, strict=True)

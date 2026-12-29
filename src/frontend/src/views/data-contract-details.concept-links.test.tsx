@@ -2,7 +2,7 @@
  * Concept badges on a contract (column-level and schema-level) open the
  * concept's glossary page, not a Data Catalog search (#883).
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -11,11 +11,12 @@ import DataContractDetails from './data-contract-details';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
+  canReadSemantic: true,
   // The lifecycle reads of the status badge answer nothing here
   get: vi.fn(async (url?: string) => (
     url?.startsWith('/api/lifecycle') ? { data: null, error: 'not found' } : { data: [] }
   )),
-  permissions: { hasPermission: () => true, getPermissionLevel: () => 'Admin', isLoading: false, availableRoles: [], appliedRoleId: null },
+  permissions: { hasPermission: (feature: string) => feature !== 'semantic-models' || mocks.canReadSemantic, getPermissionLevel: () => 'Admin', isLoading: false, availableRoles: [], appliedRoleId: null },
 }));
 
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: mocks.toast }) }));
@@ -55,12 +56,17 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname + location.search}</div>;
 }
 
-function renderContract(columns: any[] = COLUMNS, links?: any[]) {
+function renderContract(columns: any[] = COLUMNS, links?: any[], linkResult: 'success' | 'failure' | 'pending' | 'partial-failure' | 'malformed' = 'success') {
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === '/api/data-contracts/c-1') return json(CONTRACT);
     if (url.startsWith('/api/data-contracts/c-1/schemas/customers/properties')) return json({ items: columns, total: columns.length });
     if (url.startsWith('/api/semantic-links/entity-prefix?entity_type=data_contract_property&')) {
+      if (linkResult === 'pending') return new Promise<Response>(() => {});
+      if (linkResult === 'malformed') return json({ items: [] });
+      if (linkResult === 'failure' || (linkResult === 'partial-failure' && decodeURIComponent(url).includes('/property/'))) {
+        return Promise.resolve(new Response('Unavailable', { status: 503 }));
+      }
       return json(links || [{ id: 'l-1', entity_id: 'c-1#customers#email', entity_type: 'data_contract_property', iri: PROPERTY_IRI, label: 'Customer Email' }]);
     }
     if (url.startsWith('/api/semantic-links/entity/data_contract_schema/')) {
@@ -87,6 +93,7 @@ function renderContract(columns: any[] = COLUMNS, links?: any[]) {
   return { openSpy };
 }
 
+beforeEach(() => { mocks.canReadSemantic = true; });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('DataContractDetails concept badges', () => {
@@ -152,3 +159,29 @@ it('keys root badges and recursively enriches editor paths without mixing docume
   const save = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === 'PUT')!;
   expect(JSON.parse(String(save[1]?.body)).schema[0].properties).toEqual(initial.properties);
 });
+
+
+it.each(['no-read', 'failed-read', 'pending', 'partial-failure', 'malformed', 'successful-empty'] as const)(
+  'schema editor preserves API semantics unless an authoritative read succeeds: %s', async mode => {
+    mocks.canReadSemantic = mode !== 'no-read';
+    const semantic = { url: 'urn:test:stored', type: 'http://databricks.com/ontology/uc/semanticAssignment' };
+    const documentation = { url: 'urn:test:documentation', type: 'documentation' };
+    const columns = [{ name: 'payload', logicalType: 'object', authoritativeDefinitions: [semantic],
+      properties: [{ name: 'id', logicalType: 'string', authoritativeDefinitions: [documentation, semantic] }] }];
+    renderContract(columns, [], mode === 'failed-read' ? 'failure'
+      : mode === 'no-read' || mode === 'successful-empty' ? 'success' : mode);
+    await screen.findByText('payload');
+    const editButton = screen.getAllByRole('button', { name: '' }).find(button => button.querySelector('svg.lucide-pencil'))!;
+    fireEvent.click(editButton);
+    const initial = JSON.parse((await screen.findByTestId('schema-initial')).textContent!);
+    const expectedRoot = mode === 'successful-empty' ? [] : [semantic];
+    const expectedChild = mode === 'successful-empty' ? [documentation] : [documentation, semantic];
+    expect(initial.properties[0].authoritativeDefinitions).toEqual(expectedRoot);
+    expect(initial.properties[0].properties[0].authoritativeDefinitions).toEqual(expectedChild);
+    fireEvent.click(screen.getByText('Save schema test'));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
+    const save = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === 'PUT')!;
+    expect(JSON.parse(String(save[1]?.body)).schema[0].properties).toEqual(initial.properties);
+    if (mode === 'no-read') expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/semantic-links/entity-prefix'))).toBe(false);
+  },
+);

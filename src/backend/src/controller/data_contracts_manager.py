@@ -2197,9 +2197,13 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         custom_property_ids: Optional[Dict[str, Dict[str, Dict[str, str]]]] = None,
         include_object_quality: bool = False,
         from_document: bool = False,
+        strict_semantic_links: bool = False,
     ):
         """
         Create schema objects and properties for a contract using bulk inserts.
+
+        ``strict_semantic_links``: propagate link errors so a replacing update
+        rolls back the schema and its old links together. Imports stay best-effort.
         
         Assigns UUIDs in Python to avoid per-row db.flush() round-trips.
         ``custom_property_ids``: per schema and property name, the ODCS ids of
@@ -2433,6 +2437,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     authoritative_definitions=auth_defs,
                     created_by=current_user,
                     commit=commit_links,
+                    strict=strict_semantic_links,
                 )
             for cid, sname, path, auth_defs in prop_semantic_work:
                 process_property_semantic_links(
@@ -2444,6 +2449,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                     authoritative_definitions=auth_defs,
                     created_by=current_user,
                     commit=commit_links,
+                    strict=strict_semantic_links,
                 )
 
     @staticmethod
@@ -3647,6 +3653,7 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
                         custom_property_ids=custom_property_ids,
                         include_object_quality=True,
                         semantic_manager=semantic_manager, commit_links=False,
+                        strict_semantic_links=True,
                     )
             
             # Handle contract-level context (ODCS v3.2.0) if provided: replace-all.

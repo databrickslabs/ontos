@@ -144,3 +144,71 @@ def test_encoded_nested_identity_survives_semantic_api_transport_and_literal_pre
     response = client.get('/api/semantic-links/entity', params={'entity_type': 'data_contract_property', 'entity_id': entity_id})
     assert response.status_code == 200, response.text
     assert [row['entity_id'] for row in response.json()] == [entity_id]
+
+
+def test_schema_replacement_rolls_back_all_links_and_rows_if_nested_link_add_fails(client, db_session, monkeypatch):
+    from copy import deepcopy
+    from sqlalchemy.orm import Session
+    from src.controller.semantic_links_manager import SemanticLinksManager
+    from src.db_models.data_contracts import DataContractDb
+    from src.db_models.semantic_links import EntitySemanticLinkDb
+
+    semantic_type = 'http://databricks.com/ontology/uc/semanticAssignment'
+    def definition(iri):
+        return [{'url': iri, 'type': semantic_type}]
+    name = f'Semantic rollback {uuid.uuid4().hex}'
+    response = client.post('/api/data-contracts', json={
+        'name': name, 'version': '1.0.0', 'status': 'active', 'apiVersion': 'v3.1.0',
+        'schema': [{'name': 'events', 'description': 'Original schema', 'properties': [
+            {'name': 'id', 'logicalType': 'string', 'description': 'Original root',
+             'authoritativeDefinitions': definition('urn:test:old-root')},
+            {'name': 'payload', 'logicalType': 'object', 'properties': [
+                {'name': 'id', 'logicalType': 'string', 'description': 'Original child',
+                 'authoritativeDefinitions': definition('urn:test:old-nested')},
+            ]},
+        ]}],
+    })
+    assert response.status_code == 200, response.text
+    cid = response.json()['id']
+    schema = _exported_schema(client, cid)
+    # Commit the seed independently of the failing request's rollback, matching
+    # an existing contract in production rather than an uncommitted fixture.
+    db_session.commit()
+    db_session.get_bind().commit()
+    def snapshot():
+        with Session(bind=db_session.get_bind()) as fresh:
+            contract = fresh.get(DataContractDb, cid)
+            objects = fresh.query(SchemaObjectDb).filter_by(contract_id=cid).all()
+            object_ids = [obj.id for obj in objects]
+            properties = fresh.query(SchemaPropertyDb).filter(SchemaPropertyDb.object_id.in_(object_ids)).all()
+            links = fresh.query(EntitySemanticLinkDb).filter(EntitySemanticLinkDb.entity_id.startswith(cid)).all()
+            return (contract.name,
+                    sorted((obj.id, obj.name, obj.description) for obj in objects),
+                    sorted((p.id, p.name, p.description, p.parent_property_id) for p in properties),
+                    sorted((str(link.id), link.entity_id, link.iri) for link in links))
+    before = snapshot()
+    changed = deepcopy(schema)
+    changed[0]['description'] = 'Changed schema'
+    changed[0]['properties'][0]['description'] = 'Changed root'
+    changed[0]['properties'][0]['authoritativeDefinitions'] = definition('urn:test:new-root')
+    changed[0]['properties'][1]['properties'][0]['authoritativeDefinitions'] = definition('urn:test:new-nested')
+    original_add = SemanticLinksManager.add
+    written = []
+    def add_or_fail(manager, payload, *args, **kwargs):
+        if payload.iri == 'urn:test:new-nested':
+            raise RuntimeError('Injected nested semantic write failure')
+        result = original_add(manager, payload, *args, **kwargs)
+        written.append(payload.iri)
+        return result
+    monkeypatch.setattr(SemanticLinksManager, 'add', add_or_fail)
+    from unittest.mock import Mock
+    add_graph, remove_graph = Mock(), Mock()
+    monkeypatch.setattr(SemanticLinksManager, '_add_to_graph', add_graph)
+    monkeypatch.setattr(SemanticLinksManager, '_remove_from_graph', remove_graph)
+    response = client.put(f'/api/data-contracts/{cid}', json={'name': name + ' changed', 'schema': changed})
+    assert 'urn:test:new-root' in written  # a real root write precedes the nested failure
+    assert response.status_code == 500, response.text
+    assert snapshot() == before  # fresh ORM session: exact original row/link IDs and values
+    assert _exported_schema(client, cid) == schema
+    add_graph.assert_not_called()
+    remove_graph.assert_not_called()

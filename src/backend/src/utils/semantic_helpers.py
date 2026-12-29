@@ -83,6 +83,7 @@ def process_schema_semantic_links(
     authoritative_definitions: List[Dict[str, Any]],
     created_by: Optional[str] = None,
     commit: bool = True,
+    strict: bool = False,
 ) -> int:
     """
     Process schema-level semantic assignments from authoritativeDefinitions.
@@ -116,6 +117,8 @@ def process_schema_semantic_links(
                 created_count += 1
                 logger.debug(f"Created semantic link for schema {entity_id}: {url}")
             except Exception as e:
+                if strict:
+                    raise
                 logger.warning(f"Failed to create semantic link for schema {contract_id}#{schema_name}, URL {url}: {e}")
 
     return created_count
@@ -130,6 +133,7 @@ def process_property_semantic_links(
     created_by: Optional[str] = None,
     commit: bool = True,
     property_path: Optional[List[str]] = None,
+    strict: bool = False,
 ) -> int:
     """
     Process property-level semantic assignments from authoritativeDefinitions.
@@ -164,6 +168,8 @@ def process_property_semantic_links(
                 created_count += 1
                 logger.debug(f"Created semantic link for property {entity_id}: {url}")
             except Exception as e:
+                if strict:
+                    raise
                 logger.warning(f"Failed to create semantic link for property {contract_id}#{schema_name}#{property_name}, URL {url}: {e}")
 
     return created_count

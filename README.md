@@ -28,16 +28,16 @@ Catalog every object (tables, views, dashboards, API endpoints, streams and more
 Organize data work using **Domains**, **Teams**, and **Projects** aligned with your organizational structure and data mesh architecture.
 
 ### 🧠 Semantic Models
-Link technical data assets to business concepts through a knowledge graph, enabling semantic search and maintaining a shared vocabulary. Synonyms of the concepts a data product links are indexed with the product, so a synonym finds it.
+Link technical data assets to business concepts through a knowledge graph and keep a shared vocabulary. Synonyms (SKOS `altLabel`) of the concepts a data product links are indexed with the product, so searching a synonym finds it.
 
 ### ✅ Compliance Automation
-Define and enforce governance policies using a declarative DSL (Domain-Specific Language). Run automated compliance checks with configurable actions (tagging, notifications, enforcement). Rules can inspect Unity Catalog table tags, columns, keys and lineage, and the `llm_check` function evaluates a text against a criterion with a model. Compliance templates add typed governance fields to entities.
+Define and enforce governance policies using a declarative DSL (Domain-Specific Language). Run automated compliance checks with configurable actions (tagging, notifications, enforcement). Rules can inspect Unity Catalog table tags, columns, keys and lineage, and the `LLM_CHECK` function evaluates a text against a criterion with a model. Compliance templates add typed governance fields to entities.
 
 ### 🔍 Asset Review Workflows
 Enable Data Stewards to formally review and approve assets before production promotion, with AI-assisted analysis and full audit trails.
 
 ### 📈 Maturity Levels
-Evaluate tables and views against configurable maturity levels, in bulk or on a schedule. The result is shown on the asset's page and published as Unity Catalog tags, and Home lists your tables and views that reached no level.
+Evaluate tables and views against configurable maturity levels, in bulk or on a schedule. The result is shown on the asset's page and published as Unity Catalog tags, and the Journey home shows your tables below the first maturity level.
 
 ### 🔄 Lifecycle
 Configure lifecycle stage groups. Deprecate or retire data products and contracts with a reason, sunset date and optional replacement; owners are notified.
@@ -55,7 +55,7 @@ Write access rules as W3C ODRL policies, validated with SHACL and compiled to Un
 Record who may decide what, under which conditions, and answer that question for a pending decision with a deterministic, citable result. Available as a beta in 1.2.0; see the [guide](src/docs/authority-resolution-guide.md).
 
 ### 🔎 Search
-Search across all entities with keyword and semantic results (embeddings are built in the background), fused with Reciprocal Rank Fusion in hybrid mode. Optional stemming of query terms is off by default and is set in Settings > Search.
+Search across all entities with configurable keyword ranking, set in Settings > Search. Optional stemming of query terms (off by default) also finds the singular or plural form. With the Postgres search backend and `SEARCH_EMBEDDING_ENDPOINT` set, embeddings are built in the background and the Hybrid mode fuses keyword and semantic results with Reciprocal Rank Fusion; the default mode stays keyword-only.
 
 ### 🚚 Delivery & Git Sync
 Changes are delivered to Unity Catalog and Git through a durable outbox with retries. **Sync All** writes every entity to the configured Git repository, with optional auto-commit.

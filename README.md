@@ -121,12 +121,12 @@ hatch -e dev run dev-backend
 
 ### Deploying to Databricks
 
-Run the bundle commands from `src/`, where `databricks.yaml` is. `catalog_name` and `schema_name` default to `app_data` and `app_ontos`.
+Run the bundle commands from `src/`, where `databricks.yaml` is. The bundle has the targets `dev` and `prod`, and none is the default, so pass `-t`. The target sets the catalog and schema (`app_data_dev` / `app_ontos_dev` for `dev`, `app_data_prod` / `app_ontos_prod` for `prod`); override them with `--var="catalog_name=..." --var="schema_name=..."`.
 
 ```bash
 cd src
-databricks bundle deploy --var="catalog_name=app_data" --var="schema_name=app_ontos"
-databricks apps deploy <app-name>
+databricks bundle deploy -t dev
+databricks bundle run ontos -t dev
 ```
 
 See [Configuring](CONFIGURING.md) for the database setup and the other settings.

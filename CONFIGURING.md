@@ -226,8 +226,12 @@ GRANT CREATE ON DATABASE "app_ontos" TO PUBLIC;
 
 #### 3. Deploy Your App
 
+Run the bundle commands from `src/`. The bundle has the targets `dev` and `prod` and no default, so pass `-t`; the target sets the catalog and schema (`app_data_dev` / `app_ontos_dev` for `dev`), which you can override with `--var="catalog_name=..." --var="schema_name=..."`.
+
 ```bash
-databricks apps deploy <app-name>
+cd src
+databricks bundle deploy -t dev
+databricks bundle run ontos -t dev
 ```
 
 On first startup, the app will:

@@ -384,9 +384,11 @@ git push origin v0.5.0
 
 ### 7. Deploy
 
+From `src/`, with a target (`dev` or `prod`; the bundle has no default):
+
 ```bash
-databricks bundle deploy --var="catalog=app_data" --var="schema=app_ontos"
-databricks apps deploy <app-name>
+databricks bundle deploy -t dev
+databricks bundle run ontos -t dev
 ```
 
 ---

@@ -169,8 +169,11 @@ mapping, off by default). A UC domain accepts only a tag with no value, so the
 job writes `SET TAGS ('<domain name>')` (the key alone, stored as an empty
 value) and treats an existing empty value as equal to it. The key is the Ontos
 domain name, unchanged, and only domains linked to UC (`uc_domain_id` set) are
-used, primary and additional. A name that can't be a tag key is skipped and
-named in the run output. The live behavior of the key-only syntax was checked
+used, primary and additional, whatever their Ontos parent (a UC root domain can
+sit under an Ontos parent). The name is the UC tag key of a UC root domain; a UC
+subdomain's key is `{parent tag}/{name}`, which the job doesn't build yet (#2033),
+so its tag doesn't mark the table as a member of that subdomain. A name that
+can't be a tag key is skipped and named in the run output. The live behavior of the key-only syntax was checked
 in July (#600), not in CI. See the User Guide, *Marking Tables With Their Unity
 Catalog Domains*.
 

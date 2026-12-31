@@ -1038,9 +1038,14 @@ def sanitize_tag_key(key: str) -> str:
 
 # A native UC domain marks its members with a governed tag whose key is the domain's
 # tag_key and whose value is empty (``SET TAGS ('Sales')``; a value is rejected). Ontos
-# creates and links those domains with ``tag_key = name`` (common/uc_domains_client.py),
-# so the Ontos name of a linked domain is its tag key. The entry that turns this on is a
-# ``data_domain`` entry with this mapping id; it has no key or value format.
+# creates and links a UC root domain with ``tag_key = name``, so the Ontos name of a linked
+# UC root is its tag key. A UC subdomain's tag key is ``{parent tag}/{name}``
+# (common/uc_domains_client.py) and its Ontos name is the last segment; this job does not
+# build the full key yet (#2033). Ontos ``parent_id`` says nothing about UC levels: an
+# export with an anchor and an import under a target root both link UC roots that have an
+# Ontos parent, so every linked domain is read.
+# The entry that turns this on is a ``data_domain`` entry with this mapping id; it has no
+# key or value format.
 UC_DOMAIN_PRESENCE_MAPPING = "uc_domain_presence"
 UC_TAG_KEY_INVALID_CHARS = (",", ".", ":", "-", "/", "`", "=", "'", "\\")
 UC_TAG_KEY_MAX_LENGTH = 255
@@ -1081,7 +1086,12 @@ def uc_domain_tag_keys(d: DatasetTagInfo) -> List[str]:
 
 
 def read_uc_linked_domain_names(engine: Engine) -> Set[str]:
-    """Names of the Ontos domains that are linked to a native UC domain."""
+    """Names of the Ontos domains that are linked to a native UC domain.
+
+    Every linked domain is read, whatever its Ontos parent: a UC root domain can sit under
+    an Ontos parent (export anchor, import target root). Leaving one out would make the
+    delivery state treat its presence tag as lost and remove it from its tables.
+    """
     sql = "SELECT name FROM data_domains WHERE uc_domain_id IS NOT NULL AND uc_domain_id <> ''"
     with engine.connect() as conn:
         return {str(r[0]) for r in conn.execute(text(sql)) if r[0]}

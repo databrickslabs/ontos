@@ -661,6 +661,40 @@ Navigate to **Domains** to see all domains in your organization. The view shows:
 
 **Note**: Changing a domain name may affect references in teams, products, and contracts.
 
+### Syncing Domains With Unity Catalog
+
+**Data Domains → Sync Domains** copies the domain tree between Ontos and Unity Catalog (UC)
+in either direction. Both directions have a **Preview** that writes nothing, and the Ontos
+app's service principal performs the sync, so it needs the `MANAGE DISCOVER` permission on
+the account.
+
+- **Depth.** UC nests domains up to five levels: a domain and four levels of subdomains.
+  Both directions walk all five levels. Anything deeper is skipped, listed with its reason,
+  and counted in a warning.
+- **Tag keys.** A UC domain is identified by an immutable governed tag. A top-level domain's
+  tag is its name; a subdomain's tag is `{parent tag}/{name}` (for example `Finance/Tax`). On
+  import the Ontos name is the last segment (`Tax`). Because Ontos domain names are unique,
+  a subdomain whose last segment is already taken by another UC domain is skipped and
+  reported (the domain nearer the top keeps the name, and the preview shows the same);
+  rename one of them in UC or Ontos and sync again. A UC domain with no stored link
+  matches the Ontos domain of the same name wherever it sits in Ontos; that domain is linked
+  where it is, not moved, and the list says it has another parent. A domain name that
+  contains `/` can't be exported.
+- **Export creates tag policies.** UC requires a tag policy with the exact tag key before it
+  creates a domain, so the export creates the policy first (and reuses one that exists), then
+  the domain. Every policy counts toward the account's tag policy limit. When the limit is
+  reached, or a policy is missing, or UC rejects the key pattern, the domain is listed with
+  that error and the rest of the run continues. A policy created for a domain that then
+  failed stays in place and is reused by the next run. Ontos never deletes tag policies.
+- **Renames and moves are not propagated.** The tag key and the parent of a UC domain can't
+  change, so renaming or moving a domain in Ontos doesn't rename or move it in UC. The sync
+  keeps matching by the stored UC domain id and flags the domain as "rename not propagated"
+  or "move not propagated"; the UC domain stays as it was. Levels are counted in UC, so a
+  subdomain of a domain that sits deeper in UC than in Ontos can pass the five-level limit
+  and be skipped.
+- **General domain.** The default `system.general_domain` is managed by UC and is never
+  imported, exported, renamed or used as a parent; it is listed as skipped.
+
 ### Marking Tables With Their Unity Catalog Domains
 
 A domain linked to a Unity Catalog domain (through the domain tree sync) can also mark
@@ -674,7 +708,9 @@ to set.
 - Each table gets one tag per linked domain it belongs to, primary and additional
   domains alike (a table in *Sales* and *Finance* gets both tags).
 - Only domains linked to a Unity Catalog domain are used. The tag key is the domain name
-  exactly as written, because a linked domain's name is the Unity Catalog domain's tag key.
+  exactly as written, which is the tag key of a Unity Catalog root domain. A Unity Catalog
+  subdomain's tag key is `{parent tag}/{name}`, which this job doesn't build yet, so the tag
+  of a linked subdomain doesn't make the table a member of that subdomain.
 - A linked domain whose name can't be a tag key (it has `, . : - / = '` a backtick or a
   backslash, spaces at either end, or more than 255 characters) gets no tag, and the run output
   warns with the name. Rename the domain to fix it.

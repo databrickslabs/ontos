@@ -86,7 +86,10 @@ conceptually:
   Ontos RBAC still controls who can start a sync; the app role makes the result
   independent of which authorized Ontos administrator starts it. Do not add a
   `domains` entry to `user_api_scopes`: Databricks Apps does not support that
-  OBO scope.
+  OBO scope. The export also creates one tag policy (governed tag) per domain, root
+  or sub, because UC refuses a domain whose exact tag key has no policy. Each policy
+  counts toward the account's tag policy limit; when the limit is reached the
+  run lists the domain with the code `tag_policy_limit_reached`.
 - Optionally, a **Marketplace listing** in the workspace's regional
   Marketplace feed.
 

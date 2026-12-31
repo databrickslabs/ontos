@@ -137,6 +137,10 @@
       "manualDesc": "Ontos stuurt een melding naar een persoon om de wijziging elders toe te passen.",
       "active": "actief",
       "manageLink": "De leveringsmodus wordt per site ingesteld in Instellingen, Levering"
+    },
+    "subnav": {
+      "suggestions": "Suggesties",
+      "kpiConsistency": "KPI-consistentie"
     }
   },
   "mode": {

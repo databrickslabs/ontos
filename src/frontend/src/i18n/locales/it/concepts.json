@@ -137,6 +137,10 @@
       "manualDesc": "Ontos avvisa una persona affinché applichi la modifica altrove.",
       "active": "attiva",
       "manageLink": "La modalità di distribuzione si imposta per sito in Impostazioni, Distribuzione"
+    },
+    "subnav": {
+      "suggestions": "Suggerimenti",
+      "kpiConsistency": "Coerenza dei KPI"
     }
   },
   "mode": {

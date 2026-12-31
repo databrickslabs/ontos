@@ -596,8 +596,11 @@ async def _asset_tags_need_asset_write(
     user_details: UserInfo = Depends(get_user_details_from_sdk),
     auth_manager=Depends(get_auth_manager),
 ) -> None:
-    """Asset tags are also written by the asset routes, which require assets READ_WRITE."""
-    if entity_type == "asset":
+    """Asset tags are also written by the asset routes, which require assets READ_WRITE.
+
+    Any casing of the type means an asset (``is_asset_entity_type``), as for reads (#2252).
+    """
+    if is_asset_entity_type(entity_type):
         await PermissionChecker('assets', FeatureAccessLevel.READ_WRITE)(request, user_details, auth_manager)
 
 # Reads use tags:READ_ONLY (widely granted, drives entity detail panels); an

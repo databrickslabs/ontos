@@ -1241,6 +1241,9 @@ class DataContractsManager(DeliveryMixin, SearchableAsset):
         }
 
         for owner in active_owners:
+            # A group owner isn't a team member (a username): not exported here (#1795)
+            if not owner.user_email:
+                continue
             role_name = owner.role.name if owner.role else 'owner'
             team_role = self.BUSINESS_ROLE_TO_TEAM_ROLE.get(role_name.lower(), role_name.lower())
             username = owner.user_email

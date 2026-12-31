@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "ユーザーまたはグループを選択します。グループのメンバーがオーナーになります。グループを直接入力する場合は group:<名前> と入力します。",
+    "groupBadge": "グループ",
     "title": "オーナーを割り当て",
     "description": "特定のロールでビジネスオーナーを割り当てます。",
     "emailLabel": "ユーザー",
@@ -408,7 +410,13 @@
     "errorAssigning": "オーナーの割り当てエラー",
     "ownerUserAria": "オーナーユーザー",
     "errors": {
-      "business_role_inactive": "ビジネスロール「{{role}}」は非推奨です。有効なロールを選択してください。"
+      "owner_group_not_found": "「{{group}}」という名前のワークスペースグループはありません。名前を確認してください。",
+      "owner_group_ambiguous": "「{{group}}」という名前のワークスペースグループが複数あります。",
+      "owner_group_directory_unavailable": "ワークスペースに「{{group}}」を問い合わせできませんでした。もう一度お試しください。",
+      "business_role_inactive": "ビジネスロール「{{role}}」は非推奨です。有効なロールを選択してください。",
+      "owner_principal_change": "グループのオーナーをユーザーに変更することはできません。削除してからユーザーを割り当ててください。",
+      "owner_email_required": "ユーザーのオーナーにはメールアドレスが必要です。代わりにオーナーを削除してください。",
+      "owner_group_name_fixed": "グループのオーナー「{{group}}」の名前はワークスペースグループのもので、変更できません。"
     }
   },
   "assignOwnerRole": {

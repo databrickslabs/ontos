@@ -126,3 +126,77 @@ def test_a_policy_check_on_a_stored_domain_sees_its_owners(db_session):
     result = PolicyCheckStepHandler(db_session, {'policy_id': policy.id}).execute(context)
 
     assert result.passed is True
+
+
+def _group_owner(db, domain, group_id, name, role, *, active=True):
+    """A group owner of the domain (#1795): stored by its workspace id, no email."""
+    db.add(BusinessOwnerDb(
+        id=uuid.uuid4(), object_type='data_domain', object_id=domain.id,
+        principal_type='group', group_id=group_id, user_name=name, user_email=None,
+        role_id=role.id, is_active=active,
+    ))
+    db.flush()
+
+
+def test_a_group_owner_makes_a_domain_owned(db_session):
+    domain = _domain(db_session, 'sales')
+    _group_owner(db_session, domain, 'ws-1', 'Risk', _role(db_session, 'Data Owner'))
+
+    loaded = AppEntityLoader(db_session).load_entity('domain', domain.id)
+
+    # ``owner`` stays the list of user emails; groups have their own fields
+    assert loaded['owner'] == []
+    assert loaded['has_owner'] is True and loaded['owner_count'] == 1
+    assert loaded['owner_group_count'] == 1 and loaded['has_group_owner'] is True
+    assert loaded['owner_groups'] == ['Risk']
+
+
+def test_user_and_group_owners_count_together_on_a_domain(db_session):
+    domain = _domain(db_session, 'sales')
+    role = _role(db_session, 'Data Owner')
+    _owner(db_session, domain, 'owner@example.com', role)
+    _group_owner(db_session, domain, 'ws-1', 'Risk', role)
+    _group_owner(db_session, domain, 'ws-1', 'Risk', role)  # one group, counted once
+
+    loaded = AppEntityLoader(db_session).load_entity('domain', domain.id)
+
+    assert loaded['owner'] == ['owner@example.com']
+    assert loaded['owner_count'] == 2 and loaded['has_owner'] is True
+    assert loaded['owner_group_count'] == 1 and loaded['has_group_owner'] is True
+
+
+def test_a_user_only_domain_reports_no_group_owner(db_session):
+    domain = _domain(db_session, 'sales')
+    _owner(db_session, domain, 'owner@example.com', _role(db_session, 'Data Owner'))
+
+    loaded = AppEntityLoader(db_session).load_entity('domain', domain.id)
+
+    assert loaded['has_owner'] is True and loaded['owner_count'] == 1
+    assert loaded['owner_group_count'] == 0 and loaded['has_group_owner'] is False
+
+
+def test_an_inactive_group_owner_does_not_make_a_domain_owned(db_session):
+    domain = _domain(db_session, 'sales')
+    _group_owner(db_session, domain, 'ws-1', 'Risk', _role(db_session, 'Data Owner'),
+                 active=False)
+
+    loaded = AppEntityLoader(db_session).load_entity('domain', domain.id)
+
+    assert loaded['has_owner'] is False and loaded['owner_count'] == 0
+    assert loaded['owner_groups'] == []
+
+
+def test_a_run_passes_a_domain_whose_only_owner_is_a_group(db_session):
+    group_owned, unowned = _domain(db_session, 'sales'), _domain(db_session, 'finance')
+    _group_owner(db_session, group_owned, 'ws-1', 'Risk', _role(db_session, 'Data Owner'))
+    policy = _policy(db_session, "MATCH (d:domain) ASSERT d.has_owner = True")
+
+    with patch('src.common.workspace_client.get_workspace_client', return_value=MagicMock()):
+        run = ComplianceManager().run_policy_inline(db_session, policy=policy)
+    results = {
+        r.object_id: r.passed
+        for r in db_session.query(ComplianceResultDb).filter_by(run_id=run.id)
+    }
+
+    assert results[group_owned.id] is True
+    assert results[unowned.id] is False

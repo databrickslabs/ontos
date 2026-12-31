@@ -48,6 +48,9 @@ def owners_value(db, object_type: str, object_id: str) -> Optional[List[Dict[str
     )
     out = []
     for row in rows:
+        # A group owner has no email to round-trip; it isn't in this property (#1795)
+        if not row.user_email:
+            continue
         entry = {'email': row.user_email}
         if row.user_name:
             entry['name'] = row.user_name
@@ -144,7 +147,8 @@ def restore_owners(db, object_type: str, object_id: str, owners,
             BusinessOwnerDb.object_type == object_type, BusinessOwnerDb.object_id == object_id,
             BusinessOwnerDb.role_id == role.id, BusinessOwnerDb.is_active.is_(True),
         ).all()
-        if any(row.user_email.lower() == owner['email'].lower() for row in active):
+        if any(row.user_email and row.user_email.lower() == owner['email'].lower()
+               for row in active):
             continue
         row_id = uuid.uuid4()
         db.add(BusinessOwnerDb(

@@ -977,17 +977,18 @@ class AgreementWizardManager:
             )
 
     def _resolve_entity_owners(self, entity_type: str, entity_id: str) -> List[str]:
-        """Owners of the entity (see ``resolve_owner_emails``); empty if none.
+        """Owners of the entity, and their group members (``owner_notification_emails``);
+        empty if none.
 
         Best-effort: delivery runs after the agreement is created, so a lookup
         failure must not fail the wizard.
         """
-        from src.repositories.entity_owners_repository import resolve_owner_emails
+        from src.common.owner_groups import owner_notification_emails
         try:
             # Savepoint: a failed query must not leave the session the
             # delivery notifications use in an aborted transaction.
             with self._db.begin_nested():
-                return resolve_owner_emails(self._db, entity_type, entity_id)
+                return owner_notification_emails(self._db, entity_type, entity_id)
         except Exception as e:
             logger.warning("Could not resolve owners of %s %s: %s", entity_type, entity_id, e)
             return []

@@ -9,8 +9,10 @@ from src.models.business_owners import (
     ImportFromTeamRequest, ImportFromTeamResponse,
 )
 from src.controller.business_owners_manager import (
-    BusinessRoleInactiveError, business_owners_manager,
+    BusinessRoleInactiveError, OwnerEmailRequiredError, OwnerGroupNameFixedError,
+    OwnerPrincipalChangeError, business_owners_manager,
 )
+from src.common.owner_groups import OwnerGroupError
 from src.common.authorization import PermissionChecker
 from src.common.features import FeatureAccessLevel
 from src.common.dependencies import (
@@ -54,7 +56,8 @@ def assign_owner(
     details = {
         "params": {
             "object": f"{owner_in.object_type}:{owner_in.object_id}",
-            "user": owner_in.user_email,
+            "principal": owner_in.principal_type.value,
+            "user": owner_in.user_email or owner_in.group_name,
             "role_id": str(owner_in.role_id),
         }
     }
@@ -68,6 +71,10 @@ def assign_owner(
         # code + params: translated by the UI (common:assignOwner.errors.*)
         details["exception"] = {"type": "BusinessRoleInactiveError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except OwnerGroupError as e:
+        # A group that can't be identified in the workspace (coded; 503 when unreadable)
+        details["exception"] = {"type": type(e).__name__, "message": str(e)}
+        raise HTTPException(status_code=e.http_status, detail=str(e)) from e
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -212,9 +219,10 @@ def update_owner(
         result = manager.update_owner(db=db, owner_id=owner_id, owner_in=owner_in, current_user_id=current_user.email)
         success = True
         return result
-    except BusinessRoleInactiveError as e:
+    except (BusinessRoleInactiveError, OwnerPrincipalChangeError, OwnerEmailRequiredError,
+            OwnerGroupNameFixedError) as e:
         # code + params: translated by the UI (common:assignOwner.errors.*)
-        details["exception"] = {"type": "BusinessRoleInactiveError", "message": str(e)}
+        details["exception"] = {"type": type(e).__name__, "message": str(e)}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except NotFoundError as e:
         details["exception"] = {"type": "NotFoundError", "message": str(e)}

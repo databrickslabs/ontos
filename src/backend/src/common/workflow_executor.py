@@ -62,6 +62,13 @@ from src.common.workflow_notification_texts import (
     status_change_decision_notice,
 )
 
+# The owner-group expansion (#1784, #1795) is #1990's GroupDirectory; under #1990's name
+from src.common.owner_groups import (
+    owner_group_user_names as _group_member_user_names,
+    with_group_members,
+    with_members as _with_members,
+)
+
 logger = get_logger(__name__)
 
 # Statuses from which a recorded run may start its steps; any other is final or paused
@@ -1312,32 +1319,17 @@ def _entity_owner_emails(db: Session, context: 'StepContext') -> List[str]:
     )
 
 
-def _group_member_user_names(
-    groups: List[Any], on_resolved: Optional[Callable[[Any], None]] = None,
-) -> List[str]:
-    """User names of the members of the groups, nested groups included (#1789).
-
-    ``groups`` are names or ``GroupRef``s (with their stored ids, read by id first).
-    Read from the workspace and cached (``GroupDirectory``). When a group can't be
-    read in full, the groups add nobody, not part of their members: the caller then
-    falls back to the stewards and admins (#1865 review). The reads have short
-    timeouts and a deadline, so the step (and its DB session) doesn't wait long.
-    ``on_resolved`` gets the ids of a name-only group found by its name (#1990).
-    """
-    from src.common.group_membership import get_group_directory
-
-    return get_group_directory().member_user_names(
-        groups, complete_only=True, on_resolved=on_resolved,
-    )
-
-
 def _with_group_owner_members(
     db: Session, entity_type: str, entity_id: str, emails: List[str],
 ) -> List[str]:
-    """``emails`` plus the members of the owner team's groups (#1784), at any depth (#1789).
+    """``emails`` plus the members of the owner team's groups (#1784) and of the groups
+    that are the entity's Business Owners (#1795), at any depth (#1789), all or nothing.
 
     A group is not a user: the approval addressed to it would reach nobody, and
-    ``resolve_owner_emails`` skips it. Its members are the owners instead.
+    ``resolve_owner_emails`` skips it. Its members are the owners instead. Both kinds
+    are read in one ``GroupDirectory`` expansion (``owner_groups``, as the owner
+    notices): when a group can't be read in full, it adds nobody, and the caller falls
+    back to the stewards and admins when nobody is left.
 
     A group the team stores by its name only gets the ids found on this lookup
     (lazy backfill, #1990), so the next lookup reads it by id. A group that
@@ -1345,22 +1337,32 @@ def _with_group_owner_members(
     """
     from src.repositories.entity_owners_repository import (
         resolve_owner_group_names,
+        resolve_owner_group_refs,
         store_owner_group_ids,
     )
 
-    group_names = resolve_owner_group_names(db, entity_type, entity_id)
-    if not group_names:
+    groups = [
+        *resolve_owner_group_names(db, entity_type, entity_id),
+        *resolve_owner_group_refs(db, entity_type, entity_id),
+    ]
+    if not groups:
         return list(emails)
     resolved: List[Any] = []
-    merged = list(emails)
-    seen = {email.lower() for email in merged}
-    for user_name in _group_member_user_names(group_names, on_resolved=resolved.append):
-        if user_name.lower() not in seen:
-            seen.add(user_name.lower())
-            merged.append(user_name)
+    merged = with_group_members(emails, groups, on_resolved=resolved.append)
     if resolved:
         store_owner_group_ids(db, entity_type, entity_id, resolved)
     return merged
+
+
+def _with_domain_group_owner_members(
+    db: Session, entity_type: str, entity_id: str, emails: List[str],
+) -> List[str]:
+    """``emails`` plus the members of the group owners of the entity's domain (#1795)."""
+    from src.repositories.entity_owners_repository import resolve_domain_owner_group_refs
+
+    return with_group_members(
+        emails, resolve_domain_owner_group_refs(db, entity_type, entity_id),
+    )
 
 
 # Approver tokens used by the default workflows that have no app role in a
@@ -1403,7 +1405,9 @@ def _owner_approvers(
 
     entity_type, entity_id = _underlying_entity(context)
     if role_name == 'DomainOwner':
-        emails = resolve_domain_owner_emails(db, entity_type, entity_id)
+        emails = _with_domain_group_owner_members(
+            db, entity_type, entity_id, resolve_domain_owner_emails(db, entity_type, entity_id),
+        )
     else:
         emails = _with_group_owner_members(
             db, entity_type, entity_id, resolve_owner_emails(db, entity_type, entity_id),
@@ -1641,7 +1645,16 @@ def _resolve_role_to_users(
             )
             return []
 
-        return [(o.user_email, str(br.id)) for o in owners]
+        # A group owner (#1795) gives its members: they are the holders of the role. Each
+        # user once, also when a direct holder or in two holding groups.
+        emails = _with_members([], [o.user_email for o in owners
+                                    if o.principal_type != 'group' and o.user_email])
+        from src.repositories.entity_owners_repository import business_owner_group_ref
+
+        groups = [business_owner_group_ref(o.group_id, o.user_name)
+                  for o in owners if o.principal_type == 'group']
+        emails = with_group_members(emails, [g for g in groups if g is not None])
+        return [(email, str(br.id)) for email in emails]
 
     # App role UUID (preferred new format)
     role_by_id = db.query(AppRoleDb).filter(AppRoleDb.id == role_spec).first()

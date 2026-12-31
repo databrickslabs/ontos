@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "Elige un usuario o un grupo. Los miembros de un grupo son sus propietarios. Para escribir un grupo, escribe group:<nombre>.",
+    "groupBadge": "Grupo",
     "title": "Asignar propietario",
     "description": "Asigne un propietario de negocio con un rol específico.",
     "emailLabel": "Usuario",
@@ -408,7 +410,13 @@
     "errorAssigning": "Error al asignar el propietario",
     "ownerUserAria": "Usuario propietario",
     "errors": {
-      "business_role_inactive": "El rol de negocio «{{role}}» está obsoleto. Elige un rol activo."
+      "owner_group_not_found": "No hay ningún grupo del espacio de trabajo llamado '{{group}}'. Revisa el nombre.",
+      "owner_group_ambiguous": "Hay más de un grupo del espacio de trabajo llamado '{{group}}'.",
+      "owner_group_directory_unavailable": "No se pudo consultar el grupo '{{group}}' en el espacio de trabajo. Inténtalo de nuevo.",
+      "business_role_inactive": "El rol de negocio «{{role}}» está obsoleto. Elige un rol activo.",
+      "owner_principal_change": "Un propietario de grupo no se puede cambiar a un usuario. Quítalo y asigna el usuario.",
+      "owner_email_required": "Un propietario usuario necesita un correo electrónico. Quita el propietario en su lugar.",
+      "owner_group_name_fixed": "El nombre del propietario de grupo '{{group}}' viene del grupo del espacio de trabajo y no se puede cambiar."
     }
   },
   "assignOwnerRole": {

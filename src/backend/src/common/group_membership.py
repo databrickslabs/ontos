@@ -261,7 +261,7 @@ class GroupDirectory:
         deadline = self.expansion_deadline()
         for spec in groups:
             ref = _as_ref(spec)
-            lookup = self._lookup(ref.name, ref.group_id, deadline)
+            lookup = self._lookup(ref.name, ref.group_id, deadline, id_only=ref.id_only)
             group = lookup.members
             if on_resolved is not None and not ref.group_id and group is not None:
                 resolved = ref.with_ids(group.group_id, group.external_id)
@@ -313,9 +313,11 @@ class GroupDirectory:
 
     def _lookup(
         self, group_name: Optional[str], group_id: Optional[str],
-        deadline: Optional[float] = None,
+        deadline: Optional[float] = None, *, id_only: bool = False,
     ) -> _Lookup:
         gid = str(group_id or '').strip()
+        if id_only and not gid:
+            return _Lookup(None)
         if gid:
             by_id = self._cached('id:' + gid, lambda: self._load_by_id(gid, deadline), deadline)
             if by_id.members is not None:
@@ -324,6 +326,10 @@ class GroupDirectory:
                 # Deleted: a group created later under its name is another group
                 # and gets nothing (the name is the fallback for an id that can't
                 # be read, not for one the workspace no longer has)
+                return by_id
+            if id_only:
+                # No name fallback (``GroupRef.id_only``, #1795): a failed read
+                # keeps its ``failed``, so an all-or-nothing caller falls back
                 return by_id
         name = (group_name or '').strip()
         if not name:

@@ -396,6 +396,8 @@
     }
   },
   "assignOwner": {
+    "principalHint": "Pick a user or a group. The members of a group are its owners. To type a group, write group:<name>.",
+    "groupBadge": "Group",
     "title": "Assign Owner",
     "description": "Assign a business owner with a specific role.",
     "emailLabel": "User",
@@ -408,7 +410,13 @@
     "errorAssigning": "Error assigning owner",
     "ownerUserAria": "Owner user",
     "errors": {
-      "business_role_inactive": "Business role '{{role}}' is deprecated. Pick an active role."
+      "owner_group_not_found": "No workspace group named '{{group}}'. Check the name.",
+      "owner_group_ambiguous": "More than one workspace group is named '{{group}}'.",
+      "owner_group_directory_unavailable": "The workspace could not be asked for the group '{{group}}'. Try again.",
+      "business_role_inactive": "Business role '{{role}}' is deprecated. Pick an active role.",
+      "owner_principal_change": "A group owner can't be changed to a user. Remove it and assign the user.",
+      "owner_email_required": "A user owner needs an email. Remove the owner instead.",
+      "owner_group_name_fixed": "The name of group owner '{{group}}' comes from the workspace group and can't be changed."
     }
   },
   "assignOwnerRole": {

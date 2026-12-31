@@ -42,6 +42,11 @@ from src.tools.caller import (
     scope_allows,
 )
 from src.tools.registry import create_default_registry
+from src.common.mcp_tool_profiles import (
+    McpToolProfileConfigError,
+    normalize_mcp_tool_profile,
+    resolve_mcp_tool_profile,
+)
 
 logger = get_logger(__name__)
 
@@ -72,6 +77,8 @@ JSONRPC_INTERNAL_ERROR = -32603
 # Custom MCP Error Codes
 MCP_AUTH_FAILED = -32001
 MCP_AUTH_MISSING_SCOPE = -32002
+MCP_TOOL_NOT_IN_PROFILE = -32004
+TOOL_NOT_IN_PROFILE_CODE = "mcp_tool_not_in_profile"
 
 # MCP Protocol Version
 # MCP protocol revisions this server is compatible with, newest first. Per the
@@ -184,6 +191,17 @@ class MCPHandler:
         self._audit_manager = audit_manager
         self._session_id = session_id
         self._tool_registry = create_default_registry()
+        # The profile narrows first (MCP_TOOL_PROFILE); scopes and roles gate what is left.
+        configured = getattr(settings, "MCP_TOOL_PROFILE", None)
+        if not isinstance(configured, str):
+            # Fail closed: a settings object without a profile name never serves ``full``.
+            raise McpToolProfileConfigError(
+                "MCP_TOOL_PROFILE is not set to a profile name", where="MCP_TOOL_PROFILE"
+            )
+        self._profile_name = normalize_mcp_tool_profile(configured)
+        self._profile_tools = resolve_mcp_tool_profile(
+            self._profile_name, self._tool_registry.list_tool_names()
+        )
         # Set when the UC workspace client is built, which happens only when a tool
         # reads it: "obo" (ran as the forwarded user) or "service_principal" (app
         # identity). ``None`` while no client was built. Audited so UC data scope
@@ -241,6 +259,10 @@ class MCPHandler:
             )
         
         try:
+            if method == "tools/call":
+                # The profile comes before the identity check: a tool outside it is
+                # refused (and audited) as such, whoever calls.
+                self._check_tool_in_profile(params.get("name"))
             if _has_forwarded_token(self._request):
                 # The verified user is the caller (and the audit username) of
                 # every method, not only of tool calls.
@@ -327,6 +349,8 @@ class MCPHandler:
         # Filter tools by scope
         filtered_tools = []
         for tool_def in all_tools:
+            if tool_def["name"] not in self._profile_tools:
+                continue
             tool = self._tool_registry.get(tool_def["name"])
             if tool:
                 required_scope = getattr(tool, "required_scope", "*")
@@ -339,6 +363,45 @@ class MCPHandler:
         
         return {"tools": filtered_tools}
     
+    def _check_tool_in_profile(self, tool_name: Optional[str]) -> None:
+        """Refuse a registered tool that the active profile does not offer.
+
+        Unknown names are left to the caller (tool not found).
+
+        Raises:
+            MCPError: ``MCP_TOOL_NOT_IN_PROFILE`` (audited as ``PROFILE_VIOLATION``)
+        """
+        if not tool_name or self._tool_registry.get(tool_name) is None:
+            return
+        if tool_name in self._profile_tools:
+            return
+        details: Dict[str, Any] = {
+            "tool_name": tool_name,
+            "profile": self._profile_name,
+            "token_name": self._token_info.name,
+            "session_id": self._session_id,
+        }
+        verified = getattr(getattr(self._request, "state", None), "mcp_verified_user", None)
+        if verified is not None:
+            # Keyless path: resolve_mcp_principal verified the forwarded user before this
+            # handler was built, and the audit username is that user already.
+            details["forwarded_user"] = verified.email or verified.username
+        elif _has_forwarded_token(self._request):
+            # X-API-Key path: the profile check runs before the identity is verified, so
+            # the audit username is the token's creator; the header names the user,
+            # unverified.
+            details["forwarded_user_unverified"] = _forwarded_email(self._request)
+        self._audit(action="PROFILE_VIOLATION", success=False, details=details)
+        raise MCPError(
+            MCP_TOOL_NOT_IN_PROFILE,
+            f"Tool not available in the active MCP tool profile: {tool_name}",
+            {
+                "code": TOOL_NOT_IN_PROFILE_CODE,
+                "tool_name": tool_name,
+                "profile": self._profile_name,
+            },
+        )
+
     async def _handle_tools_call(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Handle tools/call request."""
         tool_name = params.get("name")
@@ -351,7 +414,10 @@ class MCPHandler:
         tool = self._tool_registry.get(tool_name)
         if not tool:
             raise MCPError(JSONRPC_METHOD_NOT_FOUND, f"Tool not found: {tool_name}")
-        
+
+        # Check the profile (before the scope: a tool outside it is not offered at all)
+        self._check_tool_in_profile(tool_name)
+
         # Check scope
         required_scope = getattr(tool, "required_scope", "*")
         alternatives = getattr(tool, "alternative_scopes", ())

@@ -143,13 +143,14 @@ class TestAnUndeclaredToolIsRefused:
         request = SimpleNamespace(headers={}, app=app, state=SimpleNamespace(),
                                   client=SimpleNamespace(host='127.0.0.1'))
         handler = MCPHandler(
-            db=None, settings=MagicMock(),
+            db=None, settings=MagicMock(MCP_TOOL_PROFILE="full"),
             token_info=SimpleNamespace(id='t1', name='tok', created_by='admin@example.com',
                                        scopes=['*']),
             request=request, audit_manager=audit, session_id='s1',
         )
         tool = _Undeclared()
         handler._tool_registry.register(tool)
+        handler._profile_tools = frozenset({'undeclared_tool'})  # in no real profile
 
         out = _run(handler._handle_tools_call({'name': 'undeclared_tool', 'arguments': {}}))
 

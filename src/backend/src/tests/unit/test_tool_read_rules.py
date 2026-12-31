@@ -822,7 +822,7 @@ class TestReadLevelThroughMcp:
         request = SimpleNamespace(headers=headers or {'x-forwarded-access-token': 't'},
                                   app=SimpleNamespace(state=state), state=SimpleNamespace(),
                                   client=SimpleNamespace(host='127.0.0.1'))
-        return MCPHandler(db=world.db, settings=MagicMock(),
+        return MCPHandler(db=world.db, settings=MagicMock(MCP_TOOL_PROFILE="full"),
                           token_info=SimpleNamespace(id='t1', name='tok', created_by=None,
                                                      scopes=['*']),
                           request=request, audit_manager=MagicMock(), session_id='s')

@@ -25,6 +25,23 @@ const SERVER_TYPES = [
 
 const ENVIRONMENTS = ['production', 'staging', 'development', 'test']
 
+// Fields of one server type that the form neither shows nor clears; switching the
+// type drops them, so the server doesn't keep values of its previous type.
+const TYPE_SPECIFIC_HIDDEN = ['catalog', 'project', 'account', 'region'] as const
+
+// The "Database/Catalog" field edits the stored server's `catalog` when that is what
+// it has (e.g. an imported Databricks server), its `database` otherwise.
+const catalogField = (server?: ServerConfig) => !!server?.catalog && !server?.database
+
+// ODCS v3.1.0 server types with a `catalog` and no `database`: after a type switch the
+// Database/Catalog field goes to the new type's field
+const CATALOG_TYPES = ['athena', 'databricks', 'presto', 'trino']
+
+// The null rule for servers on a contract update: a key left out keeps the stored
+// value, a key sent as null clears it (JSON drops an `undefined` key). So a field
+// the form clears, and a hidden field of the previous type, is sent as null.
+const orNull = (value: string) => value.trim() || null
+
 export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit, initial }: ServerConfigFormProps) {
   const { t } = useTranslation(['data-contracts', 'common'])
   const { toast } = useToast()
@@ -49,7 +66,7 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
       setEnvironment(initial.environment || 'production')
       setHost(initial.host || '')
       setPort(initial.port?.toString() || '')
-      setDatabase(initial.database || '')
+      setDatabase(catalogField(initial) ? initial.catalog || '' : initial.database || '')
       setSchema(initial.schema || '')
       setLocation(initial.location || '')
       setProperties(initial.properties || {})
@@ -75,18 +92,28 @@ export default function ServerConfigFormDialog({ isOpen, onOpenChange, onSubmit,
 
     setIsSubmitting(true)
     try {
+      const kept: ServerConfig = { ...initial }
+      if (initial && type !== initial.type) {
+        TYPE_SPECIFIC_HIDDEN.forEach((key) => { kept[key] = null })
+      }
+      const editsCatalog = !initial ? false
+        : type === initial.type ? catalogField(initial) : CATALOG_TYPES.includes(type)
       const serverConfig: ServerConfig = {
+        // An edited server keeps what the form doesn't show (catalog, project, account,
+        // region, roles, customProperties ...), so the export still carries it (#1267)
+        ...kept,
         // Keep the ODCS id of an edited server, so the export still carries it
         id: initial?.id || undefined,
         server: server.trim(),
         type: type || undefined,
-        description: description.trim() || undefined,
+        description: orNull(description),
         environment: environment || undefined,
-        host: host.trim() || undefined,
-        port: port ? parseInt(port, 10) : undefined,
-        database: database.trim() || undefined,
-        schema: schema.trim() || undefined,
-        location: location.trim() || undefined,
+        host: orNull(host),
+        port: port ? parseInt(port, 10) : null,
+        database: editsCatalog ? null : orNull(database),
+        ...(editsCatalog ? { catalog: orNull(database) } : {}),
+        schema: orNull(schema),
+        location: orNull(location),
         properties: Object.keys(properties).length > 0 ? properties : undefined,
       }
 

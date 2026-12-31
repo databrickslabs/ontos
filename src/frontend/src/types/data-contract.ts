@@ -290,23 +290,28 @@ export type QualityRule = {
 
 // Server configuration (ODCS compliant)
 export type ServerConfig = {
+  // On an update, a field left out keeps the stored value and a field sent as null
+  // clears it (the server form sends null for what it clears)
   /** ODCS id of the server, kept when it is edited */
   id?: string
   server?: string
   type?: string
-  description?: string
+  description?: string | null
   environment?: string
-  host?: string
+  host?: string | null
   // ODCS v3.2.0 (RFC-0050): port may be an integer or a runtime variable string like "${DB_PORT}"
-  port?: number | string
-  database?: string
-  schema?: string
-  catalog?: string
-  project?: string
-  account?: string
-  region?: string
-  location?: string
+  port?: number | string | null
+  database?: string | null
+  schema?: string | null
+  catalog?: string | null
+  project?: string | null
+  account?: string | null
+  region?: string | null
+  location?: string | null
   properties?: Record<string, string>
+  /** ODCS server roles and customProperties; not edited by the server form, kept as they are */
+  roles?: Record<string, unknown>[]
+  customProperties?: Record<string, unknown>[]
 }
 
 // Full ODCS compliant data contract
